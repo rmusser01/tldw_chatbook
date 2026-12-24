@@ -408,6 +408,34 @@ class MCPProfileForm(Vertical):
             self.post_message(self.Cancelled())
 
 
+def import_summary(succeeded: list[str], failed: list[tuple[str, str]]) -> str:
+    """One notify-ready sentence covering a whole import batch.
+
+    Every candidate is attempted regardless of an earlier failure (T8: "a
+    failing save produces the summary notify without aborting the rest") --
+    this renders whatever mix of successes/failures resulted into a single
+    toast instead of one per candidate.
+    """
+    parts: list[str] = []
+    if succeeded:
+        parts.append(f"Imported {len(succeeded)}: {', '.join(succeeded)}.")
+    if failed:
+        failed_desc = ", ".join(
+            f"{profile_id} ({error})" for profile_id, error in failed
+        )
+        parts.append(f"Failed {len(failed)}: {failed_desc}.")
+    return " ".join(parts) if parts else "Nothing to import."
+
+
+def import_severity(succeeded: list[str], failed: list[tuple[str, str]]) -> str:
+    """The toast severity for an import batch's outcome."""
+    if failed and not succeeded:
+        return "error"
+    if failed:
+        return "warning"
+    return "information"
+
+
 class _ImportTextArea(DetachSafeTextArea):
     """Count accepted edits before Changed reaches the import panel's queue."""
 

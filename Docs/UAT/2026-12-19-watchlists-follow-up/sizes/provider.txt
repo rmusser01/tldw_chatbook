@@ -1,0 +1,966 @@
+ 0 Tabs to wc-setup-briefing · wc-setup-briefing
+ 0 Tabs to wc-setup-briefing · wc-setup-briefing
+ 0 Tabs to watchlist-name-input · watchlist-name-input
+ 0 Tabs to artifacts-input-add · artifacts-input-add
+ 0 Tabs to sources-create-name · sources-create-name
+ 1 Tabs to sources-create-url · sources-create-name → sources-create-url
+ 7 Tabs to sources-create-submit · sources-create-url → sources-create-type → sources-create-active → sources-create-watchlist → sources-create-new-watchlist → sources-create-tags → sources-create-frequency → sources-create-submit
+ 0 Tabs to sources-create-url · sources-create-url
+ 1 Tabs to sources-create-type · sources-create-url → sources-create-type
+ 1 Tabs to sources-create-active · sources-create-type → sources-create-active
+ 1 Tabs to sources-create-watchlist · sources-create-active → sources-create-watchlist
+ 1 Tabs to sources-create-new-watchlist · sources-create-watchlist → sources-create-new-watchlist
+ 1 Tabs to sources-create-tags · sources-create-new-watchlist → sources-create-tags
+ 1 Tabs to sources-create-frequency · sources-create-tags → sources-create-frequency
+ 1 Tabs to sources-create-submit · sources-create-frequency → sources-create-submit
+ 0 Tabs to artifacts-input-check · artifacts-input-check
+ 0 Tabs to artifacts-provider-settings · artifacts-provider-settings
+ 0 Tabs to settings-provider-api-key · settings-provider-api-key
+Paste synthetic credential · Escape · s · saved in config · Ctrl+5
+ 1 Tabs to artifacts-generate-button · artifacts-preview-inputs → artifacts-generate-button
+
+Entry · 80x24 · focus #wc-setup-briefing Region(x=1, y=10, width=25, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Read: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+Use your feeds. Generate once or Choose a schedule after checking them.
+
+  Set up a daily briefing    New source     Import OPML
+
+│    │    ╭───────────────────────────────────────────────────────────────╮│
+│    │    │Content                                                        ││
+│    │    │                                                               ││
+│    │    │ Name a Watchlist and add a feed.                              ││
+│--->│--->│ Check now collects stories without calling a model.           ││<---
+│    │    │ Review the titles and model before using paid quota.          ││
+│    │    │                                                               ││
+│    │    │                                                               ││
+│    │    │                                                               ││
+│    │    ╰───────────────────────────────────────────────────────────────╯│
+ Daily model calls may cost money     Use live example feeds…      Dismiss
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+F1 · 80x24 · focus #workbench-help-scroll Region(x=5, y=3, width=70, height=15)
+                                                ╭───────────────╮
+ ⌃╭──────────────────────────────────────────────────────────────────────────╮
+──│                                                                          │──
+ W│  Watchlists                                                              │
+ B│  First briefing:                                                         │
+  │  - Local → Read or 6 Briefings → Set up a daily briefing. Name a         │
+  │  Watchlist and choose Add feed. Check now fetches stories. Review the    │
+  │  model, then Generate once or Choose a schedule.                         │ie
+Us│  - Review makes no model call. Writing can send titles, links and        │
+  │  excerpts to a paid model. Use live example feeds… offers real feeds     │
+  │  and recurring costs.                                                    │
+  │  - 1=Read 2=Sources 3=Runs 4=Rules 5=Notifications 6=Briefings           │
+│ │  7=Overview                                                              │
+│ │  Shortcuts:                                                              │
+│ │  - j/k: Move between items                                               │
+│ │  - Space: Next unread                                                    │
+│-│  - m / s / o: Toggle read / star / open in browser                       │--
+│ │  - a / u: Mark all read / undo                                           │
+│ │                                                                          │
+│ │       Close                                                              │
+│ │                                                                          │
+│ ╰──────────────────────────────────────────────────────────────────────────╯
+ Daily model calls may cost money     Use live example feeds…      Dismiss
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Name saved · 80x24 · focus #artifacts-input-add Region(x=7, y=12, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Watchlist saved. Add a feed or link one you        ││
+│    │already follow. Scheduling is optional.                             ││
+│    │       Back                                                         ││
+│    │     Add feed     Link existing                                     ││
+│    │Automatic feed checks are off in Settings. Check manually in        ││
+│    │Sources → select feed → Check now.                                  ││
+│--->│                                                                    ││<---
+│    │This Watchlist has no sources. Add a feed to continue.              ││
+│    │Briefings for Morning Brief · Saved on this device, on request      ││
+│    │  Generate once   Reload history                                    ││
+│    │▶ More briefing actions                                             ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created         ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed name · 80x24 · focus #sources-create-name Region(x=12, y=10, width=61, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://…                                                     ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Address error · 80x24 · focus #sources-create-url Region(x=11, y=11, width=62, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  bad                                                           ││
+│    │Enter a full URL such as https://example.org/feed                   ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│    │ Watchlist Morning Brief                       ▼   New Watchlist…   ││
+│--->│ Tags Optional                         Feed checks Every 1h      ▼  ││<---
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed URL · 80x24 · focus #sources-create-url Region(x=11, y=11, width=62, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed type · 80x24 · focus #sources-create-type Region(x=12, y=14, width=40, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed active · 80x24 · focus #sources-create-active Region(x=65, y=14, width=8, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed watchlist · 80x24 · focus #sources-create-watchlist Region(x=17, y=15, width=38, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed new-watchlist · 80x24 · focus #sources-create-new-watchlist Region(x=55, y=15, width=18, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed tags · 80x24 · focus #sources-create-tags Region(x=12, y=16, width=32, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed frequency · 80x24 · focus #sources-create-frequency Region(x=57, y=16, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed submit · 80x24 · focus #sources-create-submit Region(x=7, y=18, width=12, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │ Name  City desk                                                    ││
+│    │ URL  https://example.org/news.xml                                  ││
+│    │RSS or Atom feeds use https://example.org/feed                      ││
+│    │Web page tracks changes at https://example.org/news                 ││
+│    │ Type RSS                                   ▼  Active · On          ││
+│--->│ Watchlist Morning Brief                       ▼   New Watchlist…   ││<---
+│    │ Tags Optional                         Feed checks Every 1h      ▼  ││
+│    │Feed checks only. Schedule briefings separately.                    ││
+│    │    Create       Cancel    Save before opening Settings.            ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    │                                                                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Feed saved · 80x24 · focus #artifacts-input-check Region(x=7, y=16, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Check now fetches feeds. Review the results        ││
+│    │before choosing how to write. Scheduling is optional.               ││
+│    │       Back                                                         ││
+│    │     Add feed     Link existing                                     ││
+│    │Automatic feed checks are off in Settings. Check manually in        ││
+│--->│Sources → select feed → Check now.                               ▃▃ ││<---
+│    │    Check now      Hide preview                                     ││
+│    │0/1 feeds checked · Last check never · 0 eligible. Check now to     ││
+│    │collect items. Check now contacts City desk.                        ││
+│    │0 included · 0 via queue · 0 omitted by the 40-item limit.          ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The   ││
+│    │first briefing uses arrivals from the last 7 days. Later            ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Missing key · 80x24 · focus #artifacts-provider-settings Region(x=23, y=21, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │1 included · 0 via queue · 0 omitted by the 40-item limit.          ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The   ││
+│    │first briefing uses arrivals from the last 7 days. Later            ││
+│    │briefings use new arrivals since the last covered item.             ││
+│    │Read status and stars do not affect selection.                   ▇▇ ││
+│--->│• City update                                                       ││<---
+│    │Briefings for Morning Brief · Saved on this device, on request.     ││
+│    │Provider · anthropic · briefing-model — Unavailable.                ││
+│    │Missing API key. Open Settings → Providers & Models. Return with    ││
+│    │Ctrl+5. This model receives titles, links, excerpts and changes. ▇▇ ││
+│    │Paid API quota may apply.                                           ││
+│    │  Generate once   Open Settings   Reload history                    ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Missing key · 100x30 · focus #artifacts-provider-settings Region(x=23, y=20, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │1 included · 0 via queue · 0 omitted by the 40-item limit.                              ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses   ││
+│    │arrivals from the last 7 days. Later briefings use new arrivals since the last          ││
+│    │covered item.                                                                           ││
+│    │Read status and stars do not affect selection.                                          ││
+│    │• City update                                                                           ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic    ││
+│    │· briefing-model — Unavailable.                                                         ││
+│--->│Missing API key. Open Settings → Providers & Models. Return with Ctrl+5. This model     ││<---
+│    │receives titles, links, excerpts and changes. Paid API quota may apply.                 ││
+│    │  Generate once   Open Settings   Reload history                                        ││
+│    │▶ More briefing actions                                                                 ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created                             ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │▊ No saved text for this Watchlist yet.                                                 ││
+│    │▊                                                                                       ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Missing key · 120x36 · focus #artifacts-provider-settings Region(x=23, y=26, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as   ││
+│    │covered. Scheduling is optional.                                                                            ││
+│    │       Back                                                                                                 ││
+│    │     Add feed     Link existing                                                                             ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.             ││
+│    │   Hide preview                                                                                             ││
+│    │1/1 feeds checked · Last check Today 17:54 · 1 eligible. Review the selection and model before sending.     ││
+│    │1 included · 0 via queue · 0 omitted by the 40-item limit.                                                  ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the     ││
+│    │last 7 days. Later briefings use new arrivals since the last covered item.                                  ││
+│    │Read status and stars do not affect selection.                                                              ││
+│--->│• City update                                                                                               ││<---
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic · briefing-model —     ││
+│    │Unavailable.                                                                                                ││
+│    │Missing API key. Open Settings → Providers & Models. Return with Ctrl+5. This model receives titles, links, ││
+│    │excerpts and changes. Paid API quota may apply.                                                             ││
+│    │  Generate once   Open Settings   Reload history                                                            ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created                                                 ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ No saved text for this Watchlist yet.                                                                     ││
+│    │▊                                                                                                           ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Missing key · 160x42 · focus #artifacts-provider-settings Region(x=52, y=28, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as covered.     ││
+│ ▸  All sources  1        ││    │ Scheduling is optional.                                                                                                ││
+│ ▸  Unassigned  0         ││    │        Back                                                                                                            ││
+│ ▸  All Unread  1         ││    │      Add feed     Link existing                                                                                        ││
+│ Today  1                 ││    │ Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.                        ││
+│ ★ Starred  0             ││    │    Hide preview                                                                                                        ││
+│ ▸  Morning Brief  1      ││    │ 1/1 feeds checked · Last check Today 17:54 · 1 eligible. Review the selection and model before sending.                ││
+│                          ││    │ 1 included · 0 via queue · 0 omitted by the 40-item limit.                                                             ││
+│                          ││    │ Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the last 7 days.   ││
+│                          ││    │ Later briefings use new arrivals since the last covered item.                                                          ││
+│                          ││    │ Read status and stars do not affect selection.                                                                         ││
+│                          ││<---│ • City update                                                                                                          ││<---
+│                          ││    │ Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic · briefing-model — Unavailable.   ││
+│                          ││    │ Missing API key. Open Settings → Providers & Models. Return with Ctrl+5. This model receives titles, links, excerpts   ││
+│                          ││    │ and changes. Paid API quota may apply.                                                                                 ││
+│                          ││    │   Generate once   Open Settings   Reload history                                                                       ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                            ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ No saved text for this Watchlist yet.                                                                                ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Missing key · 235x52 · focus #artifacts-provider-settings Region(x=52, y=25, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                                                                                                   ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                                                                                                        ││
+│ Add existing  Remove     ││    │                                                                                                                                                                                                   ││
+│Counts: unread items      ││    │ Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as covered. Scheduling is optional.                                                        ││
+│ ▸  All sources  1        ││    │        Back                                                                                                                                                                                       ││
+│ ▸  Unassigned  0         ││    │      Add feed     Link existing                                                                                                                                                                   ││
+│ ▸  All Unread  1         ││    │ Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.                                                                                                   ││
+│ Today  1                 ││    │    Hide preview                                                                                                                                                                                   ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · Last check Today 17:54 · 1 eligible. Review the selection and model before sending.                                                                                           ││
+│ ▸  Morning Brief  1      ││    │ 1 included · 0 via queue · 0 omitted by the 40-item limit.                                                                                                                                        ││
+│                          ││    │ Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the last 7 days. Later briefings use new arrivals since the last covered item.                ││
+│                          ││    │ Read status and stars do not affect selection.                                                                                                                                                    ││
+│                          ││    │ • City update                                                                                                                                                                                     ││
+│                          ││    │ Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic · briefing-model — Unavailable.                                                                              ││
+│                          ││    │ Missing API key. Open Settings → Providers & Models. Return with Ctrl+5. This model receives titles, links, excerpts and changes. Paid API quota may apply.                                       ││
+│                          ││    │   Generate once   Open Settings   Reload history                                                                                                                                                  ││
+│                          ││    │ ▶ More briefing actions                                                                                                                                                                           ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                                                                                                       ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││<---│                                                                                                                                                                                                   ││<---
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │ ▊ No saved text for this Watchlist yet.                                                                                                                                                           ││
+│                          ││    │ ▊                                                                                                                                                                                                 ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+╰──────────────────────────╯│    ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Settings key · 80x24 · focus #settings-provider-api-key Region(x=40, y=14, width=28, height=1)
+   ╭─────────────╮
+ ‹ │ F4 Settings │ F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F1  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Settings | Global preferences, appearance, storage, and app behavior | Local
+  Plugins — installation and marketplaces
+ Mode: Providers & Models
+┌──────────────────────────────┐  │  ┌─────────────────────────────────────────┐
+│  Filter categories (/)       │  │  │  State: No changes · edits save with s  │
+│  Core                        │  │  │  | Applies to new and unused open       │
+│      Overview (view)         │  │  │  chats · used chats keep theirs         │
+│    > Providers & Models      │  │  │  (Console: Alt+M)                       │
+│      Web Search              │  │  │   bills API credits through your key    │
+│      Speech & TTS            │  │  │                                       ▅ │
+│  Interface                   │  │  │  API key                              ▃ │
+│      Appearance            ▅ │  │  │  █ Paste API key                        │
+│      Theme                   │  │  │                                         │
+│      Splash Screen           │  │  │   missing                               │
+│      Console Behavior        │  │  │   paste one, or set ANTHROPIC_API_KEY   │
+│  Data & Privacy              │  │  │                                         │
+│      Storage                 │  │  │  Env var                                │
+│      Workspaces              │  │  │  │ ANTHROPIC_API_KEY                    │
+└──────────────────────────────┘  │  └─────────────────────────────────────────┘
+
+  Esc, s save category | F1 · F6 · Ctrl+P · Ctrl+Q
+
+Settings key · 100x30 · focus #settings-provider-api-key Region(x=40, y=13, width=28, height=1)
+   ╭─────────────╮
+ ‹ │ F4 Settings │ F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calen  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Settings | Global preferences, appearance, storage, and app behavior | Local
+  Plugins — installation and marketplaces
+ Mode: Providers & Models
+┌──────────────────────────────┐  │  ┌─────────────────────────────────────────────────────────────┐
+│  Filter categories (/)       │  │  │  State: No changes · edits save with s | Applies to new     │
+│  Core                        │  │  │  and unused open chats · used chats keep theirs (Console:   │
+│      Overview (view)         │  │  │  Alt+M)                                                     │
+│    > Providers & Models      │  │  │   bills API credits through your key                        │
+│      Web Search              │  │  │                                                             │
+│      Speech & TTS            │  │  │  API key                                                  ▄ │
+│  Interface                   │  │  │  █ Paste API key                                            │
+│      Appearance              │  │  │                                                             │
+│      Theme                   │  │  │   missing                                                   │
+│      Splash Screen           │  │  │   paste one, or set ANTHROPIC_API_KEY                     ▇ │
+│      Console Behavior        │  │  │                                                             │
+│  Data & Privacy              │  │  │  Env var                                                    │
+│      Storage                 │  │  │  │ ANTHROPIC_API_KEY                                        │
+│      Workspaces              │  │  │   not set                                                   │
+│      Tool Profiles         ▅ │  │  │   safer: a variable's name, never the key                   │
+│      Tools & MCP             │  │  │                                                             │
+│      Privacy & Security      │  │  │  Endpoint                                                   │
+│      Network                 │  │  │  │ https://api.anthropic.com                                │
+│      My Profile              │  │  │   built-in                                                  │
+│  Troubleshooting             │  │  │   blank uses the provider default                           │
+└──────────────────────────────┘  │  └─────────────────────────────────────────────────────────────┘
+
+  Esc, s save category | Esc, r revert category | F1 · F6 · Ctrl+P · Ctrl+Q
+
+Settings key · 120x36 · focus #settings-provider-api-key Region(x=40, y=13, width=28, height=1)
+                   ╭─────────────╮
+ ‹ F2 Lab  F3 Logs │ F4 Settings │ F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Settings | Global preferences, appearance, storage, and app behavior | Local
+  Plugins — installation and marketplaces
+ Mode: Providers & Models
+┌──────────────────────────────┐  │  ┌──────────────────────────────────────────────────────────────┐
+│  Filter categories (/)       │  │  │  State: No changes · edits save with s | Applies to new and  │
+│  Core                        │  │  │  unused open chats · used chats keep theirs (Console:        │
+│      Overview (view)         │  │  │  Alt+M)                                                      │
+│    > Providers & Models      │  │  │   bills API credits through your key                         │
+│      Web Search              │  │  │                                                              │
+│      Speech & TTS            │  │  │  API key                                                     │
+│  Interface                   │  │  │  █ Paste API key                                           ▅ │
+│      Appearance              │  │  │                                                              │
+│      Theme                   │  │  │   missing                                                    │
+│      Splash Screen           │  │  │   paste one, or set ANTHROPIC_API_KEY                        │
+│      Console Behavior        │  │  │                                                              │
+│  Data & Privacy              │  │  │  Env var                                                     │
+│      Storage                 │  │  │  │ ANTHROPIC_API_KEY                                         │
+│      Workspaces              │  │  │   not set                                                    │
+│      Tool Profiles           │  │  │   safer: a variable's name, never the key                    │
+│      Tools & MCP             │  │  │                                                              │
+│      Privacy & Security      │  │  │  Endpoint                                                    │
+│      Network                 │  │  │  │ https://api.anthropic.com                                 │
+│      My Profile              │  │  │   built-in                                                   │
+│  Troubleshooting             │  │  │   blank uses the provider default                            │
+│      Diagnostics (view)      │  │  │                                                              │
+│      About (view)            │  │  │  Key check                                                   │
+│      Agents                  │  │  │   Not ready · no key                                         │
+│  Expert                      │  │  │   Test (t)                                                   │
+│      Hooks                 ▆ │  │  │                                                              │
+│      Internal Prompts        │  │  │   Default model for new chats                                │
+└──────────────────────────────┘  │  └──────────────────────────────────────────────────────────────┘
+
+  Esc, s save category | Esc, r revert category | Esc, t test provider | F1 · F6 · Ctrl+P · Ctrl+Q
+
+Settings key · 160x42 · focus #settings-provider-api-key Region(x=64, y=12, width=21, height=1)
+                                                           ╭─────────────╮
+ ‹ ts  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs │ F4 Settings │ F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Settings | Global preferences, appearance, storage, and app behavior | Local
+  Plugins — installation and marketplaces
+ Mode: Providers & Models
+┌──────────────────────────────┐  │  ┌────────────────────────────────────────────────────────────────────────────────┐  │  ┌──────────────────────────────────┐
+│                              │  │  │                                                                                │  │  │                                  │
+│  Filter categories (/)       │  │  │  State: No changes · edits save with s | Applies to new and unused open chats  │  │  │  Scope Inspector                 │
+│  No filter | / focus         │  │  │  · used chats keep theirs (Console: Alt+M)                                     │  │  │                                  │
+│  category search             │  │  │  Provider                │ Anthropic               not the de…  1 of 62 con…   │  │  │ Selected category: Providers &   │
+│                              │  │  │  Sign in with            │ API key              ▼  built-in     bills API c…   │  │  │ Models                           │
+│  Core                        │  │  │  API key                 █ Paste API key               missing    paste one…   │  │  │ No unsaved changes               │
+│      Overview (view)         │  │  │  Env var                 │ ANTHROPIC_API_KEY       not set      safer: a va… ▄ │  │  │  Guided edits: change a field    │
+│    > Providers & Models      │  │  │  Endpoint                │ https://api.anthropic.  built-in     blank uses …   │  │  │  first.                          │
+│      Web Search              │  │  │  Key check                Not ready · no key                      Test (t)     │  │  │  Save (s) — no changes           │
+│      Speech & TTS            │  │  │                                                                                │  │  │  Revert (r) — no changes         │
+│  Interface                   │  │  │   Default model for new chats                                                  │  │  │ Local-only: saves write your     │
+│      Appearance              │  │  │  Model                   │ briefing-model          not the de…  type to sea…   │  │  │ config file.                     │
+│      Theme                   │  │  │  Applies to               new chats; open chat “Chat 1” is unused and will     │  │  │ Next new chat will use           │
+│      Splash Screen           │  │  │                           use                                                  │  │  │  llama.cpp · guide-model         │
+│      Console Behavior        │  │  │                           Anthropic · briefing-model.                          │  │  │  T 0.6 · max 4096 · stream On    │
+│  Data & Privacy              │  │  │   ▼ Model defaults · Anthropic · briefing-model                                │  │  │ Focused field guide            ▅ │
+│      Storage                 │  │  │  Temperature             │ 0.0 - 1.0      Console Behavi…  inherits 0.6        │  │  │  Focused setting: API key        │
+│      Workspaces              │  │  │  Max tokens              │ tokens         provider         inherits 4096       │  │  │  Purpose: Stores a provider      │
+│      Tool Profiles           │  │  │  Streaming               │ Inherit     ▼  Console Behavi…  inherits On         │  │  │  API key in local config for     │
+│      Tools & MCP             │  │  │  Thinking                │ Inherit     ▼  provider         the provider dec…   │  │  │  Console generation. A saved     │
+│      Privacy & Security      │  │  │  Thinking budget         │ >= 1024        provider         the provider dec…   │  │  │  key is used before the env      │
+│      Network                 │  │  │   ▶ Sampling · all inherit · … does not accept 7 fields (open to list them)    │  │  │  var.                          ▄ │
+│      My Profile              │  │  │                                                                                │  │  │  Save: edits save with s · r     │
+│  Troubleshooting             │  │  │   Advanced                                                                     │  │  │  reverts                         │
+│      Diagnostics (view)      │  │  │   ▶ Context window · unknown, 200,000 assumed · enter the model's document…    │  │  │  Validation: single-line         │
+│      About (view)            │  │  │   ▶ Saved model list · 13 saved in config · none discovered                    │  │  │  secret value; visible UI        │
+│      Agents                  │  │  │   ▶ Catalog refresh · applies immediately · startup refresh On · every 24 …    │  │  │  stays masked                    │
+│  Expert                      │  │  │   ▶ Session summary on quit · applies immediately · Off                        │  │  │  ▶ config key                    │
+│      Hooks                   │  │  │   ▶ Custom endpoints · no named endpoints · applies immediately                │  │  │ Key                              │
+│      Internal Prompts        │  │  │   ▶ Prompt-cache snapshots · llama.cpp only · Off                              │  │  │  New keys:                       │
+│      Advanced Config       ▇ │  │  │                                                                                │  │  │ ▲ more above · ▼ more below      │
+│                              │  │  │                                                                                │  │  │                                  │
+└──────────────────────────────┘  │  └────────────────────────────────────────────────────────────────────────────────┘  │  └──────────────────────────────────┘
+
+  Esc, s save category | Esc, r revert category | Esc, t test provider | F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Settings key · 235x52 · focus #settings-provider-api-key Region(x=64, y=15, width=28, height=1)
+                                                                                                                    ╭─────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay  ⌃5 Watchlists  ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs │ F4 Settings │ F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Settings | Global preferences, appearance, storage, and app behavior | Local
+  Plugins — installation and marketplaces
+ Mode: Providers & Models
+┌──────────────────────────────┐  │  ┌──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐  │  ┌───────────────────────────────────────────────┐
+│                              │  │  │                                                                                                                                              │  │  │                                               │
+│  Filter categories (/)       │  │  │  State: No changes · edits save with s | Applies to new and unused open chats · used chats keep theirs (Console: Alt+M)                      │  │  │  Scope Inspector                              │
+│  No filter | / focus         │  │  │                                                                                                                                              │  │  │                                               │
+│  category search             │  │  │  Providers & Models                                                                                                                          │  │  │ Selected category: Providers & Models         │
+│                              │  │  │                                                                                                                                              │  │  │ No unsaved changes                            │
+│  Core                        │  │  │   Connect                                                                                                                                    │  │  │  Guided edits: change a field first.          │
+│      Overview (view)         │  │  │  Provider                │ Anthropic                          not the default   1 of 62 configured · listed first                            │  │  │  Save (s) — no changes                        │
+│    > Providers & Models      │  │  │  Sign in with            │ API key                         ▼  built-in          bills API credits through your key                           │  │  │  Revert (r) — no changes                      │
+│      Web Search              │  │  │  API key                 █ Paste API key                      missing           paste one, or set ANTHROPIC_API_KEY                          │  │  │ Local-only: saves write your config file.     │
+│      Speech & TTS            │  │  │  Env var                 │ ANTHROPIC_API_KEY                  not set           safer: a variable's name, never the key                      │  │  │ Applies to                                    │
+│  Interface                   │  │  │  Endpoint                │ https://api.anthropic.com          built-in          blank uses the provider default                              │  │  │  New chats: yes (Ctrl+T, temporary,           │
+│      Appearance              │  │  │  Key check                Not ready · no key                                                                                    Test (t)     │  │  │  workspace)                                   │
+│      Theme                   │  │  │                                                                                                                                              │  │  │  Unused open chats: follow the saved          │
+│      Splash Screen           │  │  │   Default model for new chats                                                                                                                │  │  │  default                                      │
+│      Console Behavior        │  │  │  Model                   │ briefing-model                     not the default   type to search · Custom ID for others                        │  │  │  Chats with work: keep their own; switch      │
+│  Data & Privacy              │  │  │  Applies to               new chats; open chat “Chat 1” is unused and will use Anthropic · briefing-model.                                   │  │  │  there with Alt+M                             │
+│      Storage                 │  │  │   ▼ Model defaults · Anthropic · briefing-model                                                                                              │  │  │  Model defaults: chats that switch to this    │
+│      Workspaces              │  │  │  Temperature             │ 0.0 - 1.0      Console Behavior  inherits 0.6                                                                     │  │  │  model pick them up                           │
+│      Tool Profiles           │  │  │  Max tokens              │ tokens         provider          inherits 4096                                                                    │  │  │ Next new chat will use                        │
+│      Tools & MCP             │  │  │  Streaming               │ Inherit     ▼  Console Behavior  inherits On                                                                      │  │  │  llama.cpp · guide-model                      │
+│      Privacy & Security      │  │  │  Thinking                │ Inherit     ▼  provider          the provider decides                                                             │  │  │  T 0.6 · max 4096 · stream On                 │
+│      Network                 │  │  │  Thinking budget         │ >= 1024        provider          the provider decides                                                             │  │  │ Focused field guide                           │
+│      My Profile              │  │  │   ▶ Sampling · all inherit · Anthropic does not accept 7 fields (open to list them)                                                          │  │  │  Focused setting: API key                     │
+│  Troubleshooting             │  │  │                                                                                                                                              │  │  │  Purpose: Stores a provider API key in        │
+│      Diagnostics (view)      │  │  │   Advanced                                                                                                                                   │  │  │  local config for Console generation. A       │
+│      About (view)            │  │  │   ▶ Context window · unknown, 200,000 assumed · enter the model's documented limit                                                           │  │  │  saved key is used before the env var.        │
+│      Agents                  │  │  │   ▶ Saved model list · 13 saved in config · none discovered                                                                                  │  │  │  Save: edits save with s · r reverts          │
+│  Expert                      │  │  │   ▶ Catalog refresh · applies immediately · startup refresh On · every 24 h · 30 of 30 providers                                             │  │  │  Validation: single-line secret value;        │
+│      Hooks                   │  │  │   ▶ Session summary on quit · applies immediately · Off                                                                                      │  │  │  visible UI stays masked                      │
+│      Internal Prompts        │  │  │   ▶ Custom endpoints · no named endpoints · applies immediately                                                                              │  │  │  ▶ config key                                 │
+│      Advanced Config         │  │  │   ▶ Prompt-cache snapshots · llama.cpp only · Off                                                                                            │  │  │ Key                                           │
+│   Domain Defaults ▸ (12)     │  │  │                                                                                                                                              │  │  │  New keys: console.anthropic.com.             │
+│                              │  │  │                                                                                                                                              │  │  │  Provider readiness: Anthropic /              │
+│                              │  │  │                                                                                                                                              │  │  │  briefing-model — Not ready · no key        ▇ │
+│                              │  │  │                                                                                                                                              │  │  │  Checks the settings, then lists models       │
+│                              │  │  │                                                                                                                                              │  │  │  without generating: a cloud provider's       │
+│                              │  │  │                                                                                                                                              │  │  │  listing checks the API key, a local          │
+│                              │  │  │                                                                                                                                              │  │  │  server's shows it answers. Nothing is        │
+│                              │  │  │                                                                                                                                              │  │  │  saved.                                       │
+│                              │  │  │                                                                                                                                              │  │  │ Configuration check has not run.              │
+│                              │  │  │                                                                                                                                              │  │  │ ▼ more — scroll the inspector                 │
+│                              │  │  │                                                                                                                                              │  │  │                                               │
+└──────────────────────────────┘  │  └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘  │  └───────────────────────────────────────────────┘
+
+  Esc, s save category | Esc, r revert category | Esc, t test provider | F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Repaired · 80x24 · focus #artifacts-generate-button Region(x=7, y=21, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────╮│
+│    │the selection and model before sending.                             ││
+│    │1 included · 0 via queue · 0 omitted by the 40-item limit.          ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The   ││
+│    │first briefing uses arrivals from the last 7 days. Later         ▂▂ ││
+│    │briefings use new arrivals since the last covered item.             ││
+│--->│Read status and stars do not affect selection.                      ││<---
+│    │• City update                                                       ││
+│    │Briefings for Morning Brief · Saved on this device, on request.     ││
+│    │Provider · anthropic · briefing-model — Configured, untested for    ││
+│    │this Watchlist. This model receives titles, links, excerpts and     ││
+│    │changes. Paid API quota may apply.                                  ││
+│    │  Generate once   Choose a schedule  Reload history                 ││
+│    ╰────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Repaired · 100x30 · focus #artifacts-generate-button Region(x=7, y=20, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflo  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │model before sending.                                                                   ││
+│    │1 included · 0 via queue · 0 omitted by the 40-item limit.                              ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses   ││
+│    │arrivals from the last 7 days. Later briefings use new arrivals since the last          ││
+│    │covered item.                                                                           ││
+│    │Read status and stars do not affect selection.                                       ▄▄ ││
+│    │• City update                                                                           ││
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic    ││
+│--->│· briefing-model — Configured, untested for this Watchlist. This model receives         ││<---
+│    │titles, links, excerpts and changes. Paid API quota may apply.                          ││
+│    │  Generate once   Choose a schedule  Reload history                                     ││
+│    │▶ More briefing actions                                                                 ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created                             ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │                                                                                        ││
+│    │▊ No saved text for this Watchlist yet.                                                 ││
+│    │▊                                                                                       ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Repaired · 120x36 · focus #artifacts-generate-button Region(x=7, y=25, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab    More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│    │Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as   ││
+│    │covered. Scheduling is optional.                                                                            ││
+│    │       Back                                                                                                 ││
+│    │     Add feed     Link existing                                                                             ││
+│    │Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.             ││
+│    │   Hide preview                                                                                             ││
+│    │1/1 feeds checked · Last check Today 17:54 · 1 eligible. Review the selection and model before sending.     ││
+│    │1 included · 0 via queue · 0 omitted by the 40-item limit.                                                  ││
+│    │Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the     ││
+│    │last 7 days. Later briefings use new arrivals since the last covered item.                                  ││
+│    │Read status and stars do not affect selection.                                                              ││
+│--->│• City update                                                                                               ││<---
+│    │Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic · briefing-model —     ││
+│    │Configured, untested for this Watchlist. This model receives titles, links, excerpts and changes. Paid API  ││
+│    │quota may apply.                                                                                            ││
+│    │  Generate once   Choose a schedule  Reload history                                                         ││
+│    │▶ More briefing actions                                                                                     ││
+│    │ Status  Window (local)  Items  Featured  Overflow  Created                                                 ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │                                                                                                            ││
+│    │▊ No saved text for this Watchlist yet.                                                                     ││
+│    │▊                                                                                                           ││
+│    │                                                                                                            ││
+│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Repaired · 160x42 · focus #artifacts-generate-button Region(x=36, y=27, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as covered.     ││
+│ ▸  All sources  1        ││    │ Scheduling is optional.                                                                                                ││
+│ ▸  Unassigned  0         ││    │        Back                                                                                                            ││
+│ ▸  All Unread  1         ││    │      Add feed     Link existing                                                                                        ││
+│ Today  1                 ││    │ Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.                        ││
+│ ★ Starred  0             ││    │    Hide preview                                                                                                        ││
+│ ▸  Morning Brief  1      ││    │ 1/1 feeds checked · Last check Today 17:54 · 1 eligible. Review the selection and model before sending.                ││
+│                          ││    │ 1 included · 0 via queue · 0 omitted by the 40-item limit.                                                             ││
+│                          ││    │ Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the last 7 days.   ││
+│                          ││    │ Later briefings use new arrivals since the last covered item.                                                          ││
+│                          ││    │ Read status and stars do not affect selection.                                                                         ││
+│                          ││<---│ • City update                                                                                                          ││<---
+│                          ││    │ Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic · briefing-model — Configured,    ││
+│                          ││    │ untested for this Watchlist. This model receives titles, links, excerpts and changes. Paid API quota may apply.        ││
+│                          ││    │   Generate once   Choose a schedule  Reload history                                                                    ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                            ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ No saved text for this Watchlist yet.                                                                                ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit
+
+Repaired · 235x52 · focus #artifacts-generate-button Region(x=36, y=25, width=16, height=1)
+                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                                                                                                   ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                                                                                                        ││
+│ Add existing  Remove     ││    │                                                                                                                                                                                                   ││
+│Counts: unread items      ││    │ Daily briefing · Review the stories and model. Generating once saves a summary and marks these stories as covered. Scheduling is optional.                                                        ││
+│ ▸  All sources  1        ││    │        Back                                                                                                                                                                                       ││
+│ ▸  Unassigned  0         ││    │      Add feed     Link existing                                                                                                                                                                   ││
+│ ▸  All Unread  1         ││    │ Automatic feed checks are off in Settings. Check manually in Sources → select feed → Check now.                                                                                                   ││
+│ Today  1                 ││    │    Hide preview                                                                                                                                                                                   ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · Last check Today 17:54 · 1 eligible. Review the selection and model before sending.                                                                                           ││
+│ ▸  Morning Brief  1      ││    │ 1 included · 0 via queue · 0 omitted by the 40-item limit.                                                                                                                                        ││
+│                          ││    │ Queued first · Start with uncovered picks, then new arrivals. The first briefing uses arrivals from the last 7 days. Later briefings use new arrivals since the last covered item.                ││
+│                          ││    │ Read status and stars do not affect selection.                                                                                                                                                    ││
+│                          ││    │ • City update                                                                                                                                                                                     ││
+│                          ││    │ Briefings for Morning Brief · Saved on this device, on request. Provider · anthropic · briefing-model — Configured, untested for this Watchlist. This model receives titles, links, excerpts and  ││
+│                          ││    │ changes. Paid API quota may apply.                                                                                                                                                                ││
+│                          ││    │   Generate once   Choose a schedule  Reload history                                                                                                                                               ││
+│                          ││    │ ▶ More briefing actions                                                                                                                                                                           ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                                                                                                       ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││<---│                                                                                                                                                                                                   ││<---
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │ ▊ No saved text for this Watchlist yet.                                                                                                                                                           ││
+│                          ││    │ ▊                                                                                                                                                                                                 ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+╰──────────────────────────╯│    ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit

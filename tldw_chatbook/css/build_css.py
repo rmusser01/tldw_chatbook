@@ -279,6 +279,7 @@ CSS_MODULES = [
     "features/_console_response_rules.tcss",
     "features/_library.tcss",
     "features/_library_panels.tcss",
+    "features/_library_rag_panels.tcss",
     "features/_library_prompt_studio.tcss",
     "features/_library_notes_panels.tcss",
     "features/_library_artifacts.tcss",
@@ -350,6 +351,9 @@ CSS_MODULES = [
     # Roleplay frame B1: Roleplay's own vocabulary, split whole into
     # screen_feature_roleplay.tcss (see SCREEN_OWNED_SPLITS).
     "features/_roleplay.tcss",
+    # ADR-418: Kanban board & modal vocabulary, split into
+    # screen_feature_kanban.tcss (see SCREEN_OWNED_SPLITS).
+    "features/_kanban.tcss",
     "features/config_search.tcss",
     "features/feature_alerts.tcss",
     # ADR-161 task 5: the pattern gallery's layout glue (dialog/nav preview
@@ -381,7 +385,7 @@ CSS_MODULES = [
 #: deliberately NOT split: its generated sheet always rode the boot parse
 #: (TldwCli.CSS_PATH loads it eagerly because the Console is the initial
 #: tab), so the split indirection was dropped and the bytes ride the
-#: bundle directly. The Delete receipt and Side Chat modals load their
+#: bundle directly. The Access, Delete receipt and Side Chat modals load their
 #: own splits below. The monolith remainder is shared agentic-shell chrome.
 
 #: Owner -> (token prefix, generated sheet). A rule block moves to a sheet
@@ -411,6 +415,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
     "screen_modal_console_delete_receipt.tcss": (
         "tldw_chatbook.Widgets.Console.console_message_delete_receipt",
         "ConsoleMessageDeleteReceiptModal",
+    ),
+    "screen_modal_console_access.tcss": (
+        "tldw_chatbook.Widgets.Console.console_access",
+        "ConsoleAccessModal",
     ),
     "screen_modal_console_side_chat.tcss": (
         "tldw_chatbook.Widgets.Console.console_side_chat_modal",
@@ -520,6 +528,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=(
             "features/_library.tcss",
             "features/_library_panels.tcss",
+            "features/_library_rag_panels.tcss",
             "features/_library_prompt_studio.tcss",
             "features/_library_notes_panels.tcss",
             "features/_library_artifacts.tcss",
@@ -594,6 +603,27 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=("features/_workflows.tcss",),
         sheets={"workflows": "screen_feature_workflows.tcss"},
         prefixes={"workflows": ("workflow", "workflows", "-wide-viewport")},
+        pinned=frozenset(),
+    ),
+    # ADR-418 / ADR-097: defer Home-only (including Home Kanban column widget
+    # and picker modal) and Kanban-only (F9 board + modals) styles until first
+    # route visit so boot-parsed CSS stays within MAX_BOOT_PARSED_CSS_BYTES.
+    # 2026-12-24 (batch merge of the armed PRs): the prefix was `home-kanban`
+    # alone, so the rest of the Home vocabulary still rode the boot parse;
+    # with PR #4099, #4226, #4298 and #4326 merged too, boot CSS measured
+    # 609,308 B over the 608,090 B limit. Every `home-*` token is composed
+    # only by UI/Screens/home_screen.py and Widgets/Home/, so the whole
+    # vocabulary moves (606,428 B after).
+    ScreenOwnedSplit(
+        modules=("features/_home.tcss",),
+        sheets={"home": "screen_feature_home.tcss"},
+        prefixes={"home": ("home",)},
+        pinned=frozenset(),
+    ),
+    ScreenOwnedSplit(
+        modules=("features/_kanban.tcss",),
+        sheets={"kanban": "screen_feature_kanban.tcss"},
+        prefixes={"kanban": ("kanban",)},
         pinned=frozenset(),
     ),
     # Roleplay frame B1 (spec R18, G18): Roleplay's rules load on the first
@@ -687,6 +717,21 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=("features/_console.tcss",),
         sheets={"console_delete_receipt": "screen_modal_console_delete_receipt.tcss"},
         prefixes={"console_delete_receipt": ("console-delete-receipt",)},
+        pinned=frozenset(),
+    ),
+    # TASK-659.1: only Access details uses these selectors. Keep the pinned
+    # button in the initial status row by matching the dialog and screen only.
+    ScreenOwnedSplit(
+        modules=("features/_console_panels.tcss",),
+        sheets={"console_access": "screen_modal_console_access.tcss"},
+        prefixes={
+            "console_access": (
+                "console-access-dialog",
+                "console-access-screen",
+                "access",
+                "-wide-viewport",
+            ),
+        },
         pinned=frozenset(),
     ),
     # TASK-38932: only the Side Question modal composes these IDs. Its

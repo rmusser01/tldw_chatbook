@@ -178,6 +178,7 @@ async def save_lore_settings(
     even if Textual cancels the worker; a retired view gets captured-book feedback
     without changing its replacement's selection, controls, or version.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from ..Screens.personas_screen import _drain_async, _drain_to_thread
 
     screen._lore_settings_save_started = True
@@ -270,6 +271,7 @@ async def save_lore_settings(
     cancellation = None
     try:
         outcome = await _drain_to_thread(
+            run_finite_local_worker,
             persist, task_name="personas-lore-save-persist"
         )
         cancellation = outcome.cancellation

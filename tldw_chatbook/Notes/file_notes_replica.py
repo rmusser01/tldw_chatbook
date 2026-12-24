@@ -6,7 +6,7 @@ import codecs
 import hashlib
 import os
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -96,6 +96,7 @@ class FileNotesReplica:
         self.db_path = ":memory:" if self.is_memory_db else lexical_path(Path(db_path).expanduser())
         self._lock = RLock()
         self._connection = None
+        self._connection_epoch = 0
         core_access(self)  # Bind the file selector before either constructor stage.
         if not self.is_memory_db:
             from tldw_chatbook.Backup_Recovery.raw_participants import scope, mkdirs
@@ -130,6 +131,7 @@ class FileNotesReplica:
                 conn.close()
                 raise
             self._connection = conn
+            self._connection_epoch += 1
         return conn
 
     @contextmanager
@@ -248,6 +250,72 @@ class FileNotesReplica:
             if moved_from is not None:
                 self._delete_moved_source(cursor, root, moved_from)
         return content_hash
+
+    def _scan_search_rows(
+        self, root: str, observed_paths: Collection[str]
+    ) -> tuple[tuple[int, int], dict[str, int | None]]:
+        """Collect rowid hints for the scanned paths, recording duplicates."""
+        rowids: dict[str, int | None] = {}
+        with self._locked_connection():
+            connection = self._connection
+            epoch = self._connection_epoch
+            version = connection.execute("PRAGMA data_version").fetchone()[0]
+            for path, rowid in connection.execute(
+                "SELECT relative_path, rowid FROM files_fts WHERE root = ?", (root,)
+            ):
+                if path in observed_paths:
+                    rowids[path] = None if path in rowids else rowid
+        return (epoch, version), rowids
+
+    def _matches_scanned_file(
+        self,
+        root: str,
+        relative_path: str,
+        raw_bytes: bytes,
+        *,
+        content_hash: str,
+        decoded_text: str,
+        mtime_ns: int,
+        rowid: int,
+        version: int | tuple[int, int],
+    ) -> bool:
+        """Confirm both projections before skipping a scan's repair write."""
+        expected_epoch: int | None
+        if isinstance(version, tuple):
+            expected_epoch, data_version = version
+        else:
+            expected_epoch, data_version = None, version
+        with self._locked_connection():
+            if expected_epoch is not None and self._connection_epoch != expected_epoch:
+                return False
+            # Our connection's writers replace all FTS rows for a path. A
+            # commit on another connection can invalidate the uniqueness hint.
+            return (
+                self._connection.execute(
+                    """
+                SELECT 1
+                FROM files f JOIN files_fts idx ON idx.rowid = ?
+                WHERE f.root = ? AND f.relative_path = ? AND f.deleted_at IS NULL
+                  AND f.content_hash = ? AND f.size = ? AND f.mtime_ns = ?
+                  AND f.raw_bytes = ? AND f.decoded_text = ?
+                  AND idx.root = f.root AND idx.relative_path = f.relative_path
+                  AND idx.decoded_text = f.decoded_text
+                  AND (SELECT data_version FROM pragma_data_version) = ?
+                """,
+                    (
+                        rowid,
+                        root,
+                        relative_path,
+                        content_hash,
+                        len(raw_bytes),
+                        mtime_ns,
+                        raw_bytes,
+                        decoded_text,
+                        data_version,
+                    ),
+                ).fetchone()
+                is not None
+            )
 
     def get_bytes(self, root: str, relative_path: str) -> bytes | None:
         """Return exact current or tombstoned bytes for a path.

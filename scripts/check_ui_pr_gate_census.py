@@ -1693,6 +1693,35 @@ MINIMUM_FILES = 3335
 # buttons painted whole at 80x24) as three node ids of the node-split
 # recovery-reason file; 3335 + 3.
 MINIMUM_FILES = 3338
+# TASK-45821 (Kokoro voice mixer): the mix picker, mixer view and model, and mixer
+# navigation files join the tail; re-counted on dev ab2772b7c2 (3338 + 4).
+MINIMUM_FILES = 3342
+# TASK-45711 (2026-12-21): six mounted ConsoleWorkflowStatus verification
+# receipt & handoff UI pins added to scripts/ui_pr_gate_census.txt; 3338 + 6.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,344); the floor is the measured entry count.
+MINIMUM_FILES = 3348
+# TASK-45708 (rebased onto dev 542503f972, 2026-12-21): eight Feature Map proof
+# unit node ids (runtime invariants and CLI isolation); 3338 + 8.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,346); the floor is the measured entry count.
+MINIMUM_FILES = 3356
+# TASK-37360 / TASK-40969 / TASK-1378.3: append three retained-editing / Speech
+# ownership UI suites; 3338 + 3.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,341); the floor is the measured entry count.
+MINIMUM_FILES = 3359
+# TASK-47110 (2026-12-14), its reviews 1-4, TASK-47125 and TASK-47500,
+# rebased onto dev b62ea6090f (2026-12-21): lane the removal-window Pilots and
+# pins by node, the newly green files whole, and the MCP audit selection file
+# by node. No test leaves a lane. test_speech_profile_navigation.py stays
+# unlaned: ten of its tests fail on Linux CI (TASK-47545). 3338 + 25.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,363); the floor is the measured entry count.
+MINIMUM_FILES = 3384
+# TASK-45709 (rebased onto dev ea7c6ad61f, 2026-12-22): enroll
+# Tests/UI/test_pit_of_success_primitives.py in the UI PR gate; 3338 + 1.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,339); the floor is the measured entry count.
+MINIMUM_FILES = 3385
+# TASK-33621.79, TASK-40970, TASK-40971 (PR #3610): append 6 Console Stop and Library onboarding/rail checks; 3338 + 6.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,344); the floor is the measured entry count.
+MINIMUM_FILES = 3391
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

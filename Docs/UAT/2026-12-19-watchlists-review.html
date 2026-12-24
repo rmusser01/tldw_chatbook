@@ -1,0 +1,1235 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Watchlists • First briefing evidence</title>
+<style>
+:root{color:#142e34;background:#f5f6f0;font:17px/1.52 system-ui,sans-serif}
+body{max-width:1320px;margin:auto;padding:4vw}
+small,b{font:600 14px/1.6 ui-monospace,monospace;color:#006355;overflow-wrap:anywhere}
+h1,h2{line-height:1.16;letter-spacing:-.03em;margin:.45em 0 .3em}
+h1{font-size:clamp(2rem,4vw,3.6rem)} p{max-width:78ch;margin:.65em 0 1em}
+nav{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(350px,100%),1fr));gap:.24em 1.5em;margin:2em 0}
+a{color:#005a56;text-underline-offset:3px}nav a{padding:.35em 0;border-bottom:1px solid #c5d6d4;text-decoration:none}a:hover{text-decoration:underline}b{margin-right:10px}
+article{scroll-margin-top:10px;border-top:2px solid #387c73;padding:1.5em 0;margin-top:2em}
+pre{overflow:auto;background:#102328;color:#e2f4eb;border-radius:.5em;padding:1.4em;font:14px/1.22 Menlo,Consolas,monospace;font-variant-ligatures:none}
+mark{background:#ffdf8f;color:#14222d}a:focus-visible,pre:focus-visible{outline:3px solid #b54b18}
+summary{font-weight:650;cursor:pointer;color:#005a56}
+</style>
+<main id="index"><small>19 DEC 2026 &nbsp; / &nbsp; DEV &nbsp; b2b8d24ce4 &nbsp; / &nbsp; WATCHLISTS</small>
+<h1>From one feed to a daily briefing</h1>
+<p>These are the text cells painted by Chatbook in isolated terminal sessions. Gold highlights are review annotations. Scroll wide captures horizontally. Original colors and text styles are omitted. Focus identifiers above each capture come from the test driver.</p>
+<p>All sessions used synthetic RSS and model responses after general onboarding. The two restart tests used a controlled scheduler clock with automatic checks disabled and a second feed check supplied by the driver. Separate runs exercised the default hourly checks setting.</p>
+<details><summary>Inspect the forward Tab sequence at 80 × 24</summary><p>Each group starts at zero. The count reflects a forward Tab strategy, including a deliberate visit to the citation before scheduling. Alternate navigation can be shorter.</p><pre tabindex="0">tab 0 #wc-setup-briefing nav-home Region(x=0, y=0, width=9, height=3)
+tab 1 #wc-setup-briefing nav-console Region(x=9, y=0, width=14, height=3)
+tab 2 #wc-setup-briefing nav-library Region(x=23, y=0, width=12, height=3)
+tab 3 #wc-setup-briefing nav-personas Region(x=35, y=0, width=13, height=3)
+tab 4 #wc-setup-briefing nav-watchlists_collections Region(x=48, y=0, width=17, height=3)
+tab 5 #wc-setup-briefing nav-workflows Region(x=59, y=0, width=14, height=3)
+tab 6 #wc-setup-briefing nav-acp Region(x=62, y=0, width=8, height=3)
+tab 7 #wc-setup-briefing nav-lab Region(x=62, y=0, width=8, height=3)
+tab 8 #wc-setup-briefing nav-logs Region(x=61, y=0, width=9, height=3)
+tab 9 #wc-setup-briefing nav-settings Region(x=57, y=0, width=13, height=3)
+tab 10 #wc-setup-briefing nav-research Region(x=57, y=0, width=13, height=3)
+tab 11 #wc-setup-briefing nav-meetings Region(x=57, y=0, width=13, height=3)
+tab 12 #wc-setup-briefing nav-plugins Region(x=58, y=0, width=12, height=3)
+tab 13 #wc-setup-briefing nav-kanban Region(x=59, y=0, width=11, height=3)
+tab 14 #wc-setup-briefing nav-writing Region(x=57, y=0, width=13, height=3)
+tab 15 #wc-setup-briefing nav-calendar Region(x=56, y=0, width=14, height=3)
+tab 16 #wc-setup-briefing nav-overflow-hint Region(x=70, y=0, width=10, height=3)
+tab 17 #wc-setup-briefing watchlists-daily-report-demo Region(x=42, y=4, width=20, height=1)
+tab 18 #wc-setup-briefing watchlists-daily-report-banner-dismiss Region(x=63, y=4, width=16, height=1)
+tab 19 #wc-setup-briefing wl-tab-items Region(x=0, y=9, width=10, height=1)
+tab 20 #wc-setup-briefing wl-tab-sources Region(x=10, y=9, width=11, height=1)
+tab 21 #wc-setup-briefing wl-tab-runs Region(x=21, y=9, width=10, height=1)
+tab 22 #wc-setup-briefing wl-tab-rules Region(x=31, y=9, width=10, height=1)
+tab 23 #wc-setup-briefing wl-tab-notifications Region(x=41, y=9, width=17, height=1)
+tab 24 #wc-setup-briefing wl-tab-artifacts Region(x=58, y=9, width=13, height=1)
+tab 25 #wc-setup-briefing wl-tab-overview Region(x=71, y=9, width=12, height=1)
+tab 26 #wc-setup-briefing wc-setup-briefing Region(x=1, y=13, width=25, height=1)
+tab 0 #artifacts-input-add wl-tab-artifacts Region(x=58, y=7, width=13, height=1)
+tab 1 #artifacts-input-add wl-tab-overview Region(x=71, y=7, width=12, height=1)
+tab 2 #artifacts-input-add wl-region-left_rail Region(x=0, y=8, width=26, height=15)
+tab 3 #artifacts-input-add wl-tree-new Region(x=1, y=10, width=5, height=1)
+tab 4 #artifacts-input-add wl-tree-rename Region(x=6, y=10, width=8, height=1)
+tab 5 #artifacts-input-add wl-tree-delete Region(x=14, y=10, width=8, height=1)
+tab 6 #artifacts-input-add wl-tree-add-source Region(x=1, y=11, width=14, height=1)
+tab 7 #artifacts-input-add wl-tree-expand-root-all Region(x=1, y=13, width=3, height=1)
+tab 8 #artifacts-input-add wl-tree-node-all Region(x=4, y=13, width=16, height=1)
+tab 9 #artifacts-input-add wl-tree-expand-root-unassigned Region(x=1, y=14, width=3, height=1)
+tab 10 #artifacts-input-add wl-tree-node-unassigned Region(x=4, y=14, width=16, height=1)
+tab 11 #artifacts-input-add wl-tree-expand-root-unread Region(x=1, y=15, width=3, height=1)
+tab 12 #artifacts-input-add wl-tree-node-unread Region(x=4, y=15, width=16, height=1)
+tab 13 #artifacts-input-add wl-tree-node-today Region(x=1, y=16, width=16, height=1)
+tab 14 #artifacts-input-add wl-tree-node-starred Region(x=1, y=17, width=16, height=1)
+tab 15 #artifacts-input-add wl-tree-expand-1 Region(x=1, y=18, width=3, height=1)
+tab 16 #artifacts-input-add wl-tree-node-watchlist-1 Region(x=4, y=18, width=18, height=1)
+tab 17 #artifacts-input-add wl-grip-left_rail Region(x=26, y=8, width=5, height=15)
+tab 18 #artifacts-input-add wl-region-items Region(x=31, y=8, width=44, height=15)
+tab 19 #artifacts-input-add briefing-setup-back Region(x=34, y=15, width=16, height=1)
+tab 20 #artifacts-input-add artifacts-input-add Region(x=34, y=16, width=16, height=1)
+tab 0 #sources-create-submit sources-create-url Region(x=58, y=17, width=14, height=3)
+tab 1 #sources-create-submit sources-create-type Region(x=39, y=24, width=17, height=1)
+tab 2 #sources-create-submit sources-create-active Region(x=64, y=24, width=8, height=1)
+tab 3 #sources-create-submit sources-create-watchlist Region(x=44, y=25, width=10, height=2)
+tab 4 #sources-create-submit sources-create-new-watchlist Region(x=54, y=25, width=18, height=1)
+tab 5 #sources-create-submit sources-create-tags Region(x=39, y=26, width=1, height=1)
+tab 6 #sources-create-submit sources-create-frequency Region(x=63, y=26, width=16, height=1)
+tab 7 #sources-create-submit sources-create-submit Region(x=34, y=29, width=12, height=1)
+tab 0 #artifacts-input-check wl-tab-artifacts Region(x=58, y=7, width=13, height=1)
+tab 1 #artifacts-input-check wl-tab-overview Region(x=71, y=7, width=12, height=1)
+tab 2 #artifacts-input-check wl-region-left_rail Region(x=0, y=9, width=26, height=14)
+tab 3 #artifacts-input-check wl-tree-new Region(x=1, y=11, width=5, height=1)
+tab 4 #artifacts-input-check wl-tree-rename Region(x=6, y=11, width=8, height=1)
+tab 5 #artifacts-input-check wl-tree-delete Region(x=14, y=11, width=8, height=1)
+tab 6 #artifacts-input-check wl-tree-add-source Region(x=1, y=12, width=14, height=1)
+tab 7 #artifacts-input-check wl-tree-expand-root-all Region(x=1, y=14, width=3, height=1)
+tab 8 #artifacts-input-check wl-tree-node-all Region(x=4, y=14, width=16, height=1)
+tab 9 #artifacts-input-check wl-tree-expand-root-unassigned Region(x=1, y=15, width=3, height=1)
+tab 10 #artifacts-input-check wl-tree-node-unassigned Region(x=4, y=15, width=16, height=1)
+tab 11 #artifacts-input-check wl-tree-expand-root-unread Region(x=1, y=16, width=3, height=1)
+tab 12 #artifacts-input-check wl-tree-node-unread Region(x=4, y=16, width=16, height=1)
+tab 13 #artifacts-input-check wl-tree-node-today Region(x=1, y=17, width=16, height=1)
+tab 14 #artifacts-input-check wl-tree-node-starred Region(x=1, y=18, width=16, height=1)
+tab 15 #artifacts-input-check wl-tree-expand-1 Region(x=1, y=19, width=3, height=1)
+tab 16 #artifacts-input-check wl-tree-node-watchlist-1 Region(x=4, y=19, width=18, height=1)
+tab 17 #artifacts-input-check wl-grip-left_rail Region(x=26, y=9, width=5, height=14)
+tab 18 #artifacts-input-check wl-region-items Region(x=31, y=9, width=44, height=14)
+tab 19 #artifacts-input-check briefing-setup-back Region(x=34, y=16, width=16, height=1)
+tab 20 #artifacts-input-check artifacts-input-add Region(x=34, y=17, width=16, height=1)
+tab 21 #artifacts-input-check artifacts-input-link Region(x=50, y=17, width=16, height=1)
+tab 22 #artifacts-input-check artifacts-input-check Region(x=34, y=16, width=16, height=1)
+tab 0 #artifacts-edit-schedule artifacts-citations-table Region(x=33, y=16, width=37, height=3)
+tab 1 #artifacts-edit-schedule None Region(x=33, y=19, width=18, height=1)
+tab 2 #artifacts-edit-schedule artifacts-audio-requirements Region(x=33, y=15, width=37, height=6)
+tab 3 #artifacts-edit-schedule wl-grip-right_rail Region(x=75, y=11, width=5, height=12)
+tab 4 #artifacts-edit-schedule nav-home Region(x=0, y=0, width=9, height=3)
+tab 5 #artifacts-edit-schedule nav-console Region(x=9, y=0, width=14, height=3)
+tab 6 #artifacts-edit-schedule nav-library Region(x=23, y=0, width=12, height=3)
+tab 7 #artifacts-edit-schedule nav-personas Region(x=35, y=0, width=13, height=3)
+tab 8 #artifacts-edit-schedule nav-watchlists_collections Region(x=48, y=0, width=17, height=3)
+tab 9 #artifacts-edit-schedule nav-workflows Region(x=56, y=0, width=14, height=3)
+tab 10 #artifacts-edit-schedule nav-acp Region(x=62, y=0, width=8, height=3)
+tab 11 #artifacts-edit-schedule nav-lab Region(x=62, y=0, width=8, height=3)
+tab 12 #artifacts-edit-schedule nav-logs Region(x=61, y=0, width=9, height=3)
+tab 13 #artifacts-edit-schedule nav-settings Region(x=57, y=0, width=13, height=3)
+tab 14 #artifacts-edit-schedule nav-research Region(x=57, y=0, width=13, height=3)
+tab 15 #artifacts-edit-schedule nav-meetings Region(x=57, y=0, width=13, height=3)
+tab 16 #artifacts-edit-schedule nav-plugins Region(x=58, y=0, width=12, height=3)
+tab 17 #artifacts-edit-schedule nav-kanban Region(x=59, y=0, width=11, height=3)
+tab 18 #artifacts-edit-schedule nav-writing Region(x=57, y=0, width=13, height=3)
+tab 19 #artifacts-edit-schedule nav-calendar Region(x=56, y=0, width=14, height=3)
+tab 20 #artifacts-edit-schedule nav-overflow-hint Region(x=70, y=0, width=10, height=3)
+tab 21 #artifacts-edit-schedule watchlists-daily-report-demo Region(x=42, y=4, width=20, height=1)
+tab 22 #artifacts-edit-schedule watchlists-daily-report-banner-dismiss Region(x=63, y=4, width=16, height=1)
+tab 23 #artifacts-edit-schedule wl-tab-items Region(x=0, y=9, width=10, height=1)
+tab 24 #artifacts-edit-schedule wl-tab-sources Region(x=10, y=9, width=11, height=1)
+tab 25 #artifacts-edit-schedule wl-tab-runs Region(x=21, y=9, width=10, height=1)
+tab 26 #artifacts-edit-schedule wl-tab-rules Region(x=31, y=9, width=10, height=1)
+tab 27 #artifacts-edit-schedule wl-tab-notifications Region(x=41, y=9, width=17, height=1)
+tab 28 #artifacts-edit-schedule wl-tab-artifacts Region(x=58, y=9, width=13, height=1)
+tab 29 #artifacts-edit-schedule wl-tab-overview Region(x=71, y=9, width=12, height=1)
+tab 30 #artifacts-edit-schedule wl-region-left_rail Region(x=0, y=11, width=26, height=12)
+tab 31 #artifacts-edit-schedule wl-tree-new Region(x=1, y=13, width=5, height=1)
+tab 32 #artifacts-edit-schedule wl-tree-rename Region(x=6, y=13, width=8, height=1)
+tab 33 #artifacts-edit-schedule wl-tree-delete Region(x=14, y=13, width=8, height=1)
+tab 34 #artifacts-edit-schedule wl-tree-add-source Region(x=1, y=14, width=14, height=1)
+tab 35 #artifacts-edit-schedule wl-tree-expand-root-all Region(x=1, y=16, width=3, height=1)
+tab 36 #artifacts-edit-schedule wl-tree-node-all Region(x=4, y=16, width=16, height=1)
+tab 37 #artifacts-edit-schedule wl-tree-expand-root-unassigned Region(x=1, y=17, width=3, height=1)
+tab 38 #artifacts-edit-schedule wl-tree-node-unassigned Region(x=4, y=17, width=16, height=1)
+tab 39 #artifacts-edit-schedule wl-tree-expand-root-unread Region(x=1, y=18, width=3, height=1)
+tab 40 #artifacts-edit-schedule wl-tree-node-unread Region(x=4, y=18, width=16, height=1)
+tab 41 #artifacts-edit-schedule wl-tree-node-today Region(x=1, y=19, width=16, height=1)
+tab 42 #artifacts-edit-schedule wl-tree-node-starred Region(x=1, y=20, width=16, height=1)
+tab 43 #artifacts-edit-schedule wl-tree-expand-1 Region(x=1, y=21, width=3, height=1)
+tab 44 #artifacts-edit-schedule wl-tree-node-watchlist-1 Region(x=4, y=21, width=18, height=1)
+tab 45 #artifacts-edit-schedule wl-grip-left_rail Region(x=26, y=11, width=5, height=12)
+tab 46 #artifacts-edit-schedule wl-region-items Region(x=31, y=11, width=44, height=12)
+tab 47 #artifacts-edit-schedule artifacts-edit-schedule Region(x=34, y=17, width=19, height=1)</pre></details><nav aria-label="Captures"><a href="#e1"><b>01</b> The first visit</a><a href="#e2"><b>02</b> First visit in a small terminal</a><a href="#e3"><b>03</b> F1 from Read</a><a href="#e4"><b>04</b> A named list with no source</a><a href="#e5"><b>05</b> Feed and destination</a><a href="#e6"><b>06</b> Same draft at 80 columns</a><a href="#e7"><b>07</b> A feed before its first check</a><a href="#e8"><b>08</b> Review before using the model</a><a href="#e9"><b>09</b> Review in a short viewport</a><a href="#e10"><b>10</b> The first cited result</a><a href="#e11"><b>11</b> 08:00 in a named time zone</a><a href="#e12"><b>12</b> Same confirmation, less context</a><a href="#e13"><b>13</b> After confirming 08:00</a><a href="#e14"><b>14</b> Every 24 hours</a><a href="#e15"><b>15</b> After confirming the interval</a><a href="#e16"><b>16</b> Return through Schedules</a><a href="#e17"><b>17</b> Return after the rolling interval</a><a href="#e18"><b>18</b> Turning off one list</a><a href="#e19"><b>19</b> Create has keyboard focus outside the terminal</a><a href="#e20"><b>20</b> What is visible at the point of sending</a><a href="#e21"><b>21</b> Confirmation with hourly feed checks</a><a href="#e22"><b>22</b> Provider repair at 100 columns</a><a href="#e23"><b>23</b> Entering Schedule for the first time</a><a href="#e24"><b>24</b> Where did my schedule go?</a><a href="#e25"><b>25</b> Ctrl+5 after a restart</a><a href="#e26"><b>26</b> Then press 6 for Briefings</a><a href="#e27"><b>27</b> Review with automatic checks enabled</a><a href="#e28"><b>28</b> After one successful generation</a><a href="#e29"><b>29</b> Finish for now contradicts history</a></nav><article id="e1"><small>E01 &nbsp; / &nbsp; 160×42 · focus nav-home</small><h2>The first visit</h2><p>The main action and the explanation are clear. The empty results area still implies a failed search.</p><pre tabindex="0" aria-label="Terminal capture 1">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         <mark>Use example feeds…</mark>      Dismiss
+ Backend Local     ▼ Read: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet. Choose feeds, check for news and write your first summary.
+
+  <mark>Set up a daily briefing</mark>    New source     Import OPML
+
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────╮│    ╭─────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                ││    │Content                                                          ││
+│ New  Rename  Delete      ││    │  Read                                          ││    │                                                                 ││
+│ Add existing  Remove     ││    │                                                ││    │ Daily briefing                                                  ││
+│Counts: unread items      ││    │  Search items...                               ││    │                                                                 ││
+│ ▸  All sources  0        ││    │   Refresh All    ▼                             ││    │ 1. Name a Watchlist to group your feeds.                        ││
+│ ▸  Unassigned  0         ││    │                                                ││    │ 2. Check for new items and review what goes to your model.      ││
+│ ▸  All Unread  0         ││    │ 0 items in snapshot                            ││    │ 3. Generate one saved summary. Set a schedule separately in     ││
+│ Today  0                 ││    │                                                ││    │ Briefings (6).                                                  ││
+│ ★ Starred  0             ││    │ <mark>No matching items</mark>                              ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││&lt;---│                                                ││&lt;---│                                                                 ││&lt;---
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │ ● unread · ★ starred · ◆ queued for briefing   ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+│                          ││    │      Previous      Page 1         Next         ││    │                                                                 ││
+│                          ││    │                                                ││    │                                                                 ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────╯│    ╰─────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e2"><small>E02 &nbsp; / &nbsp; 80×24 · focus nav-home</small><h2>First visit in a small terminal</h2><p>The main action survives. The last tab and the instructions lose space.</p><pre tabindex="0" aria-label="Terminal capture 2">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 S  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses     Use example feeds…      Dismiss
+ model quota
+ Backend Local     ▼ Read: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    <mark>Overvie</mark>
+No Watchlists sources yet. Choose feeds, check for news and write your first
+summary.
+
+  <mark>Set up a daily briefing</mark>    New source     Import OPML
+
+│    │    ╭───────────────────────────────────────────────────────────────╮│
+│    │    │Content                                                        ││
+│    │    │                                                               ││
+│---&gt;│---&gt;│ Daily briefing                                                ││&lt;---
+│    │    │                                                               ││
+│    │    │ 1. Name a Watchlist to group your feeds.                      ││
+│    │    │ 2. Check for new items and review what goes to your model.    ││
+│    │    ╰───────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e3"><small>E03 &nbsp; / &nbsp; 160×42 · focus workbench-help-scroll</small><h2>F1 from Read</h2><p>The panel now names the task and separates fetching from writing.</p><pre tabindex="0" aria-label="Terminal capture 3">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+──────────────────────────────────────────╭──────────────────────────────────────────────────────────────────────────╮──────────────────────────────────────────
+ Watchlists | Monitored sources, runs, ale│                                                                          │
+ Set up a recurring daily brief · Uses mod│  Watchlists                                                              │     Use example feeds…      Dismiss
+ Backend Local     ▼ Read: local          │  <mark>First briefing</mark>:                                                         │
+                                          │  - Local → Read or 6 Briefings → Set up a daily briefing. Name a         │
+                                          │  Watchlist and add feeds. <mark>Check now</mark> fetches items. <mark>Generate first</mark>        │
+   Read     Sources     Runs     Rules    │  briefing writes one summary and may use paid quota.                     │
+No Watchlists sources yet. Choose feeds, c│  - 1=Read 2=Sources 3=Runs 4=Rules 5=Notifications 6=Briefings           │
+                                          │  7=Overview                                                              │
+  Set up a daily briefing    New source   │  Shortcuts:                                                              │
+                                          │  - j/k: Move between items                                               │
+╭──────────────────────────╮│    ╭────────│  - Space: Next unread                                                    │────────────────────────────────────╮│
+│Watchlists                ││    │        │  - m / s / o: Toggle read / star / open in browser                       │                                    ││
+│ New  Rename  Delete      ││    │  Read  │  - a / u: Mark all read / undo                                           │                                    ││
+│ Add existing  Remove     ││    │        │  - /: Search                                                             │                                    ││
+│Counts: unread items      ││    │  Search│  - r: Refresh all                                                        │                                    ││
+│ ▸  All sources  0        ││    │   Refre│  - Z: Article Focus                                                      │ your feeds.                        ││
+│ ▸  Unassigned  0         ││    │        │  - n: New source                                                         │eview what goes to your model.      ││
+│ ▸  All Unread  0         ││    │ 0 items│  - ?: Quick help                                                         │y. Set a schedule separately in     ││
+│ Today  0                 ││    │        │  - c / p: <mark>Check now</mark> / preview source                                     │                                    ││
+│ ★ Starred  0             ││    │ No matc│  - d: Delete / ignore                                                    │                                    ││
+│                          ││    │        │  - z: Toggle focused side pane                                           │                                    ││
+│                          ││    │        │  - [ / ]: Navigation / Inspector                                         │                                    ││
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││&lt;---│        │  │                                                                    │  │                                    ││&lt;---
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││    │        │  │                                                                    │  │                                    ││
+│                          ││    │        │  └────────────────────────────────────────────────────────────────────┘  │                                    ││
+│                          ││    │        │                                                                          │                                    ││
+│                          ││    │ ● unrea│       Close                                                              │                                    ││
+│                          ││    │        │                                                                          │                                    ││
+│                          ││    │      Pr╰──────────────────────────────────────────────────────────────────────────╯                                    ││
+│                          ││    │                                                ││    │                                                                 ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────╯│    ╰─────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e4"><small>E04 &nbsp; / &nbsp; 160×42 · focus wl-tab-artifacts</small><h2>A named list with no source</h2><p>The guide asks for a feed. History recommends a disabled action.</p><pre tabindex="0" aria-label="Terminal capture 4">   ╭───────────────╮
+ ‹ │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Daily briefing · Watchlist saved. Add a feed or link one you already follow. Scheduling is optional.                   ││
+│ ▸  All sources  0        ││    │        Back                                                                                                            ││
+│ ▸  Unassigned  0         ││    │      <mark>Add feed</mark>     Link existing                                                                                        ││
+│ ▸  All Unread  0         ││    │ Briefings for Morning Brief · written on this device, on request                                                       ││
+│ Today  0                 ││    │ Automatic feed checks are off in Settings. Use Check now.                                                              ││
+│ ★ Starred  0             ││    │ This Watchlist has no sources. Add a feed to continue.                                                                 ││
+│ ▸  Morning Brief  0      ││    │                                                                                                                        ││
+│                          ││    │   Generate first briefing  Reload history                                                                              ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                            ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││&lt;---│                                                                                                                        ││&lt;---
+│                          ││    │ ▊ No briefings yet. <mark>Press Generate</mark> to write one.                                                                       ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e5"><small>E05 &nbsp; / &nbsp; 160×42 · focus sources-create-url</small><h2>Feed and destination</h2><p>The destination is set. The model schedule has its own separate control later.</p><pre tabindex="0" aria-label="Terminal capture 5">   ╭───────────────╮
+ ‹ │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+No Watchlists sources yet.
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Sources                                                                                                               ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │  Search sources...                                                                New source  Add several…  Filters    ││
+│ ▸  All sources  0        ││    │      Preview        Check now      Import OPML     Export OPML                                                         ││
+│ ▸  Unassigned  0         ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▎     ┌───────────────────────────────────────────────────┐  ││
+│ ▸  All Unread  0         ││    │  Name ▊  City desk                                        ▎ URL │  https://example.org/news.xml                     │  ││
+│ Today  0                 ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▁▎     └───────────────────────────────────────────────────┘  ││
+│ ★ Starred  0             ││    │ RSS or Atom feeds use https://example.org/feed                                                                         ││
+│ ▸  <mark>Morning Brief</mark>  0      ││    │ Web page tracks changes at https://example.org/news                                                                    ││
+│                          ││    │  Type RSS                                                                                          ▼  Active           ││
+│                          ││    │  Watchlist <mark>Morning Brief</mark>                                                                         ▼   New Watchlist…    ││
+│                          ││    │  Tags Optional                                                                 <mark>Check this feed every</mark> Every 1h      ▼   ││
+│                          ││    │ <mark>Feed checks only.</mark> Schedule briefings separately.                                                                       ││
+│                          ││&lt;---│     Create       Cancel    Save before opening Settings.                                                               ││&lt;---
+│                          ││    │  Name  Type  Status  Last checked  Next check  Active                                                                  ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e6"><small>E06 &nbsp; / &nbsp; 80×24 · focus sources-create-url</small><h2>Same draft at 80 columns</h2><p>The partial address and cropped toolbar make the destination harder to verify at a glance.</p><pre tabindex="0" aria-label="Terminal capture 6">   ╭───────────────╮
+ ‹ │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Lo  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses     Use example feeds…      Dismiss
+ model quota
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+╭────────────────────────╮│    ╭──────────────────────────────────────────╮│
+│Watchlists              ││    │                                          ││
+│ New  Rename  Delete    ││    │  Sources                                 ││
+│ Add existing  Remove   ││    │                                          ││
+│Counts: unread items    ││    │  Search       New source  Add several…   ││
+│ ▸  All sources  0      ││&lt;---│      Preview        Check now      Imp   ││&lt;---
+│ ▸  Unassigned  0       ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▎     ┌────────────┐  ││
+│ ▸  All Unread  0       ││    │  Name ▊  <mark>City des</mark>  ▎ URL │  <mark>https://</mark>  │  ││
+│ Today  0               ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▎     └────────────┘  ││
+│ ★ Starred  0           ││    │ RSS or Atom feeds use                    ││
+│ ▸  Morning Brief  0    ││    │                                          ││
+╰────────────────────────╯│    ╰──────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e7"><small>E07 &nbsp; / &nbsp; 160×42 · focus wl-tab-artifacts</small><h2>A feed before its first check</h2><p>The app says which feed it will contact. No eligible items yet.</p><pre tabindex="0" aria-label="Terminal capture 7">   ╭───────────────╮
+ ‹ │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Daily briefing · Check now fetches feeds. Only Generate writes a briefing. Scheduling is optional.                     ││
+│ ▸  All sources  0        ││    │        Back                                                                                                            ││
+│ ▸  Unassigned  0         ││    │      Add feed     Link existing                                                                                        ││
+│ ▸  All Unread  0         ││    │ Briefings for Morning Brief · written on this device, on request. Provider · llama_cpp · guide-model — Configured,     ││
+│ Today  0                 ││    │ untested for this Watchlist. Sending titles, links, excerpts and changes can use paid API quota.                       ││
+│ ★ Starred  0             ││    │ Automatic feed checks are off in Settings. Use Check now.                                                              ││
+│ ▸  Morning Brief  0      ││    │ 0/1 feeds checked · 0 failed · Last check never · <mark>0 eligible</mark>. <mark>Check now to collect items.</mark> Check now contacts City      ││
+│                          ││    │ desk.                                                                                                                  ││
+│                          ││    │     Check now      Hide preview                                                                                        ││
+│                          ││    │ Auto + featured · Uncovered queued picks first. New arrivals after the last covered item. The first window covers      ││
+│                          ││    │ items added in the last 7 days.                                                                                        ││
+│                          ││&lt;---│ <mark>0 eligible</mark> · 0 featured · 0 omitted by the 40-item limit. Read status and stars do not affect selection.               ││&lt;---
+│                          ││    │   Generate first briefing  Reload history                                                                              ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                            ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ No briefings yet. <mark>Press Generate</mark> to write one.                                                                       ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e8"><small>E08 &nbsp; / &nbsp; 160×42 · focus wl-region-items</small><h2>Review before using the model</h2><p>The draft shows item selection, scope, provider, and the seven-day window before the first request.</p><pre tabindex="0" aria-label="Terminal capture 8">   ╭───────────────╮
+ ‹ │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Daily briefing · Review your items and model. Generating saves one briefing and marks these items as covered.          ││
+│ ▸  All sources  1        ││    │ Scheduling is optional.                                                                                                ││
+│ ▸  Unassigned  0         ││    │        Back                                                                                                            ││
+│ ▸  All Unread  1         ││    │      Add feed     Link existing                                                                                        ││
+│ Today  1                 ││    │ Briefings for Morning Brief · written on this device, on request. Provider · llama_cpp · guide-model — Configured,     ││
+│ ★ Starred  0             ││    │ untested for this Watchlist. Sending titles, links, excerpts and changes can use paid API quota.                       ││
+│ ▸  Morning Brief  1      ││    │ Automatic feed checks are off in Settings. Use Check now.                                                              ││
+│                          ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:21 · <mark>1 eligible</mark>. Preview inputs before generating.                  ││
+│                          ││    │    Hide preview                                                                                                        ││
+│                          ││    │ Auto + featured · Uncovered queued picks first. New arrivals after the last covered item. The first window covers      ││
+│                          ││    │ items added in the <mark>last 7 days</mark>.                                                                                        ││
+│                          ││&lt;---│ <mark>1 eligible</mark> · 0 featured · 0 omitted by the 40-item limit. Read status and stars do not affect selection.               ││&lt;---
+│                          ││    │ • <mark>City update 1</mark>                                                                                                        ││
+│                          ││    │   Generate first briefing  Reload history                                                                              ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                            ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ No briefings yet. Press Generate to write one.                                                                       ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e9"><small>E09 &nbsp; / &nbsp; 80×24 · focus wl-region-items</small><h2>Review in a short viewport</h2><p>With the feed check complete, the title and model remain below the fold in this view.</p><pre tabindex="0" aria-label="Terminal capture 9">   ╭───────────────╮
+ ‹ │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Lo  More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+Local Watchlists snapshot: Morning Brief (1 source)
+╭────────────────────────╮│    ┌──────────────────────────────────────────┐│
+│Watchlists              ││    │                                          ││
+│ New  Rename  Delete    ││    │  Briefings                               ││
+│ Add existing  Remove   ││    │                                          ││
+│Counts: unread items    ││    │ Daily briefing · <mark>Review your items</mark>       ││
+│ ▸  All sources  1      ││    │ and model. Generating saves one      ▁▁  ││
+│ ▸  Unassigned  0       ││&lt;---│ briefing and marks these items as        ││&lt;---
+│ ▸  All Unread  1       ││    │ covered. Scheduling is optional.         ││
+│ Today  1               ││    │        Back                              ││
+│ ★ Starred  0           ││    │      Add feed     Link existing          ││
+│ ▸  Morning Brief  1    ││    │ Briefings for Morning Brief · written    ││
+│                        ││    │ on this device, on request. Provider     ││
+│                        ││    │                                          ││
+╰────────────────────────╯│    └──────────────────────────────────────────┘│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e10"><small>E10 &nbsp; / &nbsp; 160×42 · focus #artifacts-reader</small><h2>The first cited result</h2><p>The result and its source are visible. Look at how many controls remain above the text.</p><pre tabindex="0" aria-label="Terminal capture 10">   ────╮
+ ‹ sts │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Automation: Off for this collection. Schedules run while the app is open. Last attempt: 2026-12-19 14:19 PST. Last     ││
+│ ▸  All sources  1        ││    │ text written: 2026-12-19 14:19 PST.                                                                                    ││
+│ ▸  Unassigned  0         ││    │   <mark>Schedule briefing</mark>                                                                                                    ││
+│ ▸  All Unread  1         ││    │ Briefings for Morning Brief · written on this device, on request. Provider · llama_cpp · guide-model — Configured.     ││
+│ Today  1                 ││    │ Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API quota.                      ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:19 · 0 eligible. No new items. Wait for new arrivals or schedule    ││
+│ ▸  Morning Brief  1      ││    │ anyway.                                                                                                                ││
+│                          ││    │   Set up a daily briefing  Preview inputs                                                                              ││
+│                          ││    │   Generate briefing  Reload history                                                                                    ││
+│                          ││    │  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                            ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││&lt;---│  Status    Window (local)              Items  Featured  Overflow  Created                                              ││&lt;---
+│                          ││    │  complete  Dec 12 14:19 – Today 14:19  1      0         0         Today 14:19                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ █ Local window · Dec 12 14:19 – Today 14:19 · complete                                                                 ││
+│                          ││    │ █ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ █                                                                                                                      ││
+│                          ││    │ █ <mark>Library hours, first edition</mark> [item 1]                                                                                ││
+│                          ││    │  Citation                                                                                            Status            ││
+│                          ││    │  [item 1] <mark>City update 1</mark>                                                                              Available         ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e11"><small>E11 &nbsp; / &nbsp; 160×42 · focus #briefing-schedule-save</small><h2>08:00 in a named time zone</h2><p>The saved value is still Off. This profile explicitly disables automatic feed checks.</p><pre tabindex="0" aria-label="Terminal capture 11">   ────╮
+ ‹ sts │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+            ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+   Read     │                                               Morning Brief · Schedule a text briefing                                               │
+Local Watchl│ Saved · Off                                                                                                                          │
+╭───────────│ <mark>Feed checks · off</mark> · 0 paused · Last checked 2026-12-19 14:19 PST                                                                     │──────╮│
+│Watchlists │ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic + featured                                                            │      ││
+│ New  Renam│ llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API     │      ││
+│ Add existi│ quota.                                                                                                                               │      ││
+│Counts: unr│ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off briefing in Briefings.                      │t     ││
+│ ▸  All sou│ Briefing schedule                                                                                                                    │      ││
+│ ▸  Unassig│ Daily at a local time                                                                                                                │      ││
+│ ▸  All Unr│ Local time (HH:MM)                                                                                                                   │.     ││
+│ Today  1  │ 08:00                                                                                                                                │      ││
+│ ★ Starred │ Time zone · open and type to search · stays fixed when you travel                                                                    │le    ││
+│ ▸  Morning│ America/Los_Angeles                                                                                                                  │      ││
+│           │ <mark>Next attempt</mark> · 2026-12-20 08:00 America/Los_Angeles                                                                                  │      ││
+│           │ Then, assuming it runs · 2026-12-21 08:00 America/Los_Angeles                                                                        │      ││
+│           │ <mark>Only while Chatbook is open</mark>. Reopen later that day to catch up once. Older days are skipped. Use the first repeated minute or the    │      ││
+│           │ next valid minute that day. Failed or quiet attempts use the slot. Manual attempts leave this time fixed.                            │      ││
+│           │ No new items. Quiet attempts write no text. Wait for new arrivals.                                                                   │      ││&lt;---
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                        Back      <mark>Schedule anyway</mark>                                                     │      ││
+│           │                                                                                                                                      │      ││
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e12"><small>E12 &nbsp; / &nbsp; 80×24 · focus briefing-schedule-save</small><h2>Same confirmation, less context</h2><p>Save has focus. The next two times fit. The app-open condition and quiet-attempt explanation fall outside the visible area.</p><pre tabindex="0" aria-label="Terminal capture 12">  ╭──────────────────────────────────────────────────────────────────────────╮
+ ‹│                Morning Brief · Schedule a text briefing                  │
+──│ Saved · Off                                                              │──
+ W│ Feed checks · off · 0 paused · Last checked 2026-12-19 14:21 PST         │
+ S│ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic +         │
+ m│ featured                                                                 │
+ B│ llama_cpp · guide-model — Configured. Last briefing used this pair.      │
+  │ Sending titles, links, excerpts and changes can use paid API quota.      │
+  │ Text in Watchlists → Morning Brief → Briefings and Library → Reports.    │
+  │ Stop with Turn off briefing in Briefings.                                │ie
+Lo│ Briefing schedule                                                        │
+╭─│ Daily at a local time                                                    │
+│W│ Local time (HH:MM)                                                       │
+│ │ 08:00                                                                    │
+│ │ Time zone · open and type to search · stays fixed when you travel      ▆ │
+│C│ America/Los_Angeles                                                      │
+│ │ <mark>Next attempt</mark> · 2026-12-20 08:00 America/Los_Angeles                      │--
+│ │ Then, assuming it runs · 2026-12-21 08:00 America/Los_Angeles            │
+│ │                                                                          │
+│ │                                                                          │
+│ │                          Back      <mark>Schedule anyway</mark>                       │
+│ │                                                                          │
+╰─╰──────────────────────────────────────────────────────────────────────────╯
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e13"><small>E13 &nbsp; / &nbsp; 160×42 · focus #artifacts-input-off</small><h2>After confirming 08:00</h2><p>Compare the active receipt with the setup and scheduling prompts below it.</p><pre tabindex="0" aria-label="Terminal capture 13">   ────╮
+ ‹ sts │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Automation: saved daily at 08:00 America/Los_Angeles for Morning Brief · <mark>active, <mark>schedule</mark>r reloaded</mark>. Schedules run     ││
+│ ▸  All sources  1        ││    │ while the app is open. Next attempt eligible at: 2026-12-20 08:00 America/Los_Angeles. Last attempt: 2026-12-19        ││
+│ ▸  Unassigned  0         ││    │ 14:19 PST. Last text written: 2026-12-19 14:19 PST.                                                                    ││
+│ ▸  All Unread  1         ││    │   Edit <mark>schedule</mark>   Turn off briefing   Open latest                                                                      ││
+│ Today  1                 ││    │ Briefings for Morning Brief · written on this device — <mark>schedule</mark>d daily at 08:00 America/Los_Angeles while the app      ││
+│ ★ Starred  0             ││    │ is open. Provider · llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links,         ││
+│ ▸  Morning Brief  1      ││    │ excerpts and changes can use paid API quota.                                                                           ││
+│  Open latest             ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:19 · 0 eligible. No new items. Wait for new arrivals or <mark>schedule</mark>    ││
+│                          ││    │ anyway.                                                                                                                ││
+│                          ││    │   <mark>Set up a daily briefing</mark>  Preview inputs                                                                              ││
+│                          ││    │   Generate briefing  Reload history                                                                                    ││
+│                          ││&lt;---│  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                            ││&lt;---
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status    Window (local)              Items  Featured  Overflow  Created                                              ││
+│                          ││    │  complete  Dec 12 14:19 – Today 14:19  1      0         0         Today 14:19                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ Local window · Dec 12 14:19 – Today 14:19 · complete                                                                 ││
+│                          ││    │ ▊ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │ ▊ Library hours, first edition [item 1]                                                                                ││
+│                          ││    │  Citation                                                                                          Status              ││
+│                          ││    │  [item 1] City update 1                                                                            Available           ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                            ▇▇  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e14"><small>E14 &nbsp; / &nbsp; 160×42 · focus #briefing-schedule-save</small><h2>Every 24 hours</h2><p>The rolling clock is anchored to the prior attempt. Compare with E11.</p><pre tabindex="0" aria-label="Terminal capture 14">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+            ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+   Read     │                                               Morning Brief · Schedule a text briefing                                               │
+Local Watchl│ Saved · Off                                                                                                                          │
+╭───────────│ Feed checks · off · 0 paused · Last checked 2026-12-19 14:23 PST                                                                     │──────╮│
+│Watchlists │ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic + featured                                                            │      ││
+│ New  Renam│ llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API     │      ││
+│ Add existi│ quota.                                                                                                                               │      ││
+│Counts: unr│ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off briefing in Briefings.                      │t     ││
+│ ▸  All sou│ Briefing schedule                                                                                                                    │      ││
+│ ▸  Unassig│ Rolling interval                                                                                                                     │      ││
+│ ▸  All Unr│ Elapsed time since the last attempt                                                                                                  │.     ││
+│ Today  1  │ <mark>Every 24 hours</mark>                                                                                                                       │      ││
+│ ★ Starred │ <mark>Next attempt</mark> · 2026-12-20 14:23 PST                                                                                                  │le    ││
+│ ▸  Morning│ Then, assuming it runs · 2026-12-21 14:23 PST                                                                                        │      ││
+│           │ Only while Chatbook is open. Reopen to catch up once. Each attempt, including manual generation, resets the interval.                │      ││
+│           │ No new items. Quiet attempts write no text. Wait for new arrivals.                                                                   │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││&lt;---
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                        Back      Schedule anyway                                                     │      ││
+│           │                                                                                                                                      │      ││
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e15"><small>E15 &nbsp; / &nbsp; 160×42 · focus #artifacts-input-off</small><h2>After confirming the interval</h2><p>The saved receipt agrees with the preview.</p><pre tabindex="0" aria-label="Terminal capture 15">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Automation: saved <mark>Every 24 hours</mark> for Morning Brief · active, scheduler reloaded. Schedules run while the app is        ││
+│ ▸  All sources  1        ││    │ open. <mark>Next attempt</mark> eligible at: 2026-12-20 14:23 PST. Last attempt: 2026-12-19 14:23 PST. Last text written:           ││
+│ ▸  Unassigned  0         ││    │ 2026-12-19 14:23 PST.                                                                                                  ││
+│ ▸  All Unread  1         ││    │   Edit schedule   Turn off briefing   Open latest                                                                      ││
+│ Today  1                 ││    │ Briefings for Morning Brief · written on this device — scheduled every 24 hours while the app is open. Provider ·      ││
+│ ★ Starred  0             ││    │ llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links, excerpts and changes can    ││
+│ ▸  Morning Brief  1      ││    │ use paid API quota.                                                                                                    ││
+│  Open latest             ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:23 · 0 eligible. No new items. Wait for new arrivals or schedule    ││
+│                          ││    │ anyway.                                                                                                                ││
+│                          ││    │   Set up a daily briefing  Preview inputs                                                                              ││
+│                          ││    │   Generate briefing  Reload history                                                                                    ││
+│                          ││&lt;---│  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                            ││&lt;---
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status    Window (local)              Items  Featured  Overflow  Created                                              ││
+│                          ││    │  complete  Dec 12 14:23 – Today 14:23  1      0         0         Today 14:23                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ Local window · Dec 12 14:23 – Today 14:23 · complete                                                                 ││
+│                          ││    │ ▊ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │ ▊ Library hours, first edition [item 1]                                                                                ││
+│                          ││    │  Citation                                                                                          Status              ││
+│                          ││    │  [item 1] City update 1                                                                            Available           ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                            ▇▇  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e16"><small>E16 &nbsp; / &nbsp; 235×52 · focus #artifacts-reader</small><h2>Return through Schedules</h2><p>The driver supplied a new feed item and advanced the scheduler clock. Manage briefings reopened the correct list.</p><pre tabindex="0" aria-label="Terminal capture 16">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                                                                                                   ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                                                                                                        ││
+│ Add existing  Remove     ││    │                                                                                                                                                                                                   ││
+│Counts: unread items      ││    │ Automation: daily at 08:00 America/Los_Angeles for Morning Brief · active. Schedules run while the app is open. Next attempt eligible at: 2026-12-21 08:00 America/Los_Angeles. Last attempt:     ││
+│ ▸  All sources  2        ││    │ 2026-12-20 08:03 PST. Last text written: 2026-12-20 08:03 PST.                                                                                                                                    ││
+│ ▸  Unassigned  0         ││    │   Edit schedule   Turn off briefing   Open latest                                                                                                                                                 ││
+│ ▸  All Unread  2         ││    │ Briefings for Morning Brief · written on this device — scheduled daily at 08:00 America/Los_Angeles while the app is open. Provider · llama_cpp · guide-model — Configured. Last briefing used    ││
+│ Today  2                 ││    │ this pair. Sending titles, links, excerpts and changes can use paid API quota.                                                                                                                    ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:20 · 0 eligible. No new items. Wait for new arrivals or schedule anyway.                                                                       ││
+│ ▸  Morning Brief  2      ││    │   Set up a daily briefing  Preview inputs                                                                                                                                                         ││
+│  Open latest             ││    │   Generate briefing  Reload history                                                                                                                                                               ││
+│                          ││    │  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                                                                                                       ││
+│                          ││    │ ▶ More briefing actions                                                                                                                                                                           ││
+│                          ││    │  Status    Window (local)              Items  Featured  Overflow  Created                                                                                                                         ││
+│                          ││    │  complete  Today 14:20 – Dec 20 08:03  1      0         0         Dec 20 08:03                                                                                                                    ││
+│                          ││    │  complete  Dec 12 14:19 – Today 14:19  1      0         0         Today 14:19                                                                                                                     ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │ █ Local window · Today 14:20 – Dec 20 08:03 · complete                                                                                                                                            ││
+│                          ││    │ █ Provider · llama_cpp/guide-model                                                                                                                                                                ││
+│                          ││&lt;---│ █                                                                                                                                                                                                 ││&lt;---
+│                          ││    │ █ Library hours, <mark>second edition</mark> [item 2]                                                                                                                                                          ││
+│                          ││    │  Citation                                                                                                                                                                       Status            ││
+│                          ││    │  [item 2] <mark>City update 2</mark>                                                                                                                                                         Available         ││
+│                          ││    │ ▶ Briefing details                                                                                                                                                                                ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both can use paid quota. Install the audio extra for pydub support. Create one in   ││
+│                          ││    │ ▊ Presets…                                                                                                                                                                                        ││
+│                          ││    │   Create audio script                                                                                                                                                                             ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+╰──────────────────────────╯│    ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e17"><small>E17 &nbsp; / &nbsp; 235×52 · focus #artifacts-reader</small><h2>Return after the rolling interval</h2><p>The same restart and scheduler exercise with the other clock.</p><pre tabindex="0" aria-label="Terminal capture 17">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                                                                                                   ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                                                                                                        ││
+│ Add existing  Remove     ││    │                                                                                                                                                                                                   ││
+│Counts: unread items      ││    │ Automation: Every 24 hours for Morning Brief · active. Schedules run while the app is open. Next attempt eligible at: 2026-12-21 14:26 PST. Last attempt: 2026-12-20 14:26 PST. Last text         ││
+│ ▸  All sources  2        ││    │ written: 2026-12-20 14:26 PST.                                                                                                                                                                    ││
+│ ▸  Unassigned  0         ││    │   Edit schedule   Turn off briefing   Open latest                                                                                                                                                 ││
+│ ▸  All Unread  2         ││    │ Briefings for Morning Brief · written on this device — scheduled every 24 hours while the app is open. Provider · llama_cpp · guide-model — Configured. Last briefing used this pair. Sending     ││
+│ Today  2                 ││    │ titles, links, excerpts and changes can use paid API quota.                                                                                                                                       ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:24 · 0 eligible. No new items. Wait for new arrivals or schedule anyway.                                                                       ││
+│ ▸  Morning Brief  2      ││    │   Set up a daily briefing  Preview inputs                                                                                                                                                         ││
+│  Open latest             ││    │   Generate briefing  Reload history                                                                                                                                                               ││
+│                          ││    │  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                                                                                                       ││
+│                          ││    │ ▶ More briefing actions                                                                                                                                                                           ││
+│                          ││    │  Status    Window (local)              Items  Featured  Overflow  Created                                                                                                                         ││
+│                          ││    │  complete  Today 14:24 – Dec 20 14:26  1      0         0         Dec 20 14:26                                                                                                                    ││
+│                          ││    │  complete  Dec 12 14:23 – Today 14:23  1      0         0         Today 14:23                                                                                                                     ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │ █ Local window · Today 14:24 – Dec 20 14:26 · complete                                                                                                                                            ││
+│                          ││    │ █ Provider · llama_cpp/guide-model                                                                                                                                                                ││
+│                          ││&lt;---│ █                                                                                                                                                                                                 ││&lt;---
+│                          ││    │ █ Library hours, <mark>second edition</mark> [item 2]                                                                                                                                                          ││
+│                          ││    │  Citation                                                                                                                                                                       Status            ││
+│                          ││    │  [item 2] <mark>City update 2</mark>                                                                                                                                                         Available         ││
+│                          ││    │ ▶ Briefing details                                                                                                                                                                                ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both can use paid quota. Install the audio extra for pydub support. Create one in   ││
+│                          ││    │ ▊ Presets…                                                                                                                                                                                        ││
+│                          ││    │   Create audio script                                                                                                                                                                             ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+╰──────────────────────────╯│    ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e18"><small>E18 &nbsp; / &nbsp; 100×30 · focus #briefing-schedule-save</small><h2>Turning off one list</h2><p>The dialog explains what stays. The test also verified the persisted history, active feed and membership.</p><pre tabindex="0" aria-label="Terminal capture 18">
+ ‹╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+──│                           Morning Brief · Schedule a text briefing                           │──
+ W│ Saved · daily at 08:00 America/Los_Angeles                                                   │
+ B│ Feed checks · off · 0 paused · Last checked 2026-12-19 14:20 PST                             │
+  │ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic + featured                    │
+  │ llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links,   │
+  │ excerpts and changes can use paid API quota.                                                 │
+Lo│ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off     │
+╭─│ briefing in Briefings.                                                                       │
+│W│ Briefing schedule                                                                            │
+│ │ Off · On request only                                                                        │
+│ │ On request only. <mark>Feed checks, membership</mark>, presets and history stay unchanged. A briefing     │
+│C│ already in progress can finish.                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │--
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                                                                              │
+│ │                                   Back      <mark>Turn off briefing</mark>                                │
+│ │                                                                                              │
+╰─╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e19"><small>E19 &nbsp; / &nbsp; Size(width=80, height=24) #sources-create-submit Region(x=34, y=29, width=12, height=1) visible=False</small><h2>Create has keyboard focus outside the terminal</h2><p>Automatic checks enabled. The focused button begins at row 29, counting from zero. The screen ends at row 23. Enter submits the feed.</p><pre tabindex="0" aria-label="Terminal capture 19">
+ ‹ rch  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses     Use example feeds…      Dismiss
+ model quota
+ Backend Local     ▼
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+No Watchlists sources yet.
+╭────────────────────────╮│    ╭──────────────────────────────────────────╮│
+│Watchlists              ││    │                                          ││
+│ New  Rename  Delete    ││    │  Sources                                 ││
+│ Add existing  Remove   ││    │                                          ││
+│Counts: unread items    ││    │  Search       New source  Add several…   ││
+│ ▸  All sources  0      ││&lt;---│      Preview        Check now      Imp   ││&lt;---
+│ ▸  Unassigned  0       ││    │       ▊▔▔▔▔▔▔▔▔▔▔▔▔▎     ▊▔▔▔▔▔▔▔▔▔▔▔▔▎  ││
+│ ▸  All Unread  0       ││    │  Name ▊  City des  ▎ URL ▊  https://  ▎  ││
+│ Today  0               ││    │       ▊▁▁▁▁▁▁▁▁▁▁▁▁▎     ▊▁▁▁▁▁▁▁▁▁▁▁▁▎  ││
+│ ★ Starred  0           ││    │ <mark>RSS or Atom feeds use</mark>                    ││
+│ ▸  Morning Brief  0    ││    │                                          ││
+╰────────────────────────╯│    ╰──────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e20"><small>E20 &nbsp; / &nbsp; Size(width=80, height=24) #artifacts-generate-button Region(x=34, y=16, width=25, height=1) visible=True</small><h2>What is visible at the point of sending</h2><p>The title and Generate action appear. Provider identity and possible quota use have scrolled away.</p><pre tabindex="0" aria-label="Terminal capture 20">
+ ‹ rch  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overvie
+Local Watchlists snapshot: Morning Brief (1 source)
+╭────────────────────────╮│    ╭──────────────────────────────────────────╮│
+│Watchlists              ││    │                                          ││
+│ New  Rename  Delete    ││    │  Briefings                               ││
+│ Add existing  Remove   ││    │                                          ││
+│Counts: unread items    ││    │ by the 40-item limit. Read status and    ││
+│ ▸  All sources  1      ││    │ stars do not affect selection.           ││
+│ ▸  Unassigned  0       ││&lt;---│ • City update 1                          ││&lt;---
+│ ▸  All Unread  1       ││    │   <mark>Generate first briefing</mark>  Reload hi     ││
+│ Today  1               ││    │ ▶ More briefing actions                  ││
+│ ★ Starred  0           ││    │  Status  Window (local)  Items  Featu▅▅  ││
+│ ▸  Morning Brief  1    ││    │                                          ││
+│                        ││    │                                      ▅▅  ││
+│                        ││    │                                          ││
+╰────────────────────────╯│    ╰──────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e21"><small>E21 &nbsp; / &nbsp; Size(width=80, height=24) #briefing-schedule-save Region(x=38, y=20, width=17, height=1) visible=True</small><h2>Confirmation with hourly feed checks</h2><p>This reproduces the missing context with polling enabled. The app-open and quiet-attempt caveats are outside the viewport.</p><pre tabindex="0" aria-label="Terminal capture 21">  ╭──────────────────────────────────────────────────────────────────────────╮
+ ‹│                Morning Brief · Schedule a text briefing                  │
+──│ Saved · Off                                                              │──
+ W│ Feed checks · <mark>every 1 hour</mark> · 0 paused · Last checked 2026-12-19 14:22    │
+ S│ PST                                                                      │
+ m│ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic +         │
+ B│ featured                                                                 │
+  │ llama_cpp · guide-model — Configured. Last briefing used this pair.      │
+  │ Sending titles, links, excerpts and changes can use paid API quota.      │
+  │ Text in Watchlists → Morning Brief → Briefings and Library → Reports.    │ie
+Lo│ Stop with Turn off briefing in Briefings.                                │
+╭─│ Briefing schedule                                                        │
+│W│ Daily at a local time                                                    │
+│ │ Local time (HH:MM)                                                     ▃ │
+│ │ 08:00                                                                    │
+│C│ Time zone · open and type to search · stays fixed when you travel        │
+│ │ America/Los_Angeles                                                      │--
+│ │ Next attempt · 2026-12-20 08:00 America/Los_Angeles                      │
+│ │                                                                          │
+│ │                                                                          │
+│ │                          Back      <mark>Schedule anyway</mark>                       │
+│ │                                                                          │
+╰─╰──────────────────────────────────────────────────────────────────────────╯
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e22"><small>E22 &nbsp; / &nbsp; Size(width=100, height=30) #artifacts-provider-settings Region(x=61, y=26, width=16, height=1) visible=True</small><h2>Provider repair at 100 columns</h2><p>Generate is gated. The specific cause is above the viewport while Open Settings has focus.</p><pre tabindex="0" aria-label="Terminal capture 22">   ╭───────────────╮
+ ‹ │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                            ││
+│ New  Rename  Delete      ││    │  Briefings                                                 ││
+│ Add existing  Remove     ││    │                                                            ││
+│Counts: unread items      ││    │ with Ctrl+5. Sending titles, links, excerpts and           ││
+│ ▸  All sources  1        ││    │ changes can use paid API quota.                            ││
+│ ▸  Unassigned  0         ││    │ Automatic feed checks are off in Settings. Use Check       ││
+│ ▸  All Unread  1         ││    │ now.                                                   ▂▂  ││
+│ Today  1                 ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:20 ·    ││
+│ ★ Starred  0             ││&lt;---│ 1 eligible. Preview inputs before generating.              ││&lt;---
+│ ▸  Morning Brief  1      ││    │    Hide preview                                            ││
+│                          ││    │ Auto + featured · Uncovered queued picks first. New        ││
+│                          ││    │ arrivals after the last covered item. The first window     ││
+│                          ││    │ covers items added in the last 7 days.                     ││
+│                          ││    │ 1 eligible · 0 featured · 0 omitted by the 40-item     ▃▃  ││
+│                          ││    │ limit. Read status and stars do not affect selection.      ││
+│                          ││    │ • City update 1                                            ││
+│                          ││    │   Generate first briefing  <mark>Open Settings</mark>   Reload hist     ││
+│                          ││    │                                                            ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e23"><small>E23 &nbsp; / &nbsp; 160×42 · focus briefing-schedule-kind</small><h2>Entering Schedule for the first time</h2><p>The user is starting a schedule. Its initial disabled action is Turn off briefing.</p><pre tabindex="0" aria-label="Terminal capture 23">   ────╮
+ ‹ sts │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar   More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+            ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+   Read     │                                               Morning Brief · Schedule a text briefing                                               │
+Local Watchl│ Saved · Off                                                                                                                          │
+╭───────────│ Feed checks · off · 0 paused · Last checked 2026-12-19 14:21 PST                                                                     │──────╮│
+│Watchlists │ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic + featured                                                            │      ││
+│ New  Renam│ llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API     │      ││
+│ Add existi│ quota.                                                                                                                               │      ││
+│Counts: unr│ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with <mark>Turn off briefing</mark> in Briefings.                      │t     ││
+│ ▸  All sou│ Briefing schedule                                                                                                                    │      ││
+│ ▸  Unassig│ Off · On request only                                                                                                                │      ││
+│ ▸  All Unr│ On request only. Feed checks, membership, presets and history stay unchanged. A briefing already in progress can finish.             │.     ││
+│ Today  1  │                                                                                                                                      │      ││
+│ ★ Starred │                                                                                                                                      │le    ││
+│ ▸  Morning│                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││&lt;---
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │ <mark>Already off</mark>. Choose a schedule to preview it.                                                                                        │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                       Back      <mark>Turn off briefing</mark>                                                    │      ││
+│           │                                                                                                                                      │      ││
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e24"><small>E24 &nbsp; / &nbsp; 235×52 · focus nav-home</small><h2>Where did my schedule go?</h2><p>A separate status line names one saved briefing. The empty general queue still promotes creating a task.</p><pre tabindex="0" aria-label="Terminal capture 24">                                                               ╭──────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay  ⌃5 Watchlists │ ⌃7 Schedules │ ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+┌─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│ Schedules                                                                                                                                                                                                                               │
+│ When scheduled tasks fire and recurring questions run.                                                                                                                                                                                  │
+│  Local only — no server connection                                                                                                                                                                                                      │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+Scheduler: live · last tick 0s ago
+Local Watchlist briefings · <mark>1 saved</mark>                                                                                                                                                                     <mark>Manage briefings</mark>   Library Reports
+┌─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                                                                                                                                                                                                                         │
+│ ┌───────────────────────────────────────────────────────────────────────────┐┌────────────────────────────────────────────────────────────────────────────────────────────────────┐┌──────────────────────────────────────────────────┐ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │ Schedule Queue                                        Create ▾   Results  ││ Task Detail                                                                                        ││ Inspector                                        │ │
+│ │ ─────────────────────────────────────────────────────                     ││ ────────────────────────────────────────────────────────────────────────────────────────────────── ││ ──────────────────────────────────────────────── │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │   All     Active   Paused   Completed                                     ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │  Filter: title or question…                                               ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                 <mark>No scheduled tasks yet in this queue.</mark> Press n to schedule a task.                  ││   Select a task to see sync, conflict, and run   │ │
+│ │    Title  Details                                                         ││                                                                                                    ││                     details.                     │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                         Follow in Console                                          ││                                                  │ │
+│ │                                                                           ││  Start or select a schedule run to enable Console follow.                                          ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ │                                                                           ││                                                                                                    ││                                                  │ │
+│ └───────────────────────────────────────────────────────────────────────────┘└────────────────────────────────────────────────────────────────────────────────────────────────────┘└──────────────────────────────────────────────────┘ │
+│                                                                                                                                                                                                                                         │
+└─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                                                                                                                                                                                              Conflicts
+ Local schedules — no scheduling server connected; sync is off.
+
+  1 all | 2 active | 3 paused | 4 completed | f cycle filter | / search | n create | p pause/resume | m move owner | r mark read | e edit | space toggle | d delete | x mark | s sync | a mark all read | F1 · F6 · Ctrl+P · Ctrl+Q</pre><a href="#index">Back to index ↑</a></article><article id="e25"><small>E25 &nbsp; / &nbsp; Size(width=235, height=52) · focus nav-home</small><h2>Ctrl+5 after a restart</h2><p>This profile has a rolling interval and automatic feed checks enabled. Open latest appears in the rail.</p><pre tabindex="0" aria-label="Terminal capture 25">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Read: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: All sources (1 source)
+╭──────────────────────────╮│    ╭────────────────────────────────────────────────╮│    ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                ││    │Content                                                                                                                                     ││
+│ New  Rename  Delete      ││    │  Read                                          ││    │Select a feed to display it here.                                                                                                           ││
+│ Add existing  Remove     ││    │                                                ││    │                                                                                                                                            ││
+│Counts: unread items      ││    │  Search items...                               ││    │                                                                                                                                            ││
+│ ▸  All sources  1        ││    │   Refresh All    ▼                             ││    │                                                                                                                                            ││
+│ ▸  Unassigned  0         ││    │                                                ││    │                                                                                                                                            ││
+│ ▸  All Unread  1         ││    │ 1 item in snapshot                             ││    │                                                                                                                                            ││
+│ Today  1                 ││    │                                                ││    │                                                                                                                                            ││
+│ ★ Starred  0             ││    │  Today                                         ││    │                                                                                                                                            ││
+│ ▸  Morning Brief  1      ││    │  ● City desk · 2:23 PM                         ││    │                                                                                                                                            ││
+│  <mark>Open latest</mark>             ││    │  City update 1                                 ││    │                                                                                                                                            ││
+│                          ││    │  Library opening hours for edition 1.          ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││&lt;---│                                                ││&lt;---│                                                                                                                                            ││&lt;---
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │ ● unread · ★ starred · ◆ queued for briefing   ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+│                          ││    │      Previous      Page 1         Next         ││    │                                                                                                                                            ││
+│                          ││    │                                                ││    │                                                                                                                                            ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e26"><small>E26 &nbsp; / &nbsp; Size(width=235, height=52) · focus nav-home</small><h2>Then press 6 for Briefings</h2><p>With All sources selected, the same view offers Open latest for Morning Brief and says there are no briefings.</p><pre tabindex="0" aria-label="Terminal capture 26">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Meetings  F8 Plugins  F9 Kanban  F10 Writing  F11 Calendar
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: All sources (1 source)
+╭──────────────────────────╮│    ╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮│
+│Watchlists                ││    │                                                                                                                                                                                                   ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                                                                                                        ││
+│ Add existing  Remove     ││    │                                                                                                                                                                                                   ││
+│Counts: unread items      ││    │ Automation: <mark>select a collection</mark> to inspect its schedule.                                                                                                                                          ││
+│ ▸  All sources  1        ││    │ Select a watchlist in the rail to see or write its briefings — a briefing covers one watchlist.                                                                                                   ││
+│ ▸  Unassigned  0         ││    │   Set up a daily briefing  New Watchlist                                                                                                                                                          ││
+│ ▸  All Unread  1         ││    │   Generate briefing  Reload history                                                                                                                                                               ││
+│ Today  1                 ││    │ ▶ More briefing actions                                                                                                                                                                           ││
+│ ★ Starred  0             ││    │  Status  Window (local)  Items  Featured  Overflow  Created                                                                                                                                       ││
+│ ▸  Morning Brief  1      ││    │                                                                                                                                                                                                   ││
+│  <mark>Open latest</mark>             ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │ ▊ <mark>No briefings yet.</mark> Press Generate to write one.                                                                                                                                                  ││
+│                          ││    │ ▊                                                                                                                                                                                                 ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││&lt;---│                                                                                                                                                                                                   ││&lt;---
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+│                          ││    │                                                                                                                                                                                                   ││
+╰──────────────────────────╯│    ╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e27"><small>E27 &nbsp; / &nbsp; 160×42 · focus #briefing-schedule-save</small><h2>Review with automatic checks enabled</h2><p>Hourly checks are the default for this feed. The rolling interval is a separate decision.</p><pre tabindex="0" aria-label="Terminal capture 27">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+            ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+   Read     │                                               Morning Brief · Schedule a text briefing                                               │
+Local Watchl│ Saved · Off                                                                                                                          │
+╭───────────│ Feed checks · <mark>every 1 hour</mark> · 0 paused · Last checked 2026-12-19 14:23 PST                                                            │──────╮│
+│Watchlists │ 1 of 1 feeds checked · 0 failed · 0 eligible items · Automatic + featured                                                            │      ││
+│ New  Renam│ llama_cpp · guide-model — Configured. Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API     │      ││
+│ Add existi│ quota.                                                                                                                               │      ││
+│Counts: unr│ Text in Watchlists → Morning Brief → Briefings and Library → Reports. Stop with Turn off briefing in Briefings.                      │t     ││
+│ ▸  All sou│ Briefing schedule                                                                                                                    │      ││
+│ ▸  Unassig│ Rolling interval                                                                                                                     │      ││
+│ ▸  All Unr│ Elapsed time since the last attempt                                                                                                  │.     ││
+│ Today  1  │ <mark>Every 24 hours</mark>                                                                                                                       │      ││
+│ ★ Starred │ Next attempt · 2026-12-20 14:23 PST                                                                                                  │le    ││
+│ ▸  Morning│ Then, assuming it runs · 2026-12-21 14:23 PST                                                                                        │      ││
+│           │ Only while Chatbook is open. Reopen to catch up once. Each attempt, including manual generation, resets the interval.                │      ││
+│           │ No new items. Quiet attempts write no text. Wait for new arrivals.                                                                   │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││&lt;---
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                                                                                                      │      ││
+│           │                                                        Back      Schedule anyway                                                     │      ││
+│           │                                                                                                                                      │      ││
+│           ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯      ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e28"><small>E28 &nbsp; / &nbsp; 160×42 · focus wl-region-items</small><h2>After one successful generation</h2><p>With default polling enabled, a completed first briefing leads to No new items, Open latest and Finish for now.</p><pre tabindex="0" aria-label="Terminal capture 28">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Daily briefing · <mark>No new items</mark>. Schedule future attempts or finish for now. Scheduling is optional.                     ││
+│ ▸  All sources  1        ││    │        Back        Open latest    <mark>Finish for now</mark>                                                                       ││
+│ ▸  Unassigned  0         ││    │      Add feed     Link existing                                                                                        ││
+│ ▸  All Unread  1         ││    │   Schedule briefing                                                                                                    ││
+│ Today  1                 ││    │ Briefings for Morning Brief · written on this device, on request. Provider · llama_cpp · guide-model — Configured.     ││
+│ ★ Starred  0             ││    │ Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API quota.                      ││
+│ ▸  Morning Brief  1      ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:25 · 0 eligible. <mark>No new items</mark>. Check again later.                   ││
+│                          ││    │    Hide preview                                                                                                        ││
+│                          ││    │ Auto + featured · Uncovered queued picks first. New arrivals after the last covered item. The first window covers      ││
+│                          ││    │ items added in the last 7 days.                                                                                        ││
+│                          ││    │ 0 eligible · 0 featured · 0 omitted by the 40-item limit. Read status and stars do not affect selection.               ││
+│                          ││&lt;---│   Generate briefing  Reload history                                                                                    ││&lt;---
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││    │  Status    Window (local)              Items  Featured  Overflow  Created                                              ││
+│                          ││    │  <mark>complete</mark>  Dec 12 14:25 – Today 14:25  1      0         0         Today 14:25                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ Local window · Dec 12 14:25 – Today 14:25 · <mark>complete</mark>                                                                 ││
+│                          ││    │ ▊ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │ ▊ Library hours, first edition [item 1]                                                                                ││
+│                          ││    │  Citation                                                                                          Status              ││
+│                          ││    │  [item 1] City update 1                                                                            Available           ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Open latest to choose a preset.                   ▇▇  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article><article id="e29"><small>E29 &nbsp; / &nbsp; 160×42 · focus wl-region-items</small><h2>Finish for now contradicts history</h2><p>The app sent the following text to its notification handler when Finish for now was clicked. “No new items. Check again later. No briefing or schedule was created.” The observer forwarded the call unchanged. The notice is not visible in this capture. The database held one complete row after one model call.</p><pre tabindex="0" aria-label="Terminal capture 29">                                                ╭───────────────╮
+ ⌃1 Home  ⌃2 Console    ⌃3 Library  ⌃4 Roleplay │ ⌃5 Watchlists │ ⌃7 Schedules  ⌃8 Workflows  ⌃0 ACP  F2 Lab  F3 Logs  F4 Settings  F5 Research  F7 Me  More ▾
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Watchlists | Monitored sources, runs, alerts, recovery
+ Set up a recurring daily brief · Uses model quota                                                                         Use example feeds…      Dismiss
+ Backend Local     ▼ Briefings: local
+
+
+   Read     Sources     Runs     Rules     Notifications    Briefings    Overview
+Local Watchlists snapshot: Morning Brief (1 source)
+╭──────────────────────────╮│    ┌────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐│
+│Watchlists                ││    │                                                                                                                        ││
+│ New  Rename  Delete      ││    │  Briefings                                                                                                             ││
+│ Add existing  Remove     ││    │                                                                                                                        ││
+│Counts: unread items      ││    │ Automation: Off for this collection. Schedules run while the app is open. Last attempt: 2026-12-19 14:25 PST. Last     ││
+│ ▸  All sources  1        ││    │ text written: 2026-12-19 14:25 PST.                                                                                    ││
+│ ▸  Unassigned  0         ││    │   Schedule briefing                                                                                                    ││
+│ ▸  All Unread  1         ││    │ Briefings for Morning Brief · written on this device, on request. Provider · llama_cpp · guide-model — Configured.     ││
+│ Today  1                 ││    │ Last briefing used this pair. Sending titles, links, excerpts and changes can use paid API quota.                      ││
+│ ★ Starred  0             ││    │ 1/1 feeds checked · 0 failed · Last check Today 14:25 · 0 eligible. No new items. Wait for new arrivals or schedule    ││
+│ ▸  Morning Brief  1      ││    │ anyway.                                                                                                                ││
+│                          ││    │   Set up a daily briefing  Preview inputs                                                                              ││
+│                          ││    │   Generate briefing  Reload history                                                                                    ││
+│                          ││    │  Mode Auto + featured         ▼ Preset App default           ▼     Presets…                                            ││
+│                          ││    │ ▶ More briefing actions                                                                                                ││
+│                          ││&lt;---│  Status    Window (local)              Items  Featured  Overflow  Created                                              ││&lt;---
+│                          ││    │  <mark>complete</mark>  Dec 12 14:25 – Today 14:25  1      0         0         Today 14:25                                          ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │                                                                                                                        ││
+│                          ││    │ ▊ Local window · Dec 12 14:25 – Today 14:25 · <mark>complete</mark>                                                                 ││
+│                          ││    │ ▊ Provider · llama_cpp/guide-model                                                                                     ││
+│                          ││    │ ▊                                                                                                                      ││
+│                          ││    │ ▊ Library hours, <mark>first edition</mark> [item 1]                                                                                ││
+│                          ││    │  Citation                                                                                            Status            ││
+│                          ││    │  [item 1] City update 1                                                                              Available         ││
+│                          ││    │ ▶ Briefing details                                                                                                     ││
+│                          ││    │ ▊ Schedules write text only. Optional scripts need a speaker preset. Audio needs a voice profile per speaker. Both     ││
+│                          ││    │ ▊ can use paid quota. Install the audio extra for pydub support. Create one in Presets…                                ││
+│                          ││    │   Create audio script                                                                                                  ││
+│                          ││    │                                                                                                                        ││
+╰──────────────────────────╯│    └────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘│
+  F1 help · F6 next pane · Ctrl+P palette · Ctrl+Q quit</pre><a href="#index">Back to index ↑</a></article></main></html>

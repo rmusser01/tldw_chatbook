@@ -1068,6 +1068,8 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         A submit from an earlier render is dropped. Only the repaint after a
         rename is ``is_mounted``-guarded.
         """
+        from functools import partial
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         event.stop()
         target = rendered_target(self._speaker_inputs, event.input)
         if target is None:
@@ -1088,7 +1090,16 @@ class LibraryMediaViewer(PostRecomposeCallback, Vertical):
         # mid-rename must not retarget the write. The legend the user typed
         # into belongs to this id, so the rename lands on it either way.
         self.run_worker(
-            lambda: self._rename_speaker_off_thread(media_id, cluster_id, name),
+            partial(
+                run_finite_local_worker,
+                self._rename_speaker_off_thread,
+                media_id,
+                cluster_id,
+                name,
+            ),
+            # The partial has no __name__ (the lambda this replaced was
+            # "<lambda>"); name the worker after the work it runs.
+            name="_rename_speaker_off_thread",
             group="library-media-speaker-rename",
             thread=True,
             exclusive=True,

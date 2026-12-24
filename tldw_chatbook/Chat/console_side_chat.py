@@ -7,7 +7,7 @@ no parent store, tool execution or persistence dependencies.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -16,9 +16,16 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleProviderSelection,
     ConsoleWorkspaceContext,
 )
+from tldw_chatbook.Chat.console_side_chat_advisor import (
+    AdvisorChoice,
+    AdvisorReview,
+    advisor_accounting,
+    configured_advisors,
+)
 from tldw_chatbook.Chat.console_side_chat_context import (
     SideChatSnapshot,
     capture_side_chat_snapshot,
+    side_chat_endpoint,
 )
 from tldw_chatbook.config import DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE
 
@@ -26,6 +33,7 @@ __all__ = [
     "DEFAULT_CONSOLE_SIDECHAT_PROMPT_TEMPLATE",
     "SIDE_CHAT_BUFFER_CAP",
     "SIDE_CHAT_SYSTEM_PROMPT",
+    "AdvisorChoice",
     "ConsoleSideChatService",
     "SideChatOutcome",
     "SideChatSnapshot",
@@ -56,6 +64,8 @@ class SideChatOutcome:
     model: str
     status: str  # "complete" | "cancelled" | "provider_error"
     error: str = ""
+    accounting: str = ""
+    retry_without_streaming: bool = False
 
 
 def render_prompt(template: str, selection: str) -> str:
@@ -138,8 +148,26 @@ class ConsoleSideChatService:
     drive ``run`` from a modal and keep ownership of the message list.
     """
 
-    def __init__(self, gateway: Any) -> None:
+    def __init__(
+        self,
+        gateway: Any,
+        *,
+        advisor_config: Callable[[], Mapping[str, object]] | None = None,
+    ) -> None:
         self.gateway = gateway
+        self._advisor_config = advisor_config or (lambda: {})
+
+    def advisor_choices(self) -> tuple[AdvisorChoice, ...]:
+        """List configured pairs without probing providers or changing the session."""
+        return tuple(dict.fromkeys(configured_advisors(self._advisor_config())))
+
+    def _advisor_endpoint(
+        self, advisor: AdvisorChoice, selection: ConsoleProviderSelection
+    ) -> str | None:
+        config = self._advisor_config()
+        if advisor not in configured_advisors(config):
+            raise ChatProviderError("This advisor is no longer configured.")
+        return side_chat_endpoint(selection, config)
 
     async def run(
         self,
@@ -150,13 +178,34 @@ class ConsoleSideChatService:
         sidechat_model: str = "",
         snapshot: SideChatSnapshot | None = None,
         origin_is_current: Callable[[], bool] | None = None,
+        advisor: AdvisorChoice | None = None,
+        review_advisor: AdvisorReview | None = None,
+        advisor_streaming: bool = True,
     ) -> AsyncIterator[str | SideChatContextNotice | SideChatOutcome]:
         """Stream one side-chat completion.
 
-        Yields a context notice for a prepared snapshot, then visible text
-        deltas and a terminal outcome. The caller retains the snapshot for retry.
+        Ordinary sends yield a context notice. Advisors require explicit review
+        of that notice and the included history before any generation. Both
+        paths yield visible text deltas and a terminal outcome.
         """
-        selection = _build_selection(provider_selection, sidechat_model)
+        if advisor is not None:
+            if provider_selection is None or snapshot is None or review_advisor is None:
+                yield SideChatOutcome(
+                    "",
+                    advisor.provider,
+                    advisor.model,
+                    "provider_error",
+                    "Reopen the side question to review this consultation.",
+                )
+                return
+            selection = ConsoleProviderSelection(
+                provider=advisor.provider,
+                explicit_model=advisor.model,
+                workspace_context=provider_selection.workspace_context,
+                streaming=advisor_streaming,
+            )
+        else:
+            selection = _build_selection(provider_selection, sidechat_model)
         if selection is None:
             yield SideChatOutcome(
                 text="",
@@ -170,11 +219,41 @@ class ConsoleSideChatService:
         provider = selection.provider
         model = selection.explicit_model or ""
         reply = ""
+        signals = None
+        endpoint = None
+        retry_without_streaming = False
+
+        async def accounting(*, partial: bool) -> str:
+            if signals is None or advisor is None:
+                return ""
+            return await asyncio.to_thread(
+                advisor_accounting, signals, advisor, partial=partial
+            )
 
         async def require_origin() -> None:
             if origin_is_current is not None and not origin_is_current():
                 raise ChatProviderError(
                     "The originating conversation is no longer active."
+                )
+
+        async def require_dispatch() -> None:
+            await require_origin()
+            if (
+                advisor is not None
+                and self._advisor_endpoint(advisor, selection) != endpoint
+            ):
+                raise ChatProviderError(
+                    "The advisor configuration changed. Reopen the side question."
+                )
+
+        async def require_fallback() -> None:
+            nonlocal retry_without_streaming
+            await require_dispatch()
+            if advisor is not None:
+                # A server can ignore the stream flag and still bill the first call.
+                retry_without_streaming = True
+                raise ChatProviderError(
+                    "No readable advisor stream. Retry to review a new request without streaming."
                 )
 
         try:
@@ -188,6 +267,8 @@ class ConsoleSideChatService:
                 )
             ):
                 raise ChatProviderError("The originating workspace has changed.")
+            if advisor is not None:
+                endpoint = self._advisor_endpoint(advisor, selection)
             resolution = await self.gateway.resolve_for_send(selection)
             provider = str(getattr(resolution, "provider", "") or "")
             model = str(getattr(resolution, "model", "") or "").strip()
@@ -204,6 +285,14 @@ class ConsoleSideChatService:
                     or "Choose a ready provider and model, then reopen the side chat.",
                 )
                 return
+            if advisor is not None:
+                provider = getattr(resolution, "selected_provider", "") or provider
+                if (provider, model) != (advisor.provider, advisor.model):
+                    raise ChatProviderError(
+                        "The selected advisor is unavailable. Choose another advisor."
+                    )
+                if getattr(resolution, "request_retries", None):
+                    resolution = replace(resolution, request_retries=0)
             await require_origin()
             history = ()
             if (
@@ -237,21 +326,41 @@ class ConsoleSideChatService:
                         "Shorten the question or selection."
                     )
                 await require_origin()
-                yield _context_notice(snapshot, resolution, request, len(history))
-            await require_origin()
+                notice = _context_notice(snapshot, resolution, request, len(history))
+                if advisor is None:
+                    yield notice
+                else:
+                    from .console_provider_gateway import ConsoleProviderStreamSignals
+
+                    assert review_advisor is not None
+                    summary = notice.summary
+                    if not advisor_streaming:
+                        summary += " New request without streaming."
+                    if not await review_advisor(
+                        summary, history[request.dropped_messages :]
+                    ):
+                        yield SideChatOutcome("", provider, model, "cancelled")
+                        return
+                    signals = ConsoleProviderStreamSignals()
+            await require_dispatch()
             async for item in self.gateway.stream_chat(
                 resolution,
                 request,
                 route=None,
                 ephemeral=True,
-                before_provider_dispatch=require_origin,
-                before_fallback_dispatch=require_origin,
+                before_provider_dispatch=require_dispatch,
+                before_fallback_dispatch=require_fallback,
+                **({"signals": signals} if signals is not None else {}),
             ):
                 if not isinstance(item, str):
                     continue  # non-str items (tool calls) are not side-chat text
+                if signals is not None and signals.synthetic_fallback_emitted:
+                    raise ChatProviderError("The advisor returned no answer.")
                 reply = cap_reply_buffer(reply + item)
                 yield item
-        except ChatAPIError as exc:
+            if advisor is not None and not reply.strip():
+                raise ChatProviderError("The advisor returned no answer.")
+        except (ChatAPIError, TimeoutError) as exc:
             # Keep any already-streamed deltas in the outcome: the modal
             # renders outcome.text as the final reply, so text="" would wipe
             # a partial answer the user was reading mid-stream.
@@ -260,7 +369,13 @@ class ConsoleSideChatService:
                 provider=provider,
                 model=model,
                 status="provider_error",
-                error=exc.console_copy or str(exc),
+                error=(exc.console_copy or str(exc))
+                if isinstance(exc, ChatAPIError)
+                else (
+                    "Advisor request timed out." if advisor else "Side chat timed out."
+                ),
+                accounting=await accounting(partial=True),
+                retry_without_streaming=retry_without_streaming,
             )
             return
         except asyncio.CancelledError:
@@ -269,6 +384,7 @@ class ConsoleSideChatService:
                 provider=provider,
                 model=model,
                 status="cancelled",
+                accounting=await accounting(partial=True),
             )
             raise
 
@@ -277,4 +393,5 @@ class ConsoleSideChatService:
             provider=provider,
             model=model,
             status="complete",
+            accounting=await accounting(partial=False),
         )

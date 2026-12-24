@@ -3704,7 +3704,11 @@ async def test_watchlists_other_filter_strip_controls_are_visible(size):
     UAT does not have to find them a second time.
     """
     app = _build_test_app()
-    app.watchlist_scope_service = StaticWatchlistsScopeService([])
+    # PR 4299 hides the Items pane while an empty local reader shows its
+    # first-run guide, so this toolbar needs one source to be on screen.
+    app.watchlist_scope_service = StaticWatchlistsScopeService(
+        [{"id": 1, "title": "Feed one", "status": "active"}]
+    )
     host = _visual_destination_harness(app, "watchlists_collections")
 
     async with host.run_test(size=size) as pilot:

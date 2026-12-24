@@ -881,6 +881,7 @@ async def test_open_briefing_preset_manager_passes_built_options_to_the_modal():
         screen.run_worker(
             screen._open_briefing_preset_manager(),
             exclusive=True,
+            group="open-briefing-presets",
             name="open-briefing-presets",
         )
         modal = await _wait_for_screen_type(host, BriefingPresetModal, pilot)
@@ -904,6 +905,7 @@ async def test_open_briefing_preset_manager_reloads_presets_only_when_something_
         screen.run_worker(
             screen._open_briefing_preset_manager(),
             exclusive=True,
+            group="open-briefing-presets",
             name="open-briefing-presets",
         )
         modal = await _wait_for_screen_type(host, BriefingPresetModal, pilot)
@@ -931,6 +933,7 @@ async def test_open_briefing_preset_manager_leaves_preset_list_untouched_when_ca
         screen.run_worker(
             screen._open_briefing_preset_manager(),
             exclusive=True,
+            group="open-briefing-presets",
             name="open-briefing-presets",
         )
         await _wait_for_screen_type(host, BriefingPresetModal, pilot)

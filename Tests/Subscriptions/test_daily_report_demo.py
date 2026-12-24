@@ -11,6 +11,7 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 
@@ -366,30 +367,45 @@ async def test_run_demo_detached_rejects_a_second_start_and_seeds_once(
     tmp_path, monkeypatch
 ):
     """Qodo #10/#11: double CTA activation must not double-seed."""
-    import threading
+    from tldw_chatbook.Subscriptions import monitoring_engine
 
-    release = threading.Event()
+    chat = Mock(wraps=_FakeChat())
+    service, db, spy = _service(tmp_path, monkeypatch, chat=chat)
+    consent = daily_report_demo.resolve_demo_consent(db)
+    assert consent.available and not consent.existing
+    fetch = monitoring_engine.guarded_fetch_httpx_async  # fake RSS from _service
+    fetching = asyncio.get_running_loop().create_future()
+    release = asyncio.Event()
+    urls = []
 
-    class _BlockingChat:
-        """Fast until first call, then parked until the test releases it."""
+    async def gated_fetch(url, **kwargs):
+        urls.append(url)
+        if len(urls) == 1:
+            fetching.set_result(url)
+        await release.wait()
+        return await fetch(url, **kwargs)
 
-        def __call__(self, **kwargs):
-            release.wait(timeout=10)
-            return "## Daily Brief\n\nOne story [item 1].\n"
-
-    service, db, spy = _service(tmp_path, monkeypatch, chat=_BlockingChat())
-
-    first = service.run_demo_detached()
+    monkeypatch.setattr(monitoring_engine, "guarded_fetch_httpx_async", gated_fetch)
+    first = service.run_demo_detached(consent=consent)
     assert first is not None
-    assert service.demo_in_progress() is True
-    second = service.run_demo_detached()
-    assert second is None, "second start must be refused while one runs"
-    assert any("already running" in t for t in _titles(spy))
-
-    release.set()
-    outcome = await asyncio.wait_for(first, timeout=10)
+    try:
+        # An early service failure must surface even if no fetch was attempted.
+        await asyncio.wait((first, fetching), return_when=asyncio.FIRST_COMPLETED)
+        assert service.demo_in_progress()
+        assert len(urls) == 1
+        assert not db.list_briefing_schedules()
+        chat.assert_not_called()
+        assert service.run_demo_detached(consent=consent) is None
+        assert any("already running" in t for t in _titles(spy))
+    finally:
+        release.set()
+        outcome = await first
     assert outcome["status"] == "complete"
-    assert service.demo_in_progress() is False
+    assert not service.demo_in_progress()
+    assert sorted(urls) == sorted(source["url"] for source in DEMO_SOURCES)
+    chat.assert_called_once()
+    assert len(db.list_briefing_schedules()) == 1
+    assert len(db.list_briefings(outcome["watchlist_id"])) == 1
     # Exactly one seed happened: one watchlist, one set of sources.
     with db.transaction() as conn:
         n_watchlists = conn.execute("SELECT COUNT(*) AS n FROM watchlists").fetchone()[
@@ -721,8 +737,12 @@ async def test_reused_schedule_names_real_watchlist_and_stop_control(
 
 @pytest.mark.asyncio
 async def test_changed_scope_refused_inside_detached_task(tmp_path, monkeypatch):
-    service, db, spy = _service(tmp_path, monkeypatch)
     from tldw_chatbook.Subscriptions import briefing_service
+
+    chat = Mock(wraps=_FakeChat())
+    service, db, spy = _service(tmp_path, monkeypatch, chat=chat)
+    fetch = AsyncMock()
+    monkeypatch.setattr(service, "_check_sources", fetch)
 
     pair = SimpleNamespace(
         ready=True, provider="local_llm", endpoint="local-llm", model="original"
@@ -734,9 +754,13 @@ async def test_changed_scope_refused_inside_detached_task(tmp_path, monkeypatch)
         raising=False,
     )
     consent = daily_report_demo.resolve_demo_consent(db)
+    assert consent.available
     pair.model = "changed"
     result = await service.run_demo_detached(consent=consent)
     assert result["status"] == "unavailable"
+    assert result["reasons"] == ["setup-changed"]
+    fetch.assert_not_awaited()
+    chat.assert_not_called()
     assert not db.list_briefing_schedules()
     assert not db.list_briefing_presets()
     assert "review" in spy.calls[-1]["message"].lower()
@@ -796,7 +820,6 @@ async def test_demo_projects_only_after_first_attempt_is_claimed(tmp_path, monke
 @pytest.mark.asyncio
 @pytest.mark.parametrize("change", ["replace", "mode"])
 async def test_reuse_rejects_changed_scope_before_fetch(tmp_path, monkeypatch, change):
-    from unittest.mock import AsyncMock, Mock
     from tldw_chatbook.Subscriptions.watchlist_bundle_service import (
         WatchlistBundleService,
     )

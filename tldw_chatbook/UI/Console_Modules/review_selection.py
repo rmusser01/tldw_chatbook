@@ -371,6 +371,13 @@ class ConsoleTurnUndoPlan:
     disk_state: tuple[tuple[str, str, str], ...]
     total_files: int
 
+    @property
+    def question(self) -> str:
+        """The confirmation's question; a single file is named."""
+        if self.total_files == 1:
+            return f"Undo this turn's changes to {self.rows_paths[0][1][0]}?"
+        return f"Undo all {self.total_files} files from this turn?"
+
 
 def _console_turn_undo_run_active(provider: Any, roots: tuple[str, ...]) -> bool:
     """Read the provider's root-aware run probe with legacy fallback."""
@@ -381,14 +388,25 @@ def _console_turn_undo_run_active(provider: Any, roots: tuple[str, ...]) -> bool
     return bool(probe()) if callable(probe) else False
 
 
-def prepare_console_turn_undo(provider: Any, run_id: str) -> ConsoleTurnUndoPlan:
-    """Build one safe whole-turn revert plan.
+def prepare_console_turn_undo(
+    provider: Any,
+    run_id: str,
+    path: str | None = None,
+    snapshot_id: int | None = None,
+) -> ConsoleTurnUndoPlan:
+    """Build one safe revert plan for a turn, or for one file of it.
+
+    With ``path``, only that file in the window ``snapshot_id`` is planned.
+    Files already undone are left out, so a later Undo All neither warns about
+    them nor restores them again.
 
     This synchronous function performs provider/git reads and is therefore
     called only through ``asyncio.to_thread`` by the mounted screen.
     Duplicate-root windows are refused before any diff or preflight read: the
     compact card does not expose enough baseline ordering to consent safely.
     """
+    from tldw_chatbook.Workspaces.change_revert import reverted_paths
+
     turn = provider.turn_for_run(run_id)
     if turn is None or not turn.rows:
         raise ConsoleTurnUndoUnavailableError(
@@ -408,26 +426,38 @@ def prepare_console_turn_undo(provider: Any, run_id: str) -> ConsoleTurnUndoPlan
                 "This turn has multiple change windows for the same folder."
             )
         seen_roots.add(canonical)
-    roots = tuple(str(row["root"]) for row in turn.rows)
+    rows = tuple(
+        row for row in turn.rows if path is None or row.get("id") == snapshot_id
+    )
+    roots = tuple(str(row["root"]) for row in rows)
     if _console_turn_undo_run_active(provider, roots):
         raise ConsoleTurnUndoUnavailableError(
             "A run is active in a folder this turn changed — finish or stop the run first."
         )
 
     rows_paths: list[tuple[dict, tuple[str, ...]]] = []
-    for row in turn.rows:
+    for row in rows:
         tracking_error = str(row.get("tracking_error") or "").strip()
         if tracking_error:
             raise ConsoleTurnUndoUnavailableError(
                 f"Undo All is unavailable: {tracking_error}"
             )
         changes = provider.changed_files(row)
-        paths = tuple(dict.fromkeys(str(change.path) for change in changes))
+        undone = reverted_paths(row)
+        paths = tuple(
+            dict.fromkeys(
+                str(change.path)
+                for change in changes
+                if change.path not in undone and path in (None, change.path)
+            )
+        )
         if paths:
             rows_paths.append((row, paths))
     if not rows_paths:
         raise ConsoleTurnUndoUnavailableError(
             "Undo All is unavailable because no changed files can be restored."
+            if path is None
+            else "This file is already undone or can no longer be restored."
         )
 
     multi_root = len(rows_paths) > 1
@@ -1107,6 +1137,7 @@ class ConsoleReviewSelectionController:
         self, action: str, quote: str, anchor_message_id: str | None = None
     ) -> None:
         """Collect a comment, persist its audit, and dispatch exact feedback."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             comment = await self._show_feedback_comment(action, quote)
             if comment is None:
@@ -1124,6 +1155,7 @@ class ConsoleReviewSelectionController:
                 store = None
                 session_id = None
             annotation_created = await asyncio.to_thread(
+                run_finite_local_worker,
                 self._record_console_feedback_event,
                 store,
                 session_id,

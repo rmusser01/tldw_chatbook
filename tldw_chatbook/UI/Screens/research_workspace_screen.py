@@ -1278,9 +1278,11 @@ class ResearchWorkspaceScreen(BaseAppScreen):
     async def _recent_operations(
         self, ref: QualifiedWorkspaceRef
     ) -> tuple[ResearchSourceOperation, ...]:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if self.operation_store is None:
             return ()
         return await asyncio.to_thread(
+            run_finite_local_worker,
             self.operation_store.list_recent,
             data_source=ref.data_source,
             server_profile_id=ref.server_profile_id,
@@ -1896,6 +1898,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         request: ResearchSourceIntakeRequest,
     ) -> None:
         """Persist each captured intent before submitting it to Library ingest."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         if request.kind == "url" and any(
             not validate_research_source_url(value) for value in request.values
@@ -1925,7 +1928,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             )
             if self.operation_store is None:
                 raise RuntimeError("Durable Research source intake is unavailable.")
-            operation = await asyncio.to_thread(self.operation_store.create, operation)
+            operation = await asyncio.to_thread(run_finite_local_worker, self.operation_store.create, operation)
             operation_id = operation.operation_id
             source_path = source_value
             staged_paste = False
@@ -1933,6 +1936,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                 staging_store = self.paste_staging_store
                 if staging_store is None:
                     await asyncio.to_thread(
+                        run_finite_local_worker,
                         self.operation_store.advance_stage,
                         operation.operation_id,
                         stage=SourceOperationStage.CATALOG,
@@ -1951,6 +1955,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     )
                 except Exception:
                     await asyncio.to_thread(
+                        run_finite_local_worker,
                         self.operation_store.advance_stage,
                         operation.operation_id,
                         stage=SourceOperationStage.CATALOG,
@@ -1971,6 +1976,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                 )
             except Exception:
                 await asyncio.to_thread(
+                    run_finite_local_worker,
                     self.operation_store.advance_stage,
                     operation.operation_id,
                     stage=SourceOperationStage.CATALOG,
@@ -1987,6 +1993,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                 continue
             try:
                 operation = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self.operation_store.advance_stage,
                     operation.operation_id,
                     stage=SourceOperationStage.CATALOG,
@@ -1997,6 +2004,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             except Exception:
                 try:
                     recovered = await asyncio.to_thread(
+                        run_finite_local_worker,
                         self.operation_store.get, operation_id
                     )
                 except Exception:

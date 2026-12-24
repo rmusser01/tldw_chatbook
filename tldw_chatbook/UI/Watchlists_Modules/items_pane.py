@@ -12,7 +12,7 @@ from textual.reactive import reactive
 from textual.widgets import Button, DataTable, Input, Select, Static
 from textual.widgets.data_table import CellDoesNotExist, ColumnKey
 
-from ...Widgets.prune_safe_select import PruneSafeSelect
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .humane_time import humane_timestamp
 from .table_selection import highlight_is_user_driven, row_with_id

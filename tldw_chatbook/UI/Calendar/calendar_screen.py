@@ -1,9 +1,10 @@
 """Calendar workbench screen (Agenda, Week, CalDAV Sync, and Inspector).
 
-Heavy view rendering, runtime/state helpers, and async/CRUD/sync flows live in
-lazily-imported sibling modules (``calendar_screen_view``,
-``calendar_screen_runtime``, and ``calendar_screen_ops``) so the background
-screen pre-import pass stays lean (ADR-097).
+Heavy view rendering, runtime/state helpers, and async/CRUD/CalDAV sync flows
+live in lazily-imported sibling modules (``calendar_screen_view``,
+``calendar_screen_runtime``, ``calendar_screen_ops``, and
+``calendar_screen_sync_ops``) so the background screen pre-import pass stays
+lean (ADR-097).
 """
 
 from __future__ import annotations
@@ -47,7 +48,8 @@ _ROUTE_DISABLED_RECOVERY_MESSAGE = (
 )
 
 _CALENDAR_SHORTCUT_SPECS: tuple[tuple[str, str, str], ...] = (
-    ("1-3", "view", "set_view"),
+    ("1-6", "view", "set_view"),
+    ("enter", "open day", "drill_into_day"),
     ("j/k", "item", "select_next_item"),
     ("h/l", "day", "next_day_column"),
     ("[ / ]", "window", "next_window"),
@@ -118,6 +120,10 @@ class CalendarScreen(BaseAppScreen):
         Binding("1", "set_view('agenda')", "Agenda"),
         Binding("2", "set_view('week')", "Week"),
         Binding("3", "set_view('sync')", "Sync"),
+        Binding("4", "set_view('month')", "Month"),
+        Binding("5", "set_view('day')", "Day"),
+        Binding("6", "set_view('free_busy')", "Free-busy"),
+        Binding("enter", "drill_into_day", "Open day", show=False),
         Binding("f", "toggle_filter_rail", "Filter rail"),
         Binding("i", "toggle_inspector", "Inspector"),
         Binding("slash", "focus_filter", "Search", key_display="/"),
@@ -177,6 +183,7 @@ class CalendarScreen(BaseAppScreen):
         self._auto_sync_on_open = False
         self._reselect_item_id: str | None = None
         self._reselect_calendar_item_id: int | None = None
+        self._reselect_follow_day: bool = False
 
     # -- public properties & test helpers ------------------------------------
 
@@ -240,6 +247,10 @@ class CalendarScreen(BaseAppScreen):
 
     def restore_state(self, state: Mapping[str, Any]) -> None:
         _runtime().restore_state(self, state)
+
+    def apply_navigation_context(self, context: Mapping[str, Any]) -> None:
+        """Apply incoming navigation context (pre-mount or live)."""
+        _runtime().apply_navigation_context(self, context)
 
     # -- service & runtime helpers -------------------------------------------
 
@@ -391,6 +402,9 @@ class CalendarScreen(BaseAppScreen):
     def action_jump_today(self) -> None:
         _view().jump_today(self)
 
+    def action_drill_into_day(self) -> None:
+        _view().drill_into_day(self)
+
     def action_toggle_filter_rail(self) -> None:
         self.filter_rail_open = not self._filter_rail_open
         self._sync_footer_shortcuts()
@@ -465,8 +479,15 @@ class CalendarScreen(BaseAppScreen):
         _sync_ops().on_account_action_requested(self, event)
 
     @work(exclusive=False, group="calendar-mutation")
-    async def _account_action_worker(self, action: str, account_id: int) -> None:
-        await _sync_ops().execute_account_action(self, action, account_id)
+    async def _account_action_worker(
+        self,
+        action: str,
+        account_id: int,
+        expected_mode: str | None = None,
+    ) -> None:
+        await _sync_ops().execute_account_action(
+            self, action, account_id, expected_mode=expected_mode
+        )
 
     def on_bind_remote_calendar_requested(self, event: Any) -> None:
         _sync_ops().on_bind_remote_calendar_requested(self, event)
@@ -475,8 +496,15 @@ class CalendarScreen(BaseAppScreen):
         _sync_ops().on_binding_action_requested(self, event)
 
     @work(exclusive=False, group="calendar-mutation")
-    async def _binding_action_worker(self, action: str, binding_id: int) -> None:
-        await _sync_ops().execute_binding_action(self, action, binding_id)
+    async def _binding_action_worker(
+        self,
+        action: str,
+        binding_id: int,
+        expected_mode: str | None = None,
+    ) -> None:
+        await _sync_ops().execute_binding_action(
+            self, action, binding_id, expected_mode=expected_mode
+        )
 
     def on_auto_sync_on_open_toggled(self, event: Any) -> None:
         _sync_ops().on_auto_sync_on_open_toggled(self, event)
@@ -496,10 +524,15 @@ class CalendarScreen(BaseAppScreen):
         *,
         reselect_item_id: str | None = None,
         success_message: str | None = None,
+        expected_mode: str | None = None,
     ) -> None:
-        if not self.is_mounted:
+        if not self.is_mounted or not getattr(self, "is_running", True):
             return
-        self._run_mutation_worker(operation_factory, reselect_item_id, success_message)
+        if expected_mode is not None and self._effective_source_mode() != expected_mode:
+            return
+        self._run_mutation_worker(
+            operation_factory, reselect_item_id, success_message, expected_mode
+        )
 
     @work(exclusive=False, group="calendar-mutation")
     async def _run_mutation_worker(
@@ -507,9 +540,14 @@ class CalendarScreen(BaseAppScreen):
         operation_factory: Callable[[], Awaitable[Any]],
         reselect_item_id: str | None,
         success_message: str | None,
+        expected_mode: str | None = None,
     ) -> None:
         await _ops().run_mutation_worker(
-            self, operation_factory, reselect_item_id, success_message
+            self,
+            operation_factory,
+            reselect_item_id,
+            success_message,
+            expected_mode=expected_mode,
         )
 
     def _handle_operation_error(self, exc: Exception) -> None:
@@ -530,6 +568,15 @@ class CalendarScreen(BaseAppScreen):
 
     def on_item_action_requested(self, event: Any) -> None:
         _view().handle_item_action_requested(self, event)
+
+    def on_calendar_month_view_day_focused(self, event: Any) -> None:
+        _view().handle_month_day_focused(self, event)
+
+    def on_calendar_month_view_day_drill_requested(self, event: Any) -> None:
+        _view().handle_month_day_drill_requested(self, event)
+
+    def on_calendar_free_busy_view_day_focused(self, event: Any) -> None:
+        _view().handle_free_busy_day_focused(self, event)
 
     @on(Button.Pressed)
     def _on_header_button_pressed(self, event: Button.Pressed) -> None:

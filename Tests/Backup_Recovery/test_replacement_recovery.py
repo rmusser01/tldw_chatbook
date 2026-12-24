@@ -464,6 +464,118 @@ def test_actual_original_credentials_reuse_or_remap_and_new_scopes_are_retained(
             )
 
 
+@pytest.mark.parametrize(
+    ("stopped_after", "old_slot"),
+    [
+        ("credential_intended", "changed"),
+        ("credential_applied", "changed"),
+        ("credentials_completed", "removed"),
+        ("activation_recorded", "unreadable"),
+        ("committed", "changed"),
+    ],
+)
+def test_finish_needs_an_old_credential_only_until_its_new_scope_is_written(
+    tmp_path, monkeypatch, helper_resource_root, stopped_after, old_slot
+):
+    """TASK-48347: the restored data no longer uses the old keyring entries."""
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    from Tests.Backup_Recovery.test_replacement import (
+        CALDAV_REF,
+        _credential_candidate,
+    )
+    from tldw_chatbook.Backup_Recovery.credentials import CALENDAR_CALDAV_SERVICE
+
+    calendar_slot = (CALENDAR_CALDAV_SERVICE, CALDAV_REF)
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
+    with replacement_case(tmp_path, monkeypatch, prepared=False) as case:
+        candidate, plan, store, backend, targets = _credential_candidate(
+            case, tmp_path, monkeypatch, calendar=True
+        )
+        (server_slot,) = (
+            key
+            for key, value in backend.values.items()
+            if value == "current-shared-secret"
+        )
+        append = Journal._append
+
+        def stopped(self, parent, event, evidence):
+            append(self, parent, event, evidence)
+            if event == stopped_after:
+                raise KeyboardInterrupt("process stopped after " + event)
+
+        with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+            patch.setattr(Journal, "_append", stopped)
+            replacement.replace(
+                plan,
+                candidate,
+                control_root=tmp_path / "control",
+                rollback_password=b"rollback",
+                cancel=Event(),
+            )
+        pending, _ = bootstrap._records(tmp_path / "bootstrap")
+        operation = pending[0]["operation_id"]
+        journal = Journal(tmp_path / "control", operation)
+        with journal._locked(exclusive=False) as parent:
+            rows = journal._records(parent)
+        assert rows[-1].event == stopped_after
+        written = [
+            calendar_slot
+            if row.evidence["purpose"].startswith("caldav:")
+            else server_slot
+            for row in rows
+            if row.event == "credential_applied"
+        ]
+        for slot in written or (calendar_slot, server_slot):
+            if old_slot == "changed":
+                backend.values[slot] = "changed-later"
+            elif old_slot == "removed":
+                del backend.values[slot]
+        if old_slot == "unreadable":
+
+            def denied(service, username):
+                if (service, username) in written:
+                    raise RuntimeError("access to this entry was denied")
+                return backend.values.get((service, username))
+
+            monkeypatch.setattr(backend, "get_password", denied)
+        store._drop_cached_reads()  # the next process starts without them
+        before = dict(backend.values)
+
+        def finish():
+            return replacement.recover_replacement(
+                operation,
+                control_root=tmp_path / "control",
+                action="finish",
+                rollback_password=b"rollback",
+                cancel=Event(),
+            )
+
+        if not written:
+            with pytest.raises(ValueError, match="^credential_scope_changed$"):
+                finish()
+            assert backend.values == before
+            return
+        assert finish() == "committed"
+        assert bootstrap.startup_permission(case[-1], tmp_path / "bootstrap")[0]
+        reference = json.loads(targets.read_bytes())["targets"][0]["auth_reference"]
+        assert (
+            profile_provider(store)._get_credential_secret(
+                "peer", reference.removeprefix("keyring:")
+            )
+            == "captured-new-secret"
+        )
+        restored = targets.with_name("tldw_chatbook_calendar.db")
+        with closing(sqlite3.connect(restored)) as db:
+            ((ref,),) = db.execute("SELECT secret_ref FROM external_calendar_accounts")
+        assert backend.values[CALENDAR_CALDAV_SERVICE, ref] == "captured-caldav-secret"
+        assert {slot: backend.values.get(slot) for slot in written} == {
+            slot: before.get(slot) for slot in written
+        }
+
+
 _NATIVE_REVERSE = r"""
 import asyncio, os, sqlite3, subprocess, sys, time
 from dataclasses import replace

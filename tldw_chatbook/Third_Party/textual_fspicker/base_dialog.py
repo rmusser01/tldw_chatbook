@@ -23,6 +23,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.events import Event, Mount
 from textual.reactive import reactive
 from textual.screen import ModalScreen
 from textual.widgets import (
@@ -39,6 +40,7 @@ from textual.widgets import (
 ##############################################################################
 # Local imports.
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Utils.input_validation import (
     escape_markup,
     validate_file_picker_sort_direction,
@@ -602,14 +604,14 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
         default_sort = self._default_listing_sort()
         with Horizontal(id="listing-controls"):
             yield Label("Sort", id="listing-sort-label")
-            yield Select(
+            yield PruneSafeSelect(
                 SORT_OPTIONS,
                 value=default_sort,
                 allow_blank=False,
                 compact=True,
                 id="listing-sort",
             )
-            yield Select(
+            yield PruneSafeSelect(
                 [("Ascending", "ascending"), ("Descending", "descending")],
                 value="ascending",
                 allow_blank=False,
@@ -726,6 +728,16 @@ class FileSystemPickerScreen(SafeModalDismissMixin, ModalScreen[Path | None]):
         # key row eight lines above a contradicting one -- the "two
         # instructions at once" defect the same critique flags elsewhere.
         yield Footer()
+
+    async def on_event(self, event: Event) -> None:
+        """Drop the Mount of a dialog that began closing before it composed.
+
+        Textual mounts no children into a pruning screen but still sends it
+        Mount, and every mount handler in this family queries those children.
+        """
+        if isinstance(event, Mount) and (self._pruning or self._closing):
+            return
+        await super().on_event(event)
 
     def on_mount(self) -> None:
         """Focus the initial widget on mount and set the initial path."""

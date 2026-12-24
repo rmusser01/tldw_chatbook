@@ -80,6 +80,9 @@ FRAME_GLYPH_FALLBACKS: dict[str, str] = {
     "↑": "^",  # up arrow key
     "↓": "v",  # down arrow key
     "×": "x",  # multiplication sign
+    # Turn file card row buttons (TASK-48411): one cell each, or they clip.
+    "↗": "^",  # open this file in Change Review
+    "⋯": ":",  # more actions
 }
 
 _ASCII_MODE = False

@@ -10,6 +10,7 @@ import re
 from unittest.mock import Mock
 import pytest
 from textual.widgets import Button, Input, Static
+from Tests.private_profile import private_profile_test
 from Tests.UI.test_destination_shells import _build_test_app
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -263,7 +264,10 @@ async def test_console_send_refreshes_workspace_conversation_rail_after_persiste
 
 
 @pytest.mark.asyncio
-async def test_console_send_after_workspace_switch_persists_to_selected_workspace():
+@private_profile_test
+async def test_console_send_after_workspace_switch_persists_to_selected_workspace(
+    request,
+):
     app = _build_console_send_test_app()
     _configure_native_ready_console(app, model="test-model")
     app.console_provider_gateway_factory = lambda: CapturingGateway(

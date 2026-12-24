@@ -22,7 +22,18 @@ from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 MAX_OUTPUT_LINE_BYTES = 1_048_576
 MAX_RESULT_BYTES = 786_432
 MAX_JSON_DEPTH = 64
+DEFAULT_TOOL_CALL_TIMEOUT_SECONDS = 60.0
+# Allow an execution timeout to reach the provider before its result wait expires.
+RESULT_WAIT_SLACK_SECONDS = 5.0
 DispatchState = Literal["not_started", "settled", "uncertain"]
+
+
+def tool_call_timeout_seconds(value: Any) -> float:
+    """Interpret the MCP execution setting consistently in the hub and Settings."""
+    try:
+        return float(value)
+    except (TypeError, ValueError, OverflowError):
+        return DEFAULT_TOOL_CALL_TIMEOUT_SECONDS
 
 
 @dataclass

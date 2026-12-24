@@ -114,7 +114,7 @@ jobs:
       # TASK-43230: 'true' adds the UI Fast Lane to a light dev PR.
       ui: ${{ steps.tier.outputs.ui }}
       targets: ${{ steps.tier.outputs.targets }}
-      # TASK-47841: the dev-light matrix, a shard per 7 selected files.
+      # TASK-47841: the dev-light matrix, a shard per 9 selected files.
       light_shards: ${{ steps.tier.outputs.light_shards }}
     # Python 3.12.11 has no setup-python build for Ubuntu 26.04.
     runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CI_CONTROL_RUNNER || 'ubuntu-24.04' }}
@@ -337,6 +337,7 @@ jobs:
         if: >-
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_activation_local_embedding.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_activation_rag.py') ||
+          contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_projection_enhanced_recovery.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_projection_generation.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_rag_projection_capture.py') ||
           contains(needs.preflight.outputs.targets, 'Tests/Backup_Recovery/test_rag_projection_lifetimes.py') ||

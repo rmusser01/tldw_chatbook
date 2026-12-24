@@ -22,6 +22,7 @@ from tldw_chatbook.TTS import kokoro_pytorch
 from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
+from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_MIX_VOICES
 
 
 @pytest.fixture
@@ -133,38 +134,23 @@ def test_official_pipeline_retains_all_segments_and_requested_language(
     assert audio.dtype == np.float32
 
 
-def test_named_voice_uses_local_pack_and_reuses_language_pipeline(upstream):
+def test_language_pipeline_is_reused_across_generations(upstream):
     checkpoint, state = upstream
     model = kokoro_pytorch.build_model(str(checkpoint))
     for _ in range(2):
-        audio, _ = kokoro_pytorch.generate(
-            model, state.text, "af_heart", voice_dir=str(checkpoint.parent)
-        )
+        audio, _ = kokoro_pytorch.generate(model, state.text, state.voices)
         assert len(audio) == 4
     assert len(state.pipelines) == 1
 
 
-@pytest.mark.parametrize(
-    "escape", ["traversal", "absolute", "absolute_file", "symlink"]
-)
-def test_named_voice_cannot_read_outside_configured_directory(upstream, escape):
+@pytest.mark.parametrize("voice", ["af_heart", "../af_outside", {"af_heart": 1.0}])
+def test_generate_takes_only_a_voice_pack_never_a_name(upstream, voice):
+    # Names are resolved (and confined to the voice dir) by the backend's
+    # _voice_pack_path; generate itself never touches the file system for them.
     checkpoint, state = upstream
-    directory = checkpoint.parent / "voices"
-    directory.mkdir()
-    outside = checkpoint.parent / "af_outside.pt"
-    torch.save(state.voices, outside)
-    if escape == "symlink":
-        (directory / "af_link.pt").symlink_to(outside)
-        name = "af_link"
-    else:
-        name = {
-            "traversal": "../af_outside",
-            "absolute": str(outside.with_suffix("")),
-            "absolute_file": str(outside),
-        }[escape]
     model = kokoro_pytorch.build_model(str(checkpoint))
-    with pytest.raises(ValueError):
-        kokoro_pytorch.generate(model, state.text, name, voice_dir=str(directory))
+    with pytest.raises(TypeError, match="tensor voice pack"):
+        kokoro_pytorch.generate(model, state.text, voice)
 
 
 def test_explicit_voice_load_uses_normalized_validated_path(upstream, monkeypatch):
@@ -419,25 +405,6 @@ def test_oversized_non_english_phonemes_fail_instead_of_truncating(upstream):
         kokoro_pytorch.generate(model, state.text, state.voices, lang="es")
 
 
-def test_mixing_real_voice_pack_dimensions_preserves_shape():
-    mixed = kokoro_pytorch.mix_voices(
-        [
-            (torch.ones(510, 1, 256), 1.0),
-            (torch.full((510, 1, 256), 4.0), 2.0),
-        ]
-    )
-    assert mixed.shape == (510, 1, 256)
-    torch.testing.assert_close(mixed, torch.full((510, 1, 256), 3.0))
-
-
-@pytest.mark.parametrize("weights", [(0.0, 0.0), (-1.0, 2.0), (float("nan"), 1.0)])
-def test_invalid_blend_weights_are_rejected(weights):
-    with pytest.raises(ValueError, match="weight"):
-        kokoro_pytorch.mix_voices(
-            [(torch.ones(510, 1, 256), weight) for weight in weights]
-        )
-
-
 def test_missing_runtime_reports_installation_and_python_compatibility(
     upstream, monkeypatch
 ):
@@ -534,13 +501,11 @@ async def test_backend_blends_full_local_packs_before_official_inference(
     torch.save(torch.ones(510, 1, 256), checkpoint.parent / "af_sky.pt")
     state.voices = torch.full((510, 1, 256), 0.8125)
     backend.voice_dir = str(checkpoint.parent)
-    backend.enable_voice_mixing = True
     backend.model_loaded = True
     backend.kokoro_model_pt = kokoro_pytorch.build_model(str(checkpoint))
     backend._kokoro_pt_modules = {
         "generate": kokoro_pytorch.generate,
         "load_voice": kokoro_pytorch.load_voice,
-        "mix_voices": kokoro_pytorch.mix_voices,
     }
 
     async def installed_voice(name):
@@ -550,7 +515,7 @@ async def test_backend_blends_full_local_packs_before_official_inference(
     request = OpenAISpeechRequest(
         input=state.text,
         model="kokoro",
-        voice="af_heart:1,af_sky:3",
+        voice="af_heart+af_sky(3)",
         response_format="pcm",
     )
     data = b"".join([chunk async for chunk in backend.generate_speech_stream(request)])
@@ -559,9 +524,7 @@ async def test_backend_blends_full_local_packs_before_official_inference(
     )
 
 
-def test_pytorch_without_model_path_does_not_select_the_onnx_file(
-    tmp_path, monkeypatch
-):
+def test_pytorch_without_model_path_does_not_select_the_onnx_file(monkeypatch):
     from tldw_chatbook.TTS.backends import kokoro
 
     def setting(section, key, default=None):
@@ -570,9 +533,7 @@ def test_pytorch_without_model_path_does_not_select_the_onnx_file(
         )
 
     monkeypatch.setattr(kokoro, "get_cli_setting", setting)
-    backend = KokoroTTSBackend(
-        {"KOKORO_USE_ONNX": False, "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blend")}
-    )
+    backend = KokoroTTSBackend({"KOKORO_USE_ONNX": False})
     assert backend.model_path is None
 
 
@@ -606,7 +567,6 @@ def backend(tmp_path):
         {
             "KOKORO_USE_ONNX": False,
             "KOKORO_MODEL_PATH": str(tmp_path / "model.pth"),
-            "KOKORO_VOICE_BLENDS_DIR": str(tmp_path / "blends"),
         }
     )
 
@@ -703,7 +663,9 @@ async def test_backend_voice_language_is_consistent_for_all_generation_paths(
 
     backend.model_loaded = True
     backend.use_onnx = engine == "onnx"
-    backend.kokoro_instance = SimpleNamespace(create_stream=create_stream)
+    backend.kokoro_instance = SimpleNamespace(
+        create_stream=create_stream, voices=KOKORO_MIX_VOICES
+    )
     backend.kokoro_model_pt = object()
     backend._kokoro_pt_modules = {"generate": generate}
     monkeypatch.setattr(backend, "_download_voice_if_needed", AsyncMock())

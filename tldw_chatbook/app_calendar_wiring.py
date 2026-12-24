@@ -69,32 +69,58 @@ class CalendarServiceWiringMixin:
                 policy_enforcer=self.service_policy_enforcer,
             )
 
-            def _active_source() -> str:
-                runtime_state = getattr(
-                    getattr(self, "runtime_policy", None), "state", None
-                )
-                active = getattr(runtime_state, "active_source", None)
-                if active is None:
-                    active = getattr(
-                        getattr(self, "runtime_source_state", None),
-                        "active_source",
-                        None,
-                    )
-                if active is None:
-                    getter = getattr(self, "get_authoritative_runtime_source", None)
-                    if callable(getter):
-                        active = getter()
-                normalized = str(active or "local").strip().lower()
-                return normalized if normalized in {"local", "server"} else "local"
-
             self._server_calendar_service = server_service
             self._local_calendar_service = local_service
             self._calendar_scope_service = CalendarScopeService(
                 local_service=local_service,
                 server_service=server_service,
                 policy_enforcer=self.service_policy_enforcer,
-                active_source_provider=_active_source,
+                active_source_provider=self.get_calendar_active_source,
             )
+
+    def get_calendar_active_source(self) -> str:
+        """Resolve active Calendar runtime source ('local' or 'server') without building services."""
+        runtime_state = getattr(
+            getattr(self, "runtime_policy", None), "state", None
+        )
+        active = getattr(runtime_state, "active_source", None)
+        if active is None:
+            active = getattr(
+                getattr(self, "runtime_source_state", None),
+                "active_source",
+                None,
+            )
+        if active is None:
+            getter = getattr(self, "get_authoritative_runtime_source", None)
+            if callable(getter):
+                active = getter()
+        normalized = str(active or "local").strip().lower()
+        return normalized if normalized in {"local", "server"} else "local"
+
+    def get_existing_calendar_scope_service(self) -> Any | None:
+        """Return the Calendar scope service only if already initialized."""
+        return self._calendar_scope_service
+
+    def has_local_calendar_db(self) -> bool:
+        """Return True when the local Calendar DB is open, in-memory, or exists on disk."""
+        local_svc = self._local_calendar_service
+        if local_svc is not None:
+            if getattr(local_svc, "_db", None) is not None or bool(
+                getattr(local_svc, "is_memory_db", False)
+            ):
+                return True
+            db_path = getattr(local_svc, "db_path", None)
+            if db_path is not None:
+                try:
+                    return bool(db_path.exists())
+                except OSError:
+                    return False
+        try:
+            return (
+                _source_wiring.get_user_data_dir() / "tldw_chatbook_calendar.db"
+            ).exists()
+        except OSError:
+            return False
 
     @property
     def calendar_scope_service(self) -> Any:

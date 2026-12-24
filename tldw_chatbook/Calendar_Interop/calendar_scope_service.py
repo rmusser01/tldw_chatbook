@@ -206,6 +206,54 @@ class CalendarScopeService:
         """Alias matching the repository's shared unsupported-capability contract."""
         return self.get_capabilities(mode=mode)
 
+    def supports_occurrence_exceptions(
+        self, mode: CalendarBackend | str | None = None
+    ) -> bool:
+        """Return whether the resolved backend supports per-occurrence recurrence exceptions."""
+        normalized_mode = self._normalize_mode(mode)
+        return (
+            normalized_mode == CalendarBackend.LOCAL
+            and self.local_service is not None
+        )
+
+    def occurrence_exception_capability(
+        self, mode: CalendarBackend | str | None = None
+    ) -> dict[str, Any]:
+        """Return structured capability metadata for per-occurrence recurrence exceptions."""
+        normalized_mode = self._normalize_mode(mode)
+        if normalized_mode == CalendarBackend.LOCAL:
+            if self.local_service is not None:
+                return {
+                    "operation_id": "calendar.occurrences.exceptions.local",
+                    "source": "local",
+                    "supported": True,
+                    "reason_code": None,
+                    "user_message": (
+                        "Local Calendar supports single-occurrence and "
+                        "this-and-following recurrence edits."
+                    ),
+                    "affected_action_ids": [],
+                }
+            return {
+                "operation_id": "calendar.occurrences.exceptions.local",
+                "source": "local",
+                "supported": False,
+                "reason_code": "capability_missing",
+                "user_message": "Local Calendar backend is unavailable.",
+                "affected_action_ids": ["calendar.items.update.local"],
+            }
+        return {
+            "operation_id": "calendar.occurrences.exceptions.server",
+            "source": "server",
+            "supported": False,
+            "reason_code": "capability_missing",
+            "user_message": (
+                "Connected server does not support per-occurrence recurrence "
+                "exceptions; edits apply to the entire series."
+            ),
+            "affected_action_ids": ["calendar.items.update.server"],
+        }
+
     @staticmethod
     def _policy_denial_to_reason_code(exc: PolicyDeniedError) -> str:
         raw = str(getattr(exc, "reason_code", "") or "")
@@ -316,6 +364,51 @@ class CalendarScopeService:
             service.ensure_default_calendar(timezone=timezone)
         )
 
+    async def peek_agenda(
+        self,
+        start_at: Any,
+        end_at: Any,
+        calendar_ids: Any = None,
+        include_scheduled_tasks: bool = True,
+        mode: CalendarBackend | str | None = None,
+    ) -> Any:
+        """Read-only Agenda expansion that avoids creating the local Calendar DB."""
+        normalized_mode = self._normalize_mode(mode)
+        self._enforce_policy(
+            self._source_action_id("calendar.views.list.server", normalized_mode)
+        )
+        if normalized_mode == CalendarBackend.LOCAL:
+            service = self._require_service(CalendarBackend.LOCAL)
+            method = getattr(service, "peek_agenda", None)
+            if not callable(method):
+                method = getattr(service, "get_agenda", None)
+            if not callable(method):
+                raise CalendarError(
+                    "Local Calendar backend does not implement peek_agenda."
+                )
+            return await self._maybe_await(
+                method(
+                    start_at,
+                    end_at,
+                    calendar_ids=calendar_ids,
+                    include_scheduled_tasks=include_scheduled_tasks,
+                )
+            )
+
+        service = self._require_service(CalendarBackend.SERVER)
+        try:
+            return await self._maybe_await(
+                service.get_agenda(
+                    start_at,
+                    end_at,
+                    calendar_ids=calendar_ids,
+                    include_scheduled_tasks=include_scheduled_tasks,
+                )
+            )
+        except Exception:
+            self._server_probe_cache = None
+            raise
+
     async def get_item(
         self,
         item_id: int,
@@ -334,6 +427,74 @@ class CalendarScopeService:
             )
         service = self._require_service(CalendarBackend.LOCAL)
         return await self._maybe_await(service.get_item(item_id))
+
+    async def cancel_occurrence(
+        self,
+        item_id: int,
+        occurrence_start: str,
+        *,
+        mode: CalendarBackend | str | None = None,
+    ) -> Any:
+        """Cancel a single recurring occurrence in local mode; refused cleanly in server mode."""
+        normalized_mode = self._normalize_mode(mode)
+        self._enforce_policy(
+            self._source_action_id("calendar.items.update.server", normalized_mode)
+        )
+        if normalized_mode == CalendarBackend.SERVER:
+            raise CalendarError(
+                "Server Calendar backend does not support per-occurrence recurrence "
+                "exceptions; edit or delete the entire series instead."
+            )
+        service = self._require_service(CalendarBackend.LOCAL)
+        return await self._maybe_await(
+            service.cancel_occurrence(item_id, occurrence_start)
+        )
+
+    async def edit_occurrence_single(
+        self,
+        item_id: int,
+        occurrence_start: str,
+        payload: Any,
+        *,
+        mode: CalendarBackend | str | None = None,
+    ) -> Any:
+        """Detach and edit a single recurring occurrence in local mode; refused in server mode."""
+        normalized_mode = self._normalize_mode(mode)
+        self._enforce_policy(
+            self._source_action_id("calendar.items.update.server", normalized_mode)
+        )
+        if normalized_mode == CalendarBackend.SERVER:
+            raise CalendarError(
+                "Server Calendar backend does not support per-occurrence recurrence "
+                "exceptions; edit or delete the entire series instead."
+            )
+        service = self._require_service(CalendarBackend.LOCAL)
+        return await self._maybe_await(
+            service.edit_occurrence_single(item_id, occurrence_start, payload)
+        )
+
+    async def edit_occurrence_following(
+        self,
+        item_id: int,
+        occurrence_start: str,
+        payload: Any,
+        *,
+        mode: CalendarBackend | str | None = None,
+    ) -> Any:
+        """Split a recurring series at ``occurrence_start`` in local mode; refused in server mode."""
+        normalized_mode = self._normalize_mode(mode)
+        self._enforce_policy(
+            self._source_action_id("calendar.items.update.server", normalized_mode)
+        )
+        if normalized_mode == CalendarBackend.SERVER:
+            raise CalendarError(
+                "Server Calendar backend does not support per-occurrence recurrence "
+                "exceptions; edit or delete the entire series instead."
+            )
+        service = self._require_service(CalendarBackend.LOCAL)
+        return await self._maybe_await(
+            service.edit_occurrence_following(item_id, occurrence_start, payload)
+        )
 
     async def invoke(
         self,

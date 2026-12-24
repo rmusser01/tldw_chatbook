@@ -105,6 +105,7 @@ from .speech_settings_contracts import (
     SpeechTTSStatusFreshness,
     speech_tts_model_scope,
 )
+from .speech_settings_pane import SpeechDestinationRequested
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.TTS.profile_reference_audio import canonicalize_reference_wav
 from tldw_chatbook.TTS.profile_reference_types import (
@@ -704,6 +705,13 @@ class SpeechPlaygroundPane(
 
         event.stop()
         self.post_message(OpenStudioPreferencesRequested())
+
+    @on(Button.Pressed, "#tts-open-voice-mixer-btn")
+    def _on_open_voice_mixer(self, event: Button.Pressed) -> None:
+        """Open the Kokoro Voice Mixer view."""
+
+        event.stop()
+        self.post_message(SpeechDestinationRequested("voice-blends"))
 
     @on(Button.Pressed, "#audio-cpp-runtime-open-settings")
     def _on_open_audio_cpp_global_settings(self, event: Button.Pressed) -> None:
@@ -2204,6 +2212,12 @@ class SpeechPlaygroundPane(
             audio_cpp_selected
             and action_generation == self._audio_cpp_action_generation
         )
+        if self._pruning or self._closing:
+            # TASK-47110: app-owned, so it outlives a pane being removed. The
+            # failure toast is app-level and still reports; pane work is skipped.
+            if failure_copy is not None and (operation != "sample" or action_is_current):
+                self.app.notify(failure_copy, severity="error")
+            return
         if operation == "sample" and not action_is_current:
             self._stale_providers.add("audio_cpp")
             if audio_cpp_selected:
@@ -2869,8 +2883,24 @@ class SpeechPlaygroundPane(
 
         Returns:
             A ``ComposeResult`` yielding a reference-audio row, a voice
-            upload row, or nothing.
+            upload row, the Kokoro mixer link, or nothing.
         """
+        if self.provider == "kokoro":
+            yield Horizontal(
+                SpeechActionStrip(
+                    (
+                        WorkbenchAction(
+                            id="tts-open-voice-mixer-btn",
+                            label="Mix a voice",
+                            tooltip="Blend Kokoro voices into your own voice",
+                        ),
+                    ),
+                    id="speech-kokoro-mixer-actions",
+                ),
+                id="kokoro-mixer-row",
+                classes="speech-source-row",
+            )
+
         if self.provider in REFERENCE_AUDIO_PROVIDERS:
             yield Horizontal(
                 Static(

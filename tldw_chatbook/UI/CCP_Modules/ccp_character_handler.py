@@ -392,12 +392,14 @@ class CCPCharacterHandler:
 
     async def refresh_character_list(self) -> None:
         """Refresh the character select dropdown."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             # Off the loop (TASK-1320): `fetch_all_characters()` is a blocking
             # read of the entire character library. Awaited from a screen mount
             # it froze the whole app; every other caller of this method was
             # stalling the loop for the same read.
             self.character_list = await asyncio.to_thread(
+                run_finite_local_worker,
                 fetch_all_characters, self.window._character_db()
             )
             options = [
@@ -456,6 +458,7 @@ class CCPCharacterHandler:
         Args:
             character_id: The ID of the character to load
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         logger.info(f"Starting character load for {character_id}")
 
         self._character_load_generation += 1
@@ -463,6 +466,7 @@ class CCPCharacterHandler:
         # Run the sync database operation in a worker thread
         self.window.run_worker(
             partial(
+                run_finite_local_worker,
                 self._load_character_sync,
                 character_id,
                 self._character_load_generation,
@@ -792,11 +796,13 @@ class CCPCharacterHandler:
 
     async def save_character_data(self, character_data: Dict[str, Any]) -> None:
         """Save character data from the current editor widget."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             if self.current_character_id:
                 # Update existing character
                 self.window.run_worker(
                     partial(
+                        run_finite_local_worker,
                         self._update_character,
                         self.current_character_id,
                         character_data,
@@ -809,7 +815,9 @@ class CCPCharacterHandler:
             else:
                 # Create new character
                 self.window.run_worker(
-                    partial(self._create_character, character_data),
+                    partial(
+                        run_finite_local_worker, self._create_character, character_data
+                    ),
                     thread=True,
                     exclusive=True,
                     group="ccp-create-character",

@@ -42,6 +42,15 @@ class CitationTable(DataTable):
         self._width = 0
         self._focus_item: int | None = None
 
+    def on_key(self, event: events.Key) -> None:
+        """Jump to timing without opening the editor or making a change."""
+        if event.key == "t" and (
+            schedule := self.screen.query_one_optional("#artifacts-edit-schedule")
+        ):
+            event.stop()
+            event.prevent_default()
+            self.screen.set_focus(schedule)
+
     @property
     def citation_key(self) -> tuple[int, int]:
         """Return the briefing and item identities at the current cursor."""
@@ -68,7 +77,12 @@ class CitationTable(DataTable):
         self.clear(columns=True)
         available = "Not available"
         padding = 4 * self.cell_padding + self.styles.scrollbar_size_vertical
-        self.add_column("Citation", width=max(1, width - len(available) - padding))
+        heading = (
+            "Citation · t Schedule"
+            if self.screen.query("#artifacts-edit-schedule")
+            else "Citation"
+        )
+        self.add_column(heading, width=max(1, width - len(available) - padding))
         self.add_column("Status", width=len(available))
         for citation in self._citations:
             self.add_row(

@@ -5,13 +5,13 @@ import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from loguru import logger
 from rich.markup import escape as escape_markup
 from textual import on, work
 from textual.app import ComposeResult
-from textual.containers import Horizontal
+from textual.containers import Container, Horizontal
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_session_settings import (
@@ -26,6 +26,9 @@ from tldw_chatbook.config import (
 )
 from tldw_chatbook.Constants import (
     CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
+    KANBAN_NAV_CONTEXT_BOARD_KEY,
+    KANBAN_NAV_CONTEXT_CARD_ID,
+    KANBAN_NAV_CONTEXT_COLUMN,
     LIBRARY_NAV_CONTEXT_INGEST,
     LIBRARY_NAV_CONTEXT_NOTE_ID,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
@@ -33,6 +36,7 @@ from tldw_chatbook.Constants import (
     MEDIA_BROWSE_SUBVIEW_READ_IT_LATER,
     MEDIA_NAV_CONTEXT_BROWSE_SUBVIEW,
     TAB_CHAT,
+    TAB_KANBAN,
     TAB_LIBRARY,
     TAB_WATCHLISTS_COLLECTIONS,
     WATCHLISTS_NAV_CONTEXT_SECTION,
@@ -76,7 +80,18 @@ from tldw_chatbook.Widgets.destination_rail import (
 from tldw_chatbook.Widgets.Home.home_canvas import HomeCanvas
 from tldw_chatbook.Widgets.Home.home_rail import HOME_RAIL_ROW_PREFIX, HomeRail
 
-from ..Navigation.base_app_screen import BaseAppScreen
+if TYPE_CHECKING:
+    from tldw_chatbook.Home.home_kanban_state import (
+        HomeKanbanColumnState,
+        HomeKanbanPreferences,
+    )
+    from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+        HomeKanbanCardSelected,
+        HomeKanbanConfigureRequested,
+        HomeKanbanOpenBoardRequested,
+    )
+
+from ..Navigation.base_app_screen import BaseAppScreen, repaint_static
 from ..Navigation.main_navigation import NavigateToScreen
 from ..Navigation.screen_state_store import RuntimeIdentity
 from ...state.settings_config_models import SettingsCategoryId
@@ -175,6 +190,11 @@ _HOME_LIVE_CONFIG_MARKER_SECTIONS = ("general", "logging")
 _HOME_NOT_READY_BLOCKERS = frozenset(
     {"endpoint_unreachable", "credential_rejected", "no_reply_on_send"}
 )
+
+# Responsive breakpoint for Home's main region (canvas + Kanban column):
+# >= 110 cols lays them out side-by-side; < 110 cols stacks Kanban below canvas
+# while keeping HomeRail and HomeCanvas side-by-side.
+_HOME_KANBAN_HORIZONTAL_MIN_WIDTH = 110
 
 
 async def _await_home_seam_result(awaitable: Any) -> Any:
@@ -401,6 +421,38 @@ class HomeScreen(BaseAppScreen):
         # screens compose fresh on navigation, so every Home visit re-reads
         # the real seams.
         self._home_content_snapshot: HomeContentSnapshot | None = None
+        self._home_calendar_refresh_gen: int = 0
+        self._home_calendar_state: Any = None
+
+    def on_mount(self) -> None:
+        """Apply initial responsive layout class for the Home main region.
+
+        No super() call -- Textual's dispatcher invokes BaseAppScreen's own
+        handler separately for this event (the on_mount MRO contract).
+        """
+        self._sync_home_responsive_layout()
+
+    def on_resize(self, _event: Any = None) -> None:
+        """Keep the main region's horizontal/stacked layout synced to width."""
+        self._sync_home_responsive_layout()
+
+    def _sync_home_responsive_layout(self) -> None:
+        """Toggle ``.home-main-stacked`` when viewport width is below 110 cols."""
+        width = self.size.width if self.size is not None else 0
+        if width <= 0:
+            try:
+                viewport = self.app.size
+                width = viewport.width if viewport is not None else 0
+            except Exception:
+                width = 0
+        if width <= 0:
+            return
+        stacked = width < _HOME_KANBAN_HORIZONTAL_MIN_WIDTH
+        try:
+            main_region = self.query_one("#home-main-region", Container)
+        except Exception:
+            return
+        main_region.set_class(stacked, "home-main-stacked")
 
     def on_screen_resume(self) -> None:
         """Refresh the dashboard for this visit (initial and repeat alike).
@@ -418,10 +470,155 @@ class HomeScreen(BaseAppScreen):
         No super() call -- Textual's dispatcher invokes BaseAppScreen's
         own handler separately for this event (the on_mount MRO contract).
         """
+        self._sync_home_responsive_layout()
         self._refresh_home_chatbook_artifact_snapshot()
         self._refresh_home_content_snapshot()
         self._refresh_home_active_work_cache()
+        self._refresh_home_kanban_widget()
         self._start_home_auto_refresh()
+        self._refresh_home_calendar_upcoming()
+
+    def on_runtime_source_changed(self, *_args: Any, **_kwargs: Any) -> None:
+        """Refresh the Home Calendar upcoming summary when runtime source changes."""
+        if self.is_mounted:
+            self._refresh_home_calendar_upcoming()
+
+    async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
+        """Refresh the Home Calendar upcoming summary when global runtime backend flips."""
+        _ = runtime_backend
+        if self.is_mounted:
+            self._refresh_home_calendar_upcoming()
+
+    def _refresh_home_calendar_upcoming(self) -> None:
+        """Schedule a non-blocking upcoming Calendar load on the worker pool."""
+        run_worker = getattr(self, "run_worker", None)
+        if not callable(run_worker):
+            return
+        if not isinstance(self, HomeScreen):
+            if (
+                "run_worker" not in getattr(type(self), "__dict__", {})
+                and "run_worker" not in getattr(self, "__dict__", {})
+            ):
+                return
+        try:
+            run_worker(
+                self._run_home_calendar_upcoming_refresh,
+                exclusive=True,
+                group="home-calendar-upcoming",
+            )
+        except Exception:  # noqa: BLE001 - safe fallback when unattached
+            return
+
+    async def _run_home_calendar_upcoming_refresh(self) -> None:
+        """Load upcoming Calendar items and update the Home widget if still current."""
+        from tldw_chatbook.Home.calendar_upcoming import load_home_calendar_upcoming
+
+        self._home_calendar_refresh_gen += 1
+        gen = self._home_calendar_refresh_gen
+        try:
+            state = await load_home_calendar_upcoming(self.app_instance)
+        except Exception:  # noqa: BLE001 - never crash Home worker
+            return
+        if (
+            gen != self._home_calendar_refresh_gen
+            or not self.is_mounted
+            or not self.is_attached
+        ):
+            return
+        try:
+            is_active_screen = self.app.screen is self
+        except Exception:  # noqa: BLE001 - app stack may be empty on shutdown
+            return
+        if not is_active_screen:
+            return
+        self._home_calendar_state = state
+        try:
+            from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+                HomeCalendarUpcomingWidget,
+            )
+
+            widget = self.query_one(
+                "#home-calendar-upcoming", HomeCalendarUpcomingWidget
+            )
+        except Exception:  # noqa: BLE001 - widget may not be mounted
+            return
+        await widget.sync_state(state)
+
+    def _current_home_calendar_source_mode(self) -> str:
+        """Return the active source mode rendered by the Home Calendar widget."""
+        try:
+            from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+                HomeCalendarUpcomingWidget,
+            )
+
+            widget = self.query_one(
+                "#home-calendar-upcoming", HomeCalendarUpcomingWidget
+            )
+            if widget.state.status != "loading":
+                return widget.state.source_mode
+        except Exception:  # noqa: BLE001
+            pass
+        state = self._home_calendar_state
+        if state is not None:
+            return str(state.source_mode)
+        try:
+            raw = self.app_instance.get_calendar_active_source()
+        except Exception:  # noqa: BLE001
+            raw = None
+        return "server" if str(raw or "local").strip().lower() == "server" else "local"
+
+    def _handle_home_calendar_button(self, event: Button.Pressed) -> bool:
+        """Route Calendar upcoming widget buttons to F11 Calendar."""
+        button_id = event.button.id or ""
+        if button_id != "home-calendar-open-btn" and not button_id.startswith(
+            "home-calendar-row-"
+        ):
+            return False
+
+        from tldw_chatbook.Constants import (
+            CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+            CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+            CALENDAR_NAV_CONTEXT_ITEM_ID,
+            CALENDAR_NAV_CONTEXT_SOURCE_MODE,
+            CALENDAR_NAV_CONTEXT_VIEW_MODE,
+            TAB_CALENDAR,
+        )
+        from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+            HOME_CALENDAR_OPEN_BUTTON_ID,
+            HOME_CALENDAR_ROW_PREFIX,
+        )
+
+        event.stop()
+        source_mode = self._current_home_calendar_source_mode()
+        if button_id == HOME_CALENDAR_OPEN_BUTTON_ID:
+            self.post_message(
+                NavigateToScreen(
+                    TAB_CALENDAR,
+                    screen_context={CALENDAR_NAV_CONTEXT_SOURCE_MODE: source_mode},
+                )
+            )
+            return True
+
+        if button_id.startswith(HOME_CALENDAR_ROW_PREFIX):
+            row = getattr(event.button, "row_payload", None)
+            screen_context: dict[str, Any] = {
+                CALENDAR_NAV_CONTEXT_VIEW_MODE: "agenda",
+                CALENDAR_NAV_CONTEXT_SOURCE_MODE: source_mode,
+            }
+            if row is not None:
+                screen_context[CALENDAR_NAV_CONTEXT_ITEM_ID] = row.item_id
+                screen_context[CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID] = (
+                    row.calendar_item_id
+                )
+                screen_context[CALENDAR_NAV_CONTEXT_ANCHOR_DATE] = (
+                    row.anchor_date_iso
+                )
+            self.post_message(
+                NavigateToScreen(TAB_CALENDAR, screen_context=screen_context)
+            )
+            return True
+
+        return False
 
     def on_screen_suspend(self) -> None:
         """Pause the auto-refresh timer while another route is on top.
@@ -487,6 +684,11 @@ class HomeScreen(BaseAppScreen):
 
     @work(exclusive=True, group="home-refresh-chatbook-artifact-snapshot", thread=True)
     def _refresh_home_chatbook_artifact_snapshot(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(self._refresh_home_chatbook_artifact_snapshot_sync)
+
+    def _refresh_home_chatbook_artifact_snapshot_sync(self) -> None:
         adapter = getattr(self.app_instance, "home_active_work_adapter", None)
         refresh_flashcards_due = getattr(
             adapter, "refresh_flashcards_due_snapshot", None
@@ -626,17 +828,39 @@ class HomeScreen(BaseAppScreen):
             getattr(self.app_instance, "notes_user_id", None) or "default_user"
         )
 
-        note_count_result = await self._home_content_seam_call(
-            getattr(notes_service, "count_notes", None),
-            scope="local_note",
-            user_id=notes_user_id,
+        from tldw_chatbook.Notes.notes_scope_service import (
+            library_notes_snapshot_reader,
         )
-        notes_result = await self._home_content_seam_call(
-            getattr(notes_service, "list_notes", None),
-            scope="local_note",
-            limit=_HOME_CONTENT_FETCH_LIMIT,
-            user_id=notes_user_id,
-        )
+
+        count_notes = getattr(notes_service, "count_notes", None)
+        list_notes = getattr(notes_service, "list_notes", None)
+        native_notes = library_notes_snapshot_reader(notes_service, self.app_instance)
+        note_scope = {"scope": "local_note", "user_id": notes_user_id}
+        notes_result = None
+        if native_notes is not None:
+            from tldw_chatbook.Backup_Recovery.runtime_producer_lifetime import (
+                await_finite_read,
+            )
+
+            # The seam runs its callable inside run_finite_local_worker itself.
+            notes_result = await await_finite_read(
+                self._home_content_seam_call(
+                    native_notes,
+                    limit=_HOME_CONTENT_FETCH_LIMIT,
+                    offset=0,
+                    **note_scope,
+                )
+            )
+        if notes_result is None:
+            note_count_result = await self._home_content_seam_call(
+                count_notes, **note_scope
+            )
+            if native_notes is None:
+                notes_result = await self._home_content_seam_call(
+                    list_notes, limit=_HOME_CONTENT_FETCH_LIMIT, **note_scope
+                )
+        else:
+            note_count_result = notes_result["total"]
         conversations_result = await self._home_content_seam_call(
             getattr(conversation_service, "list_conversations", None),
             mode="local",
@@ -694,6 +918,7 @@ class HomeScreen(BaseAppScreen):
         as ``_refresh_home_chatbook_artifact_snapshot`` and Library's
         ``_study_count_or_none``).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         # Never cancel an issued native read. Once it has retired, hidden Home
         # needs no further queries; the next visit starts its ordinary refresh.
         if self.is_mounted and (not self.is_attached or self.app.screen is not self):
@@ -742,7 +967,7 @@ class HomeScreen(BaseAppScreen):
                     if type(db) is MediaDatabase and not db.is_memory_db:
                         db.close_connection()
 
-            return await asyncio.to_thread(invoke_seam_in_worker)
+            return await asyncio.to_thread(run_finite_local_worker, invoke_seam_in_worker)
         except Exception as exc:
             logger.debug(f"Home content snapshot seam call failed: {exc}")
             return None
@@ -911,14 +1136,37 @@ class HomeScreen(BaseAppScreen):
             )
             rail.add_class("h-full")
             yield rail
-            canvas = HomeCanvas(
-                triage.canvas,
-                action_button_factory=self._home_action_button,
-                id="home-canvas",
-                classes="destination-workbench-pane",
-            )
-            canvas.add_class("h-full")
-            yield canvas
+            with Container(id="home-main-region"):
+                canvas = HomeCanvas(
+                    triage.canvas,
+                    action_button_factory=self._home_action_button,
+                    id="home-canvas",
+                    classes="destination-workbench-pane",
+                )
+                # `#home-main-region` carries the 13fr share beside `#home-rail`
+                # (3fr); drop `w-13fr` (`!important`) from the inner canvas so
+                # `_home.tcss` sizes `#home-canvas` and `#home-kanban-widget`
+                # cleanly in both horizontal and stacked layouts.
+                canvas.remove_class("w-13fr")
+                yield canvas
+                from tldw_chatbook.Widgets.Home.home_kanban_widget import (
+                    HomeKanbanColumnWidget,
+                )
+
+                yield HomeKanbanColumnWidget(
+                    id="home-kanban-widget",
+                    classes="destination-workbench-pane",
+                )
+
+        from tldw_chatbook.Widgets.Home.home_calendar_upcoming import (
+            HomeCalendarUpcomingWidget,
+        )
+
+        yield HomeCalendarUpcomingWidget(
+            state=self._home_calendar_state,
+            id="home-calendar-upcoming",
+            classes="ds-panel",
+        )
 
     def _home_action_button(
         self, label: str, control_id: str, primary: bool = False
@@ -1031,6 +1279,118 @@ class HomeScreen(BaseAppScreen):
             "home.rail_state.sections", key, value, save_setting_to_cli_config
         )
 
+    def _home_kanban_preferences(self) -> "HomeKanbanPreferences":
+        """Read persisted ``[home.kanban_widget].selection`` (Home C4 contract)."""
+        from . import home_kanban_helpers
+
+        return home_kanban_helpers.read_home_kanban_preferences(
+            self, get_cli_setting=get_cli_setting
+        )
+
+    @work(exclusive=True, group="home-kanban-preferences", thread=True)
+    def _save_home_kanban_preferences(self, serialized: dict[str, Any]) -> None:
+        """Persist Home Kanban selection off-thread, then mirror and refresh."""
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.save_home_kanban_preferences_worker(
+            self, serialized, save_setting_to_cli_config=save_setting_to_cli_config
+        )
+
+    def _on_home_kanban_preferences_saved(self, serialized: dict[str, Any]) -> None:
+        """Mirror persisted Kanban selection into ``app_config`` and refresh."""
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.mirror_saved_home_kanban_preferences(self, serialized)
+
+    def _get_home_kanban_catalog(self) -> Any | None:
+        """Lazily resolve ``app_instance.kanban_board_catalog`` without eager import."""
+        from . import home_kanban_helpers
+
+        return home_kanban_helpers.get_home_kanban_catalog(self)
+
+    def _is_active_home_screen(self) -> bool:
+        """Return True when HomeScreen is mounted, attached, and active on stack."""
+        if not self.is_mounted or not self.is_attached:
+            return False
+        try:
+            return self.app.screen is self
+        except Exception:
+            return False
+
+    def _sync_home_kanban_widget_state(self, state: "HomeKanbanColumnState") -> None:
+        """Sync ``#home-kanban-widget`` if this screen is mounted and active."""
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.sync_home_kanban_widget_state(self, state)
+
+    @work(exclusive=True, group="home-kanban-widget")
+    async def _refresh_home_kanban_widget(self) -> None:
+        """Load the configured (or auto-defaulted) Kanban column off-thread."""
+        from . import home_kanban_helpers
+
+        await home_kanban_helpers.refresh_home_kanban_widget(self)
+
+    async def _load_home_kanban_column_state(
+        self,
+        catalog: Any,
+        board_ref: Any,
+        prefs: "HomeKanbanPreferences",
+    ) -> "HomeKanbanColumnState":
+        """Load one column preview (fast path when supported) or full snapshot."""
+        from . import home_kanban_helpers
+
+        return await home_kanban_helpers.load_home_kanban_column_state(
+            catalog, board_ref, prefs
+        )
+
+    def on_home_kanban_card_selected(
+        self, event: "HomeKanbanCardSelected"
+    ) -> None:
+        event.stop()
+        self.post_message(
+            NavigateToScreen(
+                TAB_KANBAN,
+                screen_context={
+                    KANBAN_NAV_CONTEXT_BOARD_KEY: event.board_key,
+                    KANBAN_NAV_CONTEXT_COLUMN: event.column_name,
+                    KANBAN_NAV_CONTEXT_CARD_ID: event.card_id,
+                },
+            )
+        )
+
+    def on_home_kanban_open_board_requested(
+        self, event: "HomeKanbanOpenBoardRequested"
+    ) -> None:
+        event.stop()
+        screen_context: dict[str, Any] = {}
+        if event.board_key:
+            screen_context[KANBAN_NAV_CONTEXT_BOARD_KEY] = event.board_key
+        if event.column_name:
+            screen_context[KANBAN_NAV_CONTEXT_COLUMN] = event.column_name
+        self.post_message(
+            NavigateToScreen(TAB_KANBAN, screen_context=screen_context)
+        )
+
+    def on_home_kanban_configure_requested(
+        self, event: "HomeKanbanConfigureRequested"
+    ) -> None:
+        event.stop()
+        self._open_home_kanban_picker()
+
+    @work(exclusive=True, group="home-kanban-picker")
+    async def _open_home_kanban_picker(self) -> None:
+        """Load available boards off-thread and open ``HomeKanbanPickerModal``."""
+        from . import home_kanban_helpers
+
+        await home_kanban_helpers.open_home_kanban_picker(self)
+
+    def _on_home_kanban_picker_dismissed(
+        self, result: "HomeKanbanPreferences | None"
+    ) -> None:
+        from . import home_kanban_helpers
+
+        home_kanban_helpers.handle_home_kanban_picker_dismissed(self, result)
+
     def _sync_home_triage(self) -> None:
         """Rebuild triage state and refresh rail + canvas in place."""
         dashboard_input = self._build_dashboard_input()
@@ -1055,8 +1415,8 @@ class HomeScreen(BaseAppScreen):
             # cost.py (TASK-34991). The 3 s auto-refresh tick lands here on
             # every adapter recompute, so the default would be ~0.3 whole-
             # screen reflows per idle second on Home.
-            self.query_one("#home-header-line", Static).update(
-                triage.header_line, layout=False
+            repaint_static(
+                self.query_one("#home-header-line", Static), triage.header_line
             )
         except Exception:
             pass
@@ -1085,6 +1445,9 @@ class HomeScreen(BaseAppScreen):
                 getattr(self._home_rail_preferences(), f"{section_id}_open", True)
             )
             self._set_home_rail_section(section_id, not currently_open)
+            return
+
+        if self._handle_home_calendar_button(event):
             return
 
         if button_id == HOME_PRIMARY_ACTION_ID:

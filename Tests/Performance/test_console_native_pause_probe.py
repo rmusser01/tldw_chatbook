@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import sqlite3
+import subprocess
 import sys
 import threading
 import time
@@ -26,6 +27,12 @@ from pathlib import Path
 
 import pytest
 
+from Tests.Performance.console_native_pause_seams import (
+    HELPER_PREPARATION,
+    NATIVE_OPEN,
+    SHARED_HELPER_START,
+    STORAGE_ACQUISITION,
+)
 from Tests.private_profile import private_profile_test
 
 
@@ -36,7 +43,51 @@ MAX_CAPTURED_SEND_SECONDS = 15
 MAX_SEND_UI_STALL_SECONDS = 1
 MAX_MAIN_SEND_ADMISSIONS = 200
 MAX_WINDOWS_SEND_NATIVE_OPENS = 40_000
+#: Real private SQLite helper process launches per Send, by any route: the
+#: shared helper, a one-shot helper (prepare fallback, source pin, TTS proof)
+#: and each retry of a launch whose script could not be opened. Counted from
+#: ``subprocess.Popen`` audit events for the helper entry script.
 MAX_POSIX_SEND_HELPERS = 16
+#: Private SQLite preparations per Send (``HelperLease.prepared``, shared or
+#: one-shot). With the shared helper the launch budget above sees ~0, so this
+#: bounds the work itself. Measured 2026-12-12, macOS, dev 7a796aa887, three
+#: runs: 36/35/26, 41/39/32, 44/35/27 for send_1/2/3 (one helper launch per
+#: run, at startup). The budget is about twice the largest.
+MAX_POSIX_SEND_PREPARATIONS = 90
+#: Audit-hook row label for one real helper launch; defined only here.
+HELPER_LAUNCH = "private_sqlite_helper_entry.launch"
+_HELPER_ENTRY = "private_sqlite_helper_entry.py"
+
+
+def _pin_app_prepare_helper(monkeypatch):
+    """Run ordinary POSIX connects through the app's one shared helper.
+
+    The app shares one prepare helper (TASK-43480, ADR-125 2026-11-29); pytest
+    keeps the one-shot route unless a test pins it on. Set up as the ``shared``
+    fixture in ``Tests/DB/test_private_sqlite_shared_helper.py`` does.
+    """
+    from tldw_chatbook.DB import private_sqlite_process as process
+
+    monkeypatch.setattr(process, "_SHARE_PREPARE_HELPER", True)
+    owner = process.SHARED_PREPARE_HELPER
+    assert owner.retire()
+    owner._not_before = 0.0
+    return owner
+
+
+def _retire_app_prepare_helper(owner):
+    """Retire the pinned helper; none may outlive the test (as that fixture).
+
+    Sharing is switched off first, so a late connect cannot start a new shared
+    helper between the retire and the check; the caller's monkeypatch restores
+    the switch.
+    """
+    from tldw_chatbook.DB import private_sqlite_process as process
+
+    process._SHARE_PREPARE_HELPER = False
+    retired = owner.retire()
+    owner._not_before = 0.0
+    assert retired and owner.pid is None, "shared prepare helper outlived the test"
 
 
 class Observation:
@@ -96,26 +147,6 @@ class Observation:
             else hashlib.sha256(repr(value).encode("utf-8")).hexdigest()
         )
 
-    @staticmethod
-    def _posture_differences(before, after):
-        differences = []
-        before, after = before or (), after or ()
-        for index in range(min(max(len(before), len(after)), 64)):
-            left = before[index] if index < len(before) else None
-            right = after[index] if index < len(after) else None
-            if left == right:
-                continue
-            fields = []
-            if isinstance(left, tuple) and isinstance(right, tuple):
-                fields = [
-                    field
-                    for field in range(min(max(len(left), len(right)), 16))
-                    if (left[field] if field < len(left) else None)
-                    != (right[field] if field < len(right) else None)
-                ]
-            differences.append(dict(component=index, fields=fields))
-        return differences
-
     def config_record(self, seam, outcome, phase, metadata, caller):
         thread = "main" if threading.get_ident() == self.main else "worker"
         with self.lock:
@@ -167,9 +198,14 @@ class Observation:
 
         # Audit events count real POSIX os.open without changing its identity
         # (raw participants test membership of os.supports_dir_fd).
+        # They also count every real helper launch, whatever route starts it.
         def audit(event, args):
-            if not self.stop.is_set() and event == "open" and args[1] is None:
+            if self.stop.is_set():
+                return
+            if event == "open" and args[1] is None:
                 self.record("os.open.audit", self.phase, 0.0)
+            elif event == "subprocess.Popen" and _HELPER_ENTRY in str(args[1]):
+                self.record(HELPER_LAUNCH, self.phase, 0.0)
 
         sys.addaudithook(audit)
 
@@ -214,6 +250,16 @@ class Observation:
             if resumed >= started and expected <= ended
         ]
 
+    def count(self, phase, label, thread=None):
+        """Calls of ``label`` in ``phase``, on ``thread`` ("main"/"worker") or any."""
+        # Worker threads still record under the lock while the budgets are read.
+        with self.lock:
+            return sum(
+                row[0]
+                for (p, t, seam, _), row in self.rows.items()
+                if p == phase and seam == label and thread in (None, t)
+            )
+
     def assert_send_budgets(self):
         for phase in ("send_1", "send_2", "send_3"):
             assert self.phases[phase] <= MAX_CAPTURED_SEND_SECONDS, (
@@ -223,40 +269,46 @@ class Observation:
             )
             lag = max(self.phase_lags(phase), default=0)
             assert lag <= MAX_SEND_UI_STALL_SECONDS, (phase, "UI stall", lag)
-            admissions = sum(
-                row[0]
-                for (p, thread, seam, _), row in self.rows.items()
-                if p == phase
-                and thread == "main"
-                and seam.endswith("._acquire_storage")
-            )
+            admissions = self.count(phase, STORAGE_ACQUISITION, "main")
             assert admissions <= MAX_MAIN_SEND_ADMISSIONS, (
                 phase,
                 "UI storage acquisitions",
                 admissions,
             )
             if os.name == "nt":
-                native_opens = sum(
-                    row[0]
-                    for (p, _, seam, _), row in self.rows.items()
-                    if p == phase and seam == "_Native.open_handle"
-                )
+                native_opens = self.count(phase, NATIVE_OPEN)
                 assert native_opens <= MAX_WINDOWS_SEND_NATIVE_OPENS, (
                     phase,
                     "native file opens",
                     native_opens,
                 )
             else:
-                helpers = sum(
-                    row[0]
-                    for (p, _, seam, _), row in self.rows.items()
-                    if p == phase and seam == "HelperLease.start"
-                )
-                assert helpers <= MAX_POSIX_SEND_HELPERS, (
+                launches = self.count(phase, HELPER_LAUNCH)
+                assert launches <= MAX_POSIX_SEND_HELPERS, (
                     phase,
-                    "private SQLite helper starts",
-                    helpers,
+                    "private SQLite helper launches",
+                    launches,
                 )
+                preparations = self.count(phase, HELPER_PREPARATION)
+                assert preparations <= MAX_POSIX_SEND_PREPARATIONS, (
+                    phase,
+                    "private SQLite preparations",
+                    preparations,
+                )
+        # A label that stopped matching would sum to 0 and pass its budget
+        # above: startup must have recorded each one the budgets read, on any
+        # thread (where the work runs is the budgets' business, not this check's).
+        recorded = [(STORAGE_ACQUISITION, None)]
+        if os.name == "nt":
+            recorded.append((NATIVE_OPEN, None))
+        else:
+            recorded += [
+                (HELPER_LAUNCH, None),
+                (SHARED_HELPER_START, None),
+                (HELPER_PREPARATION, None),
+            ]
+        for label, thread in recorded:
+            assert self.count("startup", label, thread) >= 1, ("never recorded", label)
 
     def write(self, result):
         requested = os.environ.get("TLDW_PAUSE_PROBE_RESULT")
@@ -360,6 +412,7 @@ async def test_native_console_pause_probe(monkeypatch, tmp_path, request):
     from textual.pilot import Pilot
 
     _scratch_env(monkeypatch, tmp_path)
+    shared_helper = _pin_app_prepare_helper(monkeypatch)
     original_wait = Pilot._wait_for_screen
 
     async def wait(self, timeout=180):
@@ -638,7 +691,10 @@ async def test_native_console_pause_probe(monkeypatch, tmp_path, request):
             try:
                 observed.stop_seams()
             finally:
-                observed.write(result)
+                try:
+                    observed.write(result)
+                finally:
+                    _retire_app_prepare_helper(shared_helper)
 
 
 @pytest.mark.asyncio
@@ -727,14 +783,14 @@ async def test_cache_observer_preserves_checked_display_for_real_import_orders(
 
             with actual._actual_calls() as warm_calls:
                 for _ in range(6):
-                    assert actual.ChatScreen._run_console_config_sync(screen, render)
+                    assert actual.run_console_presentation_sync(screen, render)
 
             def nested_read():
                 before_nested.append(actual.raw.current_operation())
                 serialized.append(config.read_cli_config_serialized())
 
             with actual._actual_calls() as nested_calls:
-                assert actual.ChatScreen._run_console_config_sync(screen, nested_read)
+                assert actual.run_console_presentation_sync(screen, nested_read)
             record_property("import_order", order)
             record_property("main_config_entries", warm_calls["main_scopes"])
             record_property("main_native_opens", warm_calls["main_opens"])
@@ -773,10 +829,15 @@ async def test_cache_observer_preserves_checked_display_for_real_import_orders(
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_passive_probe_preserves_actual_stock_sensitive_bundle(
+async def test_passive_probe_preserves_actual_sensitive_path_inputs(
     monkeypatch, tmp_path, request, record_property
 ):
-    """The full observer must not select the preceding custom sensitive route."""
+    """The full observer must not move sensitive-path inputs off their memo route.
+
+    ``sensitive_paths._raw_inputs`` serves a memo while config, environment and
+    directories hold still, and rebuilds and republishes it otherwise. The
+    observer must leave both routes, and their result, as they are unobserved.
+    """
     from tldw_chatbook import config
     from tldw_chatbook.Backup_Recovery import config_participants as life
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
@@ -784,17 +845,30 @@ async def test_passive_probe_preserves_actual_stock_sensitive_bundle(
 
     assert "tldw_chatbook.app" not in sys.modules
     originals = life.operation, storage._acquire_storage, config.load_settings
-    assert (
-        sensitive._stock_sensitive_config_bundle(sensitive._raw_inputs_key()[2])
-        is not None
-    )
+    config.load_settings()  # the memo key holds the loaded config's identity
+    control = sensitive._raw_inputs()
+    assert sensitive._raw_inputs() is control, "unobserved inputs never memoized"
     observed = Observation()
     try:
         observed.install(monkeypatch)
-        assert (
-            sensitive._stock_sensitive_config_bundle(sensitive._raw_inputs_key()[2])
-            is not None
-        )
+        observed.phase = "sensitive_memo"
+        assert sensitive._raw_inputs() is control, "observed call left the memo"
+        monkeypatch.setattr(sensitive, "_RAW_INPUTS_MEMO", None)
+        observed.phase = "sensitive_rebuild"
+        rebuilt = sensitive._raw_inputs()
+        observed.phase = "after"
+        # The observer saw the rebuild's own config and storage work beyond
+        # the memo hit's (measured on macOS: 1 vs 20 config operations, 2 vs 40
+        # storage admissions); a cheaper memo hit must not fail this.
+        for label in (
+            life.__name__ + ".operation.enter",
+            STORAGE_ACQUISITION,
+        ):
+            memo = observed.count("sensitive_memo", label)
+            rebuild = observed.count("sensitive_rebuild", label)
+            assert memo < rebuild, ("rebuild not observed", label, memo, rebuild)
+        assert rebuilt == control, "observed rebuild changed the inputs"
+        assert sensitive._raw_inputs() is rebuilt, "observed rebuild not memoized"
         assert life.operation is originals[0]
         assert storage._acquire_storage is originals[1]
         assert config.load_settings is originals[2]
@@ -814,10 +888,7 @@ async def test_passive_probe_preserves_actual_stock_sensitive_bundle(
     )
     assert receipt["original_bindings_and_bodies_unchanged"]
     assert receipt["overflow"] == 0
-    assert (
-        sensitive._stock_sensitive_config_bundle(sensitive._raw_inputs_key()[2])
-        is not None
-    )
+    assert sensitive._raw_inputs() is rebuilt
     assert "tldw_chatbook.app" not in sys.modules
     record_property("passive_observer", json.dumps(receipt, sort_keys=True))
 
@@ -861,13 +932,6 @@ async def test_passive_probe_counts_original_finite_storage_acquisition(
                 )
             )
 
-    def count(label):
-        return sum(
-            value[0]
-            for (phase, thread, seam, _), value in observed.rows.items()
-            if phase == "finite_control" and thread == "main" and seam == label
-        )
-
     observed, lease = Observation(), None
     before = census()
     try:
@@ -885,11 +949,15 @@ async def test_passive_probe_counts_original_finite_storage_acquisition(
                 sys.setprofile(previous_profile)
         assert independent["acquisition"] == 1
         assert (
-            count(storage.__name__ + "._acquire_storage") == independent["acquisition"]
+            observed.count("finite_control", STORAGE_ACQUISITION, "main")
+            == independent["acquisition"]
         )
         if os.name == "nt":
             assert independent["native"] > 0
-            assert count("_Native.open_handle") == independent["native"]
+            assert (
+                observed.count("finite_control", NATIVE_OPEN, "main")
+                == independent["native"]
+            )
         assert census() == before
         assert storage._acquire_storage is acquisition
         assert observed.passive_seams.bindings_current()
@@ -914,3 +982,79 @@ async def test_passive_probe_counts_original_finite_storage_acquisition(
     record_property(
         "independent_original_call_counts", json.dumps(independent, sort_keys=True)
     )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="the SQLite helper is POSIX only")
+@pytest.mark.asyncio
+@private_profile_test
+async def test_passive_probe_counts_actual_helper_launches(
+    monkeypatch, tmp_path, request, record_property
+):
+    """One one-shot preparation is one launch, counted apart from START calls.
+
+    ``HelperLease.start`` may launch more than once (a script that could not
+    be opened is retried), so launches are counted at the real spawn: the
+    audit hook, checked here against an independent profile of
+    ``Popen._execute_child``.
+    """
+    from tldw_chatbook.DB import private_sqlite_process as process
+    from tldw_chatbook.DB.private_sqlite_protocol import PrepareRequest
+
+    assert "tldw_chatbook.app" not in sys.modules
+    monkeypatch.setattr(process, "_SHARE_PREPARE_HELPER", False)  # one-shot route
+    spawn_code = subprocess.Popen._execute_child.__code__
+    independent = collections.Counter()
+    previous_profile = sys.getprofile()
+    assert previous_profile is None, "this finite control owns its passive counter"
+
+    def calls(frame, event, value):
+        if (
+            event == "call"
+            and frame.f_code is spawn_code
+            and _HELPER_ENTRY in str(frame.f_locals.get("args"))
+        ):
+            independent["launch"] += 1
+
+    def deadline():
+        return process.OperationDeadline(time.monotonic() + 5.0)
+
+    observed, lease = Observation(), None
+    try:
+        observed.install(monkeypatch)
+        observed.phase = "launch_control"
+        sys.setprofile(calls)
+        try:
+            with process.HELPER_ADMISSION.reserve(
+                transient=1, retained=0, deadline=deadline()
+            ) as owner:
+                lease = process.HelperLease.prepared(
+                    PrepareRequest(str(tmp_path / "launch.db"), True, True, False),
+                    reservation=owner,
+                    deadline=deadline(),
+                )
+                assert type(lease) is process.HelperLease
+                assert lease.initial_response["status"] == "ok"
+        finally:
+            sys.setprofile(previous_profile)
+        observed.phase = "after"
+        assert lease.cleanup_state == "reaped"
+        launches = observed.count("launch_control", HELPER_LAUNCH)
+        # A retried launch (a script macOS briefly refused) counts 2 on both.
+        assert launches == independent["launch"] >= 1, (launches, dict(independent))
+        assert observed.count("launch_control", HELPER_PREPARATION) == 1
+        assert observed.passive_seams.bindings_current()
+    finally:
+        try:
+            sys.setprofile(previous_profile)
+        finally:
+            observed.stop.set()
+            sampler = getattr(observed, "sampler", None)
+            try:
+                if sampler is not None:
+                    sampler.join(timeout=2)
+                    assert not sampler.is_alive()
+            finally:
+                observed.stop_seams()
+    assert sys.getprofile() is previous_profile
+    assert "tldw_chatbook.app" not in sys.modules
+    record_property("independent_launches", json.dumps(independent, sort_keys=True))

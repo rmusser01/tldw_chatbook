@@ -81,6 +81,8 @@ from tldw_chatbook.Widgets.Settings_Widgets.speech_tts_settings_panel import (
     SpeechTTSSettingsPanel,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 _LOCAL_SPEECH_RUNTIME_IMPORT_ROOTS = frozenset(
     {
@@ -172,6 +174,16 @@ async def _open_speech_tts(host, pilot):
     await pilot.pause()
     await pilot.click("#settings-category-speech-tts")
     await _wait_for_selector(screen, pilot, "#settings-speech-tts-panel", timeout=8.0)
+    # The panel mounts inside the category swap's `batch()`, so it exists
+    # before it is laid out, and a scroll asked for then is dropped (0x0
+    # region). Return only once the swap has finished (review r5 I1).
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + 30.0
+    while screen._category_pane_swap_pending:
+        if loop.time() > deadline:
+            raise AssertionError("the Speech category's pane swap did not finish in 30 s")
+        await pilot.pause(0.01)
+    await pilot.pause()
     return screen
 
 
@@ -3371,6 +3383,7 @@ async def test_details_and_scope_start_collapsed_on_every_mount(request) -> None
 
         default_provider = panel.query_one("#settings-speech-default-provider", Select)
         assert default_provider.value == "openai"
+        inspector_before_switch = scope
         default_provider.value = "audio_cpp"
         # The switch rebuilds the card after an await; read the rebuilt one.
         await _wait_until(
@@ -3383,6 +3396,16 @@ async def test_details_and_scope_start_collapsed_on_every_mount(request) -> None
             panel.query_one("#settings-speech-default-status", Static).render()
         )
 
+        # The switch rebuilds the defaults card, then the inspector card
+        # (`_replace_card_bodies`, in order). "Unsaved" shows once the first
+        # is done; expanding the inspector's old disclosures before the second
+        # lands loses them to the fresh, collapsed ones.
+        await _wait_until(
+            pilot,
+            lambda: panel.query_one("#settings-speech-scope-inspector", Collapsible)
+            is not inspector_before_switch,
+            "the rebuilt inspector card",
+        )
         details = panel.query_one("#settings-speech-details", Collapsible)
         scope = panel.query_one("#settings-speech-scope-inspector", Collapsible)
         details.collapsed = False
@@ -3604,6 +3627,9 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         panel.call_later(switch_done.set)
         await _wait_until(pilot, switch_done.is_set, "the provider switch to finish")
         endpoint = screen.query_one("#settings-speech-openai-base-url", Input)
+        # TASK-1378.3: the registered panel owns the mounted draft.
+        assert screen.query_one(SpeechTTSSettingsPanel) is panel
+        assert screen._speech_tts_draft_owner is panel
 
         endpoint.focus()
         # Focusing scrolls the endpoint into view after a refresh; let that
@@ -3611,8 +3637,11 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         await pilot.pause()
         await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
+        # Complete the field's scheduled focus scroll first; a late one can
+        # move the action back out of the viewport during the click.
+        await pilot.wait_for_scheduled_animations()
         target = screen.query_one("#settings-speech-save", Button)
-        target.scroll_visible(animate=False)
+        target.scroll_visible(animate=False, immediate=True)
         await _wait_on_screen(pilot, target, "Save scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-save")
@@ -3626,8 +3655,11 @@ async def test_speech_save_and_revert_clicks_work_while_a_field_is_focused(
         await pilot.pause()
         await _wait_until(pilot, lambda: pilot.app.focused is endpoint, "focus")
         assert pilot.app.focused is endpoint
+        # Complete the field's scheduled focus scroll first; a late one can
+        # move the action back out of the viewport during the click.
+        await pilot.wait_for_scheduled_animations()
         target = screen.query_one("#settings-speech-revert", Button)
-        target.scroll_visible(animate=False)
+        target.scroll_visible(animate=False, immediate=True)
         await _wait_on_screen(pilot, target, "Revert scrolled on screen")
         assert pilot.app.focused is endpoint
         assert await pilot.click("#settings-speech-revert")
@@ -4470,6 +4502,31 @@ async def test_unknown_saved_voice_stays_selectable_as_custom() -> None:
     async with app.run_test(size=(150, 60)):
         voice = app.query_one("#settings-speech-voice-value", Select)
         assert voice.value == "my_cloned_voice"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "select_id", "stored"),
+    [
+        ("voice_id", "#settings-speech-voice-value", "blend:[b]Loud[/b]"),
+        ("model_id", "#settings-speech-model-value", "my-[b]model[/b]"),
+    ],
+)
+@private_profile_test
+async def test_unknown_saved_value_with_markup_shows_literally_as_custom(
+    request, field, select_id, stored
+) -> None:
+    """Select option labels parse Rich markup, so a stored value (an old
+    ``blend:`` key is any text) is escaped in its "(custom)" label (TASK-1513)."""
+    state = _kokoro_defaults_state()
+    setattr(state.defaults, field, stored)
+    app = _PanelHarness(state=state, configure_provider="kokoro")
+    async with app.run_test(size=(150, 60)) as pilot:
+        select = app.query_one(select_id, Select)
+        assert select.value == stored
+        await pilot.pause()
+        label = str(select.query_one("SelectCurrent #label", Static).render())
+        assert label == f"{stored} (custom)"
 
 
 @pytest.mark.asyncio

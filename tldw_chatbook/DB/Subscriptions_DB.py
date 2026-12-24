@@ -3443,13 +3443,7 @@ class SubscriptionsDB(BaseDB):
         )
 
         with self.transaction() as conn:
-            # `transaction()` preserves nested write ownership but does not
-            # itself issue a BEGIN for read-only statements.  A first Reader
-            # page has three related SELECTs (high-water, count, rows), so
-            # start a deferred SQLite read transaction when no caller-owned
-            # transaction is active. It takes no write lock and pins one WAL
-            # snapshot on the first read. An outer transaction owns its own
-            # boundary, so never begin a nested transaction inside it.
+            # Pin one WAL snapshot for the count, high-water and rows.
             if not conn.in_transaction:
                 conn.execute("BEGIN DEFERRED")
             search_join, predicates, params = self._reader_matching_parts(
@@ -3464,59 +3458,65 @@ class SubscriptionsDB(BaseDB):
                 search=search,
                 since=since,
             )
-            first_page = after is None
-            if first_page and snapshot_max_item_id is None:
-                high_water_row = conn.execute(
-                    f"""
-                    SELECT COALESCE(MAX(i.id), 0)
-                    FROM subscription_items i
-                    {search_join}
-                    JOIN subscriptions s ON i.subscription_id = s.id
-                    {self._reader_where_clause(predicates)}
-                    """,
+            capture_high_water = after is None and snapshot_max_item_id is None
+            matching_from = (
+                f"FROM subscription_items i {search_join} "
+                "JOIN subscriptions s ON i.subscription_id = s.id"
+            )
+            where = self._reader_where_clause
+            snapshot_count: int | None = None
+            if capture_high_water:
+                high_water, count = conn.execute(
+                    f"SELECT COALESCE(MAX(i.id), 0), COUNT(*) "
+                    f"{matching_from} {where(predicates)}",
                     tuple(params),
                 ).fetchone()
-                snapshot_max_item_id = int(high_water_row[0])
+                snapshot_max_item_id, snapshot_count = int(high_water), int(count)
                 self._after_reader_page_high_water()
             assert snapshot_max_item_id is not None
             bounded_predicates = [*predicates, "i.id <= ?"]
             bounded_params = [*params, snapshot_max_item_id]
-            snapshot_count: Optional[int] = None
-            if first_page:
+            if after is None and snapshot_count is None:
                 count_row = conn.execute(
-                    f"""
-                    SELECT COUNT(*)
-                    FROM subscription_items i
-                    {search_join}
-                    JOIN subscriptions s ON i.subscription_id = s.id
-                    {self._reader_where_clause(bounded_predicates)}
-                    """,
+                    f"SELECT COUNT(*) {matching_from} {where(bounded_predicates)}",
                     tuple(bounded_params),
                 ).fetchone()
                 snapshot_count = int(count_row[0])
-            if after is not None:
-                if after.effective_date is None:
-                    bounded_predicates.append("i.effective_date IS NULL AND i.id < ?")
-                    bounded_params.append(after.item_id)
-                else:
-                    bounded_predicates.append(
-                        "(i.effective_date IS NULL OR i.effective_date < datetime(?) "
-                        "OR (i.effective_date = datetime(?) AND i.id < ?))"
-                    )
-                    bounded_params.extend(
-                        [after.effective_date, after.effective_date, after.item_id]
-                    )
+            if after is not None and after.effective_date is None:
+                bounded_predicates.append("i.effective_date IS NULL AND i.id < ?")
+                bounded_params.append(after.item_id)
+            elif after is not None:
+                bounded_predicates.append(
+                    "(i.effective_date IS NULL OR i.effective_date < datetime(?) "
+                    "OR (i.effective_date = datetime(?) AND i.id < ?))"
+                )
+                date = after.effective_date
+                bounded_params.extend((date, date, after.item_id))
+            # For the global All view the captured bound is redundant inside
+            # this snapshot and would steer SQLite away from the date index.
+            global_all = capture_high_water and (
+                not predicates
+                or (
+                    len(predicates) == 1
+                    and statuses is not None
+                    and set(statuses) == {"new", "reviewed", "ingested"}
+                )
+            )
+            page_predicates = predicates if global_all else bounded_predicates
+            page_params = params if global_all else bounded_params
             rows = conn.execute(
                 f"""
+                WITH page AS MATERIALIZED (
+                    SELECT i.id {matching_from} {where(page_predicates)}
+                    ORDER BY {self._READER_ITEM_ORDER_BY} LIMIT ?
+                )
                 SELECT {self._LIST_ITEM_COLUMNS}
-                FROM subscription_items i
-                {search_join}
+                FROM page
+                JOIN subscription_items i ON i.id = page.id
                 JOIN subscriptions s ON i.subscription_id = s.id
-                {self._reader_where_clause(bounded_predicates)}
                 ORDER BY {self._READER_ITEM_ORDER_BY}
-                LIMIT ?
                 """,
-                tuple([*bounded_params, limit + 1]),
+                (*page_params, limit + 1),
             ).fetchall()
         visible_rows = [dict(row) for row in rows[:limit]]
         has_more = len(rows) > limit
@@ -5594,12 +5594,23 @@ class SubscriptionsDB(BaseDB):
         rows = self._briefing_schedule_rows(watchlist_id)
         return rows[0] if rows else None
 
-    def _briefing_schedule_rows(self, watchlist_id: int | None) -> list[dict[str, Any]]:
-        """Read clock, preset, member health and history in the same snapshot.
+    def list_briefing_choices(self, limit: int, offset: int) -> list[dict[str, Any]]:
+        """Page through named lists, including Off, without reading briefing bodies."""
+        if limit <= 0 or offset < 0:
+            raise ValueError("Invalid briefing page")
+        return self._briefing_schedule_rows(None, page=(limit, offset))
 
-        Only complete text counts as written. Empty runs also anchor intervals.
-        """
-        if watchlist_id is None:
+    def _briefing_schedule_rows(
+        self, watchlist_id: int | None, *, page: tuple[int, int] | None = None
+    ) -> list[dict[str, Any]]:
+        """Only complete text counts as written. Empty runs also anchor intervals."""
+        source, order = "watchlists", "w.id"
+        params: tuple[int, ...]
+        if page is not None:
+            order = "w.sort_order, LOWER(w.name), w.id"
+            source = f"(SELECT * FROM watchlists w ORDER BY {order} LIMIT ? OFFSET ?)"
+            where, params = "1", page
+        elif watchlist_id is None:
             where = "w.briefing_cadence_seconds IS NOT NULL OR w.briefing_local_time IS NOT NULL"
             params = ()
         else:
@@ -5611,40 +5622,28 @@ class SubscriptionsDB(BaseDB):
                 SELECT
                     w.id AS watchlist_id, w.name, w.is_active,
                     {self._BRIEFING_SCHEDULE_COLUMNS}
-                FROM watchlists AS w
+                FROM {source} AS w
                 LEFT JOIN watchlist_sources ws ON ws.watchlist_id = w.id
                 LEFT JOIN subscriptions s ON s.id = ws.subscription_id
                 LEFT JOIN briefing_presets p ON p.id = w.default_briefing_preset_id
                 WHERE {where}
-                GROUP BY w.id
-                ORDER BY w.id
+                GROUP BY w.id ORDER BY {order}
                 """,
                 params,
             ).fetchall()
         return [dict(row, last_success_at=row["last_completed_at"]) for row in rows]
 
     def list_recent_briefings(self, limit: int = 20) -> List[Dict[str, Any]]:
-        """Recent briefings across ALL watchlists, newest first.
+        """Return the newest report summaries across all Watchlists (ADR-323).
 
-        The Artifacts screen's Reports slot reads through this -- one bounded
-        query instead of per-watchlist fan-out (ADR-323). Narrow projection on
-        purpose (task-15464 pattern): no ``body_markdown`` blobs; the body is
-        read on open in the Watchlists artifacts pane.
+        The Reports slot needs counts and the latest playable path. Read the
+        body only on opening the report.
 
         Args:
-            limit: Maximum number of briefing rows to return; must be a
-                positive integer.
-
-        Returns:
-            One dict per briefing row, newest first, with keys
-            ``briefing_id``, ``watchlist_id``, ``watchlist_name``,
-            ``status``, ``created_at``, ``item_count``, ``model_used``,
-            ``complete_script_count``, ``complete_audio_count``, and
-            ``latest_audio_file_path`` (``None`` when no complete audio row
-            carries a file path).
+            limit: Maximum number of reports to return.
 
         Raises:
-            ValueError: If ``limit`` is not a positive integer.
+            ValueError: If the limit is not a positive integer.
         """
         if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
             raise ValueError("limit must be a positive integer")

@@ -1,0 +1,485 @@
+/* Library RAG panels: the RAG search workbench (query controls, scope,
+   answer, result cards, recovery, Console hand-offs and history). Carved
+   verbatim from _library_panels.tcss on 2026-12-19 (ADR-161 spec 3.5's
+   2,000-line ceiling, TASK-24451: "split the sheet by vocabulary"); it is
+   listed directly after that sheet in CSS_MODULES and the library split.
+   The Ingest canvas rules that followed this block there now precede it;
+   the two vocabularies style disjoint widgets, so no rule's outcome moves. */
+.library-rag-region {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+/* Auto-height: the query row used to be a Horizontal (Input + Button side
+ * by side) inside this container, sized with a hand-counted fixed height
+ * (14, 17 with the recovery line). Stacking the query Input and Run button
+ * as their own full-width rows (house canvas grammar) made that hand count
+ * fragile -- content growth (e.g. the mode-toggle button) silently overflowed
+ * the fixed height, clipping/overlapping the callout and Run button. Sizing
+ * to content avoids re-counting rows by hand every time this region changes. */
+#library-rag-query-controls {
+    height: auto;
+    min-height: $ds-size-0;
+}
+
+/* Auto-height: B2 replaced the fixed pipe-drawn scope table (heading +
+ * summary + table header + 7 rows, hand-counted at 13/16 lines) with a
+ * heading, a summary line, and three toggle buttons -- a fixed hand count
+ * here would re-introduce the exact clipping bug `#library-rag-query-controls`
+ * already hit once (see the comment above it). */
+#library-rag-source-scope {
+    height: auto;
+    min-height: $ds-size-0;
+}
+
+#library-rag-results {
+    height: auto;
+    min-height: $ds-size-8;
+}
+
+/* PR-3 Task 3: the Answer region mounts as its own sibling BETWEEN
+ * `#library-rag-source-scope` and `#library-rag-results` (never inside the
+ * latter -- see the mount-point comment in `LibrarySearchRagPanel.compose()`
+ * and `library_rag_answer_children`'s docstring). Auto-height like its
+ * sibling regions above: absent entirely on the idle/keyword-mode canvas,
+ * one quiet line while generating, a full card once an answer lands. */
+#library-rag-answer {
+    height: auto;
+    min-height: $ds-size-0;
+}
+
+/* The answer IS the headline of rag mode (PR-3 Task 3) -- a raised card,
+ * not a muted status line, so a grounded answer reads as this panel's
+ * primary content rather than one more line among many. Reuses the same
+ * surface/text tokens `.library-rag-result-row` already uses for its own
+ * content-card treatment. */
+#library-rag-answer-text {
+    width: $ds-width-full;
+    height: auto;
+    padding: $ds-space-1 $ds-space-1;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+}
+
+/* PR-3 Task 3: the provenance footer -- "provider · model · $cost (tokens)"
+ * or the honest "pricing unknown"/no-usage shapes -- renders below
+ * whatever status content the answer region already showed (answer text,
+ * caution callout, abstention/no-evidence line, or failure + retry hint).
+ * A hairline top divider (not `.library-rag-quiet-line`'s own margin/
+ * padding alone) is what marks it as a FOOTER for that content rather than
+ * one more quiet line among them. */
+#library-rag-answer-provenance {
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    padding: $ds-space-1 $ds-space-1 $ds-space-0 $ds-space-1;
+    border-top: solid $ds-grid-line;
+}
+
+#library-rag-query-input {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    border: solid $ds-grid-line;
+    border-bottom: solid $ds-grid-line;
+    background: $ds-surface-raised;
+}
+
+#library-rag-query-input:focus {
+    border: solid $ds-input-focus-border;
+    border-bottom: solid $ds-input-focus-accent;
+    background: $ds-input-focus-bg;
+    background-tint: transparent;
+}
+
+#library-rag-scope-summary {
+    padding: $ds-space-0 $ds-space-1;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+}
+
+/* TASK-34000.34 L-23 (AC#6): the four Sources toggles share a two-column
+ * grid -- one row each, no gaps -- so Sources takes two rows at every width
+ * and the Answer/Evidence heading lands above the fold at 100x30. A grid,
+ * not one wrapping row: a long "Conversations (N)" label can never push a
+ * toggle off the panel, and no resize logic is needed. nowrap + ellipsis
+ * keeps a narrow cell from wrapping (TASK-38740: a padded Button in a grid
+ * cell must never reach content width 0). Same container id as #4026. */
+#library-rag-scope-toggles {
+    layout: grid;
+    grid-size: 2;
+    grid-rows: $ds-size-1;
+    grid-gutter: $ds-space-0 $ds-space-1;
+    width: $ds-width-full;
+    height: auto;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
+
+.library-rag-scope-toggle {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    text-align: left;
+    content-align: left middle;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    border: none;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+}
+
+.library-rag-scope-toggle:hover {
+    background: $ds-action-focus 20%;
+}
+
+.library-rag-scope-toggle:disabled {
+    color: $ds-text-disabled;
+    background: $ds-surface-raised;
+}
+
+.library-rag-callout {
+    width: $ds-width-full;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+}
+
+/* Reserved for real failures only (unsafe query, missing dependencies/
+ * index, no provider) -- the ready state has no callout at all (A2), and
+ * the empty-query / no-scope gates render `.library-rag-quiet-line`
+ * instead (A1), so there is no "is-ready" callout variant to style. */
+.library-rag-callout.is-blocked {
+    border: solid $ds-status-warning;
+    background: $ds-status-warning 10%;
+}
+
+/* PR-3 Task 3 (carried Task 1 review ruling): an uncited/unverified
+ * `ready` answer must show its citation-recovery copy at LEAST as
+ * prominently as the answer text itself. Reuses the same bordered box and
+ * warning token as `.is-blocked` above, under its own modifier name -- this
+ * state is not a run-gate block (the query ran, and produced an answer);
+ * keeping the two meanings distinct in the stylesheet matches the render
+ * code, which never conflates "blocked" and "needs scrutiny" either. */
+.library-rag-callout.is-caution {
+    border: solid $ds-status-warning;
+    background: $ds-status-warning 10%;
+}
+
+.library-rag-quiet-line {
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    color: $ds-text-muted;
+}
+
+/* TASK-34000.21: the query row's reserved quiet line now names the model
+ * that will be billed ("To openai · gpt-4.1-mini: question + evidence").
+ * The row is one cell high (`h-1`), so a sentence wider than the panel --
+ * a real `claude-sonnet-4-5-20250929` at 80 columns, not only a contrived
+ * name -- used to word-wrap onto a clipped second row, leaving the user
+ * with "To openai ·" and no model at all. Clip on one row with an ellipsis
+ * instead: the recipient and the start of the model stay readable. */
+#library-rag-query-quiet-line {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+.library-rag-empty-guidance {
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    border: solid $ds-grid-line;
+    background: $ds-surface-panel;
+}
+
+#library-rag-run-query {
+    width: $ds-size-18;
+    min-width: $ds-size-16;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    background: $ds-action-focus 35%;
+    color: $ds-text-primary;
+    text-style: bold;
+}
+
+/* task-32053 AC#4: Run painted byte-identically focused and blurred (the
+   generic `*:focus{outline:solid}` cannot paint around a 1-row button).
+   Same heavy SIDE rails the compact canvas actions use (task-3302 MI-05):
+   they land on the button's own `padding: 0 1` cells, so the label
+   survives and the dimensions never change on focus/blur. */
+#library-rag-run-query:focus {
+    outline-left: heavy $ds-focus-accent;
+    outline-right: heavy $ds-focus-accent;
+}
+
+#library-rag-run-query:disabled {
+    background: $ds-surface-raised;
+    color: $ds-text-disabled;
+    text-style: none;
+}
+
+/* Task 12/RAG-36: each evidence row's content+actions is wrapped in one
+ * focusable card so Tab gives keyboard users a per-row cursor (previously
+ * only the row's buttons were focusable, with no indication of "where"
+ * keyboard focus sat among results). Idiom mirrors
+ * `#console-native-transcript`/`#library-rag-query-input`: the base rule
+ * already reserves a `border: solid` + `border-bottom: solid` box, so the
+ * `:focus` rule only swaps the border COLOR to `$ds-focus-accent` -- never
+ * adding a border edge the base didn't already have reserved, which is
+ * what causes layout jitter on focus/blur (see the stable-border-geometry
+ * contract in `Tests/UI/test_non_obscuring_focus_contract.py`). Left
+ * without background/color changes on purpose: `.library-rag-result-row.
+ * is-selected` below already owns the $ds-focus-bg/$ds-focus-fg "this
+ * evidence is selected" treatment, so a plain border-color change keeps
+ * "keyboard is here" and "this is the selected evidence" visually
+ * distinct even though both reuse the same focus token family. */
+.library-rag-result-card {
+    width: $ds-width-full;
+    height: auto;
+    border: solid $ds-grid-line;
+    border-bottom: solid $ds-grid-line;
+}
+
+/* task-32053 AC#1 (critique #8 row 4): the card was reachable in five Tabs
+ * from the query box, but the ONLY cue was this border-colour swap -- a
+ * colour-only signal, against the house rule, and the reason two live
+ * reviewers read the cards as unreachable and the keys as inert. The left
+ * edge becomes the house `thick` block bar (`█`, same non-colour cue as
+ * `.library-media-row:focus`/`.library-notes-row:focus`, task-31983);
+ * `thick` occupies the same single cell `solid` already reserved, so
+ * nothing shifts on focus/blur. */
+.library-rag-result-card:focus {
+    border: solid $ds-focus-accent;
+    border-bottom: solid $ds-focus-accent;
+    border-left: thick $ds-focus-accent;
+    /* Load-bearing, and the reason the card LOOKED colour-only: the generic
+     * `*:focus { outline: solid $ds-focus-accent }` fallback
+     * (core/_reset.tcss) paints its edges OVER this widget's own border
+     * cells, so every edge -- including this one -- came out as the
+     * outline's `│` recoloured to the accent, and the border rule above was
+     * never visible at all. Every sibling row rule already suppresses it
+     * for exactly this reason (`.library-media-row:focus`, task-2856). */
+    outline: none;
+}
+
+/* task-7 PR-2 leftover: this title Static used to draw its own
+ * `border: solid $ds-grid-line` base border, immediately nested inside
+ * `.library-rag-result-card`'s own `border: solid $ds-grid-line` a few
+ * cells out -- two thin boxes of the identical color/style, one drawn
+ * right inside the other, reading as a rendering glitch rather than
+ * intentional structure. The card is now the row's only box in the
+ * unselected state. `.is-selected` below is untouched and still reads
+ * as selected on its own: it fully overrides `border` with its own
+ * `heavy $ds-focus-accent` value (plus the focus-bg/focus-fg/bold
+ * treatment), so it never depended on this rule's now-removed border for
+ * legibility -- it draws a heavy highlighted box around just the
+ * selected row's title line, nested inside the card's thin border,
+ * exactly as before. */
+.library-rag-result-row {
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+    background: $ds-surface-panel;
+}
+
+.library-rag-result-row.is-selected {
+    border: heavy $ds-focus-accent;
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold;
+}
+
+.library-rag-result-badges {
+    padding: $ds-space-0 $ds-space-1;
+    background: $ds-surface-raised;
+    color: $ds-text-muted;
+    text-style: bold;
+}
+
+/* task-2859 item 10: the snippet had no rule of its own at all, so it sat
+ * flush against the card's left border -- unlike its siblings above/below
+ * (`.library-rag-result-row`, `.library-rag-result-badges`), both of which
+ * already carry `padding: 0 1`. Matches that same padding for visual
+ * consistency down the card. */
+.library-rag-result-snippet {
+    padding: $ds-space-0 $ds-space-1;
+}
+
+/* C1: content-first result rows -- Open (primary emphasis, reuses the live
+ * `.console-action-primary` colors directly since that class is not
+ * Console-screen-scoped) then Select evidence, as a Horizontal of
+ * auto-width buttons. */
+.library-rag-result-actions {
+    width: $ds-width-full;
+    height: auto;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
+
+.library-rag-result-open {
+    width: auto;
+    min-width: $ds-size-10;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+.library-rag-result-action {
+    width: auto;
+    min-width: $ds-size-16;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    text-style: bold;
+}
+
+.library-rag-recovery-action {
+    width: $ds-size-28;
+    min-width: $ds-size-18;
+    background: $ds-status-warning 30%;
+    color: $ds-text-primary;
+    text-style: bold;
+}
+
+/* task-14 / spec AC 47 (chunking-template parity): the recovery-action
+ * class gained a second consumer -- the re-chunk control
+ * (#library-rag-rechunk-legacy), which is DISABLED mid-run by the panel
+ * -- and its state set is completed here so both buttons define
+ * rest/hover/focus/disabled from $ds-* tokens. Hover deepens the warning
+ * tint rather than letting the generic `Button:hover` swap in
+ * `$surface-lighten-1` (which would erase the "this is a recovery
+ * action" colour); (0,2,0) beats `Button:hover`'s (0,1,1) per property. */
+.library-rag-recovery-action:hover {
+    background: $ds-status-warning 45%;
+}
+
+/* Structural focus cue, the task-3302 side-rail recipe
+ * (`Button.library-canvas-action:focus` above): typed selector so
+ * (0,2,1) plus later-in-bundle position beats both `Button:focus`
+ * (0,1,1) and `Button:hover:focus` (0,2,1, earlier module), keeping the
+ * rails visible while hovered too. Rails land on the button's own edge
+ * cells, so dimensions never change on focus/blur (the non-obscuring
+ * focus contract). */
+Button.library-rag-recovery-action:focus {
+    outline-left: heavy $ds-focus-accent;
+    outline-right: heavy $ds-focus-accent;
+}
+
+/* Legible Disabled (TASK-1801/DESIGN.md), the task-4023 RC-07 Library
+ * recipe: three dimmers compound on a disabled Button (the theme's
+ * `text-disabled: auto 38%`, Textual's own `bold dim` + `color:
+ * auto 50%`, and _buttons.tcss's `Button:disabled { opacity: 50% }`).
+ * The re-chunk run disables this button for its whole batch, so the
+ * label must stay readable next to the live "Re-chunking…" summary
+ * line. Neutralise every layer, state a colour, let the darkened
+ * surface carry "inert" -- same selectors/specificity as the
+ * `Button.library-canvas-action:disabled` escape. */
+Button.library-rag-recovery-action:disabled,
+Button.library-rag-recovery-action:disabled:hover {
+    opacity: 100%;
+    text-opacity: 100%;
+    text-style: none;
+    color: $ds-text-muted;
+    background: $surface-darken-1;
+}
+
+.library-rag-console-action {
+    width: $ds-size-18;
+    min-width: $ds-size-16;
+    background: $ds-action-focus 35%;
+    color: $ds-text-primary;
+    text-style: bold;
+}
+
+.library-rag-center-console-action {
+    width: $ds-size-24;
+    min-width: $ds-size-18;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
+
+.library-rag-console-action:disabled {
+    background: $ds-surface-raised;
+    color: $ds-text-disabled;
+    text-style: none;
+}
+
+#library-rag-mode-toggle {
+    width: auto;
+    min-width: $ds-size-20;
+    height: $ds-size-2;
+    min-height: $ds-size-2;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    text-align: left;
+    content-align: left middle;
+    border: none;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+}
+
+#library-rag-mode-toggle:hover {
+    background: $ds-action-focus 20%;
+}
+
+#library-rag-searching-line {
+    padding: $ds-space-0 $ds-space-1;
+    background: $ds-surface-raised;
+    color: $ds-text-muted;
+    text-style: italic;
+}
+
+#library-rag-history {
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+}
+
+.library-rag-history-row {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-size-2;
+    min-height: $ds-size-2;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    text-align: left;
+    content-align: left middle;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    border: none;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+}
+
+.library-rag-history-row:hover {
+    background: $ds-action-focus 20%;
+}
+
+.library-rag-history-empty {
+    color: $ds-text-muted;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+.library-rag-history-hint {
+    color: $ds-text-muted;
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+.library-rag-history-clear {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-size-2;
+    min-height: $ds-size-2;
+    margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    text-align: left;
+    content-align: left middle;
+    border: none;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    text-style: bold;
+}
+
+.library-rag-history-clear:hover {
+    background: $ds-action-focus 20%;
+}

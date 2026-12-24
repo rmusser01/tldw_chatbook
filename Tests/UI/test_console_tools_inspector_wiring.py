@@ -1203,6 +1203,36 @@ async def test_resolve_service_inputs_passes_runtime_flags_and_profile_availabil
     assert on_items["runtime:report_to_supervisor"].lock_reason is ToolLockReason.CONFIG_GATE_OFF
 
 
+@pytest.mark.parametrize("general, workspace", [(3, 0), (0, 3)])
+def test_runtime_flags_follow_the_workspace_helper_limit(
+    monkeypatch, general, workspace
+):
+    from tldw_chatbook import config
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring
+
+    values = {
+        "agent_max_subagents": general,
+        "workspace_budgets": {"lab": {"agent_max_subagents": workspace}},
+    }
+    monkeypatch.setattr(
+        config, "get_cli_setting", lambda _s, key=None, default=None: values.get(key, default)
+    )
+
+    def spawns(workspace_id):
+        return tools_inspector_wiring._resolve_runtime_flags(
+            session_copy=SimpleNamespace(
+                id="chat", workspace_id=workspace_id, ephemeral=False
+            ),
+            app=None,
+            skills_svc=None,
+            library_allowed=False,
+            direct_lib=False,
+        )["spawn_subagent"]
+
+    assert spawns("lab") is (workspace > 0)
+    assert spawns("other") is (general > 0)
+
+
 def test_handle_reset_overrides_requested_ignores_stale_revision_conflict():
     from tldw_chatbook.Chat.console_tool_overrides import ToolOverrideConflictError
     from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring

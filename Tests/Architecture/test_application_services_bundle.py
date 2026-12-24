@@ -246,6 +246,7 @@ EXCLUDED: dict[str, str] = {
             "_tts_profile_repository",
             "_tts_profile_service",
             "_tts_voice_bundle_service",
+            "_writing_helper_runtime",
         ),
         "rule 5: built on first access",
     ),

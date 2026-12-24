@@ -99,7 +99,7 @@ def _expected(wid, revision=1):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("size", [(100, 30), (160, 42), (235, 52)])
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (160, 42), (235, 52)])
 async def test_single_daily_schedule_still_reachable_with_empty_queue(app, size):
     wid = _schedule(app.subscriptions_db, "Morning", daily=True)
     async with app.run_test(size=size) as pilot:
@@ -107,6 +107,12 @@ async def test_single_daily_schedule_still_reachable_with_empty_queue(app, size)
         assert "1 saved" in summary and "scheduler stopped" in summary.lower()
         empty = app.screen.query_one("#scheduling-task-detail-empty-state", Static)
         assert "in this queue" in empty.visual.plain
+        assert "Manage briefings" in empty.visual.plain
+        assert "Press n" not in empty.visual.plain
+        manage = app.screen.query_one("#scheduling-manage-briefings", Button)
+        assert "Manage briefings" in painted_glyphs_at(app, manage)
+        assert manage.variant == "primary"
+        assert app.screen.query_one("#scheduling-new-task", Button).variant != "primary"
         assert await pilot.click("#scheduling-manage-briefings")
         assert app.requests == [_expected(wid)]
         assert await pilot.click("#scheduling-briefing-reports")
@@ -238,4 +244,36 @@ async def test_an_unchanged_tick_leaves_the_summary_line_alone(app, monkeypatch)
         app.screen._refresh_next_run_rendering()
         await settle_schedules_workbench(pilot)
         assert len(writes) == 1
+        empty = app.screen.query_one("#scheduling-task-detail-empty-state", Static)
+        assert "Manage briefings" in empty.visual.plain
         assert "1 saved" in painted_glyphs_at(app, summary)
+        (row,) = app.subscriptions_db.list_briefing_schedules()
+        app.subscriptions_db.set_watchlist_briefing_settings(
+            row["watchlist_id"], briefing_cadence_seconds=None
+        )
+        app.screen.on_screen_resume()
+        await settle_schedules_workbench(pilot)
+        assert "0 saved" in painted_glyphs_at(app, summary)
+        assert "Press n" in empty.visual.plain
+        assert app.screen.query_one("#scheduling-new-task", Button).variant == "primary"
+
+
+@pytest.mark.asyncio
+async def test_saved_briefing_does_not_displace_queue_selection(app):
+    from Tests.UI.test_schedules_workbench import MockSchedulingService
+
+    service = app.scheduling_service = MockSchedulingService()
+    wid = _schedule(app.subscriptions_db, "Daily")
+    async with app.run_test(size=(160, 42)) as pilot:
+        screen = SchedulesWorkbench(app_instance=app)
+        await app.push_screen(screen)
+        await settle_schedules_workbench(pilot)
+        assert "1 saved" in painted_glyphs_at(
+            app, screen.query_one("#scheduling-briefing-summary")
+        )
+        assert screen.query_one("#scheduling-task-table", DataTable).row_count == 1
+        assert not screen.query_one("#scheduling-task-detail-empty-state").display
+        assert screen.query_one("#scheduling-new-task", Button).variant == "primary"
+        assert await pilot.click("#scheduling-manage-briefings")
+        assert app.requests == [_expected(wid)]
+        assert service.created == service.updated == service.deleted_ids == []

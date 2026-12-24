@@ -215,13 +215,15 @@ class SetupStep(step_guard.WizardErrorGuard, WizardStep):
     compose_failed: bool = False
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
-        """Guard subclass lifecycle hooks against a failed compose.
+        """Guard subclass lifecycle hooks against a failed compose or a removal.
 
         TASK-1266: a step whose compose_step() raised has none of its usual
         widgets, so its own on_mount/on_show (which query them) would crash
         the mount. Rather than asking every step to re-check the flag, wrap
         the hooks here once. All current hooks are sync (asserted by the
-        wrapper returning None on skip).
+        wrapper returning None on skip). TASK-47128: a step whose wizard is
+        dismissed while it mounts gets Mount after its children have left,
+        so the hooks are skipped once the step is being removed too.
 
         Args:
             cls: The subclass being defined; supplied automatically by
@@ -241,6 +243,8 @@ class SetupStep(step_guard.WizardErrorGuard, WizardStep):
                 @functools.wraps(wrapped)
                 def _guarded(self, *args: Any, **kw: Any):
                     if getattr(self, "compose_failed", False):
+                        return None
+                    if self._pruning or self._closing:
                         return None
                     return wrapped(self, *args, **kw)
 

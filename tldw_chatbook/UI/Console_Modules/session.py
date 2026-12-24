@@ -2721,12 +2721,14 @@ class ConsoleSessionController:
     ) -> Any:
         """Keep production SQLite work off-loop while supporting memory fixtures."""
 
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         store = self._ensure_console_chat_store()
         db = getattr(store.persistence, "db", None)
         call = partial(operation, *args, **kwargs)
         if bool(getattr(db, "is_memory_db", False)):
             return call()
-        return await asyncio.to_thread(call)
+        return await asyncio.to_thread(run_finite_local_worker, call)
 
     @staticmethod
     def _fork_conversation_kwargs(
@@ -3058,12 +3060,15 @@ class ConsoleSessionController:
     async def _prepare_manual_read_visit(
         self, session_id: str, *, conversation_id: str, navigation_generation: int
     ) -> ConsoleManualReadVisit | None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         marks = getattr(self.app_instance, "conversation_local_marks_service", None)
         if not callable(getattr(marks, "unread_token", None)):
             return None
         profile = self._manual_profile_key()
         try:
-            token = await asyncio.to_thread(marks.unread_token, conversation_id)
+            token = await asyncio.to_thread(
+                run_finite_local_worker, marks.unread_token, conversation_id
+            )
         except Exception:  # noqa: BLE001 - reminder failure must not block navigation
             return None
         return ConsoleManualReadVisit(
@@ -3130,9 +3135,14 @@ class ConsoleSessionController:
         self._pending_manual_read_visit = None
         if visit.token is None:
             return False
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         try:
             cleared = await asyncio.to_thread(
-                visit.marks.mark_read, visit.conversation_id, expected=visit.token
+                run_finite_local_worker,
+                visit.marks.mark_read,
+                visit.conversation_id,
+                expected=visit.token,
             )
         except Exception:  # noqa: BLE001 - reminder failure must not block navigation
             self.app_instance.notify(
@@ -4369,7 +4379,7 @@ class ConsoleSessionController:
         from ...Chat.console_configuration_capture import capture_console_turn_configuration
         from ...Chat.attachment_core import max_history_images  # noqa: F401 - preserve the existing first-use import boundary.
         from ...model_capabilities import is_vision_capable  # noqa: F401 - preserve the existing first-use import boundary.
-        from ...Chat.console_agent_bridge import console_run_budget
+        from ...Chat.console_agent_bridge import workspace_run_budget
         from ..Screens.settings_library_rag_defaults import (
             load_direct_library_tools,
         )
@@ -4471,7 +4481,7 @@ class ConsoleSessionController:
                     minimum=MIN_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                     maximum=MAX_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                 ),
-                "agent_run_budget_maximum": console_run_budget(),
+                "agent_run_budget_maximum": workspace_run_budget(session.workspace_id),
                 "exchange_capture_enabled": coerce_bool_setting(
                     console_config.get("exchange_capture", True), True
                 ),

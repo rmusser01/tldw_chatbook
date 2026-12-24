@@ -14,6 +14,7 @@ from textual.widgets import Button, Input, OptionList, Static
 
 from Tests.app_module_patches import patch_app_global, set_app_global
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.consolidated_css import APP_STYLESHEETS
 from tldw_chatbook.app import TldwCli, setup_owns_startup_networking
 from tldw_chatbook.Chat.local_server_discovery import DiscoveredLocalServer
 from tldw_chatbook.LLM_Provider_Catalog.model_auto_refresh import RefreshReport
@@ -323,7 +324,7 @@ async def test_provider_connection_controls_scroll_without_displacing_footer(
     wizard = FirstRunSetupWizard(app_instance)
 
     class _StyledWizardHost(App):
-        CSS_PATH = str(REPO_ROOT / "tldw_chatbook/css/tldw_cli_modular.tcss")
+        CSS_PATH = [str(path) for path in APP_STYLESHEETS]
 
         def compose(self) -> ComposeResult:
             yield from ()

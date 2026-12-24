@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, Self
+from typing import TYPE_CHECKING, Any, Literal, Self
 
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
@@ -21,6 +21,50 @@ from textual.message import Message
 from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Button, Static
+
+
+if TYPE_CHECKING:
+    from ...Subscriptions.watchlist_bundle_service import WatchlistBundleService
+
+
+def read_rail_watchlists(service: WatchlistBundleService) -> list[dict[str, Any]]:
+    """Attach the writing clock off-loop in one batch, never per tree node."""
+    rows = service.list_rail_watchlists()
+    scheduled = {r["id"]: r for r in rows if r.get("schedule_revision") is not None}
+    if not scheduled:
+        return rows
+
+    from ...Scheduling.services.briefing_projection import (
+        has_successful_feed_check,
+        next_briefing_eligibility,
+    )
+    from .briefing_receipts import local_schedule_time
+    from .screen_diagnostics import LOCAL_ERRORS, logger
+
+    try:
+        schedules = service.db.list_briefing_schedules()
+    except LOCAL_ERRORS as exc:
+        logger.warning("Could not read Watchlist timing ({})", type(exc).__name__)
+        return rows
+    for schedule in schedules:
+        row = scheduled.get(schedule["watchlist_id"])
+        if (
+            not row
+            or schedule["briefing_schedule_revision"] != row["schedule_revision"]
+        ):
+            continue
+        if not schedule["member_count"]:
+            row["briefing_status"] = "Blocked · Add a feed"
+        elif not has_successful_feed_check(schedule):
+            row["briefing_status"] = "Needs a successful check"
+        else:
+            try:
+                due = local_schedule_time(next_briefing_eligibility(schedule))
+            except (TypeError, ValueError, OverflowError, KeyError):
+                row["briefing_status"] = "Check schedule time"
+            else:
+                row["briefing_status"] = f"Next attempt\n{due}"
+    return rows
 
 
 ALL_SOURCES_BUCKET = -2
@@ -311,11 +355,15 @@ class WatchlistTree(Vertical):
         expanded_root_kinds: Sequence[AggregateRootKind] = (),
         unread_pin_source_id: int | None = None,
         selection_disabled_reason: str | None = None,
+        schedules_enabled: bool = True,
+        scheduler_running: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self.add_class("watchlist-tree")
         self._watchlists = list(watchlists)
+        self._schedules_enabled = schedules_enabled
+        self._scheduler_running = scheduler_running
         self._counts = dict(counts)
         self._load_source_rows = source_rows_loader
         # Per-source {total, unread} for the source-node badges (task-2513
@@ -731,11 +779,21 @@ class WatchlistTree(Vertical):
         # navigation. The row is a container, so both buttons keep their own
         # ids, and a press goes straight to `on_button_pressed` (`_TreeButton`).
         yield Horizontal(expander, node, classes="watchlist-tree-row")
-        if (
-            watchlist.get("has_briefing")
-            or watchlist.get("schedule_revision") is not None
-        ):
-            yield Button(
+        scheduled = watchlist.get("schedule_revision") is not None
+        if scheduled:
+            status = watchlist.get("briefing_status") or "Timing unavailable"
+            if not self._schedules_enabled:
+                status = "Scheduling disabled"
+            elif not self._scheduler_running:
+                status = "Scheduler stopped"
+            yield Static(
+                status,
+                id=f"wl-tree-schedule-{watchlist_id}",
+                classes="h-auto",
+                markup=False,
+            )
+        if watchlist.get("has_briefing") or scheduled:
+            yield _TreeButton(
                 "Open latest" if watchlist.get("has_briefing") else "View schedule",
                 id=f"wl-tree-latest-{watchlist_id}",
                 compact=True,

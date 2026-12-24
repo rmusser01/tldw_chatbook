@@ -145,7 +145,7 @@ from ..Console_Modules.review_selection import (
     run_console_turn_undo,
     prepare_console_turn_undo,
 )
-from ..Console_Modules.dispatch_recovery import ConsoleDispatchRecoveryRegion
+from ..Console_Modules import dispatch_recovery
 from ..Console_Modules.left_rail import (
     CONSOLE_DISCARD_DEFAULT_RETRY_ID,
     CONSOLE_DISMISS_DEFAULT_REFRESH_ID,
@@ -978,20 +978,23 @@ def _spawn_os_notification_thread(notify: Callable[[], object]) -> None:
 def _consume_console_roleplay_writer_completion(
     task: asyncio.Task[ConsoleRoleplayProjectionPersistenceResult | None],
     *,
-    session_id: str,
-    generation: int,
+    store: ConsoleChatStore,
+    plan: ConsoleRoleplayProjectionPersistencePlan,
 ) -> None:
     """Consume an app-owned serializer result without retaining its screen."""
     if task.cancelled():
+        store.abandon_roleplay_projection_plan(plan)
         return
     try:
-        task.result()
+        if task.result() is None:
+            store.abandon_roleplay_projection_plan(plan)
     except Exception:
+        store.abandon_roleplay_projection_plan(plan)
         logger.exception(
             "App-owned Console roleplay projection writer failed "
             "(session_id={}, generation={}).",
-            session_id,
-            generation,
+            plan.session_id,
+            plan.generation,
         )
 
 
@@ -4163,17 +4166,22 @@ class ChatScreen(BaseAppScreen):
         owner = ChatScreen._console_settings_durability_owner(self)
         admission = owner.try_acquire()
         if admission is None:
+            store.abandon_roleplay_projection_plan(plan)
             return
-        persistence_task = owner.launch(
-            admission,
-            store.persist_roleplay_projection_plan_serialized(plan),
-            name=(f"console-roleplay-{plan.session_id}-{plan.generation}"),
-        )
+        try:
+            persistence_task = owner.launch(
+                admission,
+                store.persist_roleplay_projection_plan_serialized(plan),
+                name=(f"console-roleplay-{plan.session_id}-{plan.generation}"),
+            )
+        except BaseException:
+            store.abandon_roleplay_projection_plan(plan)
+            raise
         persistence_task.add_done_callback(
             partial(
                 _consume_console_roleplay_writer_completion,
-                session_id=plan.session_id,
-                generation=plan.generation,
+                store=store,
+                plan=plan,
             )
         )
         self._console_roleplay_writer_task = persistence_task
@@ -4184,6 +4192,9 @@ class ChatScreen(BaseAppScreen):
             # drains the durable task. Mounted cancellation continues to wait
             # so the latest coalesced refresh is not lost.
             if self._console_roleplay_tearing_down:
+                persistence_task.add_done_callback(
+                    lambda _task: store.abandon_roleplay_projection_plan(plan)
+                )
                 raise
             while not persistence_task.done():
                 try:
@@ -4237,16 +4248,6 @@ class ChatScreen(BaseAppScreen):
                 await self._refresh_console_roleplay_projections(plan)
                 self._console_roleplay_active_plan = None
                 plan = None
-        except asyncio.CancelledError:
-            if (
-                self._console_roleplay_pending_plan is None
-                and plan is not None
-                and self._ensure_console_chat_store().is_roleplay_projection_plan_current(
-                    plan
-                )
-            ):
-                self._console_roleplay_pending_plan = plan
-            raise
         finally:
             self._console_roleplay_active_plan = None
             self._console_roleplay_drain_scheduled = False
@@ -6845,6 +6846,7 @@ class ChatScreen(BaseAppScreen):
         # PR #2262 review: the paginated read + render are blocking work;
         # coroutine workers still run on the UI loop, so push them off it.
         markdown = await asyncio.to_thread(
+            run_finite_local_worker,
             self._render_console_conversation_markdown, target, fidelity
         )
         if markdown is None:
@@ -10706,6 +10708,7 @@ class ChatScreen(BaseAppScreen):
             or getattr(self, "_console_sync_maintenance_paused", False)
         ):
             return
+        dispatch_recovery.poll_dispatch_liveness(self)  # TASK-33621.195
         # TASK-34956: cheap pre-gate BEFORE the ~8ms derivation-scope
         # build. Same signals the snapshot gate relies on -- status()
         # reports a credential's time-based expiry with no revision bump,
@@ -11216,7 +11219,7 @@ class ChatScreen(BaseAppScreen):
     async def _open_console_character_picker(self) -> None:
         """Load characters off-thread and open the picker modal (task-1672)."""
         options = await asyncio.to_thread(
-            self._character._console_character_picker_options
+            run_finite_local_worker, self._character._console_character_picker_options
         )
         if not options:
             self.app.notify(
@@ -14606,11 +14609,10 @@ class ChatScreen(BaseAppScreen):
         the awaits -- staging can happen again while a swap is in flight).
         The scheduled flag stays set for the WHOLE swap, so a mid-swap
         staging can never start a second, overlapping swap regardless of how
-        the caller reached the scheduler (PR #691 review); the tail re-check
-        below converges on the latest context instead.
+        the caller reached the scheduler (PR #691 review). Retry on the
+        mounted rail if the context changes or a recompose replaces it.
         """
-        swapped_context = None
-        swap_completed = False
+        retry = False
         try:
             try:
                 local_section = self.query_one(
@@ -14636,7 +14638,11 @@ class ChatScreen(BaseAppScreen):
                     continue
                 await stale_card.remove()
             if not local_section.viewport.is_attached:
-                return  # Detached (or the app exited) during the removals.
+                replacement = self.query_one_optional(
+                    "#console-bounded-section-live-work", ConsoleBoundedSection
+                )
+                retry = replacement is not None and replacement.viewport.is_attached
+                return
             launch = self._pending_console_launch_context
             card = (
                 self._build_console_live_work_status_card(launch)
@@ -14647,20 +14653,11 @@ class ChatScreen(BaseAppScreen):
             pending_header.display = launch is not None
             readiness_header.display = launch is None
             self.call_after_refresh(self._request_console_live_work_reconcile)
-            swapped_context = launch
-            swap_completed = True
+            retry = self._pending_console_launch_context is not launch
         finally:
-            self._console_live_work_card_swap_scheduled = False
-        # Gate on completion: the rail-unmounted early return must NOT
-        # re-schedule, or a lingering context would loop this forever.
-        if (
-            swap_completed
-            and self._pending_console_launch_context is not swapped_context
-        ):
-            # Staging changed the context after this swap's re-read; run one
-            # more swap so the mounted card converges on the latest context.
-            self._console_live_work_card_swap_scheduled = True
-            self.call_later(self._apply_console_live_work_card_swap)
+            self._console_live_work_card_swap_scheduled = retry
+            if retry:
+                self.call_later(self._apply_console_live_work_card_swap)
 
     def _sync_console_staged_context_tray(self) -> None:
         """Refresh the mounted staged-context tray from the launch context."""
@@ -15205,8 +15202,11 @@ class ChatScreen(BaseAppScreen):
                 # without searching for it (console_workflow_line_is_mounted).
                 yield config_sync.console_workflow_line(self)
             temporary, temporary_capture_on = temporary_segment_state(self)
+            from ...Widgets.Console.console_access import ConsoleAccessButton
+
             status_chips = ConsoleStatusChips(
                 control_state,
+                access_button=ConsoleAccessButton(self),
                 scope_state=retrieval_scope_state,
                 # F1 (final review): compose the chip correctly on the very
                 # first render instead of relying on a post-mount sync call
@@ -15238,7 +15238,7 @@ class ChatScreen(BaseAppScreen):
                 recovery = store.dispatch_recovery_for_presentation(
                     store.active_session_id
                 )
-            yield ConsoleDispatchRecoveryRegion(
+            yield dispatch_recovery.ConsoleDispatchRecoveryRegion(
                 recovery,
                 session_id=(store.active_session_id if store is not None else ""),
                 id="console-dispatch-recovery",
@@ -18759,7 +18759,10 @@ class ChatScreen(BaseAppScreen):
         take_ran_command_draft(self)
         include_network = "network" in (parse.args or "").lower()
         try:
+            # The integrity PRAGMA opens the pool thread's ChaChaNotes
+            # connection; the finite wrapper retires it (TASK-34100.16.1.5).
             checks = await _asyncio.to_thread(
+                run_finite_local_worker,
                 run_doctor,
                 include_network=include_network,
                 integrity_fn=database_integrity_fn(
@@ -19644,13 +19647,15 @@ class ChatScreen(BaseAppScreen):
 
     async def _stop_console_generation_from_visible_action(self) -> None:
         """Route the visible Console stop action through native run control."""
-        # task-3401.5: a video generation in flight for the active session
-        # takes the stop first -- it is not a controller "run", so
-        # stop_active_run() would only toast "No active Console run to stop."
-        # The cancel event wakes the adapter's poll loop immediately.
+        # TASK-3401.5: Stop cancels the active session's video before the
+        # controller, which does not own video runs. The cancel event wakes
+        # the adapter's poll loop immediately.
         runtime = getattr(self, "_console_runtime_ref", None)
         store = runtime.chat_store if runtime is not None else None
         active_session_id = store.active_session_id if store is not None else None
+        visible_session_id = self._console_visible_draft_session_id
+        if visible_session_id is not None and active_session_id != visible_session_id:
+            return
         image_edit = (
             self._image._h3_image_edit_registry().request_cancel(active_session_id)
             if active_session_id is not None
@@ -19687,17 +19692,9 @@ class ChatScreen(BaseAppScreen):
             rule_check = rules is not None and rules.state(
                 active_session_id or ""
             ).phase in {"drafting", "testing", "checking"}
-            # Stop can act on a repaint's reads alone: no run, so still warn.
-            from ...Chat.console_pre_provider_stop import stop_for_user
-
-            stopped, nothing_to_stop = stop_for_user(
-                controller, active_session_id or ""
-            )
-            if nothing_to_stop:
-                self.app_instance.notify(
-                    "No active Console run to stop.", severity="warning"
-                )
-            if not stopped:
+            if not run_controls.request_controller_stop(
+                self, controller, active_session_id or ""
+            ):
                 return
             # Rule cancellation projects its own controls without reading config.
             if not rule_check:
@@ -20125,7 +20122,7 @@ class ChatScreen(BaseAppScreen):
     def handle_console_turn_file_card_review_requested(
         self, event: ConsoleTurnFileCard.ReviewRequested
     ) -> None:
-        """Open the Change Review screen from a card's own `Review` button.
+        """Open Change Review from a card's `Review` or per-file open button.
 
         TASK-16800 (V1.5): the same opener recipe as `v` and the run
         inspector's own button above, except the run id needs no lookup at
@@ -20133,14 +20130,16 @@ class ChatScreen(BaseAppScreen):
         which run it renders.
         """
         event.stop()
-        self._open_change_review(event.run_id)
+        self._open_change_review(
+            event.run_id, initial_path=event.path, initial_snapshot_id=event.snapshot_id
+        )
 
     @on(ConsoleTurnFileCard.UndoAllRequested)
     @guard_transcript_action
     async def handle_console_turn_file_card_undo_all_requested(
         self, event: ConsoleTurnFileCard.UndoAllRequested
     ) -> None:
-        """Prepare and confirm a direct whole-turn revert off the UI thread."""
+        """Prepare and confirm a direct turn or file revert off the UI thread."""
         event.stop()
         card = event.card
         if self._console_turn_undo_token is not None:
@@ -20159,13 +20158,14 @@ class ChatScreen(BaseAppScreen):
 
         token = object()
         self._console_turn_undo_token = token
+        target = (event.run_id, event.path, event.snapshot_id)
         try:
             from tldw_chatbook.Workspaces.change_revert_ownership import capture_undo
 
             undo = await capture_undo(provider)
             plan = (
                 await undo.prepare(
-                    lambda: prepare_console_turn_undo(provider, event.run_id),
+                    lambda: prepare_console_turn_undo(provider, *target),
                     marshal=self.app.call_from_thread,
                     current=lambda: (
                         self in self.app.screen_stack
@@ -20174,7 +20174,7 @@ class ChatScreen(BaseAppScreen):
                 )
                 if undo is not None
                 else await asyncio.to_thread(
-                    prepare_console_turn_undo, provider, event.run_id
+                    prepare_console_turn_undo, provider, *target
                 )
             )
         except ConsoleTurnUndoAmbiguousError as exc:
@@ -20182,7 +20182,9 @@ class ChatScreen(BaseAppScreen):
             self.app_instance.notify(
                 f"{exc} Opening Review to undo safely.", severity="warning"
             )
-            self._open_change_review(event.run_id)
+            self._open_change_review(
+                target[0], initial_path=target[1], initial_snapshot_id=target[2]
+            )
             return
         except ConsoleTurnUndoUnavailableError as exc:
             self._finish_console_turn_undo(token, card, success=False)
@@ -20234,7 +20236,7 @@ class ChatScreen(BaseAppScreen):
 
         self.app.push_screen(
             ChangeRevertConfirmModal(
-                f"Undo all {plan.total_files} files from this turn?",
+                plan.question,
                 list(plan.edited_since),
             ),
             callback=_confirmed,
@@ -21630,15 +21632,12 @@ class ChatScreen(BaseAppScreen):
                 try:
                     recovery_region = self.query_one(
                         "#console-dispatch-recovery",
-                        ConsoleDispatchRecoveryRegion,
+                        dispatch_recovery.ConsoleDispatchRecoveryRegion,
                     )
                 except QueryError:
                     pass
                 else:
-                    recovery_region.sync_recovery(
-                        active_id,
-                        controller.store.dispatch_recovery_for_presentation(active_id),
-                    )
+                    recovery_region.sync_from_store(controller.store, active_id)
         # task-3401.5: an in-flight video generation shows the same Stop
         # affordance (it sets the adapter's cooperative cancel event).
         store_for_videogen = self._console_chat_store
@@ -21675,8 +21674,10 @@ class ChatScreen(BaseAppScreen):
             or bool(held_reason)
         )
 
-        stop_available = run_active or bool(
-            getattr(controller, "is_stop_allowed", False)
+        stop_available = (
+            run_active
+            or bool(getattr(controller, "is_stop_allowed", False))
+            or run_controls.preparation_stop_available(self)
         )
         send_label = (
             CONSOLE_EMERGENCY_STOP_SEND_LABEL  # owner decision 2026-11-20
@@ -21698,6 +21699,8 @@ class ChatScreen(BaseAppScreen):
             can_save_chatbook=can_save_chatbook,
             send_blocked=send_blocked,
             dispatch_recovery_blocked=dispatch_recovery_blocked,
+            dispatch_recovery_held_elsewhere=dispatch_recovery_blocked
+            and controller.store.dispatch_recovery_held_elsewhere(active_id),
             setup_blocked_reason=send_blocker,
             attachment_block=attachment_block,
             queue_blocked_reason=held_reason
@@ -22499,7 +22502,7 @@ class ChatScreen(BaseAppScreen):
                     # the connection's 15s busy timeout under contention, with
                     # the interface frozen.
                     ok = await asyncio.to_thread(
-                        _edit_blocking, annotation_id, new_comment
+                        run_finite_local_worker, _edit_blocking, annotation_id, new_comment
                     )
                 except Exception:
                     logger.warning(
@@ -22525,7 +22528,9 @@ class ChatScreen(BaseAppScreen):
                 try:
                     return bool(
                         await asyncio.to_thread(
-                            database.soft_delete_transcript_annotation, annotation_id
+                            run_finite_local_worker,
+                            database.soft_delete_transcript_annotation,
+                            annotation_id,
                         )
                     )
                 except Exception:

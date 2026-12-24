@@ -509,7 +509,10 @@ async def run_durable_off_loop(
 
     A ``:memory:`` ChaChaNotes database is thread-local: another thread would
     open an empty one. ``call`` runs inline for it (the ``_run_fork_io``
-    precedent), as it does with no database.
+    precedent), as it does with no database. Off the loop, ``call`` runs
+    through ``run_finite_local_worker``, so the pool thread keeps no
+    ChaChaNotes connection a backup's local pause could not drain
+    (TASK-34100.16.1.5).
 
     Args:
         database: The ChaChaNotes database ``call`` writes, if any.
@@ -525,6 +528,8 @@ async def run_durable_off_loop(
     Raises:
         Exception: What ``settle`` raised.
     """
+    from ..Backup_Recovery.participants import run_finite_local_worker
+
     if database is None or getattr(database, "is_memory_db", False):
         try:
             result = call()
@@ -557,7 +562,10 @@ async def run_durable_off_loop(
             return call()
 
     work = loop.run_in_executor(
-        None, functools.partial(contextvars.copy_context().run, owned_call)
+        None,
+        functools.partial(
+            contextvars.copy_context().run, run_finite_local_worker, owned_call
+        ),
     )
     work.add_done_callback(finished)
     outcome.add_done_callback(retrieved)

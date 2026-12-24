@@ -489,7 +489,11 @@ def _local(source, method, *args):
 
 
 async def _frontier(source, owner):
-    witness = await asyncio.to_thread(_local, source, owner.last_published)
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+    witness = await asyncio.to_thread(
+        run_finite_local_worker, _local, source, owner.last_published
+    )
     with source.request() as client:
         target = await client.get_sync_v2_chat_frontier(
             dataset_id=source.selection["dataset_id"],
@@ -507,13 +511,14 @@ def _check_transfer(source):
 
 
 async def _upload_files(source, owner, request):
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from .chat_capture import ChatSyncHold
     from .product_blobs import upload_blob
 
     event = request.envelopes[0]
     files = event.payload["attachments"]
     contents = await asyncio.to_thread(
-        _local, source, owner.outgoing_attachments, request
+        run_finite_local_worker, _local, source, owner.outgoing_attachments, request
     )
     for item, data in zip(files, contents, strict=True):
         with source.request() as client, BytesIO(data) as stream:
@@ -537,12 +542,15 @@ async def _upload_files(source, owner, request):
 
 
 async def _apply_files(source, owner, event):
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from .chat_capture import ChatSyncHold
 
     try:
         # This also checks lineage, scope, collisions and existing receipts before
         # requesting potentially large bytes. A replay needs no network access.
-        return await asyncio.to_thread(_local, source, owner.apply, event)
+        return await asyncio.to_thread(
+            run_finite_local_worker, _local, source, owner.apply, event
+        )
     except ChatSyncHold as exc:
         if exc.code != "chat_attachment_bytes_unverified":
             raise
@@ -573,18 +581,23 @@ async def _apply_files(source, owner, event):
                     raise ChatSyncHold("chat_attachment_bytes_unverified") from None
                 raise
             contents.append(destination.getvalue())
-    return await asyncio.to_thread(_local, source, owner.apply, event, tuple(contents))
+    return await asyncio.to_thread(
+        run_finite_local_worker, _local, source, owner.apply, event, tuple(contents)
+    )
 
 
 async def _receive_versioned(source, owner, progress, limit, budget, target):
     """Checkpoint home-signed pages only after every attachment is durable."""
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from .chat_capture import ChatSyncHold
 
     if not target.initial_pull_cursor:
         raise _Blocked("server_upgrade_required")
     start = [0, target.initial_pull_cursor]
     applied = _checkpoint(source, "applied-files") or start
-    hold = await asyncio.to_thread(_local, source, owner.first_hold)
+    hold = await asyncio.to_thread(
+        run_finite_local_worker, _local, source, owner.first_hold
+    )
     bookmark = (_checkpoint(source, "scan-files") or applied) if hold else applied
     frontier = target.through_server_cursor
     if bookmark[0] > frontier:
@@ -652,9 +665,16 @@ async def _receive_versioned(source, owner, progress, limit, budget, target):
                 if error.code not in _REVIEW_HOLDS:
                     raise
                 await asyncio.to_thread(
-                    _local, source, owner.hold_incoming, event, error.code
+                    run_finite_local_worker,
+                    _local,
+                    source,
+                    owner.hold_incoming,
+                    event,
+                    error.code,
                 )
-        hold = await asyncio.to_thread(_local, source, owner.first_hold)
+        hold = await asyncio.to_thread(
+            run_finite_local_worker, _local, source, owner.first_hold
+        )
         bookmark = [last, page.next_cursor]
         # A held event may share the page with unrelated successful records.
         # Keep its entire page replayable before committing the scan token.
@@ -672,6 +692,7 @@ async def _receive_versioned(source, owner, progress, limit, budget, target):
 
 
 async def _receive(source, owner, progress, limit, budget):
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from .chat_replica import ChatSyncHold
 
     target = await _frontier(source, owner)
@@ -679,7 +700,9 @@ async def _receive(source, owner, progress, limit, budget):
         return await _receive_versioned(source, owner, progress, limit, budget, target)
     frontier = target.through_server_cursor
     applied = _checkpoint(source, "pull") or 0
-    hold = await asyncio.to_thread(_local, source, owner.first_hold)
+    hold = await asyncio.to_thread(
+        run_finite_local_worker, _local, source, owner.first_hold
+    )
     cursor = max(applied, _checkpoint(source, "scan") or 0) if hold else applied
     # When the scan reaches the end, retry the oldest held object on the next pass.
     if hold and cursor == frontier:
@@ -704,13 +727,18 @@ async def _receive(source, owner, progress, limit, budget):
                 raise _Blocked("chat_history_unavailable")
             try:
                 newly_applied = await asyncio.to_thread(
-                    _local, source, owner.apply, event
+                    run_finite_local_worker, _local, source, owner.apply, event
                 )
             except ChatSyncHold as error:
                 if error.code not in _REVIEW_HOLDS:
                     raise
                 await asyncio.to_thread(
-                    _local, source, owner.hold_incoming, event, error.code
+                    run_finite_local_worker,
+                    _local,
+                    source,
+                    owner.hold_incoming,
+                    event,
+                    error.code,
                 )
                 if hold is None:
                     hold = (event.server_cursor, error.code)
@@ -718,7 +746,9 @@ async def _receive(source, owner, progress, limit, budget):
                 if newly_applied:
                     progress["received"] += 1
                 if hold and hold[0] == event.server_cursor:
-                    hold = await asyncio.to_thread(_local, source, owner.first_hold)
+                    hold = await asyncio.to_thread(
+                        run_finite_local_worker, _local, source, owner.first_hold
+                    )
             if hold is None or event.server_cursor < hold[0]:
                 applied = event.server_cursor
                 _checkpoint(source, "pull", applied)
@@ -771,7 +801,13 @@ async def run(
                             else None
                         ),
                     )
-            owner = await asyncio.to_thread(_local, source, source.attach)
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            owner = await asyncio.to_thread(
+                run_finite_local_worker, _local, source, source.attach
+            )
             if not (_checkpoint(source, "capture") or {}).get("complete"):
                 # Capture can write pre-enrollment rows on the home. Verify any
                 # prior acknowledgement before asking a restored home to do so.
@@ -785,7 +821,10 @@ async def run(
                 return progress
             for _ in range(max_pages):
                 if await asyncio.to_thread(
-                    _local, source, partial(owner.scan_page, limit=page_size)
+                    run_finite_local_worker,
+                    _local,
+                    source,
+                    partial(owner.scan_page, limit=page_size),
                 ):
                     break
             else:
@@ -804,6 +843,7 @@ async def run(
 
             for _ in range(max_pages * page_size):
                 request = await asyncio.to_thread(
+                    run_finite_local_worker,
                     _local,
                     source,
                     owner.next_request,
@@ -825,7 +865,12 @@ async def run(
                 with source.request() as client:
                     response = await client.push_sync_v2_envelopes(request)
                 await asyncio.to_thread(
-                    _local, source, owner.acknowledge, request, response
+                    run_finite_local_worker,
+                    _local,
+                    source,
+                    owner.acknowledge,
+                    request,
+                    response,
                 )
                 progress["sent"] += 1
     except ChatSyncHold as error:

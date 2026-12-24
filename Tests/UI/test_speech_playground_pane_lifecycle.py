@@ -119,6 +119,11 @@ from Tests.UI.speech_playground_fixtures import (
     _wait_until,
 )
 
+# TASK-47126: the guarded config loader refuses this file's per-test config
+# redirect (RecoveryRequired("raw_source_selection_changed")); keep the
+# collection-time profile, whose config is restored after each test.
+pytestmark = pytest.mark.bootstrap_profile
+
 #: Every provider id the fake service and catalogs below know about. Copied
 #: locally (not imported) per the porting plan: it names a local test
 #: constant, not a shared fixture.
@@ -5500,3 +5505,62 @@ async def test_failed_stop_retains_exact_artifact_and_unmount_preserves_same_pat
         await pane.remove()
         assert lease.is_current() and not other.stops
         assert await app.audio_output.stop(lease)
+
+
+@pytest.mark.asyncio
+async def test_lifecycle_finishing_while_the_pane_leaves_paints_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TASK-47110: the audio.cpp lifecycle worker is app-owned, so nothing
+    cancels it when the pane leaves, and its ``is_mounted`` guard stays True
+    while the pane is removed. A failed Start & Test that returned after a
+    Speech view switch began re-gated Generate on the dropped text input; the
+    worker's ``NoMatches`` was logged. The failure must still be reported
+    (the toast is app-level); only the pane's own repaint is skipped."""
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+
+    # The pane's config reads are not under test; this keeps the case off
+    # the guarded loader, which refuses this file's per-test profile.
+    _patch_cli_setting(monkeypatch, {})
+    service = _RuntimeObservationService(_runtime_observation())
+    service.lifecycle_gate = asyncio.Event()
+    service.lifecycle_error = RuntimeError("the server never answered")
+    monkeypatch.setattr(
+        SpeechPlaygroundPane,
+        "_tts_service_factory",
+        lambda self: _resolved(service),
+    )
+    app = _PaneHost(provider="audio_cpp")
+    hold = asyncio.Event()
+
+    async with app.run_test(size=(150, 60)) as pilot:
+        primary = app.query_one("#tts-test-connection-btn", Button)
+        await _wait_until(
+            pilot, lambda: str(primary.label) == "Start & Test Connection"
+        )
+        pane = app.query_one(SpeechPlaygroundPane)
+        notices = len(app.notices)
+        primary.press()
+        try:
+            await asyncio.wait_for(service.lifecycle_started.wait(), timeout=2.0)
+            (worker,) = [
+                w for w in app.workers if w.group == "speech-audio-cpp-lifecycle"
+            ]
+            hold_exit(app.query_one("#tts-generate-btn", Button), hold)
+            done = pane.remove()
+            await until(
+                lambda: not pane.query("#tts-text-input"), "the text input never left"
+            )
+            service.lifecycle_gate.set()
+            await until(lambda: worker.is_finished, "the lifecycle never finished")
+        finally:
+            service.lifecycle_gate.set()
+            hold.set()
+        await done
+        assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+        assert service.lifecycle_calls == ["test"]
+        assert app.notices[notices:] == [
+            (pane._catalog_error_copy(service.lifecycle_error, "audio_cpp"), "error")
+        ]

@@ -806,6 +806,7 @@ from ..Library_Modules.screen_helpers import (
     land_stage_pick,
     _library_screen_is_current,
     library_note_persisted_title,
+    refresh_library_onboarding_evidence,
     _ingestible_file_filters,
     _transcribe_cpp_gguf_filters,
     _library_carries_forward_line,  # noqa: F401 -- live defining globals for extracted helpers
@@ -7842,12 +7843,17 @@ class LibraryScreen(BaseAppScreen):
         Textual moves focus here off a control that is removed or hidden, and
         does nothing for one that does not hold focus. The move itself is
         unchanged; ``on_descendant_focus`` reads the landing to tell it from a
-        focus the app or the user chose.
+        focus the app or the user chose. A landing on retained Media chrome
+        also records the control it took focus off (TASK-37360).
         """
         resetting = self.focused is widget
         super()._reset_focus(widget, avoiding)
         if resetting:
             self._library_reset_landing = self.focused
+            from ..Library_Modules import library_media_focus_preservation as kept
+            kept.note_media_reset_landing(
+                self, widget, self.focused, browse_media_id=LIBRARY_ROW_BROWSE_MEDIA
+            )
 
     def on_mouse_down(self, event: events.MouseDown) -> None:
         """Let click-driven focus changes supersede resize memory."""
@@ -7857,7 +7863,7 @@ class LibraryScreen(BaseAppScreen):
             target = None
         self._advance_library_ordinary_emergency_user_interaction(target)
         self._mark_library_notes_user_interaction()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(target)
 
     def on_mouse_scroll_down(self, event: events.MouseScrollDown) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7865,7 +7871,7 @@ class LibraryScreen(BaseAppScreen):
             getattr(event, "widget", None)
         )
         self._mark_library_notes_user_interaction()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(landing=None)
 
     def on_mouse_scroll_up(self, event: events.MouseScrollUp) -> None:
         """Let wheel scrolling supersede resize and list-return memory."""
@@ -7873,7 +7879,7 @@ class LibraryScreen(BaseAppScreen):
             getattr(event, "widget", None)
         )
         self._mark_library_notes_user_interaction()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(landing=None)
 
     def _notes_footer_tier(
         self,
@@ -9308,7 +9314,7 @@ class LibraryScreen(BaseAppScreen):
             self._artifacts_controller.suspend()
         self._unavailable_navigation.clear_character_return(self)
         self._disarm_library_list_entry_focus()
-        self._withdraw_library_notes_pending_focus_handoffs()
+        self._withdraw_library_notes_pending_focus_handoffs(landing=None)
         self._stop_library_media_selection_debounce()
         self._stop_library_media_filter_timer()
         for attr in ("_library_source_snapshot_timeout_timer",):
@@ -10929,20 +10935,19 @@ class LibraryScreen(BaseAppScreen):
             or self._notes_state.resize_settling
         )
         # TASK-42473: a grip landing in an entry window is Textual's reset on
-        # Notes (a click or key disarms first). On Media, which focuses grips
-        # itself, only Textual's reset counts, and only before the entry has
-        # landed a row: after that, repaints restore focus by identity.
-        grip_reset = (
-            focused is not None
-            and focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
-            and (
-                self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
-                or (
-                    self._library_selected_row_id == LIBRARY_ROW_BROWSE_MEDIA
-                    and focused is reset_landing
-                    and not self._library_entry_row_landed
-                )
-            )
+        # Notes (a click or key disarms first). On Media, only Textual's reset
+        # counts (a grip or retained filter chrome before the entry row lands):
+        # after that, repaints restore focus by identity.
+        from ..Library_Modules.library_media_focus_preservation import (
+            handle_library_focus_reset,
+        )
+        grip_reset = handle_library_focus_reset(
+            self,
+            focused,
+            reset_landing,
+            browse_notes_id=LIBRARY_ROW_BROWSE_NOTES,
+            browse_media_id=LIBRARY_ROW_BROWSE_MEDIA,
+            grip_class=LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
         )
         if self._library_pending_list_entry_focus and pending_receipt is not None:
             guarded_return_focus = bool(
@@ -11182,13 +11187,13 @@ class LibraryScreen(BaseAppScreen):
                 # filter; the window's expiry bounds the wait.
                 self._retry_library_list_entry_focus_while_armed()
                 return
-            if (
-                row_class == "library-media-row"
-                and self._library_media_browse_controller.loading
+            if row_class == "library-media-row" and (
+                self._library_media_browse_controller.loading
+                or any(r.recompose_in_flight for r in self.query("#library-media-results"))
             ):
-                # TASK-43743: likewise a Media first page still loading. The
-                # empty page's fallback below is the toolbar's type filter,
-                # always present, so landing there ended the entry for good.
+                # TASK-43743: likewise a Media page still loading, or results mid
+                # rebuild (TASK-37360: the filter outlives it); the fallback below,
+                # always present, would end the entry for good on rows to come.
                 self._retry_library_list_entry_focus_while_armed()
                 return
             if (
@@ -13638,7 +13643,12 @@ class LibraryScreen(BaseAppScreen):
         list_media = getattr(media_service, "list_media_items", None)
         list_conversations = getattr(conversation_service, "list_conversations", None)
         count_notes = getattr(notes_service, "count_notes", None)
-        count_notes_available = callable(count_notes)
+        from tldw_chatbook.Notes.notes_scope_service import library_notes_snapshot_reader
+
+        native_notes = library_notes_snapshot_reader(notes_service, self.app_instance)
+        if native_notes is not None:
+            list_notes = native_notes
+            count_notes = None
         count_decks = getattr(study_service, "count_decks", None)
         count_due_flashcards = getattr(study_service, "count_due_flashcards", None)
         count_quizzes = getattr(quiz_service, "count_quizzes", None)
@@ -13714,7 +13724,7 @@ class LibraryScreen(BaseAppScreen):
         # grows -- see ``_notes_true_count_or_none``/``_study_count_or_none``
         # for the per-count degrade-to-None contract.
         optional_calls: list[tuple[str, Any]] = []
-        if count_notes_available:
+        if callable(count_notes):
             optional_calls.append(
                 (
                     "notes_true_count",
@@ -19196,6 +19206,29 @@ class LibraryScreen(BaseAppScreen):
         route_key: tuple[object, ...],
         request_id: int,
     ) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(
+            self._run_library_export_counts_worker_sync,
+            scope,
+            media_db,
+            chachanotes_db,
+            prompts_db,
+            generation,
+            route_key,
+            request_id,
+        )
+
+    def _run_library_export_counts_worker_sync(
+        self,
+        scope: ExportScope,
+        media_db: Any,
+        chachanotes_db: Any,
+        prompts_db: Any,
+        generation: int,
+        route_key: tuple[object, ...],
+        request_id: int,
+    ) -> None:
         counts = self._compute_library_export_counts(
             scope, media_db, chachanotes_db, prompts_db
         )
@@ -20567,12 +20600,11 @@ class LibraryScreen(BaseAppScreen):
                 unsaved (the quit discards it later, in ``prepare_for_quit``).
         """
         self._invalidate_library_note_autosave()
-        from ..Library_Modules.library_pending_work import (
-            gc_untouched_session_blank_note,
-        )
+        from ..Library_Modules.library_pending_work import flush_blank_note_gc
 
-        if await gc_untouched_session_blank_note(self, discard=gc_untouched_blank):
-            return NoteFlushOutcome(NoteFlushOutcomeKind.PERMITTED)
+        blank_outcome = await flush_blank_note_gc(self, discard=gc_untouched_blank)
+        if blank_outcome is not None:
+            return blank_outcome
         before = self._library_note_session.snapshot
         before_saved_revision = before.saved_revision if before is not None else None
         outcome = await self._library_note_session.flush()
@@ -20809,27 +20841,7 @@ class LibraryScreen(BaseAppScreen):
             self._library_onboarding_status_copy = ""
 
     def _refresh_library_onboarding_evidence(self) -> Worker | None:
-        """Start one fresh, generation-fenced content evidence read."""
-        self._library_onboarding_generation += 1
-        generation = self._library_onboarding_generation
-        back_was_admitted = (
-            self._library_lifecycle is LibraryLifecycle.EXPANDED
-            and self._library_onboarding_all_empty
-        )
-        self._library_onboarding_all_empty = False
-        self._library_onboarding_status = LibraryEvidenceStatus.LOADING
-        self._sync_library_onboarding_status_copy()
-        if not self.is_attached:
-            return None
-        if back_was_admitted:
-            self._sync_library_rail_lifecycle_presentation()
-        elif self.is_mounted:
-            self._sync_library_landing_lifecycle_presentation()
-        return self.run_worker(
-            self._gather_library_onboarding_evidence(generation),
-            group="library_onboarding_evidence",
-            exclusive=True,
-        )
+        return refresh_library_onboarding_evidence(self)
 
     def _sync_library_rail_state(
         self, rail: LibraryRail, shell: LibraryShellState | None = None
@@ -23016,7 +23028,7 @@ class LibraryScreen(BaseAppScreen):
         else:
             self._focus_library_notes_filter_input()
 
-    def _withdraw_library_notes_pending_focus_handoffs(self) -> None:
+    def _withdraw_library_notes_pending_focus_handoffs(self, landing: Any = True) -> None:
         """The user's own input takes over from every pending Notes landing.
 
         Two landings wait on a load and then move focus:
@@ -23046,6 +23058,7 @@ class LibraryScreen(BaseAppScreen):
         """
         if handoff := self._library_notes_filter_row_handoff:
             self._library_notes_filter_row_handoff = (handoff[0], False)
+        self._media_state.clear_pending_row_focus(landing)
         # TASK-38981: and a pick's landing in the opened item.
         self._library_stage_pick_landing = None
         # TASK-43528: and Media's first-row request, which waits on its page,
@@ -28009,6 +28022,15 @@ class LibraryScreen(BaseAppScreen):
         self, path: str, generation: int, allow_probe: bool = True
     ) -> None:
         """Analyze ``path`` on a worker thread and apply the result."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(
+            self._run_library_ingest_preflight_sync, path, generation, allow_probe
+        )
+
+    def _run_library_ingest_preflight_sync(
+        self, path: str, generation: int, allow_probe: bool = True
+    ) -> None:
         raw_scan_limit = get_cli_setting("library.ingest_directory_scan_limit", 1000)
         try:
             scan_limit = int(raw_scan_limit)

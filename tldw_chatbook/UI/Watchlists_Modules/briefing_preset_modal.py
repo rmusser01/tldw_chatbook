@@ -71,7 +71,7 @@ from ...Subscriptions.briefing_cast import (
 )
 from ...Utils.input_validation import validate_text_input
 from ...Widgets.confirmation_dialog import ConfirmationDialog
-from ...Widgets.prune_safe_select import PruneSafeSelect
+from ...Utils.prune_safe_select import PruneSafeSelect
 
 #: Shown as a speaker Select's tooltip when the screen could not supply any
 #: options for it -- degrades the FIELD, never the modal (brief, Task 3).

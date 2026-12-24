@@ -22,15 +22,17 @@ from typing import Any
 
 import pytest
 from textual.screen import Screen
-from textual.widgets import Button, Static, TextArea
+from textual.widgets import Button, Select, Static, TextArea
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from Tests.UI.removal_window import until
 from tldw_chatbook.Provider_Contract import ChatProviderError
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
 from tldw_chatbook.Chat.console_side_chat import (
     SIDE_CHAT_BUFFER_CAP,
     ConsoleSideChatService,
     SideChatSnapshot,
+    capture_side_chat_snapshot,
 )
 from tldw_chatbook.Widgets.Console.console_side_chat_modal import (
     ConsoleSideChatModal,
@@ -201,6 +203,126 @@ async def _await_stream_calls(
                 f"stream_calls never reached {expected}; last={gateway.stream_calls}"
             )
         await asyncio.sleep(0.02)
+
+
+@pytest.mark.asyncio
+async def test_stopped_advisor_keeps_partial_text_and_reported_usage():
+    class MeteredGateway(FakeGateway):
+        async def stream_chat(self, *args, **kwargs):
+            kwargs["signals"].record_usage_payload(
+                {"prompt_tokens": 33, "completion_tokens": 7}
+            )
+            async for chunk in super().stream_chat(*args, **kwargs):
+                yield chunk
+
+    gateway = MeteredGateway(chunks=["partial"], block_after_first_chunk=True)
+    service = ConsoleSideChatService(
+        gateway, advisor_config=lambda: {"providers": {"openai": ["gpt-test"]}}
+    )
+    modal = ConsoleSideChatModal(
+        service=service,
+        provider_selection=_SESSION_SELECTION,
+        sidechat_model="",
+        quote="",
+        auto_send_prompt=None,
+        snapshot=capture_side_chat_snapshot(
+            (), workspace_id=_SESSION_SELECTION.workspace_context.active_workspace_id
+        ),
+    )
+    app = _SideChatApp()
+    async with app.run_test(size=(80, 24)) as pilot:
+        await app.push_screen(modal)
+        modal.query_one(
+            "#console-side-chat-advisor", Select
+        ).value = service.advisor_choices()[0]
+        modal.query_one("#console-side-chat-prompt", TextArea).text = "Check"
+        await pilot.pause()
+        await pilot.click("#console-side-chat-send")
+        await _await_status(modal, "Review before sending.")
+        await pilot.click("#console-side-chat-confirm")
+        await asyncio.wait_for(gateway.first_chunk_sent.wait(), timeout=5)
+        await pilot.click("#console-side-chat-stop")
+        await _await_status(modal, "Cancelled.")
+        await until(lambda: "33 input" in _text(modal, "#console-side-chat-identity"))
+        assert gateway.stream_calls == 1
+        assert _text(modal, "#console-side-chat-reply") == "partial"
+        assert "Partial usage" in _text(modal, "#console-side-chat-identity")
+
+
+@pytest.mark.asyncio
+async def test_advisor_cancel_review_timeout_and_retry_keep_the_exact_choice():
+    gateway = FakeGateway(
+        resolution=FakeResolution(
+            resolved_destination=SimpleNamespace(
+                endpoint_identity="api.openai.com",
+                history_disclosure_fingerprint="observed",
+            )
+        ),
+        error=TimeoutError(),
+    )
+    primary = ConsoleProviderSelection(provider="openai", explicit_model="primary")
+    snapshot = capture_side_chat_snapshot(
+        (),
+        workspace_id=primary.workspace_context.active_workspace_id,
+        parent_selection=primary,
+        parent_destination=gateway.resolution.resolved_destination,
+    )
+    service = ConsoleSideChatService(
+        gateway, advisor_config=lambda: {"providers": {"openai": ["gpt-test"]}}
+    )
+    modal = ConsoleSideChatModal(
+        service=service,
+        provider_selection=primary,
+        sidechat_model="",
+        quote=QUOTE,
+        auto_send_prompt=None,
+        snapshot=snapshot,
+    )
+    app = _SideChatApp()
+    async with app.run_test(size=(100, 40)) as pilot:
+        await app.push_screen(modal)
+        picker = modal.query_one("#console-side-chat-advisor", Select)
+        prompt = modal.query_one("#console-side-chat-prompt", TextArea)
+        prompt.load_text("Check [this]")
+        picker.focus()
+        await pilot.press("enter", "down", "enter")
+        await pilot.pause()
+        assert picker.value == service.advisor_choices()[0]
+        assert str(modal.query_one("#console-side-chat-send", Button).label) == "Review"
+        await pilot.click("#console-side-chat-send")
+        await _await_status(modal, "Review before sending.")
+        assert "Check [this]" in _text(modal, "#console-side-chat-preview")
+        assert QUOTE in _text(modal, "#console-side-chat-preview")
+        assert picker.disabled and prompt.read_only
+        await pilot.click("#console-side-chat-stop")
+        await _await_status(modal, "Cancelled.")
+        assert gateway.stream_calls == 0 and not picker.disabled
+        prompt.load_text("Edited")
+        await pilot.click("#console-side-chat-retry")
+        await _await_status(modal, "Review before sending.")
+        assert "Check [this]" in _text(modal, "#console-side-chat-preview")
+        assert "Edited" not in _text(modal, "#console-side-chat-preview")
+        confirm = modal.query_one("#console-side-chat-confirm", Button)
+        confirm.press()
+        confirm.press()
+        await _await_status(modal, "Provider error: Advisor request timed out.")
+        assert gateway.stream_calls == 1
+        gateway.error = None
+        await pilot.pause()
+        await _await_button_settled(modal, "#console-side-chat-retry")
+        assert await pilot.click("#console-side-chat-retry")
+        await _await_status(modal, "Review before sending.")
+        await _await_button_settled(modal, "#console-side-chat-confirm")
+        await pilot.click("#console-side-chat-confirm")
+        await _await_status(modal, "Complete.")
+        assert gateway.stream_calls == 2
+        assert gateway.messages[0] == gateway.messages[1]
+        assert "Check [this]" in gateway.messages[1][-1]["content"]
+        identity = _text(modal, "#console-side-chat-identity")
+        assert "Advisor #3" in identity and "openai·gpt-test" in identity
+        assert "usage unavailable" in identity.lower()
+        assert picker.value != service.advisor_choices()[0]
+        assert primary.explicit_model == "primary" and prompt.text == "Edited"
 
 
 # ---------------------------------------------------------------------------

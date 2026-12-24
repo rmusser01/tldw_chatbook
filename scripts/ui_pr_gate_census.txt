@@ -498,6 +498,15 @@ Tests/UI/test_llamacpp_snapshot_settings.py::test_f9_snapshot_controls_paint_and
 Tests/UI/test_settings_parallel_run_event_origin.py::test_parallel_keyboard_save_revert_and_category_return_use_real_writer[size0]
 Tests/UI/test_theme_pending_save_drafts.py::test_pending_save_preserves_later_draft_and_next_save[name]
 Tests/UI/test_settings_advanced_disclosures.py::test_advanced_follows_model_defaults_as_closed_one_row_disclosures
+# TASK-45708: fast unit pins for Feature Map runtime invariants and CLI isolation.
+Tests/UI/test_feature_map_proof.py::test_strip_remote_fonts_drops_cdnjs_and_keeps_local
+Tests/UI/test_feature_map_proof.py::test_evaluate_visual_invariants_flags_broken_text_repr_screen_and_landmarks
+Tests/UI/test_feature_map_proof.py::test_capture_user_guide_preserves_public_exports_and_targets
+Tests/UI/test_feature_map_proof.py::test_feature_map_registry_and_list_cli_json
+Tests/UI/test_feature_map_proof.py::test_parse_size_validation
+Tests/UI/test_feature_map_proof.py::test_run_journeys_cli_unlinks_stale_artifacts_before_spawn
+Tests/UI/test_feature_map_proof.py::test_run_journeys_cli_handles_corrupt_proof_json_without_aborting_batch
+Tests/UI/test_feature_map_proof.py::test_run_single_journey_capture_error_never_masks_drive_exception
 Tests/UI/test_settings_default_model_picker.py::test_a_custom_id_the_save_cannot_write_is_refused_as_it_is_typed
 Tests/UI/test_settings_connect_key_rows.py::test_a_provider_that_needs_no_key_offers_no_clear_and_an_optional_env_var
 Tests/UI/test_settings_advanced_disclosures.py::test_saved_model_list_counts_and_each_row_says_selected_and_saved
@@ -842,6 +851,55 @@ Tests/UI/test_settings_paste_event_origin.py::test_value_changing_paste_refresh_
 Tests/UI/test_dictionary_settings_pending_save_drafts.py::test_dictionary_save_survives_library_pane_removed_during_completion
 Tests/UI/test_personas_lore_search_save_landing.py::test_save_refresh_keeps_enter_fenced_until_matching_rows_land[included-not-first]
 Tests/UI/test_speech_playground_model.py
+# TASK-47110 (2026-12-14): removal-window pins for views whose workers resumed
+# after their view began leaving. The MCP ones run in the MCP workbench lane,
+# which runs test_mcp_workbench.py whole. Two files run over the 30 s per-entry
+# budget whole (RUN_NO_CONFIG_PATH=1, serial: playground lifecycle 64.2 s,
+# project index settings 133.6 s), so only their new pins are listed, by node.
+Tests/UI/test_speech_playground_pane_lifecycle.py::test_lifecycle_finishing_while_the_pane_leaves_paints_nothing
+Tests/UI/test_workspace_project_index_settings.py::test_action_finishing_while_the_card_leaves_paints_nothing
+# Review 3: the profile library's removal pin, by node (the file runs 73.7 s
+# whole, serial, RUN_NO_CONFIG_PATH=1).
+Tests/UI/test_stts_profile_library.py::test_first_page_request_due_after_removal_began_paints_nothing
+# TASK-47126/47128 (2026-12-14): files green again under the bootstrap_profile
+# marker that no lane ran, each whole within the 30 s budget (serial, same mode):
+# Studio TTS preferences 14.7 s (it replaces this task's three node entries),
+# first-run stray navigation 15.4 s (TASK-47128's regression test), STTS
+# settings widget 5.2 s, speech TTS settings ownership closeout 27.7 s. Speech
+# profile navigation (14.5 s on macOS) is not laned: ten of its tests fail on
+# Linux CI (TASK-47545).
+Tests/UI/test_studio_tts_preferences.py
+Tests/UI/test_first_run_wizard_stray_navigation.py
+Tests/UI/test_stts_settings_widget.py
+Tests/UI/test_speech_tts_settings_ownership_closeout.py
+# TASK-47125 (2026-12-14): the folder card's destination-inspection removal pin,
+# by node, as the file runs 133.6 s whole; its three cases ran 15.2 s together
+# (serial, run.sh).
+Tests/UI/test_workspace_project_index_settings.py::test_destination_inspection_finishing_while_the_card_leaves_paints_nothing
+# TASK-47125 review: the card removed under its open disclosure dialog, by node
+# (7.9 s serial, run.sh).
+Tests/UI/test_workspace_project_index_settings.py::test_card_removed_under_its_disclosure_dialog_closes_the_dialog
+# TASK-47500 (2026-12-14): the MCP audit selection file, on no lane, had 4 of 15
+# nodes red since TASK-34394 debounced the text filter; its filter steps now wait
+# for the filtered table, and a keystroke-burst pin joins them. By node: the file
+# runs 71.6 s whole, serial, RUN_NO_CONFIG_PATH=1 (each node 4-5 s, a private-
+# profile child).
+Tests/UI/test_mcp_audit_selection.py::test_text_filter_keystroke_burst_refilters_once
+Tests/UI/test_mcp_audit_selection.py::test_filtering_out_selected_execution_clears_detail
+Tests/UI/test_mcp_audit_selection.py::test_newer_execution_keeps_selected_event_and_drill_target
+Tests/UI/test_mcp_audit_selection.py::test_execution_eviction_clears_detail_without_selecting_replacement
+Tests/UI/test_mcp_audit_selection.py::test_delayed_activation_cannot_select_replacement[table]
+Tests/UI/test_mcp_audit_selection.py::test_delayed_activation_cannot_select_replacement[canvas]
+Tests/UI/test_mcp_audit_selection.py::test_ambiguous_identical_events_clear_selection_on_refresh
+Tests/UI/test_mcp_audit_selection.py::test_duplicate_event_keeps_its_row_within_same_filtered_snapshot
+Tests/UI/test_mcp_audit_selection.py::test_refresh_cannot_identify_which_duplicate_execution_survived
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[mode-table]
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[mode-canvas]
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[subview-table]
+Tests/UI/test_mcp_audit_selection.py::test_retired_execution_gesture_stays_retired_after_round_trip[subview-canvas]
+Tests/UI/test_mcp_audit_selection.py::test_filters_retain_matching_detail_and_clear_zero_matches[text]
+Tests/UI/test_mcp_audit_selection.py::test_filters_retain_matching_detail_and_clear_zero_matches[decision]
+Tests/UI/test_mcp_audit_selection.py::test_filters_retain_matching_detail_and_clear_zero_matches[initiator]
 Tests/UI/test_settings_personal_context.py::test_canonical_settings_pending_provenance_uses_cheap_current_owner
 Tests/UI/test_library_file_notes_workspace.py::test_file_notes_folder_row_states_lay_out_at_every_width_40_to_235[pairing-pending]
 Tests/UI/test_library_prompt_pending_drafts.py::test_first_block_mount_keeps_live_input[key-system]
@@ -1506,6 +1564,7 @@ Tests/UI/test_screen_navigation.py::test_app_wires_local_and_server_skills_servi
 Tests/UI/test_console_character_picker_debounce.py
 Tests/UI/test_screen_navigation.py::test_main_navigation_route_ids_match_shell_destinations
 Tests/UI/test_screen_navigation.py::test_home_route_resolves_to_home_screen
+Tests/UI/test_pit_of_success_primitives.py
 Tests/UI/test_screen_navigation.py::test_navigation_flush_exception_warns_and_aborts_switch
 Tests/UI/test_screen_navigation.py::test_on_key_disarms_a_pending_list_entry_focus_on_any_key
 Tests/UI/test_screen_navigation.py::test_action_show_workbench_help_includes_skill_editor_keys
@@ -2507,6 +2566,13 @@ Tests/UI/test_library_file_notes_workspace.py::test_file_notes_narrow_views_lay_
 # (the hook review's too). Static text checks, well under 1 s. Appended at
 # the tail.
 Tests/UI/test_modal_wide_tier.py::test_split_modal_tier_rules_stay_off_the_boot_bundle
+# TASK-45711: fast mounted ConsoleWorkflowStatus verification receipt & handoff UI pins.
+Tests/UI/test_console_workflow_verification_receipts.py::test_harness_uses_real_compiled_stylesheet
+Tests/UI/test_console_workflow_verification_receipts.py::test_controller_open_fresh_verifier_matching_mismatched_and_non_ro
+Tests/UI/test_console_workflow_verification_receipts.py::test_controller_refuses_duck_typed_mutating_or_empty_allowed_tools
+Tests/UI/test_console_workflow_verification_receipts.py::test_backwards_compatibility_without_open_fresh_verifier
+Tests/UI/test_console_workflow_verification_receipts.py::test_mounted_multi_task_plan_uses_runtime_tasks_for_receipts_and_handoff
+Tests/UI/test_console_workflow_verification_receipts.py::test_mounted_async_loading_state_transitions_to_verified
 # TASK-38741 (2026-11-05): the 40x20 case of the Notes source choices keyboard
 # test. TASK-38757 took the hidden work-pane sliver's controls out of the 40x20
 # focus chain, so its Tab walks went from 32.6-33.7 s to 4.9-5.3 s (call,
@@ -4791,3 +4857,32 @@ Tests/UI/test_scheduled_briefing_summary.py::test_an_unchanged_tick_leaves_the_s
 Tests/UI/test_app_quit_in_flight_modals.py::test_a_save_after_a_conflict_shows_no_stale_failure_under_the_quit_question
 # TASK-1602.7 covers the single Notes deletion confirmation, peer receipts and reconnect refresh.
 Tests/UI/test_library_notes_cross_device_deletion.py
+# Kokoro voice mixer (spec 2026-12-10, task 6): starter and saved mixes in every
+# TASK-45821 (Kokoro voice mixer, task 6): starter and saved mixes in every
+# live Kokoro picker, stored blend: selections kept as their mix, and typed
+# mix voices Kokoro-only. 25 tests (four private-profile), 27 s serially at
+# load ~31.
+Tests/UI/test_kokoro_mix_pickers.py
+# TASK-45821 (Kokoro voice mixer, task 7): the Voice Mixer view (rows,
+# recipe, save/duplicate/delete, preview, stale-row and discard guards) and its
+# draft model. 148 tests, none private-profile, 25 s serially at load ~70.
+Tests/UI/test_voice_mixer_model.py
+Tests/UI/test_voice_mixer_pane.py
+# TASK-45821 (Kokoro voice mixer, task 8): the Speech rail row, the Voice
+# tools button and the playground's Kokoro-only "Mix a voice" link open the
+# mixer with no Back, and its Use selects the mix in a Kokoro playground.
+# 6 tests, all private-profile, about 7 s each (16 s total) under xdist
+# at load ~70.
+Tests/UI/test_voice_mixer_navigation.py
+# TASK-37360 / TASK-40969 / TASK-1378.3: retained Media filter, Console context-memory event origin, Speech category ownership.
+Tests/UI/test_library_media_filter_typing.py
+Tests/UI/test_settings_context_memory_event_origin.py
+Tests/UI/test_settings_speech_category_ownership.py
+# TASK-33621.79: accepted Stop across native postcommit, hook wait and project startup.
+Tests/UI/test_console_accepted_setup_stop.py::test_accepted_setup_stop_retires_exact_owner[native-postcommit]
+Tests/UI/test_console_accepted_setup_stop.py::test_accepted_setup_stop_retires_exact_owner[hook-lifecycle]
+Tests/UI/test_console_accepted_setup_stop.py::test_accepted_setup_stop_retires_exact_owner[project-instructions]
+# TASK-40970 and TASK-40971: saved Library evidence and rail ownership.
+Tests/UI/test_library_crit10_onboarding.py::test_saved_graduation_skips_evidence_and_refreshes_attention_on_return
+Tests/UI/test_library_crit10_onboarding.py::test_unsaved_graduation_keeps_evidence_and_retries_the_save
+Tests/UI/test_library_crit9_rail.py::test_saved_landing_counts_keep_the_focused_rail_input

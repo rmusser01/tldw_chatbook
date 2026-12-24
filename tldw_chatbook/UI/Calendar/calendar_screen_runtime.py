@@ -140,7 +140,7 @@ def restore_state(screen: CalendarScreen, state: Mapping[str, Any]) -> None:
     if not isinstance(state, Mapping):
         return
     view_mode = state.get("view_mode")
-    if view_mode in {"agenda", "week", "sync"}:
+    if view_mode in {"agenda", "week", "month", "day", "free_busy", "sync"}:
         screen._view_mode = view_mode  # type: ignore[assignment]
     raw_anchor = state.get("anchor_date")
     if isinstance(raw_anchor, str) and raw_anchor.strip():
@@ -158,6 +158,109 @@ def restore_state(screen: CalendarScreen, state: Mapping[str, Any]) -> None:
         screen._sync_header()
         screen._sync_pane_visibility()
         screen._sync_footer_shortcuts()
+
+
+def apply_navigation_context(
+    screen: CalendarScreen, context: Mapping[str, Any]
+) -> None:
+    """Apply incoming cross-screen navigation context (pre-mount or live)."""
+    if not isinstance(context, Mapping):
+        return
+
+    from tldw_chatbook.Constants import (
+        CALENDAR_NAV_CONTEXT_ANCHOR_DATE,
+        CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_ITEM_ID,
+        CALENDAR_NAV_CONTEXT_SOURCE_MODE,
+        CALENDAR_NAV_CONTEXT_VIEW_MODE,
+    )
+    from tldw_chatbook.UI.Calendar.calendar_models import CalendarFilterState
+
+    raw_item_id = context.get(CALENDAR_NAV_CONTEXT_ITEM_ID)
+    target_item_id = (
+        raw_item_id.strip()
+        if isinstance(raw_item_id, str) and raw_item_id.strip()
+        else None
+    )
+
+    raw_cal_item_id = context.get(CALENDAR_NAV_CONTEXT_CALENDAR_ITEM_ID)
+    target_calendar_item_id = (
+        raw_cal_item_id
+        if (
+            isinstance(raw_cal_item_id, int)
+            and not isinstance(raw_cal_item_id, bool)
+            and raw_cal_item_id > 0
+        )
+        else None
+    )
+
+    targeting_item = (
+        target_item_id is not None or target_calendar_item_id is not None
+    )
+    changed = False
+    source_changed = False
+
+    raw_view_mode = context.get(CALENDAR_NAV_CONTEXT_VIEW_MODE)
+    normalized_view = (
+        raw_view_mode.strip().lower() if isinstance(raw_view_mode, str) else ""
+    )
+    if normalized_view in {"agenda", "week"}:
+        screen._view_mode = normalized_view  # type: ignore[assignment]
+        changed = True
+    elif targeting_item:
+        screen._view_mode = "agenda"
+        changed = True
+
+    raw_anchor = context.get(CALENDAR_NAV_CONTEXT_ANCHOR_DATE)
+    if isinstance(raw_anchor, str) and raw_anchor.strip():
+        try:
+            screen._anchor_date = date.fromisoformat(raw_anchor.strip())
+            changed = True
+        except ValueError:
+            pass
+
+    raw_source = context.get(CALENDAR_NAV_CONTEXT_SOURCE_MODE)
+    if isinstance(raw_source, str):
+        normalized_source = raw_source.strip().lower()
+        if normalized_source in {"local", "server"} and (
+            normalized_source != "server" or screen._is_server_configured()
+        ):
+            prev_mode = screen._effective_source_mode()
+            active_source = screen._current_runtime_identity_key()[0]
+            desired_override = (
+                None if normalized_source == active_source else normalized_source
+            )
+            screen._source_mode_override = desired_override
+            source_changed = screen._effective_source_mode() != prev_mode
+            if source_changed:
+                screen._reset_for_source_change(normalized_source)
+                screen._source_mode_override = desired_override
+            changed = True
+
+    if targeting_item:
+        screen._filter_state = CalendarFilterState()
+        screen._reselect_item_id = target_item_id
+        screen._reselect_calendar_item_id = target_calendar_item_id
+        changed = True
+
+    if not changed or not screen.is_mounted:
+        return
+
+    if targeting_item or source_changed:
+        try:
+            from tldw_chatbook.UI.Calendar.calendar_widgets import (
+                CalendarFilterRail,
+            )
+
+            rail = screen.query_one("#calendar-filter-rail", CalendarFilterRail)
+            rail.update_state(screen._calendars, screen._filter_state)
+        except QueryError:
+            pass
+
+    screen._sync_header()
+    screen._sync_pane_visibility()
+    screen._sync_footer_shortcuts()
+    screen.refresh_calendar()
 
 
 # -- service & runtime helpers -----------------------------------------------
@@ -289,6 +392,9 @@ def reset_for_source_change(screen: CalendarScreen, next_source: str) -> None:
     screen._route_disabled = False
     screen._last_error = None
     screen._selected_item_id = None
+    screen._reselect_item_id = None
+    screen._reselect_calendar_item_id = None
+    screen._reselect_follow_day = False
     screen._selected_annotations = []
     screen._sync_accounts = []
     screen._sync_bindings = []

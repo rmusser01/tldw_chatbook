@@ -68,7 +68,6 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     # -- inventory skip column (tiny-by-design / judgment) ------------------
     "PasswordDialog": "inventory #72: single-input dialog, scaling adds nothing",
     "PluginAuthorityDialog": "masked passphrase input, inherits compact PasswordDialog geometry",
-    "NewCardModal": "single-title input, compact confirmation without a content browser",
     "ConsoleCodeReviewModal": "95% of the viewport already, wider than the 85% tier",
     "ConsoleReasoningPrefillModal": "90% of the viewport already, wider than the 85% tier",
     "PluginReviewModal": "shared plugin-review-shell is already 90% of the viewport",
@@ -76,7 +75,6 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     "PluginVariableDialog": "shared plugin-review-shell is already 90% of the viewport",
     "PluginAuthorityResetModal": "shared plugin-review-shell is already 90% of the viewport",
     "PluginRestoreAdoptionModal": "shared plugin-review-shell is already 90% of the viewport",
-    "VoiceBlendDialog": "inventory #74: fixed 15-column slider grid, extra width is dead space",
     "ConfirmationDialog": "inventory #76: tiny-by-design confirm",
     "UnsavedChangesDialog": "tiny-by-design confirm (ConfirmationDialog family)",
     "GeneratedVideoConfirmation": "tiny-by-design confirm (ConfirmationDialog family)",
@@ -128,6 +126,7 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     # ConfirmationDialog that keeps the family's geometry.
     "CitationRecordsQuestionDialog": "tiny-by-design confirm (ConfirmationDialog family, base width 60)",
     "_PlaybackConfirmation": "tiny-by-design external-playback confirm (ConfirmationDialog family)",
+    "HomeKanbanPickerModal": "compact Home Kanban column picker (base width 64)",
 }
 
 #: Whole modules whose ModalScreen subclasses are all outside the tier:
@@ -138,6 +137,7 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
 MODAL_WIDE_TIER_SKIPPED_MODULES: dict[str, str] = {
     "UI/Chunking_Lab_Modules/dialogs.py": "chunking-lab dev dialogs -- follow-up wave",
     "UI/Calendar/calendar_modals.py": "calendar form and overlay modals (base width 80) -- follow-up wave",
+    "UI/Kanban/board_modals.py": "Kanban board modals (base widths 64-84) -- follow-up wave",
     "UI/Library_Modules/library_character_repair_controller.py": "repair dialog (base width 76) -- follow-up wave",
     "UI/Library_Modules/skill_import_choice_modal.py": "choice dialog (base width 88) -- follow-up wave",
     "UI/Navigation/character_conversation_navigation.py": "navigation dialogs (base 72) -- follow-up wave",
@@ -168,6 +168,7 @@ MODAL_WIDE_TIER_SKIPPED_MODULES: dict[str, str] = {
     "UI/Wizards/FirstRunSetupWizard.py": "tiny wizard confirmation",
     "UI/Wizards/first_run_recovery_dialog.py": "recovery dialog (base width 72) -- follow-up wave",
     "UI/stts_profile_library.py": "STTS profile library modals (base caps 64-76) -- follow-up wave",
+    "Widgets/Writing/writing_helper_modals.py": "Writing helper modals (base caps in screen_feature_writing.tcss) -- follow-up wave",
     "Widgets/Writing/writing_modals.py": "Writing modals (base caps in screen_feature_writing.tcss) -- follow-up wave",
     "Widgets/workspace_create_modal.py": "workspace create form (base width 72) -- follow-up wave",
     "Widgets/workspace_persona_default.py": "assistant-defaults form (base width 68) -- follow-up wave",
@@ -268,6 +269,7 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         "UI/Watchlists_Modules/briefing_schedule_dialog.py",
     ),
     ("#personal-context-review-modal", 150, "css/components/_profile_interview.tcss"),
+    ("#console-access-dialog", 150, "css/features/_console_panels.tcss"),
     ("#console-scope-picker-modal", 150, "css/features/_console_panels.tcss"),
     (
         "#console-prompt-comparison-modal",

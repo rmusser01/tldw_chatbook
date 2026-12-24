@@ -15,7 +15,7 @@ from textual.widgets import Button, Select, Static
 
 from tldw_chatbook.Chat.archive_recovery.contracts import RecoveryConfirmation
 from tldw_chatbook.Chat.archive_recovery.runtime import ArchiveRecoveryPresentation
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 SCOPE_LABELS = {
     "chat_only": "Restore chat only",

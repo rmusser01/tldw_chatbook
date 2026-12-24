@@ -150,6 +150,16 @@ def _disable_project_instructions_for_legacy_agent_swap_tests(monkeypatch):
     monkeypatch.setattr(ConsoleChatStore, "create_session", create_legacy_session)
 
 
+@pytest.fixture(autouse=True)
+def _calendar_tools_off(monkeypatch):
+    """Keep the catalog small enough to offer every tool directly.
+
+    The nine default-on Calendar tools push this file's 32k-token context into
+    on-demand loading, where a scripted MCP call is refused as not loaded.
+    """
+    monkeypatch.setenv("TLDW_TOOLS_CALENDAR_TOOLS_ENABLED", "false")
+
+
 def _fence(name, args):
     return f"{FENCE_OPEN}\n{json.dumps({'name': name, 'arguments': args})}\n```"
 
@@ -835,13 +845,18 @@ async def test_stop_cancels_tree_and_persists_cancelled(tmp_path):
 
     original = controller._agent_bridge.run_reply
 
+    owner_loop = asyncio.get_running_loop()
+
+    async def stop_on_owner_loop(session_id):
+        controller.signal_stop(session_id=session_id)
+
     def cancel_after_first(*args, **kwargs):
-        # Fix round 1 (Critical 1): `should_cancel` now reads only its own
-        # run's per-session cancel_event, never the shared `_stop_requested`
-        # flag -- simulate Stop during the run via the real internal
-        # signalling path (`_run_agent_reply` already populated this run's
-        # `_active_cancel_events[session_id]` before dispatching here).
-        controller._signal_stop(session_id=kwargs["session_id"])
+        # The bridge runs in a worker. Stop touches the owner-only prompt
+        # queue and must finish before the loop's first cancellation poll.
+        stop = asyncio.run_coroutine_threadsafe(
+            stop_on_owner_loop(kwargs["session_id"]), owner_loop
+        )
+        stop.result(timeout=5)
         return original(*args, **kwargs)
 
     controller._agent_bridge.run_reply = cancel_after_first
@@ -934,6 +949,11 @@ async def test_stop_during_parked_bridge_thread_persists_cancelled_not_done(tmp_
         "bridge thread never reached the parked gateway call"
     )
 
+    admission = controller._run_access[store.active_session_id]
+    assert not admission.direct
+    assert admission.offered is not None
+    assert "calculator" in admission.offered[1]
+
     # Stop while the bridge's worker thread is genuinely mid-turn -- a
     # real cross-task cancellation, not a manually-flipped test flag.
     assert controller.stop_active_run() is True
@@ -960,6 +980,7 @@ async def test_stop_during_parked_bridge_thread_persists_cancelled_not_done(tmp_
     # Release the parked thread now -- it is STILL RUNNING on its own OS
     # thread, oblivious to the coroutine having already returned.
     gateway.release.set()
+    assert session_id not in controller._run_access
 
     primary: list[dict] = []
     for _ in range(3000):  # 30s deadline — CI-contention headroom (PR #644 review)
@@ -1163,10 +1184,9 @@ async def test_stop_before_first_token_persists_cancelled_no_agent_run_failed(tm
     gateway = controller.provider_gateway
     real_stream_chat = gateway.stream_chat
 
-    # `**kwargs` (forwarded verbatim): the agent bridge now always hands the
-    # gateway this run's `signals=`, since usage capture is no longer a
-    # citation-repair-only concern.
-    async def stop_before_first_chunk(resolution, messages, **kwargs):
+    owner_loop = asyncio.get_running_loop()
+
+    async def stop_on_owner_loop():
         # Mirror ConsoleChatController.stop_active_run(): mark the message
         # stopped and flip should_cancel *before* the gateway ever streams
         # a chunk into the store -- simulating Stop landing while the
@@ -1184,7 +1204,13 @@ async def test_stop_before_first_token_persists_cancelled_no_agent_run_failed(tm
         # Fix round 1 (Critical 1): should_cancel now reads only its own
         # run's per-session cancel_event, never the shared `_stop_requested`
         # flag -- simulate Stop via the real internal signalling path.
-        controller._signal_stop(session_id=session_id)
+        controller.signal_stop(session_id=session_id)
+
+    async def stop_before_first_chunk(resolution, messages, **kwargs):
+        # Keep both store and queue mutations on the Console loop. Do not
+        # release the first provider chunk until Stop has taken effect.
+        stop = asyncio.run_coroutine_threadsafe(stop_on_owner_loop(), owner_loop)
+        await asyncio.wrap_future(stop)
         async for chunk in real_stream_chat(resolution, messages, **kwargs):
             yield chunk
 

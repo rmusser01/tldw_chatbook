@@ -8,6 +8,7 @@ import re
 import statistics
 import threading
 import time
+from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -1584,7 +1585,18 @@ async def test_library_full_lifecycle_landing_preserves_counts_search_and_empty_
     try:
         async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
             screen = host.screen_stack[-1]
-            await _wait_for_evidence_round(pilot, gates)
+            if lifecycle is LibraryLifecycle.GRADUATED:
+                await _wait_for_condition(
+                    pilot,
+                    lambda: (
+                        screen._library_onboarding_status
+                        is LibraryEvidenceStatus.SETTLED
+                    ),
+                    message="Saved graduation did not settle",
+                )
+                assert not any(gates.calls.values())
+            else:
+                await _wait_for_evidence_round(pilot, gates)
 
             assert screen.query_one("#library-hub-counts", Static)
             assert screen.query_one("#library-hub-action-search", Button)
@@ -1970,10 +1982,11 @@ async def test_library_onboarding_unmount_flushes_latest_lifecycle(
 async def test_library_onboarding_positive_retrieves_concurrent_loser_exceptions(
     monkeypatch,
 ) -> None:
+    # An unsaved graduation keeps evidence available for each losing owner.
     monkeypatch.setattr(
         library_screen_module,
         "save_setting_to_cli_config",
-        lambda *_args: True,
+        lambda _section, _key, lifecycle: lifecycle != LibraryLifecycle.GRADUATED.value,
     )
     owners = (*_LibraryEvidenceGates.ASYNC_OWNERS, "collections")
     gates = _LibraryEvidenceGates(
@@ -2205,9 +2218,10 @@ async def test_library_onboarding_restart_restores_each_settled_lifecycle(
 
     try:
         async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
-            await _wait_for_evidence_round(pilot, gates)
+            if lifecycle is not LibraryLifecycle.GRADUATED:
+                await _wait_for_evidence_round(pilot, gates)
+                gates.release_round(0)
             assert screen._library_lifecycle is lifecycle
-            gates.release_round(0)
             await _wait_for_condition(
                 pilot,
                 lambda: (
@@ -2215,12 +2229,9 @@ async def test_library_onboarding_restart_restores_each_settled_lifecycle(
                 ),
                 message="restored lifecycle evidence did not settle",
             )
-            expected = (
-                LibraryLifecycle.GRADUATED
-                if lifecycle is LibraryLifecycle.GRADUATED
-                else lifecycle
-            )
-            assert screen._library_lifecycle is expected
+            assert screen._library_lifecycle is lifecycle
+            if lifecycle is LibraryLifecycle.GRADUATED:
+                assert not any(gates.calls.values())
     finally:
         gates.release_all()
 
@@ -2591,8 +2602,15 @@ async def test_library_persisted_graduated_restart_has_no_transition_announcemen
 
     try:
         async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
-            await _wait_for_evidence_round(pilot, gates)
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen._library_onboarding_status is LibraryEvidenceStatus.SETTLED
+                ),
+                message="Saved graduation did not settle",
+            )
             await pilot.pause()
+            assert not any(gates.calls.values())
 
             lifecycle_status = screen.query_one("#library-lifecycle-status", Static)
             assert "Library tools are now available." not in str(
@@ -3224,7 +3242,7 @@ async def test_library_onboarding_back_requires_fresh_empty_evidence_and_focuses
 
 @pytest.mark.asyncio
 async def test_library_onboarding_graduated_never_offers_back_to_starter() -> None:
-    """Sticky graduation denies Back even when a later read is all empty."""
+    """A saved graduation keeps Back absent without an empty-evidence round."""
     gates = _LibraryEvidenceGates()
     app = _new_library_onboarding_app(gates)
     app.library_new_profile_admission = False
@@ -3234,13 +3252,14 @@ async def test_library_onboarding_graduated_never_offers_back_to_starter() -> No
 
     try:
         async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
-            await _wait_for_evidence_round(pilot, gates)
-            gates.release_round(0)
             await _wait_for_condition(
                 pilot,
-                lambda: screen._library_onboarding_all_empty,
-                message="empty evidence did not settle",
+                lambda: (
+                    screen._library_onboarding_status is LibraryEvidenceStatus.SETTLED
+                ),
+                message="Saved graduation did not settle",
             )
+            assert not any(gates.calls.values())
             assert screen._library_lifecycle is LibraryLifecycle.GRADUATED
             assert not screen.query("#library-rail-back-to-starter")
     finally:
@@ -13499,6 +13518,9 @@ async def test_library_media_durable_mutation_gates_and_refreshes_applied_scope(
                 lambda: (
                     controller.applied_scope == MediaBrowseScope(page=2)
                     and len(screen.query(".library-media-row")) == 5
+                    and not screen.query_one(
+                        "#library-media-select-toggle", Button
+                    ).disabled
                 ),
                 message="Media page 2 never applied.",
             )
@@ -19010,6 +19032,106 @@ async def test_library_shell_notes_rail_badge_degrades_without_count_seam():
         assert "(2+)" in rail_label
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "outcome", ["ready", "count-failed", "denied", "other-profile", "custom-count"]
+)
+async def test_native_library_notes_snapshot_reuses_one_worker_connection(
+    tmp_path, monkeypatch, outcome
+):
+    from tldw_chatbook.Backup_Recovery import storage_admission
+    from tldw_chatbook.DB import ChaChaNotes_DB
+    from tldw_chatbook.Notes.Notes_Library import NotesInteropService
+    from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
+
+    profile_db = CharactersRAGDB(tmp_path / "library.db", "profile")
+    profile_db.add_note("First", "First complete body")
+    profile_db.add_note("Second", "Second complete body")
+    removed = profile_db.add_note("Deleted", "Deleted body")
+    assert profile_db.soft_delete_note(removed, 1)
+    expected_page = tuple(profile_db.list_notes(limit=1))
+    profile_db.close_connection()
+    local_notes = NotesInteropService(tmp_path, "library", profile_db)
+    actions = []
+    loop_thread = threading.get_ident()
+
+    def require_allowed(*, action_id):
+        actions.append(action_id)
+        if outcome == "denied":
+            raise PolicyDeniedError(
+                action_id=action_id,
+                reason_code="local_policy",
+                user_message="Local Notes access is disabled.",
+                effective_source="local",
+                authority_owner="profile",
+            )
+
+    app = _build_test_app()
+    if outcome == "other-profile":
+        other_db = CharactersRAGDB(tmp_path / "other.db", "other")
+        other_db.add_note("Other profile", "Different source")
+        other_db.close_connection()
+        app.chachanotes_db = other_db
+    else:
+        app.chachanotes_db = profile_db
+    app.notes_scope_service = NotesScopeService(
+        local_notes_service=local_notes,
+        server_service=None,
+        policy_enforcer=SimpleNamespace(require_allowed=require_allowed),
+    )
+    custom_count = Mock(return_value=7)
+    if outcome == "custom-count":
+        monkeypatch.setattr(app.notes_scope_service, "count_notes", custom_count)
+    app.media_reading_scope_service = StaticLibraryMediaScopeService([])
+    app.chat_conversation_scope_service = StaticLibraryConversationScopeService([])
+    monkeypatch.setitem(library_screen_module.LIBRARY_SOURCE_PAGE_SIZES, "notes", 1)
+    opens = []
+    original_open = ChaChaNotes_DB.connect_private_sqlite
+
+    def observe_open(owner, path, **kwargs):
+        if Path(path) == profile_db.db_path:
+            opens.append(threading.get_ident())
+        return original_open(owner, path, **kwargs)
+
+    monkeypatch.setattr(ChaChaNotes_DB, "connect_private_sqlite", observe_open)
+    if outcome == "count-failed":
+        monkeypatch.setattr(
+            profile_db, "count_notes", Mock(side_effect=OSError("count unavailable"))
+        )
+    try:
+        records, counts, total_known, error, recovery, _ = (
+            await LibraryScreen(app)._list_local_source_snapshot()
+        )
+        assert actions and set(actions) == {"notes.list.local"}
+        assert loop_thread not in opens
+        if outcome == "denied":
+            assert recovery is not None
+            assert recovery.why == "Local Notes access is disabled."
+            assert error == recovery.visible_copy
+            assert not opens and not records["notes"]
+        else:
+            assert error is None
+            assert records["notes"] == expected_page
+            assert counts["notes"] == {"count-failed": 1, "custom-count": 7}.get(
+                outcome, 2
+            )
+            if outcome == "custom-count":
+                custom_count.assert_called_once()
+            assert total_known["notes"] is (outcome != "count-failed")
+            assert len(opens) == (2 if outcome == "other-profile" else 1)
+            assert bool(local_notes._db_instances) is (
+                outcome in {"other-profile", "custom-count"}
+            )
+        with storage_admission._lock:
+            assert not any(
+                lease.resource_path == profile_db.db_path
+                for lease in storage_admission._live_leases
+            )
+    finally:
+        local_notes.close_all_user_connections()
+        profile_db.close_connection()
+
+
 class _FakePromptScopeService:
     """Minimal prompt-scope fake exposing only the ``count_prompts`` seam
     under test -- same spirit as ``_FakeStudyScopeService``/
@@ -21097,8 +21219,29 @@ async def test_library_shell_note_save_then_back_refreshes_list_title_and_age(
             screen.query_one("#library-note-body", TextArea).text = "bravo, edited"
             await pilot.pause()
             screen.query_one("#library-note-save").press()
+
+            def saved_editor_back_is_ready() -> bool:
+                if screen._notes_state.autosave_state != "saved":
+                    return False
+                pane = screen.query_one("#library-note-work-pane", LibraryNotesCanvas)
+                if (
+                    pane.mode != "editor"
+                    or not pane._children_ready
+                    or pane._recompose_required
+                    or pane.recompose_in_flight
+                    or pane.has_pending_recompose_callback
+                ):
+                    return False
+                try:
+                    back = screen.query_one("#library-note-back", Button)
+                    if not back.display:
+                        back = screen.query_one("#library-notes-task-return", Button)
+                except NoMatches:
+                    return False
+                return back.is_attached and back.display and not back.disabled
+
             for _ in range(150):
-                if screen._notes_state.autosave_state == "saved":
+                if saved_editor_back_is_ready():
                     break
                 await pilot.pause(0.02)
             else:
@@ -24061,20 +24204,17 @@ async def test_library_shell_blank_note_untouched_is_gc_from_real_db_on_back(
 
         # Leave without typing anything -- Back must GC the untouched row.
         _press_note_back(screen)
-        for _ in range(150):
-            if (
-                await app.notes_scope_service.count_notes(
-                    scope="local_note", user_id="default_user"
-                )
-                == 0
-            ):
-                break
-            await pilot.pause(0.02)
-        else:
-            raise AssertionError(
-                "The untouched blank note was never GC'd from the real DB."
+        await _wait_for_condition(
+            pilot,
+            lambda: screen._notes_state.view == "list",
+            message="Back never returned to the notes list.",
+        )
+        assert (
+            await app.notes_scope_service.count_notes(
+                scope="local_note", user_id="default_user"
             )
-        assert screen._notes_state.view == "list"
+            == 0
+        ), "Back left the untouched blank note in the real DB."
         assert screen._notes_state.pending_blank_gc_id is None
 
 
@@ -24379,8 +24519,11 @@ async def test_library_shell_pre_existing_note_emptied_out_still_saves_in_real_d
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "save_order", ["normal", "held-reply", "external-edit", "held-past-bound"]
+)
 async def test_library_shell_blank_note_autosaved_then_emptied_still_gcs_on_back(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, save_order
 ):
     """Documents and locks in the autosave-interaction decision: if
     autosave already persisted real content for a session-blank note
@@ -24397,7 +24540,12 @@ async def test_library_shell_blank_note_autosaved_then_emptied_still_gcs_on_back
     app.notes_scope_service = real_service
     host = LibraryHarness(app)
 
-    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+    async with AsyncExitStack() as cleanup:
+        local_notes = real_service.local_notes_service
+        cleanup.callback(local_notes.unified_db_template.close_connection)
+        cleanup.callback(local_notes.close_all_user_connections)
+        cleanup.push_async_callback(app._shutdown_notes_sync_runtime)
+        pilot = await cleanup.enter_async_context(host.run_test(size=LIBRARY_TEST_SIZE))
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
 
@@ -24408,6 +24556,7 @@ async def test_library_shell_blank_note_autosaved_then_emptied_still_gcs_on_back
         await pilot.pause()
         await pilot.pause()
         note_id = screen._notes_state.selected_note_id
+        session = screen._library_note_session
 
         screen.query_one("#library-note-body", TextArea).text = "will be autosaved"
         await pilot.pause()
@@ -24418,7 +24567,12 @@ async def test_library_shell_blank_note_autosaved_then_emptied_still_gcs_on_back
             detail = await real_service.get_note_detail(
                 scope="local_note", note_id=note_id, user_id="default_user"
             )
-            if detail is not None and detail.get("content") == "will be autosaved":
+            if (
+                detail is not None
+                and detail.get("content") == "will be autosaved"
+                and session.snapshot.version == detail["version"]
+                and screen._notes_state.autosave_state == "saved"
+            ):
                 break
             await pilot.pause(0.02)
         else:
@@ -24429,25 +24583,124 @@ async def test_library_shell_blank_note_autosaved_then_emptied_still_gcs_on_back
         # ``handle_library_note_save``).
         assert screen._notes_state.session_blank_id == note_id
 
-        # Now empty it back out and exit without an explicit Save.
-        screen.query_one("#library-note-body", TextArea).text = ""
-        await pilot.pause()
+        save_note = session._port.save_note
+        flush = screen._flush_library_note_save
+        wait_for_pending_save = session.wait_for_pending_save
+        committed = asyncio.Event()
+        acknowledge = asyncio.Event()
+        back_waiting_for_save = asyncio.Event()
+        back_finished = asyncio.Event()
 
-        _press_note_back(screen)
-        for _ in range(150):
-            if (
-                await real_service.count_notes(
-                    scope="local_note", user_id="default_user"
+        async def hold_save_reply(note_id, expected_version, payload):
+            reply = await save_note(note_id, expected_version, payload)
+            if not payload.body:
+                committed.set()
+                await acknowledge.wait()
+            return reply
+
+        async def observe_pending_save():
+            back_waiting_for_save.set()
+            await wait_for_pending_save()
+
+        async def observe_back(**kwargs):
+            outcome = await flush(**kwargs)
+            back_finished.set()
+            return outcome
+
+        if save_order != "normal":
+            monkeypatch.setattr(session._port, "save_note", hold_save_reply)
+            monkeypatch.setattr(session, "wait_for_pending_save", observe_pending_save)
+            monkeypatch.setattr(screen, "_flush_library_note_save", observe_back)
+        if save_order == "held-past-bound":
+            monkeypatch.setattr(
+                host, "NAVIGATION_FLUSH_TIMEOUT_SECONDS", 0.05, raising=False
+            )
+
+        # Now empty it back out and exit without an explicit Save.
+        save = None
+        try:
+            if save_order == "normal":
+                body = await _wait_for_widget_state(
+                    screen,
+                    pilot,
+                    "#library-note-body",
+                    lambda widget: widget.is_attached
+                    and widget.text == "will be autosaved",
+                    what="The Notes editor never settled after the first autosave",
                 )
-                == 0
-            ):
+                body.clear()
+                await _wait_for_condition(
+                    pilot,
+                    lambda: session.snapshot.body == "",
+                    timeout=3,
+                    message="The empty body never reached the Notes draft.",
+                )
+            else:
+                # Put the coordinator's real autosave on the controlled reply barrier.
+                assert session.mutate(body="")
+                save = asyncio.create_task(session.request_save(explicit=False))
+                await asyncio.wait_for(committed.wait(), timeout=3)
+                detail = await real_service.get_note_detail(
+                    scope="local_note", note_id=note_id, user_id="default_user"
+                )
+                assert detail["content"] == ""
+                assert detail["version"] == session.snapshot.version + 1
+                assert session.snapshot.saving
+                if save_order == "external-edit":
+                    await real_service.save_note(
+                        scope="local_note",
+                        user_id="default_user",
+                        note_id=note_id,
+                        version=detail["version"],
+                        title=detail["title"],
+                        content="written by another editor",
+                    )
+            _press_note_back(screen)
+            if save_order != "normal":
+                await asyncio.wait_for(back_waiting_for_save.wait(), timeout=3)
+                assert screen._notes_state.session_blank_id == note_id
+            if save_order == "held-reply":
+                assert await real_service.get_note_detail(
+                    scope="local_note", note_id=note_id, user_id="default_user"
+                ) == detail
+                assert not back_finished.is_set()
+            if save_order == "held-past-bound":
+                await asyncio.wait_for(back_finished.wait(), timeout=3)
+                assert screen._notes_state.view == "editor"
+                assert screen._notes_state.session_blank_id == note_id
+                assert session.snapshot.saving
+                assert await real_service.get_note_detail(
+                    scope="local_note", note_id=note_id, user_id="default_user"
+                ) == detail
+        finally:
+            acknowledge.set()
+            if save is not None:
+                await save
+        if save_order == "held-past-bound":
+            await _wait_for_condition(
+                pilot,
+                lambda: not session.snapshot.saving,
+                timeout=3,
+                message="The autosave did not finish after releasing its reply.",
+            )
+            _press_note_back(screen)
+        for _ in range(150):
+            if screen._notes_state.view == "list":
                 break
             await pilot.pause(0.02)
         else:
-            raise AssertionError(
-                "A session-blank note that was autosaved with content mid-"
-                "session, then emptied out again, was not GC'd on exit."
+            raise AssertionError("Back never returned to the Notes list.")
+        if save_order == "external-edit":
+            retained = await real_service.get_note_detail(
+                scope="local_note", note_id=note_id, user_id="default_user"
             )
+            assert retained["content"] == "written by another editor"
+            assert retained["version"] == detail["version"] + 1
+        else:
+            assert (
+                await real_service.count_notes(scope="local_note", user_id="default_user")
+                == 0
+            ), "A session-blank note emptied after autosave was not GC'd on exit."
 
 
 @pytest.mark.asyncio
@@ -24661,19 +24914,20 @@ async def test_library_shell_blank_note_untouched_is_gc_from_real_db_on_rail_swi
 
         # Leave via a rail-row press (not Back/Escape) without ever typing.
         screen.query_one("#library-row-browse-media").press()
-        # The DB commit can precede the rail handler's route change.
-        for _ in range(150):
-            note_count = await app.notes_scope_service.count_notes(
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                screen._library_selected_row_id == "browse-media"
+                and bool(screen.query("#library-media-canvas"))
+            ),
+            message="The rail switch never mounted the Media canvas.",
+        )
+        assert (
+            await app.notes_scope_service.count_notes(
                 scope="local_note", user_id="default_user"
             )
-            if note_count == 0 and screen._library_selected_row_id == "browse-media":
-                break
-            await pilot.pause(0.02)
-        assert note_count == 0, (
-            "The untouched blank note was never GC'd from the real DB "
-            "via a rail-row switch."
-        )
-        assert screen._library_selected_row_id == "browse-media"
+            == 0
+        ), "The rail switch left the untouched blank note in the real DB."
 
 
 @pytest.mark.asyncio
@@ -36893,13 +37147,20 @@ async def test_library_note_unmount_clears_notes_timers_and_workers() -> None:
             for worker in host.workers
         )
 
+        import_view = screen._library_note_import_view
+        assert import_view is not None
+
         await host.pop_screen()
         await pilot.pause()
         await pilot.pause()
 
         assert screen._notes_state.autosave_timer is None
         assert screen._library_notes_sync_controller is lasting_sync_controller
-        import_cancel.assert_called_once_with()
+        # 6c76c6f809: the import controller is app-owned and approved work
+        # keeps running; unmount retires only this visit's view of it.
+        import_cancel.assert_not_called()
+        assert screen._library_note_import_view is None
+        assert not screen._library_note_import_controller.is_current_view(import_view)
         assert not any(
             worker.node is screen and worker.group.startswith("library_note")
             for worker in host.workers

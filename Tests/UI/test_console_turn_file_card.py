@@ -194,7 +194,7 @@ def _rows_loaded(card: ConsoleTurnFileCard) -> bool:
     return not button.disabled or str(button.label) == "Undone"
 
 
-async def _settled_card(pilot):
+async def _settled_card(pilot, timeout: float = 10.0):
     """Return the card once its file rows have finished loading.
 
     The first row is the start of the load, not the end. The loader mounts a
@@ -204,11 +204,12 @@ async def _settled_card(pilot):
     held there, four tests in this file saw one row of two).
     """
     card = pilot.app.query_one("#card-under-test", ConsoleTurnFileCard)
-    for _ in range(60):
-        if _rows_loaded(card):
-            break
+    # A deadline, not a poll count: the real provider's git reads alone took
+    # up to 0.8 s of the former ~1.2 s on a loaded machine (TASK-48411).
+    deadline = time.monotonic() + timeout
+    while not _rows_loaded(card) and time.monotonic() < deadline:
         await pilot.pause(0.02)
-    assert _rows_loaded(card), "file card rows did not finish loading within 60 polls"
+    assert _rows_loaded(card), f"file card rows did not finish loading in {timeout} s"
     return card
 
 
@@ -1064,6 +1065,221 @@ async def test_settled_card_handles_already_undone_card_and_asserts_on_timeout()
     try:
         async with _BlockedHost().run_test(size=(120, 40)) as pilot:
             with pytest.raises(AssertionError, match="did not finish loading"):
-                await _settled_card(pilot)
+                await _settled_card(pilot, timeout=1.0)
     finally:
         release.set()
+
+
+# -- TASK-48411: name-first rows with per-file actions ----------------------
+
+
+class _FolderProvider(_FakeProvider):
+    """Files in folders, with the snapshot id real rows carry."""
+
+    def __init__(self):
+        super().__init__()
+        self._row["id"] = 7
+
+    def changed_files(self, row):
+        from tldw_chatbook.Workspaces.change_tracking import ChangedFile
+
+        return [
+            ChangedFile(path="src/app/new_panel.py", status="A", adds=185, dels=0),
+            ChangedFile(path="src/app/panel.py", status="M", adds=225, dels=72),
+            ChangedFile(path="src/old.py", status="D", adds=0, dels=9),
+            ChangedFile(path="src/logo.png", status="M", adds=0, dels=0),
+        ]
+
+    def diff_text(self, row, path):
+        return super().diff_text(row, "a.py")
+
+
+class _ActionHost(_UndoCaptureHost):
+    """Card host that also records Change Review requests and copied text."""
+
+    def __init__(self, provider) -> None:
+        super().__init__(provider)
+        self.review_requests: list[ConsoleTurnFileCard.ReviewRequested] = []
+        self.copied: list[str] = []
+
+    def copy_to_clipboard(self, text: str) -> None:
+        self.copied.append(text)
+
+    @on(ConsoleTurnFileCard.ReviewRequested)
+    def capture_review(self, event: ConsoleTurnFileCard.ReviewRequested) -> None:
+        event.stop()
+        self.review_requests.append(event)
+
+
+async def _press(pilot, widget) -> None:
+    widget.focus()
+    await pilot.press("enter")
+    await pilot.pause()
+
+
+def _styles_over(content, word: str) -> str:
+    """Return the styles covering ``word`` in a rendered label, joined."""
+    start = content.plain.index(word)
+    return " ".join(
+        str(span.style)
+        for span in content.spans
+        if span.start <= start and span.end >= start + len(word)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("width", [120, 60])
+async def test_rows_lead_with_the_name_and_line_up_counts_on_screen(width):
+    app = _ActionHost(_FolderProvider())
+    async with app.run_test(size=(width, 20)) as pilot:
+        card = await _settled_card(pilot)
+        await pilot.pause()
+        rows = list(card.query(".console-turn-file-row"))
+        labels = [row.render() for row in rows]
+        plain = [label.plain.strip() for label in labels]
+
+        assert plain[0].startswith("▸ new_panel.py  src/app")
+        assert plain[0].endswith("A +185")
+        assert plain[1].endswith("+225 −72") and " M " not in plain[1]
+        assert plain[2].endswith("D −9") and "+0" not in plain[2]
+        assert plain[3].endswith(" M"), "a change with no line counts keeps its letter"
+
+        assert "green" in _styles_over(labels[0], "new_panel.py")
+        assert "green" not in _styles_over(labels[1], "panel.py")
+        assert "red" in _styles_over(labels[2], "old.py")
+        assert "dim" in _styles_over(labels[0], "src/app")
+
+        # What is painted, not just what the label holds: nothing is clipped
+        # and every row's counts end in the same column.
+        painted = [
+            "".join(segment.text for segment in strip)
+            for strip in app.screen._compositor.render_strips()
+        ]
+        ends = {
+            next(line.index(tail) + len(tail) for line in painted if tail in line)
+            for tail in ("A +185", "+225 −72", "D −9")
+        }
+        assert len(ends) == 1, painted
+        assert sum("↗" in line and "⋯" in line for line in painted) == 4
+
+
+@pytest.mark.asyncio
+async def test_open_button_asks_for_that_file_and_window():
+    app = _ActionHost(_FolderProvider())
+    async with app.run_test(size=(120, 30)) as pilot:
+        card = await _settled_card(pilot)
+        await _press(pilot, card.query(".console-turn-file-open-btn")[1])
+
+        [event] = app.review_requests
+        assert (event.run_id, event.path, event.snapshot_id) == (
+            "run-1",
+            "src/app/panel.py",
+            7,
+        )
+        await _press(pilot, card.query_one(".console-turn-file-review-btn"))
+        assert app.review_requests[1].path is None
+
+
+@pytest.mark.asyncio
+async def test_more_button_copies_the_path_and_closes_from_the_keyboard():
+    app = _ActionHost(_FolderProvider())
+    async with app.run_test(size=(120, 30)) as pilot:
+        card = await _settled_card(pilot)
+        more = card.query(".console-turn-file-more-btn")[1]
+        await _press(pilot, more)
+        await _press(pilot, card.query_one(".console-turn-file-copy-btn"))
+        assert app.copied == ["src/app/panel.py"]
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert not card.query(".console-turn-file-actions")
+        assert app.focused is more
+
+        await _press(pilot, more)
+        assert card.query(".console-turn-file-actions")
+        await _press(pilot, more)
+        assert not card.query(".console-turn-file-actions")
+
+
+@pytest.mark.asyncio
+async def test_undoing_one_file_marks_only_that_row():
+    app = _ActionHost(_FolderProvider())
+    async with app.run_test(size=(120, 30)) as pilot:
+        card = await _undo_ready_card(pilot)
+        await _press(pilot, card.query(".console-turn-file-more-btn")[1])
+        await _press(pilot, card.query_one(".console-turn-file-undo-btn"))
+
+        [event] = app.undo_requests
+        assert (event.path, event.snapshot_id) == ("src/app/panel.py", 7)
+
+        card.finish_undo_all(success=True)
+        await pilot.pause()
+        assert app.focused is card.query(".console-turn-file-more-btn")[1]
+        rows = [str(r.render()) for r in card.query(".console-turn-file-row")]
+        assert ["undone" in row for row in rows] == [False, True, False, False]
+        undo_all = card.query_one(".console-turn-file-undo-all-btn", Button)
+        assert str(undo_all.label) == "Undo All" and not undo_all.disabled
+
+        await _press(pilot, undo_all)
+        assert app.undo_requests[1].path is None
+        card.finish_undo_all(success=True)
+        assert str(undo_all.label) == "Undone"
+
+
+@pytest.mark.asyncio
+async def test_cancelled_file_undo_leaves_the_row_and_undo_all_alone():
+    app = _ActionHost(_FolderProvider())
+    async with app.run_test(size=(120, 30)) as pilot:
+        card = await _undo_ready_card(pilot)
+        await _press(pilot, card.query(".console-turn-file-more-btn").first())
+        await _press(pilot, card.query_one(".console-turn-file-undo-btn"))
+        card.finish_undo_all(success=False)
+        await pilot.pause()
+        assert "undone" not in str(card.query(".console-turn-file-row")[0].render())
+        assert not card.query_one(".console-turn-file-undo-all-btn", Button).disabled
+
+
+@pytest.mark.asyncio
+async def test_partly_failed_undo_all_marks_the_files_that_were_restored():
+    class _PartialProvider(_FolderProvider):
+        def turn_for_run(self, run_id):
+            return self._turn
+
+    provider = _PartialProvider()
+    app = _ActionHost(provider)
+    async with app.run_test(size=(120, 30)) as pilot:
+        card = await _undo_ready_card(pilot)
+        await _press(pilot, card.query_one(".console-turn-file-undo-all-btn"))
+        provider._row["reverted"] = '["src/old.py"]'
+        card.finish_undo_all(success=False)
+        for _ in range(100):
+            if "undone" in str(card.query(".console-turn-file-row")[2].render()):
+                break
+            await pilot.pause(0.02)
+        rows = [str(r.render()) for r in card.query(".console-turn-file-row")]
+        assert ["undone" in row for row in rows] == [False, False, True, False]
+        assert not card.query_one(".console-turn-file-undo-all-btn", Button).disabled
+
+
+@pytest.mark.asyncio
+async def test_row_buttons_paint_whole_in_ascii_mode():
+    from tldw_chatbook.Widgets.glyph_fallback import (
+        resolve_glyph,
+        set_ascii_glyph_mode,
+    )
+
+    set_ascii_glyph_mode(True)
+    try:
+        app = _ActionHost(_FolderProvider())
+        async with app.run_test(size=(120, 30)) as pilot:
+            card = await _settled_card(pilot)
+            await pilot.pause()
+            lines = [
+                "".join(segment.text for segment in strip)
+                for strip in app.screen._compositor.render_strips()
+            ]
+            icons = f"{resolve_glyph('↗')}  {resolve_glyph('⋯')}"
+            assert sum(line.rstrip().endswith(icons) for line in lines) == 4, lines
+            assert icons.isascii() and card.is_mounted
+    finally:
+        set_ascii_glyph_mode(False)

@@ -198,11 +198,17 @@ def _receipt_status(
 
 def offline_receipt_status(service, db, sequence: int | None) -> dict | None:
     """Read only a uniquely attributed device's receipts while the server provider is disconnected."""
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
     state = service.state_repository
     if service.client_provider is not None or state is None:
         return None
     source = db.db_path.stat()
-    with db.transaction() as cursor:
+    # ``read_only``: see for_library_database.
+    with (
+        operation_owned_connection(db, read_only=True),
+        db.transaction() as cursor,
+    ):
         if getattr(db._local, "notes_restore_gate", None) is not None:
             return None
         verified = {
@@ -567,6 +573,8 @@ class NotesPurgeSync:
         return {"state": "accepted", "purge_id": receipt["purge_id"]}
 
     async def _ack(self, client, store, scope, proof, check, *, replay=None) -> None:
+        from ..Backup_Recovery.participants import run_finite_local_worker
+
         for barrier in store.pending_acks() if replay is None else replay:
             check()
             identities = store.cleanup_ids(barrier["purge_id"])
@@ -579,7 +587,9 @@ class NotesPurgeSync:
             )
             for _, local_id in identities:
                 if local_id is not None:
-                    await asyncio.to_thread(self.cleanup_local, local_id)
+                    await asyncio.to_thread(
+                        run_finite_local_worker, self.cleanup_local, local_id
+                    )
                     check()
             await client.ack_notes_purge(
                 body={
@@ -668,9 +678,15 @@ class NotesPurgeSync:
 
 async def for_verified_library(service, db, *, check_unlinked=False):
     """Select a known native account or recover its independently witnessed enrollment."""
+    from ..Backup_Recovery.participants import run_finite_local_worker
+
     try:
         return await asyncio.to_thread(
-            for_library_database, service, db, check_unlinked=check_unlinked
+            run_finite_local_worker,
+            for_library_database,
+            service,
+            db,
+            check_unlinked=check_unlinked,
         )
     except _RestoredBindingMissing:
         pass
@@ -702,6 +718,7 @@ async def for_verified_library(service, db, *, check_unlinked=False):
             "The original home enrollment could not be verified for these restored Notes."
         )
     return await asyncio.to_thread(
+        run_finite_local_worker,
         for_library_database,
         service,
         db,
@@ -728,9 +745,21 @@ def _witness_matches(path: Path, server: str, principal: str, scope: dict) -> bo
 
 def for_library_database(service, db, *, check_unlinked=False, recovered=None):
     """Reattach only to the Notes database and account that recorded the original publication."""
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
     from .sync_state_repository import automatic_profile_worker
 
-    with automatic_profile_worker(), publication_attachment_lock:
+    # A pool thread that keeps its Notes connection stops a backup or restore from
+    # pausing the app (admission_timeout). Not run_owned_db_call: inside its counted
+    # Notes operation, a linked library may not open the sync state store.
+    # ``read_only`` only skips the TRUNCATE checkpoint at the close, which would fail
+    # another connection's open write (N-24). The writes made here stay safe without
+    # it: see CharactersRAGDB.retire_finite_worker_connection.
+    with (
+        automatic_profile_worker(),
+        publication_attachment_lock,
+        operation_owned_connection(db, read_only=True),
+    ):
         return _selected_library(
             service, db, check_unlinked=check_unlinked, recovered=recovered
         )

@@ -462,3 +462,142 @@ async def _interval_draft(screen, pilot, host, seconds=86400):
     dialog.query_one("#briefing-schedule-interval", Select).value = seconds
     await pilot.pause()
     return dialog
+
+
+def test_feed_receipt_separates_success_from_failure_and_polling(watchlist):
+    from tldw_chatbook.Subscriptions.briefing_readiness import inspect_inputs
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_receipts import (
+        briefing_schedule_receipt,
+        local_schedule_time,
+    )
+
+    db, service, wid = watchlist
+    first = _member(db, service, wid)
+    _member(db, service, wid, "Other")
+    with db.transaction() as conn:
+        conn.execute(
+            "UPDATE subscriptions SET last_checked=?, last_successful_check=?, is_paused=1 WHERE id=?",
+            (
+                (NOW - timedelta(days=1)).isoformat(),
+                (NOW - timedelta(days=2)).isoformat(),
+                first,
+            ),
+        )
+    snapshot = inspect_inputs(db, wid, now=NOW)
+    payload = dict(
+        db.get_briefing_schedule(wid), input_snapshot=snapshot, polling=False
+    )
+    text = briefing_schedule_receipt(
+        payload, saved=False, gate_enabled=True, scheduler_running=True
+    )
+    assert (
+        "Feed checks · off" in text and "Check manually" in text and "Sources" in text
+    )
+    assert "1 paused" in text and "1 overdue" in text and "1 never checked" in text
+    assert "1 failed" in text and local_schedule_time(NOW - timedelta(days=2)) in text
+    assert "Off for News" in text and "Pause feed checks" in text
+
+
+def test_active_receipt_leads_with_next_attempt_and_discloses_stopped_runtime():
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_receipts import (
+        briefing_schedule_receipt,
+    )
+
+    payload = dict(
+        collection_name="Daily",
+        cadence_seconds=86400,
+        next_eligible_at=NOW,
+        reload_acknowledged=True,
+    )
+    text = briefing_schedule_receipt(
+        payload, saved=True, gate_enabled=True, scheduler_running=True
+    )
+    assert (
+        text.startswith("Next attempt") and "Daily" in text and "reloaded" not in text
+    )
+    assert "Open latest" in text and "Library Reports" in text
+    assert "Turn off" in text and "Ctrl+5" in text
+    stopped = briefing_schedule_receipt(
+        payload, saved=True, gate_enabled=True, scheduler_running=False
+    )
+    assert "stopped" in stopped and "· active" not in stopped
+
+
+def test_briefing_choices_page_includes_off_and_uses_written_history(watchlist):
+    db, service, wid = watchlist
+    other = service.create("Another")["id"]
+    _member(db, service, wid)
+    db.insert_briefing(wid, status="complete")
+    db.insert_briefing(wid, status="empty")
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=125)
+    before = db.conn.total_changes
+    assert [row["watchlist_id"] for row in db.list_briefing_choices(1, 0)] == [other]
+    (row,) = db.list_briefing_choices(1, 1)
+    assert row == db.get_briefing_schedule(wid)
+    assert not db.list_briefing_choices(1, 2)
+    assert db.conn.total_changes == before
+
+
+def test_feed_status_handles_never_checked_partial_and_fully_paused(watchlist):
+    from tldw_chatbook.Subscriptions.briefing_readiness import inspect_inputs
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_receipts import feed_check_status
+
+    db, service, wid = watchlist
+    first = _member(db, service, wid)
+    _member(db, service, wid, "Second")
+
+    def status():
+        return feed_check_status(inspect_inputs(db, wid, now=NOW), True)
+
+    assert "2 never checked" in status() and "Last successful check Never" in status()
+    db.record_check_result(first)
+    with db.transaction() as conn:
+        conn.execute("UPDATE subscriptions SET is_active = 0 WHERE id = ?", (first,))
+    assert "1 paused" in status() and "1 never checked" in status()
+    with db.transaction() as conn:
+        conn.execute("UPDATE subscriptions SET is_paused = 1")
+    assert "all paused" in status() and "Check manually" in status()
+
+
+def test_rail_projects_each_clock_once_and_preserves_stopped_history(
+    watchlist, monkeypatch
+):
+    from tldw_chatbook.Scheduling.services.briefing_projection import (
+        next_briefing_eligibility,
+    )
+    from tldw_chatbook.UI.Watchlists_Modules.briefing_receipts import (
+        local_schedule_time,
+    )
+    from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import read_rail_watchlists
+
+    db, service, wid = watchlist
+    daily = service.create("Daily")["id"]
+    checked = _member(db, service, wid)
+    pending = _member(db, service, daily, "Daily")
+    db.record_check_result(checked)
+    db.insert_briefing(wid, status="complete")
+    db.insert_briefing(wid, status="empty")
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=9000)
+    db.set_watchlist_briefing_settings(
+        daily, briefing_local_time="08:00", briefing_timezone="Asia/Kathmandu"
+    )
+    batches = []
+    read = db.list_briefing_schedules
+
+    def counted():
+        batches.append(True)
+        return read()
+
+    monkeypatch.setattr(db, "list_briefing_schedules", counted)
+    before = db.conn.total_changes
+    rows = {row["id"]: row for row in read_rail_watchlists(service)}
+    assert batches == [True] and db.conn.total_changes == before
+    assert "successful check" in rows[daily]["briefing_status"]
+    due = next_briefing_eligibility(db.get_briefing_schedule(wid))
+    assert local_schedule_time(due) in rows[wid]["briefing_status"]
+    db.record_check_result(pending)
+    db.set_watchlist_briefing_settings(wid, briefing_cadence_seconds=None)
+    rows = {row["id"]: row for row in read_rail_watchlists(service)}
+    assert rows[wid]["has_briefing"] and "briefing_status" not in rows[wid]
+    due = next_briefing_eligibility(db.get_briefing_schedule(daily))
+    assert local_schedule_time(due) in rows[daily]["briefing_status"]

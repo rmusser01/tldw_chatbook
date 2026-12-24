@@ -391,7 +391,12 @@ async def build_context_snapshot(
             )
             native_payload = {"messages": native_source_messages, "tools": []}
             if dispatch_eligible:
+                from tldw_chatbook.Backup_Recovery.participants import (
+                    run_finite_local_worker,
+                )
+
                 preview_request = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self._native_agent_preview_request,
                     session_id=session_id,
                     resolution=resolution,

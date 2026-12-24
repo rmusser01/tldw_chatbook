@@ -399,7 +399,13 @@ class ArchiveRecoveryRuntime:
                 for db in (service.chat_service.db, service.workspace_registry.db)
             ):
                 return service.search(request, **kwargs)
-            return await asyncio.to_thread(service.search, request, **kwargs)
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            return await asyncio.to_thread(
+                run_finite_local_worker, service.search, request, **kwargs
+            )
 
         task = asyncio.create_task(read())
         owned = self._searches.setdefault(session_id, set())

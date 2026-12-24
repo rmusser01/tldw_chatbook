@@ -48,15 +48,15 @@ CAPTURE_ON = "Temporary · not saved · capture on"
 
 
 def _segment(case) -> str | None:
-    """The Temporary segment as painted: the strip line that starts with it."""
-    for strip in case.host.screen._compositor.render_strips():
-        line = strip.text.strip()
-        for label in (TRACES_OFF, CAPTURE_ON):
-            if line.startswith(f"{label} · "):
-                return label
-        if line.startswith("Temporary"):
-            return line.split(" · Provider", 1)[0]
-    return None
+    """Read the painted start of the scrolling strip, after pinned Access."""
+    screen = case.host.screen
+    viewport = case.console.query_one("#console-status-chip-scroll").content_region
+    row = screen._compositor.render_strips()[viewport.y]
+    line = row.crop(viewport.x, viewport.right).text.strip()
+    for label in (TRACES_OFF, CAPTURE_ON):
+        if line.startswith(f"{label} · "):
+            return label
+    return line if line.startswith("Temporary") else None
 
 
 def _decode(case, session_id: str) -> str | None:

@@ -2706,8 +2706,11 @@ async def test_real_import_lease_timeout_offers_busy_retry_without_publication(
             # finishes composing its own import action.
             await _wait_until(
                 pilot,
-                lambda: len(view.query("#installed-gguf-import-retry")) == 1
-                and len(view.query(_MODEL_IMPORT_SELECTOR)) == 1,
+                # The inventory below the import form can still be mid-rebuild.
+                lambda: (
+                    len(view.query("#installed-gguf-import-retry")) == 1
+                    and len(view.query(_MODEL_IMPORT_SELECTOR)) > 0
+                ),
             )
 
             expected = "The managed model store is busy. Retry shortly."

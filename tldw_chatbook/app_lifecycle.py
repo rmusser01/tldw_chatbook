@@ -19,10 +19,7 @@ from loguru import logger
 from loguru import logger as loguru_logger
 from textual import work
 from textual.message_pump import active_message_pump
-from textual.worker import (
-    Worker,
-    WorkerState,
-)
+from textual.worker import Worker, WorkerState
 from textual.worker import (
     WorkerCancelled as WorkerCancelled,  # noqa: PLC0414 -- retained late shutdown patch point.
 )
@@ -34,6 +31,7 @@ from tldw_chatbook.app_keep_alive import (
     retire_dead_pump,
 )
 from tldw_chatbook.app_service_wiring import TldwCli  # class proxy (see its docstring)
+from tldw_chatbook.app_services import shutdown_writing_helper_runtime
 from tldw_chatbook.Chat.console_runtime import dispose_console_runtime
 from tldw_chatbook.config import (
     get_cli_config_path,
@@ -248,6 +246,7 @@ class LifecycleMixin:
         import_owner = vars(self).get("_library_note_import_controller")
         if import_owner is not None:
             import_owner.close_admission()
+        await shutdown_writing_helper_runtime(self)
 
         # TASK-22215: stop admitting staggered boot workers before cancelling
         # the live ones, so a completion arriving mid-teardown cannot start a
@@ -389,29 +388,24 @@ class LifecycleMixin:
             )
 
     async def _close_main_databases(self) -> None:
-        """Retire the main stores' handles at quit (TASK-38955, TASK-39047).
-
-        ChaChaNotes, media, Dreams, Guardian, and (TASK-39117) the Workspace,
-        Library Collections and notifications stores each close their handles
-        on every thread only if none is in use, so a straggler worker's write is
-        never aborted; a busy store is left to close with the process. Each
-        idle store then closes this thread's handle with its checkpoint wait
-        bounded. In-memory stores keep their data. Failures never abort.
-        """
-        for name, label in (
-            ("chachanotes_db", "ChaChaNotes"),
-            ("media_db", "Media"),
-            ("dreams_db", "Dreams"),
-            ("guardian_db", "Guardian"),
-            ("local_workspace_db", "Workspace"),
-            ("local_library_collections_db", "Library Collections"),
-            ("client_notifications_db", "Notifications"),
+        """Retire idle file-backed handles after worker settlement."""
+        for owner, name, label in (
+            (self, "chachanotes_db", "ChaChaNotes"),
+            (self, "media_db", "Media"),
+            (self, "dreams_db", "Dreams"),
+            (self, "guardian_db", "Guardian"),
+            (self, "local_workspace_db", "Workspace"),
+            (self, "local_library_collections_db", "Library Collections"),
+            (self, "client_notifications_db", "Notifications"),
+            (getattr(self, "evaluation_orchestrator", None), "db", "Evals"),
+            (self, "subscriptions_db", "Subscriptions"),
         ):
-            db = getattr(self, name, None)
+            db = getattr(owner, name, None)
             if db is None or db.is_memory_db:
                 continue
             try:
-                idle = await asyncio.to_thread(db.close_idle_connections)
+                close_idle = getattr(db, "close_idle_connections", None)
+                idle = close_idle is None or await asyncio.to_thread(close_idle)
             except Exception as exc:  # noqa: BLE001 - quit must go on regardless
                 idle = False
                 self.loguru_logger.error(
@@ -424,9 +418,13 @@ class LifecycleMixin:
                 continue
             try:
                 local = getattr(db, "_local", None) or db._thread_local
-                conn = getattr(local, "conn", None)
+                conn = getattr(local, "conn", None) or getattr(
+                    local, "connection", None
+                )
                 if conn is not None:
                     with contextlib.suppress(sqlite3.Error):  # already retired
+                        if close_idle is None and conn.in_transaction:
+                            continue
                         conn.execute(
                             f"PRAGMA busy_timeout = {int(_QUIT_CLOSE_BUSY_SECONDS * 1000)}"
                         )
@@ -1518,6 +1516,7 @@ class LifecycleMixin:
 
     async def _perform_change_review_retention(self) -> None:
         """Run one change-review retention pass off the UI thread (TASK-1975)."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             db = getattr(self, "chachanotes_db", None)
             db_path = getattr(db, "db_path", None) if db is not None else None
@@ -1527,7 +1526,9 @@ class LifecycleMixin:
                 run_retention_with_app_owner,
             )
 
-            await asyncio.to_thread(run_retention_with_app_owner, self, db_path)
+            await asyncio.to_thread(
+                run_finite_local_worker, run_retention_with_app_owner, self, db_path
+            )
         except Exception:  # noqa: BLE001 -- retention must never surface to the UI
             self.loguru_logger.opt(exception=True).warning(
                 "Change-review retention pass failed"
@@ -1587,6 +1588,7 @@ class LifecycleMixin:
 
     async def perform_media_cleanup(self) -> None:
         """Perform media cleanup based on configuration settings."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             if not self.media_db:
                 self.loguru_logger.warning("Media database not available for cleanup")
@@ -1616,6 +1618,7 @@ class LifecycleMixin:
 
             # Check for candidates first
             candidates = await asyncio.to_thread(
+                run_finite_local_worker,
                 run_cleanup_method, db.get_deletion_candidates, cleanup_days
             )
 
@@ -1639,6 +1642,7 @@ class LifecycleMixin:
 
             # Perform the cleanup
             deleted_count = await asyncio.to_thread(
+                run_finite_local_worker,
                 run_cleanup_method, db.hard_delete_old_media, cleanup_days
             )
 
@@ -2101,6 +2105,7 @@ class LifecycleMixin:
         if import_owner is not None:
             import_owner.close_admission()
         try:
+            await shutdown_writing_helper_runtime(self)
             await self._cleanup_audio_for_quit()
             media_timer = getattr(self, "_media_cleanup_timer", None)
             if media_timer is not None:

@@ -1093,7 +1093,7 @@ class TldwCli(
         log_counter(
             "app_startup_initiated", 1, documentation="Application startup initiated"
         )
-        from tldw_chatbook.Widgets.prune_safe_select import install_select_exit_gate
+        from tldw_chatbook.Utils.prune_safe_select import install_select_exit_gate
 
         install_select_exit_gate()  # Every stock Select past App._exit (TASK-41141).
         super().__init__()
@@ -1630,7 +1630,7 @@ class TldwCli(
         self._notes_sync_runtime_start_task: asyncio.Task[None] | None = None
         self._notes_sync_runtime_lazy_start_task: asyncio.Task[None] | None = None
         self._notes_sync_runtime_shutdown_task: asyncio.Task[None] | None = None
-        self._recover_inflight_transfers_task: asyncio.Task[None] | None = None
+        self._scheduling_local_ready: asyncio.Event | None = None
         # Kanban trio (server/local/scope) is built lazily on first access
         # (TASK-21239): zero in-app consumers, and building it drags the
         # 76-model `tldw_api.kanban_schemas` import chain (TASK-21107), so
@@ -2064,8 +2064,12 @@ class TldwCli(
                 previous_server_id,
                 updated_state.active_server_id,
             )
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         _wire_notes_sync_services(self)
-        await asyncio.to_thread(self._reattach_manual_database_notes)
+        await asyncio.to_thread(
+            run_finite_local_worker, self._reattach_manual_database_notes
+        )
         self.ensure_collections_capture_services()
         self._activate_collections_capture_authority()
 
@@ -3602,35 +3606,15 @@ class TldwCli(
         from tldw_chatbook.Backup_Recovery.activation import execution_allowed
 
         if execution_allowed(("db.scheduled_tasks",), self.scheduler_loop.db.db_path):
-            # Stale-run reconciliation (spec §4.1): an app killed mid-run must
-            # not leave a phantom `running`/`queued` automation_runs row in the
-            # UI forever. Cutoff is generous on purpose -- longer than any run
-            # this process itself would let live (handler timeout) plus two
-            # poll intervals of scheduling slack -- so a run still genuinely
-            # in flight is never reconciled out from under itself. Guarded:
-            # a diagnostics-adjacent startup step must never block the
-            # scheduler from starting.
-            try:
-                self.scheduling_service.db.reconcile_stale_automation_runs(
+            local_ready = self._scheduling_local_ready = asyncio.Event()
+            # The cutoff includes scheduling slack for still-live runs.
+            self._create_deferred_startup_task(
+                self.scheduling_service.recover_startup(
                     older_than_seconds=HANDLER_TIMEOUT_SECONDS
-                    + 2 * SCHEDULER_POLL_INTERVAL_SECONDS
-                )
-            except Exception:
-                self.loguru_logger.exception(
-                    "Failed to reconcile stale automation runs at startup"
-                )
-
-            # Transfer-machine startup recovery (spec §6.1.3): a row stuck
-            # `to_server_sent` across a crash/restart is the one case
-            # SyncEngine's own push replay deliberately refuses to touch --
-            # this is its only recovery path. Fire-and-forget: on_mount is not
-            # async, and `recover_inflight_transfers` itself never raises
-            # (each sub-step is independently exception-guarded, same
-            # "must never block the scheduler from starting" discipline as
-            # the stale-run reconciliation just above).
-            self._recover_inflight_transfers_task = asyncio.create_task(
-                self.scheduling_service.recover_inflight_transfers(),
-                name="recover_inflight_transfers",
+                    + 2 * SCHEDULER_POLL_INTERVAL_SECONDS,
+                    local_ready=local_ready,
+                ),
+                name="recover_scheduling_startup",
             )
 
         # TASK-22215: the two FTS backfills (task-688 subscription_items,
@@ -4576,7 +4560,8 @@ class TldwCli(
 
         if execution_allowed(("db.scheduled_tasks",), self.scheduler_loop.db.db_path):
             self.scheduler_worker = self.run_worker(
-                self.scheduler_loop.run(),
+                self._run_scheduler_after_local_recovery(),
+                name="run",  # Keep the scheduler identity in the boot policy.
                 exclusive=True,
                 group="scheduling",
             )
@@ -4595,6 +4580,13 @@ class TldwCli(
         from .Backup_Recovery.profile_open import acknowledge_mounted
 
         self.call_after_refresh(acknowledge_mounted, self)
+
+    async def _run_scheduler_after_local_recovery(self) -> None:
+        """Load the scheduler queue after local startup recovery settles."""
+        if self._scheduling_local_ready is not None:
+            await self._scheduling_local_ready.wait()
+        if not (self._shutting_down or self._exit):
+            await self.scheduler_loop.run()
 
     def _active_footer_status(self) -> Optional[AppFooterStatus]:
         """Delegate through the app-owned startup/footer wiring."""
@@ -4666,10 +4658,12 @@ class TldwCli(
         """
 
         def start_full_agent_tools_upgrade() -> Worker:
+            from functools import partial
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             # TASK-34100.5.3.2: keep Full agent tools on for an upgraded
             # profile that uses agent features. thread=True: blocking sqlite.
             return self.run_worker(
-                self._run_full_agent_tools_upgrade,
+                partial(run_finite_local_worker, self._run_full_agent_tools_upgrade),
                 name="_run_full_agent_tools_upgrade",
                 group="full-agent-tools-upgrade",
                 thread=True,
@@ -4696,13 +4690,15 @@ class TldwCli(
             )
 
         def start_chachanotes_fts_backfill() -> Worker:
+            from functools import partial
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             # task-21100: reinsert the messages the v45->v46 FTS reset no
             # longer indexes inline, so an upgraded profile's chat history
             # becomes fully searchable again. thread=True: blocking sqlite.
             # The name is explicit so the (name, group) identity the boot
             # census pins cannot drift with a method rename.
             return self.run_worker(
-                self._backfill_chachanotes_messages_fts,
+                partial(run_finite_local_worker, self._backfill_chachanotes_messages_fts),
                 name="_backfill_chachanotes_messages_fts",
                 group="chachanotes-fts-backfill",
                 thread=True,
@@ -4953,14 +4949,10 @@ class TldwCli(
             from tldw_chatbook.Chat.console_launch_wake import (
                 LAUNCH_WAKE_TASK_NAME,
                 deliver_launch_wakes,
-                marked_conversations_at_launch,
             )
 
-            marked = marked_conversations_at_launch(self)
-            if not marked:
-                return
             self._create_deferred_startup_task(
-                deliver_launch_wakes(self, marked),
+                deliver_launch_wakes(self),
                 name=LAUNCH_WAKE_TASK_NAME,
             )
         except Exception:  # noqa: BLE001 -- a launch never dies on this

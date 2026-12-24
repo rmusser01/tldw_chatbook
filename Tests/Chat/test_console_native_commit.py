@@ -96,7 +96,9 @@ async def test_memory_commit_preserves_inline_affinity_and_exact_custom_outcome(
 
     db = CharactersRAGDB(":memory:", client_id="ordinary-memory-owner")
     owned_console_databases(db)
-    acceptance, committed = object(), object()
+    # TASK-33621.195: the commit reserves the named reply's lock first.
+    acceptance = SimpleNamespace(assistant_message_id="reply")
+    committed = object()
     failure = RuntimeError("custom save failure")
     observed = []
 

@@ -25,8 +25,10 @@ def _loaded_values(screen: SettingsScreen, category: SettingsCategoryId) -> dict
     if category is SettingsCategoryId.STORAGE:
         return screen._storage_loaded_values()
     from ..Screens.settings_screen import AGENT_BUDGET_FIELDS
+    from .workspace_budgets import TABLE, loaded_tables
 
     values = screen._console_behavior_loaded_values()
+    values[TABLE] = loaded_tables(screen)
     values.update(
         {
             field.key: screen._loaded_agent_budget_value(field)
@@ -141,6 +143,21 @@ def capture_staged_values(
         selectors = {key: screen._storage_field_selector(key) for key in values}
     else:
         selectors = _console_selectors(values)
+        # These controls edit a workspace row, not the general fields.
+        if screen._budget_scope:
+            from ..Screens.settings_screen import AGENT_BUDGET_FIELDS
+            from .workspace_budgets import TABLE, input_text, with_edit
+
+            for field in AGENT_BUDGET_FIELDS:
+                selector = selectors.pop(field.key)
+                try:
+                    control = screen.query_one(selector, Input)
+                except QueryError:
+                    continue
+                if control.value != input_text(screen, field):
+                    values[TABLE] = with_edit(
+                        values[TABLE], screen._budget_scope, field.key, control.value
+                    )
     for key, selector in selectors.items():
         if selector is None or key not in values:
             continue

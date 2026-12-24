@@ -240,7 +240,10 @@ async def test_home_canvas_actions_render_in_horizontal_toolbar():
 def test_generated_stylesheet_includes_home_triage_rules():
     root = Path(__file__).resolve().parents[2] / "tldw_chatbook" / "css"
     component_css = (root / "features" / "_home.tcss").read_text()
-    generated_css = (root / "tldw_cli_modular.tcss").read_text()
+    # The Home vocabulary is a screen-owned split (SCREEN_OWNED_SPLITS in
+    # build_css.py): its rules are generated into the Home screen's own sheet.
+    # A stale selector must be in neither generated sheet.
+    generated_css = (root / "screen_feature_home.tcss").read_text()
     for selector in (
         "#home-triage-grid",
         ".home-rail-row",
@@ -253,6 +256,7 @@ def test_generated_stylesheet_includes_home_triage_rules():
     for stale in ("#home-dashboard-grid", ".home-pane-divider", "#home-followup-row"):
         assert stale not in component_css, stale
         assert stale not in generated_css, stale
+        assert stale not in (root / "tldw_cli_modular.tcss").read_text(), stale
 
 
 # --- TASK-2762: rail/canvas scroll when content exceeds the pane ----------

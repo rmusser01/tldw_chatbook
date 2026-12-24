@@ -24,10 +24,18 @@ class BuddyWorkspaceCoordinator:
         registry = getattr(self.app, "workspace_registry_service", None)
         if registry is None:
             raise ValueError("Workspace storage is unavailable.")
+        # The receipt service holds the ChaChaNotes marks service, so the census
+        # counts these offloads as store offloads (TASK-34100.16.1.5). None of
+        # the three opens a ChaChaNotes connection: construction opens and
+        # closes its own AgentRuns one, and hydration_state and unseen_snapshot
+        # read memory (Chat/console_activity_receipts.py). The wraps cost
+        # nothing and keep a later store read here from leaking.
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
         runtime = getattr(self.app, "console_runtime", None)
         initialize = getattr(runtime, "ensure_activity_receipt_service", None)
         receipts_service = (
-            await asyncio.to_thread(initialize)
+            await asyncio.to_thread(run_finite_local_worker, initialize)
             if initialize is not None
             else getattr(runtime, "activity_receipts", None)
         )
@@ -40,7 +48,11 @@ class BuddyWorkspaceCoordinator:
         ):
             raise ValueError("The active profile changed. Reopen the Buddy inbox.")
         state_reader = getattr(receipts_service, "hydration_state", None)
-        state = await asyncio.to_thread(state_reader) if state_reader else "ready"
+        state = (
+            await asyncio.to_thread(run_finite_local_worker, state_reader)
+            if state_reader
+            else "ready"
+        )
         hydrate = getattr(runtime, "ensure_activity_hydration", None)
         if hydrate is not None and state != "ready":
             hydrate()
@@ -52,7 +64,9 @@ class BuddyWorkspaceCoordinator:
             raise ValueError(
                 "Loading saved results. The inbox will refresh automatically."
             )
-        receipts = await asyncio.to_thread(receipts_service.unseen_snapshot)
+        receipts = await asyncio.to_thread(
+            run_finite_local_worker, receipts_service.unseen_snapshot
+        )
         wanted = {
             receipt.conversation_id for receipt in receipts if receipt.conversation_id
         }

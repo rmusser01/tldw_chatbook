@@ -6055,9 +6055,19 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 
 #console-auto-speak {margin-right:$ds-space-1;}
 
+#console-access,
 #console-auto-speak-retry,
 #console-auto-speak-resume {
     width:auto;height:$ds-size-1;min-height:$ds-size-1;max-height:$ds-size-1;margin:$ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+#console-access {
+    min-width: $ds-size-7;
+    max-width: $ds-percent-90;
+    border: none;
+    padding: $ds-space-0;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
 }
 
 #console-status-chip-scroll {
@@ -6119,6 +6129,7 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
     text-wrap: nowrap;
 }
 
+#console-access:focus, #console-access:hover,
 .console-status-text:focus {
     background: $background;
     color: $ds-focus-fg;
@@ -10630,6 +10641,13 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 #console-tool-details-actions { min-height: $ds-control-height-compact; margin: $ds-space-1 $ds-space-0 $ds-space-0 $ds-space-0; }
 .ctd-act { width: $ds-width-auto; min-width: $ds-size-9; }
 
+.workflow-receipts { padding: $ds-space-0 $ds-space-inset; border: solid $ds-control-edge; }
+.workflow-receipt-status { text-style: $ds-text-strong; }
+.workflow-receipt-verified { color: $ds-status-ready; }
+.workflow-receipt-warning { color: $ds-status-warning-readable; }
+.workflow-receipt-error { color: $ds-status-error-readable; }
+.workflow-receipt-info { color: $ds-status-info; }
+
 /* ===== MODULE: features/_console_prompts.tcss ===== */
 
 
@@ -10896,23 +10914,6 @@ Button.library-canvas-action.is-active:focus {
     margin: $ds-space-0;
 }
 
-.library-rag-callout.is-blocked {
-    border: solid $ds-status-warning;
-    background: $ds-status-warning 10%;
-}
-
-.library-rag-callout.is-caution {
-    border: solid $ds-status-warning;
-    background: $ds-status-warning 10%;
-}
-
-.library-rag-result-row.is-selected {
-    border: heavy $ds-focus-accent;
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold;
-}
-
 PersonalCollectionsEditor {
     align: center middle;
 }
@@ -10937,6 +10938,26 @@ PersonalCollectionsEditor #pc-members {
 }
 PersonalCollectionsEditor #pc-description {
     height: $ds-textarea-min-height;
+}
+
+/* ===== MODULE: features/_library_rag_panels.tcss ===== */
+
+
+.library-rag-callout.is-blocked {
+    border: solid $ds-status-warning;
+    background: $ds-status-warning 10%;
+}
+
+.library-rag-callout.is-caution {
+    border: solid $ds-status-warning;
+    background: $ds-status-warning 10%;
+}
+
+.library-rag-result-row.is-selected {
+    border: heavy $ds-focus-accent;
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold;
 }
 
 /* ===== MODULE: features/_library_prompt_studio.tcss ===== */
@@ -11195,68 +11216,6 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
 
 /* ===== MODULE: features/_home.tcss ===== */
 
-
-#home-triage-grid {
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0;
-    border: solid $ds-column-line;
-    background: $ds-surface-panel;
-}
-
-#home-header-line {
-    height: $ds-home-compact-row-height;
-    min-height: $ds-home-compact-row-height;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0;
-    border: none;
-}
-
-#home-rail,
-#home-canvas {
-    border: solid $ds-column-line;
-    background: $ds-surface-panel;
-
-    overflow-y: auto;
-    overflow-x: hidden;
-}
-
-.home-rail-row {
-    width: $ds-width-full;
-    min-width: $ds-size-0;
-    height: $ds-size-2;
-    min-height: $ds-size-2;
-    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
-    padding: $ds-space-0 $ds-space-1;
-    text-align: left;
-    content-align: left middle;
-    text-wrap: nowrap;
-    text-overflow: ellipsis;
-    border: none;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
-}
-
-.home-rail-row-selected {
-    background: $ds-focus-bg;
-    color: $ds-focus-fg;
-    text-style: bold underline;
-}
-
-.home-rail-section-body {
-    height: auto;
-    min-height: $ds-size-0;
-}
-
-.home-rail-empty-copy {
-    color: $ds-text-muted;
-    padding: $ds-space-0 $ds-space-1;
-}
-
-#home-next-action-callout {
-    color: $ds-text-muted;
-    padding: $ds-space-0 $ds-space-1;
-}
-
 #home-canvas-actions .ds-toolbar {
     height: auto;
     min-height: $ds-home-control-button-height;
@@ -11264,16 +11223,6 @@ PluginAuthorityDialog .strength-weak { color: $ds-status-error-readable; }
     margin: $ds-space-0;
     border: none;
     background: $ds-surface-panel;
-}
-
-.home-canvas-action {
-    height: $ds-home-control-button-height;
-    min-height: $ds-home-control-button-height;
-    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
-    padding: $ds-space-0 $ds-space-1;
-    background: $ds-surface-raised;
-    color: $ds-text-primary;
-    border: none;
 }
 
 /* ===== MODULE: features/_chat.tcss ===== */
@@ -17678,8 +17627,7 @@ Input.speech-setting-control:focus {
 }
 
 #speech-settings-actions Button.workbench-action,
-#studio-tts-voice-destination-actions Button.workbench-action,
-#voice-blends-actions Button.workbench-action {
+#studio-tts-voice-destination-actions Button.workbench-action {
     width: auto;
     min-width: $ds-size-0;
     height: $ds-size-1;
@@ -17743,8 +17691,7 @@ Input.speech-setting-control:focus {
     height: auto;
 }
 
-#studio-tts-voice-destination-actions,
-#voice-blends-actions {
+#studio-tts-voice-destination-actions {
     height: auto;
     min-height: $ds-size-1;
     margin: $ds-space-0 $ds-space-1 $ds-space-1 $ds-space-1;
@@ -17758,6 +17705,75 @@ Input.speech-setting-control:focus {
 .studio-tts-settings-stacked #studio-tts-voice-destination-actions Button.workbench-action {
     width: $ds-width-full;
     margin-right: $ds-space-0;
+}
+
+.voice-mixer-row,
+.voice-mixer-header,
+.voice-mixer-actions,
+.voice-mixer-hint {
+    height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+#voice-mixer-rows {
+    height: auto;
+}
+
+.voice-mixer-cell,
+.voice-mixer-base-col {
+    width: $ds-size-3;
+    min-width: $ds-size-3;
+}
+
+.voice-mixer-voice {
+    width: $ds-size-32;
+}
+
+.voice-mixer-weight {
+    width: $ds-size-10;
+}
+
+.voice-mixer-weight:focus {
+    outline: none;
+    background: $ds-input-focus-bg;
+    color: $ds-input-focus-accent;
+}
+
+.voice-mixer-weight-head {
+    width: $ds-size-16;
+}
+
+.voice-mixer-share,
+#voice-mixer-speed-value {
+    width: $ds-size-6;
+    text-align: center;
+}
+
+.voice-mixer-action {
+    width: auto;
+    min-width: $ds-size-0;
+    margin-left: $ds-space-1;
+}
+
+.voice-mixer-error,
+.voice-mixer-status {
+    display: none;
+    height: auto;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+.voice-mixer-error {
+    color: $ds-status-error;
+}
+
+.voice-mixer-status,
+.voice-mixer-hint,
+.voice-mixer-header {
+    color: $ds-text-muted;
+}
+
+.voice-mixer-library {
+    margin-top: $ds-space-1;
 }
 
 .studio-tts-helper {
@@ -19113,6 +19129,32 @@ WorkflowRunSetup, WorkflowRunConfirmation { align: center middle; background: $b
 
 /* ===== MODULE: features/_roleplay.tcss ===== */
 
+
+/* ===== MODULE: features/_kanban.tcss ===== */
+
+#kanban-board-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-move-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-checklist-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+.kanban-card.selected {
+    border: heavy $ds-focus-accent;
+}
 
 /* ===== MODULE: features/config_search.tcss ===== */
 

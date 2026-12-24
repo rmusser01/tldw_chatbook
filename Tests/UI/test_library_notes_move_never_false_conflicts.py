@@ -275,7 +275,7 @@ async def _notes_ready(host, pilot) -> LibraryScreen:
     return screen
 
 
-async def _press(pilot, host, screen, find, done, what) -> None:
+async def _press(pilot, host, screen, find, done, what, *, key="") -> None:
     """Press the button ``find()`` returns now, until ``done()`` holds.
 
     The previous move's tree reads land at no fixed moment, and the canvas
@@ -285,6 +285,9 @@ async def _press(pilot, host, screen, find, done, what) -> None:
     and the press was simply gone. So the CURRENT button is pressed again,
     but only once the one pressed is provably detached, nothing opened, and
     a further beat has passed for a press already on its way.
+
+    ``key`` presses by that real key instead; ``find()`` then returns the
+    button that holds focus.
     """
     deadline = time.monotonic() + WAIT
     pressed: Button | None = None
@@ -301,8 +304,11 @@ async def _press(pilot, host, screen, find, done, what) -> None:
                 assert host.screen is screen, f"a dialog opened: {host.screen!r}"
             button = find()
             if button is not None and button.is_attached:
-                button.press()
                 pressed = button
+                if key:
+                    await pilot.press(key)
+                else:
+                    button.press()
         await pilot.pause(0.02)
 
 
@@ -628,8 +634,22 @@ async def test_a_genuine_conflict_offers_a_working_refresh(
             is screen.focused
         )
 
-        # A real Enter on the focused Refresh.
-        await pilot.press("enter")
+        # A real Enter on the focused Refresh, repeated on the recomposed one
+        # if a late canvas sync pruned it before its press was handled.
+        await _press(
+            pilot,
+            host,
+            screen,
+            lambda: (
+                screen.focused
+                if screen.focused is not None
+                and screen.focused.id == "library-notes-notice-refresh"
+                else None
+            ),
+            lambda: not screen._notes_state.notice,
+            lambda: f"Refresh taken: {_status_line(host, screen)!r}",
+            key="enter",
+        )
         await _wait(
             pilot,
             lambda: (

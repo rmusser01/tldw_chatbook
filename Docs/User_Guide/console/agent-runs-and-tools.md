@@ -172,6 +172,17 @@ session). With Full agent tools off, the same model gets the light set
 directly. Leave Full agent tools off for such a model; the setup Summary says
 "gets fewer tools, or none" when it is on.
 
+Focus **Access** on the status row and press **Enter** to see whether the
+agent runtime is on. During a run, **Latest main request** lists the runtime
+and catalog tools Chatbook offered the main agent. Helpers have their own
+requests. When discovery is available, `find_tools` searches the catalog and
+`load_tools` can replace the list to fit the context budget. There is no
+fixed tool-count setting. Each call still goes through permission checks.
+
+The list clears when the run ends. A direct reply skips agent tools.
+**No tools offered** means the request carried none. **Tools unavailable**
+means Chatbook cannot show the list yet or cannot verify the tool switch.
+
 The tools a send carries count toward the context meter: the status strip's
 **Context N%**, the model tab's **Request estimate**, and **Next request** and
 **Request overhead** under **Chat settings** (**Ctrl+O**) ▸ **Context and
@@ -1276,11 +1287,22 @@ counts ("✎ Edited 3 files  +92 −468"), an **expand/collapse-all** toggle,
 **Undo All** and **Review** buttons, then one row per changed file. Press
 **Enter** or click a row to expand its diff in place — expanding is per-row
 and the diff loads (and is cached) the first time you open it, so collapsing
-and reopening a row is instant. Long paths are middle-elided to fit the row
-(the start and end stay visible, with `…` in between); the row's tooltip
-always shows the full, un-elided path. **Undo All** is the card's only
-control that changes files, and it asks first; see [Reviewing or undoing a
-turn's changed files](#reviewing-or-undoing-a-turns-changed-files).
+and reopening a row is instant.
+
+A row starts with the file's name, then its folder in dim text. Added files
+are green and deleted files red. The added and removed line counts line up on
+the right; a zero count is left out, and any status other than modified shows
+its letter (`A` added, `D` deleted, `R` renamed). In a narrow window the folder
+shortens first, and the row's tooltip always shows the full path. Each row
+ends with two buttons:
+
+- **↗** opens that file in Change Review.
+- **⋯** shows **Copy path** and **Undo this file** under the row. Press it
+  again, or **Escape**, to close them.
+
+**Undo All** and **Undo this file** are the card's only controls that change
+files, and both ask first; see [Reviewing or undoing a turn's changed
+files](#reviewing-or-undoing-a-turns-changed-files).
 
 The header's chevron toggle expands or collapses every row at once. The
 first expand-all loads whatever diffs aren't cached yet one at a time (not
@@ -1364,15 +1386,24 @@ agent changed.
 
 Choose **Undo All** to restore every file the turn changed. The button stays
 disabled until the card's file rows have loaded. It opens the same
-confirmation the Review screen uses, "Undo all N files from this turn?",
-with **Revert** and **Cancel**. If a file changed after the turn, the
-confirmation lists it under "⚠ Changed since this turn (reverting
-overwrites that work)". From your press until the undo finishes, is
-refused or is cancelled, the button reads **Undoing…**. Cancel leaves your
-files as they are and makes Undo All available again; a complete undo
-relabels the button **Undone** and keeps the rows and **Review**. If some
+confirmation the Review screen uses, "Undo all N files from this turn?" (or
+the file's name when only one is left), with **Revert** and **Cancel**. If a
+file changed after the turn, the confirmation lists it under "⚠ Changed since
+this turn (reverting overwrites that work)". From your press until the undo
+finishes, is refused or is cancelled, the button reads **Undoing…**. Cancel
+leaves your files as they are and makes Undo All available again; a complete
+undo relabels the button **Undone** and keeps the rows and **Review**. If some
 files could not be reverted, a notice counts them and names the first five,
 and the button returns to **Undo All** so you can try again.
+
+To undo a single file, press **⋯** on its row and choose **Undo this file**.
+It asks the same way and follows the same rules, but touches only that file,
+and its row is then marked **undone**. A later **Undo All** skips files that
+are already undone.
+
+An undo never deletes a file that isn't named in the confirmation. If the turn
+turned a file into a folder, or a folder into a file, undoing just the old file
+is refused while the new one is in the way; **Undo All** reverses both.
 
 Undo All refuses while a run is active in any of the turn's folders, when
 change tracking failed for any of them, and when files change while the
@@ -3083,23 +3114,69 @@ briefing content remains Console-only.
 
 ### Agent run budget — how long and how expensive one reply may get
 
-Every agent run is bounded by five limits, all in **Settings ▸ Console
-Behavior ▸ Agent run budget**. A "run" is one message you send, from your
-prompt to the agent's final reply — however many tool rounds that takes.
+Open **Settings ▸ Console Behavior ▸ Agent run budget** to set limits for
+the main agent and its helpers. A run starts with your message and ends
+with the agent's final reply.
 
 | Limit | Default | What it bounds |
 |---|---|---|
 | Token budget (per run) | 25,000,000 | Prompt + completion tokens spent by one run |
 | Wall-clock limit | 86,400 s (24 h) | How long one run may take end to end |
 | Per-tool-call limit | 3,600 s (1 h) | How long a *single* tool call may take |
-| Model turns | 2,000 | Tool-calling rounds per message |
-| Steps | 25,000 | Individual loop steps (a tool round costs 3) |
+| Model turns | 2,000 | Model turns per message, including the final reply |
+| Steps | 25,000 | Individual loop steps (a single-tool round costs 3) |
+| Helpers per run | 2 | Helper launches, including a new run for a finished helper. Set 0 to disable new launches. |
+| Helper result (chars) | 4,000 | Characters from each helper result sent to the main agent. The minimum is 1. Combined tool limits can shorten results further. |
 
 Changes apply to your next message — no restart.
 
-Steps supports **1–199,999**. Settings refuses values outside this range and
-keeps your entry available to correct. A legacy configuration with a value
-above the maximum falls back to 25,000; Settings displays that effective value.
+If you have named workspaces, choose **Budget for** to edit **General
+defaults** or a particular workspace. This selection leaves your active
+workspace unchanged. A blank workspace field follows General. The help
+line shows the effective value and where it comes from. Type a number to
+pin a limit, even when it matches General. Clear it to follow General again.
+For example, entering **0** for Helpers per run disables helpers in that
+workspace. Clearing the field restores the general launch limit.
+
+For example, suppose General allows **40 model turns** and **3 helpers**.
+Choose a workspace under **Budget for**, enter **5** in Model turns, and
+leave Helpers per run blank. With enough steps, the preview shows
+**5 × (1 + 3) = 20** ordinary provider turns. Save, then send a message
+in that workspace. The chat uses five turns per agent and inherits the
+three-helper limit. Other workspaces keep their own settings.
+
+You can switch between scopes before saving. **Save** applies all staged
+changes together. **Revert** discards them across scopes. Chats in Default
+or outside a workspace use General. Each chat keeps using its own workspace
+when another chat is in the foreground.
+
+**Worst-case provider turns** updates as you edit Model turns, Steps, or
+Helpers per run. With 20 turns and two helpers, the main run and its helpers can
+use 20 × (1 + 2) = 60 ordinary turns. With zero helpers the estimate is
+20. Each helper gets its own token budget. Steps, time, and token limits
+can end a run early. Retries, wrap-up calls, and later automatic runs can
+add requests beyond the estimate.
+
+The launch limit counts helpers across the run, even if they run one at a
+time. Resuming a finished helper costs another launch. Sending a follow-up
+to a running helper does not. Separate conversation and runtime limits
+control how many can work at once. Helpers cannot launch more helpers.
+
+**Match Steps to Model turns.** Each single-tool round uses three steps
+(model, call, result). Reserve one more for the final reply. For example,
+20 turns need at least **58 steps**. With 57 steps, lower the limit to
+19 turns or raise Steps to 58. A round with multiple tool calls can use more.
+
+Settings checks General and affected workspaces together when you save.
+If a limit conflicts, the message names the scope and your edits stay in
+place. You can fix the workspace override or clear it to inherit General,
+then save both changes together.
+
+Steps accepts **1–199,999**, enough for up to **66,667 turns**. Older
+profiles with a step count above the maximum fall back to 25,000 steps.
+If the resulting limits still conflict, Chatbook keeps the saved numbers
+and uses the turn count that fits each workspace. The Model turns hint and
+helper estimate show that count. You can still save unrelated changes.
 
 **The token budget is the one that actually stops a long run.** This is the
 least obvious thing on this page, so it is worth stating plainly: the whole
@@ -3143,14 +3220,19 @@ In practice this means a cached run goes considerably further on the same
 number than the raw token count would suggest — which is the point, since
 the raw count was never what you were being charged.
 
-**Raise the per-tool-call limit if you are running long tools.** A 24-hour
-run budget will not save a crawl, ingest, or build that takes longer than
-the per-tool-call ceiling; that is the limit that kills it. Lowering this
-one below about 186 seconds is the risky direction — a call reported as
-timed out may still be running, and an MCP tool can end up executing twice.
-Setting it to 0 removes the ceiling but not Stop: cancellation is still
-polled every 0.5 s while a tool runs, so pressing Stop interrupts the wait
-(even though the tool's own thread may finish in the background).
+**Check the per-tool limit before retrying a slow action.** A long run
+budget does not extend the time allowed for each tool. In Console Behavior,
+General and workspace settings warn when a positive per-tool limit is
+shorter than the MCP execution timeout plus 5 seconds for the result.
+The default threshold is **65 seconds**. Changing `tool_call_timeout_seconds`
+under `[mcp]` changes that threshold. The timer pauses while you decide
+whether to approve a call.
+
+You can save a shorter limit. If the call times out, check whether it
+finished before retrying. The first attempt may still be running and a
+retry could perform the action twice. Setting the per-tool limit to 0
+removes that limit. **Stop** still interrupts the wait, though the tool
+may finish in the background.
 
 **Setting the token budget to 0 means unlimited, and costs you your only
 safety net.** The loop detector only catches a tool called repeatedly with
@@ -3158,12 +3240,6 @@ safety net.** The loop detector only catches a tool called repeatedly with
 a slightly reworded query — walks straight past it. At a 2,000-turn cap the
 token budget is the last thing standing between a stuck agent and an
 unbounded bill.
-
-**If you lower the step budget, lower it deliberately.** A tool round costs
-3 steps (think, call, result) and the closing reply costs 1, so N turns need
-`3*(N-1)+1` steps. Set steps below that and runs stop on "step budget
-exhausted" well before your turn limit — Settings warns you when the two
-disagree.
 
 ## Common tasks
 
@@ -3206,12 +3282,14 @@ Enter). Tab-fleet keys (Ctrl+T, Alt+1…9, Ctrl+K) are covered in
   preview shows). This caps parallel **tabs**, a different knob from
   `[agents] max_live_subagents` below, which caps parallel **sub-agents
   within one reply**.
-- **Settings > Console Behavior > Agent run budget** — the five limits on
-  one run: token budget, wall-clock, per-tool-call, model turns, and steps
-  (saved as `console.agent_max_total_tokens`,
+- **Settings > Console Behavior > Agent run budget** saves
+  `console.agent_max_total_tokens`,
   `console.agent_max_wall_seconds`, `console.agent_max_tool_call_seconds`,
-  `console.agent_max_model_turns`, `console.agent_max_steps`). Steps supports
-  1–199,999; the other four budgets have no upper bounds.
+  `console.agent_max_model_turns`, `console.agent_max_steps`,
+  `console.agent_max_subagents` and `console.agent_max_subagent_result_chars`.
+  Workspace overrides use the same field names under
+  `[console.workspace_budgets."<workspace ID>"]`. Omitted fields inherit General.
+  Steps accepts 1–199,999 and must cover the selected number of turns.
   See [Agent run budget](#agent-run-budget--how-long-and-how-expensive-one-reply-may-get)
   above for why the token budget, not the turn cap, is what stops a long run.
 - **`[agents] run_log_evict_enabled`** in `config.toml` — whether older

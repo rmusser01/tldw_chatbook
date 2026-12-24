@@ -19,6 +19,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
+import weakref
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -964,3 +965,44 @@ def read_workspace_registry(
         return app.workspace_registry_service if app is not None else None
     except AttributeError:
         return None
+
+
+_WRITING_HELPER_SHUTDOWN_TASKS: weakref.WeakKeyDictionary[Any, Any] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+async def shutdown_writing_helper_runtime(app: Any) -> None:
+    """Cancel active writing helper jobs as interrupted once during shutdown."""
+    try:
+        runtime = app._writing_helper_runtime
+    except AttributeError:
+        return
+    if runtime is None:
+        return
+    import asyncio
+
+    try:
+        task = _WRITING_HELPER_SHUTDOWN_TASKS.get(runtime)
+    except TypeError:
+        task = None
+    if task is None:
+        async def _run_shutdown() -> None:
+            try:
+                await runtime.shutdown()
+            except Exception as exc:
+                from loguru import logger
+
+                logger.bind(error_type=type(exc).__name__).warning(
+                    "Writing helper runtime shutdown failed."
+                )
+
+        task = asyncio.create_task(
+            _run_shutdown(),
+            name="shutdown_writing_helper_runtime",
+        )
+        try:
+            _WRITING_HELPER_SHUTDOWN_TASKS[runtime] = task
+        except TypeError:
+            pass
+    await asyncio.shield(task)

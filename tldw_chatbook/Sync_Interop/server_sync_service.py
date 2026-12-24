@@ -1411,8 +1411,14 @@ class ServerSyncService:
         from .notes_purge_sync import for_verified_library, offline_receipt_status
 
         if self.client_provider is None:
+            from ..Backup_Recovery.participants import run_finite_local_worker
+
             return await asyncio.to_thread(
-                offline_receipt_status, self, db, barrier_sequence
+                run_finite_local_worker,
+                offline_receipt_status,
+                self,
+                db,
+                barrier_sequence,
             )
         purges = await for_verified_library(self, db)
         return (

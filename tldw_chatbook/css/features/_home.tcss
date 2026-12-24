@@ -9,7 +9,8 @@
  * ======================================== */
 
 
-#home-triage-grid {
+#home-triage-grid,
+#home-calendar-upcoming {
     padding: $ds-space-0 $ds-space-1;
     margin: $ds-space-0;
     border: solid $ds-column-line;
@@ -24,20 +25,66 @@
     border: none;
 }
 
+#home-main-region {
+    layout: horizontal;
+    width: $ds-fr-13;
+    min-width: $ds-size-0;
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+}
+
 #home-rail,
-#home-canvas {
+#home-canvas,
+#home-kanban-widget {
     border: solid $ds-column-line;
     background: $ds-surface-panel;
-    /* TASK-2762: both panes subclass Vertical (Textual default
-     * `overflow: hidden hidden`), so a full Needs Attention/Running feed
-     * or a tall canvas silently clipped past the fold with no scrollbar
-     * and no keyboard path. Same remedy as `#library-rail`: vertical
-     * auto-scroll with a visible scrollbar, horizontal stays clipped. */
+    /* TASK-2762: panes subclass Vertical (Textual default
+     * `overflow: hidden hidden`), so a full Needs Attention/Running feed,
+     * a tall canvas, or a full Kanban column silently clipped past the fold
+     * with no scrollbar and no keyboard path. Same remedy as `#library-rail`:
+     * vertical auto-scroll with a visible scrollbar, horizontal stays clipped. */
     overflow-y: auto;
     overflow-x: hidden;
 }
 
-.home-rail-row {
+#home-canvas {
+    width: $ds-fr-3;
+}
+
+#home-kanban-widget {
+    width: $ds-width-fill;
+    min-width: $ds-size-30;
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0;
+}
+
+#home-main-region.home-main-stacked {
+    layout: vertical;
+    width: $ds-fr-13;
+}
+
+#home-main-region.home-main-stacked #home-canvas {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    min-height: $ds-size-6;
+}
+
+#home-main-region.home-main-stacked #home-kanban-widget {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-height-auto;
+    min-height: $ds-size-4;
+    max-height: $ds-percent-40;
+    margin: $ds-space-0;
+}
+
+.home-rail-row,
+.home-calendar-row {
     width: $ds-width-full;
     min-width: $ds-size-0;
     height: $ds-size-2;
@@ -53,7 +100,9 @@
     color: $ds-text-primary;
 }
 
-.home-rail-row-selected {
+.home-rail-row-selected,
+#home-calendar-open-btn:focus,
+.home-calendar-row:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
     text-style: bold underline;
@@ -84,6 +133,8 @@
 }
 
 .home-canvas-action {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
     height: $ds-home-control-button-height;
     min-height: $ds-home-control-button-height;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
@@ -91,4 +142,149 @@
     background: $ds-surface-raised;
     color: $ds-text-primary;
     border: none;
+}
+
+.home-kanban-widget {
+    height: $ds-height-auto;
+    border-top: solid $ds-column-line;
+    padding: $ds-space-1 $ds-space-1 $ds-space-0 $ds-space-1;
+    margin-top: $ds-space-1;
+    background: $ds-surface-panel;
+}
+
+.home-kanban-header {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    margin-bottom: $ds-space-1;
+}
+
+#home-kanban-title {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-height-auto;
+    color: $ds-text-primary;
+    text-style: $ds-text-strong;
+}
+
+.home-kanban-header-actions {
+    width: $ds-width-full;
+    height: $ds-home-control-button-height;
+    min-height: $ds-home-control-button-height;
+    align: left middle;
+}
+
+.home-kanban-header-btn {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
+    height: $ds-home-control-button-height;
+    min-height: $ds-home-control-button-height;
+    margin: $ds-space-0 $ds-space-inline $ds-space-0 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+}
+
+.home-kanban-header-btn:hover {
+    background: $ds-hover-bg;
+    color: $ds-hover-fg;
+}
+
+.home-kanban-header-btn:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    outline-left: heavy $ds-active-fg;
+}
+
+.home-kanban-card-row {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: $ds-height-auto;
+    min-height: $ds-size-1;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+    text-align: left;
+    content-align: left middle;
+    border: none;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+}
+
+.home-kanban-card-row:hover {
+    background: $ds-hover-bg;
+    color: $ds-hover-fg;
+}
+
+.home-kanban-card-row:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    outline-left: heavy $ds-active-fg;
+}
+
+.home-kanban-modal {
+    align: center middle;
+    background: $background $ds-opacity-dim;
+}
+
+#home-kanban-picker-dialog {
+    width: $ds-size-64;
+    max-width: $ds-percent-96;
+    height: $ds-percent-90;
+    max-height: $ds-size-28;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    border: tall $ds-control-edge;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+#home-kanban-picker-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#home-kanban-picker-empty {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-1;
+}
+
+#home-kanban-picker-status {
+    height: $ds-height-auto;
+    color: $ds-status-error-readable;
+    margin-top: $ds-space-stack;
+}
+
+#home-kanban-picker-actions {
+    margin-top: $ds-space-stack;
+}
+
+.home-kanban-picker-btn:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
+}
+
+#home-calendar-upcoming {
+    height: auto;
+    max-height: $ds-size-8;
+    margin-top: $ds-space-1;
+}
+
+.home-calendar-header,
+.home-calendar-row {
+    height: $ds-home-compact-row-height;
+    min-height: $ds-home-compact-row-height;
+    margin: $ds-space-0;
+}
+
+#home-calendar-heading {
+    text-style: bold;
+}
+
+#home-calendar-body {
+    height: auto;
+    max-height: $ds-size-5;
+    overflow-y: auto;
 }

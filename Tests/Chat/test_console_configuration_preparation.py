@@ -225,6 +225,38 @@ async def test_ready_local_skill_capture_runs_original_body_on_worker_and_matche
 
 
 @pytest.mark.asyncio
+async def test_workspace_budget_is_captured_for_background_chat(
+    runtime_case, monkeypatch
+):
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        capture_console_turn_configuration_owned,
+    )
+    from tldw_chatbook import config
+
+    case = runtime_case
+    case.session.workspace_id = "research"
+    original = config.get_cli_setting
+
+    def read(section, key=None, *args, **kwargs):
+        if section == "console" and key == "workspace_budgets":
+            return {"research": {"agent_max_model_turns": 3010}}
+        return original(section, key, *args, **kwargs)
+
+    monkeypatch.setattr(config, "get_cli_setting", read)
+    result = await capture_console_turn_configuration_owned(
+        case.app,
+        case.store,
+        case.session.id,
+        selection=_selection(case),
+        creator=case.controller,
+        reads=case.controller._preparation_reads,
+        require_current=lambda: None,
+    )
+    budget = result.tool_configuration["agent_run_budget_maximum"]
+    assert budget.max_model_turns == 3010
+
+
+@pytest.mark.asyncio
 async def test_closed_mcp_metadata_gives_owned_and_legacy_capture_one_ceiling(
     runtime_case,
 ):

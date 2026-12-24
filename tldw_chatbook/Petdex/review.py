@@ -86,6 +86,7 @@ def preview_state(
 
 async def review_petdex_import(screen: Any) -> None:
     """Capture a saved local destination before opening the source dialog."""
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     try:
         from ..Utils.paths import get_user_data_dir
         from ..Widgets.Persona_Widgets.petdex_import_review import (
@@ -116,6 +117,7 @@ async def review_petdex_import(screen: Any) -> None:
             )
 
         if not current() or not await drain_thread(
+            run_finite_local_worker,
             screen._persona_visual_authority_guard, state.snapshot
         ):
             screen._notify(
@@ -132,7 +134,9 @@ async def review_petdex_import(screen: Any) -> None:
         )
         if result is None or not current():
             return
-        if not await drain_thread(result.source.is_current) or not current():
+        if not await drain_thread(
+            run_finite_local_worker, result.source.is_current
+        ) or not current():
             screen._notify(
                 "Petdex source or destination changed. Start a fresh review.", "warning"
             )
@@ -204,6 +208,7 @@ def write_native_export(
 
 async def export_native_buddy(screen: Any) -> None:
     """Expose the notice-preserving native exporter for a saved local Buddy."""
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     try:
         from ..Persona_Visual.export import export_persona_visual_archive
         from ..Persona_Visual.repository import PersonaVisualRepository
@@ -239,6 +244,7 @@ async def export_native_buddy(screen: Any) -> None:
             )
 
         if not current() or not await drain_thread(
+            run_finite_local_worker,
             screen._persona_visual_authority_guard, state.snapshot
         ):
             return
@@ -261,6 +267,7 @@ async def export_native_buddy(screen: Any) -> None:
         if not current():
             return
         data = await drain_thread(
+            run_finite_local_worker,
             export_persona_visual_archive,
             PersonaVisualRepository(state.snapshot.db),
             state.snapshot.persona_id,

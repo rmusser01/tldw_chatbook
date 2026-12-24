@@ -10,14 +10,16 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Mapping
 from dataclasses import replace
+from functools import partial
 from typing import Any, Literal
 
 from loguru import logger
 from textual import on
-from textual.app import ComposeResult
+from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
+from textual.dom import DOMNode
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Select, Static, Switch
@@ -39,12 +41,12 @@ from tldw_chatbook.TTS.studio_preferences import (
     StudioTTSWriteStatus,
 )
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 from ..Workbench.workbench_state import WorkbenchAction
 from .speech_action_strip import SpeechActionStrip
 from .speech_runtime_status import speech_tts_navigation_context
-from .speech_settings_mixin import SpeechSettingsMixin
+from .speech_settings_mixin import SpeechSettingsMixin, is_kokoro_mix_voice
 from .speech_settings_contracts import (
     SpeechTTSNavigationIntent,
     SpeechTTSNavigationTarget,
@@ -99,26 +101,8 @@ VOICE_DESTINATION_ACTIONS: tuple[WorkbenchAction, ...] = (
     ),
     WorkbenchAction(
         id="voice-blends",
-        label="Voice Blends",
-        tooltip="Open Kokoro voice blending",
-    ),
-)
-
-VOICE_BLEND_ACTIONS: tuple[WorkbenchAction, ...] = (
-    WorkbenchAction(
-        id="add-voice-blend-btn",
-        label="Add Voice Blend",
-        tooltip="Create a reusable Kokoro voice blend",
-    ),
-    WorkbenchAction(
-        id="import-blends-btn",
-        label="Import Voice Blends",
-        tooltip="Import Kokoro voice blends",
-    ),
-    WorkbenchAction(
-        id="export-blends-btn",
-        label="Export Voice Blends",
-        tooltip="Export Kokoro voice blends",
+        label="Voice Mixer",
+        tooltip="Blend Kokoro voices into your own voice",
     ),
 )
 
@@ -141,6 +125,76 @@ class StudioPreferencesSaved(Message):
             raise TypeError("reset_to_global must be a bool")
         self.snapshot = snapshot
         self.reset_to_global = reset_to_global
+
+
+_NOT_STORED = frozenset({StudioTTSWriteStatus.CONFLICT, StudioTTSWriteStatus.FAILED})
+_SAVE_FAILED = "Studio preferences were not saved."
+_SAVE_CONFLICT = "Studio preferences changed elsewhere; Revert and try again."
+_RESET_FAILED = "Studio preferences were not reset."
+
+
+def _report_stored(
+    owner: DOMNode | None, stored: asyncio.Future, *, reset_to_global: bool = False
+) -> None:
+    """Report a Studio write that landed after its pane began leaving (TASK-47110).
+
+    The write runs in a thread that neither removal nor Unmount's cancel of
+    the pane's worker stops. A leaving pane cannot post (its queue is closed),
+    so the parent it had when the write started carries the snapshot up to the
+    owning Lab window.
+
+    Args:
+        owner: The pane's parent when the write started.
+        stored: The finished store call.
+        reset_to_global: Whether the write was a reset to Global defaults.
+    """
+    if owner is None or stored.cancelled() or stored.exception() is not None:
+        return
+    result = stored.result()
+    if result.snapshot is not None and result.status not in _NOT_STORED:
+        owner.post_message(
+            StudioPreferencesSaved(result.snapshot, reset_to_global=reset_to_global)
+        )
+
+
+def _report_after_cancel(
+    owner: DOMNode | None,
+    app: App,
+    stored: asyncio.Future,
+    *,
+    reset_to_global: bool = False,
+) -> None:
+    """Report a Studio write that finished after its awaiting code was cancelled.
+
+    TASK-47110: the write runs on in its thread whoever cancels the await.
+    That is usually Unmount cancelling the pane's worker as the pane leaves,
+    but it can also be a caller cancelling a save it awaited (a cancelled
+    ``confirm_leave``) while the pane stays mounted. A stored snapshot goes
+    to the owning window through the parent the pane had when the write
+    started (``_report_stored``); a failure toasts as the live path would.
+    Nothing here touches the DOM, so a pane that is still mounted keeps the
+    saved snapshot and controls its cancelled call left.
+
+    Args:
+        owner: The pane's parent when the write started.
+        app: The app the pane ran in.
+        stored: The finished store call.
+        reset_to_global: Whether the write was a reset to Global defaults.
+    """
+    if stored.cancelled():
+        return
+    result = None if stored.exception() is not None else stored.result()
+    if result is not None and result.snapshot is not None:
+        if result.status not in _NOT_STORED:
+            _report_stored(owner, stored, reset_to_global=reset_to_global)
+            return
+    if reset_to_global:
+        copy = _RESET_FAILED
+    elif result is not None and result.status is StudioTTSWriteStatus.CONFLICT:
+        copy = _SAVE_CONFLICT
+    else:
+        copy = _SAVE_FAILED
+    app.notify(copy, severity="error", markup=False)
 
 
 class SpeechDestinationRequested(Message):
@@ -228,47 +282,6 @@ def _field_row(
         ),
         classes="speech-setting-row studio-tts-setting-row",
     )
-
-
-class VoiceBlendsPane(SpeechSettingsMixin, Vertical):
-    """Manage Kokoro-only voice blends without presenting them as profiles."""
-
-    def __init__(self, **kwargs: Any) -> None:
-        classes = kwargs.pop("classes", "")
-        super().__init__(classes=f"speech-settings-pane {classes}".strip(), **kwargs)
-        self.init_settings_state()
-
-    def compose(self) -> ComposeResult:
-        yield Static(
-            "Voice Blends",
-            id="voice-blends-heading",
-            classes="speech-pane-title",
-            markup=False,
-        )
-        yield Static(
-            "Kokoro only. Blend IDs are available only while Kokoro is selected.",
-            id="voice-blends-scope",
-            classes="studio-tts-scope",
-            markup=False,
-        )
-        yield SpeechActionStrip(VOICE_BLEND_ACTIONS, id="voice-blends-actions")
-        yield Static(
-            "Loading Kokoro voice blends…",
-            id="kokoro-voice-blends-list",
-            classes="studio-tts-helper",
-        )
-        yield Button(
-            "Back to previous Speech view",
-            id="speech-destination-back",
-        )
-
-    def on_mount(self) -> None:
-        self._load_kokoro_voice_blends()
-
-    @on(Button.Pressed, "#speech-destination-back")
-    def _request_back(self, event: Button.Pressed) -> None:
-        event.stop()
-        self.post_message(SpeechDestinationBackRequested())
 
 
 class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
@@ -590,7 +603,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
                 markup=False,
             )
             yield Static(
-                "Open provider-neutral Voice Profiles or Kokoro-only Voice Blends.",
+                "Open provider-neutral Voice Profiles or the Kokoro Voice Mixer.",
                 classes="studio-tts-helper",
                 markup=False,
             )
@@ -1052,13 +1065,13 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             return None
         if (
             voice_mode == "exact"
-            and voice_id.startswith("blend:")
+            and is_kokoro_mix_voice(voice_id)
             and effective_provider != "kokoro"
         ):
             if show_errors:
                 self._set_error(
                     "voice-id",
-                    "Voice Blends are available only with Kokoro",
+                    "Voice mixes are available only with Kokoro",
                 )
             return None
         if voice_mode != "exact":
@@ -1253,21 +1266,29 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         if await self.confirm_leave():
             self._apply_provider(target)
 
+    def _leaving(self) -> bool:
+        """Whether removal has begun; a leaving pane paints nothing (TASK-47110)."""
+        return self._pruning or self._closing
+
     def _set_status(
         self,
         copy: str,
         *,
         severity: str | None = None,
     ) -> None:
-        """Update visible status and optionally use the app announcement channel."""
+        """Update visible status and optionally use the app announcement channel.
 
-        self.query_one("#studio-tts-status", Static).update(copy)
+        A leaving pane skips its status row; the app-level toast still reports.
+        """
+
+        if not self._leaving():
+            self.query_one("#studio-tts-status", Static).update(copy)
         if severity is not None:
             self.app.notify(copy, severity=severity)
 
     def _set_busy(self, busy: bool, copy: str = "") -> None:
         self._busy = busy
-        if not self.is_mounted:
+        if not self.is_mounted or self._leaving():
             return
         for button_id in (
             "studio-tts-save-btn",
@@ -1313,36 +1334,37 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             self._focus_first_error()
             return False
         focus_id = self._focused_id()
+        owner = self.parent
         self._set_busy(True, "Saving Studio preferences…")
+        stored = asyncio.ensure_future(asyncio.to_thread(self._store.save, candidate))
         try:
-            result = await asyncio.to_thread(self._store.save, candidate)
+            result = await asyncio.shield(stored)
         except asyncio.CancelledError:
+            # TASK-47110: Unmount cancels this worker, not the write.
+            stored.add_done_callback(partial(_report_after_cancel, owner, self.app))
             raise
         except Exception:
             logger.warning("Studio TTS preference save failed")
-            self._set_status(
-                "Studio preferences were not saved.",
-                severity="error",
-            )
+            self._set_status(_SAVE_FAILED, severity="error")
             return False
         finally:
             self._set_busy(False)
             self._restore_focus(focus_id)
 
-        if result.snapshot is None or result.status in {
-            StudioTTSWriteStatus.CONFLICT,
-            StudioTTSWriteStatus.FAILED,
-        }:
+        if result.snapshot is None or result.status in _NOT_STORED:
             copy = (
-                "Studio preferences changed elsewhere; Revert and try again."
+                _SAVE_CONFLICT
                 if result.status is StudioTTSWriteStatus.CONFLICT
-                else "Studio preferences were not saved."
+                else _SAVE_FAILED
             )
             self._set_status(copy, severity="error")
             return False
 
         self._saved_snapshot = result.snapshot
         self._adoption_pending = False
+        if self._leaving():
+            _report_stored(owner, stored)
+            return True
         self.query_one("#studio-tts-adoption-status", Static).add_class("hidden")
         self._apply_snapshot(result.snapshot)
         self._set_status(
@@ -1391,6 +1413,8 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
             )
             self._restore_focus(focus_id)
             return False
+        if self._leaving():  # A read: nothing was persisted.
+            return False
         self._apply_load_result(result)
         if result.state is StudioTTSLoadState.CORRUPT:
             self._restore_focus(focus_id)
@@ -1409,35 +1433,34 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         if self._busy:
             return False
         focus_id = self._focused_id()
+        owner = self.parent
         self._set_busy(True, "Resetting only Studio preferences…")
+        stored = asyncio.ensure_future(
+            asyncio.to_thread(self._store.reset_to_global, self._saved_snapshot)
+        )
         try:
-            result = await asyncio.to_thread(
-                self._store.reset_to_global,
-                self._saved_snapshot,
-            )
+            result = await asyncio.shield(stored)
         except asyncio.CancelledError:
+            # TASK-47110: as in save_preferences.
+            stored.add_done_callback(
+                partial(_report_after_cancel, owner, self.app, reset_to_global=True)
+            )
             raise
         except Exception:
             logger.warning("Studio TTS preference reset failed")
-            self._set_status(
-                "Studio preferences were not reset.",
-                severity="error",
-            )
+            self._set_status(_RESET_FAILED, severity="error")
             return False
         finally:
             self._set_busy(False)
             self._restore_focus(focus_id)
-        if result.snapshot is None or result.status in {
-            StudioTTSWriteStatus.CONFLICT,
-            StudioTTSWriteStatus.FAILED,
-        }:
-            self._set_status(
-                "Studio preferences were not reset.",
-                severity="error",
-            )
+        if result.snapshot is None or result.status in _NOT_STORED:
+            self._set_status(_RESET_FAILED, severity="error")
             return False
         self._corrupt = False
         self._saved_snapshot = result.snapshot
+        if self._leaving():
+            _report_stored(owner, stored, reset_to_global=True)
+            return True
         self._apply_snapshot(result.snapshot)
         self._set_status(
             "Studio overrides removed; values now inherit Global defaults.",
@@ -1454,7 +1477,7 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         return focused.id if focused is not None else None
 
     def _restore_focus(self, control_id: str | None) -> None:
-        if not control_id or not self.is_mounted:
+        if not control_id or not self.is_mounted or self._leaving():
             return
         try:
             control = self.query_one(f"#{control_id}")
@@ -1536,9 +1559,6 @@ class SpeechSettingsPane(SpeechSettingsMixin, Vertical):
         elif button_id in {"voice-profiles", "voice-blends"}:
             event.stop()
             self.post_message(SpeechDestinationRequested(button_id))
-        # Voice blend ids are handled once by the inherited legacy operation
-        # handler.  Textual dispatches that handler separately through the MRO;
-        # calling it here as well would open two file pickers or dialogs.
 
 
 __all__ = [
@@ -1547,7 +1567,5 @@ __all__ = [
     "SpeechSettingsPane",
     "StudioPreferencesSaved",
     "StudioTTSLeaveModal",
-    "VOICE_BLEND_ACTIONS",
     "VOICE_DESTINATION_ACTIONS",
-    "VoiceBlendsPane",
 ]

@@ -31,22 +31,27 @@ def on_add_account_requested(
 ) -> None:
     """Open CalDavAccountModal for the active Calendar source mode."""
     from tldw_chatbook.UI.Calendar.calendar_modals import CalDavAccountModal
-    from tldw_chatbook.UI.Calendar.calendar_screen_ops import scope_call
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import (
+        is_screen_active,
+        scope_call,
+    )
 
     event.stop()
     mode = screen._effective_source_mode()
 
     def _on_dismiss(req: ExternalCalendarAccountCreateRequest | None) -> None:
-        if req is not None:
-            screen._run_mutation(
-                scope_call(
-                    screen,
-                    "create_external_calendar_account",
-                    req,
-                    mode=mode,
-                ),
-                success_message=f"Added CalDAV account '{req.display_name}'",
-            )
+        if req is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(
+                screen,
+                "create_external_calendar_account",
+                req,
+                mode=mode,
+            ),
+            success_message=f"Added CalDAV account '{req.display_name}'",
+            expected_mode=mode,
+        )
 
     screen.app.push_screen(
         CalDavAccountModal(
@@ -61,8 +66,17 @@ def on_account_action_requested(
     screen: CalendarScreen, event: AccountActionRequested
 ) -> None:
     """Confirm deletion, open re-auth modal, or dispatch verify/discover/revoke."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
     event.stop()
+    mode = screen._effective_source_mode()
     if event.action == "delete":
+        def _on_delete_confirm(ok: bool | None) -> None:
+            if ok is True and is_screen_active(screen, mode):
+                screen._account_action_worker(
+                    "delete", event.account_id, expected_mode=mode
+                )
+
         screen.app.push_screen(
             ConfirmationDialog(
                 title="Delete CalDAV Account",
@@ -70,15 +84,10 @@ def on_account_action_requested(
                 confirm_label="Delete",
                 cancel_label="Cancel",
             ),
-            callback=lambda ok: (
-                screen._account_action_worker("delete", event.account_id)
-                if ok is True
-                else None
-            ),
+            callback=_on_delete_confirm,
         )
         return
     if event.action == "reauth":
-        mode = screen._effective_source_mode()
         if mode != "local":
             return
         from tldw_chatbook.UI.Calendar.calendar_modals import CalDavReauthModal
@@ -109,17 +118,19 @@ def on_account_action_requested(
         )
 
         def _on_reauth_dismiss(req: CalDavAccountVerifyRequest | None) -> None:
-            if req is not None:
-                screen._run_mutation(
-                    scope_call(
-                        screen,
-                        "update_external_calendar_account_credentials",
-                        event.account_id,
-                        req,
-                        mode=mode,
-                    ),
-                    success_message=f"Updated credentials for account #{event.account_id}",
-                )
+            if req is None or not is_screen_active(screen, mode):
+                return
+            screen._run_mutation(
+                scope_call(
+                    screen,
+                    "update_external_calendar_account_credentials",
+                    event.account_id,
+                    req,
+                    mode=mode,
+                ),
+                success_message=f"Updated credentials for account #{event.account_id}",
+                expected_mode=mode,
+            )
 
         screen.app.push_screen(
             CalDavReauthModal(
@@ -131,13 +142,21 @@ def on_account_action_requested(
             callback=_on_reauth_dismiss,
         )
         return
-    screen._account_action_worker(event.action, event.account_id)
+    screen._account_action_worker(event.action, event.account_id, expected_mode=mode)
 
 
 async def execute_account_action(
-    screen: CalendarScreen, action: str, account_id: int
+    screen: CalendarScreen,
+    action: str,
+    account_id: int,
+    *,
+    expected_mode: str | None = None,
 ) -> None:
     """Execute a CalDAV account action (verify/discover/revoke/delete) in active mode."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
+    if not is_screen_active(screen, expected_mode):
+        return
     scope = screen._get_scope_service()
     if scope is None:
         return
@@ -145,7 +164,7 @@ async def execute_account_action(
     try:
         if action == "verify":
             res = await scope.verify_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             if getattr(res, "verified", False):
                 screen.notify(
@@ -161,10 +180,8 @@ async def execute_account_action(
             screen.refresh_calendar()
         elif action == "discover":
             res = await scope.discover_external_calendars(account_id, mode=mode)
-            if (
-                not screen.is_mounted
-                or screen._effective_source_mode() != mode
-                or not any(a.id == account_id for a in screen._sync_accounts)
+            if not is_screen_active(screen, mode) or not any(
+                a.id == account_id for a in screen._sync_accounts
             ):
                 return
             discovered = list(getattr(res, "items", ()) or ())
@@ -176,13 +193,13 @@ async def execute_account_action(
             )
         elif action == "revoke":
             await scope.revoke_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Revoked account #{account_id}", markup=False)
             screen.refresh_calendar()
         elif action == "delete":
             await scope.delete_external_calendar_account(account_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen._sync_accounts = [
                 a for a in screen._sync_accounts if a.id != account_id
@@ -191,7 +208,7 @@ async def execute_account_action(
             screen.notify(f"Deleted account #{account_id}", markup=False)
             screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted and screen._effective_source_mode() == mode:
+        if is_screen_active(screen, mode):
             screen._handle_operation_error(exc)
 
 
@@ -200,22 +217,27 @@ def on_bind_remote_calendar_requested(
 ) -> None:
     """Open CalDavBindingModal for a discovered remote calendar."""
     from tldw_chatbook.UI.Calendar.calendar_modals import CalDavBindingModal
-    from tldw_chatbook.UI.Calendar.calendar_screen_ops import scope_call
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import (
+        is_screen_active,
+        scope_call,
+    )
 
     event.stop()
     mode = screen._effective_source_mode()
 
     def _on_dismiss(req: ExternalCalendarBindingCreateRequest | None) -> None:
-        if req is not None:
-            screen._run_mutation(
-                scope_call(
-                    screen,
-                    "create_external_calendar_binding",
-                    req,
-                    mode=mode,
-                ),
-                success_message="Bound remote CalDAV calendar",
-            )
+        if req is None or not is_screen_active(screen, mode):
+            return
+        screen._run_mutation(
+            scope_call(
+                screen,
+                "create_external_calendar_binding",
+                req,
+                mode=mode,
+            ),
+            success_message="Bound remote CalDAV calendar",
+            expected_mode=mode,
+        )
 
     screen.app.push_screen(
         CalDavBindingModal(
@@ -233,8 +255,17 @@ def on_binding_action_requested(
     screen: CalendarScreen, event: BindingActionRequested
 ) -> None:
     """Confirm destructive binding deletion or dispatch sync/enable/disable."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
     event.stop()
+    mode = screen._effective_source_mode()
     if event.action == "delete":
+        def _on_delete_confirm(ok: bool | None) -> None:
+            if ok is True and is_screen_active(screen, mode):
+                screen._binding_action_worker(
+                    "delete", event.binding_id, expected_mode=mode
+                )
+
         screen.app.push_screen(
             ConfirmationDialog(
                 title="Delete Calendar Binding",
@@ -242,20 +273,24 @@ def on_binding_action_requested(
                 confirm_label="Delete",
                 cancel_label="Cancel",
             ),
-            callback=lambda ok: (
-                screen._binding_action_worker("delete", event.binding_id)
-                if ok is True
-                else None
-            ),
+            callback=_on_delete_confirm,
         )
         return
-    screen._binding_action_worker(event.action, event.binding_id)
+    screen._binding_action_worker(event.action, event.binding_id, expected_mode=mode)
 
 
 async def execute_binding_action(
-    screen: CalendarScreen, action: str, binding_id: int
+    screen: CalendarScreen,
+    action: str,
+    binding_id: int,
+    *,
+    expected_mode: str | None = None,
 ) -> None:
     """Execute a CalDAV binding action (sync/enable/disable/delete) in active mode."""
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
+    if not is_screen_active(screen, expected_mode):
+        return
     scope = screen._get_scope_service()
     if scope is None:
         return
@@ -263,7 +298,7 @@ async def execute_binding_action(
     try:
         if action == "sync":
             res = await scope.trigger_external_calendar_sync(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(
                 f"Sync {getattr(res, 'status', 'queued')} for binding #{binding_id}",
@@ -271,24 +306,24 @@ async def execute_binding_action(
             )
         elif action == "enable":
             await scope.enable_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Enabled binding #{binding_id}", markup=False)
         elif action == "disable":
             await scope.disable_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Disabled binding #{binding_id}", markup=False)
         elif action == "delete":
             await scope.delete_external_calendar_binding(binding_id, mode=mode)
-            if not screen.is_mounted or screen._effective_source_mode() != mode:
+            if not is_screen_active(screen, mode):
                 return
             screen.notify(f"Deleted binding #{binding_id}", markup=False)
         else:
             return
         screen.refresh_calendar()
     except Exception as exc:  # noqa: BLE001
-        if screen.is_mounted and screen._effective_source_mode() == mode:
+        if is_screen_active(screen, mode):
             screen._handle_operation_error(exc)
 
 
@@ -324,7 +359,9 @@ def on_auto_sync_on_open_toggled(
 
 def maybe_trigger_auto_sync_on_open(screen: CalendarScreen) -> None:
     """Dispatch one non-blocking overdue auto-sync worker when opted in (no timers)."""
-    if not screen.is_mounted or screen._effective_source_mode() != "local":
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
+
+    if not is_screen_active(screen, "local"):
         return
     if getattr(screen, "_auto_sync_in_flight", False):
         return
@@ -347,8 +384,9 @@ def maybe_trigger_auto_sync_on_open(screen: CalendarScreen) -> None:
 async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
     """Execute due local CalDAV binding syncs in a worker thread once."""
     from tldw_chatbook.Calendar_Interop.errors import CalendarError
+    from tldw_chatbook.UI.Calendar.calendar_screen_ops import is_screen_active
 
-    if not screen.is_mounted or screen._effective_source_mode() != "local":
+    if not is_screen_active(screen, "local"):
         screen._auto_sync_in_flight = False
         return
     scope = screen._get_scope_service()
@@ -364,7 +402,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         logger.warning(
             "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
         )
-        if screen.is_mounted and screen._effective_source_mode() == "local":
+        if is_screen_active(screen, "local"):
             screen.notify(
                 f"Auto-sync failed: {exc}",
                 severity="warning",
@@ -375,7 +413,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         logger.warning(
             "Auto-sync of overdue CalDAV bindings failed ({})", type(exc).__name__
         )
-        if screen.is_mounted and screen._effective_source_mode() == "local":
+        if is_screen_active(screen, "local"):
             screen.notify(
                 f"Auto-sync failed ({type(exc).__name__}).",
                 severity="warning",
@@ -384,7 +422,7 @@ async def run_auto_sync_due_bindings(screen: CalendarScreen) -> None:
         return
     finally:
         screen._auto_sync_in_flight = False
-    if not screen.is_mounted or screen._effective_source_mode() != "local":
+    if not is_screen_active(screen, "local"):
         return
     if outcomes:
         screen.refresh_calendar()

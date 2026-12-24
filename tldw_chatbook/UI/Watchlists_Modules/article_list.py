@@ -45,7 +45,7 @@ from textual.widgets import Button, Input, ListItem, ListView, Select, Static
 
 from ...Subscriptions.html_text import body_snippet, strip_control_characters
 from ...Subscriptions.item_dates import day_bucket, effective_date, relative_time
-from ...Widgets.prune_safe_select import PruneSafeSelect
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .items_pane import (
     ItemSelected,
@@ -648,9 +648,11 @@ class ArticleListPane(RecomposeCaptureGuard, Vertical):
 
     def _empty_text(self) -> str:
         """What the list says when there is nothing to show."""
-        if self.status_filter == "unread" and not self.search_query.strip():
+        if self.search_query.strip():
+            return "No matching items"
+        if self.status_filter == "unread":
             return "✓ All caught up"
-        return "No matching items"
+        return "No stories here yet. Check feeds in Sources."
 
     def _filtered_items(self) -> list[dict[str, Any]]:
         """Apply the Unread/All filter and search query, pinning the open

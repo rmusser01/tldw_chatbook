@@ -2986,11 +2986,10 @@ class LLMScreen(LabScreen):
     def _start_vllm_profile_mutation(
         self, operation: Callable[[], VllmProfileMutation]
     ) -> None:
-        self._vllm_profile_worker = self.run_worker(
+        self._vllm_profile_worker = self.run_exclusive_worker(
             self._run_vllm_profile_mutation(operation),
             group="vllm_profiles",
             description="Updating vLLM launch profiles",
-            exclusive=True,
             exit_on_error=False,
         )
 
@@ -3422,11 +3421,10 @@ class LLMScreen(LabScreen):
             profile_name=selected.name,
         )
         self._apply_vllm_view_state(focus=False)
-        self._vllm_preflight_worker = self.run_worker(
+        self._vllm_preflight_worker = self.run_exclusive_worker(
             self._run_vllm_preflight_generation(token, draft),
             group="vllm_preflight",
             description="Checking vLLM setup",
-            exclusive=True,
             exit_on_error=False,
         )
 
@@ -3580,11 +3578,10 @@ class LLMScreen(LabScreen):
     ) -> None:
         """Start process and readiness workers for one already-bound generation."""
 
-        self._vllm_server_worker = self.run_worker(
+        self._vllm_server_worker = self.run_exclusive_worker(
             partial(self._run_vllm_server, tuple(command), claim, token),
             group="vllm_server",
             description="Running vLLM API server",
-            exclusive=True,
             thread=True,
             exit_on_error=False,
         )
@@ -3666,11 +3663,10 @@ class LLMScreen(LabScreen):
     def _confirm_vllm_restart(self, confirmed: bool, draft: VllmLaunchDraft) -> None:
         if not confirmed or not self._vllm_profiles_loaded:
             return
-        self.run_worker(
+        self.run_exclusive_worker(
             self._restart_vllm_with_draft(draft),
             group="vllm_restart",
             description="Restarting vLLM with next configuration",
-            exclusive=True,
             exit_on_error=False,
         )
 
@@ -3807,11 +3803,10 @@ class LLMScreen(LabScreen):
         worker = self._vllm_probe_worker
         if worker is not None and not worker.is_finished:
             worker.cancel()
-        self._vllm_probe_worker = self.run_worker(
+        self._vllm_probe_worker = self.run_exclusive_worker(
             self._probe_vllm_generation(token, draft, claim),
             group="vllm_readiness",
             description="Checking vLLM API and model",
-            exclusive=True,
             exit_on_error=False,
         )
 
@@ -4057,11 +4052,10 @@ class LLMScreen(LabScreen):
         )
         if runtime_owner == "chatbook":
             self._vllm_preflight = None
-            self._vllm_preflight_worker = self.run_worker(
+            self._vllm_preflight_worker = self.run_exclusive_worker(
                 self._run_vllm_preflight_generation(token, self._vllm_draft),
                 group="vllm_preflight",
                 description="Checking vLLM setup",
-                exclusive=True,
                 exit_on_error=False,
             )
         else:
@@ -4965,11 +4959,10 @@ class LLMScreen(LabScreen):
         if not self._vllm_profiles_loaded and (
             self._vllm_profile_worker is None or self._vllm_profile_worker.is_finished
         ):
-            self._vllm_profile_worker = self.run_worker(
+            self._vllm_profile_worker = self.run_exclusive_worker(
                 self._load_vllm_profiles(),
                 group="vllm_profiles",
                 description="Loading vLLM launch profiles",
-                exclusive=True,
                 exit_on_error=False,
             )
         self.call_after_refresh(self._apply_vllm_view_state)
@@ -4984,10 +4977,9 @@ class LLMScreen(LabScreen):
         """
         claim = self._audio_cpp_model_request_claim
         if claim is not None:
-            self._audio_cpp_presentation_worker = self.run_worker(
+            self._audio_cpp_presentation_worker = self.run_exclusive_worker(
                 self._present_audio_cpp_request(claim),
                 group="audio_cpp_request_presentation",
-                exclusive=True,
                 exit_on_error=False,
             )
         if self._model_install_presentation_pending():

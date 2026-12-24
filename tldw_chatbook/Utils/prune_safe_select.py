@@ -181,7 +181,7 @@ def install_select_exit_gate() -> bool:
             return None
         return watch(self, *args, **kwargs)
 
-    _setup_options_renderables._exit_gated = True
+    setattr(_setup_options_renderables, "_exit_gated", True)
     Select._setup_options_renderables = _setup_options_renderables
     Select._watch_value = _watch_value
     return True

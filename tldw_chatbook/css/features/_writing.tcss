@@ -129,7 +129,7 @@ WritingScreen.-agent-hidden #writing-agent-panel {
 #writing-leader-popup {
     dock: bottom;
     height: $ds-height-auto;
-    max-height: $ds-size-4;
+    max-height: $ds-size-5;
     background: $ds-surface-raised;
     border-top: solid $ds-control-edge;
     padding: $ds-space-0 $ds-space-2;
@@ -161,6 +161,43 @@ WritingScreen.-agent-hidden #writing-agent-panel {
 /* --- Writing Agent Sidepanel --- */
 
 .writing-agent-panel {
+    height: $ds-height-fill;
+}
+
+.writing-agent-panel #writing-agent-mode-bar {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    border-bottom: solid $ds-column-line;
+    margin-bottom: $ds-space-1;
+}
+
+.writing-agent-panel .writing-agent-mode-tab {
+    width: $ds-width-auto;
+    min-width: $ds-size-5;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0 $ds-space-1;
+    margin-right: $ds-space-1;
+    background: $ds-surface-panel;
+    color: $ds-text-muted;
+}
+
+.writing-agent-panel .writing-agent-mode-tab.-writing-active {
+    background: $ds-surface-raised;
+    color: $ds-active-fg;
+    text-style: $ds-text-strong;
+}
+
+.writing-agent-panel #writing-agent-tab-inbox.-writing-has-ready {
+    color: $ds-status-ready;
+}
+
+.writing-agent-panel #writing-agent-chat-view,
+.writing-agent-panel #writing-agent-inbox-view,
+.writing-agent-panel #writing-inbox-list-view,
+.writing-agent-panel #writing-inbox-detail-view {
+    width: $ds-width-full;
     height: $ds-height-fill;
 }
 
@@ -208,6 +245,86 @@ WritingScreen.-agent-hidden #writing-agent-panel {
 .writing-agent-panel #writing-agent-composer {
     width: $ds-width-full;
     height: $ds-control-height;
+}
+
+/* --- Writing Helper Inbox Sub-Views --- */
+
+.writing-agent-panel #writing-inbox-empty {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    padding: $ds-space-1;
+}
+
+.writing-agent-panel #writing-inbox-list {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    min-height: $ds-size-1;
+}
+
+.writing-agent-panel #writing-inbox-toggle-saved {
+    width: $ds-width-full;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0 $ds-space-1;
+    margin-top: $ds-space-1;
+    background: $ds-surface-panel;
+    color: $ds-text-muted;
+}
+
+.writing-agent-panel #writing-inbox-toggle-saved.-writing-active {
+    background: $ds-surface-raised;
+    color: $ds-active-fg;
+    text-style: $ds-text-strong;
+}
+
+.writing-agent-panel #writing-inbox-detail-header {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    text-style: $ds-text-strong;
+    color: $ds-text-primary;
+}
+
+.writing-agent-panel #writing-inbox-detail-target {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-1;
+}
+
+.writing-agent-panel #writing-inbox-detail-notice {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    display: none;
+}
+
+.writing-agent-panel #writing-inbox-detail-scroll {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    min-height: $ds-size-1;
+}
+
+.writing-agent-panel #writing-inbox-detail-body {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+}
+
+.writing-agent-panel #writing-inbox-actions {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    margin-top: $ds-space-1;
+}
+
+.writing-agent-panel #writing-inbox-actions Button {
+    width: $ds-width-auto;
+    min-width: $ds-size-5;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0 $ds-space-1;
+    margin-right: $ds-space-1;
 }
 
 /* --- Writing Modals --- */
@@ -342,4 +459,76 @@ WritingScreen.-agent-hidden #writing-agent-panel {
 
 #writing-name-error {
     margin-top: $ds-space-1;
+}
+
+/* --- Writing Background Helper Modals --- */
+
+#writing-helper-dispatch-dialog {
+    width: $ds-writing-metadata-modal-width;
+    max-width: $ds-percent-94;
+    height: $ds-height-auto;
+    max-height: $ds-percent-92;
+}
+
+#writing-helper-review-dialog {
+    width: $ds-writing-list-modal-width;
+    max-width: $ds-percent-94;
+    height: $ds-writing-modal-height;
+    max-height: $ds-percent-92;
+}
+
+#writing-helper-provider,
+#writing-helper-egress-notice,
+#writing-helper-review-meta {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-1;
+}
+
+#writing-helper-block-notice,
+#writing-helper-duplicate-warning,
+#writing-helper-save-hint {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-status-warning-readable;
+    margin-bottom: $ds-space-1;
+}
+
+#writing-helper-error {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    color: $ds-status-error-readable;
+    margin-bottom: $ds-space-1;
+    display: none;
+}
+
+#writing-helper-prompt,
+#writing-helper-rename-input {
+    width: $ds-width-full;
+    height: $ds-control-height;
+    margin-bottom: $ds-space-1;
+}
+
+#writing-helper-sources {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    margin-bottom: $ds-space-1;
+}
+
+#writing-helper-sources Checkbox {
+    width: $ds-width-auto;
+    margin-right: $ds-space-1;
+}
+
+#writing-helper-review-scroll {
+    width: $ds-width-full;
+    height: $ds-height-fill;
+    min-height: $ds-size-4;
+    margin-bottom: $ds-space-1;
+}
+
+#writing-helper-review-body {
+    width: $ds-width-full;
+    height: $ds-height-auto;
 }

@@ -72,6 +72,7 @@ from ...Chat.console_settings_defaults import (
 )
 from ...Widgets.glyph_fallback import resolve_glyph
 from ...Chat.console_session_settings import ConsoleSettingsSummaryState
+from ...UI.Navigation.base_app_screen import repaint_static
 from ...UI.Navigation.surface_swap_guard import finish_removal
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 from ...Utils.input_validation import escape_markup
@@ -2163,10 +2164,7 @@ class ConsoleLeftRail(Vertical):
         two-extra-screen-layout-passes trap TASK-21117 recorded).
         """
 
-        current = hint.content
-        if isinstance(current, str) and current == text:
-            return
-        hint.update(text, layout=False)
+        repaint_static(hint, text)
 
     def _queue_pending_active_reveal(self) -> None:
         """Queue one deliberate reveal after complete geometry is committed."""

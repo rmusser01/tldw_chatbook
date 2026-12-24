@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import math
 import re
-from collections.abc import Collection
+from collections.abc import Collection, KeysView
 from dataclasses import dataclass, field, fields, replace
 from enum import Enum, StrEnum
 from typing import TYPE_CHECKING, Any, Iterable, Literal, Mapping
@@ -485,6 +485,17 @@ CONSOLE_DISPATCH_DUPLICATE_WARNING = (
 )
 CONSOLE_DISPATCH_DISCARDED_COPY = "Response discarded."
 CONSOLE_DISPATCH_UNKNOWN_COPY = "Response delivery status is unknown."
+#: TASK-33621.195: another window holds the reply's dispatch lock.
+CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY = (
+    "This reply is still being written in another Console window."
+)
+#: A checkpoint-free owner's first sentence; its transcript row reads it too.
+CONSOLE_UNCONFIRMED_ACCEPTED_COPY = (
+    "Response was accepted but its delivery wasn't confirmed."
+)
+CONSOLE_UNCONFIRMED_STARTED_COPY = (
+    "Response delivery status is unknown; it may have reached the provider."
+)
 #: Shared kind for chat-creation registration and Close consequences.
 CONSOLE_PENDING_CHAT_CREATE_KIND = "chat_create"
 
@@ -563,6 +574,8 @@ class ConsoleDispatchRecoveryState:
     in_flight: bool = False
     runtime_active: bool = False
     recovery_needed: bool = True
+    #: TASK-33621.195: another window holds this reply's dispatch lock.
+    held_elsewhere: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, ConsoleDispatchRecoveryKind):
@@ -636,6 +649,7 @@ class ConsoleDispatchRecoveryState:
                     self.kind,
                     reconstructable=self.reconstructable,
                     in_flight=False,
+                    held_elsewhere=self.held_elsewhere,
                 )
         return replace(self, actions=actions, in_flight=in_flight)
 
@@ -661,6 +675,7 @@ def _console_dispatch_actions(
     *,
     reconstructable: bool,
     in_flight: bool,
+    held_elsewhere: bool = False,
 ) -> tuple[ConsoleDispatchRecoveryAction, ...]:
     if kind not in {
         ConsoleDispatchRecoveryKind.ACCEPTED,
@@ -678,13 +693,15 @@ def _console_dispatch_actions(
         if started
         else ConsoleDispatchRecoveryActionId.RETRY_RESPONSE
     )
-    retry_enabled = reconstructable and not in_flight
+    retry_enabled = reconstructable and not in_flight and not held_elsewhere
     retry_reason = ""
     if in_flight:
         retry_reason = CONSOLE_DISPATCH_IN_FLIGHT_REASON
+    elif held_elsewhere:
+        retry_reason = CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
     elif not reconstructable:
         retry_reason = CONSOLE_DISPATCH_UNRECONSTRUCTABLE_REASON
-    discard_enabled = not in_flight
+    discard_enabled = not in_flight and not held_elsewhere
     return (
         ConsoleDispatchRecoveryAction(
             retry_id,
@@ -696,8 +713,35 @@ def _console_dispatch_actions(
             ConsoleDispatchRecoveryActionId.DISCARD,
             "Discard",
             discard_enabled,
-            "" if discard_enabled else CONSOLE_DISPATCH_IN_FLIGHT_REASON,
+            ""
+            if discard_enabled
+            else CONSOLE_DISPATCH_IN_FLIGHT_REASON
+            if in_flight
+            else CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY,
         ),
+    )
+
+
+def console_dispatch_recovery_held_elsewhere(
+    recovery: ConsoleDispatchRecoveryState,
+) -> ConsoleDispatchRecoveryState:
+    """Present an owner whose dispatch lock another window holds (TASK-33621.195).
+
+    Retry and Discard are both disabled and the card says why; the owner still
+    needs recovery here, so it keeps blocking a new send (AC#8).
+    """
+    return replace(
+        recovery,
+        visible_copy=CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY,
+        warning="",
+        actions=_console_dispatch_actions(
+            recovery.kind,
+            reconstructable=True,
+            in_flight=False,
+            held_elsewhere=True,
+        ),
+        in_flight=False,
+        held_elsewhere=True,
     )
 
 
@@ -1429,6 +1473,9 @@ class ConsoleChatMessage:
     # Portable closed lifecycle state.  Continuation actions stay separately
     # gated until a restored owner has a committed, freshly rebound version.
     assistant_generation_state: str | None = None
+    # TASK-33621.195 AC#6: an empty reply row that reopened as the
+    # checkpoint-free owner reads its card's first sentence, not the state copy.
+    dispatch_row_copy: str | None = None
     provider_continuation_actions_enabled: bool = True
     # A durable generation advanced, but this process could not read a
     # canonical projection at or beyond the proven version.  Quarantined rows
@@ -1473,7 +1520,7 @@ class ConsoleChatMessage:
 
 
 #: Field names per message class, for ``copy_console_message``.
-_MESSAGE_FIELD_NAMES: dict[type, tuple[str, ...]] = {}
+_MESSAGE_FIELD_NAMES: dict[type, KeysView[str]] = {}
 
 
 def copy_console_message(message: ConsoleChatMessage) -> ConsoleChatMessage:
@@ -1500,10 +1547,15 @@ def copy_console_message(message: ConsoleChatMessage) -> ConsoleChatMessage:
     if names is None:
         if hasattr(cls, "__post_init__") or not all(f.init for f in fields(cls)):
             return replace(message)
-        names = _MESSAGE_FIELD_NAMES[cls] = tuple(f.name for f in fields(cls))
+        names = _MESSAGE_FIELD_NAMES[cls] = dict.fromkeys(
+            f.name for f in fields(cls)
+        ).keys()
     values = message.__dict__
     copied = object.__new__(cls)
-    copied.__dict__.update({name: values[name] for name in names})
+    if cls is ConsoleChatMessage and values.keys() == names:
+        copied.__dict__ = values.copy()
+    else:
+        copied.__dict__.update({name: values[name] for name in names})
     return copied
 
 @dataclass(frozen=True)

@@ -430,6 +430,12 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     # measures 24654/744; this branch adds 36 lines and 1 method):
     # 24714 -> 24690, exact measurement.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
+    #: 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
+    #: 2026-10-04, expand limits): exact measurement 24,670 -> 24,671 / 745.
+    #: 2026-12-23 batch merge of the armed PRs: PR #4240 pinned 24,671 on dev
+    #: acb876154a; with the other merged PRs the file measures 24,675 / 745, exact
+    #: (PR #4342 adds 5 lines).
+    #: 2026-12-24, batch merge of dev 344aeac73f (PR #3345): 24,670 / 745, measured.
     "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24670, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
@@ -1945,7 +1951,17 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: guard, the Read later door call sites and Sets count): 33916 lines, 1321
     #: methods (measured). The dated TASK-34000.36 blocks above record the
     #: per-commit growth on their own bases.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33916, 1321),
+    #: 2026-12-21, TASK-37360 (PR #3569, on dev fab8f83a4c; owner decision:
+    #: expand limits, don't contort code): the Media reset landing in
+    #: ``_reset_focus`` and the withdrawal's ``landing`` argument add 5 lines
+    #: to dev's row 33916/1321, methods unchanged: 33921 lines, 1321 methods
+    #: (measured).
+    #: 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the export-count and ingest-preflight thread workers run their bodies through run_finite_local_worker;
+    #: re-measured after rebasing onto dev.
+    #: 2026-12-23 batch merge (PR #4240 joined after the rows above): both rows were raised
+    #: from 33916/1321; the merged file measured 33952 lines at that merge. PR #3610 merged
+    #: after it and the file now measures 33938 lines, 1323 methods.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33938, 1323),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

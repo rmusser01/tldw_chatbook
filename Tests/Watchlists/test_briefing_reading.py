@@ -51,6 +51,11 @@ async def test_only_written_text_offers_scripts(monkeypatch):
         await pilot.press("tab", "tab")
         await pilot.wait_for_scheduled_animations()
         await pilot.pause()
+        assert "Optional scripts" not in _painted(screen, screen.region)
+        assert pane.query_one("#artifacts-optional-audio").collapsed
+        await pilot.press("enter", "tab")
+        await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
         assert pane.query_one("#artifacts-audio-requirements").has_focus
         copy = _painted(screen, screen.region)
         for phrase in (
@@ -109,6 +114,12 @@ async def test_read_older_text_follow_citation_and_return_by_keyboard(size):
         await pilot.wait_for_scheduled_animations()
         frame = _painted(screen, screen.region)
         assert "Ending" in frame, (screen.focused, frame)
+        pane = screen.query_one(ArtifactsPane)
+        pane.refresh(recompose=True)
+        await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
+        assert screen.focused is pane.query_one("#artifacts-reader")
+        assert "Ending" in _painted(screen, screen.region)
         await pilot.press("tab")
         await pilot.pause()
         await pilot.wait_for_scheduled_animations()
@@ -144,6 +155,7 @@ async def test_read_older_text_follow_citation_and_return_by_keyboard(size):
         assert screen.query_one(ArtifactsPane).selected_briefing["id"] == older
         citations = screen.query_one("#artifacts-citations-table", DataTable)
         assert citations.has_focus and citations.cursor_row == 1, screen.focused
+        assert "t Schedule" in _painted(screen, screen.region)
         await pilot.press("tab", "enter")
         await pilot.pause()
         await pilot.wait_for_scheduled_animations()
@@ -152,6 +164,13 @@ async def test_read_older_text_follow_citation_and_return_by_keyboard(size):
         assert (
             "Through item 5" in details and f"Cited items 99999, {item_id}" in details
         )
+        await pilot.press("shift+tab")
+        await pilot.pause()
+        assert citations.has_focus
+        await pilot.press("t")
+        await pilot.pause()
+        assert screen.focused is screen.query_one("#artifacts-edit-schedule")
+        assert host.screen is screen
 
 
 async def test_missing_audio_extra_keeps_script_readable_but_prevents_synthesis(
@@ -164,7 +183,41 @@ async def test_missing_audio_extra_keeps_script_readable_but_prevents_synthesis(
     async with _open_artifacts(app, wid, visual=True) as (screen, pilot, host):
         await _select_briefing_and_script(screen, pilot, host, briefing_id, script_id)
         assert screen.query_one("#artifacts-synthesize-button", Button).disabled
+        assert not screen.query_one("#artifacts-optional-audio").collapsed
         screen.query_one("#artifacts-script-reader").focus()
         await pilot.wait_for_scheduled_animations()
         frame = _painted(screen, screen.region)
         assert "Solo" in frame and "pydub" in frame, frame
+
+
+@pytest.mark.parametrize("mode", ["auto", "auto_featured", "curated"])
+async def test_preview_explains_included_picks_and_omissions(mode):
+    from tldw_chatbook.Subscriptions.briefing_readiness import BriefingInputs
+    from tldw_chatbook.UI.Watchlists_Modules.artifacts_pane import (
+        _input_preview,
+        _inputs_summary,
+    )
+
+    inputs = BriefingInputs(
+        1,
+        "ready",
+        mode=mode,
+        member_count=1,
+        checked_count=1,
+        eligible_count=40,
+        featured_count=3,
+        overflow_count=7,
+        titles=("Today in Kyoto",),
+    )
+    preview = _input_preview(inputs)
+    assert (
+        "Today in Kyoto" in preview
+        and "40 included" in preview
+        and "7 omitted" in preview
+    )
+    queued = {"auto": 0, "auto_featured": 3, "curated": 40}[mode]
+    assert f"{queued} via queue" in preview
+    assert "queued" in preview.lower()
+    assert "Preview inputs" not in _inputs_summary(inputs, False, guided=True)
+    if mode != "curated":
+        assert "7 days" in preview

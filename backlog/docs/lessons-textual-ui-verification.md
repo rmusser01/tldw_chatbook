@@ -2,6 +2,19 @@
 
 Read alongside [the general testing evidence lessons](lessons-testing-evidence.md).
 
+## Verify focus before sending a Settings shortcut (TASK-659.5, 2026-12-13)
+
+In the Console budget keyboard journey, two compact runs still showed
+“staged” after a combined Escape and S. One expected an invalid wall-clock
+message and the other expected a simulated write failure. The wide runs
+spent their 300-second timeout tabbing back through unrelated controls.
+
+Release the input with Escape, let Textual process focus, and check that
+the input has lost focus before pressing S. Count calls to the failing
+writer to distinguish a missed shortcut from a persistence failure.
+Exercise Tab through the fields under test and focus a field directly
+when revisiting it for a separate correction.
+
 ## A widget mounted in a bare App has none of the Console's stylesheet, so a layout pin there passes on a broken layout (TASK-34100.3.1, 2026-11-28)
 
 **Incident.** AC#7 added a line to the dispatch-recovery panel saying why Retry anyway is unavailable. Live at 80x24 the panel (max-height 8) then painted neither button: Discard, the one working action, sat below its fold (`setup-wizard-ux-qa/evidence/g04v6-oai/10-panel-at-80x24.txt`). The first pin mounted `ConsoleDispatchRecoveryRegion` in a bare `App` with `CSS_PATH = TldwCli.CSS_PATH`, and it passed on the broken layout as well. In that host `styles.max_height` was `None` and the region filled the whole screen: the widget's `BUNDLED_CSS` reaches the app through the generated widget-default sheets, and the `ds-panel` border and padding come from the Console. Remounted on the real Console screen (`_ready_host` plus `_mounted_console` from `Tests/UI/test_console_dictation.py`), the pin was red at 80 columns on the old layout (`{'discard': 0, 'retry anyway': 0}` painted rows) and green after the fix.

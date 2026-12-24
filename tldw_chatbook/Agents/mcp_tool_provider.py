@@ -85,6 +85,7 @@ from tldw_chatbook.MCP.permission_store import (
 from tldw_chatbook.MCP.redaction import redact_mapping
 from tldw_chatbook.MCP.tool_naming import dedupe_names, llm_tool_name
 from tldw_chatbook.MCP.tool_results import (
+    RESULT_WAIT_SLACK_SECONDS as _RESULT_WAIT_SLACK_SECONDS,
     MCPDispatchObservation,
     MCPToolResult,
     observe_dispatch,
@@ -301,12 +302,6 @@ TIMEOUT_REFUSAL = "user did not approve within the time limit; do not retry"
 #: it); only the value's source moved.
 KILL_SWITCH_REFUSAL = TOOL_KILL_SWITCH_REFUSAL
 NON_TEXT_PLACEHOLDER = "[image result — not yet supported]"
-
-# `.result(timeout=...)` slack added on top of the configured per-call tool
-# timeout, so a well-behaved `execute_hub_tool` call that itself times out
-# (raising `RuntimeError` inside the coroutine) always has room to report
-# that failure back before this provider's own wait gives up.
-_RESULT_WAIT_SLACK_SECONDS = 5.0
 
 _MAX_RESULT_CHARS = 4000
 _MAX_ERROR_CHARS = 300

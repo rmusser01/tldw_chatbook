@@ -10,7 +10,11 @@ from tldw_chatbook.Workspaces.change_revert import (
     preflight_revert,
     revert_paths,
 )
-from tldw_chatbook.Workspaces.change_tracking import ShadowRepoService
+from tldw_chatbook.Workspaces.change_tracking import (
+    ChangeTrackingError,
+    ShadowRepo,
+    ShadowRepoService,
+)
 from tldw_chatbook.Workspaces.change_turn_tracker import ChangeTurnTracker
 
 
@@ -221,6 +225,228 @@ def test_one_failing_path_reports_itself_and_the_rest_complete(turn):
     assert not by_path["not-in-this-turn.txt"].ok
     assert by_path["edit.txt"].ok, "an earlier exception stranded later paths"
     assert (root / "edit.txt").read_text() == "before\n"
+
+
+def _swap_turn(tmp_path, before, change):
+    """Track one real turn: write ``before`` files, then run ``change(root)``."""
+    root = tmp_path / "swap"
+    root.mkdir()
+    for name, text in before.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    service = ShadowRepoService(data_dir=tmp_path / "swap-appdata")
+    tracker = ChangeTurnTracker(service=service)
+    db = owned_agent_runs_db(tmp_path / "swap.db", client_id="t")
+    run = db.create_run(conversation_id="c", agent_kind="primary")
+    handle = tracker.begin_turn([root])
+    handle.await_baseline()
+    change(root)
+    [rec] = tracker.end_turn(handle)
+    db.record_change_snapshot(
+        run_id=run,
+        root=rec.root,
+        baseline_sha=rec.baseline_sha,
+        end_sha=rec.end_sha,
+        files_changed=rec.files_changed,
+        adds=rec.adds,
+        dels=rec.dels,
+    )
+    row = db.change_snapshots_for_run(run)[0]
+    changed = service.repo_for_root(root).changed_files(
+        row["baseline_sha"], row["end_sha"]
+    )
+
+    def revert(*paths):
+        return revert_paths(service, db, row, list(paths), run_active=lambda: False)
+
+    return root, revert, [c.path for c in changed]
+
+
+def _file_to_folder(root):
+    (root / "foo").unlink()
+    (root / "foo").mkdir()
+    (root / "foo" / "bar.py").write_text("agent\n" * 9)
+
+
+def _folder_to_file(root):
+    (root / "foo" / "a.txt").unlink()
+    (root / "foo" / "b.txt").unlink()
+    (root / "foo").rmdir()
+    (root / "foo").write_text("agent file\n" * 9)
+
+
+def test_undoing_a_file_never_deletes_the_folder_that_replaced_it(tmp_path):
+    """TASK-48411: `git checkout` clears whatever blocks the path."""
+    root, revert, _ = _swap_turn(tmp_path, {"foo": "before\n"}, _file_to_folder)
+    (root / "foo" / "mine.txt").write_text("user file\n")
+
+    [outcome] = revert("foo")
+
+    assert not outcome.ok and "folder" in outcome.error
+    assert (root / "foo" / "mine.txt").read_text() == "user file\n"
+    assert (root / "foo" / "bar.py").exists()
+
+
+def test_undoing_a_file_never_deletes_the_file_that_replaced_its_folder(tmp_path):
+    root, revert, _ = _swap_turn(
+        tmp_path, {"foo/a.txt": "a\n", "foo/b.txt": "b\n"}, _folder_to_file
+    )
+
+    [outcome] = revert("foo/a.txt")
+    assert not outcome.ok and "foo" in outcome.error
+    assert (root / "foo").is_file()
+
+    # Undoing the new file removes that file alone; it must not bring the
+    # folder's other files back.
+    [outcome] = revert("foo")
+    assert outcome.ok and not (root / "foo").exists()
+
+
+_BODY = "the same content, so git reports a rename\n" * 9
+
+
+def _file_into_folder(root):
+    (root / "foo").rename(root / "moved")
+    (root / "foo").mkdir()
+    (root / "moved").rename(root / "foo" / "main.sh")
+
+
+def _file_out_of_folder(root):
+    (root / "foo" / "a.txt").rename(root / "moved")
+    for left in (root / "foo").iterdir():
+        left.unlink()
+    (root / "foo").rmdir()
+    (root / "moved").rename(root / "foo")
+
+
+def _other_file_into_folder(root):
+    (root / "foo").unlink()
+    (root / "foo").mkdir()
+    (root / "x.py").rename(root / "foo" / "bar.py")
+
+
+def test_undoing_a_rename_into_its_own_folder_keeps_the_users_file(tmp_path):
+    root, revert, paths = _swap_turn(tmp_path, {"foo": _BODY}, _file_into_folder)
+    assert paths == ["foo/main.sh"], "the premise: git reports one rename"
+    mine = root / "foo" / "mine.txt"
+    mine.write_text("user file\n")
+
+    [outcome] = revert(*paths)
+    assert not outcome.ok
+    assert mine.exists() and (root / "foo" / "main.sh").read_text() == _BODY
+
+    mine.unlink()
+    [outcome] = revert(*paths)
+    assert outcome.ok and (root / "foo").read_text() == _BODY
+
+
+@pytest.mark.parametrize(
+    "before, change",
+    [
+        ({"foo": "before\n"}, _file_to_folder),
+        ({"foo/a.txt": "a\n", "foo/b.txt": "b\n"}, _folder_to_file),
+        ({"foo": _BODY}, _file_into_folder),
+        ({"foo/a.txt": _BODY}, _file_out_of_folder),
+        ({"foo/a.txt": _BODY, "foo/b.txt": "b\n"}, _file_out_of_folder),
+        ({"foo": "before\n", "x.py": _BODY}, _other_file_into_folder),
+    ],
+)
+def test_undoing_the_whole_turn_still_reverses_a_file_folder_swap(
+    tmp_path, before, change
+):
+    root, revert, paths = _swap_turn(tmp_path, before, change)
+
+    outcomes = revert(*paths)
+
+    assert all(o.ok for o in outcomes), outcomes
+    assert [o.path for o in outcomes] == paths, "outcomes keep the request's order"
+    assert {
+        p.relative_to(root).as_posix(): p.read_text()
+        for p in root.rglob("*")
+        if p.is_file() and ".git" not in p.parts
+    } == before
+
+
+@pytest.mark.parametrize(
+    "before, change, new",
+    [
+        ({"foo": _BODY}, _file_into_folder, "foo/main.sh"),
+        ({"foo/a.txt": _BODY}, _file_out_of_folder, "foo"),
+    ],
+)
+def test_a_failed_git_restore_puts_the_new_file_back(
+    tmp_path, monkeypatch, before, change, new
+):
+    root, revert, paths = _swap_turn(tmp_path, before, change)
+
+    def fail(self, commit, paths):
+        raise ChangeTrackingError("index.lock")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ShadowRepo, "restore_paths", fail)
+        [outcome] = revert(*paths)
+    assert not outcome.ok and (root / new).read_text() == _BODY
+    assert not list(root.glob(".undo-*"))
+
+    [outcome] = revert(*paths)
+    assert outcome.ok and not list(root.glob(".undo-*"))
+
+
+def test_undoing_a_new_file_never_deletes_through_a_symlinked_folder(tmp_path):
+    def change(root):
+        (root / "made").mkdir()
+        (root / "made" / "new.txt").write_text("agent\n")
+
+    root, revert, _ = _swap_turn(tmp_path, {"keep.txt": "k\n"}, change)
+    (root / "made").rename(root / "mine")
+    (root / "made").symlink_to(root / "mine", target_is_directory=True)
+
+    [outcome] = revert("made/new.txt")
+
+    assert not outcome.ok and "link" in outcome.error
+    assert (root / "mine" / "new.txt").exists()
+
+
+def test_undoing_a_nested_rename_never_deletes_through_a_symlinked_folder(tmp_path):
+    root, revert, paths = _swap_turn(tmp_path, {"foo": _BODY}, _file_into_folder)
+    (root / "foo").rename(root / "bar")
+    (root / "foo").symlink_to(root / "bar", target_is_directory=True)
+
+    [outcome] = revert(*paths)
+
+    assert not outcome.ok and "link" in outcome.error
+    assert (root / "bar" / "main.sh").read_text() == _BODY
+    assert (root / "foo").is_symlink()
+
+
+@pytest.mark.parametrize("partial", ["file", "empty folder"])
+def test_a_half_finished_git_restore_never_loses_the_new_file(
+    tmp_path, monkeypatch, partial
+):
+    before, change = (
+        ({"foo": _BODY}, _file_into_folder)
+        if partial == "file"
+        else ({"foo/a.txt": _BODY}, _file_out_of_folder)
+    )
+    root, revert, paths = _swap_turn(tmp_path, before, change)
+
+    def fail(self, commit, paths):
+        if partial == "file":
+            (root / "foo").rmdir()
+            (root / "foo").write_text("half")
+        else:
+            (root / "foo").mkdir()
+        raise ChangeTrackingError("disk full")
+
+    monkeypatch.setattr(ShadowRepo, "restore_paths", fail)
+    [outcome] = revert(*paths)
+
+    assert not outcome.ok and "disk full" in outcome.error
+    kept = list(root.glob(".undo-*"))
+    if partial == "file":
+        assert kept[0].name in outcome.error and kept[0].read_text() == _BODY
+    else:
+        assert not kept and (root / "foo").read_text() == _BODY
 
 
 def _collect_previous_owner_during_admission(root):

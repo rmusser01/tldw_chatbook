@@ -350,7 +350,11 @@ async def in_worker(service, function, *args):
 
     # The tool body owns a fresh, independent scope until physical return.
     # Its established API permits the UI waiter to time out or cancel first.
-    return await asyncio.to_thread(run)
+    # Tool bodies read and write ChaChaNotes and Media; the worker retires
+    # the handles it opened (TASK-34100.16.1.5).
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+    return await asyncio.to_thread(run_finite_local_worker, run)
 
 
 # These protocol calls only inspect saved local descriptors/status. Resource and

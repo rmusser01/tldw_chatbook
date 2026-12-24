@@ -744,7 +744,9 @@ def _resolve_runtime_flags(
     from ...Chat import console_agent_bridge
     from ...Skills_Interop.skill_script_runner import sandbox_supported
 
-    budget = console_agent_bridge.console_run_budget()
+    budget = console_agent_bridge.workspace_run_budget(
+        getattr(session_copy, "workspace_id", None)
+    )
     spawn_enabled = budget.max_subagents > 0
     max_live = agent_service_module.coerce_max_live_subagents(
         agent_service_module.setting(

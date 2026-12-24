@@ -89,16 +89,25 @@ def test_command_ranking_forgets_a_closed_chats_history():
 
     source = {"count_suggestion_usage": count_suggestion_usage}
     screen = SimpleNamespace(_console_suggestion_usage_cache=None)
-    chat = {"history": history("/private")}
+    chat = {}
     screen._ensure_console_prompt_history = lambda: chat["history"]
-    private = console_suggestion_usage_counts(screen, source=source)
-    closed, address = weakref.ref(chat["history"]), id(chat["history"])
-    chat.clear()
-    assert closed() is None  # The cache must not keep the closed chat alive.
-    others = []
-    while id(chat.setdefault("history", history("/other"))) != address:
-        others.append(chat.pop("history"))
-        assert len(others) < 100_000
+    # One closed chat's address can be lost for good to another allocation: in
+    # a 30-minute UI shard 100,000 later histories never got it (PR #4366,
+    # 2026-12-24). A miss starts over with a new closed chat.
+    for _ in range(200):
+        chat["history"] = history("/private")
+        private = console_suggestion_usage_counts(screen, source=source)
+        closed, address = weakref.ref(chat["history"]), id(chat["history"])
+        chat.clear()
+        assert closed() is None  # The cache must not keep the closed chat alive.
+        others = [history("/other")]
+        while id(others[-1]) != address and len(others) < 500:
+            others.append(history("/other"))
+        if id(others[-1]) == address:
+            chat["history"] = others[-1]
+            break
+    else:
+        pytest.fail("no later history was given a closed chat's address")
     assert console_suggestion_usage_counts(screen, source=source) != private
 
 

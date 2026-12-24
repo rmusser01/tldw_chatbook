@@ -216,6 +216,7 @@ _NEW_MANUAL_CHAIN = object()
 def _terminal_subagent_run(
     runs_db, conversation_id, *, parent_id=None, result="child answer", status="done",
     work_chain_id=_NEW_MANUAL_CHAIN,
+    budget=None,
 ):
     """A terminal subagent row settled AFTER its (terminal) parent."""
     if parent_id is None:
@@ -233,6 +234,7 @@ def _terminal_subagent_run(
         agent_kind="subagent",
         task="long job",
         parent_run_id=parent_id,
+        budget=budget,
     )
     runs_db.set_status(run_id, status, result)
     return parent_id, run_id
@@ -1853,7 +1855,10 @@ async def test_one_wake_bundles_every_undelivered_completion(tmp_path, request):
     )
     try:
         parent_id, run_a = _terminal_subagent_run(
-            runs_db, session.id, result="answer alpha"
+            runs_db,
+            session.id,
+            result="answer alpha hidden remainder",
+            budget={"max_subagent_result_chars": 12},
         )
         _, run_b = _terminal_subagent_run(
             runs_db,
@@ -1875,6 +1880,7 @@ async def test_one_wake_bundles_every_undelivered_completion(tmp_path, request):
         notice = gateway.payloads[0][-1]["content"]
         assert "2 background sub-agents finished" in notice
         assert "answer alpha" in notice
+        assert "hidden remainder" not in notice
         assert "answer beta" in notice
         assert "error" in notice, "a failed child's status is delivered honestly"
     finally:
@@ -2803,6 +2809,22 @@ async def test_autowake_off_records_everything_and_fires_nothing(tmp_path, monke
 # ---------------------------------------------------------------------------
 # 6. The notice text.
 # ---------------------------------------------------------------------------
+
+
+def test_wake_honors_each_helpers_admitted_result_limit():
+    from tldw_chatbook.Agents.agent_models import RunBudget
+
+    rows = [
+        {"result": "abcdef", "budget": {"max_subagent_result_chars": 3}},
+        {"result": "x" * 5000, "budget": {"max_subagent_result_chars": 4300}},
+    ]
+    notice = compose_wake_notice(rows)
+    assert "abc\n" in notice and "abcd" not in notice
+    assert "x" * 4300 in notice and "x" * 4301 not in notice
+    narrowed = compose_wake_notice(rows, budget=RunBudget(max_subagent_result_chars=2))
+    assert "ab\n" in narrowed and "abc" not in narrowed
+    unlimited = RunBudget(max_subagent_result_chars=0)
+    assert compose_wake_notice(rows, budget=unlimited) == notice
 
 
 def test_compose_wake_notice_labels_fences_and_truncates():

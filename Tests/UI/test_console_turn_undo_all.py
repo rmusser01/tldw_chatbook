@@ -161,6 +161,52 @@ def test_multi_root_labels_remain_distinct_when_root_leaf_names_match(tmp_path):
     )
 
 
+def test_prepare_for_one_file_plans_only_that_file_in_its_own_window(tmp_path):
+    """TASK-48411: another folder's failed tracking cannot block one file."""
+    rows = [
+        _row(1, tmp_path / "alpha"),
+        _row(2, tmp_path / "beta", tracking_error="snapshot failed"),
+    ]
+    provider = _Provider(
+        rows,
+        {
+            1: [
+                ChangedFile(path="a.txt", status="M", adds=1, dels=1),
+                ChangedFile(path="b.txt", status="M", adds=1, dels=1),
+            ]
+        },
+    )
+
+    plan = review_selection.prepare_console_turn_undo(
+        provider, "run-1", path="b.txt", snapshot_id=1
+    )
+
+    assert plan.total_files == 1
+    assert [(int(row["id"]), paths) for row, paths in plan.rows_paths] == [
+        (1, ("b.txt",))
+    ]
+    assert provider.preflight_calls == [(1, ("b.txt",))]
+
+    with pytest.raises(review_selection.ConsoleTurnUndoUnavailableError):
+        review_selection.prepare_console_turn_undo(
+            provider, "run-1", path="missing.txt", snapshot_id=1
+        )
+
+
+def test_prepare_skips_files_that_are_already_undone(tmp_path):
+    provider = _Provider(
+        [_row(1, tmp_path, reverted='["a.txt"]')],
+        {
+            1: [
+                ChangedFile(path="a.txt", status="M", adds=1, dels=1),
+                ChangedFile(path="b.txt", status="M", adds=1, dels=1),
+            ]
+        },
+    )
+
+    assert _prepare(provider).rows_paths[0][1] == ("b.txt",)
+
+
 def test_prepare_refuses_duplicate_root_windows_before_any_diff_or_preflight(tmp_path):
     root = tmp_path / "workspace"
     rows = [_row(1, root), _row(2, root)]
@@ -701,3 +747,102 @@ def test_undo_notifications_render_external_text_literally(kind):
     )
     assert sentinel in rendered[0]
     assert finished == [{"success": False}]
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_mounted_file_undo_restores_one_file_then_undo_all_takes_the_rest(
+    tmp_path,
+):
+    """TASK-48411: real files, real git, through the row's own menu."""
+    conversation_id = "conv-file-undo"
+    root = tmp_path / "workspace"
+    root.mkdir()
+    edited, other = root / "edited.txt", root / "other.txt"
+    edited.write_text("before\n")
+    other.write_text("before\n")
+    service = ShadowRepoService(data_dir=tmp_path / "appdata")
+    tracker = ChangeTurnTracker(service=service)
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="file-undo-test")
+    run_id = db.create_run(conversation_id=conversation_id, agent_kind="primary")
+    handle = tracker.begin_turn([root])
+    handle.await_baseline()
+    edited.write_text("agent edit\n")
+    other.write_text("agent edit\n")
+    for record in tracker.end_turn(handle):
+        db.record_change_snapshot(
+            run_id=run_id,
+            root=record.root,
+            baseline_sha=record.baseline_sha,
+            end_sha=record.end_sha,
+            files_changed=record.files_changed,
+            adds=record.adds,
+            dels=record.dels,
+            tracking_error=record.tracking_error,
+            untracked_oversize=record.untracked_oversize,
+            nested_repos=record.nested_repos,
+        )
+
+    host = ConsoleHarness(_build_test_app())
+    async with host.run_test(size=(160, 48)) as pilot:
+        screen = host.screen_stack[-1]
+        await _wait_for_selector(screen, pilot, "#console-native-composer")
+        store = screen._ensure_console_chat_store()
+        session = store.create_session(session_id=conversation_id)
+        session.persisted_conversation_id = conversation_id
+        screen._ensure_console_chat_controller()
+        screen._console_agent_bridge = ConsoleAgentBridge(
+            agent_runs_db=db,
+            store=store,
+            provider_gateway=MagicMock(),
+            change_tracker=SimpleNamespace(service=service),
+        )
+        store.append_message(
+            session.id,
+            role=ConsoleMessageRole.TOOL,
+            content="✎ Edited 2 files  +2 −2 — review with `v`",
+            change_review_run_id=run_id,
+        )
+        await screen._sync_native_console_chat_ui()
+        card, undo_all = await _wait_for_undo_all(screen, pilot)
+
+        async def _confirm():
+            modal = await _wait_for(
+                pilot,
+                lambda: (
+                    host.screen_stack[-1]
+                    if isinstance(host.screen_stack[-1], ChangeRevertConfirmModal)
+                    else None
+                ),
+                "undo confirmation",
+            )
+            await _wait_for_selector(modal, pilot, "#change-revert-yes")
+            text = " ".join(str(s.renderable) for s in modal.query(Static))
+            await click_modal_button(pilot)
+            return text
+
+        card.query(".console-turn-file-more-btn").first().press()
+        button = await _wait_for(
+            pilot,
+            lambda: next(iter(card.query(".console-turn-file-undo-btn")), None),
+            "file actions",
+        )
+        button.press()
+        assert "edited.txt" in await _confirm()
+        await _wait_for(
+            pilot,
+            lambda: undo_all if not undo_all.disabled else None,
+            "file undo finished",
+        )
+        assert edited.read_text() == "before\n"
+        assert other.read_text() == "agent edit\n"
+
+        undo_all.press()
+        text = await _confirm()
+        assert "other.txt" in text and "Changed since" not in text, text
+        await _wait_for(
+            pilot,
+            lambda: undo_all if str(undo_all.label) == "Undone" else None,
+            "card marked Undone",
+        )
+        assert other.read_text() == "before\n"

@@ -749,7 +749,10 @@ def test_propagation_follows_imports_not_names():
 # on purpose.
 # PR #4012 (4832b11c71) added opt-in [console.audio_notifications] per
 # ADR-383. Removing just that section and its comments restores the prior pin.
-_TEMPLATE_SHA256 = "ba7f3f887df27dab94e70b1e3647354d6a1311af94d34c724f0ab6a83e3149f5"
+# TASK-659 (5fc6d32b77, 2026-12-24) added the two helper limits and a two-line
+# workspace-budget comment under the agent run budget. Removing just those four
+# lines restores the prior pin; re-pinned on purpose.
+_TEMPLATE_SHA256 = "d5d410419d6c56ccdc88a68c3dfcea3407354a8bf07350333d739b385b734224"
 _TEMPLATE_RELATIVE = "tldw_chatbook/Config_Files/default_config.toml"
 
 

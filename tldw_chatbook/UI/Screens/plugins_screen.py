@@ -272,10 +272,9 @@ class PluginsScreen(BaseAppScreen):
         self.browse.request_generation += 1
         self._load_generation = self.browse.request_generation
         self._loading = True
-        self.run_worker(
+        self.run_exclusive_worker(
             self._load(self.browse.request_generation),
             group="plugins-load",
-            exclusive=True,
         )
 
     async def _load(self, generation):
@@ -600,9 +599,8 @@ class PluginsScreen(BaseAppScreen):
                     )
                 )
         elif action in {"authority", "history", "candidates", "reset-authority"}:
-            self.run_worker(
+            self.run_exclusive_worker(
                 self._management_entry(action),
-                exclusive=True,
                 group="plugins-management-entry",
             )
         elif action in {"previous", "next"}:
@@ -620,7 +618,7 @@ class PluginsScreen(BaseAppScreen):
             and not self._action_busy
         ):
             self._capture_form()
-            self.run_worker(
+            self.run_exclusive_worker(
                 self._perform(
                     action,
                     self._token(),
@@ -629,7 +627,6 @@ class PluginsScreen(BaseAppScreen):
                     self.browse.catalog_path,
                 ),
                 group="plugins-action",
-                exclusive=True,
             )
 
     async def _management_entry(self, action):

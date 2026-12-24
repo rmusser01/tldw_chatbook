@@ -1772,31 +1772,33 @@ def _remap_server_reference(path, record, purpose):
 
 
 def check_replacement_credential(record, plan, *, allow_existing=False) -> None:
-    """Recheck current shared and new scopes, redacting backend failures."""
+    """Recheck current shared and new scopes, redacting backend failures.
+
+    Once a journaled intent (``allow_existing``) has put its value in the new scope,
+    the restored data uses only that one, so a later change to the shared scope must
+    not stop the restore or its Finish (TASK-48347).
+    """
     if plan["action"] == "retain":
         return
     try:
         store = _credential_store()
         if record["kind"] == "caldav":
             _validate_caldav_target_ref(record, plan)
-            current = _read_scope(record, store)
-            if _fingerprint(current) != plan["expected"]:
+            shared = record
+            target = {**record, "username": plan["target_ref"]}
+        else:
+            shared = _planned_record(record, plan)
+            target = {**shared, "purpose": plan["purpose"]}
+        if plan["action"] == "create":
+            occupied = _read_scope(target, store)
+            if occupied is not None:
+                if allow_existing and occupied == record["value"]:
+                    return
                 raise ValueError("credential_scope_changed")
-            if plan["action"] == "reuse":
-                if current != record["value"]:
-                    raise ValueError("credential_scope_changed")
-                return
-            occupied = _read_scope({**record, "username": plan["target_ref"]}, store)
-            if occupied is not None and (
-                not allow_existing or occupied != record["value"]
-            ):
-                raise ValueError("credential_scope_changed")
-            return
-        local_record = _planned_record(record, plan)
-        if _fingerprint(_read_scope(local_record, store)) != plan["expected"]:
-            raise ValueError("credential_scope_changed")
-        occupied = _read_scope({**local_record, "purpose": plan["purpose"]}, store)
-        if occupied is not None and (not allow_existing or occupied != record["value"]):
+        current = _read_scope(shared, store)
+        if _fingerprint(current) != plan["expected"] or (
+            plan["action"] == "reuse" and current != record["value"]
+        ):
             raise ValueError("credential_scope_changed")
     except Exception:  # noqa: BLE001 - backend errors can include secret values
         raise ValueError("credential_scope_changed") from None

@@ -302,6 +302,11 @@ class ArtifactsScreen(BaseAppScreen):
 
     @work(exclusive=True, thread=True, group="artifacts-daily-reports")
     def _refresh_daily_reports(self, generation: int) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(self._refresh_daily_reports_sync, generation)
+
+    def _refresh_daily_reports_sync(self, generation: int) -> None:
         from ...Subscriptions.daily_reports_view import list_recent_reports
 
         db = getattr(self.app_instance, "subscriptions_db", None)
@@ -1768,9 +1773,11 @@ class ArtifactsScreen(BaseAppScreen):
         self, subs_db: Any, chacha_db: Any, briefing_id: int
     ) -> None:
         """Worker body: keep, toast honestly, then refresh the badges."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
             try:
                 result = await asyncio.to_thread(
+                    run_finite_local_worker,
                     keep_briefing, subs_db, chacha_db, briefing_id, origin="manual"
                 )
             except KeepRefused as exc:

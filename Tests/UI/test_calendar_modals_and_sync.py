@@ -17,12 +17,14 @@ from Tests.Calendar.fixtures.pr3019_responses import (
 from Tests.UI.consolidated_css import CSS_DIR, ConsolidatedCSSApp
 import tldw_chatbook.Widgets.confirmation_dialog as confirmation_dialog
 from tldw_chatbook.UI.Calendar.calendar_modals import (
+    _CalendarSafeModal,
     CalDavAccountModal,
     CalDavBindingModal,
     CalendarAnnotationModal,
     CalendarCreateModal,
     CalendarItemModal,
     CalendarLinksModal,
+    CalendarOccurrenceScopeModal,
     CalendarReminderModal,
     CalendarTagsModal,
 )
@@ -567,3 +569,338 @@ async def test_sync_view_server_mode_renders_and_emits_typed_messages():
     assert (app.messages[8].action, app.messages[8].binding_id) == ("delete", binding.id)
     assert isinstance(app.messages[9], BindingActionRequested)
     assert (app.messages[9].action, app.messages[9].binding_id) == ("enable", disabled_binding.id)
+
+
+@pytest.mark.asyncio
+async def test_occurrence_scope_modal_edit_and_delete_buttons_keys_and_safe_cancel():
+    assert issubclass(CalendarOccurrenceScopeModal, _CalendarSafeModal)
+    assert CalendarOccurrenceScopeModal.SAFE_MODAL_CONTENT == "#calendar-scope-modal"
+
+    # Edit mode: button clicks ("single", "following", "series", None)
+    for btn_id, expected in (
+        ("#calendar-scope-single", "single"),
+        ("#calendar-scope-following", "following"),
+        ("#calendar-scope-series", "series"),
+        ("#calendar-scope-cancel", None),
+    ):
+        results: list[object] = []
+        app = _ModalHostApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            modal = CalendarOccurrenceScopeModal(
+                mode="edit",
+                item_title="[bold]Weekly Sync[/bold]",
+                occurrence_label="2026-12-15 17:00 UTC",
+            )
+            app.push_screen(modal, callback=results.append)
+            await pilot.pause()
+            assert "[bold]Weekly Sync[/bold]" in str(
+                modal.query_one("#calendar-scope-item-title", Static).render()
+            )
+            await pilot.click(btn_id)
+            await pilot.pause()
+        assert results == [expected]
+
+    # Edit mode: single-key shortcuts 1/2/3 and Escape
+    for key, expected in (("1", "single"), ("2", "following"), ("3", "series"), ("escape", None)):
+        results = []
+        app = _ModalHostApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            modal = CalendarOccurrenceScopeModal(
+                mode="edit",
+                item_title="Weekly Sync",
+                occurrence_label="2026-12-15 17:00 UTC",
+            )
+            app.push_screen(modal, callback=results.append)
+            await pilot.pause()
+            await pilot.press(key)
+            await pilot.pause()
+        assert results == [expected]
+
+    # Edit mode: backdrop click safely dismisses None
+    styled_app = _StyledCalendarModalHostApp()
+    async with styled_app.run_test(size=(120, 40)) as pilot:
+        modal = CalendarOccurrenceScopeModal(
+            mode="edit",
+            item_title="Weekly Sync",
+            occurrence_label="2026-12-15 17:00 UTC",
+        )
+        styled_app.push_screen(modal, callback=styled_app.results.append)
+        await pilot.pause()
+        await pilot.click(offset=(1, 1))
+        await pilot.pause()
+    assert styled_app.results == [None]
+
+    # Delete mode: no "following" button; 1 -> single, 2 -> series, 3 ignored, Escape -> None
+    for key, expected in (("1", "single"), ("2", "series"), ("escape", None)):
+        results = []
+        app = _ModalHostApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            modal = CalendarOccurrenceScopeModal(
+                mode="delete",
+                item_title="Weekly Sync",
+                occurrence_label="2026-12-15 17:00 UTC",
+            )
+            app.push_screen(modal, callback=results.append)
+            await pilot.pause()
+            assert len(modal.query("#calendar-scope-following")) == 0
+            if key == "escape":
+                await pilot.press("3")
+                await pilot.pause()
+                assert results == []
+            await pilot.press(key)
+            await pilot.pause()
+        assert results == [expected]
+
+
+@pytest.mark.asyncio
+async def test_item_modal_single_scope_unlocks_and_prefills_clicked_occurrence():
+    cal = CalendarResponse.model_validate(CALENDAR_RESPONSE)
+    occurrence = CalendarViewItemResponse.model_validate(
+        {
+            "id": "calendar_item:10:occ:2",
+            "title": "Weekly Standup",
+            "kind": "event",
+            "source_owner": "tldw",
+            "start_at": "2026-12-15T17:00:00+00:00",
+            "end_at": "2026-12-15T18:00:00+00:00",
+            "due_at": None,
+            "calendar_id": cal.id,
+            "calendar_item_id": 10,
+            "description": "Standup",
+            "location": "Room 1",
+            "all_day": False,
+            "status": "confirmed",
+            "local_tags": ["team"],
+            "read_only_reason": None,
+            "recurrence_id": 1,
+            "occurrence_index": 2,
+            "metadata": {
+                "timezone": "UTC",
+                "item_start_at": "2026-12-01T17:00:00+00:00",
+            },
+        }
+    )
+    results: list[object] = []
+    app = _ModalHostApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = CalendarItemModal(
+            calendars=[cal],
+            editing_item=occurrence,
+            edit_scope="single",
+        )
+        app.push_screen(modal, callback=results.append)
+        await pilot.pause()
+
+        assert modal.query_one("#calendar-item-start", Input).disabled is False
+        assert modal.query_one("#calendar-item-end", Input).disabled is False
+        assert modal.query_one("#calendar-item-due", Input).disabled is False
+        assert modal.query_one("#calendar-item-kind", Select).disabled is False
+        assert modal.query_one("#calendar-item-all-day").disabled is False
+        assert modal.query_one("#calendar-item-start", Input).value == "2026-12-15T17:00:00+00:00"
+        assert modal.query_one("#calendar-item-end", Input).value == "2026-12-15T18:00:00+00:00"
+        assert len(modal.query("#calendar-item-rrule")) == 0
+        assert "Edit Single Occurrence" in str(modal.query_one(".dialog-title", Static).render())
+        assert modal.query_one("#calendar-item-occurrence-banner", Static) is not None
+
+        modal.query_one("#calendar-item-title", Input).value = "Moved Standup"
+        modal.query_one("#calendar-item-start", Input).value = "2026-12-15T19:00:00+00:00"
+        await _submit_modal(pilot, modal)
+
+    assert len(results) == 1
+    patch = results[0]
+    assert isinstance(patch, CalendarItemUpdateRequest)
+    dumped = patch.model_dump(exclude_unset=True)
+    assert dumped == {
+        "title": "Moved Standup",
+        "start_at": "2026-12-15T19:00:00+00:00",
+    }
+
+
+@pytest.mark.asyncio
+async def test_item_modal_following_scope_prefills_todo_occurrence_and_emits_rrule_override():
+    cal = CalendarResponse.model_validate(CALENDAR_RESPONSE)
+    todo_occurrence = CalendarViewItemResponse.model_validate(
+        {
+            "id": "calendar_item:20:occ:1",
+            "title": "Submit Weekly Status",
+            "kind": "todo",
+            "source_owner": "tldw",
+            "start_at": None,
+            "end_at": None,
+            "due_at": "2026-12-18T17:00:00+00:00",
+            "calendar_id": cal.id,
+            "calendar_item_id": 20,
+            "all_day": False,
+            "status": "needs_action",
+            "local_tags": [],
+            "recurrence_id": 2,
+            "occurrence_index": 1,
+            "metadata": {
+                "timezone": "UTC",
+                "item_due_at": "2026-12-11T17:00:00+00:00",
+            },
+        }
+    )
+    results: list[object] = []
+    app = _ModalHostApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = CalendarItemModal(
+            calendars=[cal],
+            editing_item=todo_occurrence,
+            edit_scope="following",
+        )
+        app.push_screen(modal, callback=results.append)
+        await pilot.pause()
+
+        assert modal.query_one("#calendar-item-due", Input).disabled is False
+        assert modal.query_one("#calendar-item-due", Input).value == "2026-12-18T17:00:00+00:00"
+        assert "Edit This and Following Occurrences" in str(
+            modal.query_one(".dialog-title", Static).render()
+        )
+        assert modal.query_one("#calendar-item-occurrence-banner", Static) is not None
+        rrule_input = modal.query_one("#calendar-item-rrule", Input)
+        rrule_input.value = "FREQ=WEEKLY;BYDAY=TH"
+        modal.query_one("#calendar-item-due", Input).value = "2026-12-17T17:00:00+00:00"
+        await _submit_modal(pilot, modal)
+
+    assert len(results) == 1
+    patch = results[0]
+    assert isinstance(patch, CalendarItemUpdateRequest)
+    assert patch.due_at == "2026-12-17T17:00:00+00:00"
+    assert patch.recurrence is not None
+    assert patch.recurrence.rrule == "FREQ=WEEKLY;BYDAY=TH"
+    assert patch.recurrence.timezone == "UTC"
+
+    # Leaving RRULE blank on following scope omits recurrence from the sparse patch
+    blank_results: list[object] = []
+    app_blank = _ModalHostApp()
+    async with app_blank.run_test(size=(120, 40)) as pilot:
+        modal = CalendarItemModal(
+            calendars=[cal],
+            editing_item=todo_occurrence,
+            edit_scope="following",
+        )
+        app_blank.push_screen(modal, callback=blank_results.append)
+        await pilot.pause()
+        modal.query_one("#calendar-item-title", Input).value = "Submit Weekly Report"
+        await _submit_modal(pilot, modal)
+
+    assert len(blank_results) == 1
+    blank_patch = blank_results[0]
+    assert isinstance(blank_patch, CalendarItemUpdateRequest)
+    assert blank_patch.model_dump(exclude_unset=True) == {"title": "Submit Weekly Report"}
+
+
+@pytest.mark.asyncio
+async def test_item_modal_series_scope_shows_capability_notice_and_stays_locked():
+    view = CalendarViewResponse.model_validate(CALENDAR_VIEW_RESPONSE)
+    cal = CalendarResponse.model_validate(CALENDAR_RESPONSE)
+    occurrence = view.items[0]
+
+    app = _ModalHostApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = CalendarItemModal(
+            calendars=[cal],
+            editing_item=occurrence,
+            edit_scope="series",
+            capability_notice="Connected server supports series-level edits only.",
+        )
+        app.push_screen(modal)
+        await pilot.pause()
+
+        assert modal.query_one("#calendar-item-start", Input).disabled is True
+        banner_text = str(modal.query_one("#calendar-item-occurrence-banner", Static).render())
+        assert "Connected server supports series-level edits only." in banner_text
+        assert len(modal.query("#calendar-item-rrule")) == 0
+
+
+@pytest.mark.asyncio
+async def test_item_modal_inline_rrule_validation_dirty_tracking_and_invalid_args():
+    cal = CalendarResponse.model_validate(CALENDAR_RESPONSE)
+
+    with pytest.raises(ValueError):
+        CalendarOccurrenceScopeModal(mode="invalid", item_title="Test")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        CalendarItemModal(calendars=[cal], edit_scope="invalid")  # type: ignore[arg-type]
+
+    todo_occurrence = CalendarViewItemResponse.model_validate(
+        {
+            "id": "calendar_item:20:occ:1",
+            "title": "Submit Weekly Status",
+            "kind": "todo",
+            "source_owner": "tldw",
+            "start_at": None,
+            "end_at": None,
+            "due_at": "2026-12-18T17:00:00+00:00",
+            "calendar_id": cal.id,
+            "calendar_item_id": 20,
+            "all_day": False,
+            "status": "needs_action",
+            "local_tags": [],
+            "recurrence_id": 2,
+            "occurrence_index": 1,
+            "metadata": {"timezone": "UTC"},
+        }
+    )
+
+    # Following scope: invalid & complex RRULEs fail inline without dismissing;
+    # changing only RRULE marks form dirty.
+    following_results: list[object] = []
+    app = _ModalHostApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = CalendarItemModal(
+            calendars=[cal],
+            editing_item=todo_occurrence,
+            edit_scope="following",
+        )
+        app.push_screen(modal, callback=following_results.append)
+        await pilot.pause()
+
+        assert modal._is_dirty() is False
+        rrule_input = modal.query_one("#calendar-item-rrule", Input)
+        rrule_input.value = "NOT_A_VALID_RRULE"
+        assert modal._is_dirty() is True
+        await _submit_modal(pilot, modal)
+        assert following_results == []
+        assert app.screen is modal
+        assert str(modal.query_one("#calendar-item-error", Static).render()).strip() != ""
+
+        rrule_input.value = "FREQ=MONTHLY;BYSETPOS=1"
+        await _submit_modal(pilot, modal)
+        assert following_results == []
+        assert app.screen is modal
+        assert str(modal.query_one("#calendar-item-error", Static).render()).strip() != ""
+
+        rrule_input.value = "FREQ=WEEKLY;BYDAY=FR"
+        await _submit_modal(pilot, modal)
+
+    assert len(following_results) == 1
+    patch = following_results[0]
+    assert isinstance(patch, CalendarItemUpdateRequest)
+    assert patch.recurrence is not None
+    assert patch.recurrence.rrule == "FREQ=WEEKLY;BYDAY=FR"
+
+    # Create mode: syntactically invalid RRULE fails inline, while complex clause stays allowed
+    create_results: list[object] = []
+    app_create = _ModalHostApp()
+    async with app_create.run_test(size=(120, 40)) as pilot:
+        modal_create = CalendarItemModal(calendars=[cal])
+        app_create.push_screen(modal_create, callback=create_results.append)
+        await pilot.pause()
+
+        modal_create.query_one("#calendar-item-title", Input).value = "Monthly Board"
+        modal_create.query_one("#calendar-item-start", Input).value = "2026-12-10T10:00:00+00:00"
+        modal_create.query_one("#calendar-item-rrule", Input).value = "NOT_A_VALID_RRULE"
+        await _submit_modal(pilot, modal_create)
+        assert create_results == []
+        assert app_create.screen is modal_create
+        assert str(modal_create.query_one("#calendar-item-error", Static).render()).strip() != ""
+
+        modal_create.query_one("#calendar-item-rrule", Input).value = "FREQ=MONTHLY;BYSETPOS=1"
+        await _submit_modal(pilot, modal_create)
+
+    assert len(create_results) == 1
+    created = create_results[0]
+    assert isinstance(created, CalendarItemCreateRequest)
+    assert created.recurrence is not None
+    assert created.recurrence.rrule == "FREQ=MONTHLY;BYSETPOS=1"

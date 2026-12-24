@@ -12,6 +12,10 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .console_chat_controller import (
+        ConsoleChatController,
+        _OrdinaryNativeCommitOwner,
+    )
     from .console_chat_store import (
         ConsoleChatStore,
         ConsoleDurableAcceptanceFingerprint,
@@ -182,12 +186,15 @@ def durable_commit_started_at(store: object) -> float | None:
 async def commit_durable_turn_owned(
     store: ConsoleChatStore,
     acceptance: ConsoleDurableTurnAcceptance,
+    owned: Callable[[], bool] | None = None,
 ) -> ConsoleNativeCommitCompletion:
     """Finish the captured save before reporting any caller cancellation.
 
     Args:
         store: Original store whose callback and persistence binding are captured.
         acceptance: Exact already-admitted ordinary turn.
+        owned: Whether the acceptance still owns the turn (the reply lock's
+            reservation, ``locked_durable_commit``).
 
     Returns:
         The original callback result or error, plus observed caller cancellation.
@@ -202,8 +209,41 @@ async def commit_durable_turn_owned(
     binding = _ConsoleNativeBinding(store, acceptance, persistence, database)
     with durable_commit_window(store):
         return ConsoleNativeCommitCompletion(
-            *await _run_owned_native_call(binding, lambda: callback(acceptance))
+            *await _run_owned_native_call(
+                binding,
+                lambda: locked_durable_commit(store, callback, acceptance, owned),
+            )
         )
+
+
+def locked_durable_commit(store, callback, acceptance, owned=None):
+    """Take the reply's dispatch lock, then commit its checkpoint (TASK-33621.195).
+
+    Another window must never read this turn's ``accepted`` checkpoint unlocked
+    while this window still prepares to send it. The reservation lives while
+    ``owned`` says the acceptance still owns the turn (see
+    ``_controller_accept_durable_turn``); a failed commit, or one that finishes
+    after its acceptance ended (a cancelled chat start), releases it here.
+    """
+    from .console_dispatch_repository import (
+        dispatch_reservation_owned,
+        end_dispatch_lock_reservation,
+        reserve_dispatch_lock,
+    )
+
+    reply_id = acceptance.assistant_message_id
+    reserved = reserve_dispatch_lock(store, reply_id, owned)
+    if reserved is None:
+        raise RuntimeError("Another window is writing this reply.")
+    committed = False
+    try:
+        result = callback(acceptance)
+        committed = True
+        return result
+    finally:
+        # Never a lock an earlier save of this turn still holds (reserved False).
+        if reserved and not (committed and dispatch_reservation_owned(owned)):
+            end_dispatch_lock_reservation(store, reply_id)
 
 
 async def settle_accepted_durable_turn_owned(
@@ -313,6 +353,67 @@ def _controller_ordinary_native_commit_tasks(
         )
 
 
+def _ordinary_native_stop_owners(
+    controller: ConsoleChatController, session_id: str
+) -> Iterator[_OrdinaryNativeCommitOwner]:
+    return (
+        owner
+        for owner in controller._ordinary_native_commits.values()
+        if owner.session.id == session_id
+        and not owner.task.done()
+        and controller._ordinary_native_commit_current(owner)
+    )
+
+
+def ordinary_native_commit_stop_available(
+    controller: ConsoleChatController, session_id: str
+) -> bool:
+    """Read the current native save owner without waiting on its lock."""
+    if not controller._ordinary_native_commits:
+        return False
+    lock = controller._active_submit_tasks_lock
+    if not lock.acquire(blocking=False):
+        return False
+    try:
+        return any(
+            not owner.explicit_stop
+            for owner in _ordinary_native_stop_owners(controller, session_id)
+        )
+    finally:
+        lock.release()
+
+
+def request_ordinary_native_commit_stop(
+    controller: ConsoleChatController, session_id: str
+) -> bool:
+    """Stop at the existing save or postcommit settlement boundary."""
+    if not controller._ordinary_native_commits:
+        return False
+    cancel = set()
+    with controller._active_submit_tasks_lock:
+        owners = tuple(_ordinary_native_stop_owners(controller, session_id))
+        for owner in owners:
+            owner.explicit_stop = True
+            preparation_id = owner.acceptance.preparation_id
+            if preparation_id in controller._durable_postcommit_continuations:
+                # Accepted effects must finish before the same owner settles Stop.
+                owner.caller_cancelled = True
+            else:
+                cancel.add(owner.task)
+    if not owners:
+        return False
+    controller._signal_stop(session_id=session_id)
+    controller.prompt_queue_coordinator.pause_for_stop(session_id)
+    try:
+        current = asyncio.current_task()
+    except RuntimeError:
+        current = None
+    for task in cancel:
+        if task is not current:
+            controller._cancel_task_on_owner_loop(task)
+    return True
+
+
 def _controller_ordinary_native_commit_retirements(
     self, session_id: str | None = None
 ) -> tuple[asyncio.Future[None], ...]:
@@ -358,17 +459,22 @@ def _controller_register_ordinary_native_commit(self, session, acceptance):
     return owner
 
 
-def _controller_release_ordinary_native_commit(self, owner):
+def _controller_release_ordinary_native_commit(
+    self, owner, *, only_if_not_cancelled: bool = False
+) -> bool:
     if owner is None:
-        return
+        return True
     preparation_id = owner.acceptance.preparation_id
     with self._active_submit_tasks_lock:
+        if only_if_not_cancelled and (owner.caller_cancelled or owner.explicit_stop):
+            return False
         if self._ordinary_native_commits.get(preparation_id) is not owner:
-            return
+            return True
         owner.store._release_native_commit_owner(preparation_id, owner)
         self._ordinary_native_commits.pop(preparation_id)
         if not owner.retired.done():
             owner.retired.set_result(None)
+    return True
 
 
 def _controller_ordinary_native_commit_current(self, owner):
@@ -767,6 +873,23 @@ async def _controller_accept_durable_turn(
         if chat_start_authorization is None
         else None
     )
+    # TASK-33621.195: the reply's lock is reserved before its checkpoint commits
+    # and lives while this acceptance owns the turn: until it returns, or while
+    # it leaves a retained postcommit continuation (a paused turn whose card
+    # still owns it). However it ends without publishing an owner, the release
+    # in the finally below lets the lock go.
+    acceptance_running = [True]
+    commit_store = (
+        self.store
+        if chat_start_authorization is None
+        else chat_start_authorization.store
+    )
+
+    def acceptance_owns_turn() -> bool:
+        return acceptance_running[0] or (
+            preparation.preparation_id in self._durable_postcommit_continuations
+        )
+
     try:
         if chat_start_authorization is not None:
             if not await self._chat_start.accept(chat_start_authorization):
@@ -793,10 +916,19 @@ async def _controller_accept_durable_turn(
                 owned_store = chat_start_authorization.store
                 owned_database = owned_store.persistence.db
                 async def commit_owned_start():
+                    # TASK-33621.195: the reply's lock, then its checkpoint.
+                    callback = owned_store.commit_durable_turn
                     if getattr(owned_database, "is_memory_db", False):
-                        return owned_store.commit_durable_turn(acceptance)
+                        return locked_durable_commit(
+                            owned_store, callback, acceptance, acceptance_owns_turn
+                        )
                     return await run_owned_db_call(
-                        owned_database, owned_store.commit_durable_turn, acceptance
+                        owned_database,
+                        locked_durable_commit,
+                        owned_store,
+                        callback,
+                        acceptance,
+                        acceptance_owns_turn,
                     )
                 chat_start_authorization.commit_worker = _source_controller.asyncio.create_task(
                     commit_owned_start()
@@ -811,7 +943,7 @@ async def _controller_accept_durable_turn(
                         native_owner
                     )
                 completion = await commit_durable_turn_owned(
-                    native_owner.store, acceptance
+                    native_owner.store, acceptance, acceptance_owns_turn
                 )
                 native_owner.caller_cancelled = (
                     completion.caller_cancelled or native_owner.explicit_stop
@@ -1075,6 +1207,10 @@ async def _controller_accept_durable_turn(
         return await self.resume_durable_postcommit(preparation.preparation_id)
     finally:
         self._release_ordinary_native_commit(native_owner)
+        acceptance_running[0] = False
+        from .console_dispatch_repository import release_unowned_dispatch_locks
+
+        release_unowned_dispatch_locks(commit_store)
 
 
 def _store_pause_unreserved_failed_commit(
@@ -1380,6 +1516,11 @@ def _store_settle_accepted_durable_turn(
                             self._dispatch_recovery_queue_hydration_pending.add(
                                 session_id
                             )
+                from .console_dispatch_repository import (
+                    release_unowned_dispatch_locks,
+                )
+
+                release_unowned_dispatch_locks(self)
 
 
 def _store_settle_dispatch_recovery(
@@ -1561,4 +1702,7 @@ def _store_settle_dispatch_recovery(
         self._dispatch_recovery_message_baselines.pop(session_id, None)
         self._dispatch_recovery_generation_tokens.pop(session_id, None)
         self._dispatch_recovery_queue_hydration_pending.discard(session_id)
+    from .console_dispatch_repository import release_dispatch_lock
+
+    release_dispatch_lock(self, assistant_message_id)  # TASK-33621.195: settled
     return True

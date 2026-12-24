@@ -1538,7 +1538,6 @@ def require_prepared_skill_context(
 def _runtime_tool_configuration(raw, selection):
     from tldw_chatbook import config
 
-    from .console_agent_bridge import console_run_budget
     from .console_chat_controller import (
         DEFAULT_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
         MAX_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
@@ -1564,7 +1563,6 @@ def _runtime_tool_configuration(raw, selection):
         "exchange_capture_enabled": coerce_bool_setting(
             config.get_cli_setting("console", "exchange_capture", True), True
         ),
-        "agent_run_budget_maximum": console_run_budget(),
     }
     for name in (
         "project_instructions_startup_max_bytes",
@@ -1826,7 +1824,7 @@ async def capture_console_turn_configuration_owned(
     def capture():
         from tldw_chatbook.Library.library_rag_state import library_rag_profile_top_k
 
-        from .console_agent_bridge import console_run_budget
+        from .console_agent_bridge import workspace_run_budget
         from .console_chat_controller import capture_project_instruction_authority
 
         current()
@@ -1885,7 +1883,9 @@ async def capture_console_turn_configuration_owned(
             )
             tools["session_ephemeral"] = bool(session.ephemeral)
             if "agent_run_budget_maximum" not in tools:
-                tools["agent_run_budget_maximum"] = console_run_budget()
+                tools["agent_run_budget_maximum"] = workspace_run_budget(
+                    session.workspace_id
+                )
             current()
             result = capture_console_turn_configuration(
                 app,

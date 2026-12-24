@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from loguru import logger
+from rich.cells import cell_len
 from rich.style import Style
 from rich.text import Text
 from textual import events
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.reactive import reactive
 from textual.css.query import NoMatches
@@ -23,7 +25,7 @@ from ...Subscriptions.noise_defaults import (
     invalid_selector_message,
 )
 from ...Utils.input_validation import sanitize_string, validate_text_input, validate_url
-from ...Widgets.prune_safe_select import PruneSafeSelect
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .bulk_sources_modal import OpenBulkSourcesRequested
 from .humane_time import humane_timestamp
@@ -268,6 +270,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
     #: own and this control is `allow_blank=False`, so "unassigned" has to be
     #: a real, selectable option value like any other.
     UNASSIGNED_DESTINATION = "unassigned"
+    MISSING_DESTINATION = "choose-destination"
+    validate_destination: Callable[[int], Awaitable[bool]] | None = None
 
     #: Source types `ignore_selectors` can actually affect. Mirrors
     #: `InspectorPane._URL_FAMILY_SOURCE_TYPES` -- the same question, asked of
@@ -466,14 +470,19 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         if self.is_mounted:
             self.create_runtime_backend = backend
             self.create_form_source_types = source_types
-            if self.create_draft_source_type not in source_types:
-                self.create_draft_source_type = "rss"
             return
 
         self.set_reactive(SourcesPane.create_runtime_backend, backend)
         self.set_reactive(SourcesPane.create_form_source_types, source_types)
-        if self.create_draft_source_type not in source_types:
-            self.set_reactive(SourcesPane.create_draft_source_type, "rss")
+
+    @property
+    def _displayed_type(self) -> str:
+        """A temporary backend fallback must not replace a compatible draft."""
+        return (
+            self.create_draft_source_type
+            if self.create_draft_source_type in self.create_form_source_types
+            else "rss"
+        )
 
     def watch_create_runtime_backend(self, _backend: str) -> None:
         """Repaint backend-dependent controls without replacing the table."""
@@ -484,15 +493,25 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         self._sync_create_backend_controls()
 
     def watch_create_draft_source_type(self, _source_type: str) -> None:
-        """Show noise controls only when the selected type can use them."""
-        self._sync_create_backend_controls()
+        self._sync_source_type_fields()
+
+    def _sync_source_type_fields(self) -> None:
+        """Update type-specific fields without resetting a pending destination."""
+        if not self.is_mounted:
+            return
+        for field in self.query("#sources-create-ignore-selectors"):
+            field.display = (
+                self.create_runtime_backend == "local"
+                and self._type_takes_ignore_selectors(self._displayed_type)
+            )
+        for help_text in self.query("#sources-create-url-help").results(Static):
+            help_text.update(self._address_help())
 
     def watch_watchlist_choices(self, _choices: list[dict[str, Any]]) -> None:
         """Offer changed choices in an open form; the chosen draft is kept.
 
-        The Select shows `_resolved_destination()`: the user's draft while it
-        is still offered, Unassigned otherwise (review of #3107, item V3).
-        Only the destination Select is touched.
+        If a named destination disappears, keep the other fields and require
+        a deliberate new choice before Create becomes available again.
         """
         try:
             self._sync_destination_options(
@@ -524,6 +543,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         with destination.prevent(Select.Changed):
             destination.set_options(options)
             destination.value = self._resolved_destination()
+        self._sync_submit_destination(destination.value)
         values = [value for _label, value in options]
         if keep is not None and keep in values:
             overlay.highlighted = values.index(keep)
@@ -558,11 +578,6 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             pass
         try:
             type_select = self.query_one("#sources-create-type", Select)
-            selected_type = (
-                self.create_draft_source_type
-                if self.create_draft_source_type in self.create_form_source_types
-                else "rss"
-            )
             with type_select.prevent(Select.Changed):
                 type_select.set_options(
                     [
@@ -570,25 +585,16 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                         for value in self.create_form_source_types
                     ]
                 )
-                type_select.value = selected_type
+                type_select.value = self._displayed_type
         except NoMatches:
             pass
         try:
             self.query_one("#sources-create-frequency").display = local_backend
             self.query_one("#sources-create-frequency-label").display = local_backend
             self.query_one("#sources-create-check-help").display = local_backend
-            self.query_one("#sources-create-url-help", Static).update(
-                self._address_help()
-            )
         except NoMatches:
             pass
-        try:
-            self.query_one("#sources-create-ignore-selectors").display = (
-                local_backend
-                and self._type_takes_ignore_selectors(self.create_draft_source_type)
-            )
-        except NoMatches:
-            pass
+        self._sync_source_type_fields()
         try:
             destination_label = self.query_one(
                 "#sources-create-watchlist-label", Static
@@ -780,31 +786,22 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             # `#sources-table` down to a single row. A `Vertical` of
             # auto-height children stacks them tight, in visual = DOM =
             # Tab order, which is what the New-watchlist dialog does too.
-            with Vertical(id="sources-create-form"):
-                # TASK-1362: Name and URL share a row, and the tags row below
-                # is compact. Both are here to pay for the noise field: the
-                # form was 13 rows in a pane that is exactly 16 at 160x42
-                # (toolbar 2 + form 13 + table 1, measured), so a new field of
-                # any height pushed `Create`/`Cancel` and then the table off
-                # the bottom -- the same unreachable-control defect TASK-1035
-                # fixed. Pairing is this form's own established answer to that
-                # (see the Type/Active note below), and it costs no control
-                # its borders or its size.
-                yield Horizontal(
-                    Static("Name", classes="sources-create-field-label"),
-                    Input(
-                        placeholder="Morning news",
-                        id="sources-create-name",
-                        value=self.create_draft_name,
-                    ),
-                    Static("URL", classes="sources-create-field-label"),
-                    Input(
-                        placeholder="https://…",
-                        id="sources-create-url",
-                        value=self.create_draft_url,
-                    ),
-                    classes="sources-create-identity-row",
-                )
+            with VerticalScroll(id="sources-create-form", can_focus=False):
+                # Layout changes retain the inputs, caret and tab sequence.
+                with Horizontal(classes="sources-create-identity-row"):
+                    for key, label, example, value in (
+                        ("name", "Name", "Morning news", self.create_draft_name),
+                        ("url", "URL", "https://…", self.create_draft_url),
+                    ):
+                        yield Horizontal(
+                            Static(label, classes="sources-create-field-label"),
+                            Input(
+                                placeholder=example,
+                                id=f"sources-create-{key}",
+                                value=value,
+                            ),
+                            classes="sources-address-field",
+                        )
                 help_text = Static(self._address_help(), id="sources-create-url-help")
                 help_text.display = not self._invalid_url
                 yield help_text
@@ -821,12 +818,15 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                             (self._SOURCE_TYPE_LABELS[value], value)
                             for value in self.create_form_source_types
                         ],
-                        value=self.create_draft_source_type,
+                        value=self._displayed_type,
                         id="sources-create-type",
                         compact=True,
                         allow_blank=False,
                     ),
-                    Static("Active", classes="sources-create-active-label"),
+                    Static(
+                        "Active · On" if self.create_draft_active else "Active · Off",
+                        classes="sources-create-active-label",
+                    ),
                     Switch(
                         value=self.create_draft_active,
                         id="sources-create-active",
@@ -869,6 +869,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     new_destination,
                     classes="sources-create-destination-row",
                 )
+                detail = Static(
+                    "", markup=False, id="sources-destination-value", classes="h-auto"
+                )
+                detail.display = False
+                yield detail
                 # Tags and the check cadence share a row for the same reason
                 # Type and Active do: the pane has no spare rows, and a sixth
                 # full-height row would push `Create`/`Cancel` off the bottom.
@@ -885,7 +890,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                         compact=True,
                     )
                     frequency_label = Static(
-                        "Check this feed every",
+                        "Feed checks",
                         id="sources-create-frequency-label",
                         classes="sources-create-field-label",
                     )
@@ -923,7 +928,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 ignore_selectors = self._ignore_selectors_field()
                 ignore_selectors.display = (
                     self.create_runtime_backend == "local"
-                    and self._type_takes_ignore_selectors(self.create_draft_source_type)
+                    and self._type_takes_ignore_selectors(self._displayed_type)
                 )
                 yield ignore_selectors
                 # `.dialog-buttons` is the same one-row, side-by-side pairing
@@ -933,7 +938,11 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # `features/_watchlists.tcss`.
                 with Horizontal(classes="dialog-buttons sources-create-buttons"):
                     yield Button(
-                        "Create", id="sources-create-submit", variant="success"
+                        "Create",
+                        id="sources-create-submit",
+                        variant="success",
+                        disabled=self._resolved_destination()
+                        == self.MISSING_DESTINATION,
                     )
                     yield Button(
                         "Cancel", id="sources-create-cancel", variant="default"
@@ -1013,9 +1022,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
     def _destination_options(self) -> list[tuple[Text, Any]]:
         """Options for the destination Select: Unassigned, then watchlists.
 
-        Unassigned is FIRST and always present -- it is the honest name for
-        what happens when a source belongs to no watchlist, and it is the
-        only possible answer on a profile that has none. Labels are `Text`,
+        Unassigned is always available. A missing destination gets a placeholder
+        until the user explicitly chooses another option. Labels are `Text`,
         not `str`: a watchlist name is user-typed, and Textual renders a
         plain-string option through its markup parser.
         """
@@ -1035,21 +1043,24 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                     watchlist_id,
                 )
             )
+        if self.create_draft_destination not in {value for _, value in options}:
+            options.insert(
+                0, (Text("Choose a Watchlist or Unassigned"), self.MISSING_DESTINATION)
+            )
         return options
 
     def _resolved_destination(self) -> Any:
-        """The destination value `compose()` should seed the Select with.
-
-        Falls back to Unassigned when the draft names a watchlist that is not
-        in the current choices -- it was deleted, or the backend changed
-        under an open form. `Select` with `allow_blank=False` raises
-        `InvalidSelectValueError` on a value it has no option for, so this is
-        the difference between a stale draft and a form that will not mount.
-        """
+        """Never fall back to an unrequested local destination."""
+        if self.create_runtime_backend != "local":
+            return self.UNASSIGNED_DESTINATION
         draft = self.create_draft_destination
         if any(draft == value for _label, value in self._destination_options()):
             return draft
-        return self.UNASSIGNED_DESTINATION
+        return self.MISSING_DESTINATION
+
+    def _sync_submit_destination(self, value: Any) -> None:
+        for button in self.query("#sources-create-submit").results(Button):
+            button.disabled = value == self.MISSING_DESTINATION
 
     def _ignore_selectors_field(self) -> TextArea:
         """The prefilled noise-selector field (TASK-1362, spec §2).
@@ -1414,6 +1425,7 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         Args:
             is_open: The form's new visibility.
         """
+        self.set_class(is_open, "sources-editing")
         if self.is_mounted:
             if is_open:
                 self._pending_create_focus = self._CREATE_FORM_FIELD_IDS[0]
@@ -1425,6 +1437,57 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 # choice the user had already made.
                 self.create_draft_destination = self.default_destination
             self.post_message(CreateFormVisibilityChanged(is_open))
+
+    def on_mount(self) -> None:
+        self.set_class(self.show_create_form, "sources-editing")
+
+    def on_resize(self, event: events.Resize) -> None:
+        if self.show_create_form:
+            self.call_after_refresh(self._reveal_editor_target)
+
+    def on_descendant_focus(self, event: events.DescendantFocus) -> None:
+        if event.widget.id in self._CREATE_FORM_FIELD_IDS:
+            self.call_after_refresh(self._reveal_editor_target)
+
+    def _reveal_editor_target(self) -> None:
+        """Keep the focused input and its validation or selection in view."""
+        target = self._focused_create_field_id()
+        if target is None:
+            return
+        form = self.query_one_optional("#sources-create-form", VerticalScroll)
+        if form is None:
+            return
+        detail = form.query_one("#sources-destination-value", Static)
+        choice = form.query_one("#sources-create-watchlist", Select)
+        label = next(
+            (
+                str(label)
+                for label, key in self._destination_options()
+                if key == choice.value
+            ),
+            "",
+        )
+        show_choice = (
+            target == choice.id and cell_len(label) >= choice.content_size.width - 3
+        )
+        detail.update(label if show_choice else "")
+        detail.display = show_choice
+        related = {
+            "sources-create-url": "#sources-create-url-error"
+            if self._invalid_url
+            else "#sources-create-url-help",
+            "sources-create-frequency": "#sources-create-check-help",
+            "sources-create-watchlist": "#sources-destination-value",
+        }.get(target)
+
+        def reveal() -> None:
+            if not form.is_attached or self._focused_create_field_id() != target:
+                return
+            if related and (note := form.query_one(related)).display:
+                form.scroll_to_widget(note, animate=False, immediate=True)
+            form.scroll_to_widget(self.screen.focused, animate=False, immediate=True)
+
+        self.call_after_refresh(reveal)
 
     def _focused_create_field_id(self) -> str | None:
         """Id of this pane's create-form control that currently has focus."""
@@ -1719,11 +1782,21 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             # TASK-2302. The watcher updates the noise field's display in
             # place, preserving the form and the unrelated Sources table.
             source_type = str(event.value or "rss")
-            if source_type in self.create_form_source_types:
+            if (
+                event.select.value == event.value
+                and source_type in self.create_form_source_types
+            ):
                 self.create_draft_source_type = source_type
                 self._post_create_draft_changed()
         elif event.select.id == "sources-create-watchlist":
+            if (
+                self.create_runtime_backend != "local"
+                or event.value != event.select.value
+            ):
+                return
+            self._sync_submit_destination(event.value)
             self.create_draft_destination = event.value
+            self.call_after_refresh(self._reveal_editor_target)
             self._post_create_draft_changed()
         elif event.select.id == "sources-create-frequency":
             try:
@@ -1741,6 +1814,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         """
         if event.switch.id == "sources-create-active":
             self.create_draft_active = event.value
+            for label in self.query(".sources-create-active-label").results(Static):
+                label.update("Active · On" if event.value else "Active · Off")
             self._post_create_draft_changed()
             event.stop()
 
@@ -1766,6 +1841,15 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
         elif button_id == "sources-create-new-watchlist":
             self.post_message(NewDestinationRequested())
         elif button_id == "sources-create-submit":
+            if event.button.has_focus and (
+                not self.query_one(
+                    "#sources-create-form", VerticalScroll
+                ).scrollable_content_region.contains_region(event.button.region)
+                or not event.button.is_on_screen
+                or not self.screen.region.contains_region(event.button.region)
+            ):
+                self._reveal_editor_target()
+                return
             self._submit_create_form()
         elif button_id == "sources-preview-button" and self.selected_source is not None:
             self.post_message(PreviewRequested(self.selected_source))
@@ -1854,7 +1938,9 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             try:
                 destination = self.query_one("#sources-create-watchlist", Select).value
             except NoMatches:
-                destination = self.UNASSIGNED_DESTINATION
+                return
+            if destination == self.MISSING_DESTINATION:
+                return
         watchlist_id = (
             None if destination == self.UNASSIGNED_DESTINATION else int(destination)
         )
@@ -1899,6 +1985,52 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
                 return
             payload["check_frequency"] = check_frequency
             payload["ignore_selectors"] = ignore_selectors
+        if watchlist_id is not None and self.validate_destination is not None:
+            target = self.query_one("#sources-create-watchlist", Select)
+            self.run_worker(
+                self._submit_checked(
+                    target, watchlist_id, payload, self._form_values()
+                ),
+                group="source-submit",
+                exclusive=True,
+            )
+        else:
+            self._post_submission(payload)
+
+    def _form_values(self) -> tuple[Any, ...]:
+        """Read live edits even if the corresponding Changed event is still queued."""
+        return tuple(
+            field.text if isinstance(field, TextArea) else field.value
+            for field in self.query_one("#sources-create-form").query("*")
+            if isinstance(field, (Input, Select, Switch, TextArea))
+        )
+
+    async def _submit_checked(
+        self,
+        target: Select,
+        wid: int,
+        payload: dict[str, Any],
+        submitted: tuple[Any, ...],
+    ) -> None:
+        """A stale choice or late check cannot submit another form."""
+        if self.validate_destination is None or not await self.validate_destination(
+            wid
+        ):
+            return
+        if (
+            self.show_create_form
+            and target.is_attached
+            and target.value == wid
+            and self.create_runtime_backend == "local"
+        ):
+            if self._form_values() != submitted:
+                self.app.notify(
+                    "Feed details changed. Review them and choose Create again."
+                )
+                return
+            self._post_submission(payload)
+
+    def _post_submission(self, payload: dict[str, Any]) -> None:
         self.post_message(
             CreateSourceRequested(
                 self.create_runtime_backend,

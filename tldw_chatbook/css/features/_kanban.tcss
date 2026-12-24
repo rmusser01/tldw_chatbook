@@ -1,0 +1,360 @@
+/* ========================================
+ * FEATURES: Kanban (F9)
+ * ========================================
+ * Screen-owned Kanban board and modal styles (ADR-150 / ADR-161 / ADR-418).
+ * Split into `screen_feature_kanban.tcss` and loaded on first navigation to
+ * the Kanban destination so boot-parsed CSS stays within ADR-097 budgets.
+ * ======================================== */
+
+.kanban-modal {
+    align: center middle;
+    background: $background $ds-opacity-dim;
+}
+
+.kanban-modal-btn:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
+}
+
+#kanban-card-editor-dialog {
+    width: $ds-size-84;
+    max-width: $ds-percent-96;
+    height: $ds-percent-90;
+    max-height: $ds-size-40;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    border: tall $ds-control-edge;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+#kanban-card-editor-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#kanban-card-labels-hint {
+    height: $ds-height-auto;
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-stack;
+}
+
+#kanban-card-editor-error {
+    height: $ds-height-auto;
+    min-height: $ds-size-1;
+    color: $ds-status-error-readable;
+    margin-top: $ds-space-stack;
+}
+
+#kanban-card-editor-actions {
+    margin-top: $ds-space-stack;
+}
+
+#kanban-board-switcher-dialog {
+    width: $ds-size-84;
+    max-width: $ds-percent-96;
+    height: $ds-percent-90;
+    max-height: $ds-size-36;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    border: tall $ds-control-edge;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+#kanban-board-switcher-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#kanban-board-list {
+    height: $ds-height-auto;
+    max-height: $ds-size-12;
+    border: solid $ds-control-edge;
+    margin-bottom: $ds-space-stack;
+}
+
+#kanban-board-list:focus {
+    border: solid $ds-active-fg;
+}
+
+#kanban-board-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-board-switcher-error {
+    height: $ds-height-auto;
+    min-height: $ds-size-1;
+    color: $ds-status-error-readable;
+    margin-top: $ds-space-stack;
+}
+
+#kanban-board-local-actions,
+#kanban-board-backlog-actions,
+#kanban-board-footer-actions {
+    margin-top: $ds-space-stack;
+    height: $ds-control-height;
+}
+
+#kanban-column-manager-dialog {
+    width: $ds-size-76;
+    max-width: $ds-percent-96;
+    height: $ds-percent-90;
+    max-height: $ds-size-36;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    border: tall $ds-control-edge;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+#kanban-column-manager-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#kanban-column-list {
+    height: $ds-height-auto;
+    max-height: $ds-size-12;
+    border: solid $ds-control-edge;
+    margin-bottom: $ds-space-stack;
+}
+
+#kanban-column-list:focus {
+    border: solid $ds-active-fg;
+}
+
+#kanban-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-column-manager-error {
+    height: $ds-height-auto;
+    min-height: $ds-size-1;
+    color: $ds-status-error-readable;
+    margin-top: $ds-space-stack;
+}
+
+#kanban-column-primary-actions,
+#kanban-column-secondary-actions {
+    margin-top: $ds-space-stack;
+    height: $ds-control-height;
+}
+
+#kanban-move-card-dialog {
+    width: $ds-size-64;
+    max-width: $ds-percent-96;
+    height: $ds-percent-90;
+    max-height: $ds-size-28;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    border: tall $ds-control-edge;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+#kanban-move-card-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#kanban-move-card-current {
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-stack;
+}
+
+#kanban-move-column-list {
+    height: $ds-height-auto;
+    max-height: $ds-size-12;
+    border: solid $ds-control-edge;
+    margin-bottom: $ds-space-stack;
+}
+
+#kanban-move-column-list:focus {
+    border: solid $ds-active-fg;
+}
+
+#kanban-move-column-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-move-card-actions {
+    margin-top: $ds-space-stack;
+}
+
+#kanban-checklist-dialog {
+    width: $ds-size-80;
+    max-width: $ds-percent-96;
+    height: $ds-percent-90;
+    max-height: $ds-size-36;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
+    border: tall $ds-control-edge;
+    padding: $ds-space-1 $ds-space-2;
+}
+
+#kanban-checklist-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#kanban-checklist-summary,
+#kanban-checklist-empty,
+#kanban-checklist-readonly-note {
+    color: $ds-text-muted;
+    margin-bottom: $ds-space-stack;
+}
+
+#kanban-checklist-list {
+    height: $ds-height-auto;
+    max-height: $ds-size-14;
+    border: solid $ds-control-edge;
+    margin-bottom: $ds-space-stack;
+}
+
+#kanban-checklist-list:focus {
+    border: solid $ds-active-fg;
+}
+
+#kanban-checklist-list > ListItem.--highlight {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
+#kanban-checklist-add-row {
+    height: $ds-control-height;
+    margin-top: $ds-space-stack;
+}
+
+#kanban-checklist-add-input {
+    width: $ds-width-fill;
+    margin-right: $ds-space-inline;
+}
+
+#kanban-checklist-error {
+    height: $ds-height-auto;
+    min-height: $ds-size-1;
+    color: $ds-status-error-readable;
+    margin-top: $ds-space-stack;
+}
+
+#kanban-checklist-actions {
+    margin-top: $ds-space-stack;
+}
+
+#kanban-board-root {
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+}
+
+#kanban-board-header {
+    height: $ds-height-auto;
+    min-height: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+#kanban-board-title {
+    width: $ds-width-auto;
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    text-style: $ds-text-strong;
+}
+
+#kanban-board-meta {
+    width: $ds-width-fill;
+    color: $ds-text-muted;
+}
+
+#kanban-board-warnings {
+    width: $ds-width-auto;
+    color: $ds-status-warning-readable;
+    padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
+}
+
+#kanban-filter-bar {
+    height: $ds-height-auto;
+    min-height: $ds-control-height;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+#kanban-filter-text {
+    width: $ds-width-fill;
+    height: $ds-height-auto;
+    min-height: $ds-size-0;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+#kanban-filter-priority {
+    width: $ds-size-18;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+#kanban-filter-label {
+    width: $ds-size-18;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+.kanban-filter-btn {
+    width: $ds-width-auto;
+    min-width: $ds-control-action-min-width;
+    margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
+}
+
+#kanban-board-columns {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+#kanban-column-strip {
+    height: $ds-height-full;
+    width: $ds-width-auto;
+}
+
+.kanban-board-column {
+    width: $ds-size-34;
+    min-width: $ds-size-26;
+    height: $ds-height-full;
+    border: round $ds-control-edge;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+.kanban-column-title {
+    padding: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    text-style: $ds-text-strong;
+}
+
+.kanban-empty-column {
+    color: $ds-text-muted;
+}
+
+.kanban-card {
+    height: $ds-height-auto;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+.kanban-card.selected {
+    border: heavy $ds-focus-accent;
+}
+
+.kanban-show-more {
+    width: $ds-width-full;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
+#kanban-card-inspector {
+    height: $ds-size-10;
+    min-height: $ds-control-height;
+    border: round $ds-control-edge;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+.kanban-hidden {
+    display: none;
+}

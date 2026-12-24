@@ -79,6 +79,7 @@ class ScreenRoute:
 
 
 _SCREEN_OWNED_ROUTE_CSS: dict[str, tuple[str, ...]] = {
+    "home": ("screen_feature_home.tcss",),
     "plugins": ("screen_feature_plugins.tcss",),
     TAB_SCHEDULES: ("screen_feature_scheduling.tcss",),
     TAB_EVALS: ("screen_feature_evals.tcss",),
@@ -87,6 +88,7 @@ _SCREEN_OWNED_ROUTE_CSS: dict[str, tuple[str, ...]] = {
     TAB_PERSONAS: ("screen_feature_roleplay.tcss",),
     TAB_WRITING: ("screen_feature_writing.tcss",),
     TAB_CALENDAR: ("screen_feature_calendar.tcss",),
+    TAB_KANBAN: ("screen_feature_kanban.tcss",),
 }
 
 

@@ -123,7 +123,7 @@ from tldw_chatbook.TTS.legacy_catalogs import (
     LEGACY_DEFAULT_VOICES,
     LEGACY_MODEL_LABELS,
     LEGACY_MODELS,
-    LEGACY_VOICE_OPTIONS,
+    legacy_voice_options,
 )
 from tldw_chatbook.Third_Party.textual_fspicker import (
     FileOpen,
@@ -176,7 +176,6 @@ from tldw_chatbook.UI.Speech.settings_speech_tts import (
     build_global_speech_tts_save_proposal,
     build_provider_test_fingerprint,
     detect_audio_cpp_server_binary,
-    global_speech_tts_has_unsaved_fields,
     global_speech_tts_provider_configuration_changed,
     global_speech_tts_provider_configuration_state,
     project_audio_cpp_global_choices,
@@ -186,6 +185,7 @@ from tldw_chatbook.UI.Speech.settings_speech_tts import (
     restore_non_secret_defaults,
     validate_audio_cpp_managed_settings,
 )
+from tldw_chatbook.Utils.input_validation import escape_markup
 
 # TASK-21108: the draft-validation cluster below (bounds, the realtime
 # sibling draft, the detach/validate helpers, and the
@@ -758,7 +758,12 @@ class SpeechTTSSettingsPanel(Vertical):
             original_state: GlobalSpeechTTSState,
             configure_provider: str,
             snapshot: SpeechTTSPanelDraftSnapshot,
+            *,
+            owner: SpeechTTSSettingsPanel,
+            published: bool = False,
         ) -> None:
+            self.owner = owner
+            self.published = published  # the announce already offered `snapshot` to the shell
             self.is_modified = is_modified
             self.state = deepcopy(state)
             self.original_state = deepcopy(original_state)
@@ -786,9 +791,8 @@ class SpeechTTSSettingsPanel(Vertical):
         draft_snapshot: SpeechTTSPanelDraftSnapshot | None = None,
         config_snapshot: Mapping[str, Any] | None = None,
         audio_cpp_result_cleanup_pending: Callable[[], bool] | None = None,
-        audio_cpp_result_cleanup_mounted: (
-            Callable[[SpeechTTSSettingsPanel], None] | None
-        ) = None,
+        draft_snapshot_published: Callable[[SpeechTTSSettingsPanel, SpeechTTSPanelDraftSnapshot], None] | None = None,
+        audio_cpp_result_cleanup_mounted: Callable[[SpeechTTSSettingsPanel], None] | None = None,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
@@ -912,9 +916,8 @@ class SpeechTTSSettingsPanel(Vertical):
         # pending, collection must not read the still-mounted stale value.
         self._custom_id_rebuild_pending: set[str] = set()
         self._audio_cpp_scan_revision = 0
-        self._audio_cpp_result_cleanup_pending = audio_cpp_result_cleanup_pending or (
-            lambda: False
-        )
+        self._draft_snapshot_published = draft_snapshot_published
+        self._audio_cpp_result_cleanup_pending = audio_cpp_result_cleanup_pending or (lambda: False)
         self._audio_cpp_result_cleanup_mounted = audio_cpp_result_cleanup_mounted
         self._audio_cpp_cleanup_action_mounted = False
         if restored is None:
@@ -1044,6 +1047,13 @@ class SpeechTTSSettingsPanel(Vertical):
             pipeline_voice_draft=self._pipeline_voice_draft,
             pipeline_voice_original=self._pipeline_voice_original,
         )
+
+    def capture_draft_snapshot(self) -> SpeechTTSPanelDraftSnapshot:
+        """Capture pending controls and synchronously publish the safe projection."""
+        snapshot = self.draft_snapshot()
+        if self._draft_snapshot_published is not None:
+            self._draft_snapshot_published(self, snapshot)
+        return snapshot
 
     def restore_draft_snapshot(
         self,
@@ -2314,17 +2324,19 @@ class SpeechTTSSettingsPanel(Vertical):
             options.append((labels.get(model_id, model_id), model_id))
         current = self.state.defaults.model_id
         if current and current not in known:
-            options.append((f"{current} (custom)", current))
+            # Option labels parse markup; a stored value is plain text.
+            options.append((f"{escape_markup(current)} (custom)", current))
         options.append(("Custom…", _CUSTOM_ID_SENTINEL))
         return options
 
     def _legacy_voice_options(self, provider_id: str) -> list[tuple[str, str]]:
-        """Labeled known voices for a legacy provider, plus the custom entry."""
-        options: list[tuple[str, str]] = list(LEGACY_VOICE_OPTIONS.get(provider_id, ()))
+        """Labeled known voices (Kokoro's with mixes), plus the custom entry."""
+        options: list[tuple[str, str]] = legacy_voice_options(provider_id)
         known = {value for _label, value in options}
         current = self.state.defaults.voice_id
         if current and current not in known:
-            options.append((f"{current} (custom)", current))
+            # Option labels parse markup; a stored blend: key can be any text.
+            options.append((f"{escape_markup(current)} (custom)", current))
         options.append(("Custom…", _CUSTOM_ID_SENTINEL))
         return options
 
@@ -3520,7 +3532,6 @@ class SpeechTTSSettingsPanel(Vertical):
                     placeholder="voices.json",
                 )
                 yield self._input(provider_id, "max_tokens", "Max tokens")
-                yield self._switch(provider_id, "voice_mixing", "Voice mixing")
                 yield self._switch(
                     provider_id, "track_performance", "Performance tracking"
                 )
@@ -3927,30 +3938,20 @@ class SpeechTTSSettingsPanel(Vertical):
         self._pipeline_voice_draft.pipeline_aec_enabled = bool(aec.value)
 
     def has_unsaved_changes(self) -> bool:
-        """Return whether any non-secret global value differs from its baseline."""
-        self._collect_visible_state()
-        return (
-            global_speech_tts_has_unsaved_fields(self.original_state, self.state)
-            # A saved consent no endpoint needs, which Save drops.
-            or self.state.openai_plaintext_confirmation_cleanup_needed
-            or self.original_state.openai_plaintext_confirmation_cleanup_needed
-            or self._realtime_draft.snapshot() != self._realtime_original.snapshot()
-            or self._pipeline_voice_draft.snapshot()
-            != self._pipeline_voice_original.snapshot()
-        )
+        """Read-only dirty check using the canonical snapshot policy."""
+        return self.draft_snapshot().has_unsaved_changes()
 
     def _announce_draft_state(self) -> None:
         """Publish the latest safe draft snapshot to the Settings shell."""
-        is_modified = self.has_unsaved_changes()
+        snapshot = self.capture_draft_snapshot()
+        is_modified = snapshot.has_unsaved_changes()
         self._sync_audio_cpp_handoff(draft_modified=is_modified)
         self._refresh_status_rows()
         self.post_message(
             self.DraftModified(
-                is_modified,
-                self.state,
-                self.original_state,
-                self.configure_provider,
-                self.draft_snapshot(),
+                is_modified, self.state, self.original_state,
+                self.configure_provider, snapshot, owner=self,
+                published=self._draft_snapshot_published is not None,
             )
         )
 
@@ -4028,7 +4029,7 @@ class SpeechTTSSettingsPanel(Vertical):
         """Validate locally and post one atomic ordinary-save proposal."""
         if self._fence_audio_cpp_result_cleanup():
             return None
-        self._collect_visible_state()
+        self.capture_draft_snapshot()
         if self._latest_request_id is not None:
             self._set_result("A global Speech & TTS save is already in progress.")
             return None
@@ -5269,11 +5270,8 @@ class SpeechTTSSettingsPanel(Vertical):
                 self._transfer_managed_refs()
             self.post_message(
                 self.DraftModified(
-                    False,
-                    self.state,
-                    self.original_state,
-                    self.configure_provider,
-                    self.draft_snapshot(),
+                    False, self.state, self.original_state,
+                    self.configure_provider, self.draft_snapshot(), owner=self,
                 )
             )
             return True
@@ -5909,7 +5907,7 @@ class SpeechTTSSettingsPanel(Vertical):
 
         if self._fence_audio_cpp_result_cleanup():
             return
-
+        self.capture_draft_snapshot()
         references = self._managed_refs_from_values(
             self.state.providers["audio_cpp"]
         ) | self._managed_refs_from_values(self.original_state.providers["audio_cpp"])

@@ -186,7 +186,13 @@ async def _handle_served_control_request(self: host.Any, request: host.Any) -> h
                 "console.receipt.request",
                 "console.snapshot.request",
             }:
-                await asyncio.to_thread(runtime.ensure_activity_receipt_service)
+                from tldw_chatbook.Backup_Recovery.participants import (
+                    run_finite_local_worker,
+                )
+
+                await asyncio.to_thread(
+                    run_finite_local_worker, runtime.ensure_activity_receipt_service
+                )
                 if runtime._agent_runs_db is not None:
                     receipts = runtime.ensure_remote_receipts(
                         client.host_identity,

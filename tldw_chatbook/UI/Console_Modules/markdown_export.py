@@ -97,6 +97,7 @@ async def save_conversation_markdown(screen: Any, target: Any) -> None:
             push the prompt on and notify through, and the worker host.
         target: The ``ConversationMenuTarget`` captured when the menu opened.
     """
+    from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
     from tldw_chatbook.Widgets.Console.console_save_markdown_modal import (
         ConsoleSaveMarkdownModal,
         markdown_filename_slug,
@@ -106,7 +107,10 @@ async def save_conversation_markdown(screen: Any, target: Any) -> None:
         # The paginated read + render are blocking work; coroutine workers
         # still run on the UI loop, so push them off it (PR #2262 review).
         markdown = await asyncio.to_thread(
-            screen._render_console_conversation_markdown, target, "clean"
+            run_finite_local_worker,
+            screen._render_console_conversation_markdown,
+            target,
+            "clean",
         )
     except Exception as exc:  # noqa: BLE001 - a save must never end the app
         screen.app.notify(

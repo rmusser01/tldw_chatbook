@@ -85,6 +85,14 @@ ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
         # ConsoleRuntime.__init__ builds NativePluginHookPreparation; the
         # Console screen imports it at module level too.
         "tldw_chatbook.Chat.console_preparation_reads",
+        # _open_profile_chachanotes: every open checks the installed catalog
+        # (installed_history, which holds the known schemas), then a sync-era
+        # store gets its replica triggers and the restore gate that keeps
+        # purged notes unreadable. None can wait for first use (15616628ee).
+        "tldw_chatbook.DB.chachanotes_chat_capture",
+        "tldw_chatbook.DB.chachanotes_history",
+        "tldw_chatbook.DB.recovery_core_schema",
+        "tldw_chatbook.Notes.notes_purge_restore",
         # _wire_server_context_provider migrates the legacy config target
         # (upsert_legacy_config_target), which first checks through it that
         # the MCP target store is readable.
@@ -130,7 +138,7 @@ ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
         "tldw_chatbook.Video_Generation.video_store",
         # TldwCli.__init__ installs the Select exit gate before Textual's own
         # construct, so it covers every Select (TASK-41141).
-        "tldw_chatbook.Widgets.prune_safe_select",
+        "tldw_chatbook.Utils.prune_safe_select",
         # ConsoleRuntime.bind_change_review_consent_service builds the native
         # initialization issuer from it.
         "tldw_chatbook.Workspaces.change_tracking",

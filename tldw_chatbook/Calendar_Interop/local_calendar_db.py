@@ -1026,6 +1026,109 @@ class LocalCalendarDB(SQLiteStoreKernel):
     # Calendar items & window queries
     # ------------------------------------------------------------------
 
+    def create_item_in_tx(
+        self,
+        conn: sqlite3.Connection,
+        *,
+        calendar_id: int,
+        kind: str,
+        title: str,
+        description: str | None = None,
+        location: str | None = None,
+        start_at: str | None = None,
+        end_at: str | None = None,
+        due_at: str | None = None,
+        timezone: str | None = None,
+        all_day: bool = False,
+        status: str = "confirmed",
+        local_tags: list[str] | None = None,
+        metadata: dict[str, Any] | None = None,
+        source_owner: str = CALENDAR_SOURCE_OWNER_TLDW,
+        provider_owned: bool = False,
+        external_binding_id: int | None = None,
+        source_uid: str | None = None,
+        source_etag: str | None = None,
+        source_ctag: str | None = None,
+        source_updated_at: str | None = None,
+        copied_from_item_id: int | None = None,
+        linked_projection_type: str | None = None,
+        linked_projection_id: str | None = None,
+        remote_deleted_at: str | None = None,
+        recurrence: Mapping[str, Any] | None = None,
+        timestamp: str | None = None,
+    ) -> CalendarItemRow:
+        if kind not in _VALID_ITEM_KINDS:
+            raise CalendarValidationError(f"Unsupported calendar item kind: {kind}")
+        if source_owner not in _VALID_SOURCE_OWNERS:
+            raise CalendarValidationError(f"Unsupported source_owner: {source_owner}")
+        clean_title = title.strip()
+        if not clean_title:
+            raise CalendarValidationError("Calendar item title cannot be empty")
+        if timezone:
+            _validate_timezone_name(timezone)
+        if recurrence is not None and recurrence.get("timezone"):
+            _validate_timezone_name(str(recurrence["timezone"]))
+        now = timestamp or utc_now_iso()
+        tags_json = _dumps_json(_normalize_tags(local_tags))
+        meta_json = _dumps_json(dict(metadata) if metadata else {})
+        self._require_calendar(conn, calendar_id)
+        cursor = conn.execute(
+            """
+            INSERT INTO calendar_items (
+                calendar_id, kind, source_owner, provider_owned, title,
+                description, location, start_at, end_at, due_at, timezone,
+                all_day, status, local_tags_json, metadata_json,
+                external_binding_id, source_uid, source_etag, source_ctag,
+                source_updated_at, copied_from_item_id, linked_projection_type,
+                linked_projection_id, deleted_at, remote_deleted_at,
+                created_at, updated_at
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
+            """,
+            (
+                int(calendar_id),
+                kind,
+                source_owner,
+                int(bool(provider_owned)),
+                clean_title,
+                description,
+                location,
+                start_at,
+                end_at,
+                due_at,
+                timezone,
+                int(bool(all_day)),
+                status,
+                tags_json,
+                meta_json,
+                int(external_binding_id) if external_binding_id is not None else None,
+                source_uid,
+                source_etag,
+                source_ctag,
+                source_updated_at,
+                int(copied_from_item_id) if copied_from_item_id is not None else None,
+                linked_projection_type,
+                linked_projection_id,
+                remote_deleted_at,
+                now,
+                now,
+            ),
+        )
+        assert cursor.lastrowid is not None
+        item_id = int(cursor.lastrowid)
+        if recurrence is not None:
+            self._upsert_recurrence_in_tx(
+                conn,
+                item_id,
+                rrule=recurrence.get("rrule"),
+                rdate=recurrence.get("rdate"),
+                exdate=recurrence.get("exdate"),
+                timezone=recurrence.get("timezone"),
+                timestamp=now,
+            )
+        row = self._require_item(conn, item_id)
+        return _row_to_item(row)
+
     def create_item(
         self,
         *,
@@ -1055,77 +1158,35 @@ class LocalCalendarDB(SQLiteStoreKernel):
         remote_deleted_at: str | None = None,
         recurrence: Mapping[str, Any] | None = None,
     ) -> CalendarItemRow:
-        if kind not in _VALID_ITEM_KINDS:
-            raise CalendarValidationError(f"Unsupported calendar item kind: {kind}")
-        if source_owner not in _VALID_SOURCE_OWNERS:
-            raise CalendarValidationError(f"Unsupported source_owner: {source_owner}")
-        clean_title = title.strip()
-        if not clean_title:
-            raise CalendarValidationError("Calendar item title cannot be empty")
-        if timezone:
-            _validate_timezone_name(timezone)
-        if recurrence is not None and recurrence.get("timezone"):
-            _validate_timezone_name(str(recurrence["timezone"]))
-        now = utc_now_iso()
-        tags_json = _dumps_json(_normalize_tags(local_tags))
-        meta_json = _dumps_json(dict(metadata) if metadata else {})
         with self.transaction() as conn:
-            self._require_calendar(conn, calendar_id)
-            cursor = conn.execute(
-                """
-                INSERT INTO calendar_items (
-                    calendar_id, kind, source_owner, provider_owned, title,
-                    description, location, start_at, end_at, due_at, timezone,
-                    all_day, status, local_tags_json, metadata_json,
-                    external_binding_id, source_uid, source_etag, source_ctag,
-                    source_updated_at, copied_from_item_id, linked_projection_type,
-                    linked_projection_id, deleted_at, remote_deleted_at,
-                    created_at, updated_at
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)
-                """,
-                (
-                    int(calendar_id),
-                    kind,
-                    source_owner,
-                    int(bool(provider_owned)),
-                    clean_title,
-                    description,
-                    location,
-                    start_at,
-                    end_at,
-                    due_at,
-                    timezone,
-                    int(bool(all_day)),
-                    status,
-                    tags_json,
-                    meta_json,
-                    int(external_binding_id) if external_binding_id is not None else None,
-                    source_uid,
-                    source_etag,
-                    source_ctag,
-                    source_updated_at,
-                    int(copied_from_item_id) if copied_from_item_id is not None else None,
-                    linked_projection_type,
-                    linked_projection_id,
-                    remote_deleted_at,
-                    now,
-                    now,
-                ),
+            return self.create_item_in_tx(
+                conn,
+                calendar_id=calendar_id,
+                kind=kind,
+                title=title,
+                description=description,
+                location=location,
+                start_at=start_at,
+                end_at=end_at,
+                due_at=due_at,
+                timezone=timezone,
+                all_day=all_day,
+                status=status,
+                local_tags=local_tags,
+                metadata=metadata,
+                source_owner=source_owner,
+                provider_owned=provider_owned,
+                external_binding_id=external_binding_id,
+                source_uid=source_uid,
+                source_etag=source_etag,
+                source_ctag=source_ctag,
+                source_updated_at=source_updated_at,
+                copied_from_item_id=copied_from_item_id,
+                linked_projection_type=linked_projection_type,
+                linked_projection_id=linked_projection_id,
+                remote_deleted_at=remote_deleted_at,
+                recurrence=recurrence,
             )
-            item_id = int(cursor.lastrowid)
-            if recurrence is not None:
-                self._upsert_recurrence_in_tx(
-                    conn,
-                    item_id,
-                    rrule=recurrence.get("rrule"),
-                    rdate=recurrence.get("rdate"),
-                    exdate=recurrence.get("exdate"),
-                    timezone=recurrence.get("timezone"),
-                    timestamp=now,
-                )
-            row = self._require_item(conn, item_id)
-        return _row_to_item(row)
 
     def get_item_in_tx(
         self,
@@ -1218,6 +1279,22 @@ class LocalCalendarDB(SQLiteStoreKernel):
     def update_item(self, item_id: int, updates: dict[str, Any]) -> CalendarItemRow:
         with self.transaction() as conn:
             return self.update_item_in_tx(conn, item_id, updates)
+
+    def touch_item_updated_at_in_tx(
+        self,
+        conn: sqlite3.Connection,
+        item_id: int,
+        *,
+        timestamp: str | None = None,
+    ) -> CalendarItemRow:
+        """Advance ``calendar_items.updated_at`` for recurrence-only master mutations."""
+        self._require_item(conn, item_id)
+        now = timestamp or utc_now_iso()
+        conn.execute(
+            "UPDATE calendar_items SET updated_at = ? WHERE id = ? AND deleted_at IS NULL",
+            (now, int(item_id)),
+        )
+        return _row_to_item(self._require_item(conn, item_id))
 
     def soft_delete_item_in_tx(
         self,
@@ -2424,6 +2501,7 @@ class LocalCalendarDB(SQLiteStoreKernel):
                         now,
                     ),
                 )
+                assert cursor.lastrowid is not None
                 item_id = int(cursor.lastrowid)
             else:
                 item_id = int(existing["id"])

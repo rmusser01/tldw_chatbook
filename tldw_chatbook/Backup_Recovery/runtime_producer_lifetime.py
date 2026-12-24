@@ -408,18 +408,18 @@ def _accepted_startup_call() -> None:
 async def call_research_local[**P, R](
     function: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs
 ) -> R:
-    """Use the usual offload outside startup and retain exact startup calls."""
-    app = _startup_app.get()
-    if app is None:
-        return await asyncio.to_thread(function, *args, **kwargs)
-    if _research_startup_closing(app):
-        raise asyncio.CancelledError
-
+    """Retire each worker's own store handles; retain exact startup calls."""
     from .participants import run_finite_local_worker
 
     callback = partial(function, *args, **kwargs)
     if function is not run_finite_local_worker:
         callback = partial(run_finite_local_worker, function, *args, **kwargs)
+    app = _startup_app.get()
+    if app is None:
+        return await asyncio.to_thread(callback)
+    if _research_startup_closing(app):
+        raise asyncio.CancelledError
+
     result = await run_preparation_read(
         callback,
         creator=app,

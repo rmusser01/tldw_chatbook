@@ -86,6 +86,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_CAP_REFUSAL_TITLE_LIMIT,
     CONSOLE_DEFAULT_MAX_PARALLEL_RUNS,
     CONSOLE_DISPATCH_DISCARDED_COPY,
+    CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY,
     CONSOLE_DISPATCH_NOT_HELD_REASON,
     CONSOLE_SESSION_CLOSE_RECOVERY_REFUSAL,
     CONSOLE_GLOBAL_WORKSPACE_ID,
@@ -251,6 +252,7 @@ from tldw_chatbook.DB.assistant_generation_state import (
 )
 from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleDispatchCheckpointState,
+    ConsoleDispatchOwnerExistsError,
     ConsoleDispatchResultStatus,
     ConsoleDispatchTransition,
     ConsoleDispatchWriteResult,
@@ -450,6 +452,7 @@ from tldw_chatbook.Chat.prompt_history import PromptHistory, chat_prompt_history
 
 if TYPE_CHECKING:
     from .console_approval_feedback import ApprovalFeedbackStore
+    from .console_effective_access import AccessRequest, RunAccess
     from tldw_chatbook.Chat.response_rules.runtime import ResponseRuleRuntime
     from tldw_chatbook.Chat.console_goal_runs import GoalIterationAuthorization
     from tldw_chatbook.Agents.agent_lesson_promotion import ManagedSkillProposalGate
@@ -1656,6 +1659,12 @@ def _exclusion_paths_provider(
                 )
         return tuple(resolved)
 
+    # Only the tool path above advances enforcement. The status bar can
+    # count retained and live entries without resolving or exposing names.
+    def effective_count(live: frozenset[str]) -> int:
+        return len(holder["effective"] | live)
+
+    read.effective_count = effective_count
     return read
 
 
@@ -1998,22 +2007,25 @@ def capture_run_admitted_workspace_roots(
             )
         )
 
+    from tldw_chatbook.Workspaces.registry_service import binding_exclusion_entries
+
     roots = []
     for selection in selections:
         binding_id = str(selection.binding.binding_id)
+        if is_remote(selection.root) and binding_id in excluded_remote_ids:
+            continue  # warned + probe scheduled in the pre-pass above
+        # Selected turns carry a detached binding with frozen exclusions
+        # instead of registry metadata. Keep those even before the first call.
+        binding = selection.binding
+        snapshot_rels = (
+            binding.exclusions
+            if isinstance(binding, ConsoleProjectBindingSnapshot)
+            else tuple(entry.path for entry in binding_exclusion_entries(binding))
+        )
+        exclusions_provider = _exclusion_paths_provider(
+            registry, binding_id, selection.root, snapshot_rels
+        )
         if is_remote(selection.root):
-            if binding_id in excluded_remote_ids:
-                continue  # warned + probe scheduled in the pre-pass above
-            from tldw_chatbook.Workspaces.registry_service import (
-                binding_exclusion_entries,
-            )
-
-            snapshot_rels = tuple(
-                entry.path for entry in binding_exclusion_entries(selection.binding)
-            )
-            exclusions_provider = _exclusion_paths_provider(
-                registry, binding_id, selection.root, snapshot_rels
-            )
             try:
                 remote_executor = remote_factory(
                     selection.binding,
@@ -2080,18 +2092,6 @@ def capture_run_admitted_workspace_roots(
                 )
             )
             continue
-        from tldw_chatbook.Workspaces.registry_service import binding_exclusion_entries
-
-        snapshot_rels = tuple(
-            entry.path for entry in binding_exclusion_entries(selection.binding)
-        )
-        # Local selections yield resolved laptop Paths (``user_exclusion_paths``
-        # classification); remote selections yield typed SensitiveExclusion
-        # entries — the shape BOTH executor seams consume (Task 18's
-        # composition attaches the remote flavor to the transport executor).
-        exclusions_provider = _exclusion_paths_provider(
-            registry, binding_id, selection.root, snapshot_rels
-        )
         if project_selection is not None and project_authority_guard is not None:
 
             def guard(
@@ -4291,6 +4291,7 @@ class ConsoleChatController:
         # by the ACTIVE (viewed) session -- see its own docstring.
         self._active_assistant_message_ids: dict[str, str] = {}
         self._active_stream_tasks: dict[str, asyncio.Task] = {}
+        self._run_access: dict[str, RunAccess] = {}
         self._maintenance_paused = False
         self._maintenance_calls: dict[asyncio.Task, int] = {}
         self._maintenance_background: set[asyncio.Task] = set()
@@ -5237,6 +5238,7 @@ class ConsoleChatController:
             Applied, stale, target-missing, or safer-session-only result with
             the resulting policy snapshot.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         before = self.capture_policy_snapshot(session_id)
         if before.policy_revision != expected_policy_revision:
@@ -5265,6 +5267,7 @@ class ConsoleChatController:
                     session_only = True
                 else:
                     result = await asyncio.to_thread(
+                        run_finite_local_worker,
                         repository.replace_privacy,
                         before.conversation_id,
                         capture_enabled=capture_enabled,
@@ -5853,48 +5856,34 @@ class ConsoleChatController:
 
     @property
     def run_state(self) -> ConsoleRunState:
-        """The ACTIVE session's run state (parallel-agents spec §2).
-
-        Read-only facade: the ~16 pre-existing read sites in chat_screen
-        keep their semantics ("the viewed session's run"), while writes go
-        through ``_set_run_state``/``_clear_terminal_run_state`` with an
-        explicit owning session id. There is deliberately no setter --
-        assigning ``controller.run_state = ...`` now raises ``AttributeError``
-        so a stray direct-assignment writer (bypassing the per-session map)
-        fails loudly instead of silently reintroducing the single-slot bug.
-
-        Returns:
-            The active session's recorded ``ConsoleRunState`` (a fresh idle
-            state when the active session has no recorded run).
-        """
+        """Read the active session’s state. Writes must name the owning session."""
         return self.run_state_for(self.store.active_session_id or "")
 
     def run_state_for(self, session_id: str) -> ConsoleRunState:
-        """Return ``session_id``'s own run state (a fresh idle one when unset).
-
-        Args:
-            session_id: The session id to look up.
-
-        Returns:
-            The session's recorded ``ConsoleRunState``, or a fresh idle
-            ``ConsoleRunState`` when the session has no recorded run.
-        """
+        """Return the session’s recorded state or a fresh idle state."""
         return self._run_states.get(session_id) or ConsoleRunState()
 
+    def access_request_for(
+        self, session: ConsoleChatSession, epoch: int
+    ) -> AccessRequest:
+        """Capture the selected chat's display inputs without resolving new authority."""
+        from .console_effective_access import AccessRequest
+
+        return AccessRequest(
+            session.id,
+            session.workspace_id,
+            session.project_instruction_state,
+            self._run_access.get(session.id),
+            epoch,
+            len(self._chat_create_session_grants.get(session.id, ())),
+            # Character chats always get a direct reply without tools.
+            self._agent_runtime_enabled
+            and self._agent_bridge is not None
+            and session.assistant_kind != "character",
+        )
+
     def run_states(self) -> dict[str, ConsoleRunState]:
-        """Raw map snapshot incl. entries for closed sessions.
-
-        This is the UNFILTERED ``self._run_states`` copy -- it can contain
-        orphaned entries for sessions ``ConsoleChatStore.close_session`` has
-        already removed (closing never touches the controller's map). Use
-        ``in_flight_run_count`` (or ``_live_busy_session_ids``) for cap/fleet
-        math; those exclude orphans. This raw snapshot is for callers that
-        want the full recorded history regardless of session lifetime.
-
-        Returns:
-            A shallow copy of the internal session-id -> ``ConsoleRunState``
-            map, including entries for sessions the store has since closed.
-        """
+        """Copy all states, including closed chats. Use in_flight_run_count for limits."""
         return dict(self._run_states)
 
     def run_active_for_workspace(self, root: str) -> bool:
@@ -7150,6 +7139,8 @@ class ConsoleChatController:
         ).is_send_allowed and not self._chat_start.is_prepared(session_id):
             return "A run is already running in this tab."
         if self.store.dispatch_recovery_blocks_submission(session_id):
+            if self.store.dispatch_recovery_held_elsewhere(session_id):
+                return CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY  # TASK-33621.195
             return (
                 "Finish or discard the pending response before sending another message."
             )
@@ -7400,6 +7391,7 @@ class ConsoleChatController:
                 and self._active_assistant_message_ids.get(session_id) == message.id
             ):
                 self._active_stream_tasks.pop(session_id, None)
+                self._run_access.pop(session_id, None)
                 self._active_assistant_message_ids.pop(session_id, None)
                 self._active_cancel_events.pop(session_id, None)
                 self._active_stop_reasons.pop(session_id, None)
@@ -8564,24 +8556,25 @@ class ConsoleChatController:
                 preparation, "Accepted send cancellation could not be saved."
             )
         self.store.mark_dispatch_recovery_needed(
-            preparation.session_id,
-            continuation.commit.assistant_message_id,
+            preparation.session_id, continuation.commit.assistant_message_id
         )
         claimed = self.store.claim_dispatch_recovery_action(
-            preparation.session_id,
-            ConsoleDispatchRecoveryActionId.DISCARD,
+            preparation.session_id, ConsoleDispatchRecoveryActionId.DISCARD
         )
-        if claimed is None or not self.store.settle_dispatch_recovery(
-            preparation.session_id,
-            assistant_message_id=continuation.commit.assistant_message_id,
-            terminal_state="discarded",
-            content=CONSOLE_DISPATCH_DISCARDED_COPY,
-        ):
-            if claimed is not None:
+        settled = False
+        try:
+            settled = claimed is not None and self.store.settle_dispatch_recovery(
+                preparation.session_id,
+                assistant_message_id=continuation.commit.assistant_message_id,
+                terminal_state="discarded",
+                content=CONSOLE_DISPATCH_DISCARDED_COPY,
+            )
+        finally:
+            if claimed is not None and not settled:
                 self.store.release_dispatch_recovery_action(
-                    preparation.session_id,
-                    continuation.commit.assistant_message_id,
+                    preparation.session_id, continuation.commit.assistant_message_id
                 )
+        if not settled:
             return self._prepared_action_refusal(
                 preparation, "Accepted send cancellation could not be saved."
             )
@@ -8804,10 +8797,12 @@ class ConsoleChatController:
 
         return _controller_register_ordinary_native_commit(self, session, acceptance)
 
-    def _release_ordinary_native_commit(self, owner):
+    def _release_ordinary_native_commit(self, owner, *, only_if_not_cancelled: bool = False):
         from .console_native_commit import _controller_release_ordinary_native_commit
 
-        return _controller_release_ordinary_native_commit(self, owner)
+        return _controller_release_ordinary_native_commit(
+            self, owner, only_if_not_cancelled=only_if_not_cancelled
+        )
 
     def _ordinary_native_commit_current(self, owner):
         from .console_native_commit import _controller_ordinary_native_commit_current
@@ -10358,7 +10353,9 @@ class ConsoleChatController:
             return ConsoleSubmitResult(
                 False,
                 False,
-                "Finish or discard the pending response before sending another "
+                CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+                if self.store.dispatch_recovery_held_elsewhere(target_id)
+                else "Finish or discard the pending response before sending another "
                 "message.",
                 session_id=target_id,
                 origin=origin,
@@ -13142,10 +13139,11 @@ class ConsoleChatController:
             native_owner
         ):
             return self._retain_original_native_commit_recovery(native_owner)
-        preserve_cancelled_composer = bool(
-            native_owner is not None
-            and (native_owner.caller_cancelled or native_owner.commit_error is not None)
-        )
+        def preserve_cancelled_composer() -> bool:
+            return bool(
+                native_owner is not None
+                and (native_owner.caller_cancelled or native_owner.commit_error is not None)
+            )
         with self.store.durable_preparation_lock:
             continuation = self._durable_postcommit_continuations.get(preparation_id)
             if continuation is not None:
@@ -13308,7 +13306,7 @@ class ConsoleChatController:
             )
             if (
                 live_session is not None
-                and not preserve_cancelled_composer
+                and not preserve_cancelled_composer()
                 and continuation.origin is not ConsoleSubmissionOrigin.AGENT_CHAT_START
                 and not (
                     continuation.prepared and continuation.prepared.preserve_composer
@@ -13386,7 +13384,7 @@ class ConsoleChatController:
                 )
             if (
                 continuation.origin is ConsoleSubmissionOrigin.MANUAL
-                and not preserve_cancelled_composer
+                and not preserve_cancelled_composer()
                 and not (
                     continuation.prepared and continuation.prepared.preserve_composer
                 )
@@ -13429,6 +13427,12 @@ class ConsoleChatController:
             )
             if current_commit is None:
                 raise RuntimeError("Durable acceptance is unavailable.")
+            from .console_dispatch_repository import acquire_dispatch_lock
+
+            # TASK-33621.195: held since the turn committed (re-entrant here) and
+            # across a drained re-run, until the reply settles or goes to recovery.
+            if not acquire_dispatch_lock(self.store, current_commit.assistant_message_id):
+                raise RuntimeError("Another window is writing this reply.")
             repository = getattr(
                 self.store.persistence, "console_dispatch_repository", None
             )
@@ -13660,11 +13664,12 @@ class ConsoleChatController:
                     return self._retain_original_native_commit_recovery(
                         native_owner, commit
                     )
-                if native_owner.caller_cancelled:
+                if not self._release_ordinary_native_commit(
+                    native_owner, only_if_not_cancelled=True
+                ):
                     return await self._settle_cancelled_native_commit(
                         native_owner, continuation
                     )
-                self._release_ordinary_native_commit(native_owner)
                 native_owner = None
             if not continue_to_provider:
                 self._restore_dispatch_recovery_after_settlement_failure(
@@ -14617,77 +14622,80 @@ class ConsoleChatController:
             return ConsoleSubmitResult(
                 False,
                 False,
-                "That response recovery action is unavailable.",
+                CONSOLE_DISPATCH_HELD_ELSEWHERE_COPY
+                if self.store.dispatch_recovery_held_elsewhere(session_id)
+                else "That response recovery action is unavailable.",
             )
+        settled = False
         try:
-            if self._recovery_has_live_postcommit_continuation(session_id, claimed):
-                preparation_id = claimed.preparation_id
-                if preparation_id is None:  # pragma: no cover - authenticated above
-                    raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                prerequisite_result = await self.resume_durable_postcommit(
-                    preparation_id,
-                    continue_to_provider=False,
-                )
-                fingerprint = self.store.durable_acceptance_fingerprint_for(
-                    preparation_id
-                )
-                effects = (
-                    self.store.durable_postcommit_effects_for(
+            try:
+                if self._recovery_has_live_postcommit_continuation(session_id, claimed):
+                    preparation_id = claimed.preparation_id
+                    if preparation_id is None:  # pragma: no cover - authenticated above
+                        raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
+                    prerequisite_result = await self.resume_durable_postcommit(
                         preparation_id,
-                        fingerprint=fingerprint,
+                        continue_to_provider=False,
                     )
-                    if fingerprint is not None
-                    else None
+                    fingerprint = self.store.durable_acceptance_fingerprint_for(
+                        preparation_id
+                    )
+                    effects = (
+                        self.store.durable_postcommit_effects_for(
+                            preparation_id,
+                            fingerprint=fingerprint,
+                        )
+                        if fingerprint is not None
+                        else None
+                    )
+                    if (
+                        effects is None
+                        or "preparation_publication" not in effects.completed
+                    ):
+                        return ConsoleSubmitResult(
+                            False,
+                            False,
+                            prerequisite_result.visible_copy
+                            or "Accepted turn is retained for recovery.",
+                        )
+                    reclaimed = self.store.claim_dispatch_recovery_action(
+                        session_id,
+                        ConsoleDispatchRecoveryActionId.DISCARD,
+                    )
+                    if (
+                        reclaimed is None
+                        or reclaimed.assistant_message_id != claimed.assistant_message_id
+                        or reclaimed.preparation_id != claimed.preparation_id
+                    ):
+                        raise _DispatchRecoveryRefusal(
+                            "Committed turn continuation changed."
+                        )
+                    claimed = reclaimed
+            except _DispatchRecoveryRefusal as exc:
+                return ConsoleSubmitResult(False, False, str(exc))
+            if not self.store.settle_dispatch_recovery(
+                session_id,
+                assistant_message_id=claimed.assistant_message_id,
+                terminal_state="discarded",
+                content=CONSOLE_DISPATCH_DISCARDED_COPY,
+            ):
+                visible_copy = "Response recovery changed. Reload and try again."
+                self._set_run_state(
+                    ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
+                    session_id=session_id,
                 )
-                if (
-                    effects is None
-                    or "preparation_publication" not in effects.completed
-                ):
-                    return ConsoleSubmitResult(
-                        False,
-                        False,
-                        prerequisite_result.visible_copy
-                        or "Accepted turn is retained for recovery.",
-                    )
-                reclaimed = self.store.claim_dispatch_recovery_action(
+                return ConsoleSubmitResult(
+                    False,
+                    False,
+                    visible_copy,
+                )
+            settled = True
+        finally:
+            if not settled:
+                self.store.release_dispatch_recovery_action(
                     session_id,
-                    ConsoleDispatchRecoveryActionId.DISCARD,
+                    claimed.assistant_message_id,
                 )
-                if (
-                    reclaimed is None
-                    or reclaimed.assistant_message_id != claimed.assistant_message_id
-                    or reclaimed.preparation_id != claimed.preparation_id
-                ):
-                    raise _DispatchRecoveryRefusal(
-                        "Committed turn continuation changed."
-                    )
-                claimed = reclaimed
-        except _DispatchRecoveryRefusal as exc:
-            self.store.release_dispatch_recovery_action(
-                session_id,
-                claimed.assistant_message_id,
-            )
-            return ConsoleSubmitResult(False, False, str(exc))
-        if not self.store.settle_dispatch_recovery(
-            session_id,
-            assistant_message_id=claimed.assistant_message_id,
-            terminal_state="discarded",
-            content=CONSOLE_DISPATCH_DISCARDED_COPY,
-        ):
-            self.store.release_dispatch_recovery_action(
-                session_id,
-                claimed.assistant_message_id,
-            )
-            visible_copy = "Response recovery changed. Reload and try again."
-            self._set_run_state(
-                ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
-                session_id=session_id,
-            )
-            return ConsoleSubmitResult(
-                False,
-                False,
-                visible_copy,
-            )
         native_context = self._reasoning_prefill_retry_contexts.pop(
             claimed.assistant_message_id, None
         )
@@ -18057,6 +18065,10 @@ class ConsoleChatController:
             self, session_id, record_user_stop=record_user_stop
         ):
             return True
+        from .console_native_commit import request_ordinary_native_commit_stop
+
+        if request_ordinary_native_commit_stop(self, session_id):
+            return True
         from .console_preparation_reads import preparation_tasks_for
 
         # TASK-33621.22: an accepted run's setup owns its Stop; a read then in
@@ -18075,18 +18087,6 @@ class ConsoleChatController:
                     self._cancel_task_on_owner_loop(task)
             # A concurrent read must not consume Stop for a live response.
             review_stopped = True
-        native_tasks = self._ordinary_native_commit_tasks(session_id)
-        if native_tasks:
-            with self._active_submit_tasks_lock:
-                for owner in self._ordinary_native_commits.values():
-                    if owner.session.id == session_id:
-                        owner.explicit_stop = True
-            self._signal_stop(session_id=session_id)
-            self.prompt_queue_coordinator.pause_for_stop(session_id)
-            for task in native_tasks:
-                if task is not asyncio.current_task():
-                    task.cancel()
-            return True
         if self.prompt_queue_coordinator.stop_pending_continuation(session_id):
             self._signal_stop(session_id=session_id)
             return True
@@ -18290,6 +18290,7 @@ class ConsoleChatController:
         for session_id, task in stream_tasks.items():
             if self._active_stream_tasks.get(session_id) is task:
                 self._active_stream_tasks.pop(session_id, None)
+                self._run_access.pop(session_id, None)
                 self._active_assistant_message_ids.pop(session_id, None)
                 self._active_cancel_events.pop(session_id, None)
                 self._active_stop_reasons.pop(session_id, None)
@@ -18988,12 +18989,17 @@ class ConsoleChatController:
                 for note in skill_notes
             )
             taken = take_original_attempts(self, (message_id,))  # TASK-42560
-            new_message = self.store.create_sibling(
-                message_id,
-                role=ConsoleMessageRole.ASSISTANT,
-                content="",
-                persist=self.store.persistence is not None,
-            )
+            try:
+                new_message = self.store.create_sibling(
+                    message_id,
+                    role=ConsoleMessageRole.ASSISTANT,
+                    content="",
+                    persist=self.store.persistence is not None,
+                )
+            except ValueError as exc:  # TASK-33621.195: another window's reply
+                from .console_pending_reply_checkpoint import refuse_pending_branch
+
+                return refuse_pending_branch(self, session_id, taken, exc, note_ids=notes)
             existing_message_ids = {
                 row.id for row in self.store.all_messages_for_session(session_id)
             }
@@ -19025,25 +19031,28 @@ class ConsoleChatController:
         except KeyError:
             persisted_sibling = None
         if persisted_sibling is not None and persisted_sibling.status == "failed":
+            from .console_dispatch_repository import branch_move_refused
+
             active_messages = self.store.messages_for_session(session_id)
             failure_row = active_messages[-1] if active_messages else None
-            if (
+            if not (
                 failure_row is not None
                 and failure_row.role is ConsoleMessageRole.SYSTEM
                 and failure_row.id not in existing_message_ids
             ):
-                # Provider failure rows are transcript-only. Re-home the row
-                # from beneath the failed sibling onto the restored original
-                # branch so the failure remains visible without keeping the
-                # failed replacement in model history.
-                self.store.delete_message(failure_row.id)
-            self.store.set_active_leaf(session_id, message_id)
-            if (
-                failure_row is not None
-                and failure_row.role is ConsoleMessageRole.SYSTEM
-                and failure_row.id not in existing_message_ids
+                failure_row = None
+            # Provider failure rows are transcript-only. Re-home the row
+            # from beneath the failed sibling onto the restored original
+            # branch so the failure remains visible without keeping the
+            # failed replacement in model history. TASK-33621.195: a dispatch
+            # checkpoint's guards refuse these moves; the failed sibling then
+            # stays, with its reason beneath it, as an Edit & resend's does.
+            if failure_row is None or not branch_move_refused(
+                self.store.delete_message, failure_row.id
             ):
-                self._append_failure_system_row(session_id, failure_row.content)
+                branch_move_refused(self.store.set_active_leaf, session_id, message_id)
+                if failure_row is not None:
+                    self._append_failure_system_row(session_id, failure_row.content)
         replacement_event_id = (
             f"message:{persisted_sibling.persisted_message_id}"
             if persisted_sibling is not None
@@ -20130,13 +20139,18 @@ class ConsoleChatController:
             active_path = self.store.active_path_message_ids(session_id)
             anchor_index = active_path.index(message_id)
             taken = take_original_attempts(self, active_path[anchor_index:])  # TASK-42560
-            edited_message = self.store.create_sibling(
-                message_id,
-                role=ConsoleMessageRole.USER,
-                content=clean_content,
-                persist=self.store.persistence is not None,
-                attachments=anchor_attachments,
-            )
+            try:
+                edited_message = self.store.create_sibling(
+                    message_id,
+                    role=ConsoleMessageRole.USER,
+                    content=clean_content,
+                    persist=self.store.persistence is not None,
+                    attachments=anchor_attachments,
+                )
+            except ValueError as exc:  # TASK-33621.195: another window's reply
+                from .console_pending_reply_checkpoint import refuse_pending_branch
+
+                return refuse_pending_branch(self, session_id, taken, exc, note_ids=notes)
             synthetic_id = ancestors[-1].id
             provider_messages, trace_source = (
                 [
@@ -21304,7 +21318,7 @@ class ConsoleChatController:
         mcp_definition_maximum: Mapping[str, str] | None = None,
     ) -> ConsoleTurnConfigurationSnapshot:
         """Resolve app-owned inputs for the shared configuration producer."""
-        from tldw_chatbook.Chat.console_agent_bridge import console_run_budget
+        from tldw_chatbook.Chat.console_agent_bridge import workspace_run_budget
         from tldw_chatbook.Library.library_rag_state import library_rag_profile_top_k
 
         selection = self._provider_selection_for_session(session_id)
@@ -21356,7 +21370,7 @@ class ConsoleChatController:
                     minimum=MIN_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                     maximum=MAX_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                 ),
-                "agent_run_budget_maximum": console_run_budget(),
+                "agent_run_budget_maximum": workspace_run_budget(workspace_id),
                 "exchange_capture_enabled": coerce_bool_setting(
                     get_cli_setting("console", "exchange_capture", True), True
                 ),
@@ -22222,6 +22236,8 @@ class ConsoleChatController:
         applier = self._world_info_applier
         if applier is None:
             return provider_messages
+        # Without frozen inputs the applier reads ChaChaNotes (TASK-34100.16.1.5).
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         frozen_inputs = (
             turn_context.prompt_transform_inputs if turn_context is not None else {}
@@ -22253,6 +22269,7 @@ class ConsoleChatController:
         try:
             if isinstance(content, str):
                 injected: Any = await asyncio.to_thread(
+                    run_finite_local_worker,
                     applier,
                     conversation_id,
                     content,
@@ -22273,6 +22290,7 @@ class ConsoleChatController:
                 if not combined:
                     return provider_messages
                 injected = await asyncio.to_thread(
+                    run_finite_local_worker,
                     applier,
                     conversation_id,
                     combined,
@@ -22352,6 +22370,8 @@ class ConsoleChatController:
         applier = self._chat_dictionary_applier
         if applier is None:
             return provider_messages
+        # Without frozen inputs the applier reads ChaChaNotes (TASK-34100.16.1.5).
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         frozen_inputs = (
             turn_context.prompt_transform_inputs if turn_context is not None else {}
@@ -22381,6 +22401,7 @@ class ConsoleChatController:
         try:
             if isinstance(content, str):
                 new_content: Any = await asyncio.to_thread(
+                    run_finite_local_worker,
                     applier,
                     conversation_id,
                     content,
@@ -22398,6 +22419,7 @@ class ConsoleChatController:
                         and isinstance(part.get("text"), str)
                     ):
                         new_text = await asyncio.to_thread(
+                            run_finite_local_worker,
                             applier,
                             conversation_id,
                             part["text"],
@@ -24585,6 +24607,7 @@ class ConsoleChatController:
         compaction_ask_bypassed: bool = False,
         wake_authorization: AgentWakeAuthorization | None = None,
         chat_start_authorization: AgentChatStartAuthorization | None = None,
+        _pending_ref: list[Any] | None = None,
     ) -> ConsoleSubmitResult:
         try:
             owner_id = self.store.session_id_for_message(assistant_message_id)
@@ -24651,6 +24674,7 @@ class ConsoleChatController:
             ),
             None,
         ) if wake_authorization is None else None
+        pending = None  # TASK-33621.195: a reply row saved here, and its checkpoint
         if current_user is None and wake_authorization is not None:
             # The attempt's write was the reply row's only pre-provider save.
             try:
@@ -24697,7 +24721,16 @@ class ConsoleChatController:
                     ),
                     attempt_id=attempt_id,
                 )
-                await self.prompt_mixin_service().accept_attempt(
+                if assistant_row.persisted_message_id is None:
+                    # TASK-33621.195: this saves the reply row; give it an owner.
+                    from .console_pending_reply_checkpoint import PendingReply
+                    pending = PendingReply(
+                        self, owner_id, assistant_message_id, preparation_id,
+                        route=route, prefill=prefill, turn_context=turn_context,
+                        prefill_from_one_shot=prefill_from_one_shot, attempt_id=attempt_id,
+                        skill_bindings=skill_bindings, sent_messages=provider_messages,
+                    )
+                saved = await self.prompt_mixin_service().accept_attempt(
                     owner_id,
                     batch,
                     observed_revision=mixin_observation_revision,
@@ -24706,7 +24739,12 @@ class ConsoleChatController:
                         ConsoleRequestRoute.EDIT,
                         ConsoleRequestRoute.CONTINUE,
                     },
+                    **({} if pending is None else pending.accept_kwargs()),
                 )
+                if pending is not None:
+                    before_provider_dispatch = pending.adopt(saved, before_provider_dispatch)
+                    if _pending_ref is not None:
+                        _pending_ref.append(pending)
             except MixinSnapshotUnavailableError:  # TASK-41137: a close is not a save failure.
                 if self._disposed or owner_id in self._session_close_generations or not any(
                     s.id == owner_id for s in self.store.sessions()
@@ -24717,6 +24755,10 @@ class ConsoleChatController:
                     assistant_message_id=assistant_message_id,
                     visible_copy="Mix-in attempt could not be saved; response was not sent.",
                 )
+            except ConsoleDispatchOwnerExistsError:  # TASK-33621.195: another window's reply
+                from .console_pending_reply_checkpoint import refuse_held_elsewhere
+
+                return refuse_held_elsewhere(self, owner_id, assistant_message_id)
         # Cost-ticker PR3: record this send's payload-fingerprint baseline at
         # the single dispatch choke point covering BOTH the direct-provider
         # and agent paths (they branch further down). Two boundaries are
@@ -24944,6 +24986,11 @@ class ConsoleChatController:
                 turn_context.workspace_roots
             )
         self._active_assistant_message_ids[owner_id] = assistant_message_id
+        from .console_effective_access import RunAccess
+
+        self._run_access[owner_id] = RunAccess(
+            turn_context.tool_policy_profile_id, None, None, None, None
+        )
         self._active_stream_tasks[owner_id] = active_task
         self._stop_requested = False
         self._active_citation_repair_sessions[owner_id] = citation_repair_session
@@ -25078,6 +25125,14 @@ class ConsoleChatController:
 
                 stream_signals.provider_dispatch_callback = mark_native_dispatch
 
+            self._run_access[owner_id] = RunAccess(
+                turn_context.tool_policy_profile_id,
+                (),
+                False,
+                False,
+                local=False,
+                direct=True,
+            )
             return await self._run_direct_provider_reply(
                 reasoning_prefill=turn_context.reasoning_prefill,
                 resolution=resolution,
@@ -25107,6 +25162,10 @@ class ConsoleChatController:
                     skill_bindings,
                 ),
             )
+        except ConsoleDispatchSettlementError:
+            if pending is None or pending.checkpoint is None:
+                raise
+            return pending.settlement_failed()  # TASK-33621.195
         except asyncio.CancelledError:
             cancel_event = self._active_cancel_events.get(owner_id)
             recovery = self.store.dispatch_recovery_for_session(owner_id)
@@ -25150,6 +25209,8 @@ class ConsoleChatController:
                 return await PreProviderSetupStop(
                     self, assistant_message_id, cancel_event
                 ).settle(owner_id)
+            if pending is not None:
+                pending.cancelled()  # TASK-33621.195: unsettled, so to recovery
             raise
         finally:
             self._trace_last_provider_activity = time.monotonic()
@@ -25160,6 +25221,7 @@ class ConsoleChatController:
                 == assistant_message_id
             ):
                 self._active_stream_tasks.pop(owner_id, None)
+                self._run_access.pop(owner_id, None)
                 self._active_assistant_message_ids.pop(owner_id, None)
                 with self._active_workspace_roots_lock:
                     self._active_workspace_roots_by_session.pop(owner_id, None)
@@ -27609,6 +27671,7 @@ class ConsoleChatController:
         turn_context: ConsoleTurnExecutionContext | None = None,
     ) -> CharacterEmoteRunSnapshot | None:
         """Read and revalidate one immutable character-emote run authority."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         frozen = turn_context.character_authority if turn_context is not None else None
         initial = (
@@ -27638,6 +27701,7 @@ class ConsoleChatController:
             if authority.local_character_id is not None and repository is not None:
                 try:
                     graph = await asyncio.to_thread(
+                        run_finite_local_worker,
                         repository.get_active_actor_pack,
                         "character",
                         authority.local_character_id,

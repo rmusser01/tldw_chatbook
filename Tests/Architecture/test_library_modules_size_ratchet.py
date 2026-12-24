@@ -156,7 +156,10 @@ _BUDGETS: dict[str, int] = {
     # branch next trips the check. Pinned at their exact measured line
     # counts (`len(path.read_text(encoding="utf-8").splitlines())`, this
     # file's own `_measure` expression), no headroom.
-    "tldw_chatbook/UI/Library_Modules/library_character_repair_controller.py": 518,
+    # owner decision 2026-10-04 (expand limits), 2026-12-15: TASK-34100.16.1.5
+    # review r2 +12: the repair dialog's refresh and repair run through
+    # run_finite_local_worker (518 -> 530, measured).
+    "tldw_chatbook/UI/Library_Modules/library_character_repair_controller.py": 530,
     "tldw_chatbook/UI/Library_Modules/library_collections_capture_controller.py": 699,
     # 2026-11-13, TASK-40328: the entry load repaints the capture panes in
     # place (``_sync_library_collections_capture_panes``): 1689 -> 1698
@@ -1281,7 +1284,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-03, TASK-34000.30 N-35 fix round 1 (same owner decision): a
     # failed Apply names the stale review's own Check again, and a
     # re-projected review keeps its activated flag: 2604 -> 2627 (measured).
-    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2627,
+    # 2026-12-07, TASK-41605 (PR #3610 rebased onto dev): 2627 -> 2641 (+14 for lazy runtime imports).
+    "tldw_chatbook/UI/Library_Modules/library_notes_sync_controller.py": 2641,
     "tldw_chatbook/UI/Library_Modules/library_prompt_browse_controller.py": 281,
     # 2026-09-05, wave-6 task 2 (prompts controller PR, series 2/3): born
     # governed the moment this file existed (task-31203 AC#4's glob-based
@@ -1570,7 +1574,9 @@ _SLACK_TOLERANCE_LINES = 50
 # contort code): Home's read-it-later link lands on the Read later set --
 # ``_apply_navigation_context_state`` reads ``browse_subview`` into
 # ``_pending_library_read_later_review``: 841 -> 848 (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 848
+# 2026-12-12, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the character authority read runs through
+# run_finite_local_worker: +3 -> 851 (rebased onto dev).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_unavailable_navigation.py"] = 851
 
 
 # ADR-172 / TASK-32870–32872: initial exact pins for the new artifact owners.

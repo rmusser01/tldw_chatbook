@@ -1,0 +1,101 @@
+{
+  "controls": [
+    {
+      "target": "#wc-setup-briefing",
+      "tabs": 0
+    },
+    {
+      "target": "#artifacts-input-add",
+      "tabs": 0
+    },
+    {
+      "target": "#sources-create-submit",
+      "tabs": 7
+    },
+    {
+      "target": "#artifacts-input-check",
+      "tabs": 0
+    },
+    {
+      "target": "#artifacts-edit-schedule",
+      "tabs": 2
+    },
+    {
+      "target": "#briefing-schedule-kind",
+      "tabs": 0
+    },
+    {
+      "target": "#briefing-schedule-zone",
+      "tabs": 2
+    },
+    {
+      "target": "#briefing-schedule-save",
+      "tabs": 2
+    },
+    {
+      "target": "#briefing-schedule-save",
+      "tabs": 0
+    },
+    {
+      "target": "#artifacts-input-off",
+      "tabs": 1
+    },
+    {
+      "target": "#wl-tree-latest-1",
+      "tabs": 36
+    },
+    {
+      "target": "#artifacts-reader",
+      "tabs": 6
+    },
+    {
+      "target": "#scheduling-manage-briefings",
+      "tabs": 17
+    },
+    {
+      "target": "#artifacts-reader",
+      "tabs": 6
+    },
+    {
+      "target": "#artifacts-input-off",
+      "tabs": 31
+    },
+    {
+      "target": "#briefing-schedule-save",
+      "tabs": 2
+    },
+    {
+      "target": "#briefing-schedule-save",
+      "tabs": 0
+    }
+  ],
+  "calls": [
+    [
+      "llama_cpp",
+      "guide-model"
+    ],
+    [
+      "llama_cpp",
+      "guide-model"
+    ]
+  ],
+  "fetches": 2,
+  "notifications": [
+    {
+      "title": "Daily brief ready",
+      "message": "Morning Brief \u2014 Briefing text written. Watchlists \u2192 Briefings \u2192 Open latest. Use Turn off briefing to stop future runs.",
+      "source_entity_id": "1"
+    },
+    {
+      "title": "Daily brief ready",
+      "message": "Morning Brief \u2014 Briefing text written. Watchlists \u2192 Briefings \u2192 Open latest. Use Turn off briefing to stop future runs.",
+      "source_entity_id": "2"
+    }
+  ],
+  "statuses": [
+    "complete",
+    "complete"
+  ],
+  "stopped": true,
+  "retained_feed": true
+}
