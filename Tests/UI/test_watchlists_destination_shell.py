@@ -15,6 +15,7 @@ from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
 from Tests.Watchlists.waits import until
 from tldw_chatbook.Subscriptions.noise_defaults import default_ignore_selectors_text
+from tldw_chatbook.Subscriptions.watchlist_item_page import WatchlistItemPage
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.watchlists_collections_screen import (
     WatchlistsCollectionsScreen,
@@ -190,18 +191,21 @@ async def test_console_briefing_inspect_navigates_shell_to_exact_loaded_row():
             await app.handle_screen_navigation(posted[0])
             screen = app.screen
             assert isinstance(screen, WatchlistsCollectionsScreen)
-            for _ in range(200):
-                await pilot.pause(0.01)
-                pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
-                table = pane.query_one("#artifacts-table", DataTable)
-                if (
-                    (screen._selected_briefing or {}).get("id") == target["id"]
-                    and (pane.selected_briefing or {}).get("id") == target["id"]
+
+            def settled() -> bool:
+                # The pane has no table while it is being rebuilt.
+                return (screen._selected_briefing or {}).get("id") == target[
+                    "id"
+                ] and any(
+                    (pane.selected_briefing or {}).get("id") == target["id"]
                     and table.cursor_row == 1
-                ):
-                    break
-            else:
-                pytest.fail("exact briefing row and cursor did not settle")
+                    for pane in screen.query("#watchlists-artifacts-pane")
+                    for table in pane.query("#artifacts-table")
+                )
+
+            await until(pilot, settled, "the exact briefing row and cursor")
+            pane = screen.query_one("#watchlists-artifacts-pane", ArtifactsPane)
+            table = pane.query_one("#artifacts-table", DataTable)
 
             assert screen.tree_scope.watchlist_id == watchlist["id"]
             assert screen._selected_briefing["id"] == target["id"]
@@ -459,8 +463,13 @@ async def test_subscriptions_alias_preserves_watchlists_navigation_context(monke
     class FakeOutgoingScreen:
         screen_name = "home"
 
+        def refresh(self, **_kwargs):
+            """The tab change refreshes the app's current screen."""
+
     async def fake_switch_screen(screen):
         switched_screens.append(screen)
+        # Navigation counts as landed only once the target tops the stack.
+        app._screen_stack[:] = [screen]
 
     monkeypatch.setattr(
         app,
@@ -1253,6 +1262,14 @@ async def test_a_real_toggle_performs_exactly_one_write(monkeypatch):
         assert Region.ITEMS in saved[0].collapsed
 
 
+async def _open_create_form(pilot, screen) -> None:
+    """Open the Sources tab's create form, waiting for each part to mount."""
+    screen.query_one("#wl-tab-sources", Button).press()
+    await until(pilot, lambda: screen.query("#sources-new-button"), "the Sources tab")
+    screen.query_one("#sources-new-button", Button).press()
+    await until(pilot, lambda: screen.query("#sources-create-name"), "the create form")
+
+
 @pytest.mark.asyncio
 async def test_a_burst_of_toggles_persists_only_the_final_state(monkeypatch):
     """A rapid burst of toggles must not interleave writes out of order —
@@ -1308,11 +1325,7 @@ async def test_bracket_toggle_preserves_in_progress_create_form_draft(request):
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
-        screen.query_one("#wl-tab-sources", Button).press()
-        await pilot.pause()
-        screen.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
-        assert screen.query("#sources-create-name"), "the create form should be open"
+        await _open_create_form(pilot, screen)
 
         # Matches the direct-assignment style Tests/Watchlists/
         # test_watchlists_sources_pane.py already uses to simulate typing:
@@ -1381,10 +1394,7 @@ async def test_bracket_toggle_preserves_a_cleared_noise_selector_field():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
-        screen.query_one("#wl-tab-sources", Button).press()
-        await pilot.pause()
-        screen.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _open_create_form(pilot, screen)
         # TASK-2302 renders the noise field only for the url family (an RSS
         # feed has no elements for a CSS rule to match), so this test has to
         # put the form in the one state the field exists in. `Select.value`
@@ -1435,10 +1445,7 @@ async def test_submitting_the_create_form_clears_the_draft():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
-        screen.query_one("#wl-tab-sources", Button).press()
-        await pilot.pause()
-        screen.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _open_create_form(pilot, screen)
 
         screen.query_one("#sources-create-name", Input).value = "Draft Name"
         await pilot.pause()
@@ -1468,10 +1475,7 @@ async def test_cancelling_the_create_form_clears_the_draft():
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
 
-        screen.query_one("#wl-tab-sources", Button).press()
-        await pilot.pause()
-        screen.query_one("#sources-new-button", Button).press()
-        await pilot.pause()
+        await _open_create_form(pilot, screen)
 
         screen.query_one("#sources-create-name", Input).value = "Draft Name"
         await pilot.pause()
@@ -1498,13 +1502,12 @@ async def test_cancelling_the_create_form_clears_the_draft():
 async def _wait_for_table_rows(
     pilot, table_id: str, screen, expected: int
 ) -> DataTable:
-    table = screen.query_one(table_id, DataTable)
-    for _ in range(30):
-        if table.row_count >= expected:
-            break
-        await pilot.pause()
-        table = screen.query_one(table_id, DataTable)
-    return table
+    await until(
+        pilot,
+        lambda: any(t.row_count >= expected for t in screen.query(table_id)),
+        f"{expected} row(s) in {table_id}",
+    )
+    return screen.query_one(table_id, DataTable)
 
 
 @pytest.mark.asyncio
@@ -1518,17 +1521,23 @@ async def test_bracket_toggle_preserves_loaded_sources_items_and_rules_tables():
         screen._controller.list_sources = AsyncMock(
             return_value=[{"id": "s1", "name": "Feed One", "source_type": "rss"}]
         )
-        screen._controller.list_items = AsyncMock(
-            return_value=[
-                {
-                    "id": "i1",
-                    "title": "Item One",
-                    "source_name": "Feed One",
-                    # The real backend always carries a status; without one the
-                    # reader-set filter (TASK-3072) legitimately hides the row.
-                    "status": "new",
-                }
-            ]
+        screen._controller.list_reader_items_page = AsyncMock(
+            return_value=WatchlistItemPage(
+                items=(
+                    {
+                        "id": "i1",
+                        "title": "Item One",
+                        "source_name": "Feed One",
+                        # The real backend always carries a status; without one the
+                        # reader-set filter (TASK-3072) legitimately hides the row.
+                        "status": "new",
+                    },
+                ),
+                has_more=False,
+                snapshot_max_item_id=1,
+                snapshot_count=1,
+                next_cursor=None,
+            )
         )
         screen._controller.list_alert_rules = AsyncMock(
             return_value=[
@@ -1565,12 +1574,15 @@ async def test_bracket_toggle_preserves_loaded_sources_items_and_rules_tables():
         from tldw_chatbook.UI.Watchlists_Modules.article_list import ArticleListPane
 
         screen.query_one("#wl-tab-items", Button).press()
-        await pilot.pause()
+        await until(
+            pilot,
+            lambda: any(
+                pane.displayed_items()
+                for pane in screen.query("#watchlists-items-pane")
+            ),
+            "the items list",
+        )
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-        for _ in range(40):
-            await pilot.pause()
-            if pane.displayed_items():
-                break
         assert len(pane.displayed_items()) == 1, "items list never loaded its one row"
 
         await pilot.press("[")
@@ -2018,6 +2030,32 @@ def _running_run_row() -> dict[str, Any]:
     }
 
 
+async def _open_runs_tab(pilot, screen) -> None:
+    """Open Runs and wait for its own load, which replaces the pane's rows."""
+    before = screen._runs_refresh_generation
+    screen.active_section = "runs"
+    await until(
+        pilot,
+        lambda: (
+            screen.query("#watchlists-runs-pane")
+            and screen._runs_refresh_generation > before
+            and screen._pending_runs_refresh_generation is None
+        ),
+        "the Runs pane and its load",
+    )
+    # The rows it assigned are drawn on the pane's next refresh.
+    await pilot.pause()
+
+
+def _retryable_failed_run_row() -> dict[str, Any]:
+    """The one kind of run that offers Re-run: failed, for a retryable reason."""
+    return {
+        **_running_run_row(),
+        "status": "failed",
+        "stats": {"failure_category": "connection_failure"},
+    }
+
+
 @pytest.mark.asyncio
 async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
     """`RunsPane.run_poll` ticks once a second for 60 ticks.
@@ -2098,7 +2136,16 @@ async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
 
 
 @pytest.mark.asyncio
-async def test_moving_the_tree_disarms_run_actions_selected_before_the_move():
+@pytest.mark.parametrize(
+    ("run", "button"),
+    [
+        pytest.param(_running_run_row(), "#runs-cancel-button", id="cancel"),
+        pytest.param(_retryable_failed_run_row(), "#runs-rerun-button", id="rerun"),
+    ],
+)
+async def test_moving_the_tree_disarms_run_actions_selected_before_the_move(
+    run, button
+):
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
         TreeScope,
         TreeScopeChanged,
@@ -2110,31 +2157,29 @@ async def test_moving_the_tree_disarms_run_actions_selected_before_the_move():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.active_section = "runs"
-        await pilot.pause(0.2)
+        await until(pilot, lambda: screen._tree_watchlists, "the opening tree load")
+        await _open_runs_tab(pilot, screen)
 
         runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
-        runs_pane.runs = [_running_run_row()]
+        runs_pane.runs = [run]
         await pilot.pause()
         runs_pane.select_run_by_id("run-1")
         await pilot.pause()
 
-        cancel = screen.query_one("#runs-cancel-button", Button)
-        rerun = screen.query_one("#runs-rerun-button", Button)
-        assert not cancel.disabled, "precondition: a running run arms Cancel"
-        assert not rerun.disabled, "precondition: a selected run arms Re-run"
+        assert not screen.query_one(button, Button).disabled, (
+            f"precondition: the selected run arms {button}"
+        )
 
         screen.post_message(
             TreeScopeChanged(TreeScope(kind="watchlist", watchlist_id=1))
         )
-        await pilot.pause()
-
-        cancel = screen.query_one("#runs-cancel-button", Button)
-        rerun = screen.query_one("#runs-rerun-button", Button)
-        assert cancel.disabled, (
-            "Cancel must not stay armed on a run the tree navigated away from"
+        await until(
+            pilot,
+            lambda: any(b.disabled for b in screen.query(button).results(Button)),
+            f"{button} to disarm on a run the tree navigated away from",
         )
-        assert rerun.disabled
+        pane = screen.query_one("#watchlists-runs-pane", RunsPane)
+        assert pane.selected_run is None, "the move must clear the pane's own selection"
 
 
 @pytest.mark.asyncio
@@ -2152,11 +2197,7 @@ async def test_rerun_busy_state_survives_a_mounted_runs_pane_rebuild():
         return {"status": "completed", "found_count": 7, "processed_count": 3}
 
     async with host.run_test(size=(180, 50)) as pilot:
-        screen.active_section = "runs"
-        for _ in range(40):
-            await pilot.pause()
-            if screen.query("#watchlists-runs-pane"):
-                break
+        await _open_runs_tab(pilot, screen)
 
         run = {
             "id": "local:watchlist_run:5",
@@ -2164,27 +2205,25 @@ async def test_rerun_busy_state_survives_a_mounted_runs_pane_rebuild():
             "backend": "local",
             "source_id": 5,
             "source_title": "Feed [five]",
-            "status": "completed",
+            "status": "failed",
+            "stats": {"failure_category": "connection_failure"},
         }
         pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         pane.runs = [run]
         await pilot.pause()
         pane.select_run_by_id(run["id"])
-        for _ in range(40):
-            await pilot.pause()
-            if screen.selected_run is not None:
-                break
+        await until(
+            pilot, lambda: screen.selected_run is not None, "the run to be selected"
+        )
 
         screen._controller.launch_run = AsyncMock(side_effect=launch)
         screen._request_runs_refresh = Mock()
         app.notify.reset_mock()
         pane.query_one("#runs-rerun-button", Button).press()
-        for _ in range(40):
-            await pilot.pause()
-            if started.is_set():
-                break
+        await until(
+            pilot, lambda: started.is_set(), "the gated Re-run to reach launch_run"
+        )
 
-        assert started.is_set(), "the gated Re-run must have reached launch_run"
         button = pane.query_one("#runs-rerun-button", Button)
         assert str(button.label) == "Re-running..."
         assert button.disabled
@@ -2196,28 +2235,24 @@ async def test_rerun_busy_state_survives_a_mounted_runs_pane_rebuild():
 
         old_pane = pane
         screen.active_section = "sources"
-        for _ in range(40):
-            await pilot.pause()
-            if not screen.query("#watchlists-runs-pane"):
-                break
-        screen.active_section = "runs"
-        for _ in range(40):
-            await pilot.pause()
-            if screen.query("#watchlists-runs-pane"):
-                pane = screen.query_one("#watchlists-runs-pane", RunsPane)
-                if pane is not old_pane:
-                    break
-
+        await until(
+            pilot,
+            lambda: not screen.query("#watchlists-runs-pane"),
+            "the Runs pane to go",
+        )
+        await _open_runs_tab(pilot, screen)
+        pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         assert pane is not old_pane, "the section swap must replace RunsPane"
         rebuilt_button = pane.query_one("#runs-rerun-button", Button)
         assert str(rebuilt_button.label) == "Re-running..."
         assert rebuilt_button.disabled
 
         release.set()
-        for _ in range(40):
-            await pilot.pause()
-            if screen._request_runs_refresh.call_count:
-                break
+        await until(
+            pilot,
+            lambda: screen._request_runs_refresh.call_count,
+            "the re-run to finish",
+        )
 
         assert screen._checks_in_flight == set()
         assert screen._reruns_in_flight == set()
@@ -2287,24 +2322,23 @@ async def test_unmounting_during_rerun_cleans_state_without_refreshing():
 
 
 @pytest.mark.asyncio
-async def test_external_local_check_now_paints_the_selected_run_as_checking():
+async def test_external_local_check_now_paints_the_selected_run_as_checking(
+    monkeypatch,
+):
     app = _build_test_app()
     screen = WatchlistsCollectionsScreen(app)
     host = WatchlistsContextHarness(screen)
     started = asyncio.Event()
     release = asyncio.Event()
 
-    async def check_now(**kwargs):
+    async def accept_checks(source_ids):
+        assert source_ids == [5]
         started.set()
         await release.wait()
-        return {"status": "completed"}
+        return [{"run_id": 6}]
 
     async with host.run_test(size=(180, 50)) as pilot:
-        screen.active_section = "runs"
-        for _ in range(40):
-            await pilot.pause()
-            if screen.query("#watchlists-runs-pane"):
-                break
+        await _open_runs_tab(pilot, screen)
 
         run = {
             "id": "local:watchlist_run:5",
@@ -2312,18 +2346,24 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
             "backend": "local",
             "source_id": 5,
             "source_title": "Feed five",
-            "status": "completed",
+            "status": "failed",
+            "stats": {"failure_category": "connection_failure"},
         }
         pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         pane.runs = [run]
         await pilot.pause()
         pane.select_run_by_id(run["id"])
-        for _ in range(40):
-            await pilot.pause()
-            if screen.selected_run is not None:
-                break
+        await until(
+            pilot, lambda: screen.selected_run is not None, "the run to be selected"
+        )
 
-        screen._controller.check_now = AsyncMock(side_effect=check_now)
+        monkeypatch.setattr(
+            app.watchlists_operation_coordinator, "accept_checks", accept_checks
+        )
+        wait_for_terminal_run = AsyncMock(return_value={"status": "completed"})
+        monkeypatch.setattr(
+            app.local_watchlists_service, "wait_for_terminal_run", wait_for_terminal_run
+        )
         screen.post_message(
             CheckNowRequested(
                 {
@@ -2333,21 +2373,19 @@ async def test_external_local_check_now_paints_the_selected_run_as_checking():
                 }
             )
         )
-        for _ in range(40):
-            await pilot.pause()
-            if started.is_set():
-                break
+        await until(
+            pilot,
+            lambda: started.is_set(),
+            "the gated Check now to reach the coordinator",
+        )
 
-        assert started.is_set(), "the gated Check now must reach the controller"
         button = pane.query_one("#runs-rerun-button", Button)
         assert str(button.label) == "Checking..."
         assert button.disabled
 
         release.set()
-        for _ in range(40):
-            await pilot.pause()
-            if not screen._checks_in_flight:
-                break
+        await until(pilot, lambda: not screen._checks_in_flight, "the check to finish")
+        wait_for_terminal_run.assert_awaited_once_with(6)
         assert str(button.label) == "Re-run source"
         assert not button.disabled
 
@@ -2609,7 +2647,9 @@ async def test_rerun_reports_a_returned_failed_status():
     )
 
     app.notify.assert_called_once_with(
-        "Re-run failed: Feed [five] — source denied",
+        # The stored error is not shown: it can carry a URL or a credential.
+        "Re-run failed: Feed [five] — Watchlists source check failed. "
+        "Review the source configuration before trying again.",
         severity="error",
         markup=False,
     )
@@ -3258,10 +3298,9 @@ async def _sources_tab(pilot, host):
     """Put the screen on the Sources tab with its pane mounted."""
     screen = host.screen_stack[-1]
     screen.active_section = "sources"
-    for _ in range(200):
-        await pilot.pause(0.01)
-        if screen.query("#watchlists-sources-pane"):
-            break
+    await until(
+        pilot, lambda: screen.query("#watchlists-sources-pane"), "the Sources pane"
+    )
     return screen, screen.query_one("#watchlists-sources-pane", SourcesPane)
 
 
@@ -3287,13 +3326,10 @@ async def test_a_background_snapshot_lands_in_place_without_rebuilding_the_pane(
         screen, pane = await _sources_tab(pilot, host)
 
         attach = screen.query_one("#wc-attach-to-console", Button)
-        for _ in range(200):
-            await pilot.pause(0.01)
-            if screen._wc_loaded and not attach.disabled:
-                break
-        assert not attach.disabled, (
-            "precondition: the real snapshot resolved populated, so Stage is "
-            "armed before the failing snapshot below lands"
+        await until(
+            pilot,
+            lambda: screen._wc_loaded and not attach.disabled,
+            "the real snapshot to arm Stage, before the failing one below",
         )
         assert not screen.query("#wc-service-error")
 
@@ -3514,33 +3550,29 @@ async def test_a_background_tree_reload_updates_the_first_run_copy_in_place():
         screen.active_section = "overview"
         await pilot.pause(0.2)
 
-        overview = None
-        for _ in range(300):
-            await pilot.pause(0.01)
-            overview = screen.query_one("#watchlists-overview-pane", OverviewPane)
-            if overview.query("#overview-first-run-body"):
-                break
-        body = str(overview.query_one("#overview-first-run-body").renderable)
-        assert "a watchlist is a folder of feeds" in body.lower(), (
-            f"precondition: a profile with no watchlists gets the 'make one' "
-            f"copy; it renders {body!r}"
+        def body_says(text: str) -> bool:
+            return any(
+                text in str(body.renderable).lower()
+                for body in screen.query("#overview-first-run-body").results(Static)
+            )
+
+        await until(
+            pilot,
+            lambda: body_says("a watchlist is a folder of feeds"),
+            "a profile with no watchlists to get the 'make one' copy",
         )
 
         app.watchlist_bundle_service.create("Morning AI Brief")
         screen._load_tree_data()
-        for _ in range(300):
-            await pilot.pause(0.01)
-            overview = screen.query_one("#watchlists-overview-pane", OverviewPane)
-            if overview.watchlist_count:
-                break
-
+        # The pane redraws after it is given the count, so wait for the copy.
+        await until(
+            pilot,
+            lambda: body_says("no sources yet"),
+            "a user with a watchlist to be told their next step is a SOURCE",
+        )
+        overview = screen.query_one("#watchlists-overview-pane", OverviewPane)
         assert overview.watchlist_count == 1, (
             "the tree reload must push the new count into the live pane"
-        )
-        body = str(overview.query_one("#overview-first-run-body").renderable)
-        assert "no sources yet" in body.lower(), (
-            f"a user who already has a watchlist must be told their next step "
-            f"is a SOURCE; it renders {body!r}"
         )
 
 
@@ -3966,7 +3998,6 @@ async def test_section_loader_results_landing_in_the_mount_window_still_paint():
     test that only covered the deep-link's own section would let the other five
     rot.
     """
-    from tldw_chatbook.Subscriptions.watchlist_item_page import WatchlistItemPage
     from tldw_chatbook.UI.Watchlists_Modules.artifacts_pane import ArtifactsPane
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
         TreeScope,
