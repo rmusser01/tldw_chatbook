@@ -3079,15 +3079,19 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     # retry repeats the same long reply). Prose before the call is kept. The
     # summary is for the model and the run log; each consumer adds its advice.
     if text != (turn.text or ""):
+        summary = (
+            f"The reply from provider '{state.active_provider}' model "
+            f"'{config.model}' stopped partway through a tool call, usually "
+            "at its output limit, so the call did not run"
+        )
         state.add(
             STEP_ERROR,
-            summary=(
-                f"The reply from provider '{state.active_provider}' model "
-                f"'{config.model}' stopped partway through a tool call, usually "
-                "at its output limit, so the call did not run"
-            ),
+            summary=summary,
             status=RunTerminationReason.REPLY_CUT_OFF.value,  # the Console shows it
         )
+        # Round 15: the run log explains the stop, as the other stops' do; the
+        # cut turn itself gets no record, so its fragment stays unsearchable.
+        _emit_record(deps, "error", content=summary, status=RUN_STUCK)
         return _loop_outcome(
             state,
             RUN_STUCK,

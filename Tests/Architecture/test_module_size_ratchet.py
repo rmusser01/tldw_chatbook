@@ -2492,7 +2492,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, TASK-48402 review round 14: +3, exact. The stop summaries'
     # user-only tails are imported from agent_models (+2), and the cut-off
     # error step is marked so the Console shows one explanation (+1).
-    "tldw_chatbook/Agents/agent_runtime.py": 4359,
+    # 2026-12-24, TASK-48402 review round 15: +4, exact. The cut-off stop
+    # writes its error to the run log, as the other stops do.
+    "tldw_chatbook/Agents/agent_runtime.py": 4363,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
