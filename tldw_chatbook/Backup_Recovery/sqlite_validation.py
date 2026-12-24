@@ -25,8 +25,8 @@ from tldw_chatbook.DB.recovery_sqlite import (
 )
 
 _PROGRESS_INTERVAL = 1000
-# A candidate is allowed a fixed amount of work plus a rate per byte it occupies
-# on disk, so a valid file is not refused for being large and a hostile one is
+# A candidate is allowed a fixed amount of work plus a rate per byte of its file
+# length, so a valid file is not refused for being large and a hostile one is
 # stopped in time proportional to its size. The densest shapes measured (link
 # tables, rows of 30 CHECKed flags) needed 2.6 steps and 60 ns per byte for one
 # check; real databases need far less. The steps are for one check, the time for
@@ -150,7 +150,7 @@ def _refuse_sidecar(candidate, suffix):
 
 
 def _candidate_bytes(connection):
-    """Return the candidate's size, and never more than it occupies on disk.
+    """Return the candidate's size, and never more than the length of its files.
 
     SQLite refuses a header that claims more pages than the file holds, but it
     believes any size recorded in a WAL.
