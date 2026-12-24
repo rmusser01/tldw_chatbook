@@ -85,7 +85,12 @@ class _ReturnButton(Button):
     """The one "Return to results" control; its owner does the work."""
 
     def __init__(self, owner: EvidenceReturns) -> None:
-        super().__init__("Return to results", id="library-return-results", compact=True)
+        super().__init__(
+            "Return to results",
+            id="library-return-results",
+            compact=True,
+            tooltip="Go back to the search result you opened this from.",
+        )
         self._owner = owner
         # The same button survives a fast round trip, and a previous press's
         # active animation would silently swallow the next click.
