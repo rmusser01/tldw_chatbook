@@ -1,10 +1,13 @@
 //! Ratatui Logs destination view (ADR-385 Rule 5 Step 3).
 //!
 //! Pure UI state + rendering: owns only transient client-side state (focus,
-//! scroll position, follow-tail, error-jump cursor, filter input draft, and
-//! transient notice banner) per ADR-385 Rule 4 ("Where state lives"). All
-//! colors, destination metadata, level chips, and key bindings come from the
-//! generated `ShellContract` (Rule 7).
+//! scroll position, viewport height, follow-tail, error-jump cursor, filter
+//! input draft, pending clipboard text, and expiring notice banner) per
+//! ADR-385 Rule 4 ("Where state lives"). All colors, destination metadata,
+//! level chips, and key bindings come from the generated `ShellContract`
+//! (Rule 7).
+
+use std::time::{Duration, Instant};
 
 use ratatui::{
     crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers},
@@ -21,6 +24,13 @@ use crate::protocol::{
     MAX_LOGS_FILTER_TEXT_CHARS,
 };
 
+/// Default lifetime for transient status notices.
+pub const DEFAULT_NOTICE_TTL: Duration = Duration::from_secs(5);
+
+/// Maximum UTF-8 bytes sent via terminal OSC 52 clipboard sequence (~74 KiB
+/// raw => ~99 KiB base64, safely below the 100 KiB limit of common terminals).
+pub const MAX_OSC52_CLIPBOARD_BYTES: usize = 74 * 1024;
+
 /// Action the Logs view asks the event loop / transport layer to execute.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogsUiIntent {
@@ -35,6 +45,33 @@ pub enum LogsUiIntent {
 pub struct TransientNotice {
     pub text: String,
     pub is_error: bool,
+    pub expires_at: Option<Instant>,
+}
+
+impl TransientNotice {
+    pub fn info(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: false,
+            expires_at: Some(Instant::now() + DEFAULT_NOTICE_TTL),
+        }
+    }
+
+    pub fn error(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            is_error: true,
+            expires_at: Some(Instant::now() + DEFAULT_NOTICE_TTL),
+        }
+    }
+
+    pub fn sticky(text: impl Into<String>, is_error: bool) -> Self {
+        Self {
+            text: text.into(),
+            is_error,
+            expires_at: None,
+        }
+    }
 }
 
 /// Client-side state for the ratatui Logs view.
@@ -43,13 +80,14 @@ pub struct LogsViewState {
     pub snapshot: Option<LogsSnapshotResponse>,
     pub filter_focused: bool,
     pub filter_draft: String,
+    pub viewport_height: usize,
     pub scroll_offset: usize,
     pub follow_tail: bool,
     pub selected_error_pos: Option<usize>,
     pub latest_known_revision: u64,
     pub pending_reconcile: bool,
     pub notice: Option<TransientNotice>,
-    pub last_copied_text: Option<String>,
+    pub pending_clipboard_text: Option<String>,
 }
 
 impl Default for LogsViewState {
@@ -58,13 +96,14 @@ impl Default for LogsViewState {
             snapshot: None,
             filter_focused: false,
             filter_draft: String::new(),
+            viewport_height: 20,
             scroll_offset: 0,
             follow_tail: true,
             selected_error_pos: None,
             latest_known_revision: 0,
             pending_reconcile: false,
             notice: None,
-            last_copied_text: None,
+            pending_clipboard_text: None,
         }
     }
 }
@@ -72,6 +111,36 @@ impl Default for LogsViewState {
 impl LogsViewState {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Maximum top-row scroll offset for the current snapshot and viewport height.
+    pub fn max_scroll_offset(&self) -> usize {
+        let total = self.snapshot.as_ref().map_or(0, |s| s.rendered.len());
+        total.saturating_sub(self.viewport_height.max(1))
+    }
+
+    /// Update viewport height (in log rows) prior to or during rendering so
+    /// scroll bounds match the visible screen with zero dead zone.
+    pub fn set_viewport_height(&mut self, rows: usize) {
+        self.viewport_height = rows.max(1);
+        let max_scroll = self.max_scroll_offset();
+        if self.follow_tail || self.scroll_offset > max_scroll {
+            self.scroll_offset = max_scroll;
+        }
+    }
+
+    /// Expire the transient notice once its deadline has elapsed.
+    pub fn expire_notice_if_needed(&mut self, now: Instant) {
+        if let Some(notice) = &self.notice {
+            if notice.expires_at.is_some_and(|exp| now >= exp) {
+                self.notice = None;
+            }
+        }
+    }
+
+    /// Take pending clipboard text (if any) so the terminal loop can emit OSC 52.
+    pub fn take_pending_clipboard(&mut self) -> Option<String> {
+        self.pending_clipboard_text.take()
     }
 
     /// Apply a fresh authoritative snapshot from the host.
@@ -90,19 +159,18 @@ impl LogsViewState {
             }
         }
 
-        let total_rows = snapshot.rendered.len();
-        if self.follow_tail {
-            self.scroll_offset = total_rows.saturating_sub(1);
-        } else if total_rows == 0 {
-            self.scroll_offset = 0;
-        } else if self.scroll_offset >= total_rows {
-            self.scroll_offset = total_rows - 1;
+        let max_scroll = snapshot
+            .rendered
+            .len()
+            .saturating_sub(self.viewport_height.max(1));
+        if self.follow_tail || self.scroll_offset > max_scroll {
+            self.scroll_offset = max_scroll;
         }
 
         self.snapshot = Some(snapshot);
     }
 
-    /// Apply a command reply from the host (updating snapshot, copy notice, or refusal).
+    /// Apply a command reply from the host (updating snapshot, copy payload, or refusal).
     pub fn apply_command_response(&mut self, response: LogsCommandResponse) {
         self.latest_known_revision = self.latest_known_revision.max(response.revision);
         if let Some(snapshot) = response.snapshot {
@@ -110,25 +178,29 @@ impl LogsViewState {
         }
         if let Some(copy) = response.copy {
             if copy.ok {
-                self.last_copied_text = Some(copy.text);
+                let (clipped, was_clipped) =
+                    clip_utf8_to_bytes(&copy.text, MAX_OSC52_CLIPBOARD_BYTES);
+                self.pending_clipboard_text = Some(clipped.to_string());
+                let notice_text = if was_clipped {
+                    format!(
+                        "{} (OSC 52 clipboard capped at {} KiB)",
+                        copy.notice,
+                        MAX_OSC52_CLIPBOARD_BYTES / 1024
+                    )
+                } else {
+                    copy.notice
+                };
+                self.notice = Some(TransientNotice::info(notice_text));
+            } else {
+                self.notice = Some(TransientNotice::error(copy.notice));
             }
-            self.notice = Some(TransientNotice {
-                text: copy.notice,
-                is_error: !copy.ok,
-            });
         } else if !response.accepted {
             let reason = response
                 .reason
                 .unwrap_or_else(|| format!("{} refused by host", response.action));
-            self.notice = Some(TransientNotice {
-                text: reason,
-                is_error: true,
-            });
+            self.notice = Some(TransientNotice::error(reason));
         } else if response.action == "report_bug" {
-            self.notice = Some(TransientNotice {
-                text: "Bug report dialog requested".to_string(),
-                is_error: false,
-            });
+            self.notice = Some(TransientNotice::info("Bug report dialog requested"));
         }
     }
 
@@ -156,10 +228,7 @@ impl LogsViewState {
         let errors = &snap.error_row_indices;
         if errors.is_empty() {
             self.selected_error_pos = None;
-            self.notice = Some(TransientNotice {
-                text: "No error lines in current view".to_string(),
-                is_error: false,
-            });
+            self.notice = Some(TransientNotice::info("No error lines in current view"));
             return;
         }
         let next_pos = match self.selected_error_pos {
@@ -179,41 +248,50 @@ impl LogsViewState {
             }
         };
         self.selected_error_pos = Some(next_pos);
-        self.follow_tail = false;
-        self.scroll_offset = errors[next_pos];
-        self.notice = Some(TransientNotice {
-            text: format!("Error {} of {}", next_pos + 1, errors.len()),
-            is_error: false,
-        });
+        let row_idx = errors[next_pos];
+        let max_scroll = self.max_scroll_offset();
+        // Keep the jumped error row visible inside the viewport.
+        let view = self.viewport_height.max(1);
+        if row_idx < self.scroll_offset {
+            self.scroll_offset = row_idx;
+        } else if row_idx >= self.scroll_offset + view {
+            self.scroll_offset = row_idx.saturating_sub(view - 1).min(max_scroll);
+        }
+        self.follow_tail = self.scroll_offset >= max_scroll;
+        self.notice = Some(TransientNotice::info(format!(
+            "Error {} of {}",
+            next_pos + 1,
+            errors.len()
+        )));
     }
 
     /// Scroll vertically by `delta` rows (negative scrolls up, positive scrolls down).
     pub fn scroll_by(&mut self, delta: isize) {
-        let total = self.snapshot.as_ref().map_or(0, |s| s.rendered.len());
-        if total == 0 {
-            self.scroll_offset = 0;
-            return;
-        }
-        let max_idx = total - 1;
+        let max_scroll = self.max_scroll_offset();
         let next = if delta < 0 {
             self.scroll_offset.saturating_sub(delta.unsigned_abs())
         } else {
             self.scroll_offset
                 .saturating_add(delta as usize)
-                .min(max_idx)
+                .min(max_scroll)
         };
         self.scroll_offset = next;
-        self.follow_tail = next == max_idx;
+        self.follow_tail = next >= max_scroll;
     }
 
-    /// Handle one keyboard event using bindings from `ShellContract`.
+    /// Handle one keyboard event using generated bindings from `ShellContract`,
+    /// plus client-local viewport navigation keys (`Up`/`Down`/`j`/`k`/`PageUp`/`PageDown`/`g`/`G`,
+    /// `Y` copy all, `b` report bug, `r` refresh, `q`/`Ctrl+C` quit in Step 3 standalone mode).
     pub fn handle_key_event(&mut self, key: KeyEvent, contract: &ShellContract) -> LogsUiIntent {
         if key.kind == KeyEventKind::Release {
             return LogsUiIntent::None;
         }
 
-        // Global quit shortcut (from shell_contract.keybindings.global, e.g. ctrl+q).
-        if matches_binding_key(&key, quit_shortcut(contract)) {
+        // Global quit shortcut (from shell_contract.keybindings.global, e.g. ctrl+q)
+        // plus Ctrl+C in Step 3 standalone raw mode (Step 4 hands Ctrl+C signals to the host per Rule 2/3).
+        if matches_binding_key(&key, quit_shortcut(contract))
+            || (key.code == KeyCode::Char('c') && key.modifiers.contains(KeyModifiers::CONTROL))
+        {
             return LogsUiIntent::Quit;
         }
 
@@ -229,7 +307,7 @@ impl LogsViewState {
             }
         }
 
-        // Secondary client navigation & convenience keys.
+        // Client-local viewport navigation & Step 3 convenience keys (not part of LogsWindow.BINDINGS).
         match (key.code, key.modifiers) {
             (KeyCode::Char('q'), KeyModifiers::NONE) => LogsUiIntent::Quit,
             (KeyCode::Char('Y'), KeyModifiers::SHIFT | KeyModifiers::NONE) => {
@@ -250,22 +328,23 @@ impl LogsViewState {
                 LogsUiIntent::None
             }
             (KeyCode::PageUp, _) => {
-                self.scroll_by(-10);
+                let page = self.viewport_height.max(1) as isize;
+                self.scroll_by(-page);
                 LogsUiIntent::None
             }
             (KeyCode::PageDown, _) => {
-                self.scroll_by(10);
+                let page = self.viewport_height.max(1) as isize;
+                self.scroll_by(page);
                 LogsUiIntent::None
             }
             (KeyCode::Home | KeyCode::Char('g'), KeyModifiers::NONE) => {
-                self.follow_tail = false;
                 self.scroll_offset = 0;
+                self.follow_tail = self.max_scroll_offset() == 0;
                 LogsUiIntent::None
             }
             (KeyCode::End | KeyCode::Char('G'), _) => {
-                let total = self.snapshot.as_ref().map_or(0, |s| s.rendered.len());
+                self.scroll_offset = self.max_scroll_offset();
                 self.follow_tail = true;
-                self.scroll_offset = total.saturating_sub(1);
                 LogsUiIntent::None
             }
             _ => LogsUiIntent::None,
@@ -293,10 +372,9 @@ impl LogsViewState {
                     return LogsUiIntent::None;
                 }
                 if self.filter_draft.chars().count() >= MAX_LOGS_FILTER_TEXT_CHARS {
-                    self.notice = Some(TransientNotice {
-                        text: format!("Filter capped at {MAX_LOGS_FILTER_TEXT_CHARS} characters"),
-                        is_error: true,
-                    });
+                    self.notice = Some(TransientNotice::error(format!(
+                        "Filter capped at {MAX_LOGS_FILTER_TEXT_CHARS} characters"
+                    )));
                     return LogsUiIntent::None;
                 }
                 self.filter_draft.push(ch);
@@ -334,6 +412,97 @@ impl LogsViewState {
             }
         }
     }
+}
+
+/// Strip ANSI/OSC escape sequences and C0/C1 control characters from untrusted
+/// log display lines so log content can never inject terminal commands.
+pub fn sanitize_display_line(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    // CSI sequence: ESC [ ... final byte 0x40..=0x7E
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    // OSC sequence: ESC ] ... BEL (\x07) or ST (ESC \)
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if ch == '\t' {
+            out.push(' ');
+            continue;
+        }
+        if ch.is_control() {
+            continue;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Encode `text` into a terminal OSC 52 clipboard escape sequence (`\x1b]52;c;<base64>\x07`).
+pub fn encode_osc52_clipboard(text: &str) -> String {
+    let (clipped, _) = clip_utf8_to_bytes(text, MAX_OSC52_CLIPBOARD_BYTES);
+    let encoded = base64_encode(clipped.as_bytes());
+    format!("\x1b]52;c;{encoded}\x07")
+}
+
+fn clip_utf8_to_bytes(text: &str, max_bytes: usize) -> (&str, bool) {
+    if text.len() <= max_bytes {
+        return (text, false);
+    }
+    let mut end = max_bytes;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    (&text[..end], true)
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3F) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3F) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
 }
 
 fn quit_shortcut(contract: &ShellContract) -> &str {
@@ -388,9 +557,6 @@ pub fn matches_binding_key(event: &KeyEvent, spec: &str) -> bool {
             if need_ctrl || need_alt {
                 return actual.eq_ignore_ascii_case(&ch) && has_shift == need_shift;
             }
-            // For bare uppercase letters like "N" (Shift+n), crossterm reports Char('N')
-            // with SHIFT set (or NONE on some terminals); accept both while distinguishing
-            // lowercase 'n' from uppercase 'N'.
             if ch.is_ascii_uppercase() {
                 return actual == ch;
             }
@@ -400,9 +566,10 @@ pub fn matches_binding_key(event: &KeyEvent, spec: &str) -> bool {
     false
 }
 
-/// Render the Logs destination view into `frame` using tokens from `contract`.
+/// Render the Logs destination view into `frame` using tokens from `contract`,
+/// updating `state.viewport_height` to match the drawn viewport rows.
 pub fn render_logs_view(
-    state: &LogsViewState,
+    state: &mut LogsViewState,
     contract: &ShellContract,
     palette: &ResolvedPalette,
     frame: &mut Frame<'_>,
@@ -421,6 +588,9 @@ pub fn render_logs_view(
         Constraint::Length(1), // Footer shortcuts
     ])
     .split(area);
+
+    let inner_viewport_rows = chunks[2].height.saturating_sub(2).max(1) as usize;
+    state.set_viewport_height(inner_viewport_rows);
 
     render_header(state, contract, palette, frame, chunks[0]);
     render_filter_bar(state, contract, palette, frame, chunks[1]);
@@ -576,7 +746,6 @@ fn render_viewport(
                 .bg(palette.surface)
                 .fg(palette.text_primary),
         );
-    let inner_height = area.height.saturating_sub(2) as usize;
 
     let Some(snap) = &state.snapshot else {
         let waiting = Paragraph::new(Line::from(Span::styled(
@@ -613,14 +782,12 @@ fn render_viewport(
         .and_then(|pos| snap.error_row_indices.get(pos).copied());
 
     let total = snap.rendered.len();
-    let visible_rows = inner_height.max(1);
+    let visible_rows = state.viewport_height.max(1);
+    let max_scroll = total.saturating_sub(visible_rows);
     let start = if state.follow_tail {
-        total.saturating_sub(visible_rows)
+        max_scroll
     } else {
-        state
-            .scroll_offset
-            .min(total.saturating_sub(1))
-            .min(total.saturating_sub(visible_rows))
+        state.scroll_offset.min(max_scroll)
     };
     let end = (start + visible_rows).min(total);
 
@@ -637,7 +804,10 @@ fn render_viewport(
         if focused_error_row == Some(row_idx) {
             style = style.bg(palette.focus_bg);
         }
-        lines.push(Line::from(Span::styled(item.display.as_str(), style)));
+        lines.push(Line::from(Span::styled(
+            sanitize_display_line(&item.display),
+            style,
+        )));
     }
 
     frame.render_widget(Paragraph::new(lines).block(block), area);
@@ -672,7 +842,7 @@ fn render_status_line(
             palette.status_ready_readable
         };
         spans.push(Span::styled(
-            format!("  |  {}", notice.text),
+            format!("  |  {}", sanitize_display_line(&notice.text)),
             Style::default().fg(color).add_modifier(Modifier::BOLD),
         ));
     }
@@ -714,26 +884,6 @@ fn render_footer(
                 Style::default().fg(palette.text_muted),
             ));
         }
-        spans.push(Span::styled(
-            "Y",
-            Style::default()
-                .fg(palette.footer_key)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            " copy all   ",
-            Style::default().fg(palette.text_muted),
-        ));
-        spans.push(Span::styled(
-            "b",
-            Style::default()
-                .fg(palette.footer_key)
-                .add_modifier(Modifier::BOLD),
-        ));
-        spans.push(Span::styled(
-            " bug report   ",
-            Style::default().fg(palette.text_muted),
-        ));
         spans.push(Span::styled(
             quit_shortcut(contract),
             Style::default()
