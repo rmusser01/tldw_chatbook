@@ -228,7 +228,14 @@ MAX_PASS_ADDED_MODULES = 559
 #: "How should I handle the pins?" Owner answer: "Approve both deltas
 #: (Recommended)": each PR, as it lands, pins to dev's measurement at that
 #: moment plus its own delta, with a ledger row; come back if a delta grows.
-MAX_PASS_ADDED_LOC = 428_555
+#: 428,555 -> 428,560 (2026-12-20, PR #3636, TASK-41564, rebased onto dev
+#: 0b0e405206 after #4236): paired arms dev 557 / 428,555 -> head 557 /
+#: 428,560, +5, all of it `LibraryNotesSession.wait_for_pending_save`, which
+#: the blank-note Back fix needs while an autosave owns the next version (its
+#: one caller is not pre-imported); no new pre-imported module. Owner
+#: decision 2026-12-19: "Approve +5 (Recommended)": pin to dev's measurement
+#: at landing plus 5, with a ledger row. ADR-097 ledger.
+MAX_PASS_ADDED_LOC = 428_560
 #: Historical B2b source pin only (TASK-33910.4): 425,347 -> 440,410;
 #: integration retains current dev 426,512 above. The old measurement at
 #: B2b's Task 5 (425,410) plus ADR-097's standard 15,000-line slack, modules
