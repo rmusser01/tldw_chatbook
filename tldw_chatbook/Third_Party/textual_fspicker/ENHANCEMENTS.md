@@ -352,6 +352,20 @@ flags beside it.
   a no-op here, because it fires on every `DirectoryNavigation.Changed`, i.e.
   on merely passing through a folder.
 
+### 10. Closing a Dialog, or the App, While It Mounts (task-48461)
+
+Textual mounts no children into a screen that is being removed, or into any
+screen once the app is exiting, but still sends it `Mount`. A mount handler
+that looks up a child then raises `NoMatches`. Two guards cover this:
+
+- `FileSystemPickerScreen.on_event` drops that `Mount`, so no mount handler in
+  this family needs its own check.
+- The Sort controls and `FileFilter` are
+  `Utils.prune_safe_select.PruneSafeSelect`, not a stock `Select`. Use the
+  same class for any `Select` an upstream change adds. It lives in `Utils`
+  because this package may not gain another import from `Widgets`
+  (`Docs/Architecture/layer-map.md`).
+
 ## Contributing Upstream
 
 These enhancements are designed to be contributed back to the original textual-fspicker project. They:

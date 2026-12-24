@@ -16,6 +16,8 @@
   - Inside `on_mount`, `is_mounted` is still `False`; gating mount-time apply on it turns mount setup into a no-op.
   - A one-shot close gated on `is_mounted` is lost if it lands between `push_screen` and mount.
   - During removal, `is_mounted` and `is_attached` stay `True` while `_pruning` is set; validate cached widget refs against pruning/recompose state, not just `is_mounted`.
+  - Textual still sends `Mount` to a screen it is removing, or one caught mounting past `App._exit`, though its children were never created. Guard the lookups once, in `on_event`, for all three flags: `_pruning`, `_closing`, `App._exit` (TASK-48461).
+  - In a test, await what `remove()` returns before asserting a widget is gone: checking after one `pilot.pause()` failed 3 of 3 runs at a load average of 70 (TASK-48461).
   - A child of a widget whose recompose is only queued is not `_pruning` yet, and focus placed on it is lost on recompose (TASK-40293).
 - **Never name a widget method `_detach` (TASK-37960).** It silently shadows Textual's internal `_detach`.
 - **Shutdown paths must use the module logger, never `self.log`.** Once the app exits, `self.log` raises `NoActiveAppError`.
