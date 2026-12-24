@@ -150,31 +150,10 @@ DISPATCH_REGISTRIES = frozenset({"CATEGORY_PANELS"})
 #   UNREACHABLE   -- the module has no importer anywhere in the repo.
 #
 CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
-    # -- tldw_chatbook/UI/Screens/backup_restore_screen.py
-    (
-        "tldw_chatbook/UI/Screens/backup_restore_screen.py",
-        "BackupRestoreScreen._refresh_status",
-        "status",
-    ): (
-        "NOT-PER-TICK: equality-gated on Static.content (tier-2 review S19), "
-        "so the 5 Hz poll no longer repaints unchanged copy. The text is "
-        "multi-line and varies in height -- path/profile/issue lines are "
-        "appended conditionally -- so a CHANGED value must keep the default "
-        "layout pass. Same shape as SchedulesWorkbench._update_static_content "
-        "below. The poll is additionally paused in on_screen_suspend, so it "
-        "does not tick at all behind the file-picker screens this screen "
-        "pushes over itself."
-    ),
-    # -- tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py
-    (
-        "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py",
-        "SchedulesWorkbench._update_static_content",
-        "target",
-    ): (
-        "NOT-PER-TICK: equality-gated on Static.content, so unchanged relative-"
-        "time refreshes do not repaint or lay out; changed height:auto copy "
-        "keeps the required default layout pass."
-    ),
+    # -- BackupRestoreScreen._refresh_status and
+    #    SchedulesWorkbench._update_static_content were drained onto
+    #    `repaint_static(..., layout=True)` (TASK-45709 / ADR-415) and no
+    #    longer require manual CLASSIFIED_SITES entries.
     # -- tldw_chatbook/UI/Screens/scheduling/briefing_summary.py
     (
         "tldw_chatbook/UI/Screens/scheduling/briefing_summary.py",
@@ -2749,7 +2728,8 @@ def _collect_clock_roots(
                         continue
                     if any(
                         isinstance(edge, ast.Call)
-                        and ast.unparse(edge.func) == "self.run_worker"
+                        and ast.unparse(edge.func)
+                        in {"self.run_worker", "self.run_exclusive_worker"}
                         and edge.args
                         and isinstance(edge.args[0], ast.Attribute)
                         and ast.unparse(edge.args[0]) == f"self.{method}"
@@ -2768,6 +2748,49 @@ def _receiver(call: ast.Call) -> str | None:
         return ast.unparse(call.func.value)
     except Exception:  # pragma: no cover
         return None
+
+
+def _repaint_static_receiver(call: ast.Call) -> str | None:
+    """Return the widget expression passed to ``repaint_static(widget, ...)``."""
+    target = (
+        call.args[0]
+        if call.args
+        else next((kw.value for kw in call.keywords if kw.arg == "widget"), None)
+    )
+    if target is None:
+        if any(kw.arg is None for kw in call.keywords):
+            return "<**kwargs>"
+        return None
+    try:
+        return ast.unparse(target)
+    except (AttributeError, TypeError, ValueError):  # pragma: no cover
+        return None
+
+
+def _repaint_static_is_ungated_layout(call: ast.Call) -> bool:
+    """True when ``repaint_static`` may perform an un-gated layout pass.
+
+    ``repaint_static`` defaults to ``layout=False`` and ``skip_unchanged=True``.
+    Fail closed on non-constant ``skip_unchanged=`` values and ``**kwargs``
+    spreads whenever ``layout`` is not statically ``False`` and
+    ``skip_unchanged`` is not statically ``True``.
+    """
+    has_spread = any(kw.arg is None for kw in call.keywords)
+    layout_kw = next((kw.value for kw in call.keywords if kw.arg == "layout"), None)
+    skip_kw = next(
+        (kw.value for kw in call.keywords if kw.arg == "skip_unchanged"), None
+    )
+    layout_may_be_true = (
+        has_spread
+        if layout_kw is None
+        else not (isinstance(layout_kw, ast.Constant) and layout_kw.value is False)
+    )
+    skip_may_be_false = (
+        has_spread
+        if skip_kw is None
+        else not (isinstance(skip_kw, ast.Constant) and skip_kw.value is True)
+    )
+    return layout_may_be_true and skip_may_be_false
 
 
 @lru_cache(maxsize=1)
@@ -2815,14 +2838,23 @@ def census(
             module = modules[mod]
             rel = module.path.relative_to(REPO_ROOT).as_posix()
             for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
-                if _callee(call) != "update":
+                callee = _callee(call)
+                if callee == "repaint_static":
+                    if not _repaint_static_is_ungated_layout(call):
+                        continue
+                    receiver = _repaint_static_receiver(call)
+                    if receiver is None:
+                        continue
+                    explicit = False
+                elif callee == "update":
+                    receiver = _receiver(call)
+                    if receiver is None:
+                        continue
+                    if _receiver_is_provably_collection(module, klass, node, call):
+                        continue
+                    explicit = any(kw.arg == "layout" for kw in call.keywords)
+                else:
                     continue
-                receiver = _receiver(call)
-                if receiver is None:
-                    continue
-                if _receiver_is_provably_collection(module, klass, node, call):
-                    continue
-                explicit = any(kw.arg == "layout" for kw in call.keywords)
                 record = found.setdefault(
                     (rel, f"{klass}.{meth}", receiver),
                     {"lines": set(), "explicit": True, "roots": set()},
@@ -2977,14 +3009,25 @@ def test_classified_sites_are_not_stale(timer_path_census) -> None:
         except SyntaxError:  # pragma: no cover
             continue
         enclosing = _index_enclosing(tree)
-        live = {
-            (
-                "{}.{}".format(*enclosing.get(node, (None, None))),
-                _receiver(node),
-            )
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Call) and _callee(node) == "update"
-        }
+        live: set[tuple[str, str | None]] = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            callee = _callee(node)
+            if callee == "update":
+                live.add(
+                    (
+                        "{}.{}".format(*enclosing.get(node, (None, None))),
+                        _receiver(node),
+                    )
+                )
+            elif callee == "repaint_static" and _repaint_static_is_ungated_layout(node):
+                live.add(
+                    (
+                        "{}.{}".format(*enclosing.get(node, (None, None))),
+                        _repaint_static_receiver(node),
+                    )
+                )
         if (qualname, receiver) not in live:
             stale.append(
                 f"  {rel}: no `.update(` on {receiver!r} in {qualname} any more "
@@ -3411,3 +3454,43 @@ def test_rebound_self_attr_is_never_auto_classified() -> None:
     )
     sites = census(modules)
     assert any(receiver == "self._panel" for (_p, _q, receiver) in sites)
+
+
+def test_repaint_static_ungated_layout_true_is_flagged() -> None:
+    """Un-gated or unprovable ``repaint_static`` layout calls are flagged,
+    while default ``repaint_static(...)`` and gated/non-layout calls pass."""
+    modules = _modules_from_source(
+        """
+        class RepaintTickWidget:
+            def start(self):
+                self.set_interval(1.0, self._tick)
+
+            def _tick(self, flag=False, opts=None):
+                repaint_static(self.safe_default, "a")
+                repaint_static(self.safe_gated_layout, "b", layout=True)
+                repaint_static(
+                    self.safe_no_layout, "c", layout=False, skip_unchanged=False
+                )
+                repaint_static(
+                    self.safe_spread_false, "g", layout=False, **(opts or {})
+                )
+                repaint_static(
+                    self.unsafe_ungated, "d", layout=True, skip_unchanged=False
+                )
+                repaint_static(
+                    self.unsafe_var, "e", layout=True, skip_unchanged=flag
+                )
+                repaint_static(self.unsafe_spread, "f", **(opts or {}))
+                repaint_static(**(opts or {}))
+        """
+    )
+    sites = census(modules)
+    flagged_receivers = {
+        receiver for (_p, _q, receiver), rec in sites.items() if not rec["explicit"]
+    }
+    assert flagged_receivers == {
+        "self.unsafe_ungated",
+        "self.unsafe_var",
+        "self.unsafe_spread",
+        "<**kwargs>",
+    }

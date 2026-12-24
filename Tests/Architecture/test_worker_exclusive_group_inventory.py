@@ -78,8 +78,9 @@ from pathlib import Path
 PACKAGE_ROOT = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 
 #: Callables that schedule a Textual worker. ``work`` is the decorator factory
-#: (``@work(...)``); ``run_worker`` is ``DOMNode.run_worker``.
-SCHEDULER_NAMES = {"work", "run_worker"}
+#: (``@work(...)``); ``run_worker`` is ``DOMNode.run_worker``;
+#: ``run_exclusive_worker`` is ``BaseAppScreen.run_exclusive_worker``.
+SCHEDULER_NAMES = {"work", "run_worker", "run_exclusive_worker"}
 
 #: Qodo review of PR #1951: the sweep parsed all ~1,780 package modules twice.
 #: It is now a single cached pass over the files that could possibly contain a
@@ -93,7 +94,7 @@ SCHEDULER_NAMES = {"work", "run_worker"}
 #: appear verbatim as a token in the source. A file with neither token cannot
 #: contain a call this guard would flag. (``\b`` boundaries mean ``workspace``
 #: and ``workflow`` do not match, while ``x.work()`` and ``run_worker`` do.)
-_SCHEDULER_TOKEN = re.compile(r"\b(?:work|run_worker)\b")
+_SCHEDULER_TOKEN = re.compile(r"\b(?:work|run_worker|run_exclusive_worker)\b")
 
 #: ``DOMNode.run_worker``'s positional parameter order, so a ``group`` or
 #: ``exclusive`` passed positionally is still seen. ``work()`` takes everything
@@ -272,12 +273,19 @@ def _exclusive_helper_scopes(
     """
     groups_by_helper: dict[str, dict[str, set[str]]] = {}
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or _self_call_name(node) != "run_worker":
+        if not isinstance(node, ast.Call):
+            continue
+        callee = _self_call_name(node)
+        if callee not in {"run_worker", "run_exclusive_worker"}:
             continue
         owner = owners.get(node.lineno, "<module>")
         if owner.rsplit(".", 1)[-1] not in helpers:
             continue
-        exclusive = _keyword(node, "exclusive")
+        exclusive = (
+            ast.Constant(value=True)
+            if callee == "run_exclusive_worker"
+            else _keyword(node, "exclusive")
+        )
         group = _keyword(node, "group")
         body = node.args[0] if node.args else _keyword(node, "work")
         if isinstance(body, ast.Call):
@@ -388,7 +396,11 @@ def _violations_in_tree(tree: ast.Module) -> list[tuple[int, str, str]]:
         if scheduler not in SCHEDULER_NAMES:
             continue
 
-        exclusive = _keyword(node, "exclusive")
+        exclusive = (
+            ast.Constant(value=True)
+            if scheduler == "run_exclusive_worker"
+            else _keyword(node, "exclusive")
+        )
         group = _keyword(node, "group")
         # A `**kwargs` spread can carry `exclusive=` and can equally fail to
         # carry `group=`, so neither can be proved from the AST. Fail CLOSED,
@@ -422,24 +434,37 @@ def _violations_in_tree(tree: ast.Module) -> list[tuple[int, str, str]]:
         #   the string "default"). It is the likeliest wrong "fix" for a guard
         #   failure, and this repo already spells that shape by hand at
         #   `UI/Console_Modules/agent.py` (non-exclusive there, so benign).
-        # * `group=""` / `group=None` are falsy, and `WorkerManager.add_worker`
-        #   reads `if exclusive and worker.group:` -- a falsy group skips
-        #   `cancel_group` entirely, so the site silently gets NO exclusivity
-        #   despite asking for it. That is a different bug, not a fix.
+        # * `group=""` / `group="   "` / `group=None` are falsy or blank, and
+        #   `WorkerManager.add_worker` reads `if exclusive and worker.group:`
+        #   -- a falsy group skips `cancel_group` entirely, so the site silently
+        #   gets NO exclusivity despite asking for it.
         group_is_a_name = group is not None and not (
-            isinstance(group, ast.Constant) and group.value in ("default", "", None)
+            isinstance(group, ast.Constant)
+            and (
+                group.value in ("default", "", None)
+                or (isinstance(group.value, str) and not group.value.strip())
+            )
         )
         if group_is_a_name:
             continue
 
-        shown = "**kwargs" if exclusive is None else ast.unparse(exclusive)
-        if group is None:
-            detail = f"{scheduler}(exclusive={shown}) with no group="
+        if scheduler == "run_exclusive_worker":
+            if group is None:
+                detail = "run_exclusive_worker(...) with no group="
+            else:
+                detail = (
+                    f"run_exclusive_worker(group={ast.unparse(group)}) "
+                    "-- that is not a group name"
+                )
         else:
-            detail = (
-                f"{scheduler}(exclusive={shown}, group={ast.unparse(group)}) "
-                "-- that is not a group name"
-            )
+            shown = "**kwargs" if exclusive is None else ast.unparse(exclusive)
+            if group is None:
+                detail = f"{scheduler}(exclusive={shown}) with no group="
+            else:
+                detail = (
+                    f"{scheduler}(exclusive={shown}, group={ast.unparse(group)}) "
+                    "-- that is not a group name"
+                )
         # Built only once a violation exists. Attributing every line in the
         # package to its owning function is the single most expensive step in
         # the sweep, and the overwhelming majority of files have nothing to
@@ -663,6 +688,33 @@ def test_non_exclusive_worker_needs_no_group() -> None:
     assert _violations_in_tree(tree) == []
 
 
+def test_run_exclusive_worker_requires_explicit_non_default_group() -> None:
+    """``run_exclusive_worker`` must pass an explicit non-empty, non-default group."""
+    bad_calls = [
+        ("self.run_exclusive_worker(self._work)", "no group="),
+        ("self.run_exclusive_worker(self._work, group='default')", "not a group name"),
+        ("self.run_exclusive_worker(self._work, group='')", "not a group name"),
+        ("self.run_exclusive_worker(self._work, group='   ')", "not a group name"),
+        ("self.run_exclusive_worker(self._work, group=None)", "not a group name"),
+    ]
+    for call_expr, expected_fragment in bad_calls:
+        tree = ast.parse(
+            "class ScratchScreen:\n"
+            "    def _start(self) -> None:\n"
+            f"        {call_expr}\n"
+        )
+        violations = _violations_in_tree(tree)
+        assert len(violations) == 1, call_expr
+        assert expected_fragment in violations[0][2], (call_expr, violations[0][2])
+
+    clean_tree = ast.parse(
+        "class ScratchScreen:\n"
+        "    def _start(self) -> None:\n"
+        "        self.run_exclusive_worker(self._work, group='scratch-load')\n"
+    )
+    assert _violations_in_tree(clean_tree) == []
+
+
 def test_allowlisted_site_is_not_flagged() -> None:
     """An allowlisted owner is exempt, and the exemption is keyed by name."""
     tree = ast.parse(
@@ -744,6 +796,13 @@ def test_prefilter_admits_every_flagged_form() -> None:
         "class W:\n"
         "    def _s(self):\n"
         "        self.run_worker(self._f, 'nm', None, 'desc', True, True, True)\n",
+        # run_exclusive_worker without group= or with group='default'
+        "class W:\n"
+        "    def _s(self):\n"
+        "        self.run_exclusive_worker(self._f)\n",
+        "class W:\n"
+        "    def _s(self):\n"
+        "        self.run_exclusive_worker(self._f, group='default')\n",
     ]
     for source in flagged_sources:
         assert _violations_in_tree(ast.parse(source)), f"AST missed:\n{source}"

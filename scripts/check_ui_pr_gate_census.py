@@ -1715,6 +1715,10 @@ MINIMUM_FILES = 3359
 # unlaned: ten of its tests fail on Linux CI (TASK-47545). 3338 + 25.
 # Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,363); the floor is the measured entry count.
 MINIMUM_FILES = 3384
+# TASK-45709 (rebased onto dev ea7c6ad61f, 2026-12-22): enroll
+# Tests/UI/test_pit_of_success_primitives.py in the UI PR gate; 3338 + 1.
+# Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,339); the floor is the measured entry count.
+MINIMUM_FILES = 3385
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

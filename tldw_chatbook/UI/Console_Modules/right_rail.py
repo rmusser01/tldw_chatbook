@@ -93,6 +93,7 @@ from ...Constants import (
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_TYPE,
 )
 from ..Navigation.main_navigation import NavigateToScreen
+from ..Navigation.base_app_screen import repaint_static
 from ...Widgets.Console import (
     ConsoleBoundedSection,
     InspectorOwnershipPolicy,
@@ -1147,10 +1148,7 @@ class ConsoleInspectorRail(Vertical):
         out normally.
         """
 
-        current = hint.content
-        if isinstance(current, str) and current == text:
-            return
-        hint.update(text, layout=False)
+        repaint_static(hint, text)
 
     def on_resize(self, event: Resize) -> None:
         """Recompute fixed-child overflow on terminal grow and shrink.

@@ -99,7 +99,7 @@ class MyWidget(Widget):
 
 **Background Work**:
 ```python
-self.run_worker(self._heavy_task, exclusive=True)
+self.run_exclusive_worker(self._heavy_task, group="heavy_task")  # BaseAppScreen; or pass group= to run_worker
 
 @work(thread=True)
 def _heavy_task(self):
@@ -337,13 +337,18 @@ Hard rules:
 - Every implementation decision starts with reading the corresponding Markdown task file.
 - Project documentation is in **`backlog/docs/`**.
 - Project decisions are in **`backlog/decisions/`**.
-- Hard-won working knowledge is in **`backlog/docs/lessons-*.md`** -- traps that have
-  actually cost time in this repo, each recorded with the incident that produced it.
-  **Read the one covering your area before starting**; they are short, and they exist
-  because these mistakes recur:
+- Hard-won working knowledge starts at **`backlog/docs/lessons-index.md`** — the
+  subsystem routing table for active `backlog/docs/lessons-*.md` rulebooks (≤ 250 lines
+  each) and the table of traps already enforced mechanically (see
+  `backlog/decisions/421-harness-defaults-pit-of-success-and-lessons-archive.md`, ADR-421).
+  **Start at `lessons-index.md` and read the active rulebook for your area before
+  starting**; common active files include:
   - `lessons-testing-evidence.md` -- what actually counts as evidence a change works
   - `lessons-live-verification.md` -- running the app and talking to a real server
-  - `lessons-backlog-hygiene.md` -- task IDs, CLI quirks, git plumbing
+  - `lessons-textual.md` / `lessons-console-wiring.md` -- Textual UI and Console traps
+  - `lessons-backlog-hygiene.md` -- task IDs, CLI quirks, git/worktree/shell plumbing
+  - Full chronological postmortems live in `backlog/docs/lessons-archive/` (forensic
+    reference only; do not load by default).
 - Canonical Architecture Decision Records (ADRs) live in **`backlog/decisions/`**. Historical ADR-like material elsewhere is reference-only unless a canonical ADR imports or supersedes it.
 - Before implementation planning, read relevant ADRs and decide whether the task requires a new ADR.
 
@@ -531,10 +536,12 @@ A task is **Done** only when **ALL** of the following are complete:
 8. **No regressions**: performance, security and licence checks green.
 9. **Lessons learned**: if the task surfaced knowledge that generalises beyond it — a
    trap, a wrong assumption that cost time, a verification that only worked one way —
-   add or update an entry in `backlog/docs/lessons-*.md`. **State the incident, not
-   just the rule**: a lesson without the evidence that produced it decays into folklore
-   and gets ignored. Most tasks produce nothing here, and that is fine; do not invent
-   one to fill the slot.
+   follow the mechanical-first and active-vs-archive policy in
+   `backlog/docs/lessons-index.md` (ADR-421): prefer a harness default, pit-of-success
+   API, or CI/AST guard first; otherwise add a concise, actionable rule citing the
+   triggering incident/task to the matching active `backlog/docs/lessons-*.md` (must stay
+   ≤ 250 lines) and put long chronological postmortems in `backlog/docs/lessons-archive/`.
+   Most tasks produce nothing here, and that is fine; do not invent one to fill the slot.
 10. **ADR hygiene**: ADR check completed; any new or superseded ADRs are linked from the task Implementation Plan and Implementation Notes.
 
 ⚠️ **IMPORTANT**: Never mark a task as Done without completing ALL items above.

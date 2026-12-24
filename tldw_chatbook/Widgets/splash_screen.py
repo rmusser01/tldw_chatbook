@@ -22,6 +22,7 @@ from ..Constants import DEFAULT_SPLASH_DURATION_SECONDS
 from ..config import get_cli_config_path, get_cli_setting
 
 # Import the registration system and load all effects
+from ..UI.Navigation.base_app_screen import repaint_static
 from ..UI.Splash_Screens import load_all_effects, get_effect_class
 from ..UI.Splash_Screens.card_definitions import get_all_card_definitions
 from tldw_chatbook.Widgets.pausable_progress import PausableProgressBar
@@ -645,7 +646,7 @@ class SplashScreen(Container):
             # 10-100 whole-screen reflows per second during startup
             # (TASK-21595's regression test pins this).
             display = self.query_one("#splash-display", Static)
-            display.update(frame_content, layout=False)
+            repaint_static(display, frame_content)
             self._last_frame_content = frame_content
         self.current_frame += 1
 
