@@ -1,0 +1,66 @@
+# Non-required path-filtered Rust CI job (ADR-385 Rule 7).
+#
+# Runs on Linux and Windows whenever the Rust shell crate or the shared
+# protocol / shell contract JSON files change. Stays non-required until the
+# ADR-385 Rule 6 CI decision amends ADR-366 and ADR-103.
+name: Ratatui Shell (Rust)
+
+on:
+  pull_request:
+    paths:
+      - 'shell-rs/**'
+      - 'Tests/fixtures/protocol/**'
+      - '.github/workflows/ratatui-shell.yml'
+  push:
+    branches:
+      - dev
+      - main
+    paths:
+      - 'shell-rs/**'
+      - 'Tests/fixtures/protocol/**'
+      - '.github/workflows/ratatui-shell.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ratatui-shell-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-check:
+    name: Rust fmt, clippy, test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    defaults:
+      run:
+        working-directory: shell-rs
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.1
+          components: clippy, rustfmt
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell-rs
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run Rust unit, fixture, and loopback transport tests
+        run: cargo test --locked
