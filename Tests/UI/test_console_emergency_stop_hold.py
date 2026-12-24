@@ -475,6 +475,9 @@ async def test_send_reads_held_at_every_width_and_send_again_once_lifted(
         line = chat.query_one("#console-status-text", ConsoleStatusText)
         spans = {name: (start, end) for name, start, end in line.segment_spans}
         assert spans["estop"][1] <= line.scrollable_content_region.width
+        viewport = chips.query_one("#console-status-chip-scroll").content_region
+        assert viewport.x <= line.region.x + spans["estop-clear"][0]
+        assert line.region.x + spans["estop-clear"][1] <= viewport.right
         # A held Send sends nothing: not by click, not by Enter.
         await pilot.click("#console-send-message")
         composer.focus()
@@ -719,6 +722,7 @@ async def test_a_raw_command_after_a_failed_arrival_read_is_held_until_a_reread(
     assert read_emergency_stop(persisted_stop).active
 
 
+@pytest.mark.emergency_stop_unavailable
 def test_still_held_with_unknown_path_bumps_serial_and_surfaces_unavailable_copy(
     monkeypatch, tmp_path
 ) -> None:
@@ -759,9 +763,7 @@ def test_still_held_with_unknown_path_bumps_serial_and_surfaces_unavailable_copy
     monkeypatch.setattr(
         emergency_stop,
         "current_emergency_stop",
-        lambda: emergency_stop.EmergencyStopState(
-            active=True, reason=emergency_stop.STATE_UNAVAILABLE_REASON
-        ),
+        emergency_stop.stop_state_unavailable,
     )
     refusal = emergency_stop_hold.raw_cli_refusal(screen)
     assert refusal == emergency_stop.STATE_UNAVAILABLE_COPY

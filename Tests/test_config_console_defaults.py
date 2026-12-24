@@ -189,6 +189,29 @@ def test_load_settings_exposes_console_defaults(tmp_path, monkeypatch):
     assert settings["console"]["rail_layout_scope"] == "global"
     assert settings["console"]["conversation_budget_mode"] == "automatic"
     assert settings["console"]["compaction_mode"] == "ask"
+    assert settings["console"]["agent_max_subagents"] == 2
+    assert settings["console"]["agent_max_subagent_result_chars"] == 4000
+
+
+@pytest.mark.parametrize(
+    "launches,chars,expected",
+    [("0", "1", (0, 1)), ("1.5", "0", (2, 4000)), ("true", "92", (2, 92))],
+)
+def test_console_helper_limits_load_independently(
+    tmp_path, monkeypatch, launches, chars, expected
+):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        f"[console]\nagent_max_subagents = {launches}\n"
+        f"agent_max_subagent_result_chars = {chars}\n",
+        encoding="utf-8",
+    )
+    select_config_source(monkeypatch, str(path), globals())
+    console = config_module.load_settings(force_reload=True)["console"]
+    assert (
+        console["agent_max_subagents"],
+        console["agent_max_subagent_result_chars"],
+    ) == expected
 
 
 @pytest.mark.parametrize(

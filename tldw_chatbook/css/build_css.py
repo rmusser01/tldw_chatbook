@@ -384,7 +384,7 @@ CSS_MODULES = [
 #: deliberately NOT split: its generated sheet always rode the boot parse
 #: (TldwCli.CSS_PATH loads it eagerly because the Console is the initial
 #: tab), so the split indirection was dropped and the bytes ride the
-#: bundle directly. The Delete receipt and Side Chat modals load their
+#: bundle directly. The Access, Delete receipt and Side Chat modals load their
 #: own splits below. The monolith remainder is shared agentic-shell chrome.
 
 #: Owner -> (token prefix, generated sheet). A rule block moves to a sheet
@@ -414,6 +414,10 @@ MODAL_OWNED_SPLIT_SHEETS: dict[str, tuple[str, str]] = {
     "screen_modal_console_delete_receipt.tcss": (
         "tldw_chatbook.Widgets.Console.console_message_delete_receipt",
         "ConsoleMessageDeleteReceiptModal",
+    ),
+    "screen_modal_console_access.tcss": (
+        "tldw_chatbook.Widgets.Console.console_access",
+        "ConsoleAccessModal",
     ),
     "screen_modal_console_side_chat.tcss": (
         "tldw_chatbook.Widgets.Console.console_side_chat_modal",
@@ -705,6 +709,21 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         modules=("features/_console.tcss",),
         sheets={"console_delete_receipt": "screen_modal_console_delete_receipt.tcss"},
         prefixes={"console_delete_receipt": ("console-delete-receipt",)},
+        pinned=frozenset(),
+    ),
+    # TASK-659.1: only Access details uses these selectors. Keep the pinned
+    # button in the initial status row by matching the dialog and screen only.
+    ScreenOwnedSplit(
+        modules=("features/_console_panels.tcss",),
+        sheets={"console_access": "screen_modal_console_access.tcss"},
+        prefixes={
+            "console_access": (
+                "console-access-dialog",
+                "console-access-screen",
+                "access",
+                "-wide-viewport",
+            ),
+        },
         pinned=frozenset(),
     ),
     # TASK-38932: only the Side Question modal composes these IDs. Its

@@ -269,6 +269,7 @@ MODAL_WIDE_TIER: tuple[tuple[str, int, str], ...] = (
         "UI/Watchlists_Modules/briefing_schedule_dialog.py",
     ),
     ("#personal-context-review-modal", 150, "css/components/_profile_interview.tcss"),
+    ("#console-access-dialog", 150, "css/features/_console_panels.tcss"),
     ("#console-scope-picker-modal", 150, "css/features/_console_panels.tcss"),
     (
         "#console-prompt-comparison-modal",

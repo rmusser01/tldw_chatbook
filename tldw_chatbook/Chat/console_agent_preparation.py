@@ -155,6 +155,8 @@ def _prepare_native_reply(
     | None = None,
     recovery_provider: native_host.Any | None = None,
     code_review_provider: native_host.Any | None = None,
+    on_request_tools: native_host.Callable[[tuple[str, ...], tuple[str, ...]], None]
+    | None = None,
     on_tool_surface_selected: native_host.Callable[[int], None] | None = None,
     session_disabled_tools: native_host.Collection[str] = (),
     _workflow_preparation: native_host.Any | None = None,
@@ -412,12 +414,11 @@ def _prepare_native_reply(
             else bool(self._native_tools_enabled())
         )
     )
+    live_budget = native_host.workspace_run_budget(run_workspace_id)
     run_budget = (
-        native_host.intersect_console_run_budget(
-            run_budget, native_host.console_run_budget()
-        )
+        native_host.intersect_console_run_budget(run_budget, live_budget)
         if run_budget is not None
-        else native_host.console_run_budget()
+        else live_budget
     )
     if planning is not None:
         run_budget = native_host.dataclass_replace(run_budget, max_subagents=0)
@@ -2230,6 +2231,7 @@ def _prepare_native_reply(
         app_config=self._app_config,
         on_step=on_step,
         on_resolved_target=on_resolved_target,
+        on_request_tools=on_request_tools,
         on_tool_activity=on_tool_activity,
         # TASK-25903: hands the controller a steer(text) bound to THIS
         # run once its mailbox registers -- run ids are minted inside

@@ -451,6 +451,7 @@ from tldw_chatbook.Chat.prompt_history import PromptHistory
 
 if TYPE_CHECKING:
     from .console_approval_feedback import ApprovalFeedbackStore
+    from .console_effective_access import AccessRequest, RunAccess
     from tldw_chatbook.Chat.response_rules.runtime import ResponseRuleRuntime
     from tldw_chatbook.Chat.console_goal_runs import GoalIterationAuthorization
     from tldw_chatbook.Agents.agent_lesson_promotion import ManagedSkillProposalGate
@@ -1656,6 +1657,12 @@ def _exclusion_paths_provider(
                 )
         return tuple(resolved)
 
+    # Only the tool path above advances enforcement. The status bar can
+    # count retained and live entries without resolving or exposing names.
+    def effective_count(live: frozenset[str]) -> int:
+        return len(holder["effective"] | live)
+
+    read.effective_count = effective_count
     return read
 
 
@@ -1998,22 +2005,25 @@ def capture_run_admitted_workspace_roots(
             )
         )
 
+    from tldw_chatbook.Workspaces.registry_service import binding_exclusion_entries
+
     roots = []
     for selection in selections:
         binding_id = str(selection.binding.binding_id)
+        if is_remote(selection.root) and binding_id in excluded_remote_ids:
+            continue  # warned + probe scheduled in the pre-pass above
+        # Selected turns carry a detached binding with frozen exclusions
+        # instead of registry metadata. Keep those even before the first call.
+        binding = selection.binding
+        snapshot_rels = (
+            binding.exclusions
+            if isinstance(binding, ConsoleProjectBindingSnapshot)
+            else tuple(entry.path for entry in binding_exclusion_entries(binding))
+        )
+        exclusions_provider = _exclusion_paths_provider(
+            registry, binding_id, selection.root, snapshot_rels
+        )
         if is_remote(selection.root):
-            if binding_id in excluded_remote_ids:
-                continue  # warned + probe scheduled in the pre-pass above
-            from tldw_chatbook.Workspaces.registry_service import (
-                binding_exclusion_entries,
-            )
-
-            snapshot_rels = tuple(
-                entry.path for entry in binding_exclusion_entries(selection.binding)
-            )
-            exclusions_provider = _exclusion_paths_provider(
-                registry, binding_id, selection.root, snapshot_rels
-            )
             try:
                 remote_executor = remote_factory(
                     selection.binding,
@@ -2080,18 +2090,6 @@ def capture_run_admitted_workspace_roots(
                 )
             )
             continue
-        from tldw_chatbook.Workspaces.registry_service import binding_exclusion_entries
-
-        snapshot_rels = tuple(
-            entry.path for entry in binding_exclusion_entries(selection.binding)
-        )
-        # Local selections yield resolved laptop Paths (``user_exclusion_paths``
-        # classification); remote selections yield typed SensitiveExclusion
-        # entries — the shape BOTH executor seams consume (Task 18's
-        # composition attaches the remote flavor to the transport executor).
-        exclusions_provider = _exclusion_paths_provider(
-            registry, binding_id, selection.root, snapshot_rels
-        )
         if project_selection is not None and project_authority_guard is not None:
 
             def guard(
@@ -4291,6 +4289,7 @@ class ConsoleChatController:
         # by the ACTIVE (viewed) session -- see its own docstring.
         self._active_assistant_message_ids: dict[str, str] = {}
         self._active_stream_tasks: dict[str, asyncio.Task] = {}
+        self._run_access: dict[str, RunAccess] = {}
         self._maintenance_paused = False
         self._maintenance_calls: dict[asyncio.Task, int] = {}
         self._maintenance_background: set[asyncio.Task] = set()
@@ -5853,48 +5852,34 @@ class ConsoleChatController:
 
     @property
     def run_state(self) -> ConsoleRunState:
-        """The ACTIVE session's run state (parallel-agents spec §2).
-
-        Read-only facade: the ~16 pre-existing read sites in chat_screen
-        keep their semantics ("the viewed session's run"), while writes go
-        through ``_set_run_state``/``_clear_terminal_run_state`` with an
-        explicit owning session id. There is deliberately no setter --
-        assigning ``controller.run_state = ...`` now raises ``AttributeError``
-        so a stray direct-assignment writer (bypassing the per-session map)
-        fails loudly instead of silently reintroducing the single-slot bug.
-
-        Returns:
-            The active session's recorded ``ConsoleRunState`` (a fresh idle
-            state when the active session has no recorded run).
-        """
+        """Read the active session’s state. Writes must name the owning session."""
         return self.run_state_for(self.store.active_session_id or "")
 
     def run_state_for(self, session_id: str) -> ConsoleRunState:
-        """Return ``session_id``'s own run state (a fresh idle one when unset).
-
-        Args:
-            session_id: The session id to look up.
-
-        Returns:
-            The session's recorded ``ConsoleRunState``, or a fresh idle
-            ``ConsoleRunState`` when the session has no recorded run.
-        """
+        """Return the session’s recorded state or a fresh idle state."""
         return self._run_states.get(session_id) or ConsoleRunState()
 
+    def access_request_for(
+        self, session: ConsoleChatSession, epoch: int
+    ) -> AccessRequest:
+        """Capture the selected chat's display inputs without resolving new authority."""
+        from .console_effective_access import AccessRequest
+
+        return AccessRequest(
+            session.id,
+            session.workspace_id,
+            session.project_instruction_state,
+            self._run_access.get(session.id),
+            epoch,
+            len(self._chat_create_session_grants.get(session.id, ())),
+            # Character chats always get a direct reply without tools.
+            self._agent_runtime_enabled
+            and self._agent_bridge is not None
+            and session.assistant_kind != "character",
+        )
+
     def run_states(self) -> dict[str, ConsoleRunState]:
-        """Raw map snapshot incl. entries for closed sessions.
-
-        This is the UNFILTERED ``self._run_states`` copy -- it can contain
-        orphaned entries for sessions ``ConsoleChatStore.close_session`` has
-        already removed (closing never touches the controller's map). Use
-        ``in_flight_run_count`` (or ``_live_busy_session_ids``) for cap/fleet
-        math; those exclude orphans. This raw snapshot is for callers that
-        want the full recorded history regardless of session lifetime.
-
-        Returns:
-            A shallow copy of the internal session-id -> ``ConsoleRunState``
-            map, including entries for sessions the store has since closed.
-        """
+        """Copy all states, including closed chats. Use in_flight_run_count for limits."""
         return dict(self._run_states)
 
     def run_active_for_workspace(self, root: str) -> bool:
@@ -7382,6 +7367,7 @@ class ConsoleChatController:
                 and self._active_assistant_message_ids.get(session_id) == message.id
             ):
                 self._active_stream_tasks.pop(session_id, None)
+                self._run_access.pop(session_id, None)
                 self._active_assistant_message_ids.pop(session_id, None)
                 self._active_cancel_events.pop(session_id, None)
                 self._active_stop_reasons.pop(session_id, None)
@@ -18616,6 +18602,7 @@ class ConsoleChatController:
         for session_id, task in stream_tasks.items():
             if self._active_stream_tasks.get(session_id) is task:
                 self._active_stream_tasks.pop(session_id, None)
+                self._run_access.pop(session_id, None)
                 self._active_assistant_message_ids.pop(session_id, None)
                 self._active_cancel_events.pop(session_id, None)
                 self._active_stop_reasons.pop(session_id, None)
@@ -21690,7 +21677,7 @@ class ConsoleChatController:
         mcp_definition_maximum: Mapping[str, str] | None = None,
     ) -> ConsoleTurnConfigurationSnapshot:
         """Resolve app-owned inputs for the shared configuration producer."""
-        from tldw_chatbook.Chat.console_agent_bridge import console_run_budget
+        from tldw_chatbook.Chat.console_agent_bridge import workspace_run_budget
         from tldw_chatbook.Library.library_rag_state import library_rag_profile_top_k
 
         selection = self._provider_selection_for_session(session_id)
@@ -21742,7 +21729,7 @@ class ConsoleChatController:
                     minimum=MIN_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                     maximum=MAX_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                 ),
-                "agent_run_budget_maximum": console_run_budget(),
+                "agent_run_budget_maximum": workspace_run_budget(workspace_id),
                 "exchange_capture_enabled": coerce_bool_setting(
                     get_cli_setting("console", "exchange_capture", True), True
                 ),
@@ -25348,6 +25335,11 @@ class ConsoleChatController:
                 turn_context.workspace_roots
             )
         self._active_assistant_message_ids[owner_id] = assistant_message_id
+        from .console_effective_access import RunAccess
+
+        self._run_access[owner_id] = RunAccess(
+            turn_context.tool_policy_profile_id, None, None, None, None
+        )
         self._active_stream_tasks[owner_id] = active_task
         self._stop_requested = False
         self._active_citation_repair_sessions[owner_id] = citation_repair_session
@@ -25482,6 +25474,14 @@ class ConsoleChatController:
 
                 stream_signals.provider_dispatch_callback = mark_native_dispatch
 
+            self._run_access[owner_id] = RunAccess(
+                turn_context.tool_policy_profile_id,
+                (),
+                False,
+                False,
+                local=False,
+                direct=True,
+            )
             return await self._run_direct_provider_reply(
                 reasoning_prefill=turn_context.reasoning_prefill,
                 resolution=resolution,
@@ -25570,6 +25570,7 @@ class ConsoleChatController:
                 == assistant_message_id
             ):
                 self._active_stream_tasks.pop(owner_id, None)
+                self._run_access.pop(owner_id, None)
                 self._active_assistant_message_ids.pop(owner_id, None)
                 with self._active_workspace_roots_lock:
                     self._active_workspace_roots_by_session.pop(owner_id, None)

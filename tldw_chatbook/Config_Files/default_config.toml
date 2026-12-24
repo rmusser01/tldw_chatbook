@@ -70,12 +70,16 @@ compaction_carry_forward_mode = "memory_with_recent_turns"  # memory_with_recent
 # workspace_root = ""
 
 # Agent run budget (Settings > Console Behavior > Agent run budget).
+# Named workspaces can override individual limits under
+# [console.workspace_budgets."<workspace ID>"]. Missing keys inherit these defaults.
 # Applies to ONE run = one user message; sub-agents inherit turns/steps/tokens
 # unchanged (their wall comes from [agents] child_max_wall_seconds instead).
 # agent_max_total_tokens is the limit that actually stops a long run: the whole
 # conversation is re-sent every turn, so spend grows quadratically and 25M is
 # typically reached around turn 250. The turn and step caps are backstops.
 agent_max_model_turns = 2000        # Provider turns (tool-calling rounds) per message
+agent_max_subagents = 2             # Helper launches per run, 0 disables launches
+agent_max_subagent_result_chars = 4000  # Characters per helper result, minimum 1
 agent_max_steps = 25000             # Step backstop; a fence tool round costs 3 steps
 agent_max_wall_seconds = 86400.0    # 24h ceiling on one run; Stop always works
 agent_max_total_tokens = 25000000   # Per-run prompt+completion spend ceiling; 0 = unlimited

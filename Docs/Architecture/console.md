@@ -524,6 +524,19 @@ command APIs. Full qualification receipts retain their source and platform scope
 
 `ConsoleRunStatus`: idle / validating / streaming / checking_citations / completed / blocked / stopped / failed / retrying. New sends are only allowed from idle/blocked/completed/failed/stopped; Stop is only allowed during streaming/citation-checking. `_set_run_state` is the single writer of run state.
 
+## Inspecting access (TASK-659.1)
+
+The **Access** button stays pinned while the rest of the status bar scrolls. Its styles load at startup. The details dialog loads `screen_modal_console_access.tcss` on first open (ADR-097). Long profiles switch to the compact label to leave up to one page for run status. An emergency hold takes priority so **Clear** stays visible. Tab to it and press Enter to inspect the selected chat. The folder counts omit private scratch. Narrow displays abbreviate read-only and writable as RO and RW. Open **Changes next run** to compare pending settings. Escape returns focus to Access.
+
+- **Tools & MCP** opens Permissions for the grant’s profile when its revision and policy digest are available. Select a tool and use **Revoke** on the session approval. **Profiles** opens Tool Profiles. **Privacy & Security** contains **Disarm raw CLI**.
+- A read-only folder limits structured access. An armed host shell can act with the OS user’s permissions outside those folders. Tool-specific rules and confirmation still apply.
+- `Chat/console_effective_access.py` compares the selected session’s live workspace settings with the stream’s profile, admitted roots and composed providers. It uses cached SSH state and a strict permission snapshot. Folder guards remain authoritative. The view reads exclusion counts without invoking those guards, resolving excluded paths or allocating scratch.
+- [ADR-423](../../backlog/decisions/423-console-request-tool-visibility.md) adds the latest main request’s runtime and catalog names to Access details. `Agents/agent_request_execution.py` observes the filtered schemas at dispatch for native and fenced requests. The UI loop replaces the view only for the original live admission. Helpers, late callbacks and completed streams cannot populate a new run. This leaves the initial tool count and permission checks independent.
+- `Widgets/Console/console_access.py` refreshes on session and run changes and samples live state every half second while visible. It discards results after a switch. The stream owner releases its snapshot on completion, stop or failure.
+- The button reuses one immutable permission snapshot for display while the store, file identity and timestamps, configuration generation and recovery epoch are unchanged. A failed read shows unavailable and is retried. Shell arming and temporary grants are sampled independently. Tool dispatch always runs its own checks.
+
+See [ADR-424](../../backlog/decisions/424-console-effective-access.md) and [Console file authority](./console-file-authority.md).
+
 ## Approvals
 
 [ADR-430](../../backlog/decisions/430-console-permission-review.md) covers

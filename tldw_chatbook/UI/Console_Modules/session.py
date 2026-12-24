@@ -4359,7 +4359,7 @@ class ConsoleSessionController:
         from ...Chat.console_configuration_capture import capture_console_turn_configuration
         from ...Chat.attachment_core import max_history_images  # noqa: F401 - preserve the existing first-use import boundary.
         from ...model_capabilities import is_vision_capable  # noqa: F401 - preserve the existing first-use import boundary.
-        from ...Chat.console_agent_bridge import console_run_budget
+        from ...Chat.console_agent_bridge import workspace_run_budget
         from ..Screens.settings_library_rag_defaults import (
             load_direct_library_tools,
         )
@@ -4461,7 +4461,7 @@ class ConsoleSessionController:
                     minimum=MIN_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                     maximum=MAX_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
                 ),
-                "agent_run_budget_maximum": console_run_budget(),
+                "agent_run_budget_maximum": workspace_run_budget(session.workspace_id),
                 "exchange_capture_enabled": coerce_bool_setting(
                     console_config.get("exchange_capture", True), True
                 ),

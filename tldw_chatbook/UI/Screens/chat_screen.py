@@ -15179,8 +15179,11 @@ class ChatScreen(BaseAppScreen):
                 # without searching for it (console_workflow_line_is_mounted).
                 yield config_sync.console_workflow_line(self)
             temporary, temporary_capture_on = temporary_segment_state(self)
+            from ...Widgets.Console.console_access import ConsoleAccessButton
+
             status_chips = ConsoleStatusChips(
                 control_state,
+                access_button=ConsoleAccessButton(self),
                 scope_state=retrieval_scope_state,
                 # F1 (final review): compose the chip correctly on the very
                 # first render instead of relying on a post-mount sync call

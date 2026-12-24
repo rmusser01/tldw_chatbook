@@ -2,10 +2,10 @@
 """TASK-18600: the Agent run budget section in Settings > Console Behavior.
 
 These exercise the screen's own staging/validation logic directly rather
-than through a mounted app: the five fields are table-driven, so what is
+than through a mounted app: the fields are table-driven, so what is
 worth pinning is the table's contract (every field reaches config, floors
 are refused rather than clamped, the derived step-floor warning fires) and
-not five copies of a widget-mounting test.
+not repeated copies of a widget-mounting test.
 """
 
 from __future__ import annotations
@@ -30,13 +30,16 @@ from tldw_chatbook.UI.Screens.settings_screen import (
 class _Screen:
     """The budget methods under test, bound to a bare object.
 
-    They touch only `_console_settings()` and `_settings_drafts`, so this
-    avoids mounting a Textual app for what is pure staging logic.
+    Use a local settings snapshot for pure staging and validation logic.
     """
 
     def __init__(self, saved: dict | None = None):
         self._saved = saved or {}
         self._settings_drafts: dict = {}
+        self.mcp = {}
+
+    def _app_config_mapping(self) -> dict:
+        return {"console": self._saved, "mcp": self.mcp}
 
     def _console_settings(self) -> dict:
         return self._saved
@@ -62,11 +65,13 @@ class _Screen:
 
 
 @private_profile_test
-def test_all_five_limits_are_exposed(request):
+def test_run_and_helper_limits_are_exposed(request):
     """AC#1: the section covers every limit the owner asked for, and the
     per-tool-call ceiling that makes a long wall budget actually usable."""
     assert set(AGENT_BUDGET_KEYS) == {
         "agent_max_model_turns",
+        "agent_max_subagents",
+        "agent_max_subagent_result_chars",
         "agent_max_steps",
         "agent_max_wall_seconds",
         "agent_max_total_tokens",
@@ -198,6 +203,37 @@ def test_large_values_are_accepted(request):
 # -- the live hints ---------------------------------------------------------
 
 
+@private_profile_test
+def test_mcp_warning_uses_execution_and_result_wait_only(request):
+    screen = _Screen()
+    field = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_tool_call_seconds"]
+
+    def preview(value):
+        screen._stage_agent_budget_value(field, value)
+        return screen._agent_budget_help_text(field)
+
+    warning = preview("64.99")
+    assert "Warning" in warning and "65 seconds" in warning
+    assert "retry" in warning.lower() and "twice" in warning
+    assert "186" not in warning
+    screen.mcp = {"approval_timeout_seconds": 900}
+    for value in ("65", "66", "0", ""):
+        assert "Warning" not in preview(value)
+    screen.mcp["tool_call_timeout_seconds"] = "90.5"
+    assert "95.5 seconds" in preview("95.49")
+    assert "Warning" not in preview("95.5")
+    screen.mcp["tool_call_timeout_seconds"] = 60.00001
+    assert "65.00001 seconds" in preview("65")
+    screen.mcp["tool_call_timeout_seconds"] = float("inf")
+    assert "check the MCP timeout" in preview("65")
+    screen.mcp["tool_call_timeout_seconds"] = "invalid"
+    assert "65 seconds" in preview("60")
+    assert "Warning" not in preview("65")
+    assert "Warning" not in screen._agent_budget_help_text(
+        AGENT_BUDGET_FIELDS_BY_KEY["agent_max_wall_seconds"]
+    )
+
+
 @pytest.mark.parametrize(
     "seconds,expected",
     [
@@ -245,14 +281,40 @@ def test_no_warning_when_the_step_budget_clears_the_derived_floor(request):
 
 @private_profile_test
 def test_warning_when_the_step_budget_will_bind_first(request):
-    """AC#6: 100 steps against 2000 turns means runs stop on 'step budget
-    exhausted' at round ~34 -- a silent misconfiguration with a confusing
-    symptom."""
+    """An older profile keeps both inputs visible and previews attainable turns."""
     screen = _Screen({"agent_max_model_turns": 2000, "agent_max_steps": 100})
     warning = screen._agent_budget_step_floor_warning()
     assert warning
     assert "5998" in warning
     assert "2000" in warning
+    launches = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_subagents"]
+    assert "34 × (1 + 2) = 102" in screen._agent_budget_help_text(launches)
+    steps = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_steps"]
+    screen._stage_agent_budget_value(steps, "5998")
+    assert screen._agent_budget_step_floor_warning() == ""
+    assert "2,000 × (1 + 2) = 6,000" in screen._agent_budget_help_text(launches)
+    screen._stage_agent_budget_value(
+        AGENT_BUDGET_FIELDS_BY_KEY["agent_max_model_turns"], "66668"
+    )
+    warning = screen._agent_budget_step_floor_warning().replace(",", "")
+    assert "66667" in warning and "199999" in warning
+
+
+@private_profile_test
+def test_hidden_workspace_turn_edit_and_cleared_override_use_staged_general(request):
+    from tldw_chatbook.UI.Settings_Modules.workspace_budgets import validate_turn_limits
+
+    turns = "agent_max_model_turns"
+    steps = "agent_max_steps"
+    table = "workspace_budgets"
+    screen = _Screen({turns: 3, steps: 7, table: {"lab": {turns: 5, steps: 13}}})
+    screen._budget_workspaces = {"lab": "Research"}
+    screen._budget_scope = ""
+    with pytest.raises(ValueError, match="Research.*16 steps"):
+        validate_turn_limits(screen, {table: {"lab": {turns: 6, steps: 13}}})
+    with pytest.raises(ValueError, match="Research.*13 steps"):
+        validate_turn_limits(screen, {table: {"lab": {turns: 5}}})
+    validate_turn_limits(screen, {steps: 13, table: {"lab": {turns: 5}}})
 
 
 @private_profile_test
@@ -281,7 +343,7 @@ def test_no_warning_while_a_field_is_mid_edit(request):
 @pytest.mark.asyncio
 @private_profile_test
 async def test_the_budget_section_mounts_in_console_behavior(request):
-    """compose() builds these five rows in a loop over the spec table, which
+    """compose() builds these rows in a loop over the spec table, which
     is the one part of this feature the pure staging tests above cannot
     reach: a bad `with Horizontal(...)` nesting or a duplicate id would
     crash compose and leave the whole category unmounted."""
@@ -309,8 +371,8 @@ async def test_the_budget_section_mounts_in_console_behavior(request):
 @private_profile_test
 async def test_opening_the_category_does_not_create_a_draft(request):
     """Mounting must not stage anything. Textual fires Input.Changed when a
-    widget is created with an initial `value`, so five new inputs are five
-    new chances to open the category already dirty -- which would enable
+    widget is created with an initial `value`, so any input could open
+    the category already dirty -- which would enable
     Save with nothing changed and make 'revert' meaningless."""
     from Tests.UI.test_destination_shells import (
         DestinationHarness,
@@ -406,3 +468,42 @@ async def test_an_edit_saves_and_reaches_the_run_budget_resolver(request, monkey
     monkeypatch.setattr("tldw_chatbook.config.get_cli_setting", _fake_get, raising=True)
     budget = console_agent_bridge.console_run_budget()
     assert budget.max_total_tokens == 1234567
+
+
+@private_profile_test
+def test_helper_preview_tracks_drafts_and_invalid_values(request):
+    screen = _Screen({"agent_max_model_turns": 20})
+    launches = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_subagents"]
+    chars = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_subagent_result_chars"]
+    turns = AGENT_BUDGET_FIELDS_BY_KEY["agent_max_model_turns"]
+    assert "20 × (1 + 2) = 60" in screen._agent_budget_help_text(launches)
+    screen._stage_agent_budget_value(launches, "0")
+    assert "20 × (1 + 0) = 20" in screen._agent_budget_help_text(launches)
+    screen._stage_agent_budget_value(turns, "7")
+    assert "7 × (1 + 0) = 7" in screen._agent_budget_help_text(launches)
+    screen._stage_agent_budget_value(turns, "")
+    assert "×" not in screen._agent_budget_help_text(launches)
+    for field, bad in ((launches, "-1"), (chars, "0"), (chars, "1.5")):
+        with pytest.raises(ValueError):
+            screen._normalise_agent_budget_value(field, bad)
+
+
+def test_invalid_draft_of_an_archived_workspace_does_not_block_saving():
+    """Its field is gone from the screen, so nobody could correct the value."""
+    from tldw_chatbook.UI.Settings_Modules.workspace_budgets import validate_tables
+
+    screen = _Screen({"workspace_budgets": {"old": {"agent_max_steps": 40}}})
+    screen._budget_workspaces = {"lab": "Lab"}
+    tables = {
+        "old": {"agent_max_steps": "0", "agent_max_model_turns": "9"},
+        "gone": {"agent_max_steps": ""},
+        "lab": {"agent_max_steps": "70"},
+    }
+    # Only the invalid value reverts to what was saved; valid edits go through.
+    assert validate_tables(screen, tables) == {
+        "old": {"agent_max_steps": 40, "agent_max_model_turns": 9},
+        "lab": {"agent_max_steps": 70},
+    }
+    screen._budget_workspaces["old"] = "Old"
+    with pytest.raises(ValueError, match="Old — Steps"):
+        validate_tables(screen, tables)

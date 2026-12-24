@@ -2694,6 +2694,8 @@ class AgentService:
         work_chain_id: str | None = None,
         worktree_repo_authority: RunAdmittedWorkspaceRoot | None = None,
         app_config: Mapping[str, Any] | None = None,
+        on_request_tools: Callable[[tuple[str, ...], tuple[str, ...]], None]
+        | None = None,
         on_tool_activity: Callable[[AgentStep, str, str], None] | None = None,
         on_resolved_target: Callable[[str, str, str], None] | None = None,
     ) -> None:
@@ -2729,15 +2731,12 @@ class AgentService:
         self._primary_trace_call_persistence_error: Exception | None = None
         self._preset_fallback_refusal = preset_fallback_refusal  # TASK-42564
         self._on_step = on_step
+        self._on_request_tools = on_request_tools
         self._on_tool_activity = on_tool_activity
         self._on_resolved_target = on_resolved_target
         self.skill_runner = skill_runner
-        # task-3 (skills-foundation): per-run authorization + reader for the
-        # skill_file runtime tool. `None` (the default, and every caller
-        # before this task) means the run is never wired for skill_file at
-        # all -- its schema is never pinned into runtime_schemas and a call
-        # by that name falls through to normal unknown-tool handling (see
-        # LoopDeps.read_skill_file's own docstring).
+        # Without per-run bindings, skill_file is neither advertised nor
+        # handled. See LoopDeps.read_skill_file for the authorization rules.
         self.skill_file_bindings = skill_file_bindings
         # P5 Task 4: generic pre-dispatch batch-review hook, threaded
         # straight into every LoopDeps this service builds (mirrors how

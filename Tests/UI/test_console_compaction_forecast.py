@@ -15,6 +15,7 @@ exact future-send parity for dynamic inputs.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 
@@ -65,6 +66,22 @@ _COST = ConsoleCostState(
 )
 
 
+async def _warm_forecast_projection(console, controller, session_id):
+    """Wait for a current display read before comparing it with real preflight."""
+    from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
+    from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
+
+    await _sync_console_control_bar_now(console)
+    memory = spend.ConsoleContextReadSnapshot.for_screen(console, max_age=1.0)
+    # A background publication can advance the revision during the read.
+    # Retry only the rejected snapshot, never the forecast or send assertions.
+    async with asyncio.timeout(5):
+        while not await memory.warm(controller, session_id):
+            assert controller.store.active_session_id == session_id
+            await asyncio.sleep(0.05)
+    return spend.ConsoleReadinessConfigProjection.for_screen(console)
+
+
 @pytest.mark.asyncio
 async def test_automatic_forecast_matches_real_preflight_with_overhead_and_cap(
     request, monkeypatch, tmp_path
@@ -74,7 +91,6 @@ async def test_automatic_forecast_matches_real_preflight_with_overhead_and_cap(
     from Tests.UI.test_console_compaction_hold_flow import _ask_console, _held_console
     from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
     from tldw_chatbook.Chat import console_prepared_request, console_session_settings
-    from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
     from tldw_chatbook.Utils.token_counter import ContextWindowResolution
     from tldw_chatbook import config as config_module, model_capabilities
 
@@ -185,15 +201,12 @@ async def test_automatic_forecast_matches_real_preflight_with_overhead_and_cap(
                     5000,
                     4000,
                 )
-                projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
-                await _sync_console_control_bar_now(console)
-                memory = spend.ConsoleContextReadSnapshot.for_screen(
-                    console, max_age=1.0
+                projection = await _warm_forecast_projection(
+                    console, controller, session.id
                 )
-                assert await memory.warm(controller, session.id)
                 states = []
                 assert projection.run(
-                    lambda: states.append(
+                    lambda states=states: states.append(
                         console._context_spend._console_context_control_state_for_session(
                             session.id
                         )
@@ -249,9 +262,9 @@ async def test_automatic_forecast_matches_real_preflight_with_overhead_and_cap(
 
             async def agent_state_and_real_hold():
                 """The displayed state, then the real preflight's verdict."""
-                projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
-                await _sync_console_control_bar_now(console)
-                assert await memory.warm(controller, session.id)
+                projection = await _warm_forecast_projection(
+                    console, controller, session.id
+                )
                 states = []
                 with pytest.MonkeyPatch.context() as patch:
                     patch.setattr(
@@ -384,10 +397,8 @@ async def test_an_agent_chats_tool_cost_counts_and_is_never_a_false_ready(
     """
     from dataclasses import replace
     from Tests.UI.test_console_compaction_hold_flow import _ask_console, _held_console
-    from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
     from tldw_chatbook.Chat import console_prepared_request, console_session_settings
     from tldw_chatbook.Chat.console_tool_surface_preview import ToolSurfacePreview
-    from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
     from tldw_chatbook.Utils.token_counter import ContextWindowResolution
     from tldw_chatbook import config as config_module, model_capabilities
 
@@ -471,12 +482,9 @@ async def test_an_agent_chats_tool_cost_counts_and_is_never_a_false_ready(
                 raise AssertionError("the display must not preview the tool surface")
 
             async def displayed():
-                projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
-                await _sync_console_control_bar_now(console)
-                memory = spend.ConsoleContextReadSnapshot.for_screen(
-                    console, max_age=1.0
+                projection = await _warm_forecast_projection(
+                    console, controller, session.id
                 )
-                assert await memory.warm(controller, session.id)
                 states = []
                 with pytest.MonkeyPatch.context() as patch:
                     patch.setattr(
@@ -802,10 +810,8 @@ async def test_a_prefill_or_staged_image_is_counted_and_never_reads_a_false_read
     the send's flat per-part estimate) and only says it *may* pause."""
     from dataclasses import replace
     from Tests.UI.test_console_compaction_hold_flow import _ask_console, _held_console
-    from Tests.UI.test_console_native_chat_flow import _sync_console_control_bar_now
     from tldw_chatbook.Chat import console_prepared_request, console_session_settings
     from tldw_chatbook.Chat.attachment_core import PendingAttachment
-    from tldw_chatbook.UI.Console_Modules import console_spend_projection as spend
     from tldw_chatbook.Utils.token_counter import (
         NON_TEXT_PART_TOKEN_ESTIMATE,
         ContextWindowResolution,
@@ -879,12 +885,9 @@ async def test_a_prefill_or_staged_image_is_counted_and_never_reads_a_false_read
             console._console_composer_or_none().load_draft("next")
 
             async def state_and_real_hold():
-                projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
-                await _sync_console_control_bar_now(console)
-                memory = spend.ConsoleContextReadSnapshot.for_screen(
-                    console, max_age=1.0
+                projection = await _warm_forecast_projection(
+                    console, controller, session.id
                 )
-                assert await memory.warm(controller, session.id)
                 states = []
                 assert projection.run(
                     lambda: states.append(

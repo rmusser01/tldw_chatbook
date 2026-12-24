@@ -1083,6 +1083,11 @@ async def test_controller_notice_uses_owning_session_and_drift_cancels_bridge_se
 
         def run_reply(self, **kwargs):
             candidate = kwargs["startup_instruction_candidate"]
+            admission = controller.access_request_for(
+                session, store.active_session_epoch()
+            ).run
+            assert admission.selected
+            assert [root.binding_id for root in admission.roots] == [binding.binding_id]
             delivery = InstructionChainDelivery(
                 source_digests=(candidate.source.digest,),
                 outcomes=candidate.outcomes,
@@ -1138,6 +1143,8 @@ async def test_controller_notice_uses_owning_session_and_drift_cancels_bridge_se
 
     assert result.accepted is True
     assert provider_transmissions == []
+    request = controller.access_request_for(session, store.active_session_epoch())
+    assert request.run is None
     # Other authority checks also marshal callbacks; pin the two confirmation
     # commits themselves, and require clean cancellation rather than a stub error.
     assert len(confirmation_loop_calls) == 2

@@ -41,6 +41,7 @@ def _values(version=0):
         for field in AGENT_BUDGET_FIELDS
     }
     values.update(
+        agent_max_steps=4000 + version,
         tool_result_display_chars=160 + version,
         sidechat_model=f"model-{version}",
         sidechat_prompt_template=f"Explain {version}: {{selection}}",

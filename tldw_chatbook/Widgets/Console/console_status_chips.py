@@ -26,7 +26,7 @@ one tooltip); segment detail lives in the destinations the segments open.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 
 from rich import markup as rich_markup
 from rich.cells import cell_len
@@ -52,6 +52,10 @@ from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import ChatApprovalCa
 from tldw_chatbook.Widgets.Console.console_retrieval_scope_row import (
     UNSCOPED_LABEL as SCOPE_ROW_UNSCOPED_LABEL,
 )
+
+
+if TYPE_CHECKING:
+    from .console_access import ConsoleAccessButton
 
 
 def _items_word(count: int) -> str:
@@ -528,6 +532,7 @@ class ConsoleStatusChips(Horizontal):
         temporary_capture_on: bool = False,
         cost_state: ConsoleCostState | None = None,
         run_copy: str = "",
+        access_button: ConsoleAccessButton | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the strip.
@@ -547,9 +552,11 @@ class ConsoleStatusChips(Horizontal):
                 hidden (non-Console-native contexts have no cost to show).
             run_copy: Active-run copy for the run segment (TASK-2154.18,
                 FB-08) -- same F1 precedent. ``""`` renders hidden.
+            access_button: Pinned active-chat access control for the native Console.
             **kwargs: Additional Textual widget arguments (id/classes).
         """
         classes = kwargs.pop("classes", "")
+        self.access_button = access_button
         # Reuse the existing chip-row class so its CSS continues to apply.
         super().__init__(
             classes=f"console-control-chip-row console-status-chips {classes}".strip(),
@@ -751,6 +758,19 @@ class ConsoleStatusChips(Horizontal):
         except NoMatches:
             return
         text_widget.set_segments(self._build_segments())
+        if self.access_button is not None:
+            # Keep Clear reachable during a hold. Otherwise leave up to a
+            # page for the active run, even after a long profile loads.
+            held = self.state.emergency_stop_held
+            target = "estop-clear" if held else "run"
+            end = next(
+                (end for name, _, end in text_widget.segment_spans if name == target),
+                0,
+            )
+            self.access_button.fit_label(
+                status_width=end if held else min(end, text_widget.PAGE_COLUMNS),
+                emergency_stop=held,
+            )
         self._update_arrow_state()
 
     # -- shell ----------------------------------------------------------
@@ -872,6 +892,8 @@ class ConsoleStatusChips(Horizontal):
         chip_scroll.styles.min_height = 1
         chip_scroll.styles.max_height = 1
         chip_scroll.styles.scrollbar_size_horizontal = 0
+        if self.access_button is not None:
+            yield self.access_button
         with chip_scroll:
             status_text = ConsoleStatusText(
                 self._build_segments(),
@@ -924,6 +946,8 @@ class ConsoleStatusChips(Horizontal):
         if next_state == self._run_chip_state:
             return
         self._run_chip_state = next_state
+        if self.access_button is not None:
+            self.access_button.selection_changed()
         self._refresh_text()
 
     @staticmethod
@@ -1009,6 +1033,8 @@ class ConsoleStatusChips(Horizontal):
         Returns:
             True when the segment changed.
         """
+        if self.access_button is not None:
+            self.access_button.selection_changed()
         if (ephemeral, capture_on) == (self.ephemeral, self.temporary_capture_on):
             return False
         self.ephemeral = ephemeral
@@ -1153,7 +1179,10 @@ class ConsoleStatusChips(Horizontal):
         """Refresh segment labels and emphasis from a new snapshot."""
         if state == self.state:
             return
+        new_hold = state.emergency_stop_held and not self.state.emergency_stop_held
         self.state = state
+        if new_hold and (scroller := self._scroll_scroller()) is not None:
+            scroller.scroll_home(animate=False, immediate=True)
         self._refresh_text()
 
     @on(ConsoleApprovalsChip.ReviewRequested)

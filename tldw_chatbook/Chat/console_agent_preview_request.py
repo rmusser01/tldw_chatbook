@@ -83,7 +83,7 @@ def _build_project_instruction_preview_request(
         )
 
         script_tool_enabled = sandbox_supported()
-    run_budget = host.console_run_budget()
+    run_budget = host.workspace_run_budget(workspace_id)
     runtime_definitions, fleet_max_live = host._console_first_request_runtime_context(
         self._db, run_budget
     )

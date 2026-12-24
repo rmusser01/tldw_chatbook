@@ -6055,9 +6055,19 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
 
 #console-auto-speak {margin-right:$ds-space-1;}
 
+#console-access,
 #console-auto-speak-retry,
 #console-auto-speak-resume {
     width:auto;height:$ds-size-1;min-height:$ds-size-1;max-height:$ds-size-1;margin:$ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
+#console-access {
+    min-width: $ds-size-7;
+    max-width: $ds-percent-90;
+    border: none;
+    padding: $ds-space-0;
+    background: $ds-surface-raised;
+    color: $ds-text-primary;
 }
 
 #console-status-chip-scroll {
@@ -6119,6 +6129,7 @@ PersonalContextReviewModal .personal-context-review-row Input.personal-context-r
     text-wrap: nowrap;
 }
 
+#console-access:focus, #console-access:hover,
 .console-status-text:focus {
     background: $background;
     color: $ds-focus-fg;

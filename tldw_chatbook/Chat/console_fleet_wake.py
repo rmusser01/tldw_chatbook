@@ -149,18 +149,16 @@ def compose_wake_notice(
         rows: ``agent_runs`` row dicts (or minimal synthesized stand-ins
             carrying ``id``/``status``) for the completions to deliver,
             oldest first.
-        budget: The result-sizing budget; defaults to ``RunBudget()``'s
-            shipped caps -- the same constants the in-turn collection
-            path bounds with.
+        budget: Optional additional ceiling. Each child retains its admitted
+            result length. Legacy rows use the supplied or shipped limit.
 
     Returns:
         The full notice text, or ``""`` for no rows.
     """
     if not rows:
         return ""
-    budget = budget or RunBudget()
-    headers: list[str] = []
-    bodies: list[str] = []
+    limits = budget or RunBudget()
+    entries: list[tuple[str, str, int]] = []
     for row in rows:
         run_id = str(row.get("id") or "?")
         agent = str(row.get("agent_definition") or "").strip() or "sub-agent"
@@ -174,27 +172,34 @@ def compose_wake_notice(
         body = (
             str(result) if result else f"(no result recorded; the run ended '{status}')"
         )
-        headers.append(header)
-        bodies.append(body)
-    per_child_cap = budget.max_subagent_result_chars
-    if budget.max_tool_result_chars > 0:
+        saved = row.get("budget")
+        cap = (
+            saved.get("max_subagent_result_chars")
+            if isinstance(saved, Mapping)
+            else None
+        )
+        if type(cap) is not int or cap < 1:
+            cap = limits.max_subagent_result_chars
+        elif budget is not None and budget.max_subagent_result_chars > 0:
+            cap = min(cap, budget.max_subagent_result_chars)
+        entries.append((header, body, cap))
+    share = None
+    if limits.max_tool_result_chars > 0:
         fixed = (
             len(WAKE_NOTICE_HEADER)
             + len(WAKE_NOTICE_DISCLAIMER)
             + len(WAKE_NOTICE_TRAILER)
-            + sum(len(header) + 1 for header in headers)
+            + sum(len(header) + 1 for header, _, _ in entries)
             # fences + joining blank lines, over-reserved by a constant
             # per entry (harmless; under-reserving is what must not happen)
-            + 24 * len(headers)
+            + 24 * len(entries)
         )
-        per_child_cap = min(
-            per_child_cap,
-            max(200, (budget.max_tool_result_chars - fixed) // len(headers)),
-        )
-    blocks = [
-        f"{header}\n{_fenced(_truncated(body, per_child_cap))}"
-        for header, body in zip(headers, bodies)
-    ]
+        share = max(200, (limits.max_tool_result_chars - fixed) // len(entries))
+    blocks = []
+    for header, body, cap in entries:
+        if share is not None:
+            cap = min(cap, share)
+        blocks.append(f"{header}\n{_fenced(_truncated(body, cap))}")
     count = len(rows)
     plural = "s" if count != 1 else ""
     return "\n".join(
@@ -1966,7 +1971,7 @@ class ConsoleFleetWakeCoordinator:
 
         task-18601 part A (AC#2): every field this method (and
         ``compose_wake_notice``, its only consumer) reads --
-        id/agent_definition/status/task/result/wake_delivered_at/
+        id/agent_definition/status/task/result/budget/wake_delivered_at/
         updated_at -- is metadata, never a step. Reads prefer
         ``get_run_metadata``/``get_run_metadata_fresh`` (metadata-only,
         no step-log parse at all) over ``get_run``/``get_run_fresh``,

@@ -258,6 +258,7 @@ from tldw_chatbook.config import (
     MAX_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES as MAX_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
     MIN_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES as MIN_CONSOLE_PROJECT_INSTRUCTIONS_MAX_BYTES,
     coerce_int_setting as coerce_int_setting,
+    console_turn_capacity,
     get_cli_setting as get_cli_setting,
     load_settings as load_settings,
 )
@@ -453,7 +454,7 @@ def build_change_review_dispatch_gate(
 # window run out at about the same place. Raising max_total_tokens alone,
 # without turning on history eviction, mostly buys context-length errors.
 #
-# The user can change all five from Settings > Console Behavior > Agent run
+# The user can change these from Settings > Console Behavior > Agent run
 # budget; `console_run_budget()` below resolves them per run. The constants
 # named DEFAULT_* in `config.py` are the shipped values, and the engine's
 # own RunBudget defaults (agent_models.RunBudget: 8 steps / 240s / 30 turns
@@ -479,14 +480,14 @@ def build_change_review_dispatch_gate(
 #     five minutes. Raising it widens (but does not create) the
 #     double-execution window `RunBudget.max_tool_call_seconds` documents:
 #     a call the wrapper reports as timed out may still really execute on
-#     its abandoned thread, now for longer. Lowering it below ~186s is the
-#     genuinely dangerous direction, for the MCP reasons documented there.
+#     its abandoned thread, now for longer. Settings warns below MCP's
+#     execution timeout plus result wait allowance (65s by default).
 #   * agent_max_total_tokens=25_000_000 -- THE limiter; everything above is
 #     scaffolding around it. Two properties that make it load-bearing:
 #     it is PER RUN, not per conversation (`run_agent_loop`'s `total_tokens`
 #     is a per-run local) and both containment functions pass it to a child
 #     UNCHANGED rather than dividing it, so one message's worst-case
-#     aggregate is ~(1 + max_subagents)x = 3x it, ~75M tokens. And it is the
+#     aggregate is ~(1 + max_subagents)x, or ~75M tokens by default. It is the
 #     ONLY runaway backstop left: `agent_runtime._detect_cycle` keys on
 #     exact `(name, json.dumps(args))` repetition, so any loop with a
 #     varying argument -- an incrementing offset, a reworded query -- walks
@@ -554,7 +555,7 @@ DEFAULT_CONSOLE_RUN_BUDGET = RunBudget(
 
 #: Back-compat alias. Several tests import this name to assert the shipped
 #: defaults; it is the defaults-only budget, NOT what a configured install
-#: runs at. New code should call `console_run_budget()`.
+#: runs at. Chat-specific callers should use `workspace_run_budget()`.
 CONSOLE_RUN_BUDGET = DEFAULT_CONSOLE_RUN_BUDGET
 
 
@@ -580,7 +581,7 @@ def console_fallback_providers() -> tuple[str, ...]:
     return tuple(p.strip() for p in items if p and p.strip())
 
 
-def console_run_budget() -> RunBudget:
+def _configured_console_run_budget() -> RunBudget:
     """Resolve this run's budget from `[console]`, falling back to defaults.
 
     The production path for every Console agent run. Read FRESH on each
@@ -589,12 +590,8 @@ def console_run_budget() -> RunBudget:
     next run with no app restart, matching how
     `_console_tool_result_display_cap` already behaves.
 
-    Only the five user-facing limits are configurable. Every other
-    `RunBudget` field (`max_subagents`,
-    `max_subagent_result_chars`, `max_tool_result_chars`) keeps its engine
-    default deliberately: those bound the shape of a run rather than its
-    length or cost, and none of them is what a user asking for a longer
-    session is actually asking to change.
+    Helper launches and result length belong to this run. The fleet's
+    concurrency limits and the combined tool result cap still apply.
 
     Returns:
         A `RunBudget` built from `[console] agent_max_*`, each value
@@ -609,6 +606,7 @@ def console_run_budget() -> RunBudget:
             coerce_denial_circuit_breaker_limit,
         )
         from tldw_chatbook.config import (
+            CONSOLE_HELPER_LIMITS,
             DEFAULT_CONSOLE_AGENT_MAX_MODEL_TURNS,
             DEFAULT_CONSOLE_AGENT_MAX_STEPS,
             DEFAULT_CONSOLE_AGENT_BUDGET_WARNING_FRACTION,
@@ -625,6 +623,7 @@ def console_run_budget() -> RunBudget:
             MIN_CONSOLE_AGENT_MAX_WALL_SECONDS,
             coerce_float_setting,
             coerce_int_setting,
+            console_helper_limit,
             get_cli_setting,
         )
     except Exception:  # noqa: BLE001 -- config import must never break a run
@@ -659,6 +658,14 @@ def console_run_budget() -> RunBudget:
             return UNLIMITED_TOOL_CALL_DEADLINE_SECONDS
         return resolved
 
+    def _helper_limit(key: str) -> int:
+        default, _ = CONSOLE_HELPER_LIMITS[key]
+        try:
+            raw = get_cli_setting("console", key, default)
+        except Exception:  # noqa: BLE001 - fall back independently for each field
+            return default
+        return console_helper_limit(key, raw)
+
     def _denial_limit() -> int:
         raw = os.environ.get("TLDW_AGENTS_DENIAL_CIRCUIT_BREAKER_LIMIT", "").strip()
         if raw:
@@ -675,6 +682,8 @@ def console_run_budget() -> RunBudget:
 
     return RunBudget(
         denial_circuit_breaker_limit=_denial_limit(),
+        max_subagents=_helper_limit("agent_max_subagents"),
+        max_subagent_result_chars=_helper_limit("agent_max_subagent_result_chars"),
         max_steps=_int(
             "agent_max_steps",
             DEFAULT_CONSOLE_AGENT_MAX_STEPS,
@@ -721,6 +730,42 @@ def console_run_budget() -> RunBudget:
             ),
         ),
     )
+
+
+def _coordinate_console_turns(budget: RunBudget) -> RunBudget:
+    """Constrain older or hand-edited profiles without raising the step limit."""
+    capacity = console_turn_capacity(budget.max_steps)
+    if budget.max_model_turns <= capacity:
+        return budget
+    return dataclass_replace(budget, max_model_turns=capacity)
+
+
+def console_run_budget() -> RunBudget:
+    """Return the effective General run limits for the next Console run."""
+    return _coordinate_console_turns(_configured_console_run_budget())
+
+
+def workspace_run_budget(workspace_id: str | None) -> RunBudget:
+    """Resolve this chat's run limits before applying any admission ceilings."""
+    if not workspace_id or workspace_id == CONSOLE_GLOBAL_WORKSPACE_ID:
+        return console_run_budget()
+    from tldw_chatbook.config import get_cli_setting, workspace_budget_overrides
+
+    try:
+        tables = get_cli_setting("console", "workspace_budgets", {})
+    except (OSError, ValueError, RuntimeError, TypeError):
+        return console_run_budget()
+    overrides = workspace_budget_overrides(tables, workspace_id)
+    if not overrides:
+        return console_run_budget()
+    if overrides.get("agent_max_tool_call_seconds") == 0:
+        overrides["agent_max_tool_call_seconds"] = UNLIMITED_TOOL_CALL_DEADLINE_SECONDS
+    # Extra workspace steps may support the full configured General turn count.
+    budget = dataclass_replace(
+        _configured_console_run_budget(),
+        **{key.removeprefix("agent_"): value for key, value in overrides.items()},
+    )
+    return _coordinate_console_turns(budget)
 
 
 def intersect_console_run_budget(
@@ -5235,7 +5280,7 @@ def build_console_first_request_plan(
                 local_provider=local_provider, ephemeral=ephemeral,
                 session_disabled_tools=session_disabled_tools,
                 has_cached_catalog=_catalog is not None,
-                run_budget=run_budget, default_budget=console_run_budget(),
+                run_budget=run_budget, default_budget=workspace_run_budget(workspace_id),
             )
         )
         install_skill_enabled = run_skill_script_enabled = False
@@ -5307,9 +5352,9 @@ def build_console_first_request_plan(
         ),
         allowed_tools=allowed_tools,
         budget=(
-            intersect_console_run_budget(run_budget, console_run_budget())
+            intersect_console_run_budget(run_budget, workspace_run_budget(workspace_id))
             if run_budget is not None
-            else console_run_budget()
+            else workspace_run_budget(workspace_id)
         ),
         native_tools=native_tools,
         reasoning_replay=getattr(resolution, "reasoning_replay", None),
@@ -6262,7 +6307,7 @@ class ConsoleAgentBridge:
             )
 
             script_tool_enabled = sandbox_supported()
-        run_budget = console_run_budget()
+        run_budget = workspace_run_budget(workspace_id)
         runtime_definitions, fleet_max_live = _console_first_request_runtime_context(self._db, run_budget)
         plan = build_console_first_request_plan(
             shared_registry=self._registry,
@@ -6366,6 +6411,8 @@ class ConsoleAgentBridge:
         change_root_aliases: Sequence[str] = (),
         change_review_skipped_roots: Sequence[SkippedReviewRoot] = (),
         turn_skill_bindings: tuple[str, ...] = (),
+        on_request_tools: Callable[[tuple[str, ...], tuple[str, ...]], None]
+        | None = None,
         on_tool_surface_selected: Callable[[int], None] | None = None,
         turn_bundle_block: str = "",
         request_skill_install_confirm: Callable[[str], bool] | None = None,
@@ -6373,12 +6420,7 @@ class ConsoleAgentBridge:
         request_chat_create_confirm: Callable[[dict], dict] | None = None,
         execute_agent_chat_create: Callable[[dict], dict] | None = None,
         prepare_agent_chat_create: Callable[[dict], dict] | None = None,
-        # TASK-28238 phase 2 Task 6: forwarded straight to
-        # `AgentService.run_turn(request_worktree_merge_confirm=...)` --
-        # unlike `request_skill_script_confirm` above, this is never
-        # consumed inside a bridge-built closure; `merge_agent_worktree`/
-        # `discard_agent_worktree` are the service's OWN closures (Task 5),
-        # so there is nothing for `run_reply` to do with it but pass it on.
+        # AgentService owns the worktree merge and discard callbacks.
         request_worktree_merge_confirm: Callable[[dict], dict] | None = None,
         local_provider: Any | None = None,
         virtual_cli_provider: Any | None = None,
@@ -6398,12 +6440,7 @@ class ConsoleAgentBridge:
         workspace_read_binding_ids: tuple[str, ...] | None = None,
         workspace_write_binding_ids: tuple[str, ...] | None = None,
         workspace_binding_authority: tuple[Any, ...] | None = None,
-        # PR2a Task 7: called with the run id of every sub-agent this turn
-        # cancels or abandons, so its still-armed approval cards are failed
-        # closed and taken off screen instead of staying pressable for a
-        # run that is already over. Forwarded straight to
-        # `AgentService(revoke_approvals=...)`; `None` (a caller with no UI)
-        # leaves cancellation exactly as it was.
+        # Revoke pending approval cards for cancelled or abandoned helpers.
         revoke_approvals: Callable[[str], object] | None = None,
         plugin_cancel_root: Callable[[], object] | None = None,
         on_tool_terminal: Callable[[str, str, str], object] | None = None,
@@ -6530,6 +6567,7 @@ class ConsoleAgentBridge:
             on_primary_budget_settled=on_primary_budget_settled,
             recovery_provider=recovery_provider,
             code_review_provider=code_review_provider,
+            on_request_tools=on_request_tools,
             on_tool_surface_selected=on_tool_surface_selected,
             session_disabled_tools=session_disabled_tools,
             native_provider_dispatched=native_provider_dispatched,
@@ -6582,12 +6620,7 @@ class ConsoleAgentBridge:
         request_chat_create_confirm: Callable[[dict], dict] | None = None,
         execute_agent_chat_create: Callable[[dict], dict] | None = None,
         prepare_agent_chat_create: Callable[[dict], dict] | None = None,
-        # TASK-28238 phase 2 Task 6: forwarded straight to
-        # `AgentService.run_turn(request_worktree_merge_confirm=...)` --
-        # unlike `request_skill_script_confirm` above, this is never
-        # consumed inside a bridge-built closure; `merge_agent_worktree`/
-        # `discard_agent_worktree` are the service's OWN closures (Task 5),
-        # so there is nothing for `run_reply` to do with it but pass it on.
+        # AgentService owns the worktree merge and discard callbacks.
         request_worktree_merge_confirm: Callable[[dict], dict] | None = None,
         local_provider: Any | None = None,
         virtual_cli_provider: Any | None = None,
@@ -6605,12 +6638,7 @@ class ConsoleAgentBridge:
         workspace_read_binding_ids: tuple[str, ...] | None = None,
         workspace_write_binding_ids: tuple[str, ...] | None = None,
         workspace_binding_authority: tuple[Any, ...] | None = None,
-        # PR2a Task 7: called with the run id of every sub-agent this turn
-        # cancels or abandons, so its still-armed approval cards are failed
-        # closed and taken off screen instead of staying pressable for a
-        # run that is already over. Forwarded straight to
-        # `AgentService(revoke_approvals=...)`; `None` (a caller with no UI)
-        # leaves cancellation exactly as it was.
+        # Revoke pending approval cards for cancelled or abandoned helpers.
         revoke_approvals: Callable[[str], object] | None = None,
         plugin_cancel_root: Callable[[], object] | None = None,
         on_tool_terminal: Callable[[str, str, str], object] | None = None,
@@ -6652,6 +6680,8 @@ class ConsoleAgentBridge:
         on_primary_budget_settled: Callable[[RunBudget | bool], None] | None = None,
         recovery_provider: Any | None = None,
         code_review_provider: Any | None = None,
+        on_request_tools: Callable[[tuple[str, ...], tuple[str, ...]], None]
+        | None = None,
         on_tool_surface_selected: Callable[[int], None] | None = None,
         session_disabled_tools: Collection[str] = (),
         _workflow_preparation: Any | None = None,
@@ -6744,6 +6774,7 @@ class ConsoleAgentBridge:
             on_primary_budget_settled=on_primary_budget_settled,
             recovery_provider=recovery_provider,
             code_review_provider=code_review_provider,
+            on_request_tools=on_request_tools,
             on_tool_surface_selected=on_tool_surface_selected,
             session_disabled_tools=session_disabled_tools,
             _workflow_preparation=_workflow_preparation,
