@@ -2342,10 +2342,14 @@ class ConsoleWorkspaceController:
                 "limit": CONSOLE_CONVERSATION_BROWSER_RESULT_LIMIT,
                 "offset": cursor,
             }
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
             result = (
                 list_conversations(**list_kwargs)
                 if inspect.iscoroutinefunction(list_conversations)
-                else await asyncio.to_thread(list_conversations, **list_kwargs)
+                else await asyncio.to_thread(
+                    run_finite_local_worker, list_conversations, **list_kwargs
+                )
             )
             result = await result if inspect.isawaitable(result) else result
         except Exception:
@@ -3006,6 +3010,7 @@ class ConsoleWorkspaceController:
             Menu target fields including read state, appearance, attention, and
             profile authority. Read state is None when unavailable.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         from ...Workspaces.conversation_attention import present_conversation_attention
 
         authority = self._console_switcher_authority()
@@ -3014,7 +3019,9 @@ class ConsoleWorkspaceController:
         if conversation_id and callable(getattr(service, "unread_token", None)):
             try:
                 manual = (
-                    await asyncio.to_thread(service.unread_token, conversation_id)
+                    await asyncio.to_thread(
+                        run_finite_local_worker, service.unread_token, conversation_id
+                    )
                     is not None
                 )
             except Exception:  # noqa: BLE001 - unread remains unknown on service failure
@@ -3078,6 +3085,7 @@ class ConsoleWorkspaceController:
         )
 
     async def _write_manual_unread(self, cid, unread, service, db, authority) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         def write():
             if not db.get_conversation_by_id(cid):
                 raise ValueError("Conversation no longer exists")
@@ -3090,7 +3098,7 @@ class ConsoleWorkspaceController:
         ):
             return
         try:
-            await asyncio.to_thread(write)
+            await asyncio.to_thread(run_finite_local_worker, write)
         except Exception:  # noqa: BLE001 - contain local mark service failures
             if self._console_switcher_authority() == authority:
                 self.app_instance.notify(
@@ -3123,8 +3131,9 @@ class ConsoleWorkspaceController:
         return {cid: state["values"].get(cid) for cid in ids}
 
     async def _load_manual_unread_rows(self, service, state, ids) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         try:
-            unread = await asyncio.to_thread(service.unread_ids_for, ids)
+            unread = await asyncio.to_thread(run_finite_local_worker, service.unread_ids_for, ids)
             values = {cid: cid in unread for cid in ids}
         except Exception:  # noqa: BLE001 - contain local mark service failures
             values = dict.fromkeys(ids)
@@ -3718,6 +3727,7 @@ class ConsoleWorkspaceController:
             One bounded History page. Invalid queries return an empty page with
             the same recovery copy used by the switcher input.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         bounded_limit = min(CONSOLE_SWITCHER_PAGE_LIMIT, max(1, int(limit)))
         bounded_offset = max(0, int(offset))
         try:
@@ -3913,6 +3923,7 @@ class ConsoleWorkspaceController:
         if callable(getattr(marks, "unread_ids_for", None)):
             try:
                 unread = await asyncio.to_thread(
+                    run_finite_local_worker,
                     marks.unread_ids_for, (entry.conversation_id for entry in entries)
                 )
             except Exception:  # noqa: BLE001 - history remains navigable if local marks fail
@@ -3980,6 +3991,7 @@ class ConsoleWorkspaceController:
         offset: int = 0,
     ) -> tuple[list[ConsoleConversationBrowserInputRow], int | None, str]:
         """Return persisted global/workspace rows for grouped browser search."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         runtime = self._workspace_availability_runtime()
         if getattr(self.app_instance, "_shutting_down", False) or (
             runtime is not None and runtime._disposed
@@ -4087,6 +4099,7 @@ class ConsoleWorkspaceController:
                         list_conversations
                     ):
                         result = await asyncio.to_thread(
+                            run_finite_local_worker,
                             list_conversations, **list_kwargs
                         )
                     elif include_mode:
@@ -8530,7 +8543,9 @@ class ConsoleWorkspaceController:
             if bool(getattr(db, "is_memory_db", False)):
                 wrote = _write_appearance()
             else:
-                wrote = await asyncio.to_thread(_write_appearance)
+                from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+                wrote = await asyncio.to_thread(run_finite_local_worker, _write_appearance)
         except asyncio.CancelledError:
             try:
                 self._sync_console_workspace_context()
@@ -8673,6 +8688,7 @@ class ConsoleWorkspaceController:
         label: str,
     ) -> None:
         """Read the current version, write the state, and report the outcome."""
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         from ...Chat.console_conversation_actions import conversation_state_label
 
@@ -8688,7 +8704,7 @@ class ConsoleWorkspaceController:
             return state
 
         try:
-            await asyncio.to_thread(_write)
+            await asyncio.to_thread(run_finite_local_worker, _write)
         except LookupError:
             self.app_instance.notify(
                 f"Could not find {label}; it may have been deleted.",
@@ -8791,6 +8807,7 @@ class ConsoleWorkspaceController:
         store = self._console_chat_store
 
         async def _run() -> None:
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             lifecycle = self._screen_lifecycle_token()
 
             def view_is_current() -> bool:
@@ -8827,7 +8844,9 @@ class ConsoleWorkspaceController:
                         else nullcontext(None)
                     )
                     with admission as publish:
-                        write_task = asyncio.create_task(asyncio.to_thread(_write))
+                        write_task = asyncio.create_task(asyncio.to_thread(
+                            run_finite_local_worker, _write
+                        ))
                         # Cancellation cannot stop the SQLite thread. Keep the
                         # serialization/admission scope until it settles, then
                         # publish into its captured store even if the view or
@@ -8960,6 +8979,7 @@ class ConsoleWorkspaceController:
         label = conversation_title or "Conversation"
 
         async def _run() -> None:
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             def _write() -> None:
                 current = db.get_conversation_by_id(conversation_id)
                 if not current:
@@ -8969,7 +8989,7 @@ class ConsoleWorkspaceController:
                 )
 
             try:
-                await asyncio.to_thread(_write)
+                await asyncio.to_thread(run_finite_local_worker, _write)
             except LookupError:
                 self.app_instance.notify(
                     f"{label} was already removed.", severity="warning"
@@ -9039,7 +9059,13 @@ class ConsoleWorkspaceController:
                     # search threading (`chat_screen.py`, task-15455).
                     star_action = _resolve_and_toggle()
                 else:
-                    star_action = await asyncio.to_thread(_resolve_and_toggle)
+                    from tldw_chatbook.Backup_Recovery.participants import (
+                        run_finite_local_worker,
+                    )
+
+                    star_action = await asyncio.to_thread(
+                        run_finite_local_worker, _resolve_and_toggle
+                    )
             except asyncio.CancelledError:
                 # Fix round (review minor 3): cancellation cannot stop the
                 # pool thread, so the durable write may still land -- and

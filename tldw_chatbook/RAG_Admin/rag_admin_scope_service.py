@@ -107,6 +107,7 @@ class RAGAdminScopeService:
         Returns:
             The method's result, awaited if it was awaitable.
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         method = getattr(service, method_name)
         if inspect.iscoroutinefunction(method):
             return await method(**call_kwargs)
@@ -120,7 +121,7 @@ class RAGAdminScopeService:
         # (diagnostics AND list_templates): both read via the same
         # thread-local MediaDatabase connection (task-32804.12).
         return await self._maybe_await(
-            await asyncio.to_thread(method, **call_kwargs)
+            await asyncio.to_thread(run_finite_local_worker, method, **call_kwargs)
         )
 
     def _enforce_policy(self, action_id: str) -> None:

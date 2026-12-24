@@ -582,6 +582,7 @@ async def handle_ingest_notes_import_now_button_pressed(
         )
 
     async def _run_note_import_worker_and_dispatch() -> List[Dict[str, Any]]:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         # T167: `on_import_success_notes`/`on_import_failure_notes` above
         # were previously dead code -- nothing in this module or app.py's
         # generic worker-state dispatch (`on_worker_state_changed` ->
@@ -630,7 +631,7 @@ async def handle_ingest_notes_import_now_button_pressed(
                 return outcome.value
 
         try:
-            results = await asyncio.to_thread(import_worker_notes)
+            results = await asyncio.to_thread(run_finite_local_worker, import_worker_notes)
         except asyncio.CancelledError:
             cancel_event.set()
             raise

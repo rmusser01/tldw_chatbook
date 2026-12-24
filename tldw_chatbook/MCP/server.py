@@ -810,8 +810,10 @@ class TldwMCPServer:
             is a separate, unrelated API (``link_note_to_keyword``) this
             tool never actually called even before the fix.
             """
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             try:
                 note_id = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self.notes_service.add_note,
                     user_id=_resolve_notes_user_id(),
                     title=title,
@@ -830,6 +832,7 @@ class TldwMCPServer:
         @self.mcp.tool()
         async def search_notes(query: str, limit: int = 10) -> List[Dict[str, Any]]:
             """Search notes by content or title."""
+            from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
             try:
                 # NotesInteropService.search_notes(user_id, search_term, limit)
                 # returns a list of plain dicts (the notes table's own
@@ -842,6 +845,7 @@ class TldwMCPServer:
                 # the real column name; the notes table has no
                 # ``updated_at`` column (TASK-983).
                 results = await asyncio.to_thread(
+                    run_finite_local_worker,
                     self.notes_service.search_notes,
                     user_id=_resolve_notes_user_id(),
                     search_term=query,

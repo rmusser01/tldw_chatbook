@@ -102,8 +102,14 @@ async def review_chat(service, db, scope, target, decision):
         if not source.selection:
             raise ValueError("Chat sync is not enabled")
         await source.negotiate()
-        owner = await asyncio.to_thread(chat._local, source, source.attach)
-        hold = await asyncio.to_thread(chat._local, source, owner.first_hold)
+        from ..Backup_Recovery.participants import run_finite_local_worker
+
+        owner = await asyncio.to_thread(
+            run_finite_local_worker, chat._local, source, source.attach
+        )
+        hold = await asyncio.to_thread(
+            run_finite_local_worker, chat._local, source, owner.first_hold
+        )
         if not hold:
             return None
         if hold[1] != "chat_local_change":

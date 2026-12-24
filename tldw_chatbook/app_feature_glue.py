@@ -256,9 +256,10 @@ class FeatureGlueMixin:
         Uses the app's ``CharactersRAGDB`` (``services.storage``) -- thread-local
         connections are exactly what makes that safe from a worker thread
         (see ``_backfill_subscription_items_fts`` for the incident that
-        taught this). Unlike that worker, no ``close()`` here: pooled threads
-        serve ChaChaNotes work constantly, and the thread-local connection
-        this run opens is the same one later hops on this thread reuse.
+        taught this). Unlike that worker, no ``close()`` here: the boot
+        starter runs this through ``run_finite_local_worker``, which retires
+        the connection this run opened so a backup's local pause can drain
+        (TASK-34100.16.1.5).
 
         On an up-to-date database the loop's first chunk finds nothing and
         the whole call is one indexed scan -- cheap, and it doubles as

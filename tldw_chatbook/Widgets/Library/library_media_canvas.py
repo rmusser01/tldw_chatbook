@@ -810,6 +810,8 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         still persist), and only the widget refresh afterwards is
         `is_mounted`-guarded.
         """
+        from functools import partial
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         event.stop()
         widget_id = event.input.id or ""
         if not widget_id.startswith(self._SPEAKER_INPUT_PREFIX):
@@ -823,7 +825,15 @@ class LibraryMediaCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         # writes, FTS maintenance and a post-ingest dispatch -- all of which
         # would freeze the UI on a large transcript or a busy database.
         self.run_worker(
-            lambda: self._rename_speaker_off_thread(cluster_id, name),
+            partial(
+                run_finite_local_worker,
+                self._rename_speaker_off_thread,
+                cluster_id,
+                name,
+            ),
+            # The partial has no __name__ (the lambda this replaced was
+            # "<lambda>"); name the worker after the work it runs.
+            name="_rename_speaker_off_thread",
             group="library-media-speaker-rename",
             thread=True,
             exit_on_error=False,

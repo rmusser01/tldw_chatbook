@@ -111,7 +111,13 @@ class ChatDictionaryScopeService:
                     if outcome.error is not None:
                         raise outcome.error
                     return outcome.value
-            return await asyncio.to_thread(lambda: method(*args, **kwargs))
+            # Any other file-backed local call reads ChaChaNotes too; the finite
+            # wrapper retires the pool thread's connection (TASK-34100.16.1.5).
+            from ..Backup_Recovery.participants import run_finite_local_worker
+
+            return await asyncio.to_thread(
+                run_finite_local_worker, lambda: method(*args, **kwargs)
+            )
         return await self._maybe_await(method(*args, **kwargs))
 
     def _enforce_policy(self, action_id: str) -> None:

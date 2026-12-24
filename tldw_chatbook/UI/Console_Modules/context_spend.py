@@ -181,7 +181,10 @@ def _build_console_inspector_exchanges_loader(
                 for projected in projected_calls_reader(persisted_id)
             ]
 
-        return await asyncio.to_thread(_read)
+        # The projection reads ChaChaNotes trace rows (TASK-34100.16.1.5).
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        return await asyncio.to_thread(run_finite_local_worker, _read)
 
     return _exchanges_loader
 

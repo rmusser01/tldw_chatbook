@@ -684,6 +684,11 @@ class HomeScreen(BaseAppScreen):
 
     @work(exclusive=True, group="home-refresh-chatbook-artifact-snapshot", thread=True)
     def _refresh_home_chatbook_artifact_snapshot(self) -> None:
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
+
+        run_finite_local_worker(self._refresh_home_chatbook_artifact_snapshot_sync)
+
+    def _refresh_home_chatbook_artifact_snapshot_sync(self) -> None:
         adapter = getattr(self.app_instance, "home_active_work_adapter", None)
         refresh_flashcards_due = getattr(
             adapter, "refresh_flashcards_due_snapshot", None
@@ -891,6 +896,7 @@ class HomeScreen(BaseAppScreen):
         as ``_refresh_home_chatbook_artifact_snapshot`` and Library's
         ``_study_count_or_none``).
         """
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         # Never cancel an issued native read. Once it has retired, hidden Home
         # needs no further queries; the next visit starts its ordinary refresh.
         if self.is_mounted and (not self.is_attached or self.app.screen is not self):
@@ -939,7 +945,7 @@ class HomeScreen(BaseAppScreen):
                     if type(db) is MediaDatabase and not db.is_memory_db:
                         db.close_connection()
 
-            return await asyncio.to_thread(invoke_seam_in_worker)
+            return await asyncio.to_thread(run_finite_local_worker, invoke_seam_in_worker)
         except Exception as exc:
             logger.debug(f"Home content snapshot seam call failed: {exc}")
             return None
