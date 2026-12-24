@@ -138,6 +138,7 @@ DECISION_SCOPE_COPY: dict[str, str] = {
 _DEFAULT_DECISION = "approve_once"
 _RAW_SHELL_SERVER_KEY = "local:__local__"
 _RAW_SHELL_TOOL_NAME = "shell_exec"
+_RAW_SHELL_TOOL_NAMES = frozenset({"shell_exec", "shell_start"})
 _RAW_SHELL_DECISION_OPTIONS: list[tuple[str, str]] = [
     (_RAW_APPROVE_ONCE_LABEL, "approve_once"),
     ("All shell: this chat", "approve_session"),
@@ -150,7 +151,7 @@ def _is_raw_shell_row(call: Mapping[str, Any]) -> bool:
     """Return whether a row is the reserved model raw-shell capability."""
     return (
         call.get("server_key") == _RAW_SHELL_SERVER_KEY
-        and call.get("tool_name") == _RAW_SHELL_TOOL_NAME
+        and call.get("tool_name") in _RAW_SHELL_TOOL_NAMES
     )
 
 

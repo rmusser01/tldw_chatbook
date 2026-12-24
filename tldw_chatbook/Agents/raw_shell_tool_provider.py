@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import copy
+import os
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -27,17 +29,44 @@ from tldw_chatbook.Tools.raw_cli_executor import (
     RawCliResult,
     RawCliStreamEvent,
     bind_model_raw_cli,
+    build_scrubbed_environment,
     failure_hint,
     resolve_checked_workspace_shell_argv,
+    resolve_shell_argv,
     validate_raw_cli_request,
 )
-from tldw_chatbook.Utils.input_validation import RawShellExecInput
+from tldw_chatbook.Tools.raw_shell_host_ergonomics import (
+    BackgroundShellManager,
+    RawShellHostConfig,
+    command_matches_prefix_allowlist,
+    normalize_prefix_allowlist,
+    parse_allowlisted_argv,
+)
+from tldw_chatbook.Utils.input_validation import (
+    RawShellExecInput,
+    RawShellProcessIdInput,
+    RawShellStartInput,
+)
 
 from .agent_models import ToolCall, ToolCatalogEntry, ToolResult, ToolSchema
 from .mcp_tool_provider import MCPPendingCall
 from .run_context import current_run_id, current_tool_call_id
 
 RAW_SHELL_TOOL_NAME = "shell_exec"
+RAW_SHELL_START_TOOL_NAME = "shell_start"
+RAW_SHELL_POLL_TOOL_NAME = "shell_poll"
+RAW_SHELL_STOP_TOOL_NAME = "shell_stop"
+_BACKGROUND_TOOL_NAMES = frozenset(
+    {RAW_SHELL_START_TOOL_NAME, RAW_SHELL_POLL_TOOL_NAME, RAW_SHELL_STOP_TOOL_NAME}
+)
+RAW_SHELL_ALL_TOOL_NAMES = frozenset(
+    {
+        RAW_SHELL_TOOL_NAME,
+        RAW_SHELL_START_TOOL_NAME,
+        RAW_SHELL_POLL_TOOL_NAME,
+        RAW_SHELL_STOP_TOOL_NAME,
+    }
+)
 RAW_SHELL_SERVER_KEY = "local:__local__"
 RAW_SHELL_SERVER_LABEL = "Raw CLI (unsafe host shell)"
 SOURCE = "raw_shell"
@@ -91,8 +120,51 @@ _MODEL_SCHEMA = {
             "maximum": MAX_RAW_TIMEOUT_SECONDS,
             "default": MAX_RAW_TIMEOUT_SECONDS,
         },
+        "pty": {
+            "type": "boolean",
+            "default": False,
+            "description": "Optional interactive PTY/ConPTY attachment when enabled by [tools.raw_shell].",
+        },
     },
     "required": ["command"],
+    "additionalProperties": False,
+}
+
+_START_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "command": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": MAX_RAW_COMMAND_BYTES,
+            "description": "Command to launch as a bounded session-owned background shell process.",
+        },
+        "shell": {
+            "type": "string",
+            "enum": list(_SHELLS),
+            "default": "auto",
+            "description": "Host shell selector.",
+        },
+        "initial_directory": {
+            "type": "string",
+            "description": "Optional absolute existing host directory.",
+        },
+    },
+    "required": ["command"],
+    "additionalProperties": False,
+}
+
+_PROC_ID_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "proc_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "Background shell process identifier returned by shell_start.",
+        },
+    },
+    "required": ["proc_id"],
     "additionalProperties": False,
 }
 
@@ -139,8 +211,23 @@ def resolve_raw_shell_state(
     return "deny" if effective.state == "deny" else "ask"
 
 
-def raw_shell_schema(tool_id: str) -> ToolSchema:
+def _is_posix_shell(shell: str) -> bool:
+    return (os.name != "nt" and shell not in {"cmd", "powershell"}) or shell == "bash"
+
+
+def raw_shell_schema(
+    tool_id: str,
+    *,
+    max_timeout_seconds: float | None = None,
+) -> ToolSchema:
     """Return the one native descriptor; callers retain all eligibility gates."""
+    params: dict[str, Any] = _MODEL_SCHEMA
+    if (
+        max_timeout_seconds is not None
+        and max_timeout_seconds != MAX_RAW_TIMEOUT_SECONDS
+    ):
+        params = copy.deepcopy(_MODEL_SCHEMA)
+        params["properties"]["timeout_seconds"]["maximum"] = max_timeout_seconds
     return ToolSchema(
         id=tool_id,
         name=RAW_SHELL_TOOL_NAME,
@@ -149,7 +236,7 @@ def raw_shell_schema(tool_id: str) -> ToolSchema:
             "authority of the OS user. Every command requires visible approval "
             "unless the user grants this Console session temporary authority."
         ),
-        parameters=_MODEL_SCHEMA,
+        parameters=params,
     )
 
 
@@ -174,6 +261,9 @@ class RawShellToolProvider:
         local_tools_enabled: Callable[[], bool] = lambda: True,
         kill_switch: Callable[[], bool] = lambda: False,
         progress_sink: RawShellProgressSink | None = None,
+        prefix_allowlist: Sequence[str | Sequence[str]] = (),
+        host_config: RawShellHostConfig | None = None,
+        background_manager: BackgroundShellManager | None = None,
     ) -> None:
         """Initialize one Console-session raw-shell provider.
 
@@ -205,6 +295,25 @@ class RawShellToolProvider:
         self._local_tools_enabled = local_tools_enabled
         self._kill_switch = kill_switch
         self._progress_sink = progress_sink
+        self._host_config = host_config
+        effective_prefixes = (
+            prefix_allowlist
+            if prefix_allowlist
+            else (host_config.prefix_allowlist if host_config is not None else ())
+        )
+        self._prefix_allowlist = normalize_prefix_allowlist(effective_prefixes)
+        self._background_enabled = bool(
+            host_config is not None and host_config.background_processes_enabled
+        )
+        if background_manager is not None:
+            self._background_manager = background_manager
+        else:
+            mgr_factory = getattr(runtime, "background_shell_manager_for", None)
+            self._background_manager = (
+                mgr_factory(console_session_id)
+                if callable(mgr_factory)
+                else BackgroundShellManager()
+            )
         self._stamps: dict[tuple[str, str], ApprovalStamp] = {}
         self._stamps_lock = threading.Lock()
         self._authority_generation = 0
@@ -234,7 +343,7 @@ class RawShellToolProvider:
         """
         if not self.catalog_enabled():
             return []
-        return [
+        rows = [
             ToolCatalogEntry(
                 id=f"{SOURCE}:{RAW_SHELL_TOOL_NAME}",
                 name=RAW_SHELL_TOOL_NAME,
@@ -244,6 +353,36 @@ class RawShellToolProvider:
                 source=SOURCE,
             )
         ]
+        if self._background_enabled:
+            rows.extend(
+                [
+                    ToolCatalogEntry(
+                        id=f"{SOURCE}:{RAW_SHELL_START_TOOL_NAME}",
+                        name=RAW_SHELL_START_TOOL_NAME,
+                        one_line_description=(
+                            "Start a bounded background process in a real host shell."
+                        ),
+                        source=SOURCE,
+                    ),
+                    ToolCatalogEntry(
+                        id=f"{SOURCE}:{RAW_SHELL_POLL_TOOL_NAME}",
+                        name=RAW_SHELL_POLL_TOOL_NAME,
+                        one_line_description=(
+                            "Poll bounded stdout/stderr output and status of a background shell process."
+                        ),
+                        source=SOURCE,
+                    ),
+                    ToolCatalogEntry(
+                        id=f"{SOURCE}:{RAW_SHELL_STOP_TOOL_NAME}",
+                        name=RAW_SHELL_STOP_TOOL_NAME,
+                        one_line_description=(
+                            "Terminate a session-owned background shell process tree."
+                        ),
+                        source=SOURCE,
+                    ),
+                ]
+            )
+        return rows
 
     def load_schema(self, tool_id: str) -> ToolSchema:
         """Load the conditional raw-shell tool schema.
@@ -252,15 +391,45 @@ class RawShellToolProvider:
             tool_id: Catalog id or tool name to load.
 
         Returns:
-            The structured ``shell_exec`` schema.
+            The structured raw-shell schema.
 
         Raises:
             KeyError: If the id is unknown or a live gate has closed.
         """
         name = tool_id.split(":", 1)[-1]
-        if name != RAW_SHELL_TOOL_NAME or not self.catalog_enabled():
+        if not self.catalog_enabled():
             raise KeyError(f"Raw shell tool is unavailable: {tool_id}")
-        return raw_shell_schema(tool_id)
+        if name == RAW_SHELL_TOOL_NAME:
+            return raw_shell_schema(
+                tool_id,
+                max_timeout_seconds=(
+                    self._host_config.max_timeout_seconds
+                    if self._host_config is not None
+                    else None
+                ),
+            )
+        if self._background_enabled and name == RAW_SHELL_START_TOOL_NAME:
+            return ToolSchema(
+                id=tool_id,
+                name=RAW_SHELL_START_TOOL_NAME,
+                description="Start one bounded session-owned background host-shell process.",
+                parameters=_START_SCHEMA,
+            )
+        if self._background_enabled and name == RAW_SHELL_POLL_TOOL_NAME:
+            return ToolSchema(
+                id=tool_id,
+                name=RAW_SHELL_POLL_TOOL_NAME,
+                description="Poll status and buffered output of a background shell process.",
+                parameters=_PROC_ID_SCHEMA,
+            )
+        if self._background_enabled and name == RAW_SHELL_STOP_TOOL_NAME:
+            return ToolSchema(
+                id=tool_id,
+                name=RAW_SHELL_STOP_TOOL_NAME,
+                description="Stop and clean up a background shell process tree.",
+                parameters=_PROC_ID_SCHEMA,
+            )
+        raise KeyError(f"Raw shell tool is unavailable: {tool_id}")
 
     @staticmethod
     def hub_tool() -> HubTool:
@@ -302,6 +471,17 @@ class RawShellToolProvider:
             if validated.initial_directory is not None
             else Path(self._initial_directory())
         )
+        cfg = self._host_config
+        max_timeout = (
+            cfg.max_timeout_seconds if cfg is not None else MAX_RAW_TIMEOUT_SECONDS
+        )
+        if validated.timeout_seconds > max_timeout:
+            raise ValueError(
+                f"timeout_seconds exceeds configured limit ({max_timeout}s)"
+            )
+        use_pty = bool(validated.pty)
+        if use_pty and not (cfg is not None and cfg.pty_enabled):
+            raise ValueError("pty execution is disabled in [tools.raw_shell]")
         request = RawCliRequest(
             invocation_id=invocation_id,
             caller="model",
@@ -310,8 +490,15 @@ class RawShellToolProvider:
             initial_directory=directory,
             timeout_seconds=validated.timeout_seconds,
             console_session_id=self.console_session_id,
+            pty=use_pty,
+            env_include_dev_toolchains=(
+                cfg.include_dev_toolchains if cfg is not None else False
+            ),
+            env_passthrough=(cfg.env_passthrough if cfg is not None else ()),
+            env_denylist=(cfg.env_denylist if cfg is not None else ()),
+            max_timeout_seconds=max_timeout,
         )
-        request = validate_raw_cli_request(request)
+        request = validate_raw_cli_request(request, max_timeout_seconds=max_timeout)
         try:
             roots = self._protected_roots()
             if not isinstance(roots, tuple) or any(
@@ -343,7 +530,9 @@ class RawShellToolProvider:
             A command-visible approval row, or ``None`` when no review is
             required or the call is invalid or unavailable.
         """
-        if call.name != RAW_SHELL_TOOL_NAME or not self.catalog_enabled():
+        if call.name not in {RAW_SHELL_TOOL_NAME, RAW_SHELL_START_TOOL_NAME} or not self.catalog_enabled():
+            return None
+        if call.name == RAW_SHELL_START_TOOL_NAME and not self._background_enabled:
             return None
         try:
             request = self._validated_request(
@@ -358,15 +547,24 @@ class RawShellToolProvider:
             return None
         if state != "ask" or session_granted:
             return None
+        posix_shell = _is_posix_shell(request.shell)
+        if (
+            call.name == RAW_SHELL_TOOL_NAME
+            and self._prefix_allowlist
+            and command_matches_prefix_allowlist(
+                request.command, self._prefix_allowlist, posix=posix_shell
+            )
+        ):
+            return None
         from tldw_chatbook.Chat.approval_presentation import ApprovalAuthority
 
         return MCPPendingCall(
             presentation_authority=ApprovalAuthority("raw_shell", self.console_session_id,
                 "Console chat", str(request.initial_directory), "console_chat", "call", "Disarm or exit"),
             requires_individual_review=True,
-            llm_name=RAW_SHELL_TOOL_NAME,
+            llm_name=call.name,
             server_key=RAW_SHELL_SERVER_KEY,
-            tool_name=RAW_SHELL_TOOL_NAME,
+            tool_name=call.name,
             server_label=RAW_SHELL_SERVER_LABEL,
             arguments={
                 "command": request.command,
@@ -484,8 +682,13 @@ class RawShellToolProvider:
         with self._stamps_lock:
             return self._authority_generation
 
+    def close_background_processes(self) -> int:
+        """Stop all session-owned background shell process trees."""
+        snapshots = self._background_manager.close_all()
+        return len(snapshots)
+
     def revoke_approval_stamps(self) -> int:
-        """Invalidate every pending stamp, including hidden scope snapshots.
+        """Invalidate every pending stamp and terminate active background shells.
 
         Returns:
             Number of approval stamps removed.
@@ -494,7 +697,8 @@ class RawShellToolProvider:
             revoked = len(self._stamps)
             self._stamps.clear()
             self._authority_generation += 1
-            return revoked
+        self.close_background_processes()
+        return revoked
 
     def _pop_stamp(self, run_id: str, fallback: str) -> str | None:
         stamp = self._pop_stamp_detail(run_id, fallback)
@@ -549,6 +753,8 @@ class RawShellToolProvider:
             A bounded ordinary tool result or a fail-closed refusal.
         """
         name = tool_id.split(":", 1)[-1]
+        if self._background_enabled and name in _BACKGROUND_TOOL_NAMES:
+            return self._invoke_background_tool(name, args)
         if name != RAW_SHELL_TOOL_NAME:
             return ToolResult(ok=False, error=f"Unknown raw shell tool: {name}")
         run_id = current_run_id()
@@ -582,7 +788,7 @@ class RawShellToolProvider:
             return ToolResult.blocked(
                 RAW_SHELL_DENY_REFUSAL, approval_decision="denied"
             )
-        if stamp in {"deny", "timeout"}:
+        if detail is not None and detail.decision in {"deny", "timeout"}:
             return ToolResult.blocked(
                 RAW_SHELL_APPROVAL_REFUSAL, approval_decision=detail.approval_decision
             )
@@ -592,6 +798,15 @@ class RawShellToolProvider:
                 approved = self._runtime.model_session_granted(self.console_session_id)
             except Exception:
                 approved = False
+        allowlisted_argv: tuple[str, ...] | None = None
+        if not approved and self._prefix_allowlist:
+            posix_shell = _is_posix_shell(request.shell)
+            allowlisted_argv = parse_allowlisted_argv(
+                request.command, self._prefix_allowlist, posix=posix_shell
+            )
+            if allowlisted_argv is not None:
+                approved = True
+                request = replace(request, direct_argv=allowlisted_argv)
         if not approved:
             return ToolResult.blocked(RAW_SHELL_APPROVAL_REFUSAL)
 
@@ -659,6 +874,113 @@ class RawShellToolProvider:
                 outcome="failed",
             )
         return self._tool_result(result, command=request.command)
+
+    def _invoke_background_tool(
+        self, name: str, args: Mapping[str, object]
+    ) -> ToolResult:
+        from .workflow_task_scope import check_task_provider
+
+        try:
+            check_task_provider(self, f"{SOURCE}:{name}", dict(args))
+        except Exception:  # noqa: BLE001 - authority failures must refuse
+            return ToolResult.blocked("workflow task scope refused")
+        if not self.catalog_enabled():
+            return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
+        try:
+            state = resolve_raw_shell_state(self._resolve_state(self.hub_tool()))
+        except Exception:
+            return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
+        if state == "deny":
+            return ToolResult.blocked(
+                RAW_SHELL_DENY_REFUSAL, approval_decision="denied"
+            )
+        if name in {RAW_SHELL_POLL_TOOL_NAME, RAW_SHELL_STOP_TOOL_NAME}:
+            try:
+                parsed = RawShellProcessIdInput.model_validate(dict(args))
+            except PydanticValidationError as exc:
+                return ToolResult(ok=False, error=f"invalid {name} request: {exc}")
+            try:
+                snap = (
+                    self._background_manager.poll(parsed.proc_id)
+                    if name == RAW_SHELL_POLL_TOOL_NAME
+                    else self._background_manager.stop(parsed.proc_id)
+                )
+            except KeyError as exc:
+                return ToolResult(ok=False, error=str(exc))
+            return ToolResult(
+                ok=True,
+                content=(
+                    f"proc_id: {snap.proc_id}\n"
+                    f"running: {str(snap.running).lower()}\n"
+                    f"exit_code: {snap.exit_code}\n"
+                    f"truncated: {str(snap.truncated).lower()}\n"
+                    f"cleanup_proven: {str(snap.cleanup_proven).lower()}\n"
+                    f"stdout:\n{snap.stdout_delta or '(no output)'}\n"
+                    f"stderr:\n{snap.stderr_delta or '(no output)'}"
+                ),
+            )
+        # shell_start requires explicit approval stamp or session grant.
+        try:
+            parsed_start = RawShellStartInput.model_validate(dict(args))
+            request = self._validated_request(
+                {
+                    "command": parsed_start.command,
+                    "shell": parsed_start.shell,
+                    **(
+                        {"initial_directory": parsed_start.initial_directory}
+                        if parsed_start.initial_directory is not None
+                        else {}
+                    ),
+                },
+                invocation_id=current_tool_call_id() or f"raw-shell-bg-{uuid4()}",
+            )
+        except RawCliHardlineViolation as exc:
+            return _hardline_refusal(exc)
+        except (PydanticValidationError, TypeError, ValueError, OSError) as exc:
+            return ToolResult(ok=False, error=f"invalid shell_start request: {exc}")
+        run_id = current_run_id()
+        detail = self._pop_stamp_detail(run_id, RAW_SHELL_START_TOOL_NAME)
+        stamp = detail.decision if detail is not None else None
+        if detail is not None and detail.decision in {"deny", "timeout"}:
+            return ToolResult.blocked(
+                RAW_SHELL_APPROVAL_REFUSAL, approval_decision=detail.approval_decision
+            )
+        approved = stamp in {"approve_once", "approve_session"} or bool(
+            self._runtime.model_session_granted(self.console_session_id)
+        )
+        if not approved:
+            return ToolResult.blocked(RAW_SHELL_APPROVAL_REFUSAL)
+        # Post-approval recheck right before spawning host process.
+        if not self.catalog_enabled():
+            return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
+        try:
+            if resolve_raw_shell_state(self._resolve_state(self.hub_tool())) == "deny":
+                return ToolResult.blocked(
+                    RAW_SHELL_DENY_REFUSAL, approval_decision="denied"
+                )
+        except Exception:
+            return ToolResult.blocked(RAW_SHELL_DENY_REFUSAL)
+        try:
+            argv = resolve_shell_argv(request.shell, request.command)
+        except FileNotFoundError:
+            return ToolResult(
+                ok=False, error="raw CLI shell unavailable", outcome="failed"
+            )
+        env = build_scrubbed_environment(
+            include_dev_toolchains=request.env_include_dev_toolchains,
+            extra_passthrough_globs=request.env_passthrough,
+            extra_denylist_globs=request.env_denylist,
+        )
+        try:
+            proc_id = self._background_manager.start(
+                argv,
+                command=request.command,
+                cwd=request.initial_directory,
+                env=env,
+            )
+        except Exception as exc:
+            return ToolResult(ok=False, error=f"shell_start failed: {exc}")
+        return ToolResult(ok=True, content=f"proc_id: {proc_id}\nrunning: true")
 
     def _emit_progress(
         self,
@@ -729,8 +1051,12 @@ class RawShellToolProvider:
 
 
 __all__ = [
+    "RAW_SHELL_ALL_TOOL_NAMES",
+    "RAW_SHELL_POLL_TOOL_NAME",
     "RAW_SHELL_SERVER_KEY",
     "RAW_SHELL_SERVER_LABEL",
+    "RAW_SHELL_START_TOOL_NAME",
+    "RAW_SHELL_STOP_TOOL_NAME",
     "RAW_SHELL_TOOL_NAME",
     "RawShellProgressSink",
     "RawShellToolProvider",

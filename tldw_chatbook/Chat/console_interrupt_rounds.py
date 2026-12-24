@@ -5371,8 +5371,8 @@ class InterruptRoundHost(InitialHookReviewMixin):
     def revoke_raw_shell_authority(self) -> int:
         """Fail closed only raw-shell stamps and approval rounds on disarm."""
         from tldw_chatbook.Agents.raw_shell_tool_provider import (
+            RAW_SHELL_ALL_TOOL_NAMES,
             RAW_SHELL_SERVER_KEY,
-            RAW_SHELL_TOOL_NAME,
         )
 
         providers = self.read_controller__raw_shell_providers()
@@ -5385,7 +5385,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
                 calls = tuple(state.get("calls") or ())
                 if not calls or not all(
                     call.server_key == RAW_SHELL_SERVER_KEY
-                    and call.tool_name == RAW_SHELL_TOOL_NAME
+                    and call.tool_name in RAW_SHELL_ALL_TOOL_NAMES
                     for call in calls
                 ):
                     continue

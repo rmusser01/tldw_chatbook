@@ -2623,7 +2623,7 @@ def _structured_local_thinking(
     protocol: str,
     native_deepseek: bool = False,
 ) -> ProviderThinkingDelta | None:
-    if not (native_deepseek and provider == "deepseek") and (
+    if provider.lower() not in {"openai", "anthropic", "tldw_server"} and not (native_deepseek and provider == "deepseek") and (
         not supports_local_reasoning(provider, model) or "kimi" in model.lower()
     ):
         return None
@@ -2754,7 +2754,7 @@ _PRESERVED_FRAGMENT_EXTRAS = frozenset(
         "google_thought_signature",
         # Cohere v2 tool_plan text, echoed back on the request's assistant
         # tool_calls turn (task-267).
-        "cohere_tool_plan",
+        "cohere_tool_plan", "anthropic_thinking_blocks",
     }
 )
 
@@ -7129,8 +7129,8 @@ class ConsoleProviderGateway:
         def capture_structured(item: Mapping[str, Any]) -> bool:
             nonlocal structured_seen
             if not (
-                resolution.local_structured_thinking
-                or resolution.thinking_stream_disposition == "displayable"
+                resolution.local_structured_thinking or resolution.thinking_stream_disposition == "displayable"
+                or (resolution.execution_key or resolution.provider or "").lower() in {"openai", "anthropic", "tldw_server"}
             ):
                 return False
             event = _structured_local_thinking(

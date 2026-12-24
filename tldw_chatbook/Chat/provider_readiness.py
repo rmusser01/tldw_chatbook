@@ -893,6 +893,49 @@ def get_provider_readiness(
             ),
         )
 
+    if provider_key == "tldw_server":
+        from tldw_chatbook.LLM_Calls.tldw_server_gateway import (
+            resolve_tldw_server_gateway_connection,
+        )
+
+        env_key = env.get("TLDW_API_KEY") if isinstance(env, Mapping) else None
+        try:
+            conn = resolve_tldw_server_gateway_connection(
+                app_config=app_config,
+                api_key=env_key or None,
+            )
+            return ProviderReadiness(
+                provider=provider_name,
+                provider_key=provider_key,
+                requires_api_key=requires_api_key,
+                ready=True,
+                api_key=conn.secret,
+                api_key_source=(
+                    "env:TLDW_API_KEY"
+                    if env_key
+                    else f"config:api_settings.{provider_key}.api_key"
+                ),
+                env_var="TLDW_API_KEY" if env_key else None,
+                reason="Ready",
+                recovery=None,
+            )
+        except ChatConfigurationError as exc:
+            is_url_error = "base URL" in str(exc)
+            return ProviderReadiness(
+                provider=provider_name,
+                provider_key=provider_key,
+                requires_api_key=requires_api_key,
+                ready=False,
+                api_key=None,
+                api_key_source=None,
+                env_var="TLDW_API_KEY",
+                reason="Missing resource URL" if is_url_error else "Missing API key",
+                recovery=(
+                    "Configure [tldw_api] base_url and sign in to tldw_server "
+                    "(or set TLDW_API_KEY)."
+                ),
+            )
+
     configured_key, configured_source, env_var = resolve_provider_credential(
         provider_key,
         provider_settings,

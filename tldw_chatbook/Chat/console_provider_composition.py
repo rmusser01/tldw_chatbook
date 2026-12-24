@@ -980,6 +980,13 @@ def _compose_raw_shell_provider(
             if binding.binding_kind == RuntimeBindingKind.LOCAL_FILESYSTEM
         )
 
+    from tldw_chatbook.Tools.raw_shell_host_ergonomics import (
+        load_raw_shell_host_config_from_app_config,
+    )
+
+    host_config = load_raw_shell_host_config_from_app_config(
+        getattr(self.app, "app_config", None)
+    )
     provider = RawShellToolProvider(
         runtime=runtime,
         console_session_id=session_id,
@@ -991,6 +998,7 @@ def _compose_raw_shell_provider(
         progress_sink=(
             agent_bridge.raw_shell_progress_sink if agent_bridge is not None else None
         ),
+        host_config=host_config,
     )
     providers = getattr(self, "_raw_shell_providers", None)
     if providers is None:

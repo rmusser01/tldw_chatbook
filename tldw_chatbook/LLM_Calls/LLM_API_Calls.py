@@ -690,9 +690,15 @@ def chat_with_openai(
         "stream": final_streaming,
     }
     if use_responses_api:
-        payload["input"] = api_messages
+        from tldw_chatbook.LLM_Calls.openai_protocol import (
+            _chat_messages_to_responses_input,
+        )
+
+        payload["input"] = _chat_messages_to_responses_input(api_messages)
     else:
-        payload["messages"] = api_messages
+        from tldw_chatbook.LLM_Calls.anthropic_thinking import strip_anthropic_thinking_extras
+
+        payload["messages"] = strip_anthropic_thinking_extras(api_messages)
     if final_streaming and not use_responses_api:
         payload["stream_options"] = {"include_usage": True}
     # Add optional parameters if they have a value. Reasoning-family models
@@ -756,7 +762,14 @@ def chat_with_openai(
     if stop is not None:
         payload["stop"] = stop
     if tools is not None:
-        payload["tools"] = tools
+        if use_responses_api:
+            from tldw_chatbook.LLM_Calls.openai_protocol import (
+                _chat_tools_to_responses_tools,
+            )
+
+            payload["tools"] = _chat_tools_to_responses_tools(tools)
+        else:
+            payload["tools"] = tools
     if use_responses_api:
         reasoning_options = {}
         if normalized_reasoning_effort is not None:
@@ -774,7 +787,16 @@ def chat_with_openai(
 
     # Then conditionally add tool_choice:
     if payload.get("tools") and tool_choice is not None:
-        payload["tool_choice"] = tool_choice
+        if use_responses_api:
+            from tldw_chatbook.LLM_Calls.openai_protocol import (
+                _chat_tool_choice_to_responses_tool_choice,
+            )
+
+            payload["tool_choice"] = _chat_tool_choice_to_responses_tool_choice(
+                tool_choice
+            )
+        else:
+            payload["tool_choice"] = tool_choice
     elif tool_choice == "none":  # Allow "none" even if no tools are present
         payload["tool_choice"] = "none"
     if user is not None:
@@ -1734,7 +1756,9 @@ def chat_with_anthropic(
                     }
                 )
             if tool_use_blocks:
-                blocks = []
+                from tldw_chatbook.LLM_Calls.anthropic_thinking import replay_anthropic_thinking_blocks
+
+                blocks = replay_anthropic_thinking_blocks(msg)
                 if isinstance(content, str) and content.strip():
                     blocks.append({"type": "text", "text": content})
                 elif isinstance(content, list):
@@ -2111,11 +2135,11 @@ def chat_with_anthropic(
                 # 0-based OpenAI tool_calls positions (Anthropic's index also
                 # counts text blocks; OpenAI consumers key fragments by
                 # tool-call position — see the gateway's _ToolCallAccumulator).
-                tool_call_positions = {}
-                next_tool_position = 0
+                from tldw_chatbook.LLM_Calls.anthropic_thinking import AnthropicStreamThinkingTracker
 
-                usage_accumulator: dict = {}
-                output_captured = False
+                tool_call_positions, next_tool_position = {}, 0
+                thinking_tracker = AnthropicStreamThinkingTracker()
+                usage_accumulator, output_captured = {}, False
 
                 def _usage_sse_chunk(usage: dict | None = None) -> str:
                     sse_chunk = {
@@ -2145,9 +2169,7 @@ def chat_with_anthropic(
                             event_data_str = line[len("data:") :].strip()
                             try:
                                 anthropic_event = json.loads(event_data_str)
-                                delta_content = None
-                                finish_reason = None
-                                tool_calls_delta = None  # For future tool streaming
+                                delta_content = delta_reasoning = finish_reason = tool_calls_delta = None
 
                                 if anthropic_event.get("type") == "message_start":
                                     message_obj = anthropic_event.get("message")
@@ -2174,32 +2196,29 @@ def chat_with_anthropic(
 
                                 if anthropic_event.get("type") == "content_block_start":
                                     block = anthropic_event.get("content_block") or {}
+                                    index = _anthropic_block_index(anthropic_event)
                                     if block.get("type") == "tool_use":
-                                        index = _anthropic_block_index(anthropic_event)
                                         if index is None:
                                             continue
                                         position = next_tool_position
                                         next_tool_position += 1
                                         tool_call_positions[index] = position
-                                        tool_calls_delta = [
-                                            {
-                                                "index": position,
-                                                "id": str(block.get("id") or ""),
-                                                "type": "function",
-                                                "function": {
-                                                    "name": str(
-                                                        block.get("name") or ""
-                                                    ),
-                                                    "arguments": "",
-                                                },
-                                            }
-                                        ]
+                                        frag = {
+                                            "index": position, "id": str(block.get("id") or ""), "type": "function",
+                                            "function": {"name": str(block.get("name") or ""), "arguments": ""},
+                                        }
+                                        thinking_tracker.attach_to_first_tool_fragment(frag)
+                                        tool_calls_delta = [frag]
+                                    elif block.get("type") in {"thinking", "redacted_thinking"}:
+                                        delta_reasoning = thinking_tracker.on_block_start(index, block) or None
                                 elif (
                                     anthropic_event.get("type") == "content_block_delta"
                                 ):
                                     delta = anthropic_event.get("delta", {})
                                     if delta.get("type") == "text_delta":
                                         delta_content = delta.get("text")
+                                    elif delta.get("type") in {"thinking_delta", "signature_delta"}:
+                                        delta_reasoning = thinking_tracker.on_block_delta(_anthropic_block_index(anthropic_event), delta) or None
                                     elif delta.get("type") == "input_json_delta":
                                         index = _anthropic_block_index(anthropic_event)
                                         if index in tool_call_positions:
@@ -2232,25 +2251,17 @@ def chat_with_anthropic(
                                         finish_reason = finish_reason_map.get(
                                             finish_reason_anth, finish_reason_anth
                                         )
-                                # message_stop is the final event, might contain final usage metrics.
                                 elif anthropic_event.get("type") == "message_stop":
-                                    # This event confirms the end. If no explicit finish_reason was in message_delta,
-                                    # the previous one (or lack thereof) stands.
-                                    # It's a good place to emit the [DONE] signal.
-                                    # logger.debug(f"Anthropic stream: message_stop received. Full event: {anthropic_event}")
-                                    pass  # The [DONE] is yielded in finally or after loop.
+                                    if next_tool_position > 0:
+                                        tool_calls_delta = thinking_tracker.final_tool_thinking_fragment()
 
                                 sse_choice_payload = {}
                                 if delta_content is not None:  # Can be empty string
-                                    sse_choice_payload["delta"] = {
-                                        "content": delta_content
-                                    }
-                                if tool_calls_delta:  # Placeholder for tool streaming
-                                    if "delta" not in sse_choice_payload:
-                                        sse_choice_payload["delta"] = {}
-                                    sse_choice_payload["delta"]["tool_calls"] = (
-                                        tool_calls_delta
-                                    )
+                                    sse_choice_payload["delta"] = {"content": delta_content}
+                                if delta_reasoning:
+                                    sse_choice_payload.setdefault("delta", {})["reasoning_content"] = delta_reasoning
+                                if tool_calls_delta:
+                                    sse_choice_payload.setdefault("delta", {})["tool_calls"] = tool_calls_delta
                                 if finish_reason:
                                     sse_choice_payload["finish_reason"] = finish_reason
 
@@ -2351,6 +2362,9 @@ def chat_with_anthropic(
             message_payload = {"role": "assistant", "content": full_assistant_content}
             if tool_call_entries:
                 message_payload["tool_calls"] = tool_call_entries
+            from tldw_chatbook.LLM_Calls.anthropic_thinking import attach_anthropic_thinking_to_message
+
+            attach_anthropic_thinking_to_message(message_payload, response_data.get("content"))
             normalized_response = {
                 "id": response_data.get("id", f"anthropic-{time.time_ns()}"),
                 "object": "chat.completion",

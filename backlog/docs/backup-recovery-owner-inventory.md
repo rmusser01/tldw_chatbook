@@ -4260,4 +4260,12 @@ Manual (inert) extraction never offers or writes credential material.
 | tldw_chatbook/Sync_Interop/native_review.py | review_notes | open | 1 | memory | NotesFirstLinkStore.open review workflow call; no-independent-file |
 | tldw_chatbook/Sync_Interop/research_studio_files.py | _presentation | ZipFile | 1 | memory | in-memory BytesIO ZIP directory inspection; no-independent-file |
 | tldw_chatbook/Workspaces/research_studio.py | _file_bytes | write | 1 | memory | in-memory BytesIO buffer assembly; no-independent-file |
+| tldw_chatbook/DB/agent_run_leases.py | ProcessRunLease.acquire | mkdir | 1 | process_artifact | ephemeral OS-temp advisory process lease directory (TASK-48309); never restored |
+| tldw_chatbook/DB/agent_run_leases.py | ProcessRunLease.acquire | open | 1 | process_artifact | ephemeral OS-temp advisory process lease lock file (TASK-48309); never restored |
+| tldw_chatbook/DB/agent_run_leases.py | ProcessRunLease.acquire | write | 2 | process_artifact | ephemeral OS-temp advisory process lease lock metadata (TASK-48309); never restored |
+| tldw_chatbook/DB/agent_run_leases.py | claim_run | mkdir | 1 | process_artifact | ephemeral OS-temp run-claim directory (TASK-48309); never restored |
+| tldw_chatbook/DB/agent_run_leases.py | claim_run | open | 1 | process_artifact | ephemeral OS-temp run-claim temp file (TASK-48309); never restored |
+| tldw_chatbook/DB/agent_run_leases.py | claim_run | os.replace | 1 | process_artifact | atomic publish of ephemeral OS-temp run-claim marker (TASK-48309); never restored |
+| tldw_chatbook/DB/agent_run_leases.py | claim_run | write | 1 | process_artifact | ephemeral OS-temp run-claim JSON metadata (TASK-48309); never restored |
+| tldw_chatbook/DB/agent_run_leases.py | is_owner_lease_live | open | 1 | process_artifact | non-blocking advisory lock probe on ephemeral OS-temp lease file (TASK-48309) |
 

@@ -283,3 +283,12 @@ Do not reuse numbers.
 | [ADR-363](363-console-render-pass-backdrop-tints.md) — Console backdrop tint reuse | Accepted | Reuse color pairs within one live render pass. |
 | [ADR-364](364-finalized-style-owner-retirement-rejected.md) — Finalized Style ownership | Accepted | Preserve Textual's native finalized Style ownership. |
 | [ADR-365](365-console-transcript-viewport-ownership.md) — Console transcript viewport ownership | Accepted | Fence actions to their activation and retain one passive previous viewport. |
+
+## Dual-harness & 200-dev rollout decisions
+
+| Decision | Status | Scope |
+| --- | --- | --- |
+| [ADR-425](425-tldw-server-local-agent-llm-gateway-and-oauth-lifecycle.md) | Proposed 2026-12-21 | First-class `tldw_server` LLM gateway for local Console agent loops, OpenAI Responses native tools, Anthropic signed thinking replay, native Claude/ChatGPT OAuth refresh + gateway failover, DeepSeek parity, and OS keyring default for provider keys. |
+| [ADR-426](426-dual-posture-shell-and-cross-platform-sandboxing.md) | Proposed 2026-12-21 | Dual-posture shell execution amending ADR-094: host dev-env passthrough, reviewed command-prefix allowlists, PTY/ConPTY, background processes, plus Docker/Podman and native OS sandbox tiers across macOS, Linux, and Windows. |
+| [ADR-427](427-windows-process-tree-containment-parity.md) | Proposed 2026-12-21 | Cross-platform process-tree containment amending ADR-163/285: wire Win32 Job Objects from `ExecutorProcessTree` into run hooks, hooks v2, phased workflows, and skill script runner with 3-OS CI qualification. |
+| [ADR-428](428-multi-instance-headless-cli-and-antigravity-interop.md) | Proposed 2026-12-21 | Per-process run leases for multi-instance safety, `--cwd` + headless `-p`/`--mode json`/`--mode rpc` CLI modes, `.agents/skills/` + MCP OAuth 2.1, agentic MCP delegation + real ACP JSON-RPC server, and org-managed fleet config/packaging. |

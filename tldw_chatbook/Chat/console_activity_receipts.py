@@ -32,6 +32,10 @@ async def retire_agent_runs_db(database: Any) -> bool:
         if stock and not await asyncio.to_thread(database.close_idle_connections):
             return False
         database.close()
+        if stock:
+            from tldw_chatbook.DB.agent_run_leases import release_cached_process_lease
+
+            release_cached_process_lease(database.db_path_str)
     except Exception:
         logger.opt(exception=True).warning(
             "Console runtime: AgentRunsDB close failed at dispose."
