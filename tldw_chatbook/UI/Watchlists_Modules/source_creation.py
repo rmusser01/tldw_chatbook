@@ -155,7 +155,11 @@ async def file_source(
     return f'"{screen._watchlist_display_name(int(watchlist_id))}"'
 
 
-def check_created(screen: WatchlistsCollectionsScreen, created: dict[str, Any]) -> None:
+def check_created(
+    screen: WatchlistsCollectionsScreen,
+    created: dict[str, Any],
+    watchlist_id: int | None,
+) -> None:
     """Start the first check that `Add and check` promised, or say it did not run."""
     if (
         screen.runtime_backend == "local"
@@ -163,7 +167,14 @@ def check_created(screen: WatchlistsCollectionsScreen, created: dict[str, Any]) 
         and screen._local_source_row_id(created)
     ):
         screen.handle_check_now_requested(CheckNowRequested(created))
-        screen._notify_watchlists("Open 3 Runs for progress, then 1 Read for articles.")
+        guided = screen._guided_briefing() and (
+            screen._briefing_watchlist_id() == watchlist_id
+        )
+        screen._notify_watchlists(
+            "The briefing guide updates when the check finishes."
+            if guided
+            else "Open 3 Runs for progress, then 1 Read for articles."
+        )
         return
     screen._notify_watchlists(
         "Saved without checking. Select an active local source to check now.",

@@ -11,8 +11,8 @@ from textual.widgets import Button, Input, Select, Static
 
 from ...Subscriptions.db_offload import run_db_off_loop
 from ...Utils.input_validation import validate_text_input
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.confirmation_dialog import ConfirmationDialog
-from ...Widgets.prune_safe_select import PruneSafeSelect
 from .screen_diagnostics import BACKEND_ERRORS, LOCAL_ERRORS, logger
 from .sources_pane import DEFAULT_SOURCE_FREQUENCY_SECONDS, SourcesPane
 

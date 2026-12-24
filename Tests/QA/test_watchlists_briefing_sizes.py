@@ -233,7 +233,7 @@ async def _walk(case, output):
         await capture("Feed name", "City desk")
         await reach("sources-create-url", 1)
         await paste("bad")
-        await reach("sources-create-submit", 7)
+        await reach("sources-create-submit", 8)
         await pilot.press("enter")
         await reach("sources-create-url", 0)
         await capture("Address error", "bad", "Enter a full URL")
@@ -249,6 +249,7 @@ async def _walk(case, output):
             ("new-watchlist", "New Watchlist"),
             ("tags", "Optional"),
             ("frequency", "Every"),
+            ("check", "Add and check"),
             ("submit", "Create"),
         ):
             await reach("sources-create-" + field, 1)

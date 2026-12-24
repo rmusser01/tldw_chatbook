@@ -492,3 +492,21 @@ async def test_a_confirmed_source_delete_survives_a_second_delete_request():
         )
         await pilot.press("escape")
         await _until(pilot, lambda: not screen._loaded_sources, "reloaded sources")
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (100, 30), (160, 42)])
+async def test_an_empty_profile_shows_the_introduction_at_every_width(size):
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.full_app_destination_context import full_app_destination_context
+
+    host = full_app_destination_context(_build_test_app(), "watchlists_collections")
+    async with host.run_test(size=size) as pilot:
+        screen = host.context_screen
+        async with asyncio.timeout(20):
+            while not screen.has_class("watchlists-first-read"):
+                await pilot.pause(0.02)
+        await pilot.pause()
+        painted = "\n".join(strip.text for strip in screen._compositor.render_strips())
+        assert "Name a Watchlist and add a feed." in painted, painted

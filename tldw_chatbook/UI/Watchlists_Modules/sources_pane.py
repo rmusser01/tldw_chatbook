@@ -2057,7 +2057,8 @@ class SourcesPane(RecomposeCaptureGuard, Vertical):
             if self._form_values() != submitted:
                 verb = "Add and check" if check else "Create"
                 self.app.notify(
-                    f"Feed details changed. Review them and choose {verb} again."
+                    f"Feed details changed. Review them and choose {verb} again.",
+                    markup=False,
                 )
                 return
             self._post_submission(payload, check=check)
