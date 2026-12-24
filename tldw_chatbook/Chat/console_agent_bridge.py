@@ -1281,6 +1281,7 @@ def format_agent_step_marker(
     tool_name: str | None = None,
     result: Any = None,
     summary: str | None = None,
+    status: str | None = None,
 ) -> str | None:
     """Return the transcript TOOL marker text for one primary-agent step.
 
@@ -1291,7 +1292,9 @@ def format_agent_step_marker(
     byte-identical to what the live run produced (Plan-B final-review
     Medium-1). Returns ``None`` for step kinds that never produce a
     transcript marker: ``STEP_MODEL`` and the quiet tool-catalog steps
-    (``find_tools``/``load_tools``, see ``_QUIET_STEP_TOOLS``).
+    (``find_tools``/``load_tools``, see ``_QUIET_STEP_TOOLS``), and for a
+    cut-off reply's error step (``status`` REPLY_CUT_OFF, TASK-48402), which
+    the run's System row already explains.
 
     Kept raw (no escaping): both consumers render markup-off --
     ``console_transcript.py``'s ``_message_render_text`` builds a
@@ -1322,6 +1325,8 @@ def format_agent_step_marker(
         window = f" after {seconds}s" if seconds else ""
         return f"⚠ {tool_name}: approval timed out{window} — auto-denied, not run"
     if kind == STEP_ERROR:
+        if status == agent_models_constants.RunTerminationReason.REPLY_CUT_OFF:
+            return None
         return f"⚠ {summary}"
     return None
 
@@ -9274,6 +9279,7 @@ class ConsoleAgentBridge:
                         tool_name=step.get("tool_name"),
                         result=step.get("result"),
                         summary=step.get("summary"),
+                        status=step.get("status"),
                     )
                     if text is not None:
                         block.append(

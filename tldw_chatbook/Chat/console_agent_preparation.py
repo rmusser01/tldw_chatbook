@@ -1602,6 +1602,7 @@ def _prepare_native_reply(
                     tool_name=step.tool_name,
                     result=step.result,
                     summary=step.summary,
+                    status=step.status,
                 )
             )
             if step.kind == native_host.STEP_TOOL_RESULT and not raw_shell_projected:

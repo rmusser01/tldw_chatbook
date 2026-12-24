@@ -54,7 +54,8 @@ def cut_off_reply_reason(outcome: Any, resolution: Any = None) -> str:
         return ""
     provider = str(getattr(resolution, "provider", "") or "")
     model = str(getattr(resolution, "model", "") or "")
-    source = " · ".join(filter(None, (provider_display_name(provider), model)))
+    name = provider_display_name(provider, _app_config())  # as the status bar
+    source = " · ".join(filter(None, (name, model)))
     head = (
         f"The reply from {source or 'the model'} stopped partway through a tool "
         "call, probably because it hit the reply limit"
@@ -71,6 +72,16 @@ def cut_off_reply_reason(outcome: Any, resolution: Any = None) -> str:
         f"{MAX_TOKENS_SETTING} and by {cap}: ask for smaller steps, or raise "
         "the lower one"
     )
+
+
+def _app_config() -> Any:
+    """The settings that name a Settings ▸ Providers endpoint, or None."""
+    try:
+        from tldw_chatbook.config import load_settings
+
+        return load_settings()
+    except Exception:  # noqa: BLE001 -- the row then names the endpoint's id
+        return None
 
 
 def _policy_kind(automatic: Any) -> str:

@@ -58,7 +58,9 @@ from .agent_models import (
     SEND_TO_PEER_TOOL_NAME,
     CHECK_AGENTS_TOOL_NAME,
     PluginContextText, carry_plugin_context, special_tool_session_refusal,
+    DENIAL_USER_TAIL,
     DISCARD_AGENT_WORKTREE_TOOL_NAME,
+    EMERGENCY_STOP_USER_TAIL,
     FENCE_TOOL_RESULT_PREFIX,
     FIND_TOOLS_NAME,
     FORK_CHAT_TOOL_NAME,
@@ -3084,6 +3086,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
                 f"'{config.model}' stopped partway through a tool call, usually "
                 "at its output limit, so the call did not run"
             ),
+            status=RunTerminationReason.REPLY_CUT_OFF.value,  # the Console shows it
         )
         return _loop_outcome(
             state,
@@ -4261,7 +4264,7 @@ def _phase_emergency_stop_breaker(state: LoopState) -> RunOutcome | None:
     summary = (
         "Agent stopped: the emergency stop held its tool calls "
         f"{state.consecutive_stop_held_turns} turns in a row, so the run ended "
-        "without running them. Send again once the stop is cleared."
+        f"without running them.{EMERGENCY_STOP_USER_TAIL}"
     )
     state.add(STEP_ERROR, summary=summary)
     _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)
@@ -4346,7 +4349,7 @@ def _phase_denial_breaker(state: LoopState) -> RunOutcome | None:
         state.coherent_len = len(state.messages)
         summary = (
             f"Agent stopped: {state.consecutive_denials} consecutive tool calls "
-            "were denied. Review the denial reasons or rephrase, then retry."
+            f"were denied.{DENIAL_USER_TAIL}"
         )
         state.add(STEP_ERROR, summary=summary)
         _emit_record(state.deps, "error", content=summary, status=RUN_STUCK)

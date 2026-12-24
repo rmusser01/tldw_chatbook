@@ -11491,6 +11491,43 @@ def test_a_reply_cut_off_inside_a_call_reads_the_same_everywhere(
 
 
 @pytest.mark.bootstrap_profile
+@pytest.mark.parametrize(
+    ("replies", "step_row"),
+    [([_CUT_OFF_REPLY], False), (["", ""], True)],
+    ids=["cut-off", "empty"],
+)
+def test_a_cut_off_stop_has_no_step_row_live_or_on_resume(tmp_path, replies, step_row):
+    """TASK-48402 review round 14: the transcript explained a cut-off twice,
+    once as the error step's row and once in the System row. The step stays in
+    the run log; other stops keep their row."""
+    gateway = _ChunkGateway([[reply] for reply in replies])
+    bridge, db, store, session, assistant_id = _bridge_with_gateway(
+        tmp_path / "b", gateway
+    )
+    outcome = _run(bridge, store, session, assistant_id)
+    (error,) = [step for step in outcome.steps if step.kind == "error"]
+    fresh = ConsoleAgentBridge(
+        agent_runs_db=db,
+        store=ConsoleChatStore(),
+        provider_gateway=gateway,
+        app_config=_SPAWN_TEST_APP_CONFIG,
+    )
+    resumed = [
+        message.content
+        for _anchor, block in fresh.resume_marker_messages("conv-1")
+        for message in block
+        if message.role is ConsoleMessageRole.TOOL
+    ]
+    (run,) = db.list_runs("conv-1", include_superseded=False)
+
+    expected = [f"⚠ {error.summary}"] if step_row else []
+    assert outcome.status == "stuck"
+    assert [m.content for m in _tool_messages(store, session.id)] == expected
+    assert resumed == expected
+    assert error.summary in [s["summary"] for s in run["steps"] if s["kind"] == "error"]
+
+
+@pytest.mark.bootstrap_profile
 def test_a_tool_call_that_stops_streaming_still_ends_as_a_stall(monkeypatch):
     """TASK-47845 AC#3: progress only counts while it keeps arriving."""
     from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCallProgress

@@ -1465,11 +1465,11 @@ class RunOutcome:
 
 
 #: Closing advice in agent_runtime's stop summaries that only the user can act
-#: on (the emergency stop, the denial breaker), so a parent model is not sent it.
-_USER_ONLY_TAILS = (
-    " Send again once the stop is cleared.",
-    " Review the denial reasons or rephrase, then retry.",
-)
+#: on, so a parent model is not sent it. The runtime builds its emergency-stop
+#: and denial-breaker summaries from these, so the two cannot drift apart.
+EMERGENCY_STOP_USER_TAIL = " Send again once the stop is cleared."
+DENIAL_USER_TAIL = " Review the denial reasons or rephrase, then retry."
+_USER_ONLY_TAILS = (EMERGENCY_STOP_USER_TAIL, DENIAL_USER_TAIL)
 
 
 class ContextBudgetExceeded(RuntimeError):
