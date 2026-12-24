@@ -467,7 +467,8 @@ def _classify_row(
                     f"expected {expected_exit_code})."
                 )
             else:
-                detail = f"Check reported failed ({check.reason})."
+                reason = check.reason if check is not None else "unknown"
+                detail = f"Check reported failed ({reason})."
         elif not native_complete:
             status = "incomplete"
             detail = f"Native verifier receipt incomplete ({', '.join(missing_parts)})."
@@ -749,17 +750,17 @@ def summarize_workflow_verification(
     consumed_evidence: set[str] = set()
     rows: list[VerificationReceiptRow] = []
     for check_id in ordered_ids:
-        check = checks_by_id.get(check_id)
-        evidence = evidence_by_id.get(check_id)
-        if evidence is not None:
-            consumed_evidence.add(evidence.verifier_id)
-        spec = specs_by_id.get(check_id)
+        row_check = checks_by_id.get(check_id)
+        row_evidence = evidence_by_id.get(check_id)
+        if row_evidence is not None:
+            consumed_evidence.add(row_evidence.verifier_id)
+        row_spec = specs_by_id.get(check_id)
         rows.append(
             _classify_row(
                 check_id,
-                check,
-                evidence,
-                spec,
+                row_check,
+                row_evidence,
+                row_spec,
                 is_required=(check_id in required_ids),
             )
         )
@@ -768,14 +769,14 @@ def summarize_workflow_verification(
     for verifier_id in evidence_order:
         if verifier_id in consumed_evidence:
             continue
-        evidence = evidence_by_id[verifier_id]
-        spec = specs_by_id.get(verifier_id)
+        extra_evidence = evidence_by_id[verifier_id]
+        extra_spec = specs_by_id.get(verifier_id)
         rows.append(
             _classify_row(
                 verifier_id,
                 None,
-                evidence,
-                spec,
+                extra_evidence,
+                extra_spec,
                 is_required=(verifier_id in required_ids),
             )
         )
