@@ -193,7 +193,7 @@
 .home-kanban-header-btn:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
-    outline-left: heavy $ds-focus-accent;
+    outline-left: heavy $ds-active-fg;
 }
 
 .home-kanban-card-row {
@@ -218,7 +218,7 @@
 .home-kanban-card-row:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
-    outline-left: heavy $ds-focus-accent;
+    outline-left: heavy $ds-active-fg;
 }
 
 .home-kanban-modal {
@@ -262,8 +262,8 @@
 .home-kanban-picker-btn:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
-    outline-left: heavy $ds-focus-accent;
-    outline-right: heavy $ds-focus-accent;
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
 }
 
 #home-calendar-upcoming {

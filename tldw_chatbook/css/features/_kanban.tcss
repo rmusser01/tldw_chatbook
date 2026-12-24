@@ -14,8 +14,8 @@
 .kanban-modal-btn:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
-    outline-left: heavy $ds-focus-accent;
-    outline-right: heavy $ds-focus-accent;
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
 }
 
 #kanban-card-editor-dialog {
@@ -77,7 +77,7 @@
 }
 
 #kanban-board-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-board-list > ListItem.--highlight {
@@ -124,7 +124,7 @@
 }
 
 #kanban-column-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-column-list > ListItem.--highlight {
@@ -175,7 +175,7 @@
 }
 
 #kanban-move-column-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-move-column-list > ListItem.--highlight {
@@ -219,7 +219,7 @@
 }
 
 #kanban-checklist-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-checklist-list > ListItem.--highlight {

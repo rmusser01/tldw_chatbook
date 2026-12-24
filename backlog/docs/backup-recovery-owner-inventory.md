@@ -465,6 +465,19 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Image_Generation/adapters/comfyui_image_adapter.py | _load_packaged_workflow | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Image_Generation/adapters/image_format_utils.py | maybe_convert_format | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Image_Generation/request_validation.py | _validate_reference_image_content | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | BacklogMdBoardAdapter._archive_card_sync | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | BacklogMdBoardAdapter._archive_card_sync | os.replace | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | BacklogMdBoardAdapter._get_lock_path | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | BacklogMdBoardAdapter._read_frontmatter_file | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | BacklogMdBoardAdapter._resolved_tasks_dir | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _atomic_write_text | NamedTemporaryFile | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _atomic_write_text | mkdir | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _atomic_write_text | os.replace | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _atomic_write_text | os.unlink | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _atomic_write_text | write | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _read_exact_text | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _salvage_frontmatter_id | open | 1 | unsupported | miscellaneous |
+| tldw_chatbook/Kanban_Interop/backlog_md_adapter.py | _yaml_safe_dump | dump | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Kanban_Interop/local_kanban_db.py | open_connection | connect_private_sqlite | 1 | qualified | kanban.local |
 | tldw_chatbook/Kanban_Interop/local_kanban_service.py | LocalKanbanService.connection | connect | 1 | generic_boundary | phase6 exact service scope; native borrowers retained |
 | tldw_chatbook/LLM_Calls/LLM_API_Calls_Local.py | save_summary_to_file | makedirs | 1 | unsupported | miscellaneous |
@@ -746,7 +759,6 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/TTS/backends/higgs_voice_manager.py | HiggsVoiceProfileManager.export_profile | mkdir | 2 | unsupported | tts |
 | tldw_chatbook/TTS/backends/higgs_voice_manager.py | HiggsVoiceProfileManager.export_profile | write | 6 | unsupported | tts |
 | tldw_chatbook/TTS/backends/higgs_voice_manager.py | HiggsVoiceProfileManager.import_profile | mkdir | 1 | unsupported | tts |
-| tldw_chatbook/TTS/backends/kokoro.py | KokoroTTSBackend.__init__ | secure_private_directory | 2 | unsupported | tts |
 | tldw_chatbook/TTS/backends/kokoro.py | KokoroTTSBackend._generate_onnx_with_timestamps | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/kokoro.py | KokoroTTSBackend._generate_pytorch_with_timestamps | open | 1 | unsupported | tts |
 | tldw_chatbook/TTS/backends/kokoro.py | KokoroTTSBackend._initialize_onnx | makedirs | 2 | unsupported | tts |
@@ -844,7 +856,6 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._handle_export_location | copy2 | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._handle_file_selection._read_audiobook_text | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._preview_chapter_audio | write | 2 | unsupported | miscellaneous |
-| tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget._update_voice_options | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/STTS_Window.py | AudioBookGenerationWidget.audiobook_generation_complete | write | 3 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Console_Modules/realtime.py | ConsoleRealtimeController._connect_console_realtime | connect | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Screens/chat_screen.py | ChatScreen._write_sidebar_state_snapshot | dump | 1 | unsupported | phase7 async source lifetime; runtime composition pending |
@@ -857,14 +868,9 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/UI/Speech/speech_playback_mixin.py | SpeechPlaybackMixin._generation_complete | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Speech/speech_playback_mixin.py | SpeechPlaybackMixin._handle_audio_export | copy2 | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Speech/speech_playback_mixin.py | SpeechPlaybackMixin._store_delivered_artifact | write | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Speech/speech_settings_mixin.py | SpeechSettingsMixin._export_voice_blends | open | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Speech/speech_settings_mixin.py | SpeechSettingsMixin._handle_export_file | dump | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Speech/speech_settings_mixin.py | SpeechSettingsMixin._handle_export_file | open | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Speech/speech_settings_mixin.py | SpeechSettingsMixin._handle_import_file | open | 2 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Speech/speech_settings_mixin.py | SpeechSettingsMixin._load_kokoro_voice_blends | open | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Speech/speech_settings_mixin.py | SpeechSettingsMixin._show_add_voice_blend_dialog | open | 1 | unsupported | miscellaneous |
-| tldw_chatbook/UI/Speech/speech_settings_mixin.py | SpeechSettingsMixin._update_default_voice_options | open | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Speech/speech_synthesis_mixin.py | SpeechSynthesisMixin._generate_tts | write | 4 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Speech/voice_mixer_pane.py | VoiceMixerPane._play.write | NamedTemporaryFile | 1 | unsupported | miscellaneous |
+| tldw_chatbook/UI/Speech/voice_mixer_pane.py | VoiceMixerPane._play.write | write | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Backup_Recovery/settings_backup_helpers.py | write_backup_manifest | create_private_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Backup_Recovery/settings_backup_helpers.py | write_backup_manifest | dump | 1 | unsupported | miscellaneous |
 | tldw_chatbook/UI/Voice_Cloning_Window.py | VoiceCloningWindow._test_generate_voice | write | 2 | unsupported | miscellaneous |
@@ -959,6 +965,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Widgets/settings_theme_editor.py | SettingsThemeEditor._write_toml | dump | 1 | unsupported | ui.themes phase8 raw source lifetime; runtime composition pending |
 | tldw_chatbook/Widgets/splash_screen.py | SplashScreen._read_profile_card | open | 1 | external_input | read-only custom TOML splash card under profile config splash_cards/, never written (PR #4002) |
 | tldw_chatbook/Workspaces/change_retention.py | prune_change_history | mkdir | 2 | qualified | workspaces.change_tracking |
+| tldw_chatbook/Workspaces/change_revert.py | _restore_nested_rename | mkdir | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Workspaces/change_tracking.py | ShadowRepo._locked._Lock.__enter__ | mkdir | 2 | qualified | workspaces.change_tracking |
 | tldw_chatbook/Workspaces/change_tracking.py | ShadowRepo.ensure_initialized | mkdir | 3 | qualified | workspaces.change_tracking |
 | tldw_chatbook/Workspaces/change_tracking.py | ShadowRepo.ensure_initialized | write_text | 1 | qualified | workspaces.change_tracking |

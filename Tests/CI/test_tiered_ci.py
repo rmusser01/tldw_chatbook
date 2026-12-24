@@ -1565,12 +1565,12 @@ def test_light_job_is_a_matrix_the_preflight_sizes():
 
 @pytest.mark.parametrize(
     ("files", "shards"),
-    [(0, [1]), (6, [1]), (7, [1, 2]), (13, [1, 2]), (14, [1, 2, 3]), (27, [1, 2, 3, 4])],
+    [(0, [1]), (7, [1]), (8, [1, 2]), (15, [1, 2]), (16, [1, 2, 3]), (27, [1, 2, 3, 4])],
 )
-def test_light_shards_hold_seven_files_each_tests_ci_included(files, shards):
+def test_light_shards_hold_eight_files_each_tests_ci_included(files, shards):
     """TASK-47841: a shard per LIGHT_SHARD_FILES files, so a small PR keeps one runner."""
     targets = [f"Tests/test_{n}.py" for n in range(files)]
-    assert policy.LIGHT_SHARD_FILES == 7
+    assert policy.LIGHT_SHARD_FILES == 8
     assert policy.light_shards(targets) == shards
     # Node ids of one file are one file, as run_light.py runs them.
     nodes = [f"{target}::test_{n}" for target in targets for n in range(3)]

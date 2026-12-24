@@ -433,8 +433,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a (owner decision
     #: 2026-10-04, expand limits): exact measurement 24,670 -> 24,671 / 745.
     #: 2026-12-23 batch merge of the armed PRs: PR #4240 pinned 24,671 on dev
-    #: acb876154a; with the other merged PRs the file measures 24,670 / 745.
-    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24670, 745),
+    #: acb876154a; with the other merged PRs the file measures 24,675 / 745, exact
+    #: (PR #4342 adds 5 lines).
+    "tldw_chatbook/UI/Screens/chat_screen.py": ("ChatScreen", 24675, 745),
     #: Added 2026-09 by the Library decomposition plan (PR 0b): this row was
     #: missing for the entire month in which library_screen.py tripled from
     #: 15,819 to 46,109 lines while chat_screen.py shrank under its budget.
@@ -1957,8 +1958,9 @@ _BUDGETS: dict[str, tuple[str, int, int]] = {
     #: 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: the export-count and ingest-preflight thread workers run their bodies through run_finite_local_worker;
     #: re-measured after rebasing onto dev.
     #: 2026-12-23 batch merge (PR #4240 joined after the rows above): both rows were raised
-    #: from 33916/1321; the merged file measures 33952 lines, 1323 methods.
-    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33952, 1323),
+    #: from 33916/1321; the merged file measured 33952 lines at that merge. PR #3610 merged
+    #: after it and the file now measures 33938 lines, 1323 methods.
+    "tldw_chatbook/UI/Screens/library_screen.py": ("LibraryScreen", 33938, 1323),
 }
 
 # Retired 2026-09-19 (core-review TASK-32809.1). This was a one-time guard

@@ -607,8 +607,9 @@ _BUDGETS: dict[str, int] = {
     # +55 (47 + 5 + 8 - 5): 29,303.
     # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: trace privacy and emote actor-pack reads run through run_finite_local_worker.
     # 2026-12-23 batch merge (PR #4240 joined after the rows above): 29,303 and 29,258 were each
-    # raised from 29,248; the merged file measures 29,314 (sum of both changes 29,313).
-    "tldw_chatbook/Chat/console_chat_controller.py": 29314,
+    # raised from 29,248; the merged file measured 29,314 at that merge. PR #3610 and
+    # PR #4342 merged after it and the file now measures 29,312, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29312,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2083,7 +2084,8 @@ _BUDGETS: dict[str, int] = {
     # per chat, also when dictation ends in a hidden chat, and private recalled
     # text is counted for the chat switch. Text typed during a recall is kept.
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 7,282 and 7,358 were each
-    # raised from 7,269; the merged file measures 7,369 (sum of both changes 7,371).
+    # raised from 7,269; the merged file measures 7,369 (sum of both changes 7,371: the batch
+    # side's file was 7,280, 2 under its 7,282 row).
     "tldw_chatbook/Widgets/Console/console_composer_bar.py": 7369,
     # TASK-33628.1 moves tab-close loss projection/copy into shared loss_inventory.
     # PR3303, 2026-10-31: explicit user size waiver; exact integrated measurement.
@@ -2126,7 +2128,8 @@ _BUDGETS: dict[str, int] = {
     # each chat keeps its place in a recall for a rebuilt Console and when its
     # hidden draft is written.
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 6,984 and 7,059 were each
-    # raised from 6,980; the merged file measures 7,069 (sum of both changes 7,063).
+    # raised from 6,980; the merged file measures 7,069 (sum of both changes 7,063: the
+    # merge-base file was 6,974, and both sides used the 6 lines the 6,980 row had over it).
     "tldw_chatbook/UI/Console_Modules/session.py": 7069,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.

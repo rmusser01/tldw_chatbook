@@ -608,10 +608,16 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # ADR-418 / ADR-097: defer Home-only (including Home Kanban column widget
     # and picker modal) and Kanban-only (F9 board + modals) styles until first
     # route visit so boot-parsed CSS stays within MAX_BOOT_PARSED_CSS_BYTES.
+    # 2026-12-24 (batch merge of the armed PRs): the prefix was `home-kanban`
+    # alone, so the rest of the Home vocabulary still rode the boot parse;
+    # with PR #4099, #4226, #4298 and #4326 merged too, boot CSS measured
+    # 609,308 B over the 608,090 B limit. Every `home-*` token is composed
+    # only by UI/Screens/home_screen.py and Widgets/Home/, so the whole
+    # vocabulary moves (606,428 B after).
     ScreenOwnedSplit(
         modules=("features/_home.tcss",),
         sheets={"home": "screen_feature_home.tcss"},
-        prefixes={"home": ("home-kanban",)},
+        prefixes={"home": ("home",)},
         pinned=frozenset(),
     ),
     ScreenOwnedSplit(

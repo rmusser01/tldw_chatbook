@@ -333,8 +333,8 @@ $ds-writing-modal-height: 88%;
 .kanban-modal-btn:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
-    outline-left: heavy $ds-focus-accent;
-    outline-right: heavy $ds-focus-accent;
+    outline-left: heavy $ds-active-fg;
+    outline-right: heavy $ds-active-fg;
 }
 
 #kanban-card-editor-dialog {
@@ -396,7 +396,7 @@ $ds-writing-modal-height: 88%;
 }
 
 #kanban-board-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-board-switcher-error {
@@ -438,7 +438,7 @@ $ds-writing-modal-height: 88%;
 }
 
 #kanban-column-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-column-manager-error {
@@ -484,7 +484,7 @@ $ds-writing-modal-height: 88%;
 }
 
 #kanban-move-column-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-move-card-actions {
@@ -523,7 +523,7 @@ $ds-writing-modal-height: 88%;
 }
 
 #kanban-checklist-list:focus {
-    border: solid $ds-focus-accent;
+    border: solid $ds-active-fg;
 }
 
 #kanban-checklist-add-row {
