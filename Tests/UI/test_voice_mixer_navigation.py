@@ -14,6 +14,7 @@ from textual.app import App
 from textual.widgets import Button, Input, Select
 
 from Tests.private_profile import private_profile_test
+from Tests.UI.removal_window import hold_exit, until
 from Tests.UI.speech_playground_fixtures import FakeTTSService, _resolved
 from tldw_chatbook.TTS import kokoro_voice_mix_store
 from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
@@ -150,6 +151,101 @@ async def test_profiles_after_mixer_has_no_stale_back(request) -> None:
         )
         await pilot.pause()
         assert not screen.query("#speech-destination-back")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_quick_rail_presses_past_a_mounting_mixer_do_not_crash(
+    request, monkeypatch
+) -> None:
+    """TASK-48547: Mixer, Profiles, Mixer pressed faster than the mixer mounts.
+
+    Leaving Profiles used to empty the content without waiting for the mount
+    lock. That removed the first mixer mid-mount, which ended the app, or left
+    the view blank once the pane itself no longer raised.
+    """
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+    panes: list[VoiceMixerPane] = []
+    gate = asyncio.Event()
+    real_compose = VoiceMixerPane._compose
+
+    async def held_compose(pane) -> None:
+        panes.append(pane)
+        if len(panes) == 1:
+            await gate.wait()
+        await real_compose(pane)
+
+    monkeypatch.setattr(VoiceMixerPane, "_compose", held_compose)
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
+        window = screen.stts_window
+        try:
+            # Not pilot.pause(): it waits for the held mixer to go idle.
+            screen.query_one("#lab-speech-row-blends", Button).press()
+            await until(lambda: panes, "the mixer never composed", 30)
+            screen.query_one("#lab-speech-row-profiles", Button).press()
+            await until(lambda: window.current_view == "profiles", timeout=30)
+            screen.query_one("#lab-speech-row-blends", Button).press()
+            await until(
+                lambda: (
+                    panes[0]._pruning or len(window._view_mount_lock._waiters or ()) == 2
+                ),
+                "the last press neither removed the mixer nor waited for it",
+                30,
+            )
+        finally:
+            gate.set()
+
+        await _wait_until(
+            pilot,
+            lambda: (
+                app._exception is not None
+                or (
+                    window.current_view == "blends"
+                    and len(panes) == 2
+                    and len(screen.query("#voice-mixer-mine-select")) == 1
+                )
+            ),
+        )
+        assert app._exception is None
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_rail_press_while_profiles_is_leaving_does_not_end_the_app(
+    request,
+) -> None:
+    """TASK-48547: the second press cancels the first, not the removal it awaits.
+
+    That cancellation used to reach the message pumps of the library and of the
+    app itself, which stopped the app without a traceback.
+    """
+    app = _SpeechHost({"view": "profiles"})
+    screen = app.screen_under_test
+    gate = asyncio.Event()
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(
+            pilot, lambda: len(screen.query("#stts-profile-table")) == 1
+        )
+        library = screen.query_one(STTSProfileLibrary)
+        hold_exit(library, gate)
+        try:
+            screen.query_one("#lab-speech-row-dictation", Button).press()
+            await until(lambda: library._pruning, "Profiles never left", 30)
+            first = next(
+                w for w in screen.workers if w.group == "speech-view-navigation"
+            )
+            screen.query_one("#lab-speech-row-blends", Button).press()
+            await until(lambda: first.is_cancelled, "it was not replaced", 30)
+        finally:
+            gate.set()
+
+        await until(lambda: _mixer_open(screen), "the mixer never opened", 30)
+        assert not library._running
+        assert app._running and app._exception is None
 
 
 @pytest.mark.asyncio

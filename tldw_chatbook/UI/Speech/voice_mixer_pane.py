@@ -26,6 +26,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
+from textual.events import Event, Mount
 from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Input, Select, Static
@@ -220,6 +221,19 @@ class VoiceMixerPane(Vertical):
             _button("Delete", "voice-mixer-mine-delete", "Remove this mix from the voice lists"),
             classes="speech-setting-row voice-mixer-library",
         )
+
+    async def on_event(self, event: Event) -> None:
+        """Drop the Mount of a pane going away before it composed (TASK-48547).
+
+        Textual mounts no children into a pruning widget, or into any widget
+        once the app is exiting, but still sends it Mount, and ``on_mount``
+        queries those children.
+        """
+        if isinstance(event, Mount) and (
+            self._pruning or self._closing or self.app._exit
+        ):
+            return
+        await super().on_event(event)
 
     async def on_mount(self) -> None:
         self._reload_store()
