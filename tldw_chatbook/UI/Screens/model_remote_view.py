@@ -1135,6 +1135,15 @@ class RemoteView(Widget):
         self._update_machine_panel_in_place()
         self._update_candidate_memory_statics_in_place()
 
+    def _apply_late_machine_memory(self, shown: MachineMemoryPresentation) -> None:
+        """Apply an estimate that replaced ``shown`` while its rows were mounting.
+
+        Until they are mounted there is nothing to update, so it would be lost.
+        Textual queues the mount first, so queue this right after ``mount()``.
+        """
+        if self._machine_presentation is not shown:
+            self._apply_machine_memory_in_place()
+
     def _update_machine_panel_in_place(self) -> None:
         try:
             headline = self.query_one("#remote-machine-headline", Static)
@@ -1237,6 +1246,9 @@ class RemoteView(Widget):
         disabled = self._operation_reference is not None
         variant_list.remove_children()
         variant_list.mount(*self._variant_widgets(self._resolved, disabled=disabled))
+        variant_list.call_next(
+            self._apply_late_machine_memory, self._machine_presentation
+        )
 
     def _set_status(self, message: str) -> None:
         set_status_line(self, "#remote-model-status", message)
@@ -1259,9 +1271,7 @@ class RemoteView(Widget):
         details = self.query_one("#remote-model-details", VerticalScroll)
         details.remove_children()
         details.mount(*self._detail_widgets(disabled=disabled))
-        # An estimate that arrives before these rows are mounted finds nothing to
-        # update. Mounting is queued first, so this runs once they are there.
-        details.call_next(self._apply_machine_memory_in_place)
+        details.call_next(self._apply_late_machine_memory, self._machine_presentation)
         self.query_one("#remote-model-selection", Static).update(
             self._selection_summary()
         )

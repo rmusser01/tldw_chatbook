@@ -858,6 +858,43 @@ async def test_memory_estimate_that_arrives_before_the_panel_is_mounted_is_shown
 
 
 @pytest.mark.asyncio
+async def test_memory_estimate_that_arrives_during_a_variant_rebuild_is_shown() -> None:
+    """The sort control rebuilds the variant rows once after every inspection."""
+    adapter = _Adapter(search_result=(_summary(),), resolved=_memory_resolved())
+    view = _view(
+        adapter_factory=lambda: adapter,
+        resolver_factory=lambda: _Resolver([]),
+    )
+    snapshot = _memory_snapshot()
+    presentation = _memory_presentation(snapshot)
+    rebuild = view._refresh_variant_list
+
+    def rebuild_then_answer() -> None:
+        rebuild()
+        view.apply_machine_memory_state(presentation, snapshot)
+
+    view._refresh_variant_list = rebuild_then_answer
+    app = _RemoteApp(view)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _submit(app, pilot, "test model")
+        view.query_one(".remote-result", Button).press()
+        await app.workers.wait_for_complete()
+
+        shown, expected = "", None
+        for _ in range(100):
+            await pilot.pause(0.05)
+            rows = list(view.query("#remote-fit-outcome-0").results(Static))
+            if view._machine_presentation is not presentation or len(rows) != 1:
+                continue
+            candidate = view._resolved.candidates[0]
+            expected = view._candidate_memory_presentation(candidate).outcome
+            shown = str(rows[0].renderable)
+            if shown == expected:
+                break
+        assert shown == expected
+
+
+@pytest.mark.asyncio
 async def test_memory_scenario_new_71_search_resets_expanded_details_to_collapsed() -> (
     None
 ):
