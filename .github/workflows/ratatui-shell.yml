@@ -1,0 +1,71 @@
+# Non-required path-filtered Rust CI job (ADR-385 Rule 7).
+#
+# Runs on Linux, Windows, and macOS whenever the Rust shell crate, shared
+# protocol/shell contract JSON files, or the Python wire-protocol modules
+# change. Stays non-required until the ADR-385 Rule 6 CI decision amends
+# ADR-366 and ADR-103.
+name: Ratatui Shell (Rust)
+
+on:
+  pull_request:
+    paths:
+      - 'shell-rs/**'
+      - 'Tests/fixtures/protocol/**'
+      - 'tldw_chatbook/Canvas/control_protocol.py'
+      - 'tldw_chatbook/Canvas/limits.py'
+      - 'tldw_chatbook/Logs/protocol.py'
+      - '.github/workflows/ratatui-shell.yml'
+  push:
+    branches:
+      - dev
+      - main
+    paths:
+      - 'shell-rs/**'
+      - 'Tests/fixtures/protocol/**'
+      - 'tldw_chatbook/Canvas/control_protocol.py'
+      - 'tldw_chatbook/Canvas/limits.py'
+      - 'tldw_chatbook/Logs/protocol.py'
+      - '.github/workflows/ratatui-shell.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ratatui-shell-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust-check:
+    name: Rust fmt, clippy, test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+          - macos-latest
+    defaults:
+      run:
+        working-directory: shell-rs
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install pinned Rust toolchain from shell-rs/rust-toolchain.toml
+        run: rustup show active-toolchain
+
+      - name: Cache Cargo registry and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell-rs
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+
+      - name: Run Rust unit, fixture, and loopback transport tests
+        run: cargo test --locked

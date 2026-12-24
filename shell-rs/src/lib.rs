@@ -1,0 +1,11 @@
+//! Ratatui terminal client library for `tldw_chatbook` (ADR-385).
+//!
+//! Owns no durable profile state, opens no profile databases, and holds no
+//! credentials (ADR-385 Rule 1). All routes, keybindings, and default theme
+//! tokens are loaded from the generated `shell_contract.json` (Rule 7), and
+//! wire messages ride the single `Canvas/control_protocol.py` framing (Rule 4).
+
+pub mod contract;
+pub mod logs_view;
+pub mod protocol;
+pub mod transport;
