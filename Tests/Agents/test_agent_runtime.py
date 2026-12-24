@@ -1916,7 +1916,8 @@ _ONLY_CUT_OFF = _CUT_OFF.removeprefix("So far: 43.\n")
 )
 def test_a_reply_that_is_only_a_cut_off_call_is_an_empty_turn(then):
     """Round 11 (reviewer): with the call cut away nothing is left, so the
-    reply is an empty turn, re-asked once and then stuck as an empty reply is.
+    reply is an empty turn, re-asked once and then stuck as an empty reply
+    reaching the loop is.
     Round 10 ended it done with no text, after a blank model step and a blank
     history row."""
     out = run([ModelTurn(text=_ONLY_CUT_OFF), ModelTurn(text=then)])
@@ -1925,8 +1926,9 @@ def test_a_reply_that_is_only_a_cut_off_call_is_an_empty_turn(then):
     assert out.status == (RUN_STUCK if then == _ONLY_CUT_OFF else RUN_DONE)
     assert (out.status, out.final_text) == (empty.status, empty.final_text)
     assert out.final_messages == empty.final_messages
-    assert [(s.kind, s.summary) for s in out.steps] == [
-        (s.kind, s.summary) for s in empty.steps
+    # Round 12: the stuck summary says why (test_empty_response pins it).
+    assert [(s.kind, s.kind == "error" or s.summary) for s in out.steps] == [
+        (s.kind, s.kind == "error" or s.summary) for s in empty.steps
     ]
     assert all(s.summary for s in out.steps if s.kind == "model")
 
@@ -1941,6 +1943,48 @@ def test_a_kept_answer_survives_replies_that_are_only_a_cut_off_call(reply):
     out = run(turns)
 
     assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
+
+
+def test_on_a_request_with_no_tools_two_cut_off_replies_say_why():
+    """TASK-48402 review round 12. With no tools offered, the gateway answers an
+    empty reply with its fallback copy, so the run ends done after one call.
+    A reply cut off inside a call reaches the run as text, so two of them are
+    asked again and end stuck on the cut-off reason, after any kept answer."""
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    def gateway(content):
+        reply = {"choices": [{"message": {"content": content}}]}
+        return list(ConsoleProviderGateway.normalize_provider_response(reply))
+
+    assert (gateway(""), gateway(_ONLY_CUT_OFF)) == ([_FALLBACK], [_ONLY_CUT_OFF])
+    fallback = ModelTurn(
+        text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+    )
+    assert run([fallback]).status == RUN_DONE
+
+    cut = ModelTurn(text=_ONLY_CUT_OFF, offered_tool_names=_NONE_OFFERED)
+    kept = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
+    local = AgentConfig(
+        model="m",
+        system_prompt="s",
+        provider="llama_cpp",
+        allowed_tools=("calculator",),
+    )
+    turns = [ModelTurn(text=kept, offered_tool_names=_NONE_OFFERED), cut, cut]
+    out = run(turns, config=local)
+    (reason,) = [s.summary for s in out.steps if s.kind == "error"]
+
+    assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
+    assert reason == (
+        "2 replies in a row from provider 'llama_cpp' model 'm' stopped partway "
+        "through a tool call, usually because they hit the model's output "
+        "limit. Stopping rather than retrying again. Ask for smaller steps, or "
+        "raise Max tokens in Chat settings ▸ Model and generation (Ctrl+O)"
+    )
+    assert ConsoleChatController._agent_failure_visible_copy(out) == (
+        f"Agent run stuck: {reason}.\n\nThe answer is 42."
+    )
 
 
 @pytest.mark.parametrize("reply", _DANGLING, ids=_DANGLING_IDS)

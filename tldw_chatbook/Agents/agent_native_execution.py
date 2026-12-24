@@ -1413,6 +1413,8 @@ def _launch_prepared_child_result(
                 final_messages = child_outcome.final_messages
                 if status != native_host.RUN_DONE:
                     error_text = f"sub-agent {status}"
+                    if child_outcome.stuck_reason:  # TASK-48402 round 12
+                        error_text += f": {child_outcome.stuck_reason}"
             except BaseException as exc:  # noqa: BLE001 — see below
                 # EVERY exception, including BaseException: this runs
                 # on a daemon thread whose exception would otherwise
