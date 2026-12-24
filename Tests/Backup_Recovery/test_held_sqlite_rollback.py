@@ -263,6 +263,11 @@ def replacement_case(
         destinations={
             **{row["root_id"]: live for row in doc["directories"]},
             **{
+                "root-" + item.logical_id: item.path.parent
+                for item in extra_items
+                if item.shared_group
+            },
+            **{
                 item.logical_id: item.path
                 for item in extra_items
                 if item.status == "included_directory"
