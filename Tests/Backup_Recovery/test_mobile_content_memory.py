@@ -946,8 +946,6 @@ def test_native_memory_preserves_prefix_with_independent_tail(tail):
 def test_captured_content_schema_subset_preserves_live_metadata_and_retained_fences(
     tmp_path, monkeypatch
 ):
-    from tldw_chatbook.Backup_Recovery import sqlite_validation
-
     with content_reads(tmp_path, monkeypatch, _seed_core) as reads:
         subset = getattr(reads, "content_schema_catalog", None)
         assert callable(subset), "C builders need a fixed live C metadata subset"
@@ -989,7 +987,7 @@ def test_captured_content_schema_subset_preserves_live_metadata_and_retained_fen
         # Even an unqueried retained family keeps its original resource fence.
         retained = reads._connections["canonical", "runs"][1]
         with monkeypatch.context() as fault:
-            fault.setattr(retained, "steps", sqlite_validation._STEP_BUDGET + 1)
+            fault.setattr(retained, "steps", retained.step_limit + 1)
             with pytest.raises(ValueError, match="sqlite_resource_limit"):
                 subset(selected)
         reads.cancel.set()
