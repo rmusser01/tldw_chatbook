@@ -608,8 +608,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-15, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5: trace privacy and emote actor-pack reads run through run_finite_local_worker.
     # 2026-12-23 batch merge (PR #4240 joined after the rows above): 29,303 and 29,258 were each
     # raised from 29,248; the merged file measured 29,314 at that merge. PR #3610 and
-    # PR #4342 merged after it and the file now measures 29,312, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 29312,
+    # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29308,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

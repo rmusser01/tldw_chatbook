@@ -7649,7 +7649,11 @@ worker while the test stayed green, and the repo-wide guard
 (`Tests/test_call_from_thread_guard.py`) sat red on dev for two days. When a unit test
 must fake threading/navigation seams, patch the **collaborator** (`app`) — never spell
 a new attribute onto the class under test; an instance monkeypatch is also an
-existence claim, and nothing checks it.
+existence claim, and nothing checks it. *Again in TASK-48443 (2026-12-23):* stand-in
+bridges carried `agent_runs_db`, a constructor argument name the real
+`ConsoleAgentBridge` never exposed (its property is `runs_db`), and
+`getattr(..., None)` turned the miss into "no enabled agent preset", so `fork_chat`
+and `new_chat` refused every preset while their tests passed.
 
 **Widest blast radius (TASK-17065, 2026-08-17).** One module diverged from the house
 pattern in *two* ways at once, and the single fake at its seam mirrored both.
