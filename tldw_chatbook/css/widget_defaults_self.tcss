@@ -1639,7 +1639,9 @@ ConsoleTurnFileCard {
     height: auto;
     min-height: 1;
 }
-ConsoleTurnFileCard .console-turn-file-header-row {
+ConsoleTurnFileCard .console-turn-file-header-row,
+ConsoleTurnFileCard .console-turn-file-line,
+ConsoleTurnFileCard .console-turn-file-actions {
     height: 1;
     width: 100%;
 }
@@ -1656,8 +1658,12 @@ ConsoleTurnFileCard .console-turn-file-review-btn {
 ConsoleTurnFileCard .console-turn-file-row {
     height: 1;
     min-height: 1;
-    width: 100%;
+    width: 1fr;
     text-align: left;
+}
+ConsoleTurnFileCard .console-turn-file-icon-btn {
+    width: 3;
+    min-width: 3;
 }
 ConsoleTurnFileCard .console-turn-file-diff {
     height: auto;

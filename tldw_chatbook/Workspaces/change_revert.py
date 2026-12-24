@@ -22,10 +22,12 @@ spec demands:
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from hashlib import sha256
 from pathlib import Path
 from typing import Callable, Sequence
+from uuid import uuid4
 
 from loguru import logger
 
@@ -88,6 +90,21 @@ def _unsafe_reason(path: str) -> str | None:
     if parts.is_absolute() or ".." in parts.parts:
         return "absolute or traversal path refused"
     return None
+
+
+def reverted_paths(row: dict) -> set[str]:
+    """Paths a ``change_snapshots`` row records as already undone.
+
+    Args:
+        row: One snapshot row; ``reverted`` is a JSON list or empty.
+
+    Returns:
+        The recorded paths, or an empty set when the field is unreadable.
+    """
+    try:
+        return {str(path) for path in json.loads(row.get("reverted") or "[]")}
+    except (TypeError, ValueError):
+        return set()
 
 
 def preflight_revert(
@@ -190,10 +207,16 @@ def revert_paths(
     end = str(row["end_sha"])
     changed = {c.path: c for c in repo.changed_files(baseline, end)}
 
+    def _order(path: str) -> int:
+        status = changed[path].status if path in changed else ""
+        return {"A": 0, "R": 1}.get(status, 2)
+
     outcomes: list[RevertOutcome] = []
     reverted: list[str] = []
     attempted = False
-    for path in paths:
+    # Created files go first, then renamed ones: where a file and a folder
+    # swapped places, the new one has to leave before the old can come back.
+    for path in sorted(paths, key=_order):
         unsafe = _unsafe_reason(path)
         if unsafe is not None:
             outcomes.append(RevertOutcome(path=path, ok=False, error=unsafe))
@@ -215,17 +238,23 @@ def revert_paths(
             if change.status == "A":
                 _guarded_uncreate(repo, root, baseline, path)
             elif change.status == "R" and change.old_path:
-                repo.restore_paths(baseline, [change.old_path])
-                _guarded_uncreate(repo, root, baseline, path)
+                old, new = Path(change.old_path), Path(path)
+                if new in old.parents or old in new.parents:
+                    _restore_nested_rename(repo, root, baseline, change.old_path, path)
+                else:
+                    _guarded_restore(repo, root, baseline, change.old_path)
+                    _guarded_uncreate(repo, root, baseline, path)
             else:
                 # M, D, and the verbatim rare letters all restore from B.
-                repo.restore_paths(baseline, [path])
+                _guarded_restore(repo, root, baseline, path)
             outcomes.append(RevertOutcome(path=path, ok=True))
             reverted.append(path)
         except Exception as exc:  # Native partial effects require snapshot.
             if native is None and not isinstance(exc, (ChangeTrackingError, OSError)):
                 raise
             outcomes.append(RevertOutcome(path=path, ok=False, error=str(exc)[:300]))
+
+    outcomes.sort(key=lambda outcome: list(paths).index(outcome.path))
 
     if reverted or native is not None and attempted:
         snapshot_proven = False
@@ -255,6 +284,95 @@ def revert_paths(
     return outcomes
 
 
+def _require_clear(root: Path, path: str, leaving: str | None = None) -> None:
+    """Refuse a restore that would delete another file (TASK-48411).
+
+    ``git checkout`` clears whatever blocks the path: a folder now standing
+    where the file was, with every file in it, or a file now standing where
+    one of its folders was. Neither is in the confirmation, so refuse instead.
+
+    Args:
+        root: The root directory.
+        path: Root-relative path about to be restored.
+        leaving: A root-relative file the same undo removes first, so it does
+            not count as being in the way.
+
+    Raises:
+        OSError: Another file or a folder with files in it is in the way.
+    """
+    target = root / path
+    ignored = None if leaving is None else root / leaving
+    if target.is_dir() and not target.is_symlink():
+        if any(
+            p != ignored and (p.is_symlink() or not p.is_dir())
+            for p in target.rglob("*")
+        ):
+            raise OSError(f"a folder with files in it is now at {path}")
+    for parent in list(Path(path).parents)[:-1]:
+        blocker = root / parent
+        if blocker == ignored:
+            continue
+        if blocker.is_symlink() or (blocker.exists() and not blocker.is_dir()):
+            raise OSError(f"{parent.as_posix()} is no longer a folder")
+
+
+def _guarded_restore(repo, root: Path, baseline: str, path: str) -> None:
+    """Restore one file present at ``baseline`` without deleting another.
+
+    Raises:
+        OSError: Something else is in the way (see :func:`_require_clear`).
+    """
+    _require_clear(root, path)
+    repo.restore_paths(baseline, [path])
+
+
+def _refuse_linked_folders(root: Path, path: str) -> None:
+    """Refuse to remove a file reached through a link to another folder.
+
+    Raises:
+        OSError: One of the path's folders is now a symlink.
+    """
+    for parent in list(Path(path).parents)[:-1]:
+        if (root / parent).is_symlink():
+            raise OSError(f"{parent.as_posix()} is now a link to another folder")
+
+
+def _restore_nested_rename(
+    repo, root: Path, baseline: str, old_path: str, new_path: str
+) -> None:
+    """Undo a rename whose new file is what blocks the old path.
+
+    The new file is moved aside, not deleted, until git has restored the old
+    one: a failed restore puts it back instead of leaving neither.
+
+    Raises:
+        OSError: Something other than the new file is in the way.
+        ChangeTrackingError: Git could not restore the old file.
+    """
+    _refuse_linked_folders(root, new_path)
+    _require_clear(root, old_path, leaving=new_path)
+    target = root / new_path
+    aside = None
+    if target.is_symlink() or target.is_file():
+        aside = target.rename(root / f".undo-{uuid4().hex}")
+    try:
+        _guarded_restore(repo, root, baseline, old_path)
+    except BaseException as error:
+        if aside is not None:
+            try:
+                if target.is_dir() and not target.is_symlink():
+                    target.rmdir()  # only an empty folder git left behind
+                target.parent.mkdir(parents=True, exist_ok=True)
+                aside.rename(target)
+            except OSError:
+                raise OSError(
+                    f"{new_path} was kept as {aside.name}: {error}"
+                ) from error
+        raise
+    if aside is not None:
+        aside.unlink()
+
+
 def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
     """Remove a turn-created file — explicitly, and only if absent at B.
 
@@ -271,10 +389,12 @@ def _guarded_uncreate(repo, root: Path, baseline: str, path: str) -> None:
         path: Root-relative path to un-create.
 
     Raises:
-        OSError: A non-empty directory occupies the path.
+        OSError: A non-empty directory occupies the path, or one of its
+            folders is now a link to somewhere else.
     """
+    _refuse_linked_folders(root, path)
     if repo.file_bytes(baseline, path) is not None:
-        repo.restore_paths(baseline, [path])
+        _guarded_restore(repo, root, baseline, path)
         return
     target = root / path
     if target.is_dir() and not target.is_symlink():

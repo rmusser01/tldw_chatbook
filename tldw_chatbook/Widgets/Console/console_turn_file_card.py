@@ -12,7 +12,6 @@ the marker header alone -- the card must never break the transcript.
 from __future__ import annotations
 
 import asyncio
-import json
 from typing import Any, Callable
 
 from loguru import logger
@@ -50,6 +49,12 @@ _CHEVRON_OPEN = "▾"
 #: oversight.
 _GLYPH_NOTE = "✎"
 _GLYPH_DELETE = "✕"
+_GLYPH_OPEN = "↗"
+_GLYPH_MORE = "⋯"
+#: Columns of a file line its label cannot use: the open and more buttons
+#: (3 each, see BUNDLED_CSS) and Textual's one-column pad on each side of a
+#: button label.
+_ROW_CHROME_COLUMNS = 3 + 3 + 2
 
 #: Note text cap (TASK-16800 spec §1) -- matches the `Input`'s own
 #: `max_length` so the widget-level typing limit and this boundary check
@@ -134,7 +139,9 @@ class ConsoleTurnFileCard(Vertical):
         height: auto;
         min-height: 1;
     }
-    ConsoleTurnFileCard .console-turn-file-header-row {
+    ConsoleTurnFileCard .console-turn-file-header-row,
+    ConsoleTurnFileCard .console-turn-file-line,
+    ConsoleTurnFileCard .console-turn-file-actions {
         height: 1;
         width: 100%;
     }
@@ -151,8 +158,12 @@ class ConsoleTurnFileCard(Vertical):
     ConsoleTurnFileCard .console-turn-file-row {
         height: 1;
         min-height: 1;
-        width: 100%;
+        width: 1fr;
         text-align: left;
+    }
+    ConsoleTurnFileCard .console-turn-file-icon-btn {
+        width: 3;
+        min-width: 3;
     }
     ConsoleTurnFileCard .console-turn-file-diff {
         height: auto;
@@ -200,8 +211,9 @@ class ConsoleTurnFileCard(Vertical):
     # `css/components/_agentic_terminal.tcss`.
 
     class ReviewRequested(Message):
-        """The header ``Review`` button asking to open the Change Review
-        screen scoped to this card's run.
+        """A request to open the Change Review screen scoped to this card's
+        run: the header ``Review`` button, or one file's open button, which
+        also names its ``path`` and change window (``snapshot_id``).
 
         Carries ``run_id`` directly (the card always knows it, unlike the
         plain marker's own "review with `v`" action, which must resolve it
@@ -209,16 +221,32 @@ class ConsoleTurnFileCard(Vertical):
         can open the screen with no lookup at all.
         """
 
-        def __init__(self, run_id: str) -> None:
+        def __init__(
+            self,
+            run_id: str,
+            path: str | None = None,
+            snapshot_id: int | None = None,
+        ) -> None:
             self.run_id = run_id
+            self.path = path
+            self.snapshot_id = snapshot_id
             super().__init__()
 
     class UndoAllRequested(Message):
-        """Request a guarded whole-turn revert from the owning Console screen."""
+        """Request a guarded revert from the owning Console screen: the whole
+        turn, or one file when ``path`` is set."""
 
-        def __init__(self, run_id: str, card: "ConsoleTurnFileCard") -> None:
+        def __init__(
+            self,
+            run_id: str,
+            card: "ConsoleTurnFileCard",
+            path: str | None = None,
+            snapshot_id: int | None = None,
+        ) -> None:
             self.run_id = run_id
             self.card = card
+            self.path = path
+            self.snapshot_id = snapshot_id
             super().__init__()
 
     def __init__(
@@ -267,6 +295,10 @@ class ConsoleTurnFileCard(Vertical):
         self._undo_available = False
         self._undo_in_flight = False
         self._undo_complete = False
+        #: Entry indexes already undone, and the one a file undo is working on
+        #: (``None`` while Undo All runs).
+        self._reverted: set[int] = set()
+        self._undo_index: int | None = None
 
     @property
     def marker_text(self) -> str:
@@ -444,9 +476,17 @@ class ConsoleTurnFileCard(Vertical):
                 notes_by_key.setdefault(key, []).append(note)
             self._notes_by_key = notes_by_key
             rows_box = self.query_one(".console-turn-file-rows", Vertical)
+            from tldw_chatbook.Workspaces.change_revert import reverted_paths
+
+            self._reverted = {
+                idx
+                for idx, entry in enumerate(entries)
+                if entry.path in reverted_paths(mapping[idx])
+            }
+            widgets: list[Horizontal | VerticalScroll] = []
             for idx, entry in enumerate(entries):
                 row = Button(
-                    self._row_label_text(entry, expanded=False),
+                    self._row_label_text(idx, expanded=False),
                     classes="console-turn-file-row",
                     compact=True,
                 )
@@ -456,22 +496,113 @@ class ConsoleTurnFileCard(Vertical):
                 # for a submit button, but this row toggles open/closed and a
                 # quick second press should never be silently swallowed.
                 row.active_effect_duration = 0
-                # The row's own label is middle-elided to the card's width
-                # (spec §5) -- the tooltip always carries the FULL,
-                # un-elided path so nothing is lost to the elision.
+                # The row's own label is shortened to the card's width
+                # (spec §5) -- the tooltip always carries the FULL path so
+                # nothing is lost.
                 row.tooltip = entry.label
                 diff_body = VerticalScroll(classes="console-turn-file-diff")
                 diff_body.display = False
-                await rows_box.mount(row)
-                await rows_box.mount(diff_body)
+                line = Horizontal(
+                    row,
+                    self._icon_button(
+                        _GLYPH_OPEN, "open", idx, "Open this file in Change Review"
+                    ),
+                    self._icon_button(
+                        _GLYPH_MORE, "more", idx, "More actions for this file"
+                    ),
+                    classes="console-turn-file-line",
+                )
+                widgets += (line, diff_body)
+            # One mount for the whole card: one per file re-laid out the
+            # transcript for every file of a large turn (TASK-48411).
+            await rows_box.mount_all(widgets)
             self._undo_available = True
-            self._undo_complete = self._all_entries_reverted()
+            self._undo_complete = len(self._reverted) == len(entries)
             self._sync_undo_button()
         except Exception:
             logger.opt(exception=True).warning(
                 "Turn file card row load failed; keeping marker-only header."
             )
             return
+
+    @staticmethod
+    def _icon_button(glyph: str, action: str, idx: int, tooltip: str) -> Button:
+        """Build one of a file line's trailing buttons."""
+        # A `Text` label is never markup-parsed (see the note button below).
+        button = Button(
+            Text(resolve_glyph(glyph)),
+            classes=f"console-turn-file-icon-btn console-turn-file-{action}-btn",
+            compact=True,
+            tooltip=tooltip,
+        )
+        button.entry_index = idx
+        button.active_effect_duration = 0
+        return button
+
+    async def _toggle_file_actions(self, more_button: Button) -> None:
+        """Show or remove the actions line under one file's row.
+
+        Args:
+            more_button: The pressed ``⋯`` button.
+        """
+        line = more_button.parent
+        if line is None:
+            return
+        idx = more_button.entry_index
+        for actions in self.query(".console-turn-file-actions"):
+            if actions.more_button is more_button:
+                # Hand focus back first: removing the focused action would
+                # drop the keyboard out of the card.
+                if actions.has_focus_within:
+                    more_button.focus()
+                await actions.remove()
+                return
+        copy_btn = Button(
+            "Copy path", classes="console-turn-file-copy-btn", compact=True
+        )
+        undo_btn = Button(
+            "Undo this file",
+            classes="console-turn-file-undo-btn",
+            compact=True,
+            disabled=idx in self._reverted,
+        )
+        for button in (copy_btn, undo_btn):
+            button.entry_index = idx
+            button.active_effect_duration = 0
+        actions = Horizontal(copy_btn, undo_btn, classes="console-turn-file-actions")
+        actions.more_button = more_button
+        await line.parent.mount(actions, after=line)
+        copy_btn.focus()
+
+    async def _press_file_action(self, button: Button) -> bool:
+        """Run a file line's open, more, copy or undo button.
+
+        Args:
+            button: The pressed button.
+
+        Returns:
+            ``False`` when ``button`` is none of those.
+        """
+        idx = getattr(button, "entry_index", None)
+        if idx is None or idx >= len(self._entries):
+            return False
+        path = self._entries[idx].path
+        snapshot_id = self._row_for_entry[idx].get("id")
+        if button.has_class("console-turn-file-open-btn"):
+            self.post_message(self.ReviewRequested(self._run_id, path, snapshot_id))
+        elif button.has_class("console-turn-file-more-btn"):
+            await self._toggle_file_actions(button)
+        elif button.has_class("console-turn-file-copy-btn"):
+            self.app.copy_to_clipboard(path)
+            self.app.notify(f"Copied {path}", markup=False)
+        elif button.has_class("console-turn-file-undo-btn"):
+            if await self.begin_undo_all(idx):
+                self.post_message(
+                    self.UndoAllRequested(self._run_id, self, path, snapshot_id)
+                )
+        else:
+            return False
+        return True
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
         button = event.button
@@ -496,6 +627,16 @@ class ConsoleTurnFileCard(Vertical):
             event.stop()
             await self._delete_note(button)
             return
+        try:
+            handled = await self._press_file_action(button)
+        except Exception:
+            # Same rule as every handler here: a card that is going away must
+            # not take the app down with it.
+            logger.opt(exception=True).warning("Turn file card row action failed.")
+            handled = True
+        if handled:
+            event.stop()
+            return
         idx = getattr(button, "entry_index", None)
         if idx is None:
             return
@@ -515,7 +656,7 @@ class ConsoleTurnFileCard(Vertical):
         entry = self._entries[idx]
         if body.display:
             body.display = False
-            row.label = self._row_label_text(entry, expanded=False)
+            row.label = self._row_label_text(idx, expanded=False)
             self._refresh_toggle_all_button()
             return
         if idx not in self._hunk_cache:
@@ -543,11 +684,14 @@ class ConsoleTurnFileCard(Vertical):
                 )
                 return
         body.display = True
-        row.label = self._row_label_text(entry, expanded=True)
+        row.label = self._row_label_text(idx, expanded=True)
         self._refresh_toggle_all_button()
 
-    async def begin_undo_all(self) -> bool:
-        """Enter the card's single-flight Undo All state.
+    async def begin_undo_all(self, index: int | None = None) -> bool:
+        """Enter the card's single-flight undo state.
+
+        Args:
+            index: The one entry being undone, or ``None`` for the whole turn.
 
         Returns:
             ``True`` when this call claimed the action, or ``False`` when
@@ -556,6 +700,7 @@ class ConsoleTurnFileCard(Vertical):
         """
         if not self._undo_available or self._undo_complete or self._undo_in_flight:
             return False
+        self._undo_index = index
         self._undo_in_flight = True
         self._sync_undo_button()
         return True
@@ -563,9 +708,50 @@ class ConsoleTurnFileCard(Vertical):
     def finish_undo_all(self, *, success: bool) -> None:
         """Leave the busy state after cancellation, refusal, or completion."""
         self._undo_in_flight = False
+        index, self._undo_index = self._undo_index, None
         if success:
-            self._undo_complete = True
+            self._reverted.update(
+                range(len(self._entries)) if index is None else (index,)
+            )
+            self._sync_undone_rows()
+        else:
+            # Some files of a failed Undo All may have been restored.
+            self.run_worker(self._reload_undone(), exit_on_error=False)
         self._sync_undo_button()
+
+    def _sync_undone_rows(self) -> None:
+        """Project the undone entries onto the rows and their actions."""
+        self._undo_complete = len(self._reverted) == len(self._entries)
+        for button in self.query(".console-turn-file-undo-btn"):
+            if button.entry_index in self._reverted:
+                if button.has_focus:
+                    # Disabling the focused button would drop the keyboard.
+                    button.parent.more_button.focus()
+                button.disabled = True
+        self._refresh_row_labels()
+
+    async def _reload_undone(self) -> None:
+        """Mark the files the database records as undone, off the UI thread."""
+        try:
+            provider = self._provider_factory()
+            read_turn = getattr(provider, "turn_for_run", None)
+            if not callable(read_turn):
+                return
+            from tldw_chatbook.Workspaces.change_revert import reverted_paths
+
+            turn = await asyncio.to_thread(read_turn, self._run_id)
+            if turn is None or not self.is_mounted:
+                return
+            undone = {row.get("id"): reverted_paths(row) for row in turn.rows}
+            self._reverted.update(
+                idx
+                for idx, entry in enumerate(self._entries)
+                if entry.path in undone.get(self._row_for_entry[idx].get("id"), ())
+            )
+            self._sync_undone_rows()
+            self._sync_undo_button()
+        except Exception:
+            logger.opt(exception=True).warning("Turn file card undo state read failed.")
 
     def _sync_undo_button(self) -> None:
         """Project card undo state onto the mounted header button."""
@@ -579,29 +765,12 @@ class ConsoleTurnFileCard(Vertical):
             button.disabled = True
         elif self._undo_in_flight:
             button.label = "Undoing…"
-            button.tooltip = "Preparing a safe whole-turn undo"
+            button.tooltip = "Preparing a safe undo"
             button.disabled = True
         else:
             button.label = "Undo All"
             button.tooltip = "Restore every file changed by this turn"
             button.disabled = not self._undo_available
-
-    def _all_entries_reverted(self) -> bool:
-        """Whether every loaded entry is already recorded as reverted."""
-        if not self._entries:
-            return False
-        reverted_by_row: dict[int, set[str]] = {}
-        for idx, row in self._row_for_entry.items():
-            raw = row.get("reverted") or ""
-            try:
-                reverted = {str(path) for path in json.loads(raw)} if raw else set()
-            except (TypeError, ValueError):
-                reverted = set()
-            reverted_by_row[idx] = reverted
-        return all(
-            entry.path in reverted_by_row.get(idx, set())
-            for idx, entry in enumerate(self._entries)
-        )
 
     @staticmethod
     async def _read_hunks(
@@ -854,7 +1023,7 @@ class ConsoleTurnFileCard(Vertical):
                     continue
             if not body.display:
                 body.display = True
-                row.label = self._row_label_text(entry, expanded=True)
+                row.label = self._row_label_text(idx, expanded=True)
         self._update_toggle_all_button(button, expanded=True)
 
     def _collapse_all(self, button: Button) -> None:
@@ -872,7 +1041,7 @@ class ConsoleTurnFileCard(Vertical):
             body = bodies[idx]
             if body.display:
                 body.display = False
-                rows[idx].label = self._row_label_text(entry, expanded=False)
+                rows[idx].label = self._row_label_text(idx, expanded=False)
         self._update_toggle_all_button(button, expanded=False)
 
     @staticmethod
@@ -910,49 +1079,62 @@ class ConsoleTurnFileCard(Vertical):
                 "Turn file card toggle-all label refresh failed."
             )
 
-    def _row_label_text(self, entry: TurnFileEntry, *, expanded: bool) -> str:
-        """Build one row's label, middle-eliding the path to the card's width.
+    def _row_label_text(self, idx: int, *, expanded: bool) -> Text:
+        """Build one row's label: name, dim folder, counts at the right edge.
 
-        The full, un-elided path always stays available in the row
-        Button's ``tooltip`` (set once, at row-creation time) -- this only
-        controls what the label itself prints.
+        A narrow card shortens the folder first, then the name; the counts
+        always stay. The full path is in the row Button's ``tooltip``.
 
         Args:
-            entry: The file entry the row renders.
+            idx: The entry's index.
             expanded: Whether the row's diff body is (or is about to be)
                 shown -- selects the chevron glyph.
 
         Returns:
             The row's display label.
         """
+        entry = self._entries[idx]
+        folder, _, name = entry.label.rpartition("/")
+        colour = {"A": "green", "D": "red"}.get(entry.status, "")
+        counts = []
+        if idx in self._reverted:
+            counts.append(("undone", "dim"))
+        if entry.status != "M" or not (entry.adds or entry.dels):
+            counts.append((entry.status, colour))
+        if entry.adds:
+            counts.append((f"+{entry.adds}", "green"))
+        if entry.dels:
+            counts.append((f"−{entry.dels}", "red"))
+        tail = Text(" ").join(Text(text, style=style) for text, style in counts)
         chevron = resolve_glyph(_CHEVRON_OPEN if expanded else _CHEVRON_CLOSED)
-        prefix = f"{chevron} {entry.status}  "
-        suffix = f"  +{entry.adds} −{entry.dels}"
-        width = int(self.size.width)
+        label = Text.assemble(f"{chevron} ", (name, colour))
+        # Zero before the first layout; `on_resize` recomputes then.
+        width = int(self.size.width) - _ROW_CHROME_COLUMNS
+        room = width - tail.cell_len - 2
+        if folder:
+            if width > 0:
+                folder = middle_elide_path(folder, max(1, room - label.cell_len - 2))
+            label.append(f"  {folder}", style="dim")
         if width > 0:
-            budget = max(1, width - len(prefix) - len(suffix))
-            path_text = middle_elide_path(entry.label, budget)
-        else:
-            # Not yet laid out (or a bare unit-construction host with no
-            # real geometry) -- show the full path rather than guessing a
-            # budget; `on_resize` recomputes once real geometry lands.
-            path_text = entry.label
-        return f"{prefix}{path_text}{suffix}"
+            label.truncate(max(1, room), overflow="ellipsis", pad=True)
+        return label.append("  ").append_text(tail)
 
     def on_resize(self, event: Resize) -> None:
-        """Recompute every mounted row's elided label for the new width.
+        """Recompute every mounted row's label for the new width.
 
         ``Resize`` does not bubble (``textual.events.Resize(bubble=False)``)
         so this fires only when THIS card's own width changes -- exactly
-        the right trigger, since every row Button spans the card's full
-        width (``BUNDLED_CSS``'s ``.console-turn-file-row { width: 100%;
-        }``).
+        the right trigger, since every file line spans the card's full width.
 
         Args:
             event: The card's resize event (unused; the new size is read
                 straight off ``self.size``).
         """
         del event
+        self._refresh_row_labels()
+
+    def _refresh_row_labels(self) -> None:
+        """Rebuild every mounted row's label from the card's current state."""
         try:
             if not self._entries:
                 return
@@ -962,10 +1144,10 @@ class ConsoleTurnFileCard(Vertical):
                 if idx >= len(rows):
                     continue
                 expanded = idx < len(bodies) and bodies[idx].display
-                rows[idx].label = self._row_label_text(entry, expanded=expanded)
+                rows[idx].label = self._row_label_text(idx, expanded=expanded)
         except Exception:
             logger.opt(exception=True).warning(
-                "Turn file card resize label refresh failed."
+                "Turn file card row label refresh failed."
             )
 
     async def on_key(self, event: Key) -> None:
@@ -1021,6 +1203,20 @@ class ConsoleTurnFileCard(Vertical):
         """
         try:
             focused = self.app.focused
+            if event.key == "enter" and isinstance(focused, Button):
+                # ConsoleTranscript stops Enter before the Button's own
+                # binding is checked, so press it here (see the docstring).
+                event.stop()
+                event.prevent_default()
+                focused.press()
+                return
+            if event.key == "escape":
+                for actions in self.query(".console-turn-file-actions"):
+                    if focused in (actions.more_button, *actions.children):
+                        event.stop()
+                        event.prevent_default()
+                        await self._toggle_file_actions(actions.more_button)
+                        return
             if focused is None or not focused.has_class("console-turn-file-note-input"):
                 return
             if event.key == "enter":

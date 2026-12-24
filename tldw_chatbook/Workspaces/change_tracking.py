@@ -1137,9 +1137,12 @@ class ShadowRepo:
             path: Root-relative path.
 
         Returns:
-            Raw bytes, or ``None`` when the path does not exist there.
+            Raw bytes, or ``None`` when no file exists at the path there. A
+            folder is not a file: ``git show`` would list it instead.
         """
-        proc = self._run("show", f"{commit}:{path}", check=False, binary=True)
+        proc = self._run(
+            "cat-file", "blob", f"{commit}:{path}", check=False, binary=True
+        )
         if proc.returncode != 0:
             return None
         return bytes(proc.stdout or b"")

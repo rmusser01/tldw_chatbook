@@ -1276,11 +1276,22 @@ counts ("✎ Edited 3 files  +92 −468"), an **expand/collapse-all** toggle,
 **Undo All** and **Review** buttons, then one row per changed file. Press
 **Enter** or click a row to expand its diff in place — expanding is per-row
 and the diff loads (and is cached) the first time you open it, so collapsing
-and reopening a row is instant. Long paths are middle-elided to fit the row
-(the start and end stay visible, with `…` in between); the row's tooltip
-always shows the full, un-elided path. **Undo All** is the card's only
-control that changes files, and it asks first; see [Reviewing or undoing a
-turn's changed files](#reviewing-or-undoing-a-turns-changed-files).
+and reopening a row is instant.
+
+A row starts with the file's name, then its folder in dim text. Added files
+are green and deleted files red. The added and removed line counts line up on
+the right; a zero count is left out, and any status other than modified shows
+its letter (`A` added, `D` deleted, `R` renamed). In a narrow window the folder
+shortens first, and the row's tooltip always shows the full path. Each row
+ends with two buttons:
+
+- **↗** opens that file in Change Review.
+- **⋯** shows **Copy path** and **Undo this file** under the row. Press it
+  again, or **Escape**, to close them.
+
+**Undo All** and **Undo this file** are the card's only controls that change
+files, and both ask first; see [Reviewing or undoing a turn's changed
+files](#reviewing-or-undoing-a-turns-changed-files).
 
 The header's chevron toggle expands or collapses every row at once. The
 first expand-all loads whatever diffs aren't cached yet one at a time (not
@@ -1364,15 +1375,24 @@ agent changed.
 
 Choose **Undo All** to restore every file the turn changed. The button stays
 disabled until the card's file rows have loaded. It opens the same
-confirmation the Review screen uses, "Undo all N files from this turn?",
-with **Revert** and **Cancel**. If a file changed after the turn, the
-confirmation lists it under "⚠ Changed since this turn (reverting
-overwrites that work)". From your press until the undo finishes, is
-refused or is cancelled, the button reads **Undoing…**. Cancel leaves your
-files as they are and makes Undo All available again; a complete undo
-relabels the button **Undone** and keeps the rows and **Review**. If some
+confirmation the Review screen uses, "Undo all N files from this turn?" (or
+the file's name when only one is left), with **Revert** and **Cancel**. If a
+file changed after the turn, the confirmation lists it under "⚠ Changed since
+this turn (reverting overwrites that work)". From your press until the undo
+finishes, is refused or is cancelled, the button reads **Undoing…**. Cancel
+leaves your files as they are and makes Undo All available again; a complete
+undo relabels the button **Undone** and keeps the rows and **Review**. If some
 files could not be reverted, a notice counts them and names the first five,
 and the button returns to **Undo All** so you can try again.
+
+To undo a single file, press **⋯** on its row and choose **Undo this file**.
+It asks the same way and follows the same rules, but touches only that file,
+and its row is then marked **undone**. A later **Undo All** skips files that
+are already undone.
+
+An undo never deletes a file that isn't named in the confirmation. If the turn
+turned a file into a folder, or a folder into a file, undoing just the old file
+is refused while the new one is in the way; **Undo All** reverses both.
 
 Undo All refuses while a run is active in any of the turn's folders, when
 change tracking failed for any of them, and when files change while the
