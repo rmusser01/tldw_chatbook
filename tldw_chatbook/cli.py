@@ -98,7 +98,11 @@ def main_cli_runner() -> Any:
         )
 
         if type(result) is RecoveryRestart:
-            return restart(result)
+            from tldw_chatbook.Utils.app_shutdown import termination_requested
+
+            # TASK-48440: told to end, or its terminal gone, while quitting for
+            # the restart: the new process would run on where nobody can see it.
+            return None if termination_requested() else restart(result)
         return result
     except PrivatePathError as exc:
         emit_private_path_startup_error(exc)

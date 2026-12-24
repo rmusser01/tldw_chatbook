@@ -68,6 +68,31 @@ button does nothing. Before reusing a factory-app flow on the real app, list
 what the factory configures, and press a control only once `disabled` is
 False.
 
+## A Mac does not show what Linux sends when a terminal closes (TASK-48440, 2026-12-23)
+
+Closing the terminal quit Chatbook cleanly in every macOS run and in the
+pseudo-terminal test. The review then found that the Linux kernel sends a
+SIGCONT along with its SIGHUP, and that Textual answers SIGCONT by starting its
+output and input threads again, even in the middle of a quit. Sending SIGCONT to
+the macOS app by hand, ten times a second, showed the damage: the quit was cut
+off at its deadline, the local model server stayed behind and four write-ahead
+logs kept their rows.
+
+With another profile open inside it, the app quit cleanly too, as long as it had
+been started from a shell: a shell passes the hangup on to its whole job. The
+kernel gives it only to the program that owns the terminal. Started directly,
+the app waited until its deadline for a child that had not been told.
+
+When a change depends on a signal or on the terminal:
+
+- Look up what the other platform sends (a shell script with `trap` under
+  `script` in any Linux container shows it), and send that yourself in the test
+  and in one live run.
+- Run it both below a shell and as the terminal's own program.
+- Leave the test's terminal unread before you close it: an app that is blocked
+  on its full output queue never reaches its quit steps, and a terminal that is
+  read to the end hides that.
+
 ## A CSS negative control in a widget's `BUNDLED_CSS` changes nothing at runtime (TASK-46522, 2026-12-14)
 
 **Incident.** A pin that three recovery buttons are painted whole at 80 columns needed a control showing it can see clipping. The first control raised `min-width` in `ConsoleDispatchRecoveryRegion.BUNDLED_CSS`, and the pin still passed: the app reads the generated `css/widget_defaults_self.tcss`, not the class attribute, until the bundle is rebuilt. The same edit in `widget_defaults_self.tcss` clipped Discard to 12 of its 30 columns, and the pin failed.

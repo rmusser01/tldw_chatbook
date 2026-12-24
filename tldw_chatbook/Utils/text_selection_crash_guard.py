@@ -8,7 +8,8 @@ aligns ``run_test()`` with ``App.run_async``'s ``asyncio.eager_task_factory``),
 ``UserInputTap`` (TASK-33620.15.3: keeps the idle heap re-freeze off typing)
 and ``DetachedFocusGuard`` (TASK-34000.26: a removed widget under focus must
 not swallow the next key).
-The aggregate also selects a resize-capable native Windows driver (TASK-40260),
+The aggregate also selects a resize-capable native Windows driver (TASK-40260)
+and elsewhere one that outlives its terminal (TASK-48440),
 and on Windows ``ThreadWorkerContextGuard`` keeps Textual's timer sleeps off the
 default executor (TASK-38462, ``install_windows_timer_sleep``) and asks Windows
 not to power-throttle the app (TASK-40608, ``opt_out_of_windows_power_throttling``).
@@ -69,6 +70,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import contextvars
+import errno
 import os
 import queue
 import sys
@@ -87,6 +89,7 @@ from textual.driver import Driver
 from textual.message import Message
 from textual.screen import Screen
 
+from tldw_chatbook.Utils.app_shutdown import termination_requested
 from tldw_chatbook.Utils.ui_responsiveness import note_user_input
 
 __all__ = [
@@ -531,6 +534,38 @@ class UserInputTap:
         await super().on_event(event)  # type: ignore[misc]
 
 
+class _TerminalOutput:
+    """A driver's output file that outlives its terminal (TASK-48440).
+
+    Textual 8.2.8's writer thread ends at its first failed write. Nothing then
+    empties its queue (30 entries), and the app blocks for good as soon as that
+    is full. After a dropped SSH connection it is full already, so a quit never
+    got as far as ``on_unmount``. Here the output goes to ``os.devnull`` from
+    the first write that says the terminal is gone. It is the descriptor that
+    moves, stderr's, so that the quit's own messages there succeed too.
+    """
+
+    def __init__(self, file: Any) -> None:
+        self._file = file
+        self.fileno = file.fileno
+
+    def write(self, text: str) -> None:
+        self._until_gone(self._file.write, text)
+
+    def flush(self) -> None:
+        self._until_gone(self._file.flush)
+
+    def _until_gone(self, output: Callable[..., Any], *args: str) -> None:
+        try:
+            output(*args)
+        except OSError as error:
+            if error.errno != errno.EIO:
+                raise
+            null = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(null, self.fileno())
+            os.close(null)
+
+
 class DetachedFocusGuard:
     """App mixin: a dead ``focused`` must not swallow the next key (TASK-34000.26).
 
@@ -674,14 +709,35 @@ class TextualAppGuards(
         super().copy_to_clipboard(text)  # type: ignore[misc]
 
     def get_driver_class(self) -> type[Driver]:
-        """Enable native Windows resize reporting while preserving custom drivers.
+        """Adapt the platform's own driver while preserving custom drivers.
 
         Returns:
-            The upstream driver, or its native Windows resize adapter.
+            The upstream driver, its adapter that outlives the terminal
+            (POSIX), or its native resize adapter (Windows).
         """
         driver_class = super().get_driver_class()  # type: ignore[misc]
-        if sys.platform != "win32" or constants.DRIVER is not None:
+        if constants.DRIVER is not None:
             return driver_class
+        if sys.platform != "win32":
+            from textual.drivers.linux_driver import LinuxDriver
+
+            if driver_class is not LinuxDriver:
+                return driver_class
+
+            class OutliveTerminalDriver(LinuxDriver):
+                def __init__(self, *args: Any, **kwargs: Any) -> None:
+                    super().__init__(*args, **kwargs)
+                    self._file: Any = _TerminalOutput(self._file)
+
+                def _sigcont_application(self, *args: Any) -> None:
+                    # Linux sends SIGCONT with a terminal's SIGHUP, and upstream
+                    # starts its output and input threads again. In a quit that
+                    # leaves a thread nobody stops, or fails for want of a loop.
+                    # Only an app that SIGTSTP stopped needs them, to quit.
+                    if self._must_signal_resume or not termination_requested():
+                        super()._sigcont_application(*args)
+
+            return OutliveTerminalDriver
 
         from textual.drivers import win32
         from textual.drivers.windows_driver import WindowsDriver

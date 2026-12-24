@@ -34,7 +34,8 @@ The shape that replaces both
    ``DEFAULT_SHUTDOWN_GRACE_SECONDS`` for what that costs and why the
    default is sized the way it is.
 3. **Escalate on repeat.** A second ``SIGTERM``/``SIGINT`` is an explicit
-   operator "I meant it" and exits immediately.
+   operator "I meant it" and exits immediately. A ``SIGHUP`` never is: closing
+   one terminal can send two, its shell's and the kernel's (TASK-48440).
 
 Why ``signal.signal`` rather than ``loop.add_signal_handler``
 ------------------------------------------------------------
@@ -111,9 +112,9 @@ DEFAULT_SHUTDOWN_GRACE_SECONDS = 120.0
 _MIN_GRACE_SECONDS = 1.0
 _MAX_GRACE_SECONDS = 300.0
 
-#: 128 + signal number, the shell convention for "died on a signal".
-_EXIT_CODE_SIGTERM = 143
-_EXIT_CODE_SIGINT = 130
+_HANGUP = [signal.SIGHUP] if hasattr(signal, "SIGHUP") else []  # not on Windows
+_TERMINATION_SIGNALS = [signal.SIGTERM, signal.SIGINT, *_HANGUP]
+
 #: Used when the watchdog, not a signal, is what ends the process.
 _EXIT_CODE_WATCHDOG = 1
 
@@ -132,7 +133,7 @@ class _ShutdownState:
 
     def __init__(self) -> None:
         self._lock = threading.RLock()
-        self._signal_count = 0
+        self._signals: list[int] = []
         self._handlers_installed = False
         self._owns_process_exit = False
         self._app: Any = None
@@ -142,15 +143,16 @@ class _ShutdownState:
         self._stand_down: threading.Event | None = None
 
     # -- signals ---------------------------------------------------------
-    def record_signal(self) -> int:
+    def record_signal(self, signum: int) -> int:
+        """Note a signal; return how many so far asked to end (no hangup does)."""
         with self._lock:
-            self._signal_count += 1
-            return self._signal_count
+            self._signals.append(signum)
+            return sum(sig not in _HANGUP for sig in self._signals)
 
     @property
     def signalled(self) -> bool:
         with self._lock:
-            return self._signal_count > 0
+            return bool(self._signals)
 
     @property
     def handlers_installed(self) -> bool:
@@ -469,9 +471,13 @@ def _request_app_exit(app: Any) -> None:
 
 
 def _handle_termination_signal(signum: int, _frame: Any) -> None:
-    """Graceful on the first signal, immediate on the second."""
-    exit_code = _EXIT_CODE_SIGINT if signum == signal.SIGINT else _EXIT_CODE_SIGTERM
-    count = _STATE.record_signal()
+    """Graceful on the first signal, immediate on a repeated request."""
+    exit_code = 128 + signum  # the shell convention for "died on a signal"
+    count = _STATE.record_signal(signum)
+    if signum in _HANGUP and _STATE._watchdog_deadline is not None:
+        # Every quit arms a deadline, so one is under way, or this is the copy sent
+        # below. ``SystemExit`` would cut short its wait for the last threads.
+        return
     if count > 1:
         # Explicit operator escalation. No logging: a repeat signal usually
         # means the first one already looked stuck, and a log call here can
@@ -487,18 +493,18 @@ def _handle_termination_signal(signum: int, _frame: Any) -> None:
     # state to be in while finding out. So: an unconditional backstop first,
     # then the configured value.
     #
-    # The backstop is the clamp maximum precisely because no configured value
-    # can exceed it, which makes the refinement below always tighter (or
-    # within a few microseconds of equal) and therefore always accepted by the
-    # monotonic arming rule. Arming the *default* first would have been wrong:
-    # a user who configured 300 s would then be refused their own value and
-    # silently bounded at 120 s -- exactly the abandoned-write direction this
-    # grace period exists to avoid.
+    # The backstop is the clamp maximum, so the monotonic arming rule always
+    # accepts the configured value below. Arming the *default* first would
+    # bound a user's 300 s at 120 s: the abandoned writes this is to avoid.
     arm_exit_watchdog(
         _MAX_GRACE_SECONDS, reason=f"signal {signum} (backstop)", exit_code=exit_code
     )
     grace = graceful_shutdown_grace_seconds()
     arm_exit_watchdog(grace, reason=f"signal {signum}", exit_code=exit_code)
+    if _STATE._watchdog_deadline and signum in _HANGUP and os.getsid(0) == os.getpid():
+        # A terminal's owner gets the hangup alone. Tell its group too, as a
+        # shell does: the quit waits for another profile's app there.
+        os.killpg(0, signum)
 
     app, loop = _STATE.app_and_loop()
     if app is None or loop is None or loop.is_closed():
@@ -523,7 +529,7 @@ _FORK = threading.local()
 
 
 def _ours() -> set[signal.Signals]:
-    wanted = (signal.SIGTERM, signal.SIGINT)
+    wanted = _TERMINATION_SIGNALS
     return {s for s in wanted if signal.getsignal(s) is _handle_termination_signal}
 
 
@@ -562,7 +568,7 @@ if hasattr(os, "register_at_fork"):
 
 
 def install_termination_handlers() -> None:
-    """Install the process-level SIGTERM/SIGINT handlers exactly once.
+    """Install the process-level SIGTERM/SIGINT/SIGHUP handlers exactly once.
 
     Safe to call from either entry point (and from both). Signal handlers can
     only be installed from the main thread; anywhere else this logs and
@@ -597,7 +603,9 @@ def install_termination_handlers() -> None:
     """
     if _STATE.handlers_installed:
         return
-    wanted = (signal.SIGTERM, signal.SIGINT)
+    wanted = list(_TERMINATION_SIGNALS)
+    if _HANGUP and signal.getsignal(signal.SIGHUP) is signal.SIG_IGN:
+        wanted.remove(signal.SIGHUP)  # nohup: this process outlives its terminal
     installed: list[Any] = []
     for sig in wanted:
         try:
