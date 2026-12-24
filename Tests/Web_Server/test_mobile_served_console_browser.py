@@ -155,7 +155,8 @@ def _prepare_profile(tmp_path, *, mobile_surface=True, full_agent_tools=False):
                 env=environment,
                 stdout=output,
                 stderr=output,
-                timeout=180,
+                # Builds and consolidates a real profile; only stops a hang.
+                timeout=900,
                 check=False,
             )
         assert result.returncode == 0, (
