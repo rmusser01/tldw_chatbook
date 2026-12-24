@@ -400,8 +400,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "57a76b9c87e1a1155d9c",
+      "call_count": 2,
+      "diagnostic_digest": "6836ba207ff1f55d9a56",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Character_Chat/local_chat_dictionary_service.py",
       "reason": "remaining Chatbook production diagnostic owner"

@@ -508,18 +508,22 @@ prompt_history.raw = types.SimpleNamespace(
     **{**vars(raw), 'operation_state': lambda operation: types.SimpleNamespace()}
 )
 history = prompt_history.PromptHistory(prompt_history.default_prompt_history_path())
-def refuse(fd):
+def refuse(*args):
     raise OSError('writeback failed')
 async def main():
     assert await history.append('one') is True
-    raw.flush_file = refuse
+    if sys.argv[-1] == 'write':
+        raw._WholeFile.write = refuse
+    else:
+        raw.flush_file = refuse
     assert await history.append('two') is False
 asyncio.run(main())
 assert any(state.uncertain for state in raw._states.values()), 'append retired'
 """
 
 
-def test_refused_append_barrier_holds_the_operation_uncertain(local_root):
+@pytest.mark.parametrize("step", ["write", "barrier"])
+def test_refused_append_barrier_holds_the_operation_uncertain(local_root, step):
     """An append's bytes are already in the live file when its barrier fails.
 
     `raw.file` itself must hold such an operation uncertain. The child disarms
@@ -527,7 +531,7 @@ def test_refused_append_barrier_holds_the_operation_uncertain(local_root):
     second guard is left.
     """
     child = subprocess.run(
-        [sys.executable, "-c", _REFUSED_APPEND_BARRIER_CHILD, str(local_root)],
+        [sys.executable, "-c", _REFUSED_APPEND_BARRIER_CHILD, str(local_root), step],
         capture_output=True,
         text=True,
         timeout=60,
@@ -547,16 +551,20 @@ from loguru import logger
 logger.remove()
 emoji_picker.save_recent_emoji('a')
 assert selected.exists() and not any(s.uncertain for s in raw._states.values())
-def refuse(fd):
+def refuse(*args):
     raise OSError('writeback failed')
-raw.flush_file = refuse
+if sys.argv[-1] == 'write':
+    raw._WholeFile.write = refuse
+else:
+    raw.flush_file = refuse
 emoji_picker.save_recent_emoji('b')
 assert any(state.uncertain for state in raw._states.values()), 'in-place rewrite retired'
 """
 
 
+@pytest.mark.parametrize("step", ["write", "barrier"])
 def test_refused_in_place_rewrite_barrier_holds_the_operation_uncertain(
-    local_root, tmp_path
+    local_root, tmp_path, step
 ):
     """An in-place `w` rewrite has already truncated the destination.
 
@@ -570,6 +578,7 @@ def test_refused_in_place_rewrite_barrier_holds_the_operation_uncertain(
             _REFUSED_IN_PLACE_BARRIER_CHILD,
             str(local_root),
             str(tmp_path / "profile" / "recent_emojis.json"),
+            step,
         ],
         capture_output=True,
         text=True,
