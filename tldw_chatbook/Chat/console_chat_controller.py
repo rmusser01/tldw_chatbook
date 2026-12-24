@@ -27096,6 +27096,7 @@ class ConsoleChatController:
                 outcome,
                 variant_mode=variant_mode,
                 run_id=run_id,
+                resolution=resolution,
             )
 
         return await self._finalize_agent_success(
@@ -27216,6 +27217,7 @@ class ConsoleChatController:
         *,
         variant_mode: bool,
         run_id: str | None = None,
+        resolution: Any = None,
     ) -> ConsoleSubmitResult:
         """Handle ``RUN_ERROR``, ``RUN_STUCK``, or any unknown non-done outcome.
 
@@ -27231,7 +27233,7 @@ class ConsoleChatController:
         never-persisted reply no-ops (row stays NULL -> ordinal fallback -- see
         ``_record_run_assistant_message``).
         """
-        visible_copy = self._agent_failure_visible_copy(outcome)
+        visible_copy = self._agent_failure_visible_copy(outcome, resolution)
         visible_copy += image_refusal_hint(  # TASK-33621.11 AC#3: typed
             outcome, lambda: self._session_history_carries_images(session_id)
         )
@@ -27482,7 +27484,7 @@ class ConsoleChatController:
         return self.store.mark_message_failed(message.id)
 
     @staticmethod
-    def _agent_failure_visible_copy(outcome: Any) -> str:
+    def _agent_failure_visible_copy(outcome: Any, resolution: Any = None) -> str:
         """Return user-facing copy for a non-done agent outcome, naming the reason.
 
         ``RUN_STUCK`` in particular must read as visibly distinct from a
@@ -27495,6 +27497,8 @@ class ConsoleChatController:
         """
         from tldw_chatbook.Agents.agent_models import RUN_ERROR, RUN_STUCK, STEP_ERROR
 
+        from .console_reply_cut_off import cut_off_reply_reason
+
         reason = ""
         for step in reversed(getattr(outcome, "steps", None) or []):
             if getattr(step, "kind", None) == STEP_ERROR and getattr(
@@ -27502,6 +27506,7 @@ class ConsoleChatController:
             ):
                 reason = step.summary
                 break
+        reason = cut_off_reply_reason(outcome, resolution) or reason  # TASK-48402
         if outcome.status == RUN_STUCK:
             # TASK-26001 review I-2: a budget-exhausted run may carry the
             # wrap-up summary in final_text -- the one model call it paid

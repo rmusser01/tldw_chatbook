@@ -613,7 +613,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28980,
+    # 2026-12-25, TASK-48402 review round 13 rebased onto dev b1fa51f79b (owner rule
+    # 2026-10-04: raise by the change's own lines): dev measures 28,980; the run's
+    # resolution reaching the stuck row's cut-off advice adds 2: 28,982, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28982,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -2482,7 +2485,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23, TASK-48402 review round 12 (same rule): 4357 -> 4381 (+24),
     # exact. A run stopped on cut-off calls says so, and names the output
     # limit and Max tokens, instead of calling the replies empty.
-    "tldw_chatbook/Agents/agent_runtime.py": 4381,
+    # 2026-12-24, TASK-48402 review round 13: 4381 -> 4356 (-25), exact. A
+    # reply cut off inside a call stops the run at once, so the round 10-12
+    # cut-and-retry code and its streak copy went; the advice moved to the
+    # Console (Chat/console_reply_cut_off.py).
+    "tldw_chatbook/Agents/agent_runtime.py": 4356,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

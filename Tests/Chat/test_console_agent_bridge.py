@@ -11466,12 +11466,11 @@ def test_a_reply_cut_off_inside_a_call_reads_the_same_everywhere(
 ):
     """TASK-48402 review round 10: the stream gate kept a call the reply never
     finished out of the bubble, but the run's final text and its history kept
-    it, so the run and the Console disagreed about the same reply."""
-    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
-
+    it, so the run and the Console disagreed about the same reply. Round 13:
+    the reply stops the run stuck after one call, on the same prose."""
     reply = _CUT_OFF_REPLY
     chunks = [reply[i : i + 5] for i in range(0, len(reply), 5)] if chunked else [reply]
-    gateway = _ChunkGateway([chunks])
+    gateway = _ChunkGateway([chunks, ["never asked"]])
     bridge, _db, store, session, assistant_id = _bridge_with_gateway(
         tmp_path / "b", gateway
     )
@@ -11483,14 +11482,12 @@ def test_a_reply_cut_off_inside_a_call_reads_the_same_everywhere(
         resolution=_test_resolution(streaming=streaming),
     )
     bubble = store.get_message(assistant_id).content
-    controller = ConsoleChatController(
-        store=store, provider_gateway=gateway, agent_bridge=bridge
-    )
-    shown = controller._complete_agent_message(assistant_id, False, outcome).content
 
-    assert outcome.status == "done"
-    assert outcome.final_text == bubble == shown == "Answer: 42."
-    assert "```" not in str([row.get("content") for row in outcome.final_messages])
+    assert (outcome.status, gateway.calls) == ("stuck", 1)
+    assert outcome.final_text == bubble == "Answer: 42."
+    assert "Answer: 42." not in str(
+        [row.get("content") for row in outcome.final_messages]
+    )
 
 
 @pytest.mark.bootstrap_profile

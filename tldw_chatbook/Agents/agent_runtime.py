@@ -1191,8 +1191,6 @@ class LoopState:
     #: text or a tool call, so two empties separated by real content are two
     #: blips rather than a deterministic fault.
     consecutive_empty_turns: int = 0
-    #: TASK-48402 review round 12: how many of that streak were cut-off calls.
-    consecutive_cut_off_turns: int = 0
     consecutive_denials: int = 0
     model_turns: int = 0
     tool_activity_proposed: bool = False
@@ -3052,59 +3050,13 @@ def _phase_persist_tool_batch(state: LoopState) -> RunOutcome | None:
     return None
 
 
-def _without_cut_off_call(turn: ModelTurn) -> ModelTurn:
-    """TASK-48402 review round 10: a call the reply never finished goes from its
-    text, its history row and its final checkpoint round alike."""
-    text = strip_trailing_open_fence(turn.text or "")
-    if text == (turn.text or ""):
-        return turn
-    message, checkpoint = turn.assistant_message, turn.provider_continuation
-    if message is not None and isinstance(message.get("content"), str):
-        message = {**message, "content": strip_trailing_open_fence(message["content"])}
-    if checkpoint is not None and checkpoint.rounds:
-        last = checkpoint.rounds[-1]
-        if not last.calls and last.assistant_content == turn.text:
-            rounds = (*checkpoint.rounds[:-1], replace(last, assistant_content=text))
-            checkpoint = replace(checkpoint, rounds=rounds)
-    return replace(
-        turn, text=text, assistant_message=message, provider_continuation=checkpoint
-    )
-
-
-def _empty_streak_summary(state: LoopState, model: str) -> str:
-    """Why a run stopped on empty turns (TASK-48402 review round 12).
-
-    A cut-off call usually means the reply hit the output limit; a stream cut
-    looks the same without a finish reason, so it is still retried once.
-    """
-    count, cut = state.consecutive_empty_turns, state.consecutive_cut_off_turns
-    source = f"provider '{state.active_provider}' model '{model}'"
-    if not cut:
-        return (
-            f"{count} consecutive empty responses from {source} — stopping "
-            "rather than retrying a deterministic fault"
-        )
-    from tldw_chatbook.Chat.console_context_budget_copy import MAX_TOKENS_SETTING
-
-    why = (
-        "stopped partway through a tool call, usually because they hit the "
-        "model's output limit"
-        if cut == count
-        else "were empty or stopped partway through a tool call"
-    )
-    return (
-        f"{count} replies in a row from {source} {why}. Stopping rather than "
-        f"retrying again. Ask for smaller steps, or raise {MAX_TOKENS_SETTING}"
-    )
-
-
 def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
-    """A turn without tool calls: late Stop, empty-turn guard, final continuation."""
+    """A turn without tool calls: late Stop, cut-off call, empty-turn guard,
+    final continuation."""
     if state.calls:
         return None
-    raw_text = state.turn.text  # for the diagnostic; the guard reads the cut text
-    state.turn = _without_cut_off_call(state.turn)
     deps, turn, config = state.deps, state.turn, state.config
+    text = strip_trailing_open_fence(turn.text or "")
     # A Stop can land while this (tool-call-free) turn was still
     # streaming. There is no further step/tool-call boundary ahead.
     if deps.should_cancel():
@@ -3118,7 +3070,27 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
             parent_step_index=state.model_response_step.index,
             source_step_index=state.model_request_step.index,
         )
-        return _loop_outcome(state, RUN_CANCELLED, final_text=turn.text)
+        return _loop_outcome(state, RUN_CANCELLED, final_text=text)
+    # TASK-48402 review round 13: a reply that ends inside a call it never
+    # finished is not an answer. It almost always hit the output limit, so it
+    # stops here, before anything about it is recorded, and is not retried (a
+    # retry repeats the same long reply). Prose before the call is kept. The
+    # summary is for the model and the run log; each consumer adds its advice.
+    if text != (turn.text or ""):
+        state.add(
+            STEP_ERROR,
+            summary=(
+                f"The reply from provider '{state.active_provider}' model "
+                f"'{config.model}' stopped partway through a tool call, usually "
+                "at its output limit, so the call did not run"
+            ),
+        )
+        return _loop_outcome(
+            state,
+            RUN_STUCK,
+            final_text=text,
+            termination_reason=RunTerminationReason.REPLY_CUT_OFF,
+        )
     # TASK-26002 + review I2 (2026-08-31): an empty turn is a provider
     # fault and must be classified BEFORE anything about it is
     # persisted. Previously the state="complete" continuation branch
@@ -3128,24 +3100,27 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     # for. Skipping persistence here also keeps blank model steps out
     # of the transcript and the run log.
     if not str(turn.text or "").strip():
-        cut_off = bool(str(raw_text or "").strip())
-        if not state.consecutive_empty_turns:  # a new streak
-            state.consecutive_cut_off_turns = 0
         state.consecutive_empty_turns += 1
-        state.consecutive_cut_off_turns += cut_off
         if state.consecutive_empty_turns >= EMPTY_TURN_LIMIT:
-            state.add(STEP_ERROR, summary=_empty_streak_summary(state, config.model))
+            state.add(
+                STEP_ERROR,
+                summary=(
+                    f"{state.consecutive_empty_turns} consecutive empty "
+                    f"responses from provider "
+                    f"'{state.active_provider}' model "
+                    f"'{config.model}' — stopping rather than "
+                    f"retrying a deterministic fault"
+                ),
+            )
             return _loop_outcome(state, RUN_STUCK)
-        source = f"'{state.active_provider}' model '{config.model}'"
         _trace(
             state,
             STEP_MODEL_ERROR,
             summary=(
-                f"Reply from {source} ended inside an unfinished tool call"
-                if cut_off
-                else f"Empty response from {source}"
-            )
-            + f"; retrying ({state.consecutive_empty_turns} of {EMPTY_TURN_LIMIT})",
+                f"Empty response from '{state.active_provider}' "
+                f"model '{config.model}'; retrying "
+                f"({state.consecutive_empty_turns} of {EMPTY_TURN_LIMIT})"
+            ),
             status="failed",
             field_states={"payload": "omitted"},
             sensitivity="diagnostic",
@@ -3233,8 +3208,8 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
             call_id="",
         )
     if not calls:
-        # Emptiness was already classified by `_phase_settle_text_turn`
-        # (review I2) on the cut text, so a turn reaching here has real text.
+        # Emptiness and cut-off calls were already classified by
+        # `_phase_settle_text_turn` (review I2), so this turn has real text.
         state.consecutive_empty_turns = 0
         kept = turn.synthetic_text and state.kept_answer  # fallback copy loses
         return _loop_outcome(

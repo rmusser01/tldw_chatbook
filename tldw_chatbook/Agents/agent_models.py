@@ -684,6 +684,8 @@ class RunTerminationReason(str, Enum):
     CLEANUP_UNPROVEN = "cleanup_unproven"
     #: TASK-33620.1.12: the global emergency stop held the run's tool calls.
     EMERGENCY_STOP = "emergency_stop"
+    #: TASK-48402 review round 13: a reply ended inside a call it never finished.
+    REPLY_CUT_OFF = "reply_cut_off"
 
 
 
@@ -1447,11 +1449,27 @@ class RunOutcome:
 
     @property
     def stuck_reason(self) -> str:
-        """A stuck run's last error summary, or '' (TASK-48402 review round 12)."""
+        """Why a stuck child stopped, for its parent model, or '' (TASK-48402
+        review rounds 12-13): its last error summary without the Console's
+        lead-in or advice for the user, and with what to do for a cut-off."""
         if self.status != RUN_STUCK:
             return ""
         errors = (s.summary for s in reversed(self.steps) if s.kind == STEP_ERROR)
-        return next((summary for summary in errors if summary), "")
+        reason = next((summary for summary in errors if summary), "")
+        reason = reason.removeprefix("Agent stopped: ")
+        for tail in _USER_ONLY_TAILS:
+            reason = reason.removesuffix(tail)
+        if self.termination_reason is RunTerminationReason.REPLY_CUT_OFF:
+            reason += "; split the task into smaller sub-tasks"
+        return reason
+
+
+#: Closing advice in agent_runtime's stop summaries that only the user can act
+#: on (the emergency stop, the denial breaker), so a parent model is not sent it.
+_USER_ONLY_TAILS = (
+    " Send again once the stop is cleared.",
+    " Review the denial reasons or rephrase, then retry.",
+)
 
 
 class ContextBudgetExceeded(RuntimeError):

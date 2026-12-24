@@ -1154,7 +1154,7 @@ async def _run_agent_reply(
             before_provider_dispatch,
             session_id,
             assistant_message_id,
-            self._agent_failure_visible_copy(outcome),
+            self._agent_failure_visible_copy(outcome, resolution),
         )
     return await self._finalize_agent_reply(
         assistant_message_id,
