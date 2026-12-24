@@ -144,6 +144,7 @@ from ..Console_Modules.realtime import CONSOLE_REALTIME_CHIP_MESSAGES
 from ..Console_Modules.review_selection import (
     ConsoleTurnUndoAmbiguousError,
     ConsoleTurnUndoUnavailableError,
+    console_turn_undo_report,
     run_console_turn_undo,
     prepare_console_turn_undo,
 )
@@ -20223,49 +20224,25 @@ class ChatScreen(BaseAppScreen):
                 )
             self._finish_console_turn_undo(token, card, success=False)
             return
-        unsettled = [outcome for outcome in outcomes if not outcome.settled]
-        failed = [outcome for outcome in outcomes if not outcome.ok]
-        succeeded = [outcome for outcome in outcomes if outcome.ok]
-        success = (
-            bool(outcomes)
-            and not failed
-            and not unsettled
-            and len(outcomes) == plan.total_files
+        report = console_turn_undo_report(plan, outcomes)
+        self.app_instance.notify(report.message, severity=report.severity, markup=False)
+        self._finish_console_turn_undo(
+            token,
+            card,
+            success=report.success,
+            kept=report.kept,
+            reverted=report.reverted,
         )
-        if unsettled:
-            self.app_instance.notify(
-                "Undo changed files, but required history or bookkeeping is incomplete. "
-                "Native work remains protected.",
-                severity="error",
-            )
-        elif failed:
-            detail = ", ".join(
-                f"{outcome.path} ({outcome.error})" for outcome in failed[:5]
-            )
-            self.app_instance.notify(
-                f"{len(succeeded)} file(s) reverted; "
-                f"{len(failed)} file(s) not reverted: {detail}",
-                severity="error",
-                markup=False,
-            )
-        elif success:
-            self.app_instance.notify(f"Reverted {len(outcomes)} file(s).", markup=False)
-        else:
-            self.app_instance.notify(
-                "Undo All did not return a complete result. Open Review and try again.",
-                severity="warning",
-            )
-        self._finish_console_turn_undo(token, card, success=success)
 
     def _finish_console_turn_undo(
-        self, token: object, card: ConsoleTurnFileCard, *, success: bool
+        self, token: object, card: ConsoleTurnFileCard, *, success: bool, **counts: int
     ) -> None:
         """Release one exact operation and update its card when still mounted."""
         if self._console_turn_undo_token is not token:
             return
         self._console_turn_undo_token = None
         if card.is_mounted:
-            card.finish_undo_all(success=success)
+            card.finish_undo_all(success=success, **counts)
 
     def _route_console_pending_approval_focus(
         self, *, notify_missing: bool = True, allow_background_switch: bool = False

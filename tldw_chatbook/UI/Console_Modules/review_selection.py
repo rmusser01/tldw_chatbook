@@ -370,6 +370,69 @@ class ConsoleTurnUndoPlan:
     edited_keys: frozenset[tuple[str, str]]
     disk_state: tuple[tuple[str, str, str], ...]
     total_files: int
+    reverted_before: int = 0  # files an earlier Undo already reverted
+    kept_before: int = 0  # ... or kept (TASK-47905)
+
+
+@dataclass(frozen=True, slots=True)
+class ConsoleTurnUndoReport:
+    """The one notice and the card's end state for a finished Undo All."""
+
+    message: str
+    severity: str
+    success: bool
+    kept: int
+    reverted: int
+
+
+def console_turn_undo_report(plan: Any, outcomes: list) -> ConsoleTurnUndoReport:
+    """Judge a finished Undo All: its notice, and what the card should say.
+
+    Args:
+        plan: The confirmed :class:`ConsoleTurnUndoPlan`.
+        outcomes: The revert's per-path outcomes.
+
+    Returns:
+        The notice text and severity, whether every file was reverted or
+        kept for good, and how many were each, counting earlier runs'
+        settled files. A file kept for a reason that can change stays
+        open, so the card offers Undo All again, as it does on reload.
+    """
+    from tldw_chatbook.Workspaces.change_revert import revert_notice
+
+    unsettled = [outcome for outcome in outcomes if not outcome.settled]
+    kept = [outcome for outcome in outcomes if outcome.kept_reason]
+    held = [outcome for outcome in kept if outcome.kept_for_good]
+    failed = [o for o in outcomes if not o.ok and not o.kept_reason]
+    success = (
+        bool(outcomes)
+        and not failed
+        and len(held) == len(kept)
+        and not unsettled
+        and len(outcomes) == plan.total_files
+    )
+    if unsettled:
+        message, severity = (
+            "Undo changed files, but required history or bookkeeping is "
+            "incomplete. Native work remains protected.",
+            "error",
+        )
+    elif failed or kept:
+        message, severity = revert_notice(outcomes)
+    elif success:
+        message, severity = f"Reverted {len(outcomes)} file(s).", "information"
+    else:
+        message, severity = (
+            "Undo All did not return a complete result. Open Review and try again.",
+            "warning",
+        )
+    return ConsoleTurnUndoReport(
+        message=message,
+        severity=severity,
+        success=success,
+        kept=len(held) + plan.kept_before,
+        reverted=sum(o.ok for o in outcomes) + plan.reverted_before,
+    )
 
 
 def _console_turn_undo_run_active(provider: Any, roots: tuple[str, ...]) -> bool:
@@ -414,7 +477,10 @@ def prepare_console_turn_undo(provider: Any, run_id: str) -> ConsoleTurnUndoPlan
             "A run is active in a folder this turn changed — finish or stop the run first."
         )
 
+    from tldw_chatbook.Workspaces.change_revert import settled_paths
+
     rows_paths: list[tuple[dict, tuple[str, ...]]] = []
+    reverted_before = kept_before = 0
     for row in turn.rows:
         tracking_error = str(row.get("tracking_error") or "").strip()
         if tracking_error:
@@ -422,12 +488,18 @@ def prepare_console_turn_undo(provider: Any, run_id: str) -> ConsoleTurnUndoPlan
                 f"Undo All is unavailable: {tracking_error}"
             )
         changes = provider.changed_files(row)
-        paths = tuple(dict.fromkeys(str(change.path) for change in changes))
+        done, held = settled_paths(row.get("reverted"))
+        changed = tuple(dict.fromkeys(str(change.path) for change in changes))
+        # A retry restores only what is left: re-restoring a settled file
+        # would overwrite the user's work since and flag it edited.
+        paths = tuple(path for path in changed if path not in done | held)
+        reverted_before += sum(path in done for path in changed)
+        kept_before += sum(path in held - done for path in changed)
         if paths:
             rows_paths.append((row, paths))
     if not rows_paths:
         raise ConsoleTurnUndoUnavailableError(
-            "Undo All is unavailable because no changed files can be restored."
+            "Undo All is unavailable because no changed files are left to restore."
         )
 
     multi_root = len(rows_paths) > 1
@@ -461,6 +533,8 @@ def prepare_console_turn_undo(provider: Any, run_id: str) -> ConsoleTurnUndoPlan
         edited_keys=frozenset(edited_keys),
         disk_state=tuple(disk_state),
         total_files=sum(len(paths) for _row, paths in rows_paths),
+        reverted_before=reverted_before,
+        kept_before=kept_before,
     )
 
 

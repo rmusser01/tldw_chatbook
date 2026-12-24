@@ -265,12 +265,12 @@ class TestOversizeExcludes:
 
 
 class TestRetention:
-    def _turn_row(self, tracked, db):
+    def _turn_row(self, tracked, db, name="small.txt"):
         tracker, service, root = tracked
         run = db.create_run(conversation_id="c", agent_kind="primary")
         handle = tracker.begin_turn([root])
         handle.await_baseline()
-        (root / "small.txt").write_text("edited by turn\n")
+        (root / name).write_text("edited by turn\n")
         rec = tracker.end_turn(handle)[0]
         db.record_change_snapshot(
             run_id=run,
@@ -325,6 +325,108 @@ class TestRetention:
         assert report.rows_pruned == 0
         assert len(db.change_snapshots_for_run(run)) == 1
         assert service.repo_for_root(root).git_dir.exists()
+
+    def test_live_repo_drops_skip_records_unused_past_retention(
+        self, tracked, tmp_path
+    ):
+        """TASK-47905: a live root's skip records go with retention, not
+        only with the whole container."""
+        import os as _os
+        import time as _time
+
+        from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+        from tldw_chatbook.Workspaces.change_retention import (
+            prune_change_history,
+        )
+
+        from hashlib import sha256
+
+        tracker, service, root = tracked
+        db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+        self._turn_row(tracked, db)
+        records = service.repo_for_root(root).git_dir / "tldw-baseline-skips"
+        fresh = sorted(records.rglob("*"))
+        live_hash = next((records / "by-hash").iterdir()).name
+        body = b"stale.log\0\0"
+        stale_hash = sha256(body).hexdigest()
+        (records / "by-hash" / stale_hash).write_bytes(body)
+        stale = records / ("0" * 40)
+        stale.write_text(stale_hash)
+        sharing = records / ("1" * 40)
+        sharing.write_text(live_hash)
+        old = _time.time() - 90 * 86400
+        for pointer in (stale, sharing):
+            _os.utime(pointer, (old, old))
+
+        prune_change_history(db, service)
+
+        # Old pointers go; a record goes once no pointer is left on it.
+        assert not stale.exists() and not sharing.exists()
+        assert fresh and sorted(records.rglob("*")) == fresh
+
+    def test_an_exempt_old_row_keeps_its_skip_record_for_undo(self, tracked, tmp_path):
+        """TASK-47905: row retention spares some old rows (workflow window
+        refs, undrained attempts, checkpoints). Their skip records must stay
+        with them, or Undo refuses every file those turns created."""
+        import os as _os
+        import time as _time
+
+        from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+        from tldw_chatbook.Workspaces.change_retention import (
+            prune_change_history,
+        )
+        from tldw_chatbook.Workspaces.change_revert import revert_paths
+
+        tracker, service, root = tracked
+        db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+        (row,) = db.change_snapshots_for_run(self._turn_row(tracked, db, "new.txt"))
+        with db.connection() as conn:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.execute(
+                "INSERT INTO workflow_change_window_refs(window_id, snapshot_id) "
+                "VALUES ('window', ?)",
+                (row["id"],),
+            )
+            conn.execute("PRAGMA foreign_keys = ON")
+            conn.execute(
+                "UPDATE change_snapshots SET created_at = '2020-01-01T00:00:00.000000Z'"
+            )
+        records = service.repo_for_root(root).git_dir / "tldw-baseline-skips"
+        old = _time.time() - 90 * 86400
+        for path in records.rglob("*"):
+            _os.utime(path, (old, old))
+
+        report = prune_change_history(db, service)
+
+        assert report.rows_pruned == 0
+        (outcome,) = revert_paths(
+            service, db, row, ["new.txt"], run_active=lambda: False
+        )
+        assert outcome.ok, outcome
+        assert not (root / "new.txt").exists()
+
+    def test_a_pointer_that_will_not_read_keeps_every_record(
+        self, tracked, tmp_path, monkeypatch
+    ):
+        """Any pointer may name any record: while one won't read, no record
+        is provably unused, so the pass leaves them all."""
+        from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+
+        tracker, service, root = tracked
+        self._turn_row(tracked, AgentRunsDB(tmp_path / "runs.db", client_id="t"))
+        records = service.repo_for_root(root).git_dir / "tldw-baseline-skips"
+        kept = sorted(records.rglob("*"))
+        real = Path.read_text
+
+        def busy(self, *args, **kwargs):
+            if self.parent == records:
+                raise PermissionError(13, "busy", str(self))
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", busy)
+        service.repo_for_root(root).prune_skip_records(0.0)
+
+        assert kept and sorted(records.rglob("*")) == kept
 
     def test_orphaned_repo_dir_removed_by_age(self, tracked, tmp_path):
         import os as _os

@@ -35,14 +35,16 @@ import asyncio
 import hashlib
 import locale
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Collection, Sequence
 
 from loguru import logger
 
@@ -95,6 +97,42 @@ def _exclude_pattern(rel_path: str) -> str:
     if escaped.endswith(" "):
         escaped = escaped[:-1] + "\\ "
     return "/" + escaped
+
+
+def fold_name(name: str) -> str:
+    """``name`` as a case- and accent-insensitive filesystem compares it.
+
+    macOS opens ``Config.json`` for ``config.json`` and an NFC name for its
+    NFD spelling, so two spellings with one fold can be one file.
+    """
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+#: A skip record ends in an empty token (no recorded path is empty), so a
+#: record cut short by a crash reads as missing, never as "nothing skipped".
+_SKIP_RECORD_END = b"\0"
+
+#: Git's warning for a folder it could not list (it skips the folder).
+_UNREADABLE_WARNING = re.compile(rb"^warning: could not open directory '(.*)': ", re.M)
+
+
+def _unreadable_folders(stderr: bytes) -> list[str]:
+    """Root-relative folders a Git walk reported it could not open."""
+    return [
+        m.decode("utf-8", "surrogateescape").rstrip("/")
+        for m in _UNREADABLE_WARNING.findall(stderr or b"")
+    ]
+
+
+def _write_durably(path: Path, data: bytes) -> None:
+    """Replace ``path`` with ``data`` via a synced sibling file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    staging = path.with_name(f"{path.name}.tmp")
+    with open(staging, "wb") as fh:
+        fh.write(data)
+        fh.flush()
+        os.fsync(fh.fileno())
+    staging.replace(path)
 
 
 #: A lockdir older than this is treated as abandoned by a crashed process and
@@ -491,6 +529,8 @@ class ShadowRepo:
         self.last_oversize_excluded: tuple[str, ...] = ()
         #: Nested repos seen by the LAST snapshot's scan (TASK-1976).
         self.last_nested_repos: tuple[str, ...] = ()
+        #: Folders the LAST snapshot's scan could not open (TASK-47905).
+        self.last_unreadable: tuple[str, ...] = ()
 
     # -- plumbing ----------------------------------------------------------
 
@@ -750,8 +790,15 @@ class ShadowRepo:
         return proc.returncode == 0
 
     def _exact_force_paths(self, paths: Sequence[str]) -> list[str]:
-        """Return safe existing file paths relative to the root."""
+        """Return safe existing file paths relative to the root.
+
+        Each path takes the spelling the file already has (TASK-47905): on
+        a case- or accent-insensitive filesystem the request's spelling
+        would stage a second index entry, which diffs as Added and which
+        Undo would then delete -- through the user's own file.
+        """
         exact_paths: list[str] = []
+        indexed: dict[str, str] | None = None
         for raw in paths:
             if not raw or raw == ".":
                 continue
@@ -771,8 +818,35 @@ class ShadowRepo:
                 continue
             if self._nested_owner(resolved) is not None:
                 continue
-            exact_paths.append(relative.as_posix())
+            try:
+                spelled = self._disk_spelling(relative)
+            except OSError:
+                spelled = relative.as_posix()
+            if indexed is None:
+                tokens = self._z_tokens("ls-files", "-z", "--cached")
+                indexed = {fold_name(token): token for token in tokens}
+            stored = indexed.get(fold_name(spelled), spelled)
+            try:
+                if stored != spelled and os.path.samefile(
+                    self.root / stored, self.root / spelled
+                ):
+                    spelled = stored
+            except OSError:
+                pass
+            exact_paths.append(spelled)
         return exact_paths
+
+    def _disk_spelling(self, relative: Path) -> str:
+        """``relative`` with each component spelled as its folder lists it."""
+        folder = self.root
+        parts: list[str] = []
+        for part in relative.parts:
+            names = os.listdir(folder)
+            if part not in names:
+                part = next((n for n in names if fold_name(n) == fold_name(part)), part)
+            parts.append(part)
+            folder = folder / part
+        return "/".join(parts)
 
     def _nested_owner(self, path: Path) -> str | None:
         """Return the nearest in-root ancestor carrying a Git marker."""
@@ -964,6 +1038,7 @@ class ShadowRepo:
                 )
                 self.last_oversize_excluded = scan.oversized
                 self.last_nested_repos = scan.nested_repos
+                self.last_unreadable = scan.unreadable
                 # info/exclude is line-oriented and has NO newline escaping --
                 # a filename carrying \n would INJECT extra patterns (Qodo
                 # #1251 finding 5). Such paths are unexcludable; they are
@@ -1026,7 +1101,7 @@ class ShadowRepo:
                 if had_tip:
                     staged = self._run("diff", "--cached", "--quiet", check=False)
                     if staged.returncode == 0:
-                        return self.tip()  # type: ignore[return-value]
+                        return self._record_skips(self.tip())  # type: ignore[arg-type]
                     if staged.returncode not in (0, 1):
                         raise ChangeTrackingError(
                             "git diff --cached failed while checking cleanliness"
@@ -1038,7 +1113,185 @@ class ShadowRepo:
                 new_tip = self.tip()
                 if not new_tip:
                     raise ChangeTrackingError("snapshot commit produced no tip")
-                return new_tip
+                return self._record_skips(new_tip)
+
+    def _skips_path(self, sha: str) -> Path | None:
+        """Where ``sha``'s skip-record pointer lives; ``None`` for a non-sha."""
+        if not sha or not set(sha) <= set("0123456789abcdef"):
+            return None
+        return self.git_dir / "tldw-baseline-skips" / sha
+
+    def _record_skips(self, sha: str) -> str:
+        """Union the paths this snapshot left out into ``sha``'s record.
+
+        TASK-47905: an existing file a snapshot leaves out -- ignored by the
+        rules in force then (the root's ``.gitignore`` files, the global
+        excludes, :data:`FORCED_EXCLUDES`), over the size cap, inside a
+        nested repo, or in a folder nobody could open -- reads as Added once
+        a turn makes it trackable, and Undo would delete it. Undo judges
+        un-creates by this record, so a later change cannot change the
+        answer. Folders are recorded as ``dir/``. One sha can be the
+        baseline of several windows, so the record is the union over every
+        snapshot that produced it: that only ever makes Undo refuse more.
+
+        Records are stored once per content (``by-hash/<sha256>``, synced,
+        with an end marker); ``<sha>`` holds the hash. Reuse refreshes the
+        pointer's mtime for retention.
+
+        Args:
+            sha: The snapshot tip this call produced.
+
+        Returns:
+            ``sha``, unchanged.
+        """
+        pointer = self._skips_path(sha)
+        if pointer is None:
+            return sha
+        proc = self._run(
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            binary=True,
+        )
+        listed = [
+            t.decode("utf-8", "surrogateescape")
+            for t in (proc.stdout or b"").split(b"\0")
+            if t
+        ]
+        # A folder holding only ignored files is listed too, beside its
+        # files; only a folder its rules ignore whole stands for its content.
+        folders = [rel for rel in listed if rel.endswith("/")]
+        if folders:
+            check = self._run(
+                "check-ignore",
+                "-z",
+                "--stdin",
+                binary=True,
+                check=False,
+                # `./` keeps a leading ':' from being read as pathspec magic.
+                input_data=b"".join(os.fsencode(f"./{rel}") + b"\0" for rel in folders),
+            )
+            if check.returncode in (0, 1):
+                ignored = {
+                    os.fsdecode(token)[2:]
+                    for token in check.stdout.split(b"\0")
+                    if token
+                }
+                listed = [r for r in listed if not r.endswith("/") or r in ignored]
+        # Git and the scan each skip a folder they cannot open, with only a
+        # warning; its files were in no snapshot.
+        folders_out = (
+            *self.last_nested_repos,
+            *self.last_unreadable,
+            *_unreadable_folders(proc.stderr),
+        )
+        skipped = {
+            *listed,
+            *self.last_oversize_excluded,
+            *(f"{rel}/" for rel in folders_out),
+        }
+        known = self.skipped_at(sha)
+        if known is not None and skipped <= known:
+            os.utime(pointer)
+            return sha
+        body = (
+            b"".join(
+                os.fsencode(rel) + b"\0" for rel in sorted(skipped | (known or set()))
+            )
+            + _SKIP_RECORD_END
+        )
+        digest = hashlib.sha256(body).hexdigest()
+        record = pointer.parent / "by-hash" / digest
+        try:
+            intact = record.read_bytes() == body
+        except OSError:
+            intact = False
+        if not intact:
+            _write_durably(record, body)
+        _write_durably(pointer, digest.encode("ascii"))
+        return sha
+
+    def skipped_at(self, sha: str) -> frozenset[str] | None:
+        """Existing paths the snapshots that produced ``sha`` left out.
+
+        Args:
+            sha: A snapshot sha.
+
+        Returns:
+            Root-relative paths (folders end in ``/``), or ``None`` when no
+            complete record exists (taken before TASK-47905, lost, damaged
+            or cut short) -- callers must then assume anything was.
+        """
+        pointer = self._skips_path(sha)
+        if pointer is None:
+            return None
+        try:
+            digest = pointer.read_text("ascii")
+            if not re.fullmatch("[0-9a-f]{64}", digest):
+                return None
+            raw = (pointer.parent / "by-hash" / digest).read_bytes()
+        except (OSError, ValueError):
+            return None
+        body = raw[: -len(_SKIP_RECORD_END)]
+        if (
+            hashlib.sha256(raw).hexdigest() != digest
+            or not raw.endswith(_SKIP_RECORD_END)
+            or body
+            and not body.endswith(b"\0")
+        ):
+            return None
+        return frozenset(os.fsdecode(token) for token in body.split(b"\0") if token)
+
+    def prune_skip_records(self, older_than: float, keep: Collection[str] = ()) -> None:
+        """Drop pointers no row names and unused since ``older_than``, then
+        orphaned records.
+
+        Args:
+            older_than: POSIX timestamp. A pointer written or reused since
+                stays even if no row names it yet (a turn in progress).
+            keep: Shas surviving rows name; their pointers always stay. A
+                record goes once no remaining pointer names it.
+        """
+        folder = self.git_dir / "tldw-baseline-skips"
+        if not folder.is_dir():
+            return
+        live: set[str] = set()
+        for pointer in folder.iterdir():
+            try:
+                if not pointer.is_file():
+                    continue
+                if pointer.name not in keep and pointer.stat().st_mtime < older_than:
+                    pointer.unlink()
+                else:
+                    live.add(pointer.read_text("ascii"))
+            except ValueError:
+                continue  # not ASCII, so not a digest: names no record
+            except OSError:
+                return  # an unread pointer may name any record; next pass
+        records = folder / "by-hash"
+        for record in records.iterdir() if records.is_dir() else ():
+            if record.name not in live:
+                try:
+                    record.unlink()
+                except OSError:
+                    continue
+
+    def tree_paths(self, commit: str) -> list[str]:
+        """Every file and folder path in ``commit``'s tree.
+
+        Args:
+            commit: Snapshot sha.
+
+        Returns:
+            Root-relative paths.
+
+        Raises:
+            ChangeTrackingError: git could not list the tree.
+        """
+        return self._z_tokens("ls-tree", "-r", "-t", "-z", "--name-only", commit)
 
     # -- reading changes ---------------------------------------------------
 

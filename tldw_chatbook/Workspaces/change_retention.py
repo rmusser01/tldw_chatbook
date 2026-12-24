@@ -163,6 +163,23 @@ def prune_change_history(
                     repos_reset += 1
                     continue
                 repo = service.repo_for_root(root)
+                # A skip record (TASK-47905) goes once no surviving row names
+                # its sha -- row retention spares some old rows -- and it is
+                # older than the cutoff plus a day, which keeps a turn in
+                # progress whose row isn't written yet. Read under this lock:
+                # a snapshot writes or touches its pointer under it, and its
+                # row comes later, so no new row can name a pointer cut here.
+                with db.connection() as conn:
+                    named = {
+                        str(sha)
+                        for pair in conn.execute(
+                            "SELECT baseline_sha, end_sha FROM change_snapshots "
+                            "WHERE root = ?",
+                            (root,),
+                        )
+                        for sha in pair
+                    }
+                repo.prune_skip_records(cutoff.timestamp() - 86400, keep=named)
                 # The sweep already holds this container's cross-process
                 # lockdir (above) -- taking repo._locked() here would deadlock
                 # on the very same lock.d.
