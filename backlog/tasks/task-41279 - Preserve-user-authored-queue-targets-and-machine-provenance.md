@@ -1,7 +1,7 @@
 ---
 id: TASK-41279
 title: Preserve user-authored queue targets and machine provenance
-status: In Progress
+status: Done
 created_date: 2026-12-11 20:46
 dependencies:
 - TASK-41278

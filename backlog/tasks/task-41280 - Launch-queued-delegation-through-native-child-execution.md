@@ -1,7 +1,7 @@
 ---
 id: TASK-41280
 title: Launch queued delegation through native child execution
-status: In Progress
+status: Done
 created_date: 2026-12-11 21:52
 dependencies:
 - TASK-41278
