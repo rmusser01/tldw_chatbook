@@ -1,6 +1,7 @@
 """Raw reference proof is issued only by an actual authenticated native capture."""
 
 import json
+import os
 import sqlite3
 from dataclasses import FrozenInstanceError
 from threading import Event
@@ -1077,7 +1078,12 @@ def test_budgeted_seal_hash_preserves_actual_change_and_cancellation_refusal(
                         not reached or failure == "growing" and len(reached) < 50
                     ):
                         reached.append(True)
-                        if failure != "cancel":
+                        if failure == "changed":
+                            # Same size: only the final identity check sees it.
+                            with path.open("r+b") as output:
+                                output.write(b"changed")
+                            os.utime(path, ns=(0, 0))
+                        elif failure == "growing":
                             with path.open("ab") as output:
                                 output.write(b"changed")
                         else:
