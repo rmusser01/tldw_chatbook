@@ -813,6 +813,50 @@ async def test_memory_scenario_retained_failure_stays_visible_when_71_details_co
         )
 
 
+async def _wait_for_display(view, pilot, selector: str, shown: bool) -> None:
+    """Wait for a rebuilt detail row, which one pause can read too early."""
+    for _ in range(200):
+        rows = list(view.query(selector))
+        if len(rows) == 1 and rows[0].display is shown:
+            return
+        await pilot.pause(0.05)
+    raise AssertionError(f"{selector} did not reach display={shown}")
+
+
+@pytest.mark.asyncio
+async def test_memory_estimate_that_arrives_before_the_panel_is_mounted_is_shown() -> (
+    None
+):
+    """Dropping it left "Checking local memory…" up with no details button."""
+    adapter = _Adapter(search_result=(_summary(),), resolved=_memory_resolved())
+    view = _view(
+        adapter_factory=lambda: adapter,
+        resolver_factory=lambda: _Resolver([]),
+    )
+    snapshot = _memory_snapshot()
+    presentation = _memory_presentation(snapshot)
+    apply_resolved = view._apply_resolve_result
+
+    def resolve_then_answer(*args) -> None:
+        apply_resolved(*args)
+        view.apply_machine_memory_state(presentation, snapshot)
+
+    view._apply_resolve_result = resolve_then_answer
+    app = _RemoteApp(view)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _submit(app, pilot, "test model")
+        view.query_one(".remote-result", Button).press()
+        await app.workers.wait_for_complete()
+        await _wait_for_display(view, pilot, "#remote-machine-details-toggle", True)
+
+        headline = view.query_one("#remote-machine-headline", Static)
+        assert str(headline.renderable) == presentation.headline
+        outcome = view.query_one("#remote-fit-outcome-0", Static)
+        candidate = view._resolved.candidates[0]
+        expected = view._candidate_memory_presentation(candidate).outcome
+        assert str(outcome.renderable) == expected
+
+
 @pytest.mark.asyncio
 async def test_memory_scenario_new_71_search_resets_expanded_details_to_collapsed() -> (
     None
@@ -835,22 +879,19 @@ async def test_memory_scenario_new_71_search_resets_expanded_details_to_collapse
         await app.workers.wait_for_complete()
         await pilot.pause()
         view.apply_machine_memory_state(_memory_presentation(snapshot), snapshot)
-        await pilot.pause()
+        await _wait_for_display(view, pilot, "#remote-machine-details-toggle", True)
         toggle = view.query_one("#remote-machine-details-toggle", Button)
         toggle.press()
-        await pilot.pause()
-        assert view.query_one("#remote-fit-details-0", Static).display is True
+        await _wait_for_display(view, pilot, "#remote-fit-details-0", True)
 
-        query = view.query_one("#remote-model-query", Input)
-        query.value = "second model"
-        view.query_one("#remote-model-search", Button).press()
-        await app.workers.wait_for_complete()
-        await pilot.pause()
+        await _submit(app, pilot, "second model")
+        # One result, not the recommendations shown while the search is running.
+        await _wait_for_display(view, pilot, ".remote-result", True)
         view.query_one(".remote-result", Button).press()
         await app.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_display(view, pilot, "#remote-machine-details-toggle", True)
 
-        assert view.query_one("#remote-fit-details-0", Static).display is False
+        await _wait_for_display(view, pilot, "#remote-fit-details-0", False)
         assert (
             str(view.query_one("#remote-machine-details-toggle", Button).label)
             == "Show estimate details"

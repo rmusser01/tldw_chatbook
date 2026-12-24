@@ -1129,6 +1129,9 @@ class RemoteView(Widget):
             return
         self._machine_presentation = presentation
         self._machine_snapshot = snapshot
+        self._apply_machine_memory_in_place()
+
+    def _apply_machine_memory_in_place(self) -> None:
         self._update_machine_panel_in_place()
         self._update_candidate_memory_statics_in_place()
 
@@ -1256,6 +1259,9 @@ class RemoteView(Widget):
         details = self.query_one("#remote-model-details", VerticalScroll)
         details.remove_children()
         details.mount(*self._detail_widgets(disabled=disabled))
+        # An estimate that arrives before these rows are mounted finds nothing to
+        # update. Mounting is queued first, so this runs once they are there.
+        details.call_next(self._apply_machine_memory_in_place)
         self.query_one("#remote-model-selection", Static).update(
             self._selection_summary()
         )
