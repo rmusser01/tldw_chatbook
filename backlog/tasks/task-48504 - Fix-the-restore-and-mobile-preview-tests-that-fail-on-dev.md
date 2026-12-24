@@ -1,7 +1,7 @@
 ---
 id: TASK-48504
 title: Fix the restore and mobile-preview tests that fail on dev
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-24 17:00
@@ -20,15 +20,17 @@ references:
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A set of backup, restore and mobile-history tests fails on a clean checkout of `dev`. They run only in the nightly CI or not at all, so merges did not show it. Each one needs a decision: the test is out of date, or the app is wrong. ADR required: no. Reason: two bug fixes inside existing behaviour (ADR-244), the rest is tests.
+A set of backup, restore and mobile-history tests fails on a clean checkout of `dev`. They run only in the nightly CI or not at all, so merges did not show it. Each one needs a decision: the test is out of date, or the app is wrong. ADR required: no. Reason: four bug fixes inside existing behaviour (ADR-244), the rest is tests.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The mobile-history preview accepts a source folder that is not named after the user
-- [ ] #2 A mobile rollback pays the same read price per registered folder as an ordinary capture
-- [ ] #3 Every listed test passes with `umask 077`, or has a written cause and a backlog task
-- [ ] #4 No assertion is loosened without a stated reason
+- [x] #1 The mobile-history preview accepts a source folder that is not named after the user
+- [x] #2 A mobile rollback pays the same read price per registered folder as an ordinary capture
+- [x] #3 A profile below a shared sticky folder such as `/tmp` starts after a mobile rollback
+- [x] #4 The price of hashing the sealed archive does not grow with its size
+- [x] #5 Every listed test passes with `umask 077`, or has a written cause and a backlog task
+- [x] #6 No assertion is loosened without a stated reason
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -38,3 +40,37 @@ A set of backup, restore and mobile-history tests fails on a clean checkout of `
 2. Find the commit or limit behind each one and decide test or app
 3. Fix, then rerun with and without PR 4355, which changes the validation time limit
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Four failures were app faults and are fixed. The rest were out-of-date tests or time limits. One needs a larger change and is recorded as TASK-48474.
+
+**App**
+
+- `Agents/recovery.py`: the preview rebuilt the `.local-command-runs` folder from the sanitized user name, so a source folder with another name gave `mobile_missing_file_dependency`. It now uses the folder of the reviewed stores.
+- `capture_service._capture_names`: with absent databases in scope, which only the mobile rollback uses with an allowance, each registered folder cost eight times the ordinary price for the same work. Eight paths and eight folders used up all 16 MiB.
+- `mobile_restored_observer._physical`: the check after a rollback pinned every parent folder, which is refused for shared sticky ones. It now compares the same `lstat` facts the record was made from. The direct parent still gets the full safety walk.
+- `archive_reader._hash`: each 64 KB cost 512 bytes of the allowance although one buffer is reused, and each reference hashes the archive four times.
+
+**Tests that were out of date**
+
+- `test_native_credential_runner.py`, `test_native_credential_recovery.py`: `acquire` became a wrapper around `_acquire_with_manifest`, and the file helpers got two arguments.
+- `test_mobile_content_memory.py`: 610 to 613 and 582 to 585 columns, for three columns that 40dc6c053a added.
+- `test_mobile_content_settings.py`, `test_mobile_empty_history.py`: stand-ins for a moved function and for a new `_config_bytes` argument.
+- `test_mobile_builtin_preservation.py`: counted one failed operation twice since TASK-43700.
+- `test_chachanotes_v87_...py`, `test_research_chat_details.py`: fixed schema numbers. The first one now breaks the last real step of the upgrade.
+- `test_mobile_history_files.py`: accepted only `/private/var` as the macOS system alias.
+
+**Time limits that only stop a hang, raised**
+
+- `test_mobile_consolidation_admission.py` 10 to 300 s, two waits in `test_native_credential_runner.py` 5 to 120 s, and the profile setup behind `test_mobile_live_completion.py` 180 to 900 s (727 s measured at a load of about 120).
+
+**Known limits**
+
+- `test_public_capture_includes_legacy_mobile_and_referenced_artifact` is an expected failure for exactly `mixed_owner_schema_versions` (TASK-48474).
+- Without PR 4355 (TASK-48412) the slow tests can stop with `sqlite_resource_limit`, a fixed 30 seconds of wall-clock time. The native lineage, captured authority, built-in package, empty history, geometry and captured content tests were verified with that PR merged into a scratch copy.
+- The geometry test passes from a short pytest folder. The allowance is still tight for long paths (TASK-48534).
+- `test_research_quick_note_sync.py` was already fixed by PR 4356.
+- `test_full_discovered_target_...` was not on the list and also fails on `dev` (TASK-48535).
+<!-- SECTION:NOTES:END -->
