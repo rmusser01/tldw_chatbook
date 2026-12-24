@@ -1242,11 +1242,9 @@ async def test_opening_an_item_repaints_its_row_in_the_list():
 
 @pytest.mark.asyncio
 async def test_opening_an_item_does_not_cancel_unrelated_background_work():
-    """`run_worker(exclusive=True)` with no `group=` lands in the default
-    group, shared by ~25 call sites on this screen -- including the "Check
-    now" fetch. Since Phase D the mark-read worker fires on every selection
-    and every `j`/`k`, so reading an item cancelled a network fetch the user
-    had just been toasted about.
+    """The mark-read worker fires on every selection and every `j`/`k`. It once
+    shared the default worker group with the "Check now" fetch, so reading an
+    item cancelled a network fetch the user had just been toasted about.
     """
     import asyncio
 
@@ -1267,9 +1265,8 @@ async def test_opening_an_item_does_not_cancel_unrelated_background_work():
         async def _unrelated_long_fetch() -> None:
             await asyncio.sleep(3)
 
-        # Exactly the shape of `_check_now_source`'s call site: exclusive,
-        # default group.
-        unrelated = screen.run_worker(_unrelated_long_fetch(), exclusive=True)
+        # The worker group `handle_check_now_requested` uses.
+        unrelated = screen.run_worker(_unrelated_long_fetch(), group="wc_check_now")
         await pilot.pause(0.1)
         assert unrelated.state is not WorkerState.CANCELLED
 
