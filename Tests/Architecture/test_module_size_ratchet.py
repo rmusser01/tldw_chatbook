@@ -122,7 +122,7 @@ _BUDGETS: dict[str, int] = {
     # 1631 -> 1632 (+1). An accepted send ends prompt recall.
     # 2026-12-20, TASK-38934 (PR #4297, owner decision 2026-10-04: expand limits):
     # pass advisor_config=screen._provider_readiness_app_config to
-    # ConsoleSideChatService (+3): 1,631 -> 1,634, exact.
+    # ConsoleSideChatService (+3): 1,632 -> 1,635, exact.
     "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1635,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
