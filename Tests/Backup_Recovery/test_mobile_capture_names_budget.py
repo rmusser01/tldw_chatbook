@@ -1,5 +1,8 @@
 """Actual native source registration keeps accounting separate from authority."""
 
+import os
+from threading import Event
+
 import pytest
 
 from tldw_chatbook.Backup_Recovery.control_records import admission_authority
@@ -479,3 +482,68 @@ def test_absence_scope_prices_registered_rows_like_an_ordinary_capture(tmp_path)
     absence = spent(8, True) - spent(1, True)
     assert ordinary > 7 * rows
     assert absence - ordinary < 7 * rows
+
+
+def test_budgeted_seal_hash_costs_the_same_for_any_archive_size(tmp_path):
+    """TASK-48504: one buffer is reused, so a larger archive holds no more memory.
+
+    Each authority reference hashes the whole archive four times. A fee per chunk
+    used up the 16 MiB allowance on one reference to a 500 MB archive.
+    """
+    from tldw_chatbook.Backup_Recovery import archive_reader
+    from tldw_chatbook.Backup_Recovery.models import _TraceReadBudget
+
+    spent = []
+    for chunks in (2, 64):
+        path = tmp_path / f"sealed-{chunks}.zip"
+        path.write_bytes(b"x" * chunks * archive_reader._BUFFER)
+        budget = _TraceReadBudget()
+        before = budget._remaining
+        archive_reader._hash(path, Event(), _read_budget=budget)
+        spent.append(before - budget._remaining)
+    assert spent[0] == spent[1] > archive_reader._BUFFER
+
+
+@pytest.mark.parametrize("failure", ["changed", "growing"])
+def test_budgeted_seal_hash_refuses_a_rewritten_or_growing_file(
+    tmp_path, monkeypatch, failure
+):
+    from contextlib import contextmanager
+
+    from tldw_chatbook.Backup_Recovery import archive_reader
+    from tldw_chatbook.Backup_Recovery.models import _TraceReadBudget
+
+    path = tmp_path / "sealed.zip"
+    path.write_bytes(b"native sealed bytes")
+    original_regular = archive_reader._regular
+    reached = []
+
+    @contextmanager
+    def regular(*args, **kwargs):
+        with original_regular(*args, **kwargs) as stream:
+
+            class Stream:
+                fileno = stream.fileno
+
+                def readinto(self, buffer):
+                    count = stream.readinto(buffer)
+                    if count and (
+                        not reached or failure == "growing" and len(reached) < 50
+                    ):
+                        reached.append(True)
+                        if failure == "changed":
+                            # Same size: only the final identity check sees it.
+                            with path.open("r+b") as output:
+                                output.write(b"changed")
+                            os.utime(path, ns=(0, 0))
+                        else:
+                            with path.open("ab") as output:
+                                output.write(b"changed")
+                    return count
+
+            yield Stream()
+
+    monkeypatch.setattr(archive_reader, "_regular", regular)
+    with pytest.raises(ValueError, match="sealed_changed"):
+        archive_reader._hash(path, Event(), _read_budget=_TraceReadBudget())
+    assert 0 < len(reached) < 5  # A growing file stops at its recorded size.

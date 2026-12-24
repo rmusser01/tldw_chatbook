@@ -179,6 +179,8 @@ def test_profile_owned_builtin_retains_original_path(
     assert len(calls) >= 3
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 def test_genuine_committed_source_three_prepared_safety_boundaries(
     tmp_path, monkeypatch
 ):

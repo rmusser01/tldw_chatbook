@@ -6,6 +6,8 @@ from Tests.Backup_Recovery.test_mobile_consolidation_lifecycle import _capture_f
 from Tests.Backup_Recovery.test_mobile_owning_transactions import _small_native_seed
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 def test_public_service_completes_same_native_target(tmp_path, monkeypatch):
     from Tests.Backup_Recovery import mobile_consolidation_fixture
     from tldw_chatbook.Backup_Recovery import bootstrap, recovery_service
@@ -380,6 +382,8 @@ def test_fresh_service_finishes_only_witnessed_terminal_pointer(
         fresh.close()
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize("action", ["finish", "rollback"])
 def test_fresh_service_resumes_import_before_terminal_publication(
     tmp_path, tmp_path_factory, monkeypatch, action

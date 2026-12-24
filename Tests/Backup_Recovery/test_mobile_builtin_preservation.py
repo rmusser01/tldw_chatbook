@@ -494,6 +494,8 @@ def test_actual_canonical_capture_has_exact_installed_builtin_members(
                 )
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 def test_existing_bound_public_builtin_start(tmp_path, monkeypatch):
     """Actual existing profile must carry its current included builtin scope."""
     import json

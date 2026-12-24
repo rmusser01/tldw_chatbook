@@ -886,13 +886,13 @@ def test_archive_preparation_precedes_sqlite_budget_and_first_open_rejects_tampe
     from Tests.Backup_Recovery.test_mobile_consolidation_lifecycle import (
         _capture_fixture,
     )
-    from tldw_chatbook.Backup_Recovery import mobile_captured_sqlite, sqlite_validation
+    from tldw_chatbook.Backup_Recovery import mobile_captured_sqlite
     from tldw_chatbook.Backup_Recovery.mobile_consolidation_apply import (
         _captured_mobile,
     )
 
     extract = mobile_captured_sqlite._extract
-    native_open = sqlite_validation._open_installed_candidate
+    native_open = mobile_captured_sqlite.open_recovery_validation
     completed = []
     reached = []
 
@@ -934,7 +934,7 @@ def test_archive_preparation_precedes_sqlite_budget_and_first_open_rejects_tampe
                 events = tuple(journal._records(fd))
             monkeypatch.setattr(mobile_captured_sqlite, "_extract", observed_extract)
             monkeypatch.setattr(
-                sqlite_validation, "_open_installed_candidate", tampered_first_open
+                mobile_captured_sqlite, "open_recovery_validation", tampered_first_open
             )
             with (
                 pytest.raises(ValueError, match="candidate_changed"),

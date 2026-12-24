@@ -44,7 +44,7 @@ A set of backup, restore and mobile-history tests fails on a clean checkout of `
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Four app faults are fixed. The first one is in a module function that only tests call today; the shipped callers pass a real config, for which old and new code give the same folder. The rest were out-of-date tests or time limits. One needs a larger change and is recorded as TASK-48474.
+Four app faults are fixed. The first one is in a module function that only tests call today; the shipped callers pass a real config, for which old and new code give the same folder. The rest were out-of-date tests or time limits. One needs a larger change and is recorded as TASK-48474. The repairs of five slow test files are written but left to TASK-48754: with them the PR tier needed more than its 40 minutes per job.
 
 **App**
 
@@ -57,23 +57,23 @@ Four app faults are fixed. The first one is in a module function that only tests
 
 - `test_native_credential_runner.py`, `test_native_credential_recovery.py`: `acquire` became a wrapper around `_acquire_with_manifest`, and the file helpers got two arguments.
 - `test_mobile_content_memory.py`: 610 to 613 and 582 to 585 columns, for three columns that 40dc6c053a added.
-- `test_mobile_content_settings.py`, `test_mobile_empty_history.py`: stand-ins for a moved function and for a new `_config_bytes` argument.
 - `test_mobile_builtin_preservation.py`: counted one failed operation twice since TASK-43700.
 - `test_chachanotes_v87_...py`, `test_research_chat_details.py`: fixed schema numbers. The first one now breaks the last real step of the upgrade.
-- `test_mobile_history_files.py`: accepted only `/private/var` as the macOS system alias.
+- `test_mobile_captured_authority_custody.py`: its nested pytest used `--no-cov`, an unknown option where pytest-cov is not installed. The flag did nothing. Two more files do the same (TASK-48753).
 
 **Time limits that only stop a hang, raised**
 
-- `test_mobile_consolidation_admission.py` 10 to 300 s, and two waits in `test_native_credential_runner.py` 5 to 120 s. The admission test and the live-completion module carry their own pytest limits, because the default of 300 s (600 s in the nightly) would end them first. The setup limit of `test_mobile_live_completion.py` stays at 180 s for each of two steps. That is not enough on this Mac at a load of about 120, where the setup took 727 s (TASK-48752).
+- Two waits in `test_native_credential_runner.py` 5 to 120 s.
+- Eight slow test functions carry a pytest limit of 600 s. They need 100 to 165 s on a normal CI machine and the PR tier stops a test at 180 s. One of them was stopped on a machine that ran 1.5 times slower, while it was still reading the journal in its last step.
 
 **Known limits**
 
-- `test_public_capture_includes_legacy_mobile_and_referenced_artifact` is an expected failure for exactly `mixed_owner_schema_versions` (TASK-48474).
+- `test_public_capture_includes_legacy_mobile_and_referenced_artifact` still fails with `mixed_owner_schema_versions` (TASK-48474).
+- Still failing until TASK-48754: the listed tests in `test_mobile_history_files.py`, `test_mobile_content_settings.py`, `test_mobile_empty_history.py`, `test_mobile_consolidation_admission.py` and `test_mobile_live_completion.py`. The causes are recorded there.
 - Without PR 4355 (TASK-48412) the slow tests can stop with `sqlite_resource_limit`, a fixed 30 seconds of wall-clock time. The native lineage, captured authority, built-in package, empty history, geometry and captured content tests were verified with that PR merged into a scratch copy.
 - The geometry test passes from a short pytest folder. The allowance is still tight for long paths (TASK-48534).
 - `test_research_quick_note_sync.py` was already fixed by PR 4356.
-- Found by the PR's CI: `test_mobile_captured_authority_custody.py` starts a nested pytest with `--no-cov`, which is an unknown option where pytest-cov is not installed; the flag did nothing and is gone. Two more files do the same (TASK-48753). `test_mobile_live_completion.py` could not run on Linux because its setup needs a private temporary root and `/tmp` is shared; it now gets its own.
-- `test_mobile_served_console_browser.py` has the same rule, so most of the file fails on Linux in every tier. The PR tier does not install Playwright either. The file is unchanged here, also because a change would make the PR tier run it (TASK-48752).
+- `test_mobile_served_console_browser.py` refuses Linux's shared `/tmp`, so most of the file fails on Linux in every tier. The PR tier does not install Playwright either (TASK-48752).
 - The slow rollback, lineage and geometry tests were run with `--timeout=3400`: 11 to 30 minutes each on this overloaded Mac. The default 300 s is not enough there.
 - `test_full_discovered_target_...` was not on the list and also fails on `dev` (TASK-48535).
 <!-- SECTION:NOTES:END -->
