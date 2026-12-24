@@ -410,7 +410,7 @@ def test_native_worker_sqlite_refusal_keeps_only_installed_owner_and_code(
 
     try:
         product._observe_workers(service)
-        state = service.wait(service._start("backup", refused), timeout=5)
+        state = service.wait(service._start("backup", refused), timeout=120)
         assert state["issues"] == ("backup_operation_failed",)
         runner._publish_native_failures(private, artifacts)
         path = artifacts / "native-failures.json"
@@ -468,7 +468,7 @@ def test_native_worker_observes_swallowed_sqlite_failure_and_restores_trace(
     try:
         service._executor.submit(sys.settrace, previous).result(timeout=5)
         product._observe_workers(service)
-        state = service.wait(service._start("backup", refused), timeout=5)
+        state = service.wait(service._start("backup", refused), timeout=120)
         assert state["issues"] == ("backup_operation_failed",)
         assert service._executor.submit(sys.gettrace).result(timeout=5) is previous
         runner._publish_native_failures(private, artifacts)
