@@ -31,7 +31,7 @@ from textual.widgets import Input, Select, Static
 from tldw_chatbook.UI.stts_playground_catalog import (
     LOADING_SELECT_VALUE,
 )
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 from .speech_playground_model import AXIS_CONTROLS
 

@@ -54,7 +54,7 @@ from tldw_chatbook.Widgets.Library.library_choice_strip import (
 from tldw_chatbook.UI.Library_Modules.prompt_history_region import (
     LibraryPromptHistoryRegion,
 )
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 from tldw_chatbook.Widgets.Prompts.prompt_block_editor import (
     UPDATE_ORIGINAL_UNAVAILABLE_COPY,
     PromptBlockEditor,

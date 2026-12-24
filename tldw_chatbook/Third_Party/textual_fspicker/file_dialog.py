@@ -19,6 +19,7 @@ from textual.widgets import Button, Input, Label, Select
 
 ##############################################################################
 # Local imports.
+from ...Utils.prune_safe_select import PruneSafeSelect
 from .base_dialog import (
     ButtonLabel,
     FileSystemPickerScreen,
@@ -45,7 +46,7 @@ class FileNameInput(PathInput):
 
 
 ##############################################################################
-class FileFilter(Select[int]):
+class FileFilter(PruneSafeSelect):
     """The file type filtering widget.
 
     This widget provides a file filter drop-down selection for all dialogs

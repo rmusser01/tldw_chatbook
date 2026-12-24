@@ -1062,7 +1062,7 @@ async def test_a_card_whose_scope_label_composes_after_app_exit_began_keeps_its_
 
 def test_a_scope_select_value_can_be_set_outside_any_app():
     """Review r14ti-rev2: the exit gate must not need an active app."""
-    from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+    from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
     select = PruneSafeSelect([("A", "a"), ("B", "b")])
     select.value = "b"  # Raised NoActiveAppError when `_retired` read `self.app`.

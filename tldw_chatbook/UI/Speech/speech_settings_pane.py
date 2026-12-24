@@ -41,7 +41,7 @@ from tldw_chatbook.TTS.studio_preferences import (
     StudioTTSWriteStatus,
 )
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 from ..Workbench.workbench_state import WorkbenchAction
 from .speech_action_strip import SpeechActionStrip

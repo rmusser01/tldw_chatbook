@@ -867,6 +867,7 @@ tldw_chatbook.Utils.paths
 tldw_chatbook.Utils.persistent_diagnostics
 tldw_chatbook.Utils.platform_files
 tldw_chatbook.Utils.private_paths
+tldw_chatbook.Utils.prune_safe_select
 tldw_chatbook.Utils.reasoning_config
 tldw_chatbook.Utils.secure_temp_files
 tldw_chatbook.Utils.sensitive_config_keys
@@ -976,7 +977,6 @@ tldw_chatbook.Widgets.glyph_fallback
 tldw_chatbook.Widgets.modal_dismissal
 tldw_chatbook.Widgets.pausable_progress
 tldw_chatbook.Widgets.project_skills_import_modal
-tldw_chatbook.Widgets.prune_safe_select
 tldw_chatbook.Widgets.recompose_capture_guard
 tldw_chatbook.Widgets.splash_screen
 tldw_chatbook.Widgets.status_line

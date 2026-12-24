@@ -130,7 +130,7 @@ ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
         "tldw_chatbook.Video_Generation.video_store",
         # TldwCli.__init__ installs the Select exit gate before Textual's own
         # construct, so it covers every Select (TASK-41141).
-        "tldw_chatbook.Widgets.prune_safe_select",
+        "tldw_chatbook.Utils.prune_safe_select",
         # ConsoleRuntime.bind_change_review_consent_service builds the native
         # initialization issuer from it.
         "tldw_chatbook.Workspaces.change_tracking",

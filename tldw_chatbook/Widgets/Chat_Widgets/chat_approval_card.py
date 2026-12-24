@@ -62,7 +62,7 @@ from tldw_chatbook.Utils.input_validation import (
     MAX_APPROVAL_DENIAL_REASON_CHARS,
     escape_markup as escape,
 )
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 # Re-export of the shared cap so existing importers keep working; the
 # canonical home (importable without any widget/textual deps) is

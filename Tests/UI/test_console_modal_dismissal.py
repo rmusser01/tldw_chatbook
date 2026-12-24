@@ -56,6 +56,7 @@ from tldw_chatbook.Widgets.Chat_Widgets.worktree_recovery_dialog import (
     WorktreeRecoveryDialog,
 )
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
+from tldw_chatbook.Widgets.Console.console_access import ConsoleAccessModal
 from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
     ConsoleAgentHistoryModal,
 )
@@ -1142,6 +1143,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 _CONSOLE_ROOT = "Console"
 _CONSOLE_ROOT_SOURCE_PATHS = (
     "tldw_chatbook/UI/Screens/chat_screen.py",
+    # TASK-659: the status line's Access button builds its own dialog.
+    "tldw_chatbook/Widgets/Console/console_access.py",
     "tldw_chatbook/Widgets/Console/console_auto_speak_consent.py",
     # TASK-33003.19: wiring.request_console_hooks_review delegates to this
     # module's request_hook_review, which builds the modal.
@@ -1192,6 +1195,7 @@ _DIRECT_SHARED_MODAL_TYPES = tuple(
 # contract tables. None has a mounted contract row; the inventory test pins
 # that each still adopts the safe-dismissal contract.
 _ROOT_INVENTORY_ONLY_MODAL_TYPES = (
+    ConsoleAccessModal,
     ConsoleAgentHistoryModal,
     ConsoleAgentProgressModal,
     ConsoleAppearancePickerModal,
@@ -1733,7 +1737,8 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
     # ADR-373 (PR #4017) adds ConsoleToolDetailsModal: 82 -> 83.
     # TASK-38931 adds ConsoleSkillCostModal: 83 -> 84.
     # TASK-32529 adds the two-draft reasoning prefill editor.
-    assert len(reachable_modal_types) == 85
+    # TASK-659 adds ConsoleAccessModal: 85 -> 86.
+    assert len(reachable_modal_types) == 86
     all_contract_types = (
         console_contract_types
         | {contract.modal_type for contract in TASK4_MODAL_CONTRACTS}

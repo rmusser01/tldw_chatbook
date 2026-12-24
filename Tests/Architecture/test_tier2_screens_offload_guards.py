@@ -204,7 +204,7 @@ class _RecordingStatic:
         self.content = ""
         self.updates = 0
 
-    def update(self, text: Any) -> None:
+    def update(self, text: Any, *, layout: bool = True) -> None:
         self.updates += 1
         self.content = text
 

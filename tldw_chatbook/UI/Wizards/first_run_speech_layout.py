@@ -30,7 +30,7 @@ from tldw_chatbook.UI.Wizards.first_run_setup_widgets import (
 )
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.ModelArtifacts import ModelInstallProgress
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Wizards.first_run_speech_step import SpeechSetupStep

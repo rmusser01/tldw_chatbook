@@ -27,7 +27,7 @@ from textual import on
 from textual.css.query import NoMatches
 
 from ..config import get_cli_providers_and_models, resolve_provider_name
-from .prune_safe_select import PruneSafeSelect
+from ..Utils.prune_safe_select import PruneSafeSelect
 
 if TYPE_CHECKING:
     from ..app import TldwCli

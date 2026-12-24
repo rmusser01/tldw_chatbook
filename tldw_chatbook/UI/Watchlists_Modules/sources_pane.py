@@ -25,7 +25,7 @@ from ...Subscriptions.noise_defaults import (
     invalid_selector_message,
 )
 from ...Utils.input_validation import sanitize_string, validate_text_input, validate_url
-from ...Widgets.prune_safe_select import PruneSafeSelect
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .bulk_sources_modal import OpenBulkSourcesRequested
 from .humane_time import humane_timestamp

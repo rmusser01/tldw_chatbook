@@ -176,7 +176,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 #: `config.py`). Measured 1036 at dev 447628d08b; limit = measured + the
 #: documented +/-1 warm-boot wobble, as TASK-32856 and PR #2223 pinned.
 #: 1037 -> 1038 (2026-11-06, TASK-38951; owner size waiver 2026-10-31): the
-#: Console control bar's compact Selects are `Widgets.prune_safe_select`'s
+#: Console control bar's compact Selects are `Utils.prune_safe_select`'s
 #: `PruneSafeSelect`, resident at ready. Measured 1037 alone; the bootbudget
 #: step measured 1038 when `DB.character_conversation_search` also loaded
 #: before ready (the +/-1 wobble). Limit = measured + 1, as above.

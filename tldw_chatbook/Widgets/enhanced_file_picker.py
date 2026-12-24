@@ -2532,14 +2532,14 @@ class EnhancedFileOpen(EnhancedFileDialog):
 
     def _input_bar(self) -> ComposeResult:
         """Provide input widgets for file selection"""
-        from textual.widgets import Select
+        from ..Utils.prune_safe_select import PruneSafeSelect
 
         if not self.multi_select:
             yield PathInput(
                 placeholder=self._filename_placeholder(), id="filename-input"
             )
         if self.filters:
-            yield Select(
+            yield PruneSafeSelect(
                 self.filters.selections, prompt="File type", value=0, id="file-filter"
             )
 
@@ -2577,7 +2577,7 @@ class EnhancedFileSave(EnhancedFileDialog):
 
     def _input_bar(self) -> ComposeResult:
         """Provide input widgets for file saving"""
-        from textual.widgets import Select
+        from ..Utils.prune_safe_select import PruneSafeSelect
 
         yield PathInput(
             value=self.default_filename,
@@ -2585,7 +2585,7 @@ class EnhancedFileSave(EnhancedFileDialog):
             id="filename-input",
         )
         if self.filters:
-            yield Select(
+            yield PruneSafeSelect(
                 self.filters.selections, prompt="File type", value=0, id="file-filter"
             )
 

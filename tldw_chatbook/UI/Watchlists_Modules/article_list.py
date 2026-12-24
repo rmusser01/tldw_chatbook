@@ -45,7 +45,7 @@ from textual.widgets import Button, Input, ListItem, ListView, Select, Static
 
 from ...Subscriptions.html_text import body_snippet, strip_control_characters
 from ...Subscriptions.item_dates import day_bucket, effective_date, relative_time
-from ...Widgets.prune_safe_select import PruneSafeSelect
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .items_pane import (
     ItemSelected,

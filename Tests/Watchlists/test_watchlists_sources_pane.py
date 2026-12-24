@@ -10,7 +10,7 @@ from Tests.Watchlists.waits import until as _until, wait_until as _wait_until
 from tldw_chatbook.DB.Subscriptions_DB import SubscriptionsDB
 from tldw_chatbook.Subscriptions import LocalWatchlistsService
 from tldw_chatbook.Subscriptions.noise_defaults import default_ignore_selectors_text
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 from tldw_chatbook.UI.Watchlists_Modules.inspector_pane import (
     CheckNowRequested,
     PreviewRequested,
@@ -941,9 +941,8 @@ async def test_backend_switch_preserves_complete_draft_and_open_form():
         assert frequency.display is True
         assert frequency.value == 86_400
         assert pane.create_draft_ignore_selectors == ".advert\n.promo"
-        assert pane.query_one("#sources-create-ignore-selectors").display is False
-        pane.query_one("#sources-create-type", Select).value = "url"
-        await pilot.pause()
+        # The server's fallback to RSS never replaced the chosen type.
+        assert pane.query_one("#sources-create-type", Select).value == "url"
         ignore_selectors = pane.query_one("#sources-create-ignore-selectors", TextArea)
         assert ignore_selectors.display is True
         assert ignore_selectors.text == ".advert\n.promo"

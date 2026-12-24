@@ -98,7 +98,7 @@ from ...Subscriptions.briefing_service import (
     STATUS_GENERATING,
 )
 from ...Subscriptions.html_text import strip_control_characters
-from ...Widgets.prune_safe_select import PruneSafeSelect
+from ...Utils.prune_safe_select import PruneSafeSelect
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .briefing_evidence import CitationTable, briefing_details
 from .humane_time import humane_timestamp, humane_window

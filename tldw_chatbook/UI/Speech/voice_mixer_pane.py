@@ -63,7 +63,7 @@ from tldw_chatbook.UI.Lab_Modules.lab_speech_status import (
 from tldw_chatbook.UI.Wizards.first_run_voice_step_state import synthesize_wav_sample
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
-from tldw_chatbook.Widgets.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 
 from . import voice_mixer_model as model
 

@@ -186,7 +186,7 @@ def hold_paints(app: Any) -> Callable[[], None]:
         if not ended:
             ended = True
             app._end_batch()
-            if not app._batch_count and getattr(app, "screen_stack", None):
+            if not app._batch_count and app.screen_stack:
                 app.screen.refresh()
 
     loop.call_later(1.0, release)
