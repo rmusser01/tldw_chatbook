@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.console_provider_doubles import persisted_console_store, provider_resolution
 from tldw_chatbook.Agents.agent_models import (
     AGENT_KIND_PRIMARY,
@@ -55,7 +56,6 @@ from tldw_chatbook.Chat.console_turn_context import (
     ConsoleTurnConfigurationSnapshot,
     ConsoleTurnExecutionContext,
 )
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.MCP.hub_tool_catalog import HubTool
 from tldw_chatbook.MCP.permission_store import EffectiveToolState
 
@@ -638,7 +638,7 @@ def test_compact_plan_and_late_progress_suppress_disabled_message_tools(tmp_path
         seen_requests.append((system_text, tool_names))
         return {"choices": [{"message": {"content": "done"}}]}
 
-    db = AgentRunsDB(tmp_path / "runs.db")
+    db = owned_agent_runs_db(tmp_path / "runs.db")
     svc = AgentService(
         db,
         ToolCatalogRegistry(),

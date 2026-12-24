@@ -23,6 +23,7 @@ import requests
 
 import tldw_chatbook.Chat.console_agent_bridge as bridge_module
 import tldw_chatbook.Chat.stream_stall_watchdog as watchdog
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -35,7 +36,6 @@ from tldw_chatbook.Chat.console_session_settings import (
     ConsoleSessionSettings,
 )
 from tldw_chatbook.Chat.console_trace_runtime import ConsoleTraceBoundaryFactory
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from Tests.Chat.test_console_agent_bridge import (
     _bridge_with_gateway,
@@ -259,7 +259,7 @@ async def _console(
     )
     with (
         closing(CharactersRAGDB(tmp_path / "chat.sqlite", "late-refusal")) as db,
-        closing(AgentRunsDB(tmp_path / "runs.sqlite", client_id="late-refusal")) as runs,
+        closing(owned_agent_runs_db(tmp_path / "runs.sqlite", client_id="late-refusal")) as runs,
     ):
         factory = ConsoleTraceBoundaryFactory(db)
         gateway = ConsoleProviderGateway(

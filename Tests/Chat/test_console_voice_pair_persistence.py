@@ -1572,3 +1572,26 @@ def test_voice_citations_cannot_mask_other_conflicts(db_instance, conflict):
     with pytest.raises(RuntimeError, match="conflict") as error:
         service.commit_completed_voice_pair(destination=destination, context=context)
     assert type(error.value) is RuntimeError
+
+
+@pytest.mark.parametrize("role", ["user", "assistant"])
+def test_voice_retry_rejects_stray_attachment_display_name(db_instance, role):
+    conversation_id, _, destination, context = _voice_promotion_case(db_instance)
+    service = ChatPersistenceService(db_instance)
+    service.commit_completed_voice_pair(destination=destination, context=context)
+    identities = derive_voice_promotion_identities(context.promotion_id)
+    target = identities.user_message_id if role == "user" else identities.assistant_message_id
+    with db_instance.transaction() as cursor:
+        cursor.execute(
+            "UPDATE messages SET attachment_display_name = ? WHERE id = ?",
+            ("stray.txt", target),
+        )
+        assert cursor.rowcount == 1
+    before = _promotion_persistence_snapshot(
+        db_instance, conversation_id=conversation_id, promotion_id=context.promotion_id
+    )
+    with pytest.raises(RuntimeError, match="conflict"):
+        service.commit_completed_voice_pair(destination=destination, context=context)
+    assert _promotion_persistence_snapshot(
+        db_instance, conversation_id=conversation_id, promotion_id=context.promotion_id
+    ) == before

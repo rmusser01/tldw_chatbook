@@ -261,7 +261,14 @@ async def test_a_warm_up_rereads_a_display_near_expiry_so_its_render_accepts_it(
             await until(lambda: not projection.pending, timeout=30)
 
             clock.now += projection.max_age - 0.01
-            assert await projection.warm()
+            # A worker may hold the config lock during the first read.
+            # Retry only that busy read for the same current display, so
+            # retaining an aging snapshot still fails the expiry check.
+            assert await projection.warm(
+                retry_busy_if_current=lambda: console.is_current
+                and spend.ConsoleReadinessConfigProjection.for_screen(console)
+                is projection
+            )
             assert projection.at == clock.now, "warm-up retained the aging display"
             # A busy coordinator also refuses fresh displays; isolate expiry here.
             assert storage._lock.acquire(timeout=30), "storage coordinator stayed busy"

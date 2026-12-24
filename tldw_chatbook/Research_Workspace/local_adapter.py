@@ -54,6 +54,9 @@ from .source_operations import (
 )
 from .source_operation_store import SourceOperationConflictError
 from .source_readiness import normalize_local_readiness
+from ..Backup_Recovery.runtime_producer_lifetime import (
+    call_research_local as call_local,
+)
 
 
 _LOCAL_AVAILABLE = ResearchCapability(
@@ -144,7 +147,7 @@ class LocalResearchWorkspaceAdapter:
         self, *, include_archived: bool = False
     ) -> tuple[ResearchWorkspaceSummary, ...]:
         require_capability(_LOCAL_CAPABILITIES, "list")
-        records = await asyncio.to_thread(
+        records = await call_local(
             self._service.list_workspaces, include_archived=include_archived
         )
         return tuple(
@@ -158,13 +161,12 @@ class LocalResearchWorkspaceAdapter:
     ) -> ResearchWorkspaceSummary | None:
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "get")
-        record = await asyncio.to_thread(self._service.get_workspace, ref.workspace_id)
+        record = await call_local(self._service.get_workspace, ref.workspace_id)
         return self._matching_summary(ref, record) if record is not None else None
 
     async def create_workspace(
         self, *, name: str, description: str = "", template_id: str = ""
     ) -> ResearchWorkspaceSummary:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         require_capability(_LOCAL_CAPABILITIES, "create")
         if template_id.strip():
             raise CapabilityUnavailableError(
@@ -176,8 +178,7 @@ class LocalResearchWorkspaceAdapter:
                     recovery_action="Create a blank workspace.",
                 )
             )
-        record = await asyncio.to_thread(
-            run_finite_local_worker,
+        record = await call_local(
             self._service.create_workspace,
             workspace_id=await self._next_workspace_id(),
             name=name,
@@ -193,7 +194,6 @@ class LocalResearchWorkspaceAdapter:
         description: str | None = None,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "update")
         if name is None and description is None:
@@ -201,8 +201,7 @@ class LocalResearchWorkspaceAdapter:
             if current is None:
                 raise ValueError(f"Workspace not found: {ref.workspace_id}")
             return current
-        record = await asyncio.to_thread(
-            run_finite_local_worker,
+        record = await call_local(
             self._service.update_workspace_metadata,
             ref.workspace_id,
             name=name,
@@ -213,14 +212,12 @@ class LocalResearchWorkspaceAdapter:
     async def duplicate_workspace(
         self, ref: QualifiedWorkspaceRef, *, name: str
     ) -> ResearchWorkspaceSummary:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "duplicate")
-        source = await asyncio.to_thread(self._service.get_workspace, ref.workspace_id)
+        source = await call_local(self._service.get_workspace, ref.workspace_id)
         if source is None:
             raise ValueError(f"Workspace not found: {ref.workspace_id}")
-        record = await asyncio.to_thread(
-            run_finite_local_worker,
+        record = await call_local(
             self._service.create_workspace,
             workspace_id=await self._next_workspace_id(),
             name=name,
@@ -234,11 +231,9 @@ class LocalResearchWorkspaceAdapter:
         *,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "archive")
-        record = await asyncio.to_thread(
-            run_finite_local_worker,
+        record = await call_local(
             self._service.archive_workspace, ref.workspace_id
         )
         return self._matching_summary(ref, record)
@@ -249,11 +244,9 @@ class LocalResearchWorkspaceAdapter:
         *,
         expected_version: int | None = None,
     ) -> ResearchWorkspaceSummary:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "restore")
-        record = await asyncio.to_thread(
-            run_finite_local_worker,
+        record = await call_local(
             self._service.unarchive_workspace, ref.workspace_id
         )
         return self._matching_summary(ref, record)
@@ -302,7 +295,6 @@ class LocalResearchWorkspaceAdapter:
     async def list_notes(
         self, ref: QualifiedWorkspaceRef, page: ResearchNotePageRequest
     ) -> ResearchNotePage:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         notes = self._require_notes_scope("list_notes")
         if not isinstance(page, ResearchNotePageRequest):
@@ -312,8 +304,7 @@ class LocalResearchWorkspaceAdapter:
                 notes, workspace_id=ref.workspace_id
             )
         if not page.query:
-            memberships, total = await asyncio.to_thread(
-                run_finite_local_worker,
+            memberships, total = await call_local(
                 self._service.list_workspace_note_memberships,
                 ref.workspace_id,
                 limit=page.limit,
@@ -343,7 +334,11 @@ class LocalResearchWorkspaceAdapter:
         ):
             return self._filtered_note_page(notes, ref, page, cancelled)
         try:
-            return await asyncio.to_thread(
+            from tldw_chatbook.Backup_Recovery.participants import (
+                run_finite_local_worker,
+            )
+
+            return await call_local(
                 run_finite_local_worker,
                 self._filtered_note_page,
                 notes,
@@ -422,7 +417,6 @@ class LocalResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         request: ResearchNoteSaveRequest,
     ) -> ResearchQuickNote:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if request.note_id is not None:
             if not await self._is_workspace_note(ref, request.note_id):
                 raise ValueError("Local note is not associated with this workspace")
@@ -445,8 +439,7 @@ class LocalResearchWorkspaceAdapter:
                 raise ValueError("Local Notes returned a mismatched canonical note id")
             return note
 
-        receipt = await asyncio.to_thread(
-            run_finite_local_worker,
+        receipt = await call_local(
             self._service.claim_quick_note_create,
             ref.workspace_id,
             local_user_id=self._notes_user_id,
@@ -487,8 +480,7 @@ class LocalResearchWorkspaceAdapter:
         )
         if is_workspace_note and receipt.state == "pending" and not has_proof:
             if not self._note_matches_request(note, request):
-                await asyncio.to_thread(
-                    run_finite_local_worker,
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -498,8 +490,7 @@ class LocalResearchWorkspaceAdapter:
                     permanent=True,
                 )
                 raise ResearchNoteConflictError(ref, note_id)
-            await asyncio.to_thread(
-                run_finite_local_worker,
+            await call_local(
                 self._service.discard_quick_note_receipt,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -510,8 +501,7 @@ class LocalResearchWorkspaceAdapter:
         if (
             receipt.state != "projection_committed" and not has_proof
         ) or not self._note_matches_request(note, request):
-            await asyncio.to_thread(
-                run_finite_local_worker,
+            await call_local(
                 self._service.record_quick_note_failure,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -522,8 +512,7 @@ class LocalResearchWorkspaceAdapter:
             )
             raise ResearchNoteConflictError(ref, note_id)
         if receipt.state == "pending":
-            receipt = await asyncio.to_thread(
-                run_finite_local_worker,
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -531,8 +520,7 @@ class LocalResearchWorkspaceAdapter:
                 expected_lease_token=receipt.lease_token,
             )
         if receipt.state == "owner_committed":
-            receipt = await asyncio.to_thread(
-                run_finite_local_worker,
+            receipt = await call_local(
                 self._service.project_quick_note_create,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -556,8 +544,7 @@ class LocalResearchWorkspaceAdapter:
         )
         if cleaned is None or proof_remains:
             raise CharactersRAGDBError("Local Notes proof cleanup did not settle")
-        completed = await asyncio.to_thread(
-            run_finite_local_worker,
+        completed = await call_local(
             self._service.complete_quick_note_create,
             receipt.receipt_id,
             self._notes_user_id,
@@ -573,7 +560,6 @@ class LocalResearchWorkspaceAdapter:
         self, notes: Any, *, workspace_id: str | None
     ) -> None:
         """Resume a bounded receipt page without reading content from registry state."""
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 
         from tldw_chatbook.DB.base_db import operation_owned_connection
 
@@ -583,7 +569,7 @@ class LocalResearchWorkspaceAdapter:
 
         first_conflict: ResearchNoteConflictError | None = None
         for operation_kind in ("delete", "create"):
-            receipts, _ = await asyncio.to_thread(
+            receipts, _ = await call_local(
                 list_receipts_in_worker,
                 self._notes_user_id,
                 workspace_id=workspace_id,
@@ -593,8 +579,7 @@ class LocalResearchWorkspaceAdapter:
             )
             for receipt in receipts:
                 try:
-                    receipt = await asyncio.to_thread(
-                        run_finite_local_worker,
+                    receipt = await call_local(
                         self._service.claim_quick_note_recovery,
                         receipt.receipt_id,
                         self._notes_user_id,
@@ -621,8 +606,7 @@ class LocalResearchWorkspaceAdapter:
                 except ResearchNoteConflictError as exc:
                     first_conflict = first_conflict or exc
                 except CharactersRAGDBError:
-                    await asyncio.to_thread(
-                        run_finite_local_worker,
+                    await call_local(
                         self._service.record_quick_note_failure,
                         receipt.receipt_id,
                         self._notes_user_id,
@@ -632,8 +616,7 @@ class LocalResearchWorkspaceAdapter:
                     )
                 except WorkspaceRegistryServiceError:
                     try:
-                        await asyncio.to_thread(
-                            run_finite_local_worker,
+                        await call_local(
                             self._service.record_quick_note_failure,
                             receipt.receipt_id,
                             self._notes_user_id,
@@ -645,7 +628,7 @@ class LocalResearchWorkspaceAdapter:
                         # A concurrent reconciler may already have advanced it.
                         continue
         if first_conflict is None:
-            receipts, _ = await asyncio.to_thread(
+            receipts, _ = await call_local(
                 list_receipts_in_worker,
                 self._notes_user_id,
                 workspace_id=workspace_id,
@@ -679,11 +662,9 @@ class LocalResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         row: Mapping[str, Any] | None,
     ) -> None:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         notes = self._require_notes_scope("save_note")
         if row is None:
-            discarded = await asyncio.to_thread(
-                run_finite_local_worker,
+            discarded = await call_local(
                 self._service.discard_abandoned_quick_note_receipt,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -691,8 +672,7 @@ class LocalResearchWorkspaceAdapter:
                 expected_lease_token=receipt.lease_token,
             )
             if not discarded:
-                await asyncio.to_thread(
-                    run_finite_local_worker,
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -710,8 +690,7 @@ class LocalResearchWorkspaceAdapter:
         if str(row.get("id") or "") != receipt.canonical_note_id or (
             receipt.state != "projection_committed" and not has_proof
         ):
-            await asyncio.to_thread(
-                run_finite_local_worker,
+            await call_local(
                 self._service.record_quick_note_failure,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -722,8 +701,7 @@ class LocalResearchWorkspaceAdapter:
             )
             raise ResearchNoteConflictError(ref, receipt.canonical_note_id)
         if receipt.state == "pending":
-            receipt = await asyncio.to_thread(
-                run_finite_local_worker,
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -732,8 +710,7 @@ class LocalResearchWorkspaceAdapter:
             )
         note = self._note_from_row(ref, row)
         if receipt.state == "owner_committed":
-            receipt = await asyncio.to_thread(
-                run_finite_local_worker,
+            receipt = await call_local(
                 self._service.project_quick_note_create,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -757,8 +734,7 @@ class LocalResearchWorkspaceAdapter:
             )
             if cleaned is None or proof_remains:
                 raise CharactersRAGDBError("Local Notes proof cleanup did not settle")
-        await asyncio.to_thread(
-            run_finite_local_worker,
+        await call_local(
             self._service.complete_quick_note_create,
             receipt.receipt_id,
             self._notes_user_id,
@@ -773,12 +749,10 @@ class LocalResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         row: Mapping[str, Any] | None,
     ) -> None:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if row is not None:
             owner_version = int(row.get("version") or 0)
             if owner_version != receipt.expected_version:
-                await asyncio.to_thread(
-                    run_finite_local_worker,
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -797,8 +771,7 @@ class LocalResearchWorkspaceAdapter:
                     user_id=self._notes_user_id,
                 )
             except ConflictError as exc:
-                await asyncio.to_thread(
-                    run_finite_local_worker,
+                await call_local(
                     self._service.record_quick_note_failure,
                     receipt.receipt_id,
                     self._notes_user_id,
@@ -816,16 +789,14 @@ class LocalResearchWorkspaceAdapter:
             if row is not None:
                 raise CharactersRAGDBError("Local Notes delete did not settle")
         if receipt.state == "pending":
-            receipt = await asyncio.to_thread(
-                run_finite_local_worker,
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
                 expected_revision=receipt.revision,
                 expected_lease_token=receipt.lease_token,
             )
-        await asyncio.to_thread(
-            run_finite_local_worker,
+        await call_local(
             self._service.complete_quick_note_delete,
             receipt.receipt_id,
             self._notes_user_id,
@@ -836,7 +807,6 @@ class LocalResearchWorkspaceAdapter:
     async def delete_note(
         self, ref: QualifiedWorkspaceRef, note_id: str, expected_version: int
     ) -> bool:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         notes = self._require_notes_scope("delete_note")
         if type(expected_version) is not int or expected_version < 1:
@@ -845,8 +815,7 @@ class LocalResearchWorkspaceAdapter:
             safe_note_id = str(note_id)
             if not await self._is_workspace_note(ref, safe_note_id):
                 raise ValueError("Local note is not associated with this workspace")
-            receipt = await asyncio.to_thread(
-                run_finite_local_worker,
+            receipt = await call_local(
                 self._service.claim_quick_note_delete,
                 ref.workspace_id,
                 local_user_id=self._notes_user_id,
@@ -863,8 +832,7 @@ class LocalResearchWorkspaceAdapter:
             except ConflictError as exc:
                 remaining = await self._load_local_note(notes, ref, safe_note_id)
                 if remaining is not None:
-                    await asyncio.to_thread(
-                        run_finite_local_worker,
+                    await call_local(
                         self._service.discard_quick_note_receipt,
                         receipt.receipt_id,
                         self._notes_user_id,
@@ -880,16 +848,14 @@ class LocalResearchWorkspaceAdapter:
                 if remaining is not None:
                     return False
                 deleted = True
-            receipt = await asyncio.to_thread(
-                run_finite_local_worker,
+            receipt = await call_local(
                 self._service.mark_quick_note_owner_committed,
                 receipt.receipt_id,
                 self._notes_user_id,
                 expected_revision=receipt.revision,
                 expected_lease_token=receipt.lease_token,
             )
-            await asyncio.to_thread(
-                run_finite_local_worker,
+            await call_local(
                 self._service.complete_quick_note_delete,
                 receipt.receipt_id,
                 self._notes_user_id,
@@ -905,25 +871,21 @@ class LocalResearchWorkspaceAdapter:
         limit: int = 100,
         offset: int = 0,
     ) -> ResearchSourcePage:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "list_sources")
         page_limit, page_offset = _page_bounds(limit, offset)
         media_scope = self._require_media_scope()
-        memberships, total = await asyncio.to_thread(
-            run_finite_local_worker,
+        memberships, total = await call_local(
             self._service.list_workspace_source_memberships,
             ref.workspace_id,
             limit=page_limit,
             offset=page_offset,
         )
-        desired_scope = await asyncio.to_thread(
-            run_finite_local_worker,
+        desired_scope = await call_local(
             self._service.get_workspace_scope, ref.workspace_id
         )
         if desired_scope is None:
-            exact_desired_ids = await asyncio.to_thread(
-                run_finite_local_worker,
+            exact_desired_ids = await call_local(
                 self._service.list_workspace_media_source_ids, ref.workspace_id
             )
         else:
@@ -1018,7 +980,6 @@ class LocalResearchWorkspaceAdapter:
         desired_selected: bool = True,
         idempotency_key: str,
     ) -> ResearchSourceOperation:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "attach_existing")
         if type(desired_selected) is not bool:
@@ -1049,12 +1010,9 @@ class LocalResearchWorkspaceAdapter:
             updated_at=now,
         )
         try:
-            operation = await asyncio.to_thread(
-                run_finite_local_worker, self._operation_store.create, operation
-            )
+            operation = await call_local(self._operation_store.create, operation)
         except SourceOperationConflictError:
-            existing = await asyncio.to_thread(
-                run_finite_local_worker,
+            existing = await call_local(
                 self._operation_store.get_by_idempotency_key, idempotency_key
             )
             if not self._matching_attach_intent(
@@ -1066,8 +1024,7 @@ class LocalResearchWorkspaceAdapter:
                 raise
             operation = existing
         if operation.catalog_status is SourceOperationStatus.PENDING:
-            operation = await asyncio.to_thread(
-                run_finite_local_worker,
+            operation = await call_local(
                 self._operation_store.advance_stage,
                 operation.operation_id,
                 stage=SourceOperationStage.CATALOG,
@@ -1087,7 +1044,6 @@ class LocalResearchWorkspaceAdapter:
         *,
         expected_version: int | None = None,
     ) -> bool:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         if expected_version is not None:
             raise CapabilityUnavailableError(
@@ -1103,8 +1059,7 @@ class LocalResearchWorkspaceAdapter:
             )
         require_capability(_LOCAL_CAPABILITIES, "remove_source")
         membership = await self._membership_for_source(ref, source_id)
-        return await asyncio.to_thread(
-            run_finite_local_worker,
+        return await call_local(
             self._service.unlink_membership,
             ref.workspace_id,
             item_type="media",
@@ -1167,7 +1122,6 @@ class LocalResearchWorkspaceAdapter:
         *,
         source_ids: tuple[str, ...] = (),
     ) -> tuple[SourceReadiness, ...]:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "get_readiness")
         if not isinstance(source_ids, tuple) or len(source_ids) > 100:
@@ -1176,16 +1130,14 @@ class LocalResearchWorkspaceAdapter:
         if len(set(normalized_ids)) != len(normalized_ids):
             raise ValueError("source_ids must be unique")
         if normalized_ids:
-            by_id = await asyncio.to_thread(
-                run_finite_local_worker,
+            by_id = await call_local(
                 self._service.get_workspace_source_memberships, ref.workspace_id, normalized_ids
             )
             if len(by_id) != len(normalized_ids):
                 raise ValueError("source_ids contains an unattached source")
             memberships = tuple(by_id[source_id] for source_id in normalized_ids)
         else:
-            memberships, _ = await asyncio.to_thread(
-                run_finite_local_worker,
+            memberships, _ = await call_local(
                 self._service.list_workspace_source_memberships, ref.workspace_id, limit=100, offset=0
             )
         details = await self._require_media_scope().local_research_source_metadata(
@@ -1204,7 +1156,6 @@ class LocalResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         source_ids: tuple[str, ...],
     ) -> SourceSelectionResult:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         self._require_local_ref(ref)
         if (
             not isinstance(source_ids, tuple)
@@ -1214,8 +1165,7 @@ class LocalResearchWorkspaceAdapter:
         desired = tuple(self._canonical_media_id(item) for item in source_ids)
         if len(desired) != len(set(desired)):
             raise ValueError("source_ids must be a unique bounded list")
-        await asyncio.to_thread(
-            run_finite_local_worker,
+        await call_local(
             self._service.set_workspace_scope,
             ref.workspace_id,
             RagScope(
@@ -1232,16 +1182,11 @@ class LocalResearchWorkspaceAdapter:
         ref: QualifiedWorkspaceRef,
         ordered_source_ids: tuple[str, ...],
     ) -> tuple[ResearchSourceSummary, ...]:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
-
         self._require_local_ref(ref)
         require_capability(_LOCAL_CAPABILITIES, "reorder_sources")
         self._require_media_scope()
-        await asyncio.to_thread(
-            run_finite_local_worker,
-            self._service.reorder_workspace_sources,
-            ref.workspace_id,
-            ordered_source_ids,
+        await call_local(
+            self._service.reorder_workspace_sources, ref.workspace_id, ordered_source_ids
         )
         return (await self.list_sources(ref)).items
 
@@ -1309,9 +1254,7 @@ class LocalResearchWorkspaceAdapter:
     async def _is_workspace_note(
         self, ref: QualifiedWorkspaceRef, note_id: str
     ) -> bool:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
-        memberships = await asyncio.to_thread(
-            run_finite_local_worker,
+        memberships = await call_local(
             self._service.get_item_memberships, "note", note_id
         )
         return any(
@@ -1374,9 +1317,7 @@ class LocalResearchWorkspaceAdapter:
         )
 
     async def _membership_for_source(self, ref, source_id):
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
-        membership = await asyncio.to_thread(
-            run_finite_local_worker,
+        membership = await call_local(
             self._service.get_workspace_source_membership,
             ref.workspace_id,
             self._membership_id(source_id),
@@ -1444,11 +1385,9 @@ class LocalResearchWorkspaceAdapter:
         )
 
     async def _next_workspace_id(self) -> str:
-        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         if self._id_factory is not None:
             return self._id_factory()
-        workspace_id, _ = await asyncio.to_thread(
-            run_finite_local_worker,
+        workspace_id, _ = await call_local(
             next_local_workspace_identity, self._service
         )
         return workspace_id

@@ -78,17 +78,21 @@ class ConsoleStagedContextTray(RecomposeCaptureGuard, Vertical):
         state: ConsoleStagedContextState,
         *,
         on_reconcile: Callable[[], None] | None = None,
+        on_scroll: Callable[[float, float], None] | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the staged-context tray.
 
         Args:
             state: Staged-context display-state snapshot to render.
+            on_reconcile: Notify the owner when the tray's layout changes.
+            on_scroll: Report native viewport movement to the owning rail.
             **kwargs: Additional Textual widget arguments.
         """
         super().__init__(**kwargs)
         self.state = state
         self._on_reconcile = on_reconcile
+        self._on_scroll = on_scroll
 
     def _body_widgets(self) -> list[Widget]:
         """Build the body while keeping the stable header outside its viewport."""
@@ -238,7 +242,10 @@ class ConsoleStagedContextTray(RecomposeCaptureGuard, Vertical):
                 classes="console-staged-context-count",
             )
 
-        yield ConsoleBoundedSection(*self._body_widgets(), section_id="sources")
+        section = ConsoleBoundedSection(*self._body_widgets(), section_id="sources")
+        if self._on_scroll is not None:
+            section.watch(section.viewport, "scroll_y", self._on_scroll, init=False)
+        yield section
 
     @on(Button.Pressed, ".console-staged-source-primary")
     def _toggle_source_detail(self, event: Button.Pressed) -> None:

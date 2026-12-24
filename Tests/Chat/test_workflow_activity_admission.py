@@ -1,9 +1,11 @@
 """Runtime admission protects native work independently of viewed chat."""
 
+import sys
 from pathlib import Path
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Backup_Recovery.test_home_citation_retirement import _run, _run_child
 from Tests.Chat.workflow_rig import WorkflowProvider, build_workflow_rig
 
@@ -28,6 +30,15 @@ async def journey(tmp_path, monkeypatch):
             "workflow-test-chat", object()
         )
         assert [key for key, _ in rig.provider.calls].count("planning") == 1
+        if sys.argv[2] == "shutdown":
+            # close() releases the provider and immediately disposes the runtime.
+            return
+        # Disposal cancels an in-flight model call. Let this admitted child
+        # return its usage before shutdown so the ledger can settle the call.
+        rig.provider_release()
+        reviewed = await rig.wait_for_status("awaiting_result_review")
+        assert [result.status for result in reviewed.results] == ["completed"]
+        assert not reviewed.accounting.uncertain
     finally:
         await rig.close()
 
@@ -37,6 +48,16 @@ def test_phase_holds_original_primary_slot_during_child(tmp_path):
         tmp_path,
         "activity",
         "native",
+        script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
+        timeout=60,
+    )
+
+
+def test_workflow_shutdown_during_child_reply_retires_execution(tmp_path):
+    _run(
+        tmp_path,
+        "activity",
+        "shutdown",
         script=Path(__file__).with_name("workflow_coordinator_probe.py").read_text(),
         timeout=60,
     )
@@ -1078,11 +1099,10 @@ def _read_accounting_after_restart(root):
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
     from tldw_chatbook.Agents.automatic_work_runtime import current_automatic_work
     from tldw_chatbook.Backup_Recovery import participants, storage_admission
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     receipt = json.loads((root / "accounting-boundary.json").read_text())
     assert current_automatic_work() is None
-    database = AgentRunsDB(receipt["db"])
+    database = owned_agent_runs_db(receipt["db"])
     participant = participants._repository_participant(database)
     with storage_admission._lock:
         original_connections = tuple(participant.connections.items())

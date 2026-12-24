@@ -177,6 +177,8 @@ async def test_late_credential_completion_does_not_repaint_inactive_step(
         assert "Checking Claude subscription" in str(status.renderable)
         if leave == "hide":
             step.display = False
+            # Mirror the lifecycle call made by WizardContainer.show_step.
+            step.on_hide()
         else:
             await step.remove()
         await pilot.pause()
@@ -187,6 +189,7 @@ async def test_late_credential_completion_does_not_repaint_inactive_step(
         assert str(status.renderable) == expected
         if leave == "hide":
             step.display = True
+            step.on_show()
             await _wait_for_status(status, "Ready (Claude subscription)")
 
 

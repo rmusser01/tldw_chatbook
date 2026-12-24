@@ -86,3 +86,22 @@ _APPROVING_DECISIONS: tuple[str, ...] = (
     "approve_session",
     "always_allow",
 )
+
+
+APPROVAL_OPTIONS = (
+    ("Allow once", "approve_once"),
+    ("Until Chatbook exits", "approve_session"),
+    # TASK-26012: scoped to exactly the arguments shown; others still ask.
+    ("Remember inputs", "allow_matching"),
+    ("Always allow tool", "always_allow"),
+    ("Deny", "deny"),
+)
+
+
+def approval_options(requested: object) -> list[tuple[str, str]]:
+    """Apply the native default and supported-option filter for ordinary tools."""
+    if not isinstance(requested, (list, tuple)) or not requested:
+        return list(APPROVAL_OPTIONS)
+    wanted = set(requested)
+    narrowed = [pair for pair in APPROVAL_OPTIONS if pair[1] in wanted]
+    return narrowed or list(APPROVAL_OPTIONS)

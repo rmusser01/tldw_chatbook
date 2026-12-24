@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from Helper_Scripts.QA import reasoning_prefill as qa
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.console_controller_factory import bind_app, bound_app
 from Tests.Chat.test_console_agent_bridge import _run
 from Tests.Chat.test_local_reasoning_prefill import SEED
@@ -22,7 +23,6 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleMessageRole
 from tldw_chatbook.Chat.console_endpoint_provenance import ConsoleEndpointProvenance
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.Chat.reasoning_prefill import PrefillUnsupportedError
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
 pytestmark = [
     pytest.mark.bootstrap_profile,
@@ -67,7 +67,7 @@ async def managed_native(native_console, tmp_path):
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         gateway = qa.qualification_gateway(CONFIG, client=client)
-        runs = AgentRunsDB(tmp_path / "runs.sqlite", client_id="managed-native")
+        runs = owned_agent_runs_db(tmp_path / "runs.sqlite", client_id="managed-native")
         bridge = ConsoleAgentBridge(
             agent_runs_db=runs,
             store=rig.store,

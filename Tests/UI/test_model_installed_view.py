@@ -2702,6 +2702,8 @@ async def test_real_import_lease_timeout_offers_busy_retry_without_publication(
         async with app.run_test(size=(80, 24)) as pilot:
             view._begin_import(source)
             await _wait_until(pilot, lambda: not view._import_active)
+            # Retry mounts in the header before the nested inventory row
+            # finishes composing its own import action.
             await _wait_until(
                 pilot,
                 # The inventory below the import form can still be mid-rebuild.

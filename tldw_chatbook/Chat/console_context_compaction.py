@@ -1,9 +1,8 @@
 """Branch-safe planning and transaction service for Console compaction.
 
-This module intentionally contains no UI state.  It turns durable transcript
-snapshots into provenance, plans one bounded auxiliary request against the
-same provider preparation boundary as a normal send, and commits only after
-the caller reissues an identical admission fence.
+It derives provenance from durable transcript snapshots without UI state,
+plans one bounded auxiliary request through the normal provider path, and
+commits only when the caller reissues the same admission fence.
 """
 
 from __future__ import annotations
@@ -22,6 +21,11 @@ from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        AuxiliaryCompletionResult,
+        ConsoleProviderGateway,
+        ConsoleProviderResolution,
+    )
     from tldw_chatbook.Chat.console_chat_controller import (
         ConsoleSubmitResult,
         ContextCompactionHold,
@@ -42,8 +46,8 @@ from tldw_chatbook.Chat.console_context_policy import (
 )
 from tldw_chatbook.Chat.console_context_repository import (
     AuxiliaryAttemptStart,
-    AuxiliaryPricingProvenance,
     AuxiliaryAttemptStatus,
+    AuxiliaryPricingProvenance,
     BranchMemoryCommit,
     ConsoleContextRepository,
     ConsoleMemoryRecord,
@@ -54,7 +58,6 @@ from tldw_chatbook.Chat.console_context_repository import (
     MemorySelectionKind,
     validate_branch_memory_commit,
 )
-from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.Chat.console_prepared_request import (
     IDLE_REQUEST_SENTINEL,
     PERSISTED_CONVERSATION_ID_KEY,
@@ -66,12 +69,6 @@ from tldw_chatbook.Chat.console_prepared_request import (
     tagged_memory_message,
     thaw_json,
 )
-from tldw_chatbook.Chat.console_provider_gateway import (
-    AuxiliaryCompletionRequest,
-    AuxiliaryCompletionResult,
-    ConsoleProviderGateway,
-    ConsoleProviderResolution,
-)
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     TraceProvenance,
@@ -79,8 +76,8 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     TraceTransformKind,
     compaction_transform_provenance,
 )
+from tldw_chatbook.Chat.provider_usage import ProviderUsage
 from tldw_chatbook.LLM_Calls.pricing_catalog import get_pricing_catalog
-
 
 COMPACTION_PROMPT_ID = "console.rewind_summarize"
 
@@ -2818,6 +2815,8 @@ class ConsoleCompactionService:
         outer cancellation propagates. Returns the completion and the
         engine that produced it ("provider_native" | "local").
         """
+        from .console_provider_gateway import AuxiliaryCompletionRequest
+
         request = AuxiliaryCompletionRequest(
             resolution=resolution,
             messages=messages,
@@ -3918,6 +3917,7 @@ class ConsoleCompactionPreflight:
                 honor_failure_latch=micro_compaction or not manual_action,
                 hooks=hooks,
             )
+            from .console_compaction_hooks import _finish_compaction_hooks
             failure = await _finish_compaction_hooks(hooks)
             if failure is not None:
                 return provider_messages, blocked(failure)

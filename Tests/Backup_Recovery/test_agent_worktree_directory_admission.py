@@ -2,6 +2,7 @@
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.test_fleet_runtime import git_repo as git_repo
 from Tests.Backup_Recovery.test_participant_lifetimes import local_root as local_root
 from tldw_chatbook import config
@@ -9,7 +10,6 @@ from tldw_chatbook.Agents import agent_worktree
 from tldw_chatbook.Backup_Recovery import bootstrap
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
 from tldw_chatbook.Backup_Recovery.participants import core_operation
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.Utils.private_paths import PrivatePathError, secure_private_directory
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -17,7 +17,7 @@ pytestmark = pytest.mark.bootstrap_profile
 
 @pytest.fixture
 def database(tmp_path, local_root):
-    owner = AgentRunsDB(tmp_path / "runs.db")
+    owner = owned_agent_runs_db(tmp_path / "runs.db")
     connection = owner._held_connection()
     connection.execute("BEGIN")
     try:

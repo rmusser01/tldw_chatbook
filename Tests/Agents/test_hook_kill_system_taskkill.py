@@ -1,6 +1,6 @@
 """A hook's process tree is killed by Windows' own ``taskkill.exe`` (TASK-43170).
 
-Both hook engines kill a hook's process tree on Windows with ``taskkill``. Started
+Run hooks use a Windows Job Object. The fallback kill sites use ``taskkill``. Started
 by bare name, Windows looks for it in the directory of the running executable, then
 in the process's current directory, and only then in the system directory. A
 ``taskkill.exe`` lying in the folder the app was started from would run instead.
@@ -294,14 +294,25 @@ def _assert_only_the_systems_taskkill_ran(plant: _Plant, tree_died: bool) -> Non
 
 
 @windows_only
-def test_run_hooks_kill_starts_the_systems_taskkill_not_one_in_the_current_directory(
-    planted_taskkill,
+def test_run_hooks_close_stops_the_windows_job_without_launching_taskkill(
+    planted_taskkill, monkeypatch,
 ):
-    """Closing the engine under a running hook kills its tree with the real program.
+    """Closing the engine kills the job without searching for an executable.
 
     An engine without native custody is the only kind that launches a hook on
     Windows; the shipped Console attaches custody and refuses first.
     """
+    from tldw_chatbook.Notes.git_process_containment import ProcessTreeController
+
+    stopped = []
+    stop = ProcessTreeController.stop_windows_hook
+
+    async def observe_stop(controller, tree, *, deadline):
+        result = await stop(controller, tree, deadline=deadline)
+        stopped.append(result)
+        return result
+
+    monkeypatch.setattr(ProcessTreeController, "stop_windows_hook", observe_stop)
     pid_file = planted_taskkill.path.with_name("child.pid")
     spec = HookSpec(
         "PreToolUse", _hook_with_a_child(pid_file), timeout_s=_TREE_LIFETIME_S
@@ -327,7 +338,8 @@ def test_run_hooks_kill_starts_the_systems_taskkill_not_one_in_the_current_direc
                 pool.shutdown(wait=True, cancel_futures=True)
 
     assert outcome.blocked, outcome
-    _assert_only_the_systems_taskkill_ran(planted_taskkill, tree_died)
+    assert stopped == [True]
+    assert not any(start.is_taskkill for start in planted_taskkill.started)
     assert tree_died, "the hook's child outlived the kill of its process tree"
 
 

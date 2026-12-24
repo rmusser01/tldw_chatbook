@@ -13,6 +13,8 @@ from Tests.Chat.console_controller_factory import (
     update_app,
 )
 
+from Tests.agent_runs_owner import owned_agent_runs_db
+
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
 from Tests.Chat.test_console_chat_create_integration import _FakeConfirm, _FakeExecutor
@@ -342,6 +344,15 @@ def test_automatic_claims_keep_manual_reserve_without_double_count(handoff_store
         controller.begin_shutdown()
 
 
+def _call_from_thread(callback, *args, **kwargs):
+    """Run a UI hand-off inline, awaiting it as Textual's ``call_from_thread`` does."""
+    import asyncio
+    import inspect
+
+    result = callback(*args, **kwargs)
+    return asyncio.run(result) if inspect.isawaitable(result) else result
+
+
 @pytest.fixture
 def creation_controller(handoff_store):
     from dataclasses import replace
@@ -367,7 +378,7 @@ def creation_controller(handoff_store):
     )
     app = SimpleNamespace(
         app_config={},
-        call_from_thread=lambda callback, *args, **kwargs: callback(*args, **kwargs),
+        call_from_thread=_call_from_thread,
     )
     runtime = SimpleNamespace(_app=app)
     runtime._resolve_new_console_assistant = lambda workspace, settings: (
@@ -2924,7 +2935,6 @@ async def test_failed_review_settlement_blocks_siblings_across_ledger_handles(
     tmp_path, monkeypatch, alias, settlement_result
 ):
     import asyncio
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
 
     controller, store, runs, source, target, chain, request = await _native_start_rig(
@@ -2956,7 +2966,7 @@ async def test_failed_review_settlement_blocks_siblings_across_ledger_handles(
         alias_dir = tmp_path / "alias-dir"
         alias_dir.mkdir()
         peer_path = alias_dir / ".." / runs.db_path.name
-    peer = AgentRunsDB(peer_path, client_id="peer", reconcile_on_init=False)
+    peer = owned_agent_runs_db(peer_path, client_id="peer", reconcile_on_init=False)
     start = asyncio.create_task(controller._chat_start.start(request))
     try:
         assert await asyncio.to_thread(entered.wait, 5)
@@ -3272,7 +3282,6 @@ async def test_failed_preparation_with_no_attempt_clears_only_its_restriction(
     """A rolled-back reservation must not leave every unrelated root blocked."""
     import asyncio
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     controller, store, runs, source, target, chain, request = await _native_start_rig(
         tmp_path
@@ -3281,7 +3290,7 @@ async def test_failed_preparation_with_no_attempt_clears_only_its_restriction(
     owner = controller.fleet_wake.runtime_owner_id
     ledger.recover(current_owner_id=owner)
     unrelated = ledger.create_chain("unrelated", root_submission_id="unrelated")
-    peer = AgentRunsDB(runs.db_path, client_id="peer", reconcile_on_init=False)
+    peer = owned_agent_runs_db(runs.db_path, client_id="peer", reconcile_on_init=False)
     with runs.transaction() as conn:
         conn.execute(
             "CREATE TRIGGER deny_start BEFORE INSERT ON automatic_chat_start_attempts BEGIN SELECT RAISE(ABORT, 'private rollback'); END"
@@ -3357,7 +3366,6 @@ async def test_preparation_exception_reconciles_persisted_authority_conservative
     import asyncio
     import sqlite3
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     controller, store, runs, source, target, chain, request = await _native_start_rig(
         tmp_path
@@ -3366,7 +3374,7 @@ async def test_preparation_exception_reconciles_persisted_authority_conservative
     owner = controller.fleet_wake.runtime_owner_id
     ledger.recover(current_owner_id=owner)
     unrelated = ledger.create_chain("unrelated", root_submission_id="unrelated")
-    peer = AgentRunsDB(runs.db_path, client_id="peer", reconcile_on_init=False)
+    peer = owned_agent_runs_db(runs.db_path, client_id="peer", reconcile_on_init=False)
     prepare = ledger.prepare_chat_start
 
     def commit_then_raise(**kwargs):
@@ -3443,7 +3451,6 @@ async def test_restriction_registration_failure_still_drains_exact_native_owners
     import asyncio
     from threading import Event
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     controller, store, runs, source, target, chain, request = await _native_start_rig(
         tmp_path
@@ -3451,7 +3458,7 @@ async def test_restriction_registration_failure_still_drains_exact_native_owners
     ledger = runs.automatic_work
     owner = controller.fleet_wake.runtime_owner_id
     ledger.recover(current_owner_id=owner)
-    peer = AgentRunsDB(runs.db_path, client_id="peer", reconcile_on_init=False)
+    peer = owned_agent_runs_db(runs.db_path, client_id="peer", reconcile_on_init=False)
     entered, release, exited = Event(), Event(), Event()
     original = (
         store.commit_durable_turn
@@ -3542,7 +3549,6 @@ async def test_contended_preparation_confirms_absence_after_writer_exits(
     import asyncio
     import sqlite3
     from threading import Event
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     controller, store, runs, source, target, chain, request = await _native_start_rig(
         tmp_path
@@ -3551,7 +3557,7 @@ async def test_contended_preparation_confirms_absence_after_writer_exits(
     owner = controller.fleet_wake.runtime_owner_id
     ledger.recover(current_owner_id=owner)
     unrelated = ledger.create_chain("unrelated", root_submission_id="unrelated")
-    peer = AgentRunsDB(runs.db_path, client_id="peer", reconcile_on_init=False)
+    peer = owned_agent_runs_db(runs.db_path, client_id="peer", reconcile_on_init=False)
     blocker = sqlite3.connect(runs.db_path)
     failed, released = Event(), Event()
     prepare = ledger.prepare_chat_start
@@ -3751,7 +3757,6 @@ async def test_persistent_registration_and_settlement_failure_retains_native_den
     import sys
     from threading import Event
     from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
     controller, store, runs, source, target, chain, request = await _native_start_rig(
         tmp_path
@@ -3762,7 +3767,7 @@ async def test_persistent_registration_and_settlement_failure_retains_native_den
     unrelated = ledger.create_chain("unrelated", root_submission_id="unrelated")
     alias = tmp_path / "alias"
     alias.mkdir()
-    peer = AgentRunsDB(
+    peer = owned_agent_runs_db(
         alias / ".." / runs.db_path.name, client_id="peer", reconcile_on_init=False
     )
     peer_ledger = peer.automatic_work
@@ -3940,6 +3945,7 @@ async def test_created_chat_progress_writer_wait_keeps_native_loop_responsive(
     creation_controller, monkeypatch, mode
 ):
     import asyncio
+    import inspect
     import threading
 
     from tldw_chatbook.Agents.fleet_messages import MessageStore
@@ -3969,7 +3975,8 @@ async def test_created_chat_progress_writer_wait_keeps_native_loop_responsive(
 
     def marshal(callback, *args, **kwargs):
         async def invoke():
-            return callback(*args, **kwargs)
+            result = callback(*args, **kwargs)
+            return await result if inspect.isawaitable(result) else result
 
         return asyncio.run_coroutine_threadsafe(invoke(), loop).result()
 

@@ -1540,7 +1540,7 @@ _BUDGETS: dict[str, int] = {
     # (refresh blocked Skills rows after a trust Retry, +3) and c7b80bbf5a
     # (keep the pending Skills filter when that Retry completes, +3). No lane
     # ran this row, so dev carried the red. 3142 -> 3171.
-    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3171,
+    "tldw_chatbook/UI/Library_Modules/library_skills_controller.py": 3110,
 }
 
 #: Loose on purpose (see `test_screen_size_ratchet.py`'s own 200-line
@@ -1657,7 +1657,9 @@ _BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_builtin_controller.py"
 # limits, don't contort code): ``_open_library_skill_editor_for_review``
 # returns whether it opened (``False`` on a dirty veto), so Customize can say
 # the copy was made but not opened: 3171 -> 3175 (measured).
-_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_controller.py"] = 3175
+# 2026-12-22, #3345: two text-field helpers moved to ``library_skills_state``,
+# 3175 -> 3120 (measured).
+_BUDGETS["tldw_chatbook/UI/Library_Modules/library_skills_controller.py"] = 3120
 
 
 @lru_cache(maxsize=None)

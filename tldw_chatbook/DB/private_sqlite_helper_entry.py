@@ -2,10 +2,11 @@
 
 import os
 import sys
+from errno import EBADF
 
 
-#: Highest descriptor the no-listing fallback closes. Without a listing and a
-#: limit at or below this, the helper refuses to start rather than guess.
+#: Upper limit for the existing fallback on platforms whose launcher has
+#: already closed inherited descriptors.
 _FALLBACK_DESCRIPTOR_LIMIT = 65536
 
 
@@ -22,13 +23,17 @@ def _close_inherited_descriptors() -> None:
     never touched.
 
     Raises:
-        SystemExit: The descriptors can be neither listed nor bounded, so an
-            inherited one cannot be shown closed (fail closed).
+        SystemExit: macOS descriptor cleanup could not be verified, or a
+            launcher with native descriptor closing has no bounded fallback.
     """
-    directory = "/dev/fd" if sys.platform == "darwin" else "/proc/self/fd"
+    macos = sys.platform == "darwin"
+    directory = "/dev/fd" if macos else "/proc/self/fd"
     try:
         candidates = [int(name) for name in os.listdir(directory) if name.isdecimal()]
     except OSError:
+        if macos:
+            # A resource limit does not establish which descriptors are open.
+            raise SystemExit(1) from None
         try:
             limit = os.sysconf("SC_OPEN_MAX")
         except (OSError, ValueError, OverflowError):
@@ -42,8 +47,10 @@ def _close_inherited_descriptors() -> None:
         try:
             if os.get_inheritable(descriptor):
                 os.close(descriptor)
-        except OSError:
-            pass  # not open (the listing's own descriptor is already closed)
+        except OSError as error:
+            if macos and error.errno != EBADF:
+                raise SystemExit(1) from None
+            # The listing may include its own descriptor, which is closed now.
 
 
 if __name__ == "__main__":

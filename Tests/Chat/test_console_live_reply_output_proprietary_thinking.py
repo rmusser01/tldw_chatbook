@@ -25,6 +25,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_provider_gateway import (
@@ -259,7 +260,6 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
         ConsoleEndpointProvenance,
     )
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.base_db import operation_owned_connection
 
     tool_round = _sse(
@@ -342,7 +342,7 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
     monkeypatch.setattr(store, "replace_message_thinking", observed_replace_thinking)
     monkeypatch.setattr(store, "append_stream_chunk", observed_append_chunk)
 
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="t")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="t")
     try:
         with _scripted_hosted_server(
             [

@@ -28,7 +28,7 @@ def test_detached_upgrade_preserves_populated_original_history(
 ):
     from tldw_chatbook.Backup_Recovery.detached_layout import _normalize_sqlite
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V100_SCHEMAS
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V101_SCHEMAS
 
     source = copy_history(tmp_path / "original.db", history, version)
     if history == "checkpoint" and version >= 96:
@@ -63,9 +63,9 @@ def test_detached_upgrade_preserves_populated_original_history(
                 "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
             )
         )
-        assert catalog in CHACHANOTES_V100_SCHEMAS
+        assert catalog in CHACHANOTES_V101_SCHEMAS
         assert restored.execute("SELECT version FROM db_schema_version").fetchone() == (
-            100,
+            101,
         )
         assert restored.execute("PRAGMA foreign_key_check").fetchall() == []
         assert restored.execute(
@@ -224,14 +224,14 @@ def test_shared_subscriptions_and_chachanotes_migrate_together(
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
             4,
         )
-        assert conn.execute("SELECT version FROM db_schema_version").fetchone() == (100,)
+        assert conn.execute("SELECT version FROM db_schema_version").fetchone() == (101,)
         schema = tuple(
             row[0]
             for row in conn.execute(
                 "SELECT sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type,name"
             )
         )
-        assert subscriptions_chachanotes_history(100, schema) == "merged"
+        assert subscriptions_chachanotes_history(101, schema) == "merged"
         assert conn.execute(
             "SELECT name FROM subscriptions WHERE source='https://example.org/feed'"
         ).fetchone() == ("Saved feed",)
@@ -281,7 +281,7 @@ def test_real_manual_note_links_survive_detached_restore(
     assert validation.validate_candidate(owner, candidate, Event(), migrate=True) == ()
     with closing(sqlite3.connect(candidate)) as restored:
         assert restored.execute("SELECT version FROM db_schema_version").fetchone() == (
-            100,
+            101,
         )
     db = CharactersRAGDB(candidate, "read-graph")
     service = NotesInteropService(tmp_path, "graph-owner", global_db_to_use=db)

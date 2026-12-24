@@ -26,6 +26,7 @@ from pathlib import Path
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_blocked_send_recovery import _until
 from Tests.UI.test_console_moonshot_reasoning_reply import (
@@ -45,7 +46,6 @@ from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
@@ -88,7 +88,7 @@ def _relaunch_transcript(
 ) -> list:
     """The transcript a restart rebuilds: fresh handles, production hydration."""
     db = CharactersRAGDB(chat_db_path, "task-34100-3-1-relaunch")
-    agent_db = AgentRunsDB(runs_db_path, client_id="task-34100-3-1-relaunch")
+    agent_db = owned_agent_runs_db(runs_db_path, client_id="task-34100-3-1-relaunch")
     try:
         tree = ChatConversationService(db).get_conversation_tree(
             conversation_id, depth_cap=10_000, root_limit=10_000

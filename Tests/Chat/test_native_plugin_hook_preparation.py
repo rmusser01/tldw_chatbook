@@ -8,6 +8,7 @@ from uuid import uuid4
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.test_hook_permissions import hook_file as _hook_file
 from Tests.Chat.test_console_hook_preparation_demand import _save_hooks
 from Tests.Plugins.conftest import native_console as _native_console
@@ -853,9 +854,8 @@ async def agent_turn_send(rig, tmp_path):
     turn's admission holds sources a service-less observation does not.
     """
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
-    db = AgentRunsDB(tmp_path / "agent-runs.sqlite", client_id="plugin-admission")
+    db = owned_agent_runs_db(tmp_path / "agent-runs.sqlite", client_id="plugin-admission")
     runtime = ConsoleRuntime(app=bound_app(rig.controller))
     runtime.set_chat_store(rig.store)
     bind_runtime_app(rig.controller, runtime)

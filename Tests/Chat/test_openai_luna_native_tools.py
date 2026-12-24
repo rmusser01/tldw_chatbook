@@ -8,6 +8,7 @@ import threading
 import pytest
 import urllib3
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.Agents.agent_models import (
     AgentConfig,
     RunBudget,
@@ -24,7 +25,6 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderResolution,
 )
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.Utils.token_counter import ContextWindowResolution
 
 
@@ -153,7 +153,7 @@ def test_luna_native_function_result_round_trip(tmp_path, monkeypatch, streaming
     )
     registry = ToolCatalogRegistry()
     registry.register_provider(Tools())
-    db = AgentRunsDB(tmp_path / "runs.db", client_id="native-luna")
+    db = owned_agent_runs_db(tmp_path / "runs.db", client_id="native-luna")
     service = AgentService(
         db=db, registry=registry, chat_call=adapter.chat_call, app_config={}
     )

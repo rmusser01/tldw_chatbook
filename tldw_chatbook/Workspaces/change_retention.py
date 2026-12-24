@@ -26,6 +26,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionOwner
 from tldw_chatbook.Workspaces.change_bounds import (
     DEFAULT_RETENTION_DAYS,
     change_review_setting,
@@ -200,6 +201,7 @@ def run_retention_for_app(
     db_path: Path | str,
     *,
     service: ShadowRepoService | None = None,
+    execution_owner: ConsoleExecutionOwner | None = None,
 ) -> PruneReport | None:
     """One maintenance-path retention pass for the production layout.
 
@@ -209,6 +211,7 @@ def run_retention_for_app(
             uses).
         service: Injection seam for tests; defaults to the app's shadow
             service.
+        execution_owner: The App runtime's current physical run-store lease.
 
     Returns:
         The pass report, or ``None`` when there is no runs DB yet, git is
@@ -227,7 +230,7 @@ def run_retention_for_app(
             service = ShadowRepoService()
         if not service.available:
             return None
-        runs_db = AgentRunsDB(runs_path)
+        runs_db = AgentRunsDB(runs_path, execution_owner=execution_owner)
         try:
             return prune_change_history(runs_db, service)
         finally:
@@ -237,3 +240,23 @@ def run_retention_for_app(
     except Exception:  # noqa: BLE001 -- maintenance must never crash the app
         logger.opt(exception=True).warning("change_review: retention pass failed")
         return None
+
+
+def run_retention_with_app_owner(app: object, db_path: str | Path) -> None:
+    """Prune an existing runs store with its Console owner on the worker thread.
+
+    Args:
+        app: Application that owns the Console runtime.
+        db_path: Path to the profile's conversation database.
+    """
+    from tldw_chatbook.Backup_Recovery.activation import execution_scope
+
+    runs_path = Path(db_path).parent / "agent_runs.db"
+    with execution_scope(("db.agent_runs",), runs_path) as allowed:
+        if not allowed or not runs_path.exists():
+            return
+
+        from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
+
+        owner = ensure_console_runtime(app).ensure_execution_owner(runs_path)
+        run_retention_for_app(db_path, execution_owner=owner)

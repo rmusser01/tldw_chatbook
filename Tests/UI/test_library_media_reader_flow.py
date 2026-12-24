@@ -263,12 +263,15 @@ async def test_escape_from_reader_focuses_loaded_row_and_down_advances():
         # movement is synchronous and deterministic; the downstream
         # auto-load-on-arrow is covered by
         # test_arrow_traversal_updates_selection_immediately_but_loads_only_settled_row.
-        next_row_id = str(screen.query_one("#library-media-row-1", Button).media_id)
-        await pilot.press("down")
-        await pilot.pause()
-        assert str(screen.focused.media_id) == next_row_id
-        for media_id in tuple(service.detail_release):
-            service.release(media_id)
+        next_row = screen.query_one("#library-media-row-1", Button)
+        next_row_id, next_backing_id, _ = _row_identity(next_row)
+        try:
+            await pilot.press("down")
+            await pilot.pause()
+            assert str(screen.focused.media_id) == next_row_id
+        finally:
+            # The detail worker can enter after the focus assertion returns.
+            service.release(next_backing_id)
 
 
 async def _load_row_0(screen, service, pilot):

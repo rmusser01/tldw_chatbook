@@ -242,3 +242,8 @@ is explicitly out of scope.
 - [ADR-033: Application Session State Ownership](033-application-session-state-ownership.md)
 - [ADR-055: Library Destructive Action Reversibility](055-library-destructive-action-reversibility-rule.md)
 - [ADR-073: Notes Sync Round-trip and Interoperability Constraints](073-notes-sync-round-trip-and-interoperability-constraints.md)
+
+
+### Existing-marker imported Notes candidate review (ADR-244)
+
+When a completed mobile consolidation adds canonical linked notes after this device already holds the current Notes cutover marker, startup checks the existing Notes store and a constant-row Chat receipt probe on the selected Core owner (without creating a Notes store on the no-receipt path). Already-bound notes in any state are excluded; genuinely new, disjoint linked notes are enrolled only as paused candidates under a 16 MiB materialization allowance without mutating files or activating sync. Refused/overlapping links surface the markup-disabled `import_review_required` warning banner while preserving existing roots, leases, and watchers.

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Chat.test_console_automatic_library_preparation import (
     ConsoleChatStore,
     _PolicyCoordinator,
@@ -34,7 +35,6 @@ from tldw_chatbook.Chat.console_project_instructions import (
 )
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderResolution
 from tldw_chatbook.Chat.rag_scope import RagScope, ScopeItem
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.MCP.permission_store import EffectiveToolState
 from tldw_chatbook.Tools import workspace_file_roots
@@ -112,7 +112,7 @@ async def _project_case(tmp_path, monkeypatch, *, native, automatic=1, access=0)
         ),
     )
     gateway = _ProjectGateway()
-    runs = AgentRunsDB(tmp_path / "runs.sqlite", client_id="guidance")
+    runs = owned_agent_runs_db(tmp_path / "runs.sqlite", client_id="guidance")
     bridge = ConsoleAgentBridge(
         agent_runs_db=runs, store=store, provider_gateway=gateway
     )

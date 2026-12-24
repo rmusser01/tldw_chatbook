@@ -487,9 +487,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
 ):
     path = tmp_path / "legacy.sqlite"
     before = _legacy_native76(path, dictionary=dictionary, subscriptions=subscriptions)
-    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V100_SCHEMAS
+    from tldw_chatbook.DB.recovery_core_schema import CHACHANOTES_V101_SCHEMAS
     from tldw_chatbook.DB.recovery_operations import (
-        _SUBSCRIPTIONS_MERGED_V100_SCHEMAS,
+        _SUBSCRIPTIONS_MERGED_V101_SCHEMAS,
     )
 
     # The current lineage lists the two repaired-77 catalogs, then the two
@@ -499,9 +499,9 @@ def test_legacy_native76_upgrade_preserves_exact_receipts(
     catalog = tuple(
         (sql,)
         for sql in (
-            _SUBSCRIPTIONS_MERGED_V100_SCHEMAS[2 * native]
+            _SUBSCRIPTIONS_MERGED_V101_SCHEMAS[2 * native]
             if subscriptions
-            else CHACHANOTES_V100_SCHEMAS[native]
+            else CHACHANOTES_V101_SCHEMAS[native]
         )
     )
     for _ in range(2):
@@ -579,13 +579,13 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
 ):
     import hashlib
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V100_SCHEMAS,
+        CHACHANOTES_V101_SCHEMAS,
         _CHAT_DICTIONARIES_INITIAL_TRIGGER,
         _CHAT_DICTIONARIES_UPDATED_TRIGGER,
     )
     from tldw_chatbook.DB.recovery_operations import (
         _SUBSCRIPTIONS_CLOCK_PREDECESSORS,
-        _SUBSCRIPTIONS_MERGED_V100_SCHEMAS,
+        _SUBSCRIPTIONS_MERGED_V101_SCHEMAS,
     )
 
     path = tmp_path / "capture.sqlite"
@@ -614,10 +614,10 @@ def test_v77_constructor_catalog_matches_exact_native76_capture(
             next(
                 clocked
                 for clocked, predecessor in _SUBSCRIPTIONS_CLOCK_PREDECESSORS.items()
-                if predecessor == _SUBSCRIPTIONS_MERGED_V100_SCHEMAS[1]
+                if predecessor == _SUBSCRIPTIONS_MERGED_V101_SCHEMAS[1]
             )
             if subscriptions
-            else CHACHANOTES_V100_SCHEMAS[0]
+            else CHACHANOTES_V101_SCHEMAS[0]
         )
         if dictionary:
             expected = tuple(
@@ -813,7 +813,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
         _shipped76,
     )
     from tldw_chatbook.DB.recovery_core_schema import (
-        CHACHANOTES_V100_SCHEMAS,
+        CHACHANOTES_V101_SCHEMAS,
         CHACHANOTES_DICTIONARY_UPDATE_SCHEMA,
     )
 
@@ -904,7 +904,7 @@ def test_populated_legacy_queue_paths_are_lossless(tmp_path, dictionary, route):
             assert catalog == (
                 CHACHANOTES_DICTIONARY_UPDATE_SCHEMA
                 if dictionary
-                else CHACHANOTES_V100_SCHEMAS[0]
+                else CHACHANOTES_V101_SCHEMAS[0]
             )
             assert db._get_db_version(connection) == CURRENT
             assert not connection.execute("PRAGMA foreign_key_check").fetchall()
@@ -1043,8 +1043,9 @@ def test_repaired77_false_native76_constructor_refuses(
         db = SubscriptionsDB(tmp_path / "false76.sqlite")
         db.close()
     path = tmp_path / "false76.sqlite"
-    db = CharactersRAGDB(path, client_id="fresh77")
-    try:
+    # A relabelled current database contains mobile receipts and is rejected
+    # by preview preflight before the v76 receipt catalog can be inspected.
+    with chachanotes_db_at_version(path, 77, client_id="fresh77") as db:
         connection = db.get_connection()
         if dictionary:
             connection.execute("DROP TRIGGER chat_dictionaries_au")
@@ -1054,8 +1055,6 @@ def test_repaired77_false_native76_constructor_refuses(
             (CharactersRAGDB._SCHEMA_NAME,),
         )
         connection.commit()
-    finally:
-        db.close_connection()
     with closing(sqlite3.connect(path)) as connection:
         before = tuple(connection.iterdump())
     with pytest.raises(SchemaError, match="unsupported native receipt catalog"):

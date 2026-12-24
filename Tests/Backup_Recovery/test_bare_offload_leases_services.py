@@ -1004,15 +1004,20 @@ class _PoolUser:
 
 
 @pytest.mark.asyncio
-async def test_rag_media_keyword_pool_retires_on_local_pause(tmp_path, local_root):
+@pytest.mark.parametrize("maintenance_closed", [False, True])
+async def test_rag_media_keyword_pool_retires_on_local_pause(
+    tmp_path, local_root, monkeypatch, maintenance_closed
+):
     """Library RAG search: the FTS pool's own thread keeps a Media connection.
 
     The pool is not the default executor and is kept warm between searches by
     design (TASK-38714), so a wrap would close it after every search. A local
     pause retires it instead (review r1 F4/F3/g24-TE-1), and the next search
-    builds a fresh pool.
+    builds a fresh pool. The close must also run once maintenance has refused
+    new searches (PR #3345), or the connection stays open and is forgotten.
     """
     from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+    from tldw_chatbook.RAG_Search.simplified import db_connection_pool as pools
     from tldw_chatbook.RAG_Search.simplified.db_connection_pool import (
         get_connection_pool,
         pool_executor,
@@ -1035,9 +1040,11 @@ async def test_rag_media_keyword_pool_retires_on_local_pause(tmp_path, local_roo
             "the pool thread should hold its warm connection between searches"
         )
 
+        monkeypatch.setattr(pools.maintenance, "_closed", maintenance_closed)
         assert _local_pause_drains_for(media), (
             "a backup's local pause could not drain the RAG FTS pool"
         )
+        monkeypatch.setattr(pools.maintenance, "_closed", False)
 
         fresh = get_connection_pool(str(path), user=user)
         assert fresh is not pool

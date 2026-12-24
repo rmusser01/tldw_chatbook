@@ -187,9 +187,12 @@ class NotesSyncRuntimeSnapshot:
     status: str
     next_action: str
     roots: tuple[NotesSyncRootRuntimeSnapshot, ...] = ()
+    import_review_required: bool = False
 
     def __post_init__(self) -> None:
         _validate_projection(self.status, self.next_action)
+        if type(self.import_review_required) is not bool:
+            raise TypeError("import_review_required must be a bool")
         if type(self.roots) is not tuple or any(
             type(root) is not NotesSyncRootRuntimeSnapshot for root in self.roots
         ):

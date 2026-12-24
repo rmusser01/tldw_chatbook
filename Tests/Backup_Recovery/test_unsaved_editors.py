@@ -7,6 +7,7 @@ from textual import events
 from textual.screen import ModalScreen, Screen
 from textual.widgets import Checkbox, Input, Static, TextArea
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.private_profile import private_profile_test
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
@@ -2305,10 +2306,9 @@ def _panel_host(panel):
 async def test_agents_panel_forms_count_until_saved_or_reloaded(tmp_path):
     from textual.widgets import Button, Input, Select
 
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Widgets.settings_agents_panel import AgentsSettingsPanel
 
-    database = AgentRunsDB(tmp_path / "agent_runs.db", client_id="test")
+    database = owned_agent_runs_db(tmp_path / "agent_runs.db", client_id="test")
     panel = AgentsSettingsPanel(app_instance=None, runs_db=database)
     try:
         async with _panel_host(panel).run_test(size=(160, 50)) as pilot:

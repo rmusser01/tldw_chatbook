@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Agents.workflow_support import make_workflow_request, plan_data
 from Tests.Chat.test_automatic_provider_budget import resolution, response
 from tldw_chatbook.Agents.workflow_models import WorkflowPlan, WorkflowTaskResult
@@ -27,7 +28,6 @@ from tldw_chatbook.Chat.console_workflow_runs import (
     _accept_workflow_phase,
     native_workflow_qualified,
 )
-from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
@@ -43,7 +43,7 @@ async def native_host(tmp_path, monkeypatch, request):
     plan_edit = getattr(request, "param", None)
     monkeypatch.setenv("TLDW_AGENTS_WORKFLOW_RUNS_ENABLED", "true")
     monkeypatch.setenv("TLDW_AGENTS_AUTOWAKE_ENABLED", "false")
-    db = AgentRunsDB(tmp_path / "runs.db")
+    db = owned_agent_runs_db(tmp_path / "runs.db")
     chat = CharactersRAGDB(tmp_path / "chat.db", "workflow")
     workspace_db = WorkspaceDB(tmp_path / "workspaces.db")
     registry = LocalWorkspaceRegistryService(workspace_db)

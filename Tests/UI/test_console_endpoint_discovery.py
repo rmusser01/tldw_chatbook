@@ -1053,6 +1053,10 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
         provider_connection_evidence,
     )
 
+    from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
+        ConsoleReadinessConfigProjection,
+    )
+
     harness = _ConsoleFlowHarness(_persisted_console_app())
     async with harness.run_test(size=(211, 44)) as pilot:
         console = harness.screen
@@ -1060,6 +1064,11 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
         # The summary mounts before attach and the first credential pass finish.
         await _wait_for_console_quiet(pilot, console)
         console._stop_console_credential_poll_timer()
+        # Startup can outlast the checked display snapshot. A deferred control
+        # bar leaves the poll gate open, so measure the warm path only after
+        # the real projection is current. The cold path is exercised below.
+        projection = ConsoleReadinessConfigProjection.for_screen(console)
+        assert await projection.warm()
         console._poll_console_credential_readiness()
         refreshes = []
         real_sync = console._sync_console_settings_summary
@@ -1093,6 +1102,9 @@ async def test_shared_evidence_change_refreshes_the_console_once(request):
         for _ in range(3):
             console._poll_console_credential_readiness()
         assert len(refreshes) == 1  # Counted before any other tick can run.
+        assert console._console_credential_snapshot[2] == provider_connection_evidence(
+            harness
+        ).version
 
         await pilot.pause()
         assert _rail_text(console, "#console-settings-readiness-row") == (

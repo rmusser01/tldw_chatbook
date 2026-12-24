@@ -59,10 +59,13 @@ from tldw_chatbook.Widgets.Console.console_system_prompt_modal import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-AGENTIC_TERMINAL = (
-    REPO_ROOT / "tldw_chatbook" / "css" / "components" / "_agentic_terminal.tcss"
+CSS_ROOT = REPO_ROOT / "tldw_chatbook" / "css"
+SYSTEM_PROMPT_SOURCE_STYLESHEETS = (
+    CSS_ROOT / "components" / "_agentic_terminal.tcss",
+    CSS_ROOT / "features" / "_console.tcss",
+    CSS_ROOT / "features" / "_console_panels.tcss",
 )
-BUNDLED_STYLESHEET = REPO_ROOT / "tldw_chatbook" / "css" / "tldw_cli_modular.tcss"
+BUNDLED_STYLESHEET = CSS_ROOT / "tldw_cli_modular.tcss"
 
 NO_SYSTEM_PART_COPY = 'Prompt "NoSystem" has no system part.'
 NAME_IN_USE_COPY = "Name already in use — pick another or open the existing prompt."
@@ -163,6 +166,8 @@ async def test_console_rail_system_line_click_opens_editor_modal():
     async with host.run_test(size=(180, 70)) as pilot:
         console = host.screen_stack[-1]
         baseline_depth = len(host.screen_stack)
+        if not console._current_console_rail_state().model_open:
+            console._toggle_console_rail_section("model")
         await _wait_for_selector(console, pilot, "#console-rail-system-line")
 
         rail_body = console.query_one("#console-left-rail-body")
@@ -170,7 +175,7 @@ async def test_console_rail_system_line_click_opens_editor_modal():
         rail_body.scroll_to_widget(system_line, animate=False)
         await pilot.pause(0.1)
 
-        await pilot.click("#console-rail-system-line")
+        assert await pilot.click("#console-rail-system-line")
         await pilot.pause(0.2)
 
         assert len(host.screen_stack) == baseline_depth + 1
@@ -275,6 +280,7 @@ async def test_console_system_bare_command_opens_editor_with_current_text():
         # Applied, the command has run: it leaves an empty composer, the same
         # as a sent message (TASK-33628.20, owner decision 2026-11-12).
         modal.query_one(f"#{TEXT_AREA_ID}", TextArea).text = "Answer briefly."
+        await _wait_for_selector(modal, pilot, f"#{APPLY_BUTTON_ID}")
         modal.query_one(f"#{APPLY_BUTTON_ID}", Button).press()
         await pilot.pause(0.2)
         assert len(host.screen_stack) == baseline_depth
@@ -995,15 +1001,13 @@ def _css_block(text: str, selector: str) -> str:
 
 
 def test_system_prompt_modal_and_rail_line_css_pinned_in_source_and_bundle():
-    """The modal/rail-line ids/classes must be styled in BOTH the module
-    source (``_agentic_terminal.tcss``) and the generated bundle
-    (``tldw_cli_modular.tcss``) -- proves ``build_css.py`` was re-run after
-    the source edit, mirroring ``test_console_prompt_picker.py``'s dual-file
-    CSS-parity discipline for this feature branch."""
-    agentic_terminal = AGENTIC_TERMINAL.read_text(encoding="utf-8")
+    """The modal and rail selectors must appear in source and the bundle."""
+    source_styles = "\n".join(
+        path.read_text(encoding="utf-8") for path in SYSTEM_PROMPT_SOURCE_STYLESHEETS
+    )
     bundled_stylesheet = BUNDLED_STYLESHEET.read_text(encoding="utf-8")
 
-    for text in (agentic_terminal, bundled_stylesheet):
+    for text in (source_styles, bundled_stylesheet):
         for selector in (
             "ConsoleSystemPromptModal {",
             "#console-system-prompt-modal {",

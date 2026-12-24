@@ -49,6 +49,7 @@ EPHEMERAL_ORIGIN_KEY = "_chatbook_ephemeral_origin"
 # own provider row after the user's turn, traced as a ``hook_context`` component
 # (TASK-33620.1.18.1.9). Stripped with the key before any provider sees the row.
 RUN_HOOK_CONTEXT_ORIGIN = "run_hook_context"
+PROJECT_INSTRUCTION_ROW_KEY = "_chatbook_project_instruction_row_key"
 
 _MAX_PAYLOAD_BYTES = 8 * 1024 * 1024
 _MAX_ROUNDS = 128

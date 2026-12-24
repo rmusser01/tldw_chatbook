@@ -535,7 +535,11 @@ async def test_catalog_plugin_admission_rechecks_retained_catalog_bytes(
 async def test_direct_git_acquired_review_update_and_recovery_keep_original_origin(
     source_stack, native_package, tmp_path
 ):
-    from Tests.Plugins.acquisition_process_support import git, repository
+    from Tests.Plugins.acquisition_process_support import (
+        acquisition_failure_diagnostic,
+        git,
+        repository,
+    )
     from tldw_chatbook.Plugins.git_source import select_local_source
     from tldw_chatbook.Plugins.source_service import SourceService
 
@@ -559,7 +563,8 @@ async def test_direct_git_acquired_review_update_and_recovery_keep_original_orig
     file.write_text(file.read_text() + "\nDirect update.\n")
     git(root, "add", ".")
     git(root, "commit", "-m", "update fixture")
-    candidate = (await sources.check_updates(review.installation_id))[0]
+    with acquisition_failure_diagnostic():
+        candidate = (await sources.check_updates(review.installation_id))[0]
     assert candidate.acquisition_reference.repository == str(root)
     assert candidate.acquisition_reference.commit != acquired.commit
     update = await sources.review_update(review.installation_id, candidate)

@@ -41,7 +41,6 @@ from tldw_chatbook.Chat.citation_trace_identity import (
     LocalCitationIdentityContext,
     TraceNamespace,
     cache_owner_idempotency_key,
-    fingerprint_bearing_rows_exist,
     load_fingerprint_codec,
     local_trace_namespace,
     message_owner_idempotency_key,
@@ -58,6 +57,7 @@ from tldw_chatbook.Chat.citation_trace_models import (
     TraceOrigin,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.citation_fingerprint_policy import fingerprint_bearing_rows_exist
 
 if TYPE_CHECKING:
     from tldw_chatbook.Chat.citation_artifact_ownership import (

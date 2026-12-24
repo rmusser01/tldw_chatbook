@@ -109,7 +109,10 @@ async def test_turn_refused_before_its_echo_releases_the_row_and_offers_recovery
             await pilot.pause()
             settled = paint_state(host)
             assert not settled.user_row and not settled.sending, settled
-            assert not settled.run_chip and settled.header_idle, settled
+            assert not settled.run_chip, settled
+            # The header is the control bar's, not the transcript's: at load ~50
+            # it went idle 0.6 to 1 s after the row had gone (2 runs in 10).
+            await until(lambda: paint_state(host).header_idle)
             # Dev's TASK-33621.2 shelf states the refusal: "Not sent: <reason>".
             shelf = turn_recovery_label(REFUSAL)
             assert shelf.startswith("Not sent: Hook admission refused"), shelf

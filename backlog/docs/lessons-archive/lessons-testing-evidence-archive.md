@@ -28373,3 +28373,13 @@ Both the frozen original and the optimized trace accepted the pair under
 
 **Practice.** For this boundary, exercise an unsupported version for the
 refusal and keep an accepted mixed-version case to pin compatibility.
+
+## Let the first scheduled sync poll finish before measuring typing
+
+Both storage checks on PR #3345 counted one SQLite helper during a 24-key
+burst. The six recorded frames ended at the database connection. A longer
+stack showed the Notes deletion poll opening the library on a worker, even
+on an unlinked profile. Moving the timer into the burst reproduced both
+failures locally. Wait for the real first poll to finish before seeding
+the transcript. Its activity flag is absent before the first poll, so a
+missing flag cannot establish completion.

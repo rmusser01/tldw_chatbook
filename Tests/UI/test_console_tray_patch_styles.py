@@ -269,7 +269,28 @@ async def _remount(host, pilot, state) -> ConsoleWorkspaceContextTray:
         state, content="conversations", id="console-workspace-context"
     )
     await host.mount(host.tray)
-    return await _settled_tray(host, pilot)
+    tray = await _settled_tray(host, pilot)
+    # The width latch flips before Textual delivers the relabel recompose.
+    # Wait for its published rows and their fitted geometry before sampling.
+    for _ in range(40):
+        if (
+            tray._row_width_measured
+            and not tray.recompose_in_flight
+            and not tray._layout_required
+            and tray.has_current_publication()
+        ):
+            browser = tray.query_one("#console-workspace-conversations")
+            if 0 < browser.virtual_region.height and (
+                browser.virtual_region.bottom == tray.region.height
+            ):
+                break
+        await pilot.pause()
+    else:
+        pytest.fail(
+            "The remounted tray did not publish and fit its measured-width rows"
+        )
+    assert tray._row_width_measured and not tray.recompose_in_flight
+    return tray
 
 
 async def test_browser_paint_deltas_match_a_rebuild(monkeypatch) -> None:

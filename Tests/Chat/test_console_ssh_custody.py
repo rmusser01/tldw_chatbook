@@ -14,6 +14,7 @@ import psutil
 import pytest
 import toml
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from Tests.Backup_Recovery.restart_observation import _kill_tree, _wait_while_busy
 from Tests.Chat.test_native_v2_command_events import until
 from Tests.Chat.test_native_v2_mcp_events import (
@@ -59,7 +60,6 @@ async def ssh_console(mcp_case, hook_file, monkeypatch, tmp_path, request):
     from tldw_chatbook import config
     from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
     from tldw_chatbook.Tools import remote_workspace_transport as transport
 
@@ -200,7 +200,7 @@ async def ssh_console(mcp_case, hook_file, monkeypatch, tmp_path, request):
                 yield "read complete"
 
     gateway = Gateway()
-    database = AgentRunsDB(tmp_path / "console-runs.sqlite", client_id="ssh-custody")
+    database = owned_agent_runs_db(tmp_path / "console-runs.sqlite", client_id="ssh-custody")
     bridge = ConsoleAgentBridge(
         agent_runs_db=database,
         store=rig.store,

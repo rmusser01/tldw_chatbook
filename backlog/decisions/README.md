@@ -9,7 +9,9 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | ADR | Status | Decision |
 | --- | --- | --- |
 | [ADR-401](401-converge-native-sync-schema-histories.md) | Accepted | Recognize both installed Notes and Chat histories before native upgrade or detached restore. |
-| [ADR-377](377-production-sync-owner-transactions.md) | Accepted | Product-store ownership for two-way Sync v2. |
+| [ADR-377](377-windows-textual-timer-waits-use-the-event-loop.md) | Accepted | Use the event loop for Windows Textual timer waits. |
+| [ADR-414](414-production-sync-owner-transactions.md) | Accepted | Product-store ownership for two-way Sync v2. |
+| [ADR-429](429-static-typecheck-gate.md) | Accepted | Enforce per-file mypy baselines and reject syntax errors. |
 | [ADR-378](378-native-chat-attachments-and-managed-media-originals.md) | Proposed | Native Chat attachments and managed Library Media originals. |
 | [ADR-380](380-editable-personal-collections-and-reviewed-import.md) | Accepted | Editable personal collections and reviewed import from the original legacy library. |
 | [ADR-379](379-reading-list-content-sync.md) | Accepted | Separately enroll Reading List content, resolve scoped links and verify explicitly kept copies. |
@@ -260,7 +262,6 @@ Do not reuse numbers.
 | [ADR-286](286-console-prompt-mix-ins.md) | Accepted | Add literal Before/After Mix-in library artifacts through the existing composer Prompts button, with chat-owned selections, exact retry snapshots and current-send-only caching semantics. |
 
 | [ADR-358: Bug report evidence and sharing](358-bug-report-evidence-and-sharing.md) | Accepted for implementation planning | Copy one bounded, user-reviewed Markdown report from retained logs and governed Console evidence, with diagnostic facts by default and redacted tool content only by opt-in. |
-
 | [ADR-359](359-isolated-self-hosted-ci-runners.md) | Accepted; host qualified | Separate disposable local CI test/control pools, repository-scoped registration and hosted rollback. |
 | [ADR-376](376-writing-destination-and-two-mode-harness.md) | Accepted | Promote `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS`, use two CSS-switched modes on one mounted `WritingScreen`, and amend ADR-071 with a duck-typed screen-local `handle_focus_toggle()` hook for `ctrl+shift+f`. |
 | [ADR-417](417-writing-background-helpers-and-quiet-inbox.md) | Accepted | Persist Writing background helper jobs in `writing.local` (`v0 → v1` schema + `recovery.py` migration) and run bounded read-only Research/Character/World-Info/Custom helpers through an app-lived, review-first `WritingHelperRuntime` Quiet Inbox. |

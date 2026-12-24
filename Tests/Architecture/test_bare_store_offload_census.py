@@ -1759,6 +1759,8 @@ EXACT_REASONS = frozenset({RETIRES_OWN_HANDLE, NOT_USER_REACHABLE})
 # never by line number. Every entry carries its reason and a pointer.
 ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
     # The callable retires its own handle (the mechanism is named).
+    ("RAG_Search/simplified/db_connection_pool.py", "PoolMaintenance._maintenance_drain", "close_all_pools"): (
+        RETIRES_OWN_HANDLE, "closes every pool's Media connection on that pool's own thread and opens none (db_connection_pool.py _retire_pool)"),
     ("Backup_Recovery/profile_open.py", "acknowledge_mounted", "_check_local_content"): (
         RETIRES_OWN_HANDLE, "worker_databases() closes each Library source DB handle this read opened (Backup_Recovery/local_content_lifetime.py worker_databases)"),
     ("Chat/chat_conversation_scope_service.py", "ChatConversationScopeService.list_conversations", "list_and_close"): (
@@ -2033,6 +2035,12 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         RETIRES_OWN_HANDLE, "_read runs it inside owned_goal_storage, operation_owned_connection on each goal database (Agents/activation.py owned_goal_storage)"),
     ("Chat/console_workflow_preparation.py", "_PreparedWorkflowReply.run_planning", "invoke"): (
         RETIRES_OWN_HANDLE, "invoke runs inside owned_goal_storage and _planning_storage_return (Chat/console_workflow_preparation.py run_planning.invoke)"),
+    ("Chat/console_received_dispatch.py", "resolve_received_provider", "current_gateway"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_received_dispatch.py resolve_received_provider.current_gateway)"),
+    ("Chat/console_tool_surface_preview.py", "owned_preflight_tool_surface", "current"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_tool_surface_preview.py owned_preflight_tool_surface.current)"),
+    ("Chat/console_workflow_preparation.py", "_PreparedWorkflowReply._read_planning", "self._planning_return_source"): (
+        NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_workflow_preparation.py _planning_return_source)"),
     ("Chat/console_workflow_preparation.py", "_PreparedWorkflowReply.run_planning", "self._planning_return_source"): (
         NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (Chat/console_workflow_preparation.py _planning_return_source)"),
     ("Chat/console_workflow_runs.py", "_accept_remaining_workflow_phase", "settle_unused"): (
@@ -2952,15 +2960,9 @@ RESEARCH_MODULES: tuple[str, ...] = (
     "Research_Workspace/local_adapter.py",
     "UI/Screens/research_workspace_screen.py",
 )
+# Every offload in Research_Workspace/local_adapter.py goes through call_local
+# (runtime_producer_lifetime.call_research_local), which wraps it itself.
 RESEARCH_EXEMPT: dict[tuple[str, str, str], str] = {
-    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter.list_workspaces", "self._service.list_workspaces"):
-        "the registry reads under operation_owned_connection (TASK-34661 AC#5; Workspaces/registry_service.py list_workspaces)",
-    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter.get_workspace", "self._service.get_workspace"):
-        "the registry reads under operation_owned_connection (TASK-34661 AC#5; Workspaces/registry_service.py get_workspace)",
-    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter.duplicate_workspace", "self._service.get_workspace"):
-        "the registry reads under operation_owned_connection (TASK-34661 AC#5; Workspaces/registry_service.py get_workspace)",
-    ("Research_Workspace/local_adapter.py", "LocalResearchWorkspaceAdapter._reconcile_quick_note_receipts", "list_receipts_in_worker"):
-        "list_receipts_in_worker reads under operation_owned_connection (Research_Workspace/local_adapter.py)",
     ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._apply_catalog_state", "self.overlay_store.load"):
         "the presentation overlay is a file store (Research_Workspace/overlay_store.py)",
     ("UI/Screens/research_workspace_screen.py", "ResearchWorkspaceScreen._reload_overlay_after_conflict", "store.load"):

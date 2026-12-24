@@ -507,33 +507,6 @@ class KeyringCitationFingerprintKeyProvider:
         return "KeyringCitationFingerprintKeyProvider(keyring_backend=<redacted>)"
 
 
-def fingerprint_bearing_rows_exist(connection: Any) -> bool:
-    """Return whether rows of this ChaChaNotes database depend on its key.
-
-    The database names a key from the start, but the app only makes one, under a
-    new name, at its first use. Without such rows replacing the key is safe, and
-    a backup without it is complete.
-    """
-
-    row = connection.execute(
-        """
-        SELECT
-          EXISTS(SELECT 1 FROM rag_message_trace_owners)
-          OR EXISTS(SELECT 1 FROM rag_payload_tombstones)
-          OR EXISTS(SELECT 1 FROM rag_legacy_migration_journal)
-          OR EXISTS(
-            SELECT 1 FROM rag_citation_traces
-            WHERE origin = 'imported' OR import_package_fingerprint IS NOT NULL
-          )
-          OR EXISTS(
-            SELECT 1 FROM rag_evidence_snapshots
-            WHERE content_hash IS NOT NULL OR comparison_fingerprint IS NOT NULL
-          )
-        """
-    ).fetchone()
-    return bool(row[0])
-
-
 def load_fingerprint_codec(
     provider: CitationFingerprintKeyProvider,
     fingerprint_key_id: str,
@@ -561,7 +534,6 @@ __all__ = [
     "LocalCitationIdentityContext",
     "TraceNamespace",
     "cache_owner_idempotency_key",
-    "fingerprint_bearing_rows_exist",
     "imported_trace_namespace",
     "imported_trace_idempotency_key",
     "load_fingerprint_codec",
