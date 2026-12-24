@@ -594,8 +594,9 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 3. **Open an evidence hit** — press **Open** on its row; you jump straight
    to that item's editor or viewer in Library. Focus lands on
    **Return to results** at the top: press Enter to come back to the same card,
-   then open the next one to compare, or Tab to go on into the item. The
-   button goes away once you choose another section or leave Library.
+   then open the next one to compare, or Shift+Tab to go on into the item.
+   **F6** stops on the button too, so you can get back to it from inside the
+   item. It goes away once you choose another section or leave Library.
 4. **Send evidence to Console** — press **Select evidence** on the best
    row, then the inline **Use in Console** (or press `u`). Console opens
    with "Review evidence in Console" staged.

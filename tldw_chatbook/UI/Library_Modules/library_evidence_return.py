@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from textual import on
-from textual.binding import Binding
 from textual.widgets import Button, Input
 
 from ...Library.library_rag_state import library_rag_enter_label
@@ -21,6 +20,7 @@ from ...Library.library_shell_state import (
     LIBRARY_ROW_BROWSE_PROMPTS,
     LIBRARY_ROW_BROWSE_SEARCH,
 )
+from ...Widgets.workbench_focus import WorkbenchPaneTarget
 from .screen_support_types import LibraryEntryReconcileResult
 
 if TYPE_CHECKING:
@@ -84,14 +84,6 @@ class EvidenceReturn:
 class _ReturnButton(Button):
     """The one "Return to results" control; its owner does the work."""
 
-    # It sits above every pane, so "previous" is the last one: the open item.
-    # Plain Tab order would start again at the header and the rail.
-    BINDINGS = [
-        Binding(
-            "tab", "screen.focus_previous_workbench_pane", "Into the item", show=False
-        )
-    ]
-
     def __init__(self, owner: EvidenceReturns) -> None:
         super().__init__("Return to results", id="library-return-results", compact=True)
         self._owner = owner
@@ -125,6 +117,18 @@ class EvidenceReturns:
     def has_focus(self) -> bool:
         """Whether the way back holds focus, which a late load must not take."""
         return isinstance(self.screen.focused, _ReturnButton)
+
+    def f6_stops(
+        self, panes: tuple[WorkbenchPaneTarget, ...]
+    ) -> tuple[WorkbenchPaneTarget, ...]:
+        """Add the way back to the F6 cycle while it is offered.
+
+        A note keeps Tab to itself, so F6 is the short key route out of one.
+        """
+        if not self.is_current:
+            return panes
+        button_id = "library-return-results"
+        return (WorkbenchPaneTarget(button_id, (button_id,)), *panes)
 
     def button(self) -> Button:
         """Build the control for a compose of the Library screen."""
@@ -197,7 +201,8 @@ class EvidenceReturns:
         ):
             index, result_id = evidence
             self.set(EvidenceReturn(authority, result_id, index, scroll_y, generation))
-            # One rule for every source type: Enter goes back, Tab goes on in.
+            # One rule for every source type: Enter goes back. The button leads the
+            # Tab order, so Shift+Tab goes on into the item at its far end.
             screen.call_after_refresh(self._focus_button)
 
     def _focus_button(self) -> None:
