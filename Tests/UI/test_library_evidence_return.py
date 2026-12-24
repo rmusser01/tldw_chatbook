@@ -165,6 +165,8 @@ async def test_return_refuses_a_changed_authority(request):
     """Another profile's Library must not reopen this one's evidence."""
     app, search = _two_hit_app()
     host = LibraryGlobalKeyProductionCSSHarness(app)
+    # Textual forgets a toast after 5 s; one key press can take that long.
+    host.NOTIFICATION_TIMEOUT = 60
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _search(host, pilot)
         button = await _open(screen, pilot, 0)
@@ -598,6 +600,7 @@ async def test_a_vanished_card_says_so_and_lands_on_the_query(request):
     """Results that changed meanwhile are named, not silently skipped."""
     app, _ = _two_hit_app()
     host = LibraryGlobalKeyProductionCSSHarness(app)
+    host.NOTIFICATION_TIMEOUT = 60  # as above: a slow key press outlives a toast
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _search(host, pilot)
         await _open(screen, pilot, 1)
