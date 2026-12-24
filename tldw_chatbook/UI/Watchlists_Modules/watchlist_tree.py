@@ -377,6 +377,8 @@ class WatchlistTree(Vertical):
         self._source_cache: dict[int, list[Mapping[str, Any]]] = {}
         # What the user changed on THIS tree, by reactive name. A rebuild reads
         # it because the change messages reach the screen later (TASK-48460).
+        # Never cleared, so it outranks the screen's copy while this tree is
+        # mounted: a reset on the screen side must also reach the tree.
         self.user_view: dict[str, Any] = {}
         # `set_reactive`, not plain assignment: both reactives are
         # `recompose=True`, so assigning here would queue a recompose of a

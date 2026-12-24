@@ -3984,11 +3984,11 @@ async def test_rail_rebuild_keeps_tree_changes_the_screen_has_not_heard_yet():
 
 @pytest.mark.asyncio
 async def test_rail_rebuild_prefers_the_screen_over_a_tree_nobody_changed():
-    """A mounted tree can be older than the screen's copy, or blank on purpose.
+    """A mounted tree can be older than the screen's copy.
 
-    A rail reopened while a change message was in flight, and a rail built for
-    Read recovery, both show less than the screen knows. The rebuild that
-    follows must restore the screen's copy, not repeat what is mounted.
+    A rail reopened while a change message was in flight shows less than the
+    screen knows. The rebuild that follows must restore the screen's copy, not
+    repeat what is mounted.
     """
     app = _build_test_app()
     app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
@@ -4005,6 +4005,27 @@ async def test_rail_rebuild_prefers_the_screen_over_a_tree_nobody_changed():
         assert rebuilt.expanded == frozenset({1})
         assert rebuilt.expanded_root_kinds == frozenset({"all"})
         assert rebuilt.active_tag == "ai"
+
+
+@pytest.mark.asyncio
+async def test_a_recovery_rail_stays_blank_but_the_unheard_change_is_kept():
+    """Read recovery blanks the rail; what the user opened returns after it."""
+    app = _build_test_app()
+    app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.2)
+        screen = host.screen_stack[-1]
+        assert screen.active_section == "items"
+        screen.query_one("#wl-tree", WatchlistTree).expanded = frozenset({1})
+
+        screen._read_recovery_active = True
+        during = screen._build_tree_pane()
+        screen._read_recovery_active = False
+        after = screen._build_tree_pane()
+
+        assert during.expanded == frozenset()
+        assert after.expanded == frozenset({1})
 
 
 @pytest.mark.asyncio
