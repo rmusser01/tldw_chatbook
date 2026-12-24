@@ -4362,13 +4362,6 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "7d72630284001aca2ae5",
-      "owner": "TASK-494",
-      "path": "tldw_chatbook/UI/Watchlists_Modules/briefing_choices.py",
-      "reason": "remaining Chatbook production diagnostic owner"
-    },
-    {
       "call_count": 2,
       "diagnostic_digest": "7ca938e68ff043587930",
       "owner": "TASK-494",
@@ -4380,6 +4373,13 @@
       "diagnostic_digest": "e80d55aaec6bd5fdf922",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Watchlists_Modules/article_transfer.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "7d72630284001aca2ae5",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Watchlists_Modules/briefing_choices.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
