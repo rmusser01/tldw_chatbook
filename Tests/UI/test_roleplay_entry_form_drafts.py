@@ -43,6 +43,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_dictionary_detail import (
     DictionaryVersionRevertRequested,
     PersonasDictionaryDetailWidget,
 )
+from tldw_chatbook.Widgets.Persona_Widgets.personas_messages import EntryDraftAtRisk
 
 pytestmark = [
     pytest.mark.bootstrap_profile,
@@ -798,54 +799,102 @@ async def test_in_item_question_leaves_the_settings_draft_alone(
         assert name.value == "Renamed" and detail.has_unsaved_settings
 
 
+def _status(ui):
+    return str(ui.screen.query_one(f"#personas-{ui.prefix}-status", Static).renderable)
+
+
+async def _until(predicate):
+    # Not wait_until: the pilot waits for the screen, which may be busy storing.
+    deadline = time.monotonic() + 60
+    while not predicate():
+        assert time.monotonic() < deadline
+        await asyncio.sleep(0.02)
+
+
+def _hold(ui, monkeypatch, operation):
+    """Hold the next ``operation`` until the returned release is set."""
+    started, release = threading.Event(), threading.Event()
+    if ui.kind == "lore":
+        name = {"add": "create", "update": "update"}[operation]
+        store = getattr(WorldBookManager, f"{name}_world_book_entry")
+
+        def held(*args, **kwargs):
+            started.set()
+            assert release.wait(120)
+            return store(*args, **kwargs)
+
+        monkeypatch.setattr(WorldBookManager, f"{name}_world_book_entry", held)
+    else:
+        service = ui.screen._dictionary_scope_service()
+        store = getattr(service, f"{operation}_entry")
+
+        async def held(*args, **kwargs):
+            started.set()
+            assert await asyncio.to_thread(release.wait, 120)
+            return await store(*args, **kwargs)
+
+        monkeypatch.setattr(service, f"{operation}_entry", held)
+    return started, release
+
+
+async def _leave_a_failed_delete_reload(ui, monkeypatch):
+    """Delete the first dictionary entry, but keep the old rows on screen."""
+    service = ui.screen._dictionary_scope_service()
+    read = service.get_dictionary
+
+    async def unreadable(*_args, **_kwargs):
+        raise OSError("deliberate reload failure")
+
+    monkeypatch.setattr(service, "get_dictionary", unreadable)
+    await _act(ui, "delete")
+    await wait_until(
+        ui.pilot, lambda: "Reload failed" in _status(ui), what="the failed reload"
+    )
+    monkeypatch.setattr(service, "get_dictionary", read)
+
+
+@pytest.mark.parametrize(
+    ("stored", "action"),
+    [("add", "row"), ("add", "move"), ("update", "move"), ("update", "delete")],
+)
 @pytest.mark.parametrize("kind", KINDS)
-async def test_row_picked_while_an_add_is_being_stored_is_not_asked_about(
-    kind, tmp_path, monkeypatch
+async def test_action_chosen_while_the_text_is_being_stored_is_done_unasked(
+    kind, stored, action, tmp_path, monkeypatch
 ):
     """The form still holds the text then, and a Save would store it twice."""
     async with _open_first(kind, tmp_path, monkeypatch) as ui:
         await _three_entries(ui)
-        await _type(ui, key="fresh", body="typed")
-        started, release = threading.Event(), threading.Event()
-        if kind == "lore":
-            store = WorldBookManager.create_world_book_entry
-
-            def held(*args, **kwargs):
-                started.set()
-                assert release.wait(120)
-                return store(*args, **kwargs)
-
-            monkeypatch.setattr(WorldBookManager, "create_world_book_entry", held)
+        await _type(ui, key="fresh" if stored == "add" else None, body="typed")
+        started, release = _hold(ui, monkeypatch, stored)
+        detail = ui.screen._selected_settings_detail()
+        posted, post = [], detail.post_message
+        monkeypatch.setattr(
+            detail, "post_message", lambda m: posted.append(type(m)) or post(m)
+        )
+        ui.screen.query_one(f"#personas-{ui.prefix}-entry-{stored}", Button).press()
+        await _until(started.is_set)
+        if action == "row":
+            _table(ui).move_cursor(row=1)
         else:
-            service = ui.screen._dictionary_scope_service()
-            store = service.add_entry
-
-            async def held(*args, **kwargs):
-                started.set()
-                assert await asyncio.to_thread(release.wait, 120)
-                return await store(*args, **kwargs)
-
-            monkeypatch.setattr(service, "add_entry", held)
-
-        async def until(predicate):
-            # Not wait_until: the pilot waits for the screen, which is busy storing.
-            deadline = time.monotonic() + 60
-            while not predicate():
-                assert time.monotonic() < deadline
-                await asyncio.sleep(0.02)
-
-        ui.screen.query_one(f"#personas-{ui.prefix}-entry-add", Button).press()
-        await until(started.is_set)
-        table = _table(ui)
-        table.move_cursor(row=1)
-        await until(lambda: table.cursor_row == 0)  # the form answered the move
+            await _act(ui, action)
+        await _until(lambda: EntryDraftAtRisk in posted)
         release.set()
-        await _stores(ui, [*SEEDED.items(), ("fresh", "typed")])
+        key1, other, third = SEEDED.items()
+        fresh = ("fresh", "typed")
+        expected = {
+            ("add", "row"): [key1, other, third, fresh],
+            ("add", "move"): [other, key1, third, fresh],
+            ("update", "move"): [other, ("key1", "typed"), third],
+            ("update", "delete"): [other, third],
+        }
+        await _stores(ui, expected[stored, action])
         assert ui.app.screen is ui.screen
+        if action == "row":
+            assert (ui.key.value, _table(ui).cursor_row) == ("other", 1)
 
 
 @pytest.mark.parametrize("shown", [True, False])
-async def test_reload_under_the_question_drops_the_action_not_the_text(
+async def test_shifted_ids_under_the_question_drop_the_action_not_the_text(
     shown, tmp_path, monkeypatch
 ):
     """Dictionary ids are positions: the picked one may be another entry by then."""
@@ -854,15 +903,91 @@ async def test_reload_under_the_question_drops_the_action_not_the_text(
         await _type(ui, key="fresh", body="typed")
         await _act(ui, "delete")
         await _asked_in_item(ui)
+        # Another delete or move was stored; its reload may have failed.
+        ui.screen.query_one(PersonasDictionaryDetailWidget).acknowledge_entry_change(
+            None
+        )
         if shown:
             assert await ui.screen._reload_selected_dictionary_entries()
-        else:  # another change was stored, and its reload failed
-            ui.screen.query_one(
-                PersonasDictionaryDetailWidget
-            ).acknowledge_entry_change(None)
         await _answer(ui, "save-continue")
         assert (ui.key.value, ui.body.text) == ("fresh", "typed")
         assert await ui.entries() == SEEDED
+        assert "Choose the action again" in _status(ui)
+
+
+async def test_save_that_refreshes_an_outdated_list_does_not_open_another_entry(
+    tmp_path, monkeypatch
+):
+    async with _open_first("dictionary", tmp_path, monkeypatch) as ui:
+        await _three_entries(ui)
+        await _leave_a_failed_delete_reload(ui, monkeypatch)
+        await _type(ui, key="fresh", body="typed")
+        await _act(ui, "arrow")  # "other" here, but "third" once the list is read
+        await _asked_in_item(ui)
+        await _answer(ui, "save-continue")
+        _, other, third = SEEDED.items()
+        await _stores(ui, [other, third, ("fresh", "typed")])
+        assert (ui.key.value, _table(ui).cursor_row) == ("other", 0)
+        assert "Choose the action again" in _status(ui)
+
+
+async def test_text_typed_while_a_delete_is_stored_is_tied_to_no_entry(
+    tmp_path, monkeypatch
+):
+    """The deleted position names the next entry, whose row must still ask."""
+    async with _open_first("dictionary", tmp_path, monkeypatch) as ui:
+        await _three_entries(ui)
+        await _leave_a_failed_delete_reload(ui, monkeypatch)
+        await _type(ui, key="fresh", body="typed")
+        assert await ui.screen._reload_selected_dictionary_entries()
+        await _asked_in_item(ui)
+        await _answer(ui, "stay")
+        assert (ui.key.value, ui.body.text) == ("fresh", "typed")
+        _table(ui).focus()
+        await ui.pilot.press("enter")
+        await _asked_in_item(ui)
+        await _answer(ui, "discard-continue")
+        assert (ui.key.value, _table(ui).cursor_row) == ("other", 0)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_text_typed_during_the_save_is_kept_and_said(kind, tmp_path, monkeypatch):
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        await _three_entries(ui)
+        await _type(ui, key="fresh", body="typed")
+        await _act(ui, "delete")
+        await _asked_in_item(ui)
+        started, release = _hold(ui, monkeypatch, "add")
+        ui.app.screen.query_one("#roleplay-draft-save-continue", Button).press()
+        await _until(started.is_set)
+        ui.body.text = "typed since"
+        release.set()
+        await _back(ui)
+        await settle(ui.pilot)
+        assert (ui.key.value, ui.body.text) == ("fresh", "typed since")
+        assert await ui.entries() == {**SEEDED, "fresh": "typed"}
+        assert "typed since" in _status(ui)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_draft_on_a_middle_row_keeps_its_row(kind, tmp_path, monkeypatch):
+    """Row 0 is also where a reload puts the cursor, so it can hide a lost row."""
+    async with _open_first(kind, tmp_path, monkeypatch) as ui:
+        await _three_entries(ui)
+        await _act(ui, "arrow")
+        await wait_until(ui.pilot, lambda: ui.key.value == "other", what="row 1")
+        await _type(ui, body="edited")
+        await _act(ui, "arrow")
+        await _asked_in_item(ui)
+        await _answer(ui, "stay")
+        assert (ui.key.value, ui.body.text) == ("other", "edited")
+        assert _table(ui).cursor_row == 1
+        up = "lore-entry-move-up" if kind == "lore" else "dict-entry-up"
+        ui.screen.query_one(f"#personas-{up}", Button).press()
+        await _asked_in_item(ui)
+        await _answer(ui, "save-continue")
+        key1, _, third = SEEDED.items()
+        await _stores(ui, [("other", "edited"), key1, third])
 
 
 async def test_validation_finding_asks_before_opening_its_entry(tmp_path, monkeypatch):

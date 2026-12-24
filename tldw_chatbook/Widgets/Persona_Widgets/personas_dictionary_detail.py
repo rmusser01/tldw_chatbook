@@ -142,6 +142,7 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
 
     ENTRY_NOUN = "dictionary entry"
     ENTRIES_TABLE = "#personas-dict-entries-table"
+    ENTRY_IDS_ARE_POSITIONS = True
     ENTRY_CONTROLS = (
         ("#personas-dict-entry-pattern", ""),
         ("#personas-dict-entry-replacement", ""),
@@ -420,8 +421,7 @@ class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
             entries: Normalized entry dicts (as returned by the dictionary
                 service) to display, in application order.
         """
-        self._entries = list(entries)
-        self._entries_stale = False
+        self._take_entries(entries)
         if not self._entries and not self.entry_draft:  # no row will refill the form
             self.reset_entry_form()
         table = self.query_one("#personas-dict-entries-table", DataTable)

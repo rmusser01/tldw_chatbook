@@ -6557,7 +6557,7 @@ class PersonasScreen(BaseAppScreen):
 
     async def _confirm_dictionary_revert(self, revision: int) -> bool:
         """True when the user confirmed the revert (worker context required)."""
-        dialog = roleplay_work_area.revert_dialog(self.query_one(PersonasDictionaryDetailWidget), revision)
+        dialog = roleplay_work_area.revert_dialog(self, revision)
         try:
             return bool(await self.app.push_screen_wait(dialog))
         except Exception:

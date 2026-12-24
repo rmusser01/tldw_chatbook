@@ -312,8 +312,8 @@ async def resolve_entry_draft(
     """Ask about unadded entry text, then carry out the action that would drop it.
 
     Only the entry form is involved: the item's settings draft stays as it is.
-    A refused save leaves the text, its reason in the status line, and the
-    action undone.
+    Whenever the text or the action is left undone, other than by Stay, the
+    status line says why.
 
     Args:
         screen: The Roleplay screen, whose ``_guard_active`` the caller set.
@@ -322,15 +322,17 @@ async def resolve_entry_draft(
     """
     detail = message.detail
 
-    def reloaded() -> bool:  # the action may name another entry now
-        return (
-            detail.shown_entries is not message.entries
-            or detail.entries_stale != message.stale
-        )
+    def outdated() -> bool:
+        if detail.ids_version != message.ids_version:
+            # The action may name another entry now.
+            detail.set_status("The entry list changed. Choose the action again.")
+            return True
+        # The failed reload has already said so.
+        return detail.entries_stale and not message.stale
 
     try:
         await _entry_write_done(detail)
-        if reloaded():
+        if outdated():
             return
         if detail.entry_draft:
             dialog = RoleplayDraftNavigationDialog((detail.entry_draft,))
@@ -338,17 +340,27 @@ async def resolve_entry_draft(
             dialog.item_name = screen.state.selected_entity_name
             dialog.can_save = not (message.deletes_entry and detail.draft_entry_id)
             choice = await ask(dialog)
+            if choice not in ("save", "discard"):
+                return
             await _entry_write_done(detail)
-            if reloaded():
+            if outdated():
                 return
-            if choice == "save":
-                await _save_entry_draft(screen, detail)
-                if detail.entry_draft or detail.entries_stale:
-                    return  # refused, or stored but not shown: both say so
-            elif choice == "discard":
+            if choice == "discard":
                 detail.discard_entry()
-            else:
-                return
+            elif detail.entry_draft:  # another write may have stored it by now
+                submitted = detail.entry_snapshot()
+                await _save_entry_draft(screen, detail)
+                if detail.entries_stale:
+                    return  # stored but not shown: the failed reload says so
+                if detail.entry_draft:
+                    if detail.entry_stored(submitted):
+                        detail.set_status(
+                            "Saved, but not the text typed since."
+                            " Choose the action again."
+                        )
+                    return  # otherwise refused, which gives its own reason
+                if outdated():  # the reload renumbered an out-of-date list
+                    return
         if detail.is_attached:
             message.proceed()
     except Exception:  # noqa: BLE001 - keep the draft on failure

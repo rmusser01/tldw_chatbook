@@ -387,6 +387,8 @@ class EntryFormDraft(_EntryFormHost):
     ENTRY_NOUN: ClassVar[str] = "entry"
     #: The entries table; its cursor stays on the entry the form shows.
     ENTRIES_TABLE: ClassVar[str] = ""
+    #: Entry ids are places in the list, so a delete or a move renames the rest.
+    ENTRY_IDS_ARE_POSITIONS: ClassVar[bool] = False
 
     #: The entry the form was filled from, or None for a blank form.
     _form_entry_id: str | None = None
@@ -396,6 +398,10 @@ class EntryFormDraft(_EntryFormHost):
     _form_baseline: tuple | None = None
     #: The stored entries changed and the table does not show it yet.
     _entries_stale: bool = False
+    #: Goes up whenever an entry id may have come to name another entry.
+    ids_version: int = 0
+    #: Stored ids shifted, and the table still shows the old ones.
+    _shift_unshown: bool = False
 
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
@@ -427,6 +433,7 @@ class EntryFormDraft(_EntryFormHost):
         self._set_entry_controls(tuple(blank for _, blank in self.ENTRY_CONTROLS))
         self._form_entry_id = None
         self._form_row_id = None
+        self.ids_version += 1  # another item, or no entries left
         self._form_baseline = self.entry_snapshot()
 
     def acknowledge_entry_change(self, saved: tuple | None) -> None:
@@ -446,6 +453,22 @@ class EntryFormDraft(_EntryFormHost):
         self._entries_stale = True
         if saved is not None:
             self._form_baseline = saved
+        elif self.ENTRY_IDS_ARE_POSITIONS:
+            self.ids_version += 1
+            self._shift_unshown = True
+
+    def _take_entries(self, entries: list[dict]) -> None:
+        """Take freshly read entries, before the table shows them."""
+        self._entries = list(entries)
+        self._entries_stale = False
+        if self._shift_unshown:
+            self._shift_unshown = False
+            self.ids_version += 1  # for an action picked from the old table
+            self._form_row_id = None
+
+    def entry_stored(self, submitted: tuple) -> bool:
+        """Whether ``submitted``, a draft's ``entry_snapshot()``, was stored."""
+        return self._form_baseline == submitted
 
     def discard_entry(self) -> None:
         """Put the form back to what it was last filled with."""
@@ -479,11 +502,6 @@ class EntryFormDraft(_EntryFormHost):
         return f"{'new' if self.draft_entry_id is None else 'changed'} {self.ENTRY_NOUN}"
 
     # ----- actions inside the open item (TASK-33910.68) -----
-
-    @property
-    def shown_entries(self) -> list[dict]:
-        """The entries the table shows; a new list after every reload."""
-        return self._entries
 
     @property
     def entries_stale(self) -> bool:

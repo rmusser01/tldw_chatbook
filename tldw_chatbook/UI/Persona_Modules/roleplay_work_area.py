@@ -26,9 +26,6 @@ from ..Navigation.shortcut_context import ShortcutAction, ShortcutContext
 
 if TYPE_CHECKING:
     from ...Widgets.confirmation_dialog import ConfirmationDialog
-    from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
-        PersonasDictionaryDetailWidget,
-    )
     from ...Widgets.Persona_Widgets.personas_messages import EntryDraftAtRisk
     from ..Navigation.character_conversation_navigation import RoleplayDraftSnapshot
     from ..Screens.personas_screen import PersonasScreen
@@ -366,12 +363,14 @@ def ask_about_entry_draft(screen: PersonasScreen, message: EntryDraftAtRisk) -> 
     )
 
 
-def revert_dialog(
-    detail: PersonasDictionaryDetailWidget, revision: int
-) -> ConfirmationDialog:
+def revert_dialog(screen: PersonasScreen, revision: int) -> ConfirmationDialog:
     """Build the version Revert confirmation, naming any unadded entry text."""
     from ...Widgets.confirmation_dialog import ConfirmationDialog
+    from ...Widgets.Persona_Widgets.personas_dictionary_detail import (
+        PersonasDictionaryDetailWidget,
+    )
 
+    detail = screen.query_one(PersonasDictionaryDetailWidget)
     message = (
         f"Revert to revision {revision}? Current settings and entries are replaced."
     )

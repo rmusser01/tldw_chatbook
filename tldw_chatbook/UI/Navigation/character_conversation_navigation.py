@@ -236,7 +236,11 @@ class RoleplayDraftSnapshot:
 
 
 class RoleplayDraftNavigationDialog(ModalScreen[str | None]):
-    """Exactly-three-choice aggregate draft veto owned by app navigation."""
+    """Ask Save / Discard / Stay before Roleplay drafts are left or replaced.
+
+    App navigation, quitting, and actions inside an open item share it. Save is
+    left out when ``can_save`` is False.
+    """
 
     BINDINGS: ClassVar[list[Binding]] = [Binding("escape", "stay", "Stay", show=False)]
     BUNDLED_CSS = """

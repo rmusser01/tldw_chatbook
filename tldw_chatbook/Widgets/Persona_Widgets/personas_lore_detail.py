@@ -344,8 +344,7 @@ class PersonasLoreDetailWidget(EntryFormDraft, Vertical):
             entries: Normalized entry dicts (as returned by the world-book
                 service) to display, in application order.
         """
-        self._entries = list(entries)
-        self._entries_stale = False
+        self._take_entries(entries)
         if not self._entries and not self.entry_draft:  # no row will refill the form
             self.reset_entry_form()
         table = self.query_one("#personas-lore-entries-table", DataTable)

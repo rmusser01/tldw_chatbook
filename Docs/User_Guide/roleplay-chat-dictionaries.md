@@ -405,7 +405,8 @@ entry text**, is only about the entry form; edits on the Settings tab stay as
 they are. **Save and continue** or **Discard and continue** then does what you
 asked for, and **Stay** leaves the form, the selected row and the entries alone.
 If the text cannot be saved, it stays in the form, the line below says why, and
-the action does not happen. Deleting the entry whose text you were changing
+the action does not happen. The same line asks you to choose the action again if
+the entry list changed in the meantime. Deleting the entry whose text you were changing
 offers only **Discard and continue** and **Stay**. A version **Revert…** replaces
 every entry, so instead its confirmation says the unadded text will be lost.
 

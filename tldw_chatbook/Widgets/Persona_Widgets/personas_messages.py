@@ -277,9 +277,8 @@ class EntryDraftAtRisk(Message):
         self.detail = detail
         self.proceed = proceed
         self.deletes_entry = deletes_entry
-        #: The table the action was chosen from. Dictionary ids are positions,
-        #: so after a reload the same id may name another entry.
-        self.entries = detail.shown_entries
+        #: What entry ids meant when the action was chosen.
+        self.ids_version = detail.ids_version
         self.stale = detail.entries_stale
 
 
