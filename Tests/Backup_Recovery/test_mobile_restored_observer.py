@@ -332,3 +332,56 @@ def assert_actual_restored_gate_controls(
     (tmp_path / "restored-native-controls.json").write_text(
         json.dumps(report, indent=2)
     )
+
+
+@pytest.mark.parametrize("change", [None, "ancestor"])
+def test_restored_target_accepts_only_its_recorded_shared_sticky_ancestor(
+    tmp_path, change
+):
+    """TASK-48504: a profile below /tmp or /Users/Shared rolled back, then never opened."""
+    from tldw_chatbook.Backup_Recovery.mobile_consolidation import _path_witnesses
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o1777)
+    folder = shared / "profile"
+    folder.mkdir(mode=0o700)
+    path = folder / "core.db"
+    path.write_bytes(b"restored")
+    path.chmod(0o600)
+    witnesses = [
+        SimpleNamespace(path=name, device=device, inode=inode, mode=mode)
+        for name, device, inode, mode in _path_witnesses((path,))[0][1]
+    ]
+    leaf = SimpleNamespace(device=witnesses[-1].device, inode=witnesses[-1].inode)
+    installed = {
+        "artifacts": [
+            {
+                "path": str(path),
+                "device": leaf.device,
+                "inode": leaf.inode,
+                "kind": "file",
+            }
+        ]
+    }
+    artifacts = [
+        SimpleNamespace(
+            target=str(path), action="publish", previous=leaf, candidate=leaf
+        )
+    ]
+    targets = [SimpleNamespace(witnesses=witnesses)]
+    custody = _CaptureFileDescriptors(None)
+    try:
+        if change is None:
+            states = restored._physical(
+                targets, installed, artifacts, _TraceReadBudget(), custody
+            )
+            assert [row[0] for row in states] == [str(path)]
+        else:
+            shared.chmod(0o700)
+            with pytest.raises(ValueError, match="^mobile_restored_ancestor_changed$"):
+                restored._physical(
+                    targets, installed, artifacts, _TraceReadBudget(), custody
+                )
+    finally:
+        custody.retire()

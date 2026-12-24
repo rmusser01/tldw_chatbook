@@ -102,14 +102,15 @@ def _physical(targets, installed, artifacts, budget, custody):
         # full ancestor chain. No arbitrary new path is admitted by equality.
         for witness in target.witnesses[:-1]:
             budget.reserve(512 + path_cost(Path(witness.path), copies=2))
-            with custody.pinned_directory(Path(witness.path)) as parent:
-                info = os.fstat(parent)
-                if (info.st_dev, info.st_ino, info.st_mode) != (
-                    witness.device,
-                    witness.inode,
-                    witness.mode,
-                ):
-                    raise ValueError("mobile_restored_ancestor_changed")
+            # Same lstat evidence as _path_witnesses. Pinning each ancestor would
+            # refuse shared sticky ones (/tmp); the parent below is still walked.
+            info = Path(witness.path).lstat()
+            if (info.st_dev, info.st_ino, info.st_mode) != (
+                witness.device,
+                witness.inode,
+                witness.mode,
+            ):
+                raise ValueError("mobile_restored_ancestor_changed")
         with custody.pinned_directory(path.parent) as parent:
             current = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
             if (
