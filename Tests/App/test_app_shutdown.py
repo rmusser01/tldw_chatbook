@@ -964,6 +964,7 @@ def test_no_restart_for_a_restore_after_a_signal_ended_the_app(
     """TASK-48440: with its terminal closed, the new app would run on unseen."""
     from tldw_chatbook import cli
     from tldw_chatbook.Backup_Recovery import launcher, recovery_restart
+    from tldw_chatbook.Utils import startup_logging
 
     request = recovery_restart.RecoveryRestart(None, tmp_path / "config.toml")
 
@@ -974,6 +975,8 @@ def test_no_restart_for_a_restore_after_a_signal_ended_the_app(
 
     restarts = []
     monkeypatch.setattr(sys, "argv", ["tldw-cli"])
+    # It rewires the process's logging, which the tests after this one share.
+    monkeypatch.setattr(startup_logging, "quiet_startup_stderr", lambda: None)
     monkeypatch.setattr(launcher, "startup_unlock", lambda: None)
     monkeypatch.setitem(
         sys.modules,
