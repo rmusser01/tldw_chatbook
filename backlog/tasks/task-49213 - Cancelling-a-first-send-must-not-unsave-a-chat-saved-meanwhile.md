@@ -54,5 +54,7 @@ The kept chat keeps the title its cancelled first message gave it.
 
 **Changed test expectation.** `test_send_rollback_preserves_only_the_unchanged_saved_title[None-*]` asserted the detaching. A saved chat with an empty pre-send ID is exactly this fault, so both cases now expect the chat to stay saved.
 
+**Repaired test.** `test_committed_save_publishes_to_sibling_holders_and_close_unregisters` failed on `dev` and turned this PR's CI red, because CI runs every test file a PR edits. It opened one saved chat twice in a store, which now returns the same session. The repair is PR 4423's, copied unchanged so the two PRs merge cleanly.
+
 ADR-079 has a matching amendment.
 <!-- SECTION:NOTES:END -->

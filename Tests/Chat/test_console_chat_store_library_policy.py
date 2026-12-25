@@ -191,7 +191,9 @@ def test_restored_missing_policy_is_fail_closed_and_write_free_until_explicit_sa
     assert result.snapshot.policy_revision == 1
 
 
-def test_committed_save_publishes_to_sibling_holders_and_close_unregisters(tmp_path):
+def test_committed_save_publishes_to_open_session_and_close_unregisters(tmp_path):
+    # A saved chat has one open session per store, so no sibling holder exists here.
+    # test_console_library_policy_coordinator.py covers publishing to several holders.
     db = CharactersRAGDB(tmp_path / "policy-publication.db", "policy-test")
     service = ChatPersistenceService(db)
     conversation_id = service.create_conversation(conversation_title="Shared")
@@ -206,35 +208,28 @@ def test_committed_save_publishes_to_sibling_holders_and_close_unregisters(tmp_p
         is ConsoleLibraryPolicyWriteStatus.COMMITTED
     )
     store = ConsoleChatStore(persistence=service, library_policy_defaults=_defaults())
-    first = store.restore_persisted_session(
+    session = store.restore_persisted_session(
         title="Shared",
         workspace_id=None,
         persisted_conversation_id=conversation_id,
         all_nodes=(),
     )
-    second = store.restore_persisted_session(
-        title="Shared again",
-        workspace_id=None,
-        persisted_conversation_id=conversation_id,
-        all_nodes=(),
-    )
-    asyncio.run(store.hydrate_session_library_policy(first.id))
-    asyncio.run(store.hydrate_session_library_policy(second.id))
+    asyncio.run(store.hydrate_session_library_policy(session.id))
     store.stage_session_library_policy(
-        first.id,
+        session.id,
         ConsoleLibraryPolicyCandidate(
             ConsoleAutoRetrieve.AUTOMATIC,
             ConsoleAssistantLibraryAccess.ALLOWED,
         ),
     )
 
-    result = asyncio.run(store.save_session_library_policy(first.id))
+    result = asyncio.run(store.save_session_library_policy(session.id))
 
     assert result.status is ConsoleLibraryPolicyWriteStatus.COMMITTED
-    assert second.library_policy_holder.snapshot == result.snapshot
-    store.close_session(first.id)
-    assert first.id not in store.library_policy_coordinator._holders
-    assert second.id in store.library_policy_coordinator._holders
+    assert session.library_policy_holder.snapshot == result.snapshot
+    assert session.id in store.library_policy_coordinator._holders
+    store.close_session(session.id)
+    assert session.id not in store.library_policy_coordinator._holders
 
 
 def test_every_store_creation_reads_current_defaults_without_mutating_existing():
