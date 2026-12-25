@@ -2,7 +2,8 @@
 
 Textual removes a widget's children before the widget itself, and
 ``is_mounted`` never turns False again. A worker result or a deferred callback
-that lands in between finds no controls, and its ``NoMatches`` closes the app.
+that lands in between finds no controls and raises ``NoMatches``. From the
+Console region's worker, that closes the app.
 """
 
 import asyncio
@@ -17,9 +18,17 @@ from tldw_chatbook.UI.Workflows_Modules.editor import WorkflowEditor
 from tldw_chatbook.UI.Workflows_Modules.run_controls import WorkflowRunPanel
 
 
+def text_of(widget, selector):
+    return str(widget.query_one(selector).render())
+
+
 def _console_context():
     widget = WorkflowConsoleContext(SimpleNamespace())
-    return widget, lambda: widget.apply_context(None)
+
+    def shown():
+        return text_of(widget, "#workflows-run-status") == "No active workflow run"
+
+    return widget, lambda: widget.apply_context(None), shown
 
 
 def _run_panel():
@@ -39,36 +48,43 @@ def _run_panel():
         subscribe=lambda callback: lambda: None, view=lambda: view
     )
     widget = WorkflowRunPanel(session)
-    return widget, widget.refresh_view
+
+    def shown():
+        return text_of(widget, "#workflow-session-status") == "Running · step"
+
+    return widget, widget.refresh_view, shown
 
 
 def _editor():
     widget = WorkflowEditor(SimpleNamespace())
 
-    deferred = []
+    deferred, scrolls = [], []
 
     def restore_after_layout():
         # Queue the callback once, while the editor is live, as real callers do.
         if not deferred:
+            form = widget.query_one("#workflow-form")
+            form.scroll_to = lambda **options: scrolls.append(options)
             widget.call_after_refresh = deferred.append
             widget.restore_view(focus=False)
         deferred[0]()
 
-    return widget, restore_after_layout
+    return widget, restore_after_layout, lambda: bool(scrolls)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("leave", ["exit", "switch_screen", "remove"])
 @pytest.mark.parametrize("build", [_console_context, _run_panel, _editor])
 async def test_updates_during_removal_touch_no_controls(build, leave):
-    widget, update = build()
+    widget, update, shown = build()
     errors = []
     childless = 0
 
     async def update_on_every_loop_step():
         nonlocal childless
         while True:
-            childless += widget.is_mounted and not widget.children
+            # Its controls have gone, but it is still linked to its parent.
+            childless += widget.parent is not None and not widget.children
             try:
                 update()
             except Exception as error:  # noqa: BLE001 - collected for the assert
@@ -80,7 +96,8 @@ async def test_updates_during_removal_touch_no_controls(build, leave):
         await app.push_screen(Screen())
         await app.screen.mount(widget)
         await pilot.pause()
-        update()  # A live widget still takes the update.
+        update()
+        assert shown(), "a live panel must still take the update"
         updates = asyncio.create_task(update_on_every_loop_step())
         if leave == "exit":
             app.exit()
