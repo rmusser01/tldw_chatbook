@@ -2209,31 +2209,32 @@ class TldwCli(
             if media_db is not None:
                 media_db.close_connection()
 
-    def _notify_rag_indexing_failure(self, message: str) -> None:
-        """Surface a background RAG-indexing failure as a toast (best effort).
+    def _record_ingest_index_status_notice(self, message: str) -> None:
+        """Publish post-ingest semantic indexing status onto the Import canvas (WF3-01)."""
+        registry = getattr(self, "library_ingest_jobs", None)
+        setter = getattr(registry, "set_index_status_notice", None)
+        if not callable(setter):
+            return
+        text = " ".join(str(message or "").split())
+        if text and "keyword" not in text.lower():
+            text = f"{text.rstrip('.')} — keyword search is ready."
+        setter(text)
 
-        Called from the ingestion-indexer worker thread, so the notification
-        is marshalled onto the UI thread; if the app isn't running yet (or
-        anymore) the failure stays log-only.
-        """
+    def _notify_rag_indexing_failure(self, message: str) -> None:
+        """Surface a background RAG-indexing failure as a toast and canvas notice."""
         try:
             self.call_from_thread(self.notify, message, severity="warning", timeout=6)
+            self.call_from_thread(self._record_ingest_index_status_notice, message)
         except Exception as e:
             logger.debug(f"Could not surface RAG indexing failure in UI: {e}")
 
     def _notify_rag_indexing_guidance(self, message: str) -> None:
-        """Surface a RAG setup gap as information, not a warning.
-
-        A fresh install has no embedding model, so nothing can be indexed for
-        semantic search -- but the import itself succeeded, and presenting that
-        as a warning made a new user's first successful action look like a
-        failure (task-685). Same marshalling as the failure notifier: called
-        from the indexer's worker thread.
-        """
+        """Surface a RAG setup gap as information and persist it on the Import canvas."""
         try:
             self.call_from_thread(
                 self.notify, message, severity="information", timeout=8
             )
+            self.call_from_thread(self._record_ingest_index_status_notice, message)
         except Exception as e:
             logger.debug(f"Could not surface RAG indexing guidance in UI: {e}")
 

@@ -10315,15 +10315,17 @@ ChatScreen.-focus #console-workbench-header {
 #console-library-access {
     width: $ds-size-76;
     max-width: $ds-percent-96;
-    height: $ds-size-34;
+    height: $ds-height-auto;
     max-height: $ds-percent-96;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-library-access-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
-    max-height: $ds-size-24;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
@@ -10331,6 +10333,7 @@ ChatScreen.-focus #console-workbench-header {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-library-access-actions Button#library-access-save,
@@ -10351,21 +10354,24 @@ ChatScreen.-focus #console-workbench-header {
 #console-rag-settings {
     width: $ds-size-64;
     max-width: $ds-percent-96;
-    height: $ds-size-20;
-    max-height: $ds-percent-96;
+    height: $ds-height-auto;
+    max-height: $ds-percent-92;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-rag-settings-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
 .console-rag-settings-item-scope {
     height: auto;
     color: $text-muted;
-    margin-bottom: $ds-space-1;
+    margin-bottom: $ds-space-0;
 }
 
 .console-rag-settings-sources {
@@ -10373,12 +10379,14 @@ ChatScreen.-focus #console-workbench-header {
     grid-columns: 1fr 1fr;
     grid-rows: 1 1;
     height: $ds-size-2;
+    margin-top: $ds-space-0;
 }
 
 .console-rag-settings-actions {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-rag-settings-actions Button#console-rag-settings-run,
@@ -11069,8 +11077,10 @@ RecoveryPassphraseDialog {
 .settings-workbench-compact #settings-advanced-context-window .settings-input-row > .settings-input-label,
 .settings-workbench-compact #settings-network-card > .settings-input-row > .settings-input-label,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row > .settings-input-label,
-.settings-workbench-compact #settings-storage-card .settings-input-row > .settings-input-label {
+.settings-workbench-compact #settings-storage-card .settings-input-row > .settings-input-label,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row > .settings-input-label {
     width: $ds-width-full;
+    min-width: $ds-size-0;
     height: $ds-control-height-compact;
     min-height: $ds-control-height-compact;
 }

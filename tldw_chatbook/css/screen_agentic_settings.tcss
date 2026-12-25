@@ -621,7 +621,8 @@ $ds-writing-modal-height: 88%;
 .settings-workbench-compact #settings-advanced-saved-models .settings-input-row,
 .settings-workbench-compact #settings-network-card > .settings-input-row,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row,
-.settings-workbench-compact #settings-storage-card .settings-input-row {
+.settings-workbench-compact #settings-storage-card .settings-input-row,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row {
     layout: vertical;
     height: auto;
     min-height: $ds-size-2;
@@ -637,7 +638,9 @@ $ds-writing-modal-height: 88%;
 .settings-workbench-compact #settings-network-card > .settings-input-row > Select,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row > Input,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row > Select,
-.settings-workbench-compact #settings-storage-card .settings-input-row > Input {
+.settings-workbench-compact #settings-storage-card .settings-input-row > Input,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row > Input,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row > Select {
     width: $ds-width-full;
 }
 
@@ -1184,6 +1187,11 @@ Button.settings-category-group-toggle:focus {
     height: $ds-size-3;
     min-height: $ds-size-3;
     margin: $ds-space-0;
+}
+
+#settings-library-rag-direct-library-tools {
+    width: $ds-width-full;
+    height: $ds-height-auto;
 }
 
 /* ADR-161 task 9: the .settings-compact-input definitions (base, :focus,

@@ -81,7 +81,7 @@ def test_search_modal_copy_says_this_search_only_and_names_policy_separation() -
     copy = modal._status_copy()
     assert "this send only" in copy
     assert "Automatic retrieval" in copy
-    assert "assistant Library access" in copy
+    assert "Agent Library access" in copy
     assert modal._scope_summary().startswith("This search only · Sources:")
 
 

@@ -176,6 +176,7 @@ from ...Library.library_ingest_state import (
     library_ingest_analyze_skipped_ids,
     library_ingest_retry_available,
     library_ingest_retry_label,
+    library_semantic_indexing_available,
     parse_keywords,
 )
 from ...Library.library_media_state import (
@@ -19975,6 +19976,8 @@ class LibraryScreen(BaseAppScreen):
         for retry in self.query("#library-ingest-retry-last"):
             retry.label = library_ingest_retry_label(new_state.retry_confirm_armed)
             retry.refresh(layout=True)
+        for canvas in self.query(LibraryIngestCanvas):
+            canvas.sync_post_import_status(new_state)
         try:
             commit_bar = self.query_one("#library-ingest-commit-bar", Vertical)
         except (NoMatches, QueryError):
@@ -20299,6 +20302,8 @@ class LibraryScreen(BaseAppScreen):
             analysis_action_ready=analysis_action_ready,
             analyze_running=getattr(self._media_state, "analyze_running", False),
             index_preparation_line=getattr(registry, "index_preparation", ""),
+            index_status_notice=getattr(registry, "index_status_notice", ""),
+            semantic_indexing_available=library_semantic_indexing_available(),
         )
 
     # ----- Notes editor: save, autosave, conflict policy -----------------

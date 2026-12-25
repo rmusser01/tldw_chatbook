@@ -1050,8 +1050,12 @@ class ConsoleLibraryPolicyDisplayState:
         cls,
         snapshot: ConsoleLibraryPolicySnapshot,
         *,
-        provider_intent_label: str = "Library tool mode: Direct",
-        resolved_destination_label: str = "Resolved destination: not used yet",
+        provider_intent_label: str = (
+            "Agent search method: Direct Library tools (change in Settings ▸ RAG)"
+        ),
+        resolved_destination_label: str = (
+            "Last external destination: none used in this chat yet"
+        ),
         feedback: Literal[
             "idle", "saving", "saved", "conflict", "unavailable", "error"
         ] = "idle",

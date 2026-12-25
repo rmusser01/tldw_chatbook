@@ -1758,6 +1758,18 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
             weakref.WeakKeyDictionary()
         )
 
+    def sync_post_import_status(self, state: LibraryIngestCanvasState) -> None:
+        """Update post-import receipt and indexing status notice in place (WF3-01/07)."""
+        for receipt in self.query("#library-ingest-post-import-receipt"):
+            if str(receipt.content) != state.post_import_receipt_line:
+                receipt.update(state.post_import_receipt_line)
+            receipt.display = bool(state.post_import_receipt_line)
+        for box in self.query("#library-ingest-index-status-box"):
+            box.display = bool(state.index_status_notice)
+        for notice in self.query("#library-ingest-index-status-notice"):
+            if str(notice.content) != state.index_status_notice:
+                notice.update(state.index_status_notice)
+
     def sync_state(self, state: LibraryIngestCanvasState) -> None:
         """Rebuild only the mounted ingest canvas from a complete snapshot.
 
@@ -2389,6 +2401,39 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
             )
             clear_button.display = state.show_clear_path
             yield clear_button
+        # WF3-07: 1-line post-import confirmation directly under the path row
+        # so completion stays visible above the fold even at 80x24.
+        post_receipt = Static(
+            state.post_import_receipt_line,
+            id="library-ingest-post-import-receipt",
+            classes="library-ingest-post-import-receipt",
+            markup=False,
+        )
+        post_receipt.display = bool(state.post_import_receipt_line)
+        yield post_receipt
+        # WF3-01: post-ingest semantic indexing notice + Settings link.
+        index_notice_box = Vertical(
+            id="library-ingest-index-status-box",
+            classes="library-ingest-index-status-box",
+        )
+        index_notice_box.display = bool(state.index_status_notice)
+        with index_notice_box:
+            yield Static(
+                state.index_status_notice,
+                id="library-ingest-index-status-notice",
+                classes="library-ingest-quiet-line",
+                markup=False,
+            )
+            yield Button(
+                "RAG & Embeddings settings",
+                id="library-ingest-open-rag-settings",
+                classes="library-canvas-action",
+                compact=True,
+                tooltip=(
+                    "Open Settings ▸ Library & RAG to configure embeddings "
+                    "and semantic indexing."
+                ),
+            )
         # (task-2016/2042) Intro lines: always mounted, ``display``-managed
         # (the screen's typing handler toggles them live; keeping them in
         # the tree keeps intro transitions non-structural).
@@ -2726,6 +2771,19 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
         except NoMatches:
             return
         hint.display = self.virtual_size.height > self.container_size.height
+
+    @on(Button.Pressed, "#library-ingest-open-rag-settings")
+    def _handle_open_rag_settings(self, event: Button.Pressed) -> None:
+        """Jump directly to Settings ▸ Library & RAG from an indexing notice (WF3-01)."""
+        event.stop()
+        from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+        from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+
+        self.post_message(
+            NavigateToScreen(
+                "settings", {"category": SettingsCategoryId.LIBRARY_RAG}
+            )
+        )
 
     @on(Button.Pressed, ".ingest-preflight-copy-command")
     async def _copy_preflight_install_command(self, event: Button.Pressed) -> None:

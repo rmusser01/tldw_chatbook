@@ -380,7 +380,7 @@ async def test_settings_library_rag_renders_separate_provider_mode_selector(
         # `_visible_text` collects Static/Button only -- the toggle's label is
         # asserted on the Checkbox itself.
         assert str(checkbox.label) == (
-            "Use direct Library tools instead of Library RAG"
+            "Use direct Library tools (not RAG)"
         )
 
         # Provider mode is visibly subordinate to Allowed access and cannot
