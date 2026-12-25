@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static
 
@@ -274,23 +274,37 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
 
     #console-composer-menu {
         width: 56;
-        height: auto;
+        max-width: 95%;
+        height: 26;
+        max-height: 90%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
         padding: 1 2;
     }
 
+    #console-composer-menu-list {
+        width: 100%;
+        height: 1fr;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-x: hidden;
+        scrollbar-size: 1 1;
+    }
+
     /* Height only. Alignment and spacing live in the app stylesheet
-       (_agentic_terminal.tcss) -- Button's own rules outrank this block,
+       (_console.tcss) -- Button's own rules outrank this block,
        so stating them here would measurably do nothing (TASK-25825). */
     .console-composer-menu-item {
         width: 100%;
-        height: 3;
+        height: auto;
+        min-height: 1;
     }
 
     .console-composer-menu-hint {
         color: $text-muted;
+        height: auto;
+        margin-top: 1;
     }
 
     /* Sits directly under the disabled row it explains. `$warning` rather
@@ -301,6 +315,7 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
         color: $text-warning;
         margin: 0 0 1 2;
         width: 100%;
+        height: auto;
     }
     """
 
@@ -354,27 +369,29 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
     def compose(self) -> ComposeResult:
         with Vertical(id="console-composer-menu"):
             yield Static("Composer actions", classes="console-modal-header")
-            for entry in self._entries:
-                button = Button(
-                    entry.label,
-                    id=f"console-composer-menu-{entry.action_id}",
-                    classes="console-composer-menu-item",
-                )
-                button.disabled = not entry.enabled
-                button.tooltip = entry.description
-                yield button
-                # A disabled row must SAY why on screen. The tooltip alone
-                # made "disabled with a stated reason" a promise the TUI
-                # never kept -- hovering is not a gesture keyboard users
-                # make, and the dimming alone reads as "broken". Only
-                # disabled rows carry the line, so the menu stays compact
-                # in the common case where everything is available.
-                if not entry.enabled:
-                    yield Static(
-                        entry.description,
-                        classes="console-composer-menu-reason",
-                        markup=False,
+            with VerticalScroll(id="console-composer-menu-list"):
+                for entry in self._entries:
+                    button = Button(
+                        entry.label,
+                        id=f"console-composer-menu-{entry.action_id}",
+                        classes="console-composer-menu-item",
+                        compact=True,
                     )
+                    button.disabled = not entry.enabled
+                    button.tooltip = entry.description
+                    yield button
+                    # A disabled row must SAY why on screen. The tooltip alone
+                    # made "disabled with a stated reason" a promise the TUI
+                    # never kept -- hovering is not a gesture keyboard users
+                    # make, and the dimming alone reads as "broken". Only
+                    # disabled rows carry the line, so the menu stays compact
+                    # in the common case where everything is available.
+                    if not entry.enabled:
+                        yield Static(
+                            entry.description,
+                            classes="console-composer-menu-reason",
+                            markup=False,
+                        )
             yield Static(
                 "Esc closes without changing your draft.",
                 classes="console-composer-menu-hint",

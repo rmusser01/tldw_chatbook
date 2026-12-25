@@ -5968,6 +5968,7 @@ class ChatScreen(BaseAppScreen):
 
     def action_compact_console_context(self) -> None:
         """`/compact` and the palette entry: Compact now (TASK-33621.4)."""
+        self._dismiss_console_conversation_action_menus()
         from ..Console_Modules.compact_command import (
             capture_compact_origin,
             run_compact_command,
@@ -5976,6 +5977,61 @@ class ChatScreen(BaseAppScreen):
         self.run_worker(
             run_compact_command(self, origin=capture_compact_origin(self)),
             group="console-compact",
+        )
+
+    def action_open_console_side_question(self) -> None:
+        """Open the side-question modal for the active conversation (`/side`)."""
+        if self._console_setup_modal_blocking():
+            return
+        self._dismiss_console_conversation_action_menus()
+        run_controls.run_composer_menu_action(self, ACTION_SIDE_QUESTION)
+
+    def action_export_console_conversation_markdown(self) -> None:
+        """Export the active conversation as Markdown (`/export`)."""
+        if self._console_setup_modal_blocking():
+            return
+        self._dismiss_console_conversation_action_menus()
+        session = self._session._active_native_console_session()
+        if session is None:
+            self.app_instance.notify(
+                "Open a conversation to export it as Markdown.",
+                severity="warning",
+            )
+            return
+        from tldw_chatbook.Chat.console_conversation_actions import (
+            ConversationMenuTarget,
+        )
+        from tldw_chatbook.UI.Console_Modules import markdown_export
+
+        target = ConversationMenuTarget(
+            conversation_id=session.conversation_id,
+            title=str(getattr(session, "title", "") or ""),
+            native_session_id=session.id,
+            has_messages=self._console_target_has_messages(
+                session.id, session.conversation_id
+            ),
+        )
+        self.run_worker(
+            markdown_export.save_conversation_markdown(self, target),
+            exclusive=True,
+            group=markdown_export.SAVE_MARKDOWN_WORKER_GROUP,
+        )
+
+    def action_open_console_rewind(self) -> None:
+        """Open the rewind modal for the active conversation (`/rewind`)."""
+        if self._console_setup_modal_blocking():
+            return
+        self._dismiss_console_conversation_action_menus()
+        self.run_worker(
+            self._console_command_rewind(
+                CommandParse(
+                    kind=KIND_COMMAND,
+                    name=REWIND_COMMAND_NAME,
+                    args="",
+                )
+            ),
+            exclusive=True,
+            group="console-rewind",
         )
 
     def action_open_console_new_endpoint(self) -> None:
@@ -9886,6 +9942,7 @@ class ChatScreen(BaseAppScreen):
         """Open the composer overflow menu (task-1680)."""
         if not self._console_may_open_dialog():  # TASK-35902: one dialog
             return
+        self._dismiss_console_conversation_action_menus()
         store = self._ensure_console_chat_store()
         visit = store.active_session_epoch()
 
@@ -18632,6 +18689,8 @@ class ChatScreen(BaseAppScreen):
         "context": "action_view_chat_context",
         "endpoint": "action_open_console_new_endpoint",
         "compact": "action_compact_console_context",
+        "side": "action_open_console_side_question",
+        "export": "action_export_console_conversation_markdown",
     }
     _CONSOLE_COMMAND_NAME_TO_HANDLER_ID = {
         command.name: command.handler_id
@@ -18701,6 +18760,7 @@ class ChatScreen(BaseAppScreen):
         handler = dispatch_map.get(handler_id)
         if handler is None:
             return
+        self._dismiss_console_conversation_action_menus()
         from ..Console_Modules.command_handoff import record_console_command_dispatch
 
         record_console_command_dispatch(self, parse, source=globals())
@@ -19340,6 +19400,7 @@ class ChatScreen(BaseAppScreen):
 
         from ...Widgets.Console.console_rewind_modal import ConsoleRewindModal
 
+        self._dismiss_console_conversation_action_menus()
         self.app.push_screen(
             ConsoleRewindModal(
                 prompts=rows,
@@ -22928,6 +22989,7 @@ class ChatScreen(BaseAppScreen):
           leave running/installed across a suspend.
         """
         self._console_sync_suspended = True
+        self._dismiss_console_conversation_action_menus()
         self._console_attach_visit_generation += 1
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950

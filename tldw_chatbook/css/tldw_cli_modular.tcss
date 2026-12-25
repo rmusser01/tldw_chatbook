@@ -10566,6 +10566,12 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
+#console-popover-values.-compact-values .console-popover-source {
+    width: $ds-width-fill;
+    min-width: $ds-size-0;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
 
 /* ===== MODULE: features/_console_goals_tools.tcss ===== */
 

@@ -102,7 +102,7 @@ def build_console_workbench_state(
         ),
         WorkbenchAction(
             id="hooks",
-            label=resolve_glyph(GLYPH_HOOKS)
+            label=f"{resolve_glyph(GLYPH_HOOKS)} Hooks"
             + (f" {hook_attention}" if hook_attention else ""),
             tooltip=f"Hook permissions: {hook_attention} need review"
             if hook_attention
