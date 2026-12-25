@@ -1720,7 +1720,10 @@ async def test_schedules_screen_matches_approved_control_plane_columns():
     async with host.run_test(size=(160, 42)) as pilot:
         screen = _active_destination_screen(host)
         await _wait_for_selector(screen, pilot, "#scheduling-task-detail-empty-state")
-        await pilot.pause()
+        for _ in range(200):
+            await pilot.pause(0.05)
+            if "No scheduled tasks yet" in _visible_static_text(screen):
+                break
 
         visible_text = _visible_static_text(screen)
         # TASK-39170: 683a73c029 (task-23105) collapses the server plumbing
