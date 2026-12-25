@@ -228,6 +228,9 @@ class DurableMessageSnapshot:
     status: str = "complete"
     deleted: bool = False
     provider_visible: bool = True
+    #: A request to an agent: summaries step over it. Not part of the digest,
+    #: which already has ``provider_visible``.
+    delegated: bool = False
     selected_variant_id: str | None = None
     selected_variant_index: int | None = None
     attachment_digests: tuple[str, ...] = ()
@@ -486,7 +489,11 @@ class _FailedCompaction:
             history_digest=_persisted_prefix_digest(history),
             reason=reason,
         )
-        user_positions = [i for i, row in enumerate(history) if row.role == "user"]
+        user_positions = [
+            i
+            for i, row in enumerate(history)
+            if row.role == "user" and not row.delegated
+        ]
         if not user_positions:
             return failed
         base = user_positions[-1]
@@ -593,10 +600,14 @@ def compaction_retry_fence(
         the request rows ride along separately.
     """
 
-    user_positions = [i for i, row in enumerate(snapshots) if row.role == "user"]
+    user_positions = [
+        i for i, row in enumerate(snapshots) if row.role == "user" and not row.delegated
+    ]
     pending = bool(user_positions) and (
         active_request
-        or not _is_complete_durable_unit(snapshots[user_positions[-1] :])
+        or not _is_complete_durable_unit(
+            [row for row in snapshots[user_positions[-1] :] if not row.delegated]
+        )
     )
     split = user_positions[-1] if pending else len(snapshots)
     history = tuple(snapshots[:split])
@@ -793,13 +804,14 @@ def complete_durable_units(
 
     Args:
         messages: Ordered durable snapshots from one active conversation path.
+            Requests sent to an agent are stepped over.
 
     Returns:
         Complete user-led units in path order, stopping at the first incomplete
         or malformed unit.
     """
 
-    rows = tuple(messages)
+    rows = tuple(message for message in messages if not message.delegated)
     first_user = next(
         (index for index, message in enumerate(rows) if message.role == "user"),
         None,
@@ -1558,7 +1570,7 @@ def _plan_manual_memory(
     leading = tuple(
         _snapshot_wire_message(message)
         for message in rows[:first_user_index]
-        if message.role != "system"
+        if message.role != "system" and not message.delegated
     )
     semantic_units = tuple(
         _semantic_unit(unit, include_visuals=True) for unit in all_units

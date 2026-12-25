@@ -24,6 +24,7 @@ from loguru import logger
 from tldw_chatbook.DB import declare_store
 from tldw_chatbook.Agents.agent_models import (
     AGENT_LIFECYCLE_INDEX_BASE,
+    QueuedChildReceipt,
     TERMINAL_RUN_STATUSES,
     AgentDefinition,
     ConsoleActivityReceiptPage,
@@ -40,6 +41,11 @@ from tldw_chatbook.Provider_Contract.sampling_params import params_to_dict
 from . import console_execution_owner as _execution_owner_module
 from . import store_kernel as _store_kernel
 from .base_db import BaseDB
+from .queued_run_storage import (
+    AgentRunStoreKernel,
+    QueuedRunReceipts,
+    require_settlement_receipt,
+)
 from .store_kernel import SQLiteStoreKernel
 
 if TYPE_CHECKING:
@@ -275,7 +281,7 @@ class ConsoleActivityReceiptsUnavailable(RuntimeError):
 # workspace handles" (Agents/activation.worker_guard). The run-log probe, a finite
 # read, owns its connection; the Console runtime closes its idle handles at quit.
 @declare_store("db.agent_runs", closer="close", policy="db.base", finite_worker=False, read_only_policy="db.agent_runs.read")
-class AgentRunsDB(SQLiteStoreKernel, BaseDB):
+class AgentRunsDB(AgentRunStoreKernel, QueuedRunReceipts, BaseDB):
     """Persist run history with a thread-local connection and owned writes.
 
     File-backed writable opens require the current execution owner. Keep
@@ -292,7 +298,7 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
     # to v21 and chains after v20. The guarded ALTERs below are idempotent
     # either way, and the from-now-on contract only requires the constant to
     # equal the HIGHEST recorded version.
-    _CURRENT_SCHEMA_VERSION = 33
+    _CURRENT_SCHEMA_VERSION = 34
     _swept_paths: set[str] = set()  # DB files already reconciled this process
 
     #: BaseDB-provenance (ADR-353): connections open through BaseDB's
@@ -383,8 +389,8 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         )
 
     @contextmanager
-    def connection(self) -> Iterator[sqlite3.Connection]:
-        with self._execution_use(), super().connection() as conn:
+    def connection(self, *, operation_deadline=None) -> Iterator[sqlite3.Connection]:
+        with self._execution_use(), super().connection(operation_deadline=operation_deadline) as conn:
             yield conn
 
     def vacuum(self) -> None:
@@ -1006,7 +1012,7 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
             conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (23)")
             conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (24)")
             conn.execute("INSERT OR IGNORE INTO schema_version (version) VALUES (25)")
-            _upgrade_mobile_schema(conn)
+            _upgrade_native_schema(conn)
 
     def hold_imported_authority(
         self,
@@ -1784,7 +1790,8 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         "id, conversation_id, parent_run_id, agent_kind, task, status, "
         "result, budget, created_at, updated_at, assistant_message_id, "
         "agent_definition, definition_fingerprint, wake_delivered_at, "
-        "resumed_from_run_id, spawn_event_id, budget_tokens, work_chain_id"
+        "resumed_from_run_id, spawn_event_id, budget_tokens, work_chain_id, "
+        "launch_origin, queued_settled_at"
     )
 
     def _batch_hydrate_steps(
@@ -2276,6 +2283,7 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         terminal_step: dict,
         *,
         budget_tokens: int | None = None,
+        queued_receipt: QueuedChildReceipt | None = None,
     ) -> bool:
         """Atomically persist a first-writer terminal state and observation."""
         self._require_execution_owner()
@@ -2292,6 +2300,8 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         placeholders = ",".join("?" for _ in TERMINAL_RUN_STATUSES)
         stamp = _now_iso()
         with self.transaction() as conn:
+            if queued_receipt is not None:
+                require_settlement_receipt(self, conn, run_id, queued_receipt)
             row = conn.execute(
                 "SELECT status FROM agent_runs WHERE id = ?", (run_id,)
             ).fetchone()
@@ -2327,9 +2337,12 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                 )
             cursor = conn.execute(
                 "UPDATE agent_runs SET status = ?, "
-                "result = COALESCE(?, result), updated_at = ? "
+                "result = COALESCE(?, result), updated_at = ?, queued_settled_at = ? "
                 f"WHERE id = ? AND status NOT IN ({placeholders})",
-                (status, result, stamp, run_id, *sorted(TERMINAL_RUN_STATUSES)),
+                (
+                    status, result, stamp, stamp if queued_receipt else None, run_id,
+                    *sorted(TERMINAL_RUN_STATUSES),
+                ),
             )
             if cursor.rowcount != 1:
                 raise RuntimeError("terminal status changed during transaction")
@@ -3351,7 +3364,9 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         child's. Earlier results belong to ``wait_agents`` or the parent's
         end-of-turn collection. Fixed-format UTC timestamps from ``_now_iso``
         sort chronologically. Equal stamps qualify so simultaneous orphan
-        reconciliation still delivers the child's wake.
+        reconciliation still delivers the child's wake. A queued request's own
+        agent has no parent: it is owed once its end is confirmed
+        (``queued_settled_at``, TASK-41283).
 
         Args:
             conversation_id: The bridge's durable conversation ID.
@@ -3365,15 +3380,16 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT child.* FROM agent_runs AS child "
-                "JOIN agent_runs AS parent ON parent.id = child.parent_run_id "
+                "LEFT JOIN agent_runs AS parent ON parent.id = child.parent_run_id "
                 "WHERE child.conversation_id = ? "
                 "AND child.agent_kind = 'subagent' "
                 "AND child.wake_delivered_at IS NULL "
                 "AND NOT EXISTS (SELECT 1 FROM automatic_wake_claims AS claim WHERE claim.run_id=child.id) "
                 "AND child.status IN ('done', 'error', 'cancelled') "
                 "AND NOT EXISTS (SELECT 1 FROM workflow_task_attempts w WHERE w.run_id=child.id) "
-                f"AND parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
-                "AND child.updated_at >= parent.updated_at "
+                "AND (child.queued_settled_at IS NOT NULL OR ("
+                f"parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
+                "AND child.updated_at >= parent.updated_at)) "
                 "ORDER BY child.updated_at ASC, child.id ASC",
                 (conversation_id, *sorted(TERMINAL_RUN_STATUSES)),
             ).fetchall()
@@ -3392,12 +3408,13 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT child.id, child.conversation_id FROM agent_runs AS child "
-                "JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
+                "LEFT JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
                 "WHERE child.wake_delivered_at IS NULL AND child.agent_kind!='primary' "
                 "AND child.status IN ('done','error','cancelled') "
                 "AND NOT EXISTS (SELECT 1 FROM workflow_task_attempts w WHERE w.run_id=child.id) "
-                f"AND parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
-                "AND child.updated_at>=parent.updated_at ORDER BY child.conversation_id",
+                "AND (child.queued_settled_at IS NOT NULL OR ("
+                f"parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
+                "AND child.updated_at>=parent.updated_at)) ORDER BY child.conversation_id",
                 tuple(sorted(TERMINAL_RUN_STATUSES)),
             ).fetchall()
             return tuple(
@@ -3417,12 +3434,13 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 "SELECT child.id, child.status, child.work_chain_id FROM agent_runs AS child "
-                "JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
+                "LEFT JOIN agent_runs AS parent ON parent.id=child.parent_run_id "
                 "WHERE child.conversation_id=? AND child.wake_delivered_at IS NULL "
                 "AND child.agent_kind!='primary' AND child.status IN ('done','error','cancelled') "
                 "AND NOT EXISTS (SELECT 1 FROM workflow_task_attempts w WHERE w.run_id=child.id) "
-                f"AND parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
-                "AND child.updated_at>=parent.updated_at ORDER BY child.updated_at, child.id",
+                "AND (child.queued_settled_at IS NOT NULL OR ("
+                f"parent.status IN ({', '.join('?' for _ in TERMINAL_RUN_STATUSES)}) "
+                "AND child.updated_at>=parent.updated_at)) ORDER BY child.updated_at, child.id",
                 (conversation_id, *sorted(TERMINAL_RUN_STATUSES)),
             ).fetchall()
             return [dict(row) for row in rows if run_allowed(conn, row["id"])]
@@ -3977,11 +3995,11 @@ def _upgrade_workflow_schema(conn: sqlite3.Connection) -> None:
                 conn.execute(statement)
 
 
-def _upgrade_mobile_schema(conn: sqlite3.Connection) -> None:
+def _upgrade_native_schema(conn: sqlite3.Connection) -> None:
     # Native workflow versions 26–31 retain their installed meanings (ADR-356).
-    query = "SELECT version FROM schema_version WHERE version BETWEEN 32 AND 33"
+    query = "SELECT version FROM schema_version WHERE version BETWEEN 32 AND 34"
     installed = {row[0] for row in conn.execute(query)}
-    for version in sorted({32, 33} - installed):
+    for version in sorted({32, 33, 34} - installed):
         with _schema_upgrade_transaction(conn):
             if conn.execute(
                 "SELECT 1 FROM schema_version WHERE version=?", (version,)
@@ -3991,10 +4009,14 @@ def _upgrade_mobile_schema(conn: sqlite3.Connection) -> None:
                 from .console_command_receipts import COMMAND_RECEIPT_MIGRATION
 
                 migration = COMMAND_RECEIPT_MIGRATION
-            else:
+            elif version == 33:
                 from .mobile_import_authority import AGENT_RUNS_MIGRATION
 
                 migration = AGENT_RUNS_MIGRATION
+            else:  # ADR-137: queued agent receipts.
+                from .agent_runs_schema import queued_receipt_migration
+
+                migration = queued_receipt_migration()
             for statement in migration:
                 conn.execute(statement)
 

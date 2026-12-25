@@ -47,6 +47,7 @@ from tldw_chatbook.Chat.console_prompt_mixins import (
     MixinPreferenceConflictError,
     decode_mixin_preferences,
 )
+from tldw_chatbook.Chat.console_queued_delegation import TemporarySaveFence
 from tldw_chatbook.Chat.console_received_intent import (
     ConsoleReceivedIntentInputMixin,
     _replace_session_draft_locked,
@@ -322,10 +323,13 @@ from tldw_chatbook.Chat.library_activity import (
     project_library_activity,
 )
 from tldw_chatbook.Chat.message_metadata import (
+    MESSAGE_ORIGIN_QUEUED_DELEGATION,
     AgentHandoffLaunchMetadata,
     CharacterEmoteEventMetadata,
     CharacterEmoteMetadata,
+    DELEGATED_REQUEST_COPY,
     MessageMetadata,
+    is_delegated_message,
     terminal_receipt_id_for_message,
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import (
@@ -1610,6 +1614,9 @@ class ConsoleChatSession:
     ephemeral_endpoint_policy: ConsoleEphemeralEndpointPolicy | None = None
     draft: str = ""
     draft_revision: int = 0
+    queued_target_definition_id: str | None = None
+    queued_target_name: str = ""
+    queued_target_revision: int = 0
     _draft_authored_token: tuple[int, int] | None = field(default=None, repr=False)
     attachment_revision: int = 0
     #: Session-lifetime evidence that the composer has held user-authored text.
@@ -2043,6 +2050,7 @@ class ConsoleChatStore(
         self.on_persisted_identity: Callable[[str, str | None], None] | None = None
         self._saved_session_operations: dict[str, _SavedSessionOperation] = {}
         self._saved_session_admission_closed = False
+        self.on_active_path_changed: Callable[[str], None] | None = None
         self._speech_preference_epoch_sequence = 0
         self._progress_identity_lock = threading.RLock()
         self._progress_message_store: MessageStore | None = None
@@ -2054,6 +2062,7 @@ class ConsoleChatStore(
         self._ephemeral_promotion_reservations: dict[
             str, _ConsoleEphemeralPromotionReservation
         ] = {}
+        self.temporary_save_fence = TemporarySaveFence(self)
         self._capture_policy_revision = 0
         self._capture_policy_lock = threading.RLock()
         self._capture_policy_mutation: object | None = None
@@ -2418,6 +2427,7 @@ class ConsoleChatStore(
                 logger.warning("Console completion subscriber failed")
 
     def _record_message_completed(self, session_id: str, message_id: str) -> None:
+        self._commit_temporary_canvas_turn(self._message_or_raise(message_id))
         self._message_completion_epoch += 1
         self._message_completion_generations[message_id] = (
             self._message_completion_epoch
@@ -4983,12 +4993,28 @@ class ConsoleChatStore(
         """Return the latest active-path USER opener's native identifier."""
 
         self._session_or_raise(session_id)
+        opener = self._turn_opener(session_id, self.active_path_message_ids(session_id))
+        if opener is None:
+            raise RuntimeError("Library activity requires an active USER turn opener.")
+        return opener.id
+
+    def _turn_opener(
+        self, session_id: str, path: Sequence[str]
+    ) -> ConsoleChatMessage | None:
+        """The user row that opened the last turn on ``path``.
+
+        A request sent to a named agent opens one only where nothing the user
+        said to the main model comes before it (TASK-41282).
+        """
         nodes = self._nodes_by_session.get(session_id, {})
-        for message_id in reversed(self.active_path_message_ids(session_id)):
+        opener = None
+        for message_id in reversed(path):
             message = nodes.get(message_id)
             if message is not None and message.role is ConsoleMessageRole.USER:
-                return message.id
-        raise RuntimeError("Library activity requires an active USER turn opener.")
+                opener = message
+                if not is_delegated_message(message):
+                    break
+        return opener
 
     def library_activity_snapshot(
         self, session_id: str, selected_message_id: str | None,
@@ -5054,11 +5080,9 @@ class ConsoleChatStore(
         selected_turn_id: str | None = None
         if selected_message_id in active_path:
             selected_index = active_path.index(selected_message_id)
-            for native_id in reversed(active_path[: selected_index + 1]):
-                message = nodes.get(native_id)
-                if message is not None and message.role is ConsoleMessageRole.USER:
-                    selected_turn_id = message.persisted_message_id or message.id
-                    break
+            opener = self._turn_opener(session_id, active_path[: selected_index + 1])
+            if opener is not None:
+                selected_turn_id = opener.persisted_message_id or opener.id
         view = project_library_activity(rows, active_turn_ids, selected_turn_id)
         # One pass over the rows, not a projection per turn (TASK-33628.5.2).
         count_by_turn = count_library_activity_by_turn(rows, active_turn_ids)
@@ -5069,7 +5093,8 @@ class ConsoleChatStore(
             if message is None:
                 continue
             if message.role is ConsoleMessageRole.USER:
-                current_turn_id = message.persisted_message_id or message.id
+                if current_turn_id is None or not is_delegated_message(message):
+                    current_turn_id = message.persisted_message_id or message.id
             elif message.role is ConsoleMessageRole.ASSISTANT and current_turn_id:
                 count = count_by_turn.get(current_turn_id, 0)
                 if count:
@@ -7940,6 +7965,8 @@ class ConsoleChatStore(
             persisted_revision=(persisted_state[0] if persisted_state else None),
             persisted_content=(persisted_state[1] if persisted_state else None),
             attachment_fingerprint=self._fork_media_fingerprint(message),
+            delegated=is_delegated_message(message),
+            delegated_agent=getattr(message.metadata, "delegated_agent", ""),
         )
 
     def fork_eligibility(self, message_id: str) -> ConsoleForkEligibility:
@@ -8763,6 +8790,14 @@ class ConsoleChatStore(
                     attachments=tuple(attachments),
                     generation_metadata=tuple(generation_metadata),
                     video_metadata=video_metadata,
+                    metadata=(
+                        MessageMetadata(
+                            origin=MESSAGE_ORIGIN_QUEUED_DELEGATION,
+                            delegated_agent=projected.delegated_agent,
+                        )
+                        if projected.delegated
+                        else None
+                    ),
                 )
             )
             if message_has_image:
@@ -12587,6 +12622,8 @@ class ConsoleChatStore(
         if not content.strip():
             raise ValueError("Message content cannot be blank.")
         message = self._message_or_raise(message_id)
+        if is_delegated_message(message):
+            raise ValueError(DELEGATED_REQUEST_COPY)
         self._bump_display_revision_for_message(message.id)
         self._reject_quarantined_generation_mutation(message)
         self._materialize_stream_buffer(message)
@@ -13678,9 +13715,7 @@ class ConsoleChatStore(
             self.sync_v2_chat_producer is None
             or self.sync_v2_server_profile_id is None
             or session.persisted_conversation_id is None
-            or message.persisted_message_id is None
-            or message.status != "complete"
-            or not message.content
+            or not self._is_sync_eligible_message(message)
         ):
             return None
         writer = getattr(self.sync_v2_chat_producer, "enqueue_chat_message", None)
@@ -13698,7 +13733,9 @@ class ConsoleChatStore(
             "message_id": message.persisted_message_id,
             "role": message.role.value,
             "content": message.content,
-            "parent_message_id": self._previous_persisted_message_id(message),
+            "parent_message_id": self._nearest_persisted_ancestor_id(
+                session.id, message, for_sync=True
+            ),
             "sequence": self._sync_message_sequence(message),
             "variant_turn_id": variant_metadata["variant_turn_id"],
             "variant_index": variant_metadata["variant_index"],
@@ -14222,60 +14259,50 @@ class ConsoleChatStore(
         if node.role is not ConsoleMessageRole.USER or parent_id is not None:
             raise ValueError("Before-first target must be a root user message.")
 
+        conversation_id = session.persisted_conversation_id
+        before_message_id = node.persisted_message_id
+        writer = getattr(
+            getattr(self.persistence, "db", None), "set_conversation_active_cursor", None
+        )
+        log = logger.bind(session_id=session_id, conversation_id=conversation_id)
+        persisted = conversation_id is None
+        if persisted:
+            pass
+        elif before_message_id is None:
+            log.warning("Console before-first cursor target is not durable.")
+        elif not callable(writer):
+            log.warning("Console before-first cursor persistence is unavailable.")
+        else:
+            # Saved first: a refused rewind must not show an empty chat for a
+            # moment, which would end a wake running on this branch.
+            try:
+                persisted = bool(
+                    writer(
+                        conversation_id,
+                        active_leaf_message_id=None,
+                        before_message_id=before_message_id,
+                    )
+                )
+            except InputError:
+                return False
+            except Exception:
+                log.exception(
+                    "Failed to persist Console before-first cursor; "
+                    "the in-memory rewind remains applied."
+                )
+            else:
+                if not persisted:
+                    log.warning(
+                        "Failed to persist Console before-first cursor; "
+                        "the in-memory rewind remains applied."
+                    )
+
         previous_leaf = self._active_leaf_by_session.get(session_id)
         self._active_leaf_by_session[session_id] = None
         self._recompute_active_path(session_id)
         self._bump_payload_revision(session_id)
         if previous_leaf is not None:
             self._bump_conversation_context_epoch(session_id)
-
-        conversation_id = session.persisted_conversation_id
-        if conversation_id is None:
-            return True
-        before_message_id = node.persisted_message_id
-        if before_message_id is None:
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).warning("Console before-first cursor target is not durable.")
-            return False
-        persistence_db = getattr(self.persistence, "db", None)
-        writer = getattr(persistence_db, "set_conversation_active_cursor", None)
-        if not callable(writer):
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).warning("Console before-first cursor persistence is unavailable.")
-            return False
-        try:
-            persisted = bool(
-                writer(
-                    conversation_id,
-                    active_leaf_message_id=None,
-                    before_message_id=before_message_id,
-                )
-            )
-        except InputError:
-            self._active_leaf_by_session[session_id] = previous_leaf
-            self._recompute_active_path(session_id)
-            return False
-        except Exception:
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).exception(
-                "Failed to persist Console before-first cursor; "
-                "the in-memory rewind remains applied."
-            )
-            return False
-        if not persisted:
-            logger.bind(
-                session_id=session_id,
-                conversation_id=conversation_id,
-            ).warning(
-                "Failed to persist Console before-first cursor; "
-                "the in-memory rewind remains applied."
-            )
         return persisted
 
     @_fork_session_transition
@@ -14916,13 +14943,17 @@ class ConsoleChatStore(
 
         A USER message opens a turn and registers its id as the session's
         current turn; an ASSISTANT message inherits the open turn, falling
-        back to its own id for assistant-first sessions.
+        back to its own id for assistant-first sessions. A request sent to a
+        named agent leaves the open turn open.
         """
         if message.turn_id:
             return message.turn_id
         if message.role is ConsoleMessageRole.USER:
             turn_id = message.persisted_message_id or message.id
-            self._session_turn_ids[session_id] = turn_id
+            if is_delegated_message(message):
+                self._session_turn_ids.setdefault(session_id, turn_id)
+            else:
+                self._session_turn_ids[session_id] = turn_id
         else:
             turn_id = self._session_turn_ids.get(session_id) or message.id
         message.turn_id = turn_id
@@ -15523,12 +15554,10 @@ class ConsoleChatStore(
             index = message_ids.index(message_id)
         except ValueError:
             return None
-        nodes = self._nodes_by_session[session_id]
-        for candidate_id in reversed(message_ids[:index]):
-            candidate = nodes[candidate_id]
-            if candidate.role is ConsoleMessageRole.USER:
-                return candidate.content
-        return None
+        opener = self._turn_opener(session_id, message_ids[:index])
+        if opener is None or is_delegated_message(opener):
+            return None
+        return opener.content
 
     def set_message_metadata(
         self, message_id: str, metadata: MessageMetadata
@@ -17315,6 +17344,7 @@ class ConsoleChatStore(
             message.id,
             message.persisted_message_id,
         )
+        self._abort_temporary_canvas_turn(message)
         self._settle_message_library_destination(session_id, message.id)
         return self._snapshot(message)
 
@@ -17397,6 +17427,7 @@ class ConsoleChatStore(
             message.id,
             message.persisted_message_id,
         )
+        self._abort_temporary_canvas_turn(message)
         self._settle_message_library_destination(session_id, message.id)
         return self._snapshot(message)
 
@@ -18035,6 +18066,61 @@ class ConsoleChatStore(
             )
         )
 
+    def _attach_canvas_cards(self, message: ConsoleChatMessage, settlement) -> None:
+        """Put a settled turn's canvas cards into its reply's metadata."""
+        existing = (
+            json.loads(message.metadata.to_json())
+            if message.metadata is not None and not message.metadata.is_empty
+            else {}
+        )
+        canvas_payload = json.loads(settlement.metadata_json)
+        if type(existing) is not dict or type(canvas_payload) is not dict:
+            raise RuntimeError("Canvas settlement metadata is invalid.")
+        existing.update(canvas_payload)
+        merged = MessageMetadata.from_json(
+            json.dumps(
+                existing,
+                ensure_ascii=False,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":"),
+            )
+        )
+        if merged is None:
+            raise RuntimeError("Canvas settlement metadata is invalid.")
+        if message.persisted_message_id is not None:
+            merged = merged.remap_canvas_origins(
+                {message.id: message.persisted_message_id}
+            )
+        message.metadata = merged
+
+    def _commit_temporary_canvas_turn(self, message: ConsoleChatMessage) -> None:
+        """Settle a Temporary Chat reply's canvases; memory is its only home.
+
+        A sent turn's dispatch record does this. An automatic wake has none, and
+        an open turn refuses Save.
+        """
+        canvas = self.canvas_turn_controller
+        session = self._sessions[self._message_session_index[message.id]]
+        if canvas is None or not session.ephemeral:
+            return
+        settlement = canvas.settlement_for_assistant(message.id)
+        if settlement is None or getattr(settlement.state, "value", None) != "ready":
+            return
+        self._attach_canvas_cards(message, settlement)
+        canvas.confirm_exact_settlement(settlement)
+
+    def _abort_temporary_canvas_turn(self, message: ConsoleChatMessage) -> None:
+        """Let go of a Temporary Chat reply's canvases: it did not complete.
+
+        Its run may have ended well before the Stop, or never have started.
+        """
+        canvas = self.canvas_turn_controller
+        session = self._sessions[self._message_session_index[message.id]]
+        abort = getattr(canvas, "abort_assistant_run", None)
+        if session.ephemeral and callable(abort):
+            abort(message.id)
+
     def _persist_terminal_generation(
         self,
         message: ConsoleChatMessage,
@@ -18049,6 +18135,8 @@ class ConsoleChatStore(
             and message.id not in self._pending_persistence_message_ids
         ):
             return
+        if self._sessions[self._message_session_index[message.id]].ephemeral:
+            return  # Save writes the whole transcript; there is no row until then.
         canvas_settlement = None
         canvas_contributions: tuple[ConsolePromotionTransactionContribution, ...] = ()
         canvas_controller = self.canvas_turn_controller
@@ -18061,31 +18149,7 @@ class ConsoleChatStore(
                 candidate is not None
                 and getattr(candidate.state, "value", None) == "ready"
             ):
-                existing = (
-                    json.loads(message.metadata.to_json())
-                    if message.metadata is not None and not message.metadata.is_empty
-                    else {}
-                )
-                canvas_payload = json.loads(candidate.metadata_json)
-                if type(existing) is not dict or type(canvas_payload) is not dict:
-                    raise RuntimeError("Canvas settlement metadata is invalid.")
-                existing.update(canvas_payload)
-                merged = MessageMetadata.from_json(
-                    json.dumps(
-                        existing,
-                        ensure_ascii=False,
-                        allow_nan=False,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    )
-                )
-                if merged is None:
-                    raise RuntimeError("Canvas settlement metadata is invalid.")
-                if message.persisted_message_id is not None:
-                    merged = merged.remap_canvas_origins(
-                        {message.id: message.persisted_message_id}
-                    )
-                message.metadata = merged
+                self._attach_canvas_cards(message, candidate)
                 canvas_settlement = candidate
                 if candidate.contribution is not None:
                     canvas_contributions = (candidate.contribution,)
@@ -18727,6 +18791,7 @@ class ConsoleChatStore(
                 raise RuntimeError("Temporary chat save is already in progress.")
             if not session.ephemeral:
                 return None
+            self.temporary_save_fence.require_unheld(session)
             reservation = _ConsoleEphemeralPromotionReservation(
                 session_id=session.id,
                 session=session,
@@ -18804,6 +18869,7 @@ class ConsoleChatStore(
             persistence adapter is configured.
 
         Raises:
+            TemporarySaveBlocked: If queued background work holds the chat.
             RuntimeError: If atomic promotion is unavailable or an unresolved
                 operation owns the session.
             Exception: Any atomic persistence failure, before live publication.
@@ -18812,6 +18878,7 @@ class ConsoleChatStore(
         if not session.ephemeral:
             self.retry_pending_workspace_projection(session_id)
             return None
+        self.temporary_save_fence.require_unheld(session)
         self.invalidate_response_rule_source(session_id, "saved")
         if self.persistence is None:
             return None
@@ -18902,7 +18969,11 @@ class ConsoleChatStore(
                     canvas_contribution,
                 )
             finally:
-                self._release_ephemeral_promotion(reservation)
+                try:
+                    if reservation.committed:
+                        self.temporary_save_fence.saved(session)
+                finally:
+                    self._release_ephemeral_promotion(reservation)
 
     def _promote_ephemeral_session_atomically(
         self,
@@ -19030,11 +19101,14 @@ class ConsoleChatStore(
             attachment_display_name = (
                 message.attachments[0].display_name if message.attachments else ""
             )
+            delegated = is_delegated_message(message)
             fork_metadata_json = (
                 encode_console_fork_message_metadata(
                     message.status,
                     attachment_display_name,
                     message.trace_turn_id,
+                    delegated=delegated,
+                    delegated_agent=getattr(message.metadata, "delegated_agent", ""),
                 )
                 if session.fork_projection
                 else None
@@ -19046,7 +19120,11 @@ class ConsoleChatStore(
                     raise ValueError("Console video metadata shape is invalid.")
                 create_kwargs["metadata_json"] = message.video_metadata.to_json()
             elif fork_metadata_json is not None:
-                if (
+                if delegated:
+                    remapped_message_metadata[message.id] = replace(
+                        message.metadata, delegated_run_id=None
+                    )
+                elif (
                     message.metadata is not None
                     and not replace(
                         message.metadata,
@@ -19057,9 +19135,10 @@ class ConsoleChatStore(
                     raise ValueError("Console message metadata shape is invalid.")
                 create_kwargs["metadata_json"] = fork_metadata_json
             elif message.metadata is not None and not message.metadata.is_empty:
-                remapped_metadata = message.metadata.remap_canvas_origins(
-                    staged_message_ids
-                )
+                # The agent's run stayed in memory: keep the mark, not the link.
+                remapped_metadata = replace(
+                    message.metadata, delegated_run_id=None
+                ).remap_canvas_origins(staged_message_ids)
                 # Promotion writes retained attempts in order. Their contribution
                 # publishes the newest marker only after every predecessor exists.
                 persisted_metadata = remapped_metadata
@@ -20087,7 +20166,7 @@ class ConsoleChatStore(
         )
 
     def _nearest_persisted_ancestor_id(
-        self, session_id: str, message: ConsoleChatMessage
+        self, session_id: str, message: ConsoleChatMessage, *, for_sync: bool = False
     ) -> str | None:
         """Return the persisted id of ``message``'s nearest PERSISTED ancestor.
 
@@ -20115,7 +20194,11 @@ class ConsoleChatStore(
         while current is not None and current not in visited:
             visited.add(current)
             ancestor = nodes.get(current)
-            if ancestor is not None and ancestor.persisted_message_id is not None:
+            if (
+                ancestor is not None
+                and ancestor.persisted_message_id is not None
+                and (not for_sync or not is_delegated_message(ancestor))
+            ):
                 return ancestor.persisted_message_id
             current = self._native_parent_by_message.get(current)
         return None
@@ -20195,6 +20278,7 @@ class ConsoleChatStore(
                     and message.thinking is not None
                 )
                 or force_stable_message_id
+                or is_delegated_message(message)
             )
             else None,
             parent_message_id=parent_persisted_id,
@@ -21439,9 +21523,7 @@ class ConsoleChatStore(
         if (
             self.sync_v2_chat_producer is None
             or self.sync_v2_server_profile_id is None
-            or message.persisted_message_id is None
-            or message.status != "complete"
-            or not message.content
+            or not self._is_sync_eligible_message(message)
         ):
             return
         session_id = self._message_session_index.get(message.id)
@@ -21464,7 +21546,9 @@ class ConsoleChatStore(
                 message_id=message.persisted_message_id,
                 role=message.role.value,
                 content=message.content,
-                parent_message_id=self._previous_persisted_message_id(message),
+                parent_message_id=self._nearest_persisted_ancestor_id(
+                    session_id, message, for_sync=True
+                ),
                 sequence=self._sync_message_sequence(message),
                 variant_turn_id=variant_metadata["variant_turn_id"],
                 variant_index=variant_metadata["variant_index"],
@@ -21548,6 +21632,7 @@ class ConsoleChatStore(
             message.persisted_message_id is not None
             and message.status == "complete"
             and bool(message.content)
+            and not is_delegated_message(message)
         )
 
     def _previous_persisted_message_id(self, message: ConsoleChatMessage) -> str | None:
@@ -22111,6 +22196,8 @@ class ConsoleChatStore(
             session_id, path
         )
         self._bump_display_projection_revision(session_id)
+        if self.on_active_path_changed is not None:
+            self.on_active_path_changed(session_id)
 
     def _with_tool_markers(
         self, session_id: str, path: list[ConsoleChatMessage]

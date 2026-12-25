@@ -224,6 +224,23 @@ def test_draft_after_promotion_survives_old_acceptance_clear(input_store):
     assert store.session_draft(session.id) == "accepted new suffix"
 
 
+def test_retargeting_invalidates_received_input_but_keeps_the_new_choice(input_store):
+    store, session = input_store
+    store.set_session_draft(session.id, "queued work")
+    store.set_session_queue_target(session.id, "agent-1")
+    captured = store.session_input_snapshot(session.id)
+    assert captured.target_definition_id == "agent-1"
+    store.set_session_queue_target(session.id, "agent-2")
+
+    assert not store.session_inputs_are_current(captured)
+    # The pressed prompt keeps its own agent; the choice since is for the next.
+    assert store.commit_session_input_draft(captured, queued=True)
+    current = store.session_input_snapshot(session.id)
+    assert current.draft == ""
+    assert current.target_revision > captured.target_revision
+    assert current.target_definition_id == "agent-2"
+
+
 def test_received_intent_contains_detached_selection_and_no_view_callback(input_store):
     from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
     from tldw_chatbook.Chat.console_configuration_preparation import (
@@ -294,6 +311,35 @@ def test_receipt_checks_original_configuration_witness(input_store, change):
 
     assert store.session_inputs_are_current(captured) is False
     assert store.session_draft(session.id) == "captured"
+
+
+def test_choosing_an_agent_for_the_next_prompt_leaves_the_pressed_one_alone(
+    input_store,
+):
+    """The pressed prompt keeps the target it was sent with (TASK-41286)."""
+    store, session = input_store
+    store.set_session_draft(session.id, "for main", authored_token=(3, 1))
+    pressed = store.session_input_snapshot(session.id)
+    store.set_session_queue_target(session.id, "definition-id", "Researcher")
+
+    assert store.session_inputs_are_current(pressed) is False
+    assert store.session_inputs_are_current(pressed, include_draft=False) is True
+    assert store.commit_session_input_draft(pressed, queued=True) is True
+    assert store.session_draft(session.id) == ""
+    live = store.session_input_snapshot(session.id)
+    assert live.target_definition_id == "definition-id"
+
+
+def test_choosing_the_same_agent_again_keeps_it_for_the_next_prompt(input_store):
+    store, session = input_store
+    store.set_session_draft(session.id, "first", authored_token=(3, 1))
+    store.set_session_queue_target(session.id, "agent-1", "researcher")
+    pressed = store.session_input_snapshot(session.id)
+    assert pressed.target_name == "researcher"
+    store.set_session_queue_target(session.id, "agent-1", "researcher")
+
+    assert store.commit_session_input_draft(pressed, queued=True) is True
+    assert store.session_input_snapshot(session.id).target_definition_id == "agent-1"
 
 
 def test_postpromotion_settings_change_does_not_block_exact_draft_clear(input_store):

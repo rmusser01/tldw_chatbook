@@ -624,6 +624,8 @@ class ConsoleImageController:
         self, store: Any, session_id: str
     ) -> list[tuple[str, str]]:
         """Return completed non-empty turns for conversation prompt composition."""
+        from ...Chat.console_chat_controller import _is_kept_from_model
+
         return [
             (
                 message.role.value
@@ -635,6 +637,7 @@ class ConsoleImageController:
             if message.status == "complete"
             and message.content
             and message.content.strip()
+            and not _is_kept_from_model(message)
         ]
 
     async def _console_generate_image_llm_context_options(

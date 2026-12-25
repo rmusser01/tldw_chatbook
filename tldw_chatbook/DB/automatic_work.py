@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 # A persisted monotonic reading is comparable only within this process. Store
 # its owner so separate DB handles share the original anchor without a cache.
 _CLOCK_OWNER_ID = uuid4().hex
+QUEUED_WORK_SUBMISSION_PREFIX = "queued-user:"
 
 # TASK-33621.153 (owner decision 2026-11-12): a chain paused with one of these
 # codes waits for the user, and that wait does not count against its elapsed
@@ -336,13 +337,16 @@ class AutomaticWorkLedger:
                         else "paused"
                     )
                     # A stale callback has no authority to pause its replacement's
-                    # otherwise healthy chain. Its admission alone is refused.
+                    # otherwise healthy chain. Its admission alone is refused. A busy
+                    # chat is a wait: the refused chain did nothing wrong either.
                     if reason not in {
+                        "conversation_wake_active",
                         "runtime_owner_replaced",
                         "settlement_unconfirmed",
                         "review_boundary_already_claimed",
                         "review_boundary_unavailable",
                         "workflow_authority_changed",
+                        "queued_lineage_chat_start",
                     }:
                         self._leave_clock_hold(conn, root_id, reason)
                         conn.execute(
@@ -655,6 +659,8 @@ class AutomaticWorkLedger:
         """Idempotently establish an immutable allowance for accepted user work."""
         _identity(conversation_id)
         _identity(root_submission_id)
+        if root_submission_id.startswith(QUEUED_WORK_SUBMISSION_PREFIX):
+            raise ValueError("queued work requires native acceptance")
         limits = limits if limits is not None else AutomaticWorkLimits.from_settings()
         if not isinstance(limits, AutomaticWorkLimits):
             raise TypeError("limits must be AutomaticWorkLimits")
@@ -667,12 +673,16 @@ class AutomaticWorkLedger:
             )
 
     @staticmethod
-    def _check_runtime_owner(conn: sqlite3.Connection, owner_id: str) -> None:
+    def _check_runtime_owner(
+        conn: sqlite3.Connection, owner_id: str, *, required: bool = False
+    ) -> None:
         """Refuse revoked execution authority within the admission transaction."""
         _identity(owner_id)
         current = conn.execute(
             "SELECT owner_id FROM automatic_work_runtime_owner WHERE singleton=1"
         ).fetchone()
+        if current is None and required:
+            raise AutomaticWorkRefused("runtime_owner_missing")
         if current is not None and current["owner_id"] != owner_id:
             raise AutomaticWorkRefused("runtime_owner_replaced")
 
@@ -700,6 +710,16 @@ class AutomaticWorkLedger:
         """Return the canonical allowance identity without renewing limits."""
         with self._db.connection() as conn:
             return str(self._allowance_chain(conn, chain_id)["id"])
+
+    @staticmethod
+    def _require_chat_start_root(root: sqlite3.Row) -> None:
+        if root["root_submission_id"].startswith(QUEUED_WORK_SUBMISSION_PREFIX):
+            raise AutomaticWorkRefused("queued_lineage_chat_start")
+
+    def require_chat_start_source(self, chain_id: str) -> None:
+        """Check the immutable allowance before a tool requests start approval."""
+        with self._db.connection() as conn:
+            self._require_chat_start_root(self._allowance_chain(conn, chain_id))
 
     @staticmethod
     def _reservation(
@@ -1199,6 +1219,8 @@ class AutomaticWorkLedger:
                 (("run", source_run_id), ("chat_start_attempt", attempt_id)),
             )
             self._check_runtime_owner(conn, owner_id)
+            root = self._allowance_chain(conn, source_chain_id)
+            self._require_chat_start_root(root)
             existing = conn.execute(
                 "SELECT * FROM automatic_chat_start_attempts WHERE id=?", (attempt_id,)
             ).fetchone()
@@ -1243,7 +1265,6 @@ class AutomaticWorkLedger:
             )
             if self._target_active(conn, target_conversation_id):
                 raise AutomaticWorkRefused("conversation_wake_active")
-            root = self._allowance_chain(conn, source_chain_id)
             chain_id, reservation_id = uuid4().hex, uuid4().hex
             now = self._wall_clock()
             conn.execute(
@@ -1306,6 +1327,9 @@ class AutomaticWorkLedger:
             )
             if attempt["state"] != "prepared":
                 return False
+            self._require_chat_start_root(
+                self._allowance_chain(conn, attempt["source_chain_id"])
+            )
             self._check_admission(conn, chain_id, kind="generation", limits=limits)
             reservation = self._reservation(
                 conn, attempt["generation_reservation_id"], owner_id
@@ -1660,8 +1684,15 @@ class AutomaticWorkLedger:
                     if (
                         row["agent_kind"] == "primary"
                         or row["status"] not in {"done", "error", "cancelled"}
-                        or row["parent_status"] not in TERMINAL_RUN_STATUSES
-                        or row["updated_at"] < row["parent_updated_at"]
+                        or (
+                            # A queued request's agent has no parent turn: its
+                            # confirmed end stands in for one (TASK-41283).
+                            row["queued_settled_at"] is None
+                            and (
+                                row["parent_status"] not in TERMINAL_RUN_STATUSES
+                                or row["updated_at"] < row["parent_updated_at"]
+                            )
+                        )
                     ):
                         raise ValueError("wake result must be a terminal survivor")
                     if (
@@ -2020,6 +2051,57 @@ class AutomaticWorkLedger:
                 (phase["workflow_id"],),
             )
 
+    def review_wake(self, attempt_id: str, *, owner_id: str, reason: str) -> bool:
+        """Leave one accepted attempt, and a chain still active, for review.
+
+        Its charge and claims stay, and its results stay undelivered. Unlike an
+        attempt left ``accepted``, it no longer holds back the conversation's
+        other wakes (``_target_active``).
+        """
+        with self.transaction() as conn:
+            attempt = self._attempt(conn, attempt_id, owner_id)
+            if attempt["state"] != "accepted":
+                return False
+            conn.execute(
+                "UPDATE automatic_wake_attempts SET state='review_required' WHERE id=?",
+                (attempt_id,),
+            )
+            conn.execute(
+                "UPDATE automatic_work_chains SET status='review_required', "
+                "pause_reason=? WHERE id=? AND status='active'",
+                (reason, self._allowance_chain(conn, attempt["chain_id"])["id"]),
+            )
+        return True
+
+    def release_leftover_wakes(self, conversation_id: str, *, owner_id: str) -> int:
+        """Settle wakes of one chat whose own delivery could not.
+
+        The caller owns the chat's only delivery, so any other open attempt is
+        dead: it is aborted, or kept for review once accepted.
+
+        Args:
+            conversation_id: The chat being delivered to.
+            owner_id: The caller's runtime owner; other owners are left alone.
+
+        Returns:
+            How many attempts were settled.
+        """
+        with self._db.connection() as conn:
+            rows = conn.execute(
+                "SELECT id, state FROM automatic_wake_attempts "
+                "WHERE conversation_id=? AND owner_id=? "
+                "AND attempt_kind='fleet_wake' AND state IN ('prepared', 'accepted')",
+                (conversation_id, owner_id),
+            ).fetchall()
+        return sum(
+            self.abort_wake(row["id"], owner_id=owner_id)
+            if row["state"] == "prepared"
+            else self.review_wake(
+                row["id"], owner_id=owner_id, reason="interrupted_work"
+            )
+            for row in rows
+        )
+
     def recover(self, *, current_owner_id: str) -> int:
         """Explicit startup recovery; handle/view reopen must never call this.
 
@@ -2054,8 +2136,10 @@ class AutomaticWorkLedger:
                 for row in conn.execute(
                     "SELECT chain_id FROM automatic_wake_attempts WHERE owner_id!=? AND state IN ('prepared', 'accepted') "
                     "UNION SELECT chain_id FROM automatic_chat_start_attempts WHERE owner_id!=? AND state IN ('prepared', 'accepted') "
-                    "UNION SELECT chain_id FROM automatic_work_reservations WHERE owner_id!=? AND (state='reserved' OR (kind='tokens' AND state='committed'))",
-                    (current_owner_id, current_owner_id, current_owner_id),
+                    "UNION SELECT chain_id FROM automatic_work_reservations WHERE owner_id!=? AND (state='reserved' OR (kind='tokens' AND state='committed')) "
+                    # A queued agent whose end nobody confirmed (TASK-41284).
+                    "UNION SELECT work_chain_id FROM agent_runs WHERE launch_origin='queued_user' AND queued_settled_at IS NULL AND queued_runtime_owner_id IS NOT ?",
+                    (current_owner_id,) * 4,
                 )
             }
             # An open workflow interval is unsettled even if its logical run rows ended.

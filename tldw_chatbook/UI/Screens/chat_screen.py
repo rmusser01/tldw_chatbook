@@ -274,7 +274,7 @@ from ...Backup_Recovery.async_file_participants import FileJob
 from ...Chat.console_cost_tracker import (
     build_cost_snapshot,
 )
-from ...Chat.message_metadata import terminal_receipt_id_for_message
+from ...Chat.message_metadata import is_user_turn, terminal_receipt_id_for_message
 from ...LLM_Calls.pricing_catalog import get_pricing_catalog
 from ...Event_Handlers.Chat_Events.chat_events_console_dictionaries import (
     console_attachable_dictionaries,
@@ -669,6 +669,7 @@ from ...Widgets.Console.console_composer_menu_modal import (
     ACTION_IMPROVE_CURRENT_DRAFT,
     ACTION_LIBRARY_ACCESS,
     ACTION_PROMPTS,
+    ACTION_QUEUE_AGENT,
     ACTION_SAVE_PROMPT_DRAFT,
     ACTION_SAVE_CHATBOOK,
     ACTION_UNDO_PROMPT_IMPROVEMENT,
@@ -9961,6 +9962,10 @@ class ChatScreen(BaseAppScreen):
         if action_id == ACTION_SIDE_QUESTION:
             run_controls.open_side_question(self)
             return
+        if action_id == ACTION_QUEUE_AGENT:
+            session_id = self._ensure_console_chat_store().active_session_id
+            self.run_worker(run_controls.choose_draft_agent(self, session_id))
+            return
         if action_id == ACTION_IMPROVE_CURRENT_DRAFT:
             self._open_console_prompts_modal(initial_mode="improve")
             return
@@ -18557,7 +18562,7 @@ class ChatScreen(BaseAppScreen):
                 )
                 return False
 
-        if self._answer_pending_question_with_draft(draft):
+        if self._answer_pending_question_with_draft(draft, received_inputs):
             return False
         if self._console_visible_draft_session_id != session_id:
             self.app_instance.notify(
@@ -19214,7 +19219,7 @@ class ChatScreen(BaseAppScreen):
         user_messages = [
             message
             for message in store.messages_for_session(session_id)
-            if message.role is ConsoleMessageRole.USER and message.id != held
+            if is_user_turn(message) and message.id != held
         ]
         active_path = [
             mid for mid in store.active_path_message_ids(session_id) if mid != held
@@ -23526,7 +23531,9 @@ class ChatScreen(BaseAppScreen):
             replace(self._task_resume_state, pending_question=payload)
         )
 
-    def _answer_pending_question_with_draft(self, draft: str) -> bool:
+    def _answer_pending_question_with_draft(
+        self, draft: str, received_inputs: Any | None = None
+    ) -> bool:
         """PRD A8: let a composer send answer the mounted question card.
 
         Only a MOUNTED card whose payload belongs to the viewed session
@@ -23546,6 +23553,8 @@ class ChatScreen(BaseAppScreen):
 
         Args:
             draft: The composer text as sent.
+            received_inputs: What the press captured, the agent chosen then
+                included. ``None`` reads the choice as it is now.
 
         Returns:
             True when the draft answered the question and must NOT also be
@@ -23558,7 +23567,11 @@ class ChatScreen(BaseAppScreen):
             # #2380): it dispatches normally and leaves the question up.
             return False
         controller = self._console_chat_controller
-        if controller is None:
+        if controller is None or (
+            received_inputs.target_definition_id
+            if received_inputs is not None
+            else self._prompt_queue.draft_agent(controller.store.active_session_id or "")
+        ):  # An agent's prompt goes to its queue, never to Main (ADR-137).
             return False
         card = next((c for c in self.query("#chat-question-card") if c.display), None)
         if card is None:

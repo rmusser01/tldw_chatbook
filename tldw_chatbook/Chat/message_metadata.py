@@ -110,7 +110,53 @@ TEMPLATE_KINDS: frozenset[str] = frozenset({"", "character_greeting"})
 #: the row's visible copy.
 MESSAGE_ORIGIN_AGENT_WAKE = "agent_wake"
 MESSAGE_ORIGIN_AGENT_CHAT_START = "agent_chat_start"
+MESSAGE_ORIGIN_QUEUED_DELEGATION = "queued_delegation"
+#: Agent names are slugs of at most this many characters.
+MAX_DELEGATED_AGENT_LENGTH = 64
 MESSAGE_ORIGIN_UNTRUSTED = "untrusted"
+
+
+#: Shown where a request sent to a named agent refuses a Main-only action.
+DELEGATED_REQUEST_COPY = (
+    "This request was sent to an agent. Copy it to send it again."
+)
+
+
+def is_delegated_message(message: object) -> bool:
+    """Whether a transcript row is a request sent to a named agent.
+
+    It holds the user's words, but the user did not say them to Main.
+    """
+    metadata = getattr(message, "metadata", None)
+    return getattr(metadata, "origin", None) == MESSAGE_ORIGIN_QUEUED_DELEGATION
+
+
+def is_user_turn(message: object) -> bool:
+    """Whether a transcript row is a user message meant for the main model."""
+    return getattr(message, "role", None) == "user" and not is_delegated_message(
+        message
+    )
+
+
+def is_delegated_message_json(raw: str | None) -> bool:
+    """Recognize a local delegation marker without decoding unrelated metadata."""
+    if not raw:
+        return False
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION
+
+
+def copied_metadata_json(raw: str | None) -> str | None:
+    """A row's metadata for a copy in another chat, which does not own its run."""
+    if not is_delegated_message_json(raw):
+        return raw
+    data = json.loads(raw)
+    data.pop("delegated_run_id", None)
+    return json.dumps(data, ensure_ascii=False)
+
 
 #: ``MessageMetadata.origin`` value for a row written by the run-hooks
 #: layer (spec 2026-09-11, Task 7): the SYSTEM-class transcript row a
@@ -143,6 +189,7 @@ MESSAGE_ORIGINS: frozenset[str] = frozenset(
         "goal_iteration",
         MESSAGE_ORIGIN_HOOK,
         MESSAGE_ORIGIN_AGENT_CHAT_START,
+        MESSAGE_ORIGIN_QUEUED_DELEGATION,
         MESSAGE_ORIGIN_UNTRUSTED,
     }
 )
@@ -400,6 +447,9 @@ class MessageMetadata:
             from or rewritten by an older build arrives without it.
         reasoning_prefill_retry_required: A failed generation requires its
             original in-memory reasoning prefill for exact replay.
+        delegated_run_id: The agent run started for a ``queued_delegation``
+            row. Copies of that row keep the origin without the link.
+        delegated_agent: The display name that agent had when it was chosen.
 
     Raises:
         ValueError: If ``transcript_status`` or ``origin`` is outside its
@@ -423,12 +473,25 @@ class MessageMetadata:
     mixin_attempt_id: str | None = None
     mixin_snapshot_schema_version: int | None = None
     reasoning_prefill_retry_required: bool = False
+    delegated_run_id: str | None = None
+    delegated_agent: str = ""
 
     def __post_init__(self) -> None:
         if (self.origin == MESSAGE_ORIGIN_AGENT_CHAT_START) != isinstance(
             self.agent_chat_start, AgentChatStartMetadata
         ):
             raise ValueError("machine origin requires exact chat-start provenance")
+        if self.delegated_run_id is not None and (
+            self.origin != MESSAGE_ORIGIN_QUEUED_DELEGATION
+            or not _valid_run_id(self.delegated_run_id)
+        ):
+            raise ValueError("delegated_run_id requires a delegated row's run")
+        if self.delegated_agent and (
+            self.origin != MESSAGE_ORIGIN_QUEUED_DELEGATION
+            or not isinstance(self.delegated_agent, str)
+            or len(self.delegated_agent) > MAX_DELEGATED_AGENT_LENGTH
+        ):
+            raise ValueError("delegated_agent requires a delegated row's agent name")
         if self.transcript_status not in TRANSCRIPT_STATUSES:
             raise ValueError(
                 "transcript_status must be one of "
@@ -512,6 +575,10 @@ class MessageMetadata:
             del payload["reasoning_prefill_retry_required"]
         if self.agent_chat_start is None:
             del payload["agent_chat_start"]
+        if self.delegated_run_id is None:
+            del payload["delegated_run_id"]
+        if not self.delegated_agent:
+            del payload["delegated_agent"]
         if self.mixin_attempt_id is None:
             del payload["mixin_attempt_id"]
             del payload["mixin_snapshot_schema_version"]
@@ -578,6 +645,7 @@ class MessageMetadata:
                 # Corrupt machine requests remain untrusted on every reader,
                 # including readers that use a missing metadata value as human.
                 return cls(origin=MESSAGE_ORIGIN_UNTRUSTED)
+        run_id = data.get("delegated_run_id")
         template_kind = _as_template_kind(data.get("template_kind"))
         template_source = _as_template_source(
             template_kind, data.get("template_source")
@@ -608,10 +676,24 @@ class MessageMetadata:
                 reasoning_prefill_retry_required=_as_bool(
                     data.get("reasoning_prefill_retry_required")
                 ),
+                delegated_run_id=(
+                    run_id
+                    if data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION
+                    and _valid_run_id(run_id)
+                    else None
+                ),
+                delegated_agent=(
+                    _as_text(data.get("delegated_agent"))[:MAX_DELEGATED_AGENT_LENGTH]
+                    if data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION
+                    else ""
+                ),
             )
         except ValueError:
             # Direct construction remains strict. Stored data is an untrusted
             # compatibility boundary and must never prevent conversation load.
+            if data.get("origin") == MESSAGE_ORIGIN_QUEUED_DELEGATION:
+                # A damaged neighbour must not hand an agent's request to Main.
+                return cls(origin=MESSAGE_ORIGIN_QUEUED_DELEGATION)
             return None
 
 
@@ -624,6 +706,10 @@ def handoff_speaker_label(
             return "Agent handoff"
         if metadata.origin == MESSAGE_ORIGIN_UNTRUSTED:
             return "Unverified handoff"
+        if metadata.origin == MESSAGE_ORIGIN_QUEUED_DELEGATION:
+            # An imported name is anyone's text, and labels end up in Markdown.
+            name = re.sub(r"[^\w\s-]|_", " ", metadata.delegated_agent)
+            return f"Delegated to {' '.join(name.split()) or 'an agent'}"
     return user_label
 
 
@@ -642,6 +728,10 @@ def format_provider_history_text(
             + text
         )
     return text
+
+
+def _valid_run_id(value: Any) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 256
 
 
 def _as_text(value: Any) -> str:

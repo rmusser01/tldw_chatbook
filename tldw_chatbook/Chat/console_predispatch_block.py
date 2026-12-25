@@ -250,8 +250,10 @@ def block_context_preflight(
     from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
     from tldw_chatbook.Chat.console_chat_models import ConsoleRunState
     from tldw_chatbook.Chat.console_chat_store import ConsoleDispatchSettlementError
+    from tldw_chatbook.Chat.console_queued_wake import wake_failure_copy
 
     store = controller.store
+    visible_copy = wake_failure_copy(visible_copy)
     # TASK-33621.3: copy first; a durable accepted turn fails closed below.
     visible_copy = block_copy(store, session_id, assistant_message_id, visible_copy)
     if not is_repeat_of_last_row(store, session_id, visible_copy):

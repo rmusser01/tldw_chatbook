@@ -2762,7 +2762,7 @@ async def test_an_empty_transcript_retries_the_status_after_a_swallowed_metadata
     partial state left a row whose content is the placeholder but whose
     `transcript_status` never became "empty", permanently: every later
     attempt hit the SAME early return. Such a row is invisible to
-    `_is_empty_transcript_row` and would reach a provider as a fabricated
+    `_is_kept_from_model` and would reach a provider as a fabricated
     user turn -- reopening the exact leak the prior fix closed, by a
     different route."""
     _patch_realtime_config(monkeypatch)
@@ -2818,9 +2818,9 @@ async def test_an_empty_transcript_retries_the_status_after_a_swallowed_metadata
             == realtime_module.CONSOLE_REALTIME_EMPTY_TRANSCRIPT_PLACEHOLDER
         )
 
-        from tldw_chatbook.Chat.console_chat_controller import _is_empty_transcript_row
+        from tldw_chatbook.Chat.console_chat_controller import _is_kept_from_model
 
-        assert _is_empty_transcript_row(store.get_message(user.id))
+        assert _is_kept_from_model(store.get_message(user.id))
 
 
 @pytest.mark.asyncio

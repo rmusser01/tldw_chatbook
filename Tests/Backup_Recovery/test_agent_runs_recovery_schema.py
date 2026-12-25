@@ -454,3 +454,126 @@ def test_pre_adr_renumber_native_schemas_remain_exact(tmp_path, version, alterat
             "SELECT id,status,result FROM agent_runs"
         ).fetchall() == [("retained-run", "completed", "saved result")]
     assert validate_candidate(owner(), path, Event(), migrate=False) == ()
+
+
+def _seed_queued_predecessor(path):
+    """Build the store as it was right before queued agents (version 33)."""
+    schema = next(sql for version, sql in _AGENT_RUNS_SCHEMA if version == 33)
+    with closing(sqlite3.connect(path)) as conn:
+        for sql in sorted(schema, key=lambda sql: not sql.startswith("CREATE TABLE")):
+            if not sql.startswith("CREATE TABLE sqlite_sequence"):
+                conn.execute(sql)
+        conn.executemany("INSERT INTO schema_version VALUES (?)", [(version,) for version in range(4, 34)])
+        conn.execute(
+            """INSERT INTO automatic_work_chains
+               (id, conversation_id, root_submission_id, limits_json, created_at,
+                last_observed_at)
+               VALUES ('kept-chain', 'chat', 'original', '{}', 1, 2)"""
+        )
+        conn.execute(
+            """INSERT INTO agent_runs
+               (id, conversation_id, agent_kind, status, result, created_at, updated_at,
+                work_chain_id)
+               VALUES ('kept-run', 'chat', 'primary', 'done', 'saved answer', 'then',
+                       'then', 'kept-chain')"""
+        )
+        conn.execute(
+            """INSERT INTO agent_run_steps(run_id, seq, payload, created_at)
+               VALUES ('kept-run', 10000010, ?, 'then')""",
+            ('{"index":10000010,"kind":"agent_run_completed","status":"done"}',),
+        )
+        conn.commit()
+    path.chmod(0o600)
+
+
+@pytest.mark.parametrize("route", ["fresh", "native", "staged"])
+def test_queued_receipt_catalog_accepts_fresh_and_upgraded_databases(tmp_path, route):
+    from shutil import copyfile
+
+    from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkRefused
+    from tldw_chatbook.Backup_Recovery.sqlite_validation import (
+        normalize_detached_candidate,
+        validated_schema_version,
+    )
+
+    source = tmp_path / "source.db"
+    final = tmp_path / "normalized.db"
+    opened = source
+    if route != "fresh":
+        _seed_queued_predecessor(source)
+    if route == "staged":
+        prior = source.read_bytes()
+        opened = tmp_path / "staged.db"
+        copyfile(source, opened)
+        opened.chmod(0o600)
+        assert validate_candidate(owner(), opened, Event(), migrate=True) == ()
+        assert source.read_bytes() == prior
+    else:
+        with closing(owned_agent_runs_db(source, reconcile_on_init=False)) as db:
+            assert db._CURRENT_SCHEMA_VERSION == 34
+            if route == "fresh":
+                arguments = {
+                    "entry_id": "queued-entry",
+                    "run_id": "queued-child",
+                    "conversation_id": "chat",
+                    "runtime_owner_id": "source-owner",
+                    "definition_id": "definition",
+                    "definition_fingerprint": "fingerprint",
+                    "owner_message_id": "queued-message",
+                    "source_parent_message_id": None,
+                    "run_fields": {"task": "a task"},
+                }
+                db.automatic_work.recover(current_owner_id="source-owner")
+                receipt, created = db.accept_queued_child(**arguments)
+                assert created
+                assert db.set_terminal_with_step(
+                    receipt.run_id,
+                    "done",
+                    "queued answer",
+                    {"index": 10_000_010, "kind": "agent_run_completed", "status": "done"},
+                    queued_receipt=receipt,
+                )
+    assert owner().validate(opened) == ()
+    assert normalize_detached_candidate(owner(), opened, final, Event()) == 34
+    assert validated_schema_version(owner(), final, Event()) == 34
+    with closing(owned_agent_runs_db(final, reconcile_on_init=False)) as db:
+        if route == "fresh":
+            result = db.get_run(receipt.run_id)
+            assert result["result"] == "queued answer"
+            assert result["launch_origin"] == "queued_user"
+            assert result["queued_settled_at"]
+            db.automatic_work.recover(current_owner_id="replacement")
+            with pytest.raises(AutomaticWorkRefused):
+                db.accept_queued_child(**arguments)
+            with pytest.raises((ValueError, AutomaticWorkRefused)):
+                db.accept_queued_child(**{**arguments, "runtime_owner_id": "replacement"})
+        else:
+            result = db.get_run("kept-run")
+            assert result["result"] == "saved answer"
+            assert result["work_chain_id"] == "kept-chain"
+            assert result["queued_settled_at"] is None
+            assert [step["kind"] for step in result["steps"]] == ["agent_run_completed"]
+            with db.connection() as conn:
+                assert tuple(conn.execute(
+                    "SELECT id, root_submission_id FROM automatic_work_chains"
+                ).fetchone()) == ("kept-chain", "original")
+
+
+def test_queued_receipt_recovery_cancellation_keeps_the_earlier_catalog(tmp_path, monkeypatch):
+    from tldw_chatbook.Backup_Recovery import sqlite_validation as validation
+
+    path = tmp_path / "predecessor.db"
+    _seed_queued_predecessor(path)
+    before = path.read_bytes()
+    cancelled = Event()
+    original = validation._Restrictions.authorize
+
+    def cancel_on_alter(self, action, first, second, database, source):
+        if self.migrating and action == sqlite3.SQLITE_ALTER_TABLE and second == "agent_runs":
+            cancelled.set()
+        return original(self, action, first, second, database, source)
+
+    monkeypatch.setattr(validation._Restrictions, "authorize", cancel_on_alter)
+    assert validate_candidate(owner(), path, cancelled, migrate=True) == ("cancelled",)
+    assert path.read_bytes() == before
+    assert owner().validate(path) == ()

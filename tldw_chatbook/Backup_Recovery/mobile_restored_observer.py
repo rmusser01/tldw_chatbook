@@ -286,9 +286,11 @@ def _direct_restoration(
                     issues, version = _check(
                         connection, owner, owner.schema_policy(), restrictions
                     )
+                    # `issues` refuses a schema this app does not know; a later app
+                    # update may have raised a known one since the import.
                     if (
                         issues
-                        or version != target.schema_version
+                        or version < target.schema_version
                         or restrictions.expired()
                     ):
                         raise ValueError("mobile_restored_schema_changed")

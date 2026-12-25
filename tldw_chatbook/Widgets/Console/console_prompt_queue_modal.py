@@ -36,11 +36,22 @@ if TYPE_CHECKING:
     )
 
 
+BACKGROUND_TASKS_COPY = (
+    "Background tasks may still be running when the next prompt starts."
+)
+
+
 def _queue_state_text(
-    snapshot: PromptQueueSnapshot, failed_turn_preview: str | None
+    snapshot: PromptQueueSnapshot,
+    failed_turn_preview: str | None,
+    agent_review: str | None = None,
 ) -> str:
     """Name the queue's state in words (TASK-33621.19: never as a button)."""
 
+    from tldw_chatbook.UI.Console_Modules.prompt_queue import queue_state_label
+
+    if label := queue_state_label(snapshot, agent_review):
+        return label
     if snapshot.mode is PromptQueueMode.PAUSE_AFTER_TURN:
         return "Pausing after this turn"
     if snapshot.mode is not PromptQueueMode.PAUSED:
@@ -68,6 +79,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         Binding("j", "select_next", "Next", show=False),
         Binding("k", "select_previous", "Previous", show=False),
         Binding("e", "edit", "Edit", show=False),
+        Binding("a", "choose_agent", "Agent", show=False),
         Binding("u", "move_up", "Move up", show=False),
         Binding("d", "move_down", "Move down", show=False),
         Binding("x", "remove", "Remove", show=False),
@@ -97,9 +109,19 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         text-style: bold;
     }
 
-    #console-prompt-queue-manager-state,
+    #console-prompt-queue-manager-state {
+        height: auto;
+        color: $text-muted;
+    }
+
     #console-prompt-queue-manager-feedback {
         height: 1;
+        color: $text-muted;
+    }
+
+    #console-prompt-queue-manager-agents {
+        display: none;
+        height: auto;
         color: $text-muted;
     }
 
@@ -109,7 +131,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
 
     #console-prompt-queue-manager-list {
         height: 1fr;
-        min-height: 6;
+        min-height: 3;
         border-top: solid $primary-background-lighten-2;
         border-bottom: solid $primary-background-lighten-2;
         padding: 0;
@@ -129,10 +151,11 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
     }
 
     .console-prompt-queue-entry-phase {
-        width: 12;
+        width: auto;
+        max-width: 50%;
         height: 1;
         color: $text-muted;
-        content-align: right middle;
+        text-overflow: ellipsis;
     }
 
     .console-prompt-queue-entry-row.-selected {
@@ -196,6 +219,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             yield Static("", id="console-prompt-queue-manager-state", markup=False)
             yield Static("", id="console-prompt-queue-manager-feedback")
             yield VerticalScroll(id="console-prompt-queue-manager-list")
+            yield Static("", id="console-prompt-queue-manager-agents", markup=False)
             yield TextArea(id="console-prompt-queue-edit-input")
             # Item actions / queue actions / recovery (TASK-33621.19): an
             # action that does not apply to the current state is hidden; a
@@ -203,6 +227,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             with Horizontal(classes="console-prompt-queue-actions"):
                 yield Button("Edit", id="console-prompt-queue-edit")
                 yield Button("Save", id="console-prompt-queue-save")
+                yield Button("Agent", id="console-prompt-queue-agent")
                 yield Button("Up", id="console-prompt-queue-up")
                 yield Button("Down", id="console-prompt-queue-down")
                 yield Button("Remove", id="console-prompt-queue-remove")
@@ -258,6 +283,11 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         """Render a new body-free revision while preserving entry identity."""
 
         failed_turn, stopped_turn = self._recovery_turns(snapshot)
+        agent_review = self._queue_controller.agent_review(self.session_id)
+        results_held = snapshot.total_count > 0 and self._queue_controller.results_held(
+            self.session_id
+        )
+        refusal = self._queue_controller.refusal(self.session_id)
         key = (
             snapshot.revision,
             snapshot.entries,
@@ -265,6 +295,9 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             snapshot.pause_reason,
             failed_turn,
             stopped_turn,
+            agent_review,
+            results_held,
+            refusal,
         )
         if not force and key == self._render_key:
             return
@@ -289,6 +322,8 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             down_button = self.query_one("#console-prompt-queue-down", Button)
             remove_button = self.query_one("#console-prompt-queue-remove", Button)
             clear_button = self.query_one("#console-prompt-queue-clear", Button)
+            agent_button = self.query_one("#console-prompt-queue-agent", Button)
+            hint = self.query_one("#console-prompt-queue-manager-agents", Static)
             retry_failed = self.query_one("#console-prompt-queue-retry-failed", Button)
             retry_stopped = self.query_one(
                 "#console-prompt-queue-retry-stopped", Button
@@ -308,18 +343,34 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         state.update(
             f"Queue {snapshot.total_count}/{MAX_CONSOLE_QUEUE_ENTRIES} · "
             + _queue_state_text(
-                snapshot, failed_turn.preview if failed_turn is not None else None
+                snapshot,
+                failed_turn.preview if failed_turn is not None else None,
+                agent_review,
             )
+            + (f": {refusal}" if refusal else "")
         )
+        from tldw_chatbook.UI.Console_Modules.prompt_queue import RESULTS_HELD_COPY
+
+        delegated = any(entry.target_definition_id for entry in snapshot.entries)
+        hints = [
+            *([f"{RESULTS_HELD_COPY}."] if results_held else ()),
+            *([BACKGROUND_TASKS_COPY] if delegated else ()),
+        ]
+        hint.update("\n".join(hints))
+        hint.display = bool(hints)
         # A recovery pause is resolved by its own actions below; the
         # generic toggle would only restate the state as a dead button.
         recovery_pause = failed_turn is not None or reason in {
             PromptQueuePauseReason.STOPPED,
             PromptQueuePauseReason.CONTEXT_CHANGED,
         }
-        pause.display = snapshot.total_count > 0 and not recovery_pause
+        pause.display = bool(agent_review) or (
+            snapshot.total_count > 0 and not recovery_pause
+        )
         pause.label = (
-            "Try again"
+            "Resume"
+            if agent_review
+            else "Try again"
             if reason is PromptQueuePauseReason.DISPATCH_REFUSED
             else "Resume"
             if paused
@@ -328,7 +379,9 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             else "Pause"
         )
         pause.tooltip = (
-            "Send the next waiting prompt now."
+            "Settle the last agent's request, then continue."
+            if agent_review
+            else "Send the next waiting prompt now."
             if paused
             else "Continue draining after this turn."
             if snapshot.mode is PromptQueueMode.PAUSE_AFTER_TURN
@@ -365,6 +418,15 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             "Edit the selected prompt." if selected_waiting else locked
         )
         save_button.display = self._editing_entry_id is not None
+        can_retarget = selected is not None and selected.can_edit_target
+        agent_button.disabled = not can_retarget
+        agent_button.tooltip = (
+            "Choose who gets the selected prompt."
+            if can_retarget
+            else "Automatic prompts always go to Main."
+            if selected_waiting
+            else locked
+        )
         up_button.disabled = not selected_waiting or selected_index == 0
         up_button.tooltip = (
             locked
@@ -386,10 +448,14 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         remove_button.tooltip = (
             "Discard the selected prompt." if selected_waiting else locked
         )
-        clear_button.disabled = snapshot.waiting_count == 0
+        clear_button.disabled = (
+            snapshot.waiting_count == 0 and agent_review != "unsaved"
+        )
         clear_button.tooltip = (
             "Discard every waiting prompt."
             if snapshot.waiting_count
+            else "Stop trying to add the agent's request to this chat."
+            if agent_review == "unsaved"
             else "No waiting prompts to clear."
         )
         use_current.disabled = self._reviewed_context_epoch is None
@@ -411,10 +477,14 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
                     classes="console-prompt-queue-entry-select",
                 ),
                 Static(
-                    "Starting..."
-                    if entry.phase is PromptQueueEntryPhase.STARTING
-                    else "Waiting",
+                    f"{entry.target_display_name} · "
+                    + (
+                        "Starting..."
+                        if entry.phase is PromptQueueEntryPhase.STARTING
+                        else "Waiting"
+                    ),
                     classes="console-prompt-queue-entry-phase",
+                    markup=False,
                 ),
                 classes="console-prompt-queue-entry-row",
             )
@@ -460,8 +530,11 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
         feedback.update(text)
         feedback.set_class(warning, "-warning")
 
+    def _gone(self) -> bool:
+        return not self.is_attached or self._pruning or self._closing
+
     def _accept_mutation(self, result: PromptQueueMutationResult) -> bool:
-        if not self.is_attached or self._pruning or self._closing:
+        if self._gone():
             # A queue action (a resume drains whole turns) can finish after
             # the manager closed; its widgets are gone (TASK-33621.19), and
             # a close drops them before it detaches the manager (TASK-47106).
@@ -516,6 +589,60 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
 
         self._begin_edit()
 
+    def action_choose_agent(self) -> None:
+        """Choose who gets the selected waiting prompt."""
+
+        entry_id = self._selected_entry_id
+        if entry_id and not self.query_one("#console-prompt-queue-agent").disabled:
+            self.run_worker(
+                self._choose_agent(entry_id),
+                exclusive=True,
+                group="console-prompt-queue-confirm",
+            )
+
+    async def _choose_agent(self, entry_id: str) -> None:
+        from tldw_chatbook.Widgets.Console.console_queue_agent_modal import (
+            ConsoleQueueAgentModal,
+        )
+
+        try:
+            agents = await self._queue_controller.agents()
+        except Exception as exc:  # noqa: BLE001 - a failed read keeps the target
+            logger.warning(
+                "queue agents unavailable error_type={}", type(exc).__name__
+            )
+            if not self._gone():
+                self._show_feedback("Agents could not be read.", warning=True)
+            return
+        if self._gone():
+            return
+        current = next(
+            (
+                entry.target_definition_id
+                for entry in self._snapshot.entries
+                if entry.entry_id == entry_id
+            ),
+            None,
+        )
+        choice = await self.app.push_screen_wait(
+            ConsoleQueueAgentModal(agents, current=current)
+        )
+        if choice is not None:
+            # The entry is pinned, so a queue that moved meanwhile is no reason
+            # to refuse; one that started or left is refused by its ID.
+            self._accept_mutation(
+                self._queue_controller.set_target(
+                    self.session_id,
+                    entry_id,
+                    definition_id=choice[0],
+                    display_name=choice[1],
+                    expected_revision=self._queue_controller.snapshot(
+                        self.session_id
+                    ).revision,
+                )
+            )
+        self.call_after_refresh(self._restore_selection_focus)
+
     def action_move_up(self) -> None:
         """Move the selected waiting prompt one position earlier."""
 
@@ -547,6 +674,7 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
             return
         handlers = {
             "console-prompt-queue-edit": self._begin_edit,
+            "console-prompt-queue-agent": self.action_choose_agent,
             "console-prompt-queue-up": lambda: self._move_selected(-1),
             "console-prompt-queue-down": lambda: self._move_selected(1),
         }
@@ -797,16 +925,26 @@ class ConsolePromptQueueModal(SafeModalDismissMixin, ModalScreen[None]):
 
     async def _confirm_clear_waiting(self) -> None:
         revision = self._revision
-        if self._snapshot.waiting_count == 0:
+        review = self._queue_controller.agent_review(self.session_id)
+        waiting = self._snapshot.waiting_count
+        if waiting == 0 and review != "unsaved":
             return
         confirmed = await self.app.push_screen_wait(
             CancelConfirmationDialog(
-                title="Clear waiting prompts?",
+                title="Clear waiting prompts?" if waiting else "Clear this request?",
                 message=(
-                    f"Discard {self._snapshot.waiting_count} unsent prompt(s)? "
+                    f"Discard {waiting} unsent prompt(s)? "
                     "A Starting prompt is not affected."
+                    if waiting
+                    else ""
+                )
+                + (
+                    " The last agent's request will not be added to this chat. "
+                    "The agent keeps running."
+                    if review == "unsaved"
+                    else ""
                 ),
-                confirm_text="Clear waiting",
+                confirm_text="Clear waiting" if waiting else "Clear request",
                 cancel_text="Keep queue",
             )
         )

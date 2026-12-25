@@ -139,7 +139,7 @@ def test_actual_captured_sqlite_reads_preserve_frozen_schemas_and_bytes(
                     ("legacy", "runs", 25),
                     ("canonical", "chat", 101),
                     ("canonical", "workspaces", 16),
-                    ("canonical", "runs", 33),
+                    ("canonical", "runs", 34),
                 )
                 columns, rows = reads.page("legacy", "chat", "messages", limit=100)
                 assert "content" in columns

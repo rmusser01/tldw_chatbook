@@ -4884,6 +4884,8 @@ class ConsoleSessionController:
         session_id = getattr(store, "active_session_id", None)
         if not session_id:
             return
+        from ...Chat.console_queued_delegation import TemporarySaveBlocked
+
         try:
             from ...DB.base_db import run_owned_db_call
 
@@ -4894,6 +4896,9 @@ class ConsoleSessionController:
                 store.promote_ephemeral_session,
                 session_id,
             )
+        except TemporarySaveBlocked as error:
+            self.app_instance.notify(str(error), severity="warning", markup=False)
+            return
         except Exception:
             logger.opt(exception=True).warning("Saving the temporary chat failed")
             self.app_instance.notify(

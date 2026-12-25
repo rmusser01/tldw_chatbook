@@ -39,7 +39,12 @@ Notes remembers the held object in the existing first-link checkpoint. Chat uses
 | `manual_sync_control.py` | preview / run-once / organization adoption; reads `sync_log` heads as durable dependency ids |
 | `runtime_policy/server_context.py`, `server_credentials.py` | active-server context + credential store (keyring-backed) |
 
-**The active sync does not read `sync_log`**: Sync v2 producers write envelopes into the outbox at mutation time; the local-first service pushes/pulls envelopes and applies them. v1 send/get-changes remain exposed only as transport wrappers.
+The local-first transport pushes and pulls outbox envelopes. Chat's producer
+can also reconcile exact committed `sync_log` intents when opening an existing
+conversation. Both immediate publication and committed-intent reconciliation
+exclude delegated transcript rows by their local origin, including delete
+intents. Ordinary outgoing rows skip delegated ancestors in their parent hints.
+v1 send/get-changes remain exposed only as transport wrappers.
 
 Chat message projection checks the peer’s advertised support for protected
 continuations and thinking before enqueue. Local-first Sync checks the current

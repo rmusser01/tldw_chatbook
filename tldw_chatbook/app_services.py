@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 import weakref
 
 if TYPE_CHECKING:
@@ -366,9 +366,16 @@ def open_workspaces_db(path: Path, *, client_id: str) -> WorkspaceDB:
 
 
 def open_agent_runs_db(
-    path: Path, *, client_id: str, execution_owner: ConsoleExecutionOwner | None = None
+    path: Path | Literal[":memory:"],
+    *,
+    client_id: str,
+    execution_owner: ConsoleExecutionOwner | None = None,
 ) -> AgentRunsDB:
-    """Open the agent-runs database under the caller's native execution owner."""
+    """Open the agent-runs database under the caller's native execution owner.
+
+    ``":memory:"`` is a Temporary Chat's own store, which never reaches disk and
+    needs no owner.
+    """
     from .DB.AgentRuns_DB import AgentRunsDB
 
     return AgentRunsDB(path, client_id=client_id, execution_owner=execution_owner)

@@ -3137,6 +3137,8 @@ line shows the effective value and where it comes from. Type a number to
 pin a limit, even when it matches General. Clear it to follow General again.
 For example, entering **0** for Helpers per run disables helpers in that
 workspace. Clearing the field restores the general launch limit.
+An agent you pick yourself for a queued prompt is not a helper of a reply, so
+this limit neither counts nor blocks it.
 
 For example, suppose General allows **40 model turns** and **3 helpers**.
 Choose a workspace under **Budget for**, enter **5** in Model turns, and

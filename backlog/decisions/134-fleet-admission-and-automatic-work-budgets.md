@@ -6,6 +6,7 @@ notifications and up to two wake slots, preserving the manual reserve. Its
 attempt/acceptance contract governs TASK-32036/32037; the durable ledger and runtime enforcement are implemented.
 
 Status: Accepted
+Amended by: [ADR-137](137-queued-console-agent-delegation.md) (accepted 2026-12-24)
 Date: 2026-09-08
 Implementation status: TASK-32034/32035 implement operation ownership, tool-worker admission, and shared child admission; TASK-32036 implements durable chains/reservations/attempts and trusted lineage; TASK-32037 enforces automatic chains and projects saved-result pauses
 Related task: TASK-32019

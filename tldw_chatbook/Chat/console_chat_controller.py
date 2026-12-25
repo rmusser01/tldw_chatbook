@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 import asyncio
 from contextlib import nullcontext
 import copy
@@ -179,6 +178,9 @@ from tldw_chatbook.Chat.message_metadata import (
     HANDOFF_LAUNCH_DRAFT,
     HANDOFF_LAUNCH_NOT_STARTED,
     HANDOFF_LAUNCH_REVIEW_REQUIRED,
+    DELEGATED_REQUEST_COPY,
+    is_delegated_message,
+    is_user_turn,
 )
 from tldw_chatbook.Chat.console_command_grammar import COMMAND_PREFIX
 from tldw_chatbook.Chat.console_history_budget import (
@@ -430,6 +432,14 @@ from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     QueueGenerationAuthorization,
     notify_terminal_audio_event,
     publish_queue_chain_terminal,
+)
+from tldw_chatbook.Chat.console_queued_delegation import submit_queued_agent
+from tldw_chatbook.Chat.console_queued_wake import (
+    BRANCH_LEFT_COPY,
+    left_branch,
+    may_answer,
+    refuse_left_branch,
+    wake_failure_copy,
 )
 from tldw_chatbook.Chat.console_fleet_wake import (
     AgentWakeAuthorization,
@@ -2825,8 +2835,10 @@ def _render_skill_bundle_block(results: Iterable[Mapping[str, Any]]) -> str:
     return "Bundled files (readable via skill_file): " + ", ".join(rows)
 
 
-def _is_empty_transcript_row(message: ConsoleChatMessage) -> bool:
-    """Whether ``message`` is a committed voice turn whose transcript was empty.
+def _is_kept_from_model(message: ConsoleChatMessage) -> bool:
+    """Whether ``message`` is an empty voice turn or a request to an agent.
+
+    A request sent to a named agent (ADR-137) was never said to this model.
 
     task-2391: the realtime loop persists such a row with a real, non-blank
     placeholder as its CONTENT ("(no speech detected)") -- durable rows need
@@ -2856,12 +2868,14 @@ def _is_empty_transcript_row(message: ConsoleChatMessage) -> bool:
             ``AttributeError`` on an attribute it never declared.
 
     Returns:
-        True when the row's ``metadata.transcript_status`` is ``"empty"``.
-        Every non-realtime row (the overwhelming majority) has no metadata
-        at all and returns False without inspecting content.
+        True when the row's ``metadata.transcript_status`` is ``"empty"`` or
+        the row is a delegated request. Most rows have no metadata at all and
+        return False without inspecting content.
     """
     metadata = getattr(message, "metadata", None)
-    return getattr(metadata, "transcript_status", None) == "empty"
+    if getattr(metadata, "transcript_status", None) == "empty":
+        return True
+    return is_delegated_message(message)
 
 
 class ConsoleProviderGatewayProtocol(Protocol):
@@ -4277,6 +4291,7 @@ class ConsoleChatController:
             on_activity_changed=self._note_controller_activity_changed,
             received_turn_for_session=getattr(self.store, "received_turn_for_session", None),
         )
+        self.prompt_queue_coordinator.delegation_host = self
         restored_sessions = getattr(self.store, "sessions", lambda: ())
         for restored_session in restored_sessions():
             self._hydrate_dispatch_recovery_queue(restored_session.id, force=True)
@@ -4600,6 +4615,8 @@ class ConsoleChatController:
         #: state`'s terminal retry hook always has it; registered on the
         #: bridge fan-out next to the usage fold above.
         self._fleet_wake = ConsoleFleetWakeCoordinator(self)
+        self.store.on_active_path_changed = self._fleet_wake.on_active_path_changed
+        self.store.temporary_save_fence.private_work = lambda: self._fleet_wake.private
         self._code_review_lock = threading.RLock()
         self._code_review = None
         self._review_ledger = None
@@ -6004,6 +6021,7 @@ class ConsoleChatController:
         """Receive queue-owner changes without copying its state."""
 
         self._advance_lifecycle_revision(session_id)
+        self.prompt_queue_coordinator.notify_primary_capacity_available()
         runtime = getattr(self, "_hooks_v2_runtime", None)
         if runtime is not None:
             runtime._wake_first_send()
@@ -6064,7 +6082,11 @@ class ConsoleChatController:
         if not task.cancelled():
             # A cancelled caller may no longer await the shielded native call.
             # Retrieve failures without changing normal await propagation.
-            task.exception()
+            if (failure := task.exception()) is not None:
+                logger.warning(
+                    "Console background task failed error_type={}",
+                    type(failure).__name__,
+                )
 
     def maintenance_resume(self) -> None:
         """Reopen intake and only restart queues suspended by maintenance."""
@@ -6350,6 +6372,7 @@ class ConsoleChatController:
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
         _before_admission: Callable[[], None] | None = None,
         _command_inputs: Any = None,
+        _captured_inputs=None,
     ) -> PromptQueueMutationResult:
         """Attempt atomic text-only admission behind queue-owned work."""
 
@@ -6380,6 +6403,7 @@ class ConsoleChatController:
                 refusal := self._tool_override_refusal_for_session(session_id)
             ):
                 return self._invalid_queue_mutation(session_id, refusal)
+            target_id = _captured_inputs.target_definition_id if _captured_inputs else None
             captured_mixins = None
             mixin_current = None
             if configuration is None:
@@ -6438,6 +6462,8 @@ class ConsoleChatController:
                 input_origin="composer" if _command_inputs is None else "command",
                 command_id=None if _command_inputs is None else _command_inputs.command_id,
                 command_inputs=_command_inputs,
+                target_definition_id=target_id,
+                target_revision=_captured_inputs.target_revision if _captured_inputs else 0,
             )
             try:
                 use_next = _command_inputs is None
@@ -6458,12 +6484,25 @@ class ConsoleChatController:
             session = next(item for item in self.store.sessions() if item.id == session_id)
             try:
                 with seal_pending_queue_capture(self, session, configuration):
-                    result = self.prompt_queue_coordinator.admit(
-                        session_id,
-                        text=clean_text,
-                        expected_revision=expected_revision,
-                        custody_request=request,
-                    )
+                    if target_id is not None and (
+                        _captured_inputs.session_id != session_id
+                        or not self.store.session_inputs_are_current(
+                            _captured_inputs, include_draft=False
+                        )
+                    ):
+                        result = self._invalid_queue_mutation(
+                            session_id, "Console agent selection changed. Send again."
+                        )
+                    else:
+                        result = self.prompt_queue_coordinator.admit(
+                            session_id,
+                            text=clean_text,
+                            expected_revision=expected_revision,
+                            custody_request=request,
+                            target_display_name=(
+                                _captured_inputs.target_name if target_id else ""
+                            ),
+                        )
             except BaseException:
                 if self.prompt_queue_registry.custody_request(session_id, request.turn_id) is None:
                     self.release_reasoning_prefill(session_id, request.turn_id)
@@ -6478,7 +6517,6 @@ class ConsoleChatController:
             if result.applied and self.response_rules is not None:
                 self.response_rules.invalidate(session_id, "user_input")
             return result
-
 
     def edit_queued_prompt(
         self,
@@ -6584,7 +6622,7 @@ class ConsoleChatController:
         """Clear waiting prompts and publish the queue activity revision."""
 
         entries = self.prompt_queue_registry.snapshot(session_id).entries
-        result = self.prompt_queue_registry.clear_waiting(
+        result = self.prompt_queue_coordinator.delegations.clear(
             session_id, expected_revision=expected_revision
         )
         if result.applied:
@@ -7003,8 +7041,11 @@ class ConsoleChatController:
         same edge the drain (and the badge it stamps) fires on.
 
         Returns:
-            True while any live session's fleet still owes a drain.
+            True while any live session's fleet still owes a drain, or its
+            queue is launching an agent or waits for a slot (ADR-137).
         """
+        if (q := self.prompt_queue_coordinator).has_delegations and q.delegations.active():
+            return True
         bridge = self._agent_bridge
         checker = (
             getattr(bridge, "has_unsettled_children", None)
@@ -7013,9 +7054,13 @@ class ConsoleChatController:
         )
         if not callable(checker):
             return False
+        fleets = getattr(bridge, "_fleet_coordinators", {})
         for session in self.store.sessions():
             try:
-                if checker(self._agent_conversation_id(session.id)):
+                conversation_id = self._agent_conversation_id(session.id)
+                fleet = fleets.get(conversation_id)
+                # A reserved agent counts before its thread enters its scope.
+                if checker(conversation_id) or (fleet and fleet.live_count()):
                     return True
             except Exception as exc:  # noqa: BLE001 -- a UI timer must never crash on a read
                 logger.debug(
@@ -7898,12 +7943,16 @@ class ConsoleChatController:
             or not preparation.transient_user_message_id
         ):
             return self._prepared_action_refusal(preparation)
+        from .console_queued_delegation import TemporarySaveBlocked
+
         try:
             await self._run_durable_db_call(
                 self.store.promote_ephemeral_session,
                 preparation.session_id,
                 preparation.transient_user_message_id,
             )
+        except TemporarySaveBlocked as error:
+            return self._prepared_action_refusal(preparation, f"{error} Nothing was sent.")
         except Exception:
             return self._prepared_action_refusal(
                 preparation,
@@ -10306,9 +10355,7 @@ class ConsoleChatController:
                 )
         elif target_id and self.prompt_queue_coordinator.controls_generation(target_id):
             visible_copy = "Queued messages control the next turn. Resume or manage the queue first."
-            if target_id and any(
-                session.id == target_id for session in self.store.sessions()
-            ):
+            if any(session.id == target_id for session in self.store.sessions()):
                 self.store.append_message(
                     target_id,
                     role=ConsoleMessageRole.SYSTEM,
@@ -11348,11 +11395,15 @@ class ConsoleChatController:
             try:
                 accepted = await coordinator.accept(wake_authorization, session.id)
             except (SQLiteError, OSError, AutomaticWorkRefused):
+                if left_branch(wake_authorization):
+                    return refuse_left_branch(self, session.id)
                 return self._block(
                     session.id,
                     "Automatic work paused. Results are saved; send a message to continue.",
                 )
             if not accepted:
+                if left_branch(wake_authorization):
+                    return refuse_left_branch(self, session.id)
                 return self._block(
                     session.id,
                     "Manual work has priority. Background results are saved.",
@@ -11984,6 +12035,8 @@ class ConsoleChatController:
             ConsoleSubmissionOrigin.AGENT_WAKE,
             ConsoleSubmissionOrigin.GOAL_ITERATION,
         ):
+            if left_branch(wake_authorization):
+                return refuse_left_branch(self, session.id)
             echoed_user = self.store.append_message(
                 session.id,
                 role=ConsoleMessageRole.SYSTEM,
@@ -17102,18 +17155,18 @@ class ConsoleChatController:
         """Observe run rows with no registry lock; never reuse across phases."""
         if observation is None:
             return None
-        payload = observation.payload
+        payload, db = observation.payload, observation.runs_db
         try:
             from tldw_chatbook.DB.base_db import operation_owned_connection
 
-            with operation_owned_connection(observation.runs_db):
-                row = observation.runs_db.get_run(payload.get("source_run_id"))
+            with operation_owned_connection(db):
+                row = db.get_run(payload.get("source_run_id"))
+                if row and row.get("work_chain_id") and payload.get("mode") == "start":
+                    db.automatic_work.require_chat_start_source(row["work_chain_id"])
                 parent_id = payload.get("source_parent_run_id")
-                parent = (
-                    observation.runs_db.get_run(parent_id)
-                    if payload.get("source_agent_kind") == "subagent" and parent_id
-                    else None
-                )
+                parent = None
+                if parent_id and payload.get("source_agent_kind") == "subagent":
+                    parent = db.get_run(parent_id)
             fields = ("conversation_id", "agent_kind", "parent_run_id", "status")
             return replace(
                 observation,
@@ -17875,6 +17928,7 @@ class ConsoleChatController:
         return steer(text)
 
     context_breakdown_accounting = context_breakdown_accounting
+    submit_queued_agent = submit_queued_agent
 
     def redirect_active_run(self, text: str) -> str | None:
         """Cut off the ACTIVE session's current model response and re-run the
@@ -18665,6 +18719,8 @@ class ConsoleChatController:
         from .console_turn_resend import _replay_message
 
         message = self.store.get_message(message_id)
+        if is_delegated_message(message):
+            return self._block(session_id, DELEGATED_REQUEST_COPY)
         return await _replay_message(
             self,
             message_id,
@@ -19148,7 +19204,7 @@ class ConsoleChatController:
             return self._summarize_block(
                 session_id, "Switch to that branch before summarizing."
             )
-        if target.role is not ConsoleMessageRole.USER:
+        if not is_user_turn(target):
             return self._summarize_block(
                 session_id, "Only your own messages can be summarized here."
             )
@@ -19671,6 +19727,11 @@ class ConsoleChatController:
         span = self._note_span_messages(session_id, message_id)
         if isinstance(span, ConsoleSubmitResult):
             return span
+        span = [row for row in span if not is_delegated_message(row)]
+        if not span:
+            return self._summarize_block(
+                session_id, "The selected conversation range is not ready."
+            )
         configuration = await self.capture_with_skill_trust(session_id)
         try:
             resolution = await self._resolve_for_send_bounded(
@@ -19800,7 +19861,7 @@ class ConsoleChatController:
                 continue
             if not seen_user and role is ConsoleMessageRole.ASSISTANT:
                 continue
-            if _is_empty_transcript_row(message):
+            if _is_kept_from_model(message):
                 continue
             content = self._context_content_for(
                 session_id,
@@ -19964,6 +20025,8 @@ class ConsoleChatController:
             return self._block(
                 session_id, "Only your messages can be edited and re-sent."
             )
+        if is_delegated_message(message):
+            return self._block(session_id, DELEGATED_REQUEST_COPY)
         if self.store.session_id_for_message(message_id) != session_id:
             visible_copy = "Open the original session before editing this message."
             self._set_run_state(
@@ -23057,6 +23120,8 @@ class ConsoleChatController:
 
     def _append_failure_system_row(self, session_id: str, visible_copy: str) -> None:
         """Append a transcript-only system row describing a provider failure."""
+        if visible_copy == BRANCH_LEFT_COPY:
+            return  # its reply is on another branch than the one shown now
         try:
             self.store.append_message(
                 session_id,
@@ -23237,7 +23302,7 @@ class ConsoleChatController:
             provider_visible = (
                 message.role in {ConsoleMessageRole.USER, ConsoleMessageRole.ASSISTANT}
                 and message.status != "failed"
-                and not _is_empty_transcript_row(message)
+                and not _is_kept_from_model(message)
             )
             snapshots.append(
                 DurableMessageSnapshot(
@@ -23254,6 +23319,7 @@ class ConsoleChatController:
                     status=message.status,
                     deleted=False,
                     provider_visible=provider_visible,
+                    delegated=is_delegated_message(message),
                     selected_variant_id=variant_id,
                     selected_variant_index=variant_index,
                     attachment_digests=tuple(attachment_digests),
@@ -24662,6 +24728,8 @@ class ConsoleChatController:
         # The transcript owner supplies the anchor, never a tool/hook role=user row.
         # A wake or goal iteration (the turns given a wake authorization) writes
         # none, so it takes no anchor and no attempt (ADR-286 point 5, TASK-39119).
+        if left_branch(wake_authorization):
+            return refuse_left_branch(self, owner_id, assistant_message_id)
         transcript = self.store.messages_for_session(owner_id)
         assistant_position = next(
             i for i, row in enumerate(transcript) if row.id == assistant_message_id
@@ -24670,7 +24738,7 @@ class ConsoleChatController:
             (
                 row
                 for row in reversed(transcript[:assistant_position])
-                if row.role is ConsoleMessageRole.USER
+                if is_user_turn(row)
             ),
             None,
         ) if wake_authorization is None else None
@@ -25040,7 +25108,10 @@ class ConsoleChatController:
                     chat_start_authorization=chat_start_authorization,
                 )
             runs_db = getattr(self._agent_bridge, "runs_db", None)
-            ledger = getattr(runs_db, "automatic_work", None)
+            wake_context = getattr(wake_authorization, "context", None)
+            ledger = getattr(wake_context, "ledger", None) or getattr(  # maybe private
+                runs_db, "automatic_work", None
+            )
             try:
                 if ledger is not None:
                     if work_origin is WorkOrigin.MANUAL:
@@ -25068,6 +25139,8 @@ class ConsoleChatController:
                 session.id for session in self.store.sessions()
             }:
                 return self._session_closed_result()
+            if not may_answer(wake_authorization):
+                return refuse_left_branch(self, owner_id, assistant_message_id)
             stream_signals.automatic_work_chain_id = work_chain_id
             stream_signals.skill_use_observer = observe_skills
             if self._agent_dispatch_is_eligible(
@@ -25486,6 +25559,7 @@ class ConsoleChatController:
                 ConsoleFleetWakeCoordinator.NAME, self._fleet_wake.on_progress_enqueued
             )
             self._fleet_wake.seed_progress_hints()
+        self._fleet_wake.listen_for_private(bridge)
         register = getattr(bridge, "on_fleet_child_settled", None)
         if callable(register):
             register(
@@ -26490,7 +26564,9 @@ class ConsoleChatController:
             # Provider failures are surfaced as run status plus a transcript
             # system row; they must never be written into assistant message
             # content, which is persisted and replayed as model context.
-            visible_copy = console_failure_copy(exc, "Provider stream failed")
+            visible_copy = wake_failure_copy(
+                console_failure_copy(exc, "Provider stream failed")
+            )
             visible_copy += image_refusal_hint(
                 exc, lambda: self._session_history_carries_images(owner_id)
             )
@@ -27234,7 +27310,7 @@ class ConsoleChatController:
         never-persisted reply no-ops (row stays NULL -> ordinal fallback -- see
         ``_record_run_assistant_message``).
         """
-        visible_copy = self._agent_failure_visible_copy(outcome)
+        visible_copy = wake_failure_copy(self._agent_failure_visible_copy(outcome))
         visible_copy += image_refusal_hint(  # TASK-33621.11 AC#3: typed
             outcome, lambda: self._session_history_carries_images(session_id)
         )
@@ -27793,7 +27869,7 @@ class ConsoleChatController:
         """
         collected: list[str] = []
         for message in session_messages:
-            if message.role is ConsoleMessageRole.USER:
+            if is_user_turn(message):
                 break
             if message.role is not ConsoleMessageRole.ASSISTANT:
                 continue
@@ -28065,7 +28141,7 @@ class ConsoleChatController:
                 # reserve image budget a real message would then lose (TASK-457
                 # code-review finding 2).
                 continue
-            if _is_empty_transcript_row(message):
+            if _is_kept_from_model(message):
                 # task-2391: an empty-transcript row never carries real
                 # attachments (it is a bare text placeholder), but excluding
                 # it here too keeps this loop's skip set identical to the
@@ -28089,7 +28165,7 @@ class ConsoleChatController:
                 continue
             if skip_failed and message.status == "failed":
                 continue
-            if _is_empty_transcript_row(message):
+            if _is_kept_from_model(message):
                 # task-2391: this row's content is a placeholder
                 # ("(no speech detected)") written so a committed voice
                 # turn with no words could still be durably created -- it
@@ -28383,6 +28459,7 @@ class ConsoleChatController:
                     updated_owners.pop(target, None)
                     self._buddy_run_owner_context.set(updated_owners or None)
         self._advance_lifecycle_revision(target)
+        self.prompt_queue_coordinator.notify_primary_capacity_available()
         terminal_notification_eligible = self.activity_for(
             target
         ).terminal_notification_eligible
@@ -28771,6 +28848,7 @@ class ConsoleChatController:
         if self.prompt_queue_coordinator.authorizes(
             queue_authorization, target_id
         ) and self.run_state_for(target_id).status in {
+            ConsoleRunStatus.IDLE,  # The user left the chat after its last turn.
             ConsoleRunStatus.BLOCKED,
             ConsoleRunStatus.COMPLETED,
             ConsoleRunStatus.FAILED,

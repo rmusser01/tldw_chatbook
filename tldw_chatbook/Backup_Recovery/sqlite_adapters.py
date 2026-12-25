@@ -162,6 +162,7 @@ class _AgentRunsAdapter(_SQLiteDeclaration):
                 (30, 31, _schema.WORKFLOW_RECOVERY_REVIEW_MIGRATION),
                 (31, 32, _schema.COMMAND_RECEIPT_MIGRATION),
                 (32, 33, _schema.AGENT_RUNS_MIGRATION),
+                (33, _schema.QUEUED_RUNS_SCHEMA_VERSION, _schema.queued_receipt_migration()),
             ),
         )
 
@@ -593,7 +594,7 @@ def recovery_adapters() -> tuple[_schema.OwnerAdapter, ...]:
             "db.agent_runs",
             None,
             "agent_runs.db",
-            (18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33),
+            (18, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34),
             (*_schema._AGENT_RUNS_SCHEMA, *_schema._LEGACY_WORKFLOW_SCHEMAS),
             ("db.chachanotes.primary",),
             optional_default=True,

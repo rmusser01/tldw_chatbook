@@ -18,6 +18,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
 )
 from tldw_chatbook.Chat.console_ephemeral import blocked_reason
+from tldw_chatbook.Chat.message_metadata import (
+    DELEGATED_REQUEST_COPY,
+    is_delegated_message,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.Canvas.compiler import CanvasCompileError
@@ -67,10 +71,10 @@ def resend_target_id(messages: Sequence[ConsoleChatMessage]) -> str | None:
 
     Returns:
         The id of the user message Resend re-runs, or ``None`` when the last
-        turn is healthy, partial, still running, or has no user message. An
-        unpersisted user row with no reply is an in-flight send (validating,
-        or paused for preparation), never a broken one. Any tool output, text
-        from an earlier reply, or a restored (not live) failed reply with text
+        turn is healthy, partial, still running, has no user message, or was
+        sent to an agent. An unpersisted user row with no reply is an in-flight
+        send (validating, or paused for preparation), never a broken one. Any
+        tool output, text from an earlier reply, or a restored (not live) failed reply with text
         makes the turn partial: the clear would tombstone it. A live failed
         reply keeps Resend even with partial text; it is retried in place.
     """
@@ -85,6 +89,8 @@ def resend_target_id(messages: Sequence[ConsoleChatMessage]) -> str | None:
     if index is None:
         return None
     user = messages[index]
+    if is_delegated_message(user):
+        return None
     replies = [
         row for row in messages[index + 1 :] if row.role is ConsoleMessageRole.ASSISTANT
     ]
@@ -546,6 +552,9 @@ class ConsoleMessageActionService:
     _VIEW_ORIGINAL_ATTEMPT_ACTION: tuple[tuple[str, str], ...] = (
         ("view-original-attempt", "View original attempt"),
     )
+    _AGENT_RUN_ACTION: tuple[tuple[str, str], ...] = (("agent-run", "View agent"),)
+    #: What only a turn of the main model offers, never a request to an agent.
+    _MAIN_TURN_ACTION_IDS = frozenset({"edit", "resend", "continue", "regenerate"})
     _PRIMARY_ACTION_IDS = frozenset(
         {
             "copy",
@@ -557,6 +566,7 @@ class ConsoleMessageActionService:
             "retry",
             "resend",
             "continue",
+            "agent-run",
         }
     )
     _SPECIALIZED_ACTION_IDS = frozenset(
@@ -821,7 +831,16 @@ class ConsoleMessageActionService:
                 for action_id, label in completed_actions
                 if action_id != "edit"
             ]
-        if resend_available and message.role is ConsoleMessageRole.USER:
+        if is_delegated_message(message):
+            completed_actions = [
+                (action_id, label)
+                for action_id, label in completed_actions
+                if action_id not in self._MAIN_TURN_ACTION_IDS
+            ]
+            # Copies have no run to show, and a Temporary Chat's runs are not listed.
+            if message.metadata.delegated_run_id and not ephemeral:
+                completed_actions += self._AGENT_RUN_ACTION
+        elif resend_available and message.role is ConsoleMessageRole.USER:
             # TASK-33661: a broken last user turn swaps the disabled ♻ for
             # Resend and drops Continue, mirroring the failed-assistant swap
             # below: continuing from it parented the reply under the stale
@@ -1168,6 +1187,13 @@ class ConsoleMessageActionService:
                 action_id=action_id,
                 status="blocked",
                 visible_copy=self._disabled_reason(message),
+            )
+        if action_id in self._MAIN_TURN_ACTION_IDS and is_delegated_message(message):
+            return ConsoleActionResult(
+                action_id=action_id,
+                status="blocked",
+                visible_copy=DELEGATED_REQUEST_COPY,
+                target_message_id=message.id,
             )
         if action_id.startswith("canvas-open-"):
             if not self._canvas_enabled():

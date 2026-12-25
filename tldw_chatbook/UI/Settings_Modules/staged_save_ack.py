@@ -348,6 +348,7 @@ def apply_console_behavior_save_result(
     agents_values: Mapping[str, object] | None = None,
     submitted: Mapping[str, object] | None = None,
 ) -> None:
+    from ...Chat import console_queued_dispatch
     from ..Screens.settings_screen import CONSOLE_BACKGROUND_WORKBENCH_UNAVAILABLE_COPY
 
     if saved:
@@ -367,6 +368,7 @@ def apply_console_behavior_save_result(
             )
         screen._console_settings().update(normalized_console_values)
         screen._chat_defaults().update(chat_default_values)
+        console_queued_dispatch.refresh_prompt_queue_capacity(screen.app_instance)
         if "background_effects" in console_values:
             screen._signal_console_appearance_refresh()
         if "user_display_name" in chat_default_values:

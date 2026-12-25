@@ -40,6 +40,8 @@ import uuid
 from typing import TYPE_CHECKING, Any, Callable, Literal
 from uuid import uuid4
 
+from loguru import logger
+
 from tldw_chatbook.Provider_Contract.sampling_params import params_to_tuple
 
 from . import agent_service
@@ -94,6 +96,150 @@ if TYPE_CHECKING:
     from .fleet_coordinator import FleetCoordinator, FleetHandle, PeerMessenger
     from .fleet_messages import MessageReader, MessageSender
     from .run_log import RunLogWriter
+
+QUEUED_SCOPE_REFUSED = (
+    "send_to_agent: This background agent can only be continued from its "
+    "original run scope."
+)
+
+
+def _execution_provider(service, target):
+    from .agent_routing import execution_provider_for_target
+
+    return target.execution_provider or execution_provider_for_target(
+        service._app_config, target.provider
+    )
+
+
+def resolve_native_target(
+    service,
+    *,
+    preset,
+    parent_provider,
+    parent_config,
+    override_provider="",
+    override_model="",
+):
+    """Resolve a child's route: its target, frozen fallbacks and execution family.
+
+    Raises:
+        RoutingError: If no level resolves to a usable route.
+    """
+    from .agent_routing import freeze_spawn_target, resolve_preset_fallback_targets
+
+    target = resolve_spawn_target(
+        service._app_config,
+        parent_provider=parent_provider,
+        parent_model=parent_config.model,
+        preset=preset,
+        override_provider=override_provider,
+        override_model=override_model,
+        routing=agent_service.load_agents_routing_config(),
+    )
+    fallback_targets = resolve_preset_fallback_targets(
+        service._app_config,
+        preset,
+        primary_provider=target.provider,
+        primary_model=target.model,
+    )
+    if fallback_targets:
+        target = freeze_spawn_target(
+            service._app_config,
+            target,
+            selected_endpoint=(
+                parent_config.base_url if target.provider == parent_provider else None
+            ),
+        )
+    return target, fallback_targets, _execution_provider(service, target)
+
+
+def run_child_start_hooks(
+    service: AgentService,
+    child_kwargs: dict[str, Any],
+    child_task: str,
+    *,
+    parent_scope: str,
+    run_id: str | None,
+    should_cancel: Callable[[], bool],
+    fleet_child: bool,
+) -> bool:
+    """Run ``SubagentStart`` and narrow ``child_kwargs``. False is a refusal."""
+    child_config = child_kwargs["config"]
+    lifecycle, engine = service._hooks_v2_lifecycle, service._hooks_v2_engine
+    assert lifecycle is not None and engine is not None  # callers check a hook run
+    from .hooks_v2.lifecycle import narrow_child
+    from .hooks_v2.validation import CAPS
+    from .tool_catalog import ToolDefinitionSnapshot
+
+    child_plan = agent_service.build_first_request_schema_plan(
+        service.registry,
+        child_config.allowed_tools,
+        child_config,
+        child_kwargs["api_endpoint"],
+        child_kwargs["messages"],
+        skill_file_enabled=bool(
+            service.skill_file_bindings is not None
+            and service.skill_file_bindings.authorized
+        ),
+        install_skill_enabled=False,
+        run_skill_script_enabled=service._run_skill_script_tool is not None,
+        run_log_active=False,
+        agent_kind=AGENT_KIND_SUBAGENT,
+        reporting_available=fleet_child,
+        peers_available=fleet_child,
+    )
+    tool_ids = {
+        name: service.registry.snapshot_for_hook(name).tool_id
+        for name in child_config.allowed_tools
+    }
+    tool_ids.update(
+        {
+            schema.name: ToolDefinitionSnapshot.from_schema(
+                schema, "runtime", 0, id(schema)
+            ).tool_id
+            for schema in child_plan.runtime_schemas
+        }
+    )
+    child_scope = lifecycle.open_scope(parent=parent_scope)
+    event = lifecycle.event(
+        "SubagentStart",
+        run_id=run_id,
+        turn_id=service._hooks_v2_turn_id,
+        data={
+            "child_task": child_task,
+            "tool_ids": list(tool_ids.values()),
+            "budget_caps": {
+                key: getattr(child_config.budget, key) for key in CAPS
+            },
+            **({"model": child_config.model} if child_config.model else {}),
+            **(
+                {"provider": child_config.provider}
+                if child_config.provider
+                else {}
+            ),
+        },
+        initiator="child",
+    )
+    try:
+        result = engine._sync(
+            lifecycle.fire(
+                event, child_scope, current=lambda: not should_cancel()
+            )
+        )
+        child_config, selected_ids = narrow_child(
+            child_config, result, tool_ids
+        )
+        child_kwargs["config"] = child_config
+        child_kwargs["hook_tool_ids"] = selected_ids
+        lifecycle.context.refresh_sources(child_scope)
+        child_kwargs["messages"] += list(
+            lifecycle.context.blocks(child_scope, "child")
+        )
+    except Exception:  # noqa: BLE001 -- hook boundary
+        return False
+    finally:
+        lifecycle.close_scope(child_scope)
+    return True
 
 
 class AgentRunTools:
@@ -271,6 +417,12 @@ class AgentRunTools:
         resumed_managed=None,
         managed_resume_ceiling=None,
     ):
+        if resumed_managed is not None and self._outside_queued_scope(
+            resumed_managed.run_id
+        ):
+            # The chat left the branch while this continuation was prepared.
+            self.sub_agent_spawns -= 1
+            return None, ToolResult(ok=False, error=QUEUED_SCOPE_REFUSED)
         child_owner, child_reservation, failure = self._reserve_child_execution(
             child_kwargs,
             # A resume is the model's send_to_agent call, not a spawn.
@@ -306,88 +458,63 @@ class AgentRunTools:
             if not launched:
                 self.sub_agent_spawns -= 1
 
+    def _shares_store(self, handle: FleetHandle) -> bool:
+        """Whether an agent's run is kept where this turn's own steps go."""
+        return handle.private == (
+            getattr(self.service.db, "is_memory_db", False) is True
+        )
+
+    def _outside_queued_scope(self, run_id: str | None) -> bool:
+        """Whether this turn may not continue a finished run (TASK-41284).
+
+        A queued request's agent, and whatever its wakes started, is continued
+        only by an automatic turn of the same chain, while the chat shows the
+        messages that run belongs under. Every other run is anyone's.
+        """
+        if run_id is None:
+            return False
+        try:
+            db = self.service.db
+            run = db.get_run_metadata(run_id)
+            if run is None:  # A Temporary Chat's private run, or the reverse.
+                return True
+            sources = db.queued_wake_sources(self.conversation_id, (run_id,))[run_id]
+            if sources == frozenset():
+                return False
+        except Exception as exc:  # noqa: BLE001 - unreadable history proves nothing
+            logger.warning(
+                "continuation scope could not be read (exception_type={})",
+                type(exc).__name__,
+            )
+            return True
+        work = self.service._automatic_work
+        source = getattr(work, "queued_source", None)
+        return (
+            work is None
+            or source is None
+            or work.chain_id != run["work_chain_id"]
+            or not source.holds(sources)
+        )
+
     def initialize_child_hooks(self, child_kwargs, child_task, *, inline=False):
         if self.hook_run is None:
             return None
-        child_config = child_kwargs["config"]
-        from .hooks_v2.lifecycle import narrow_child
-        from .hooks_v2.validation import CAPS
-        from .tool_catalog import ToolDefinitionSnapshot
-
-        child_plan = agent_service.build_first_request_schema_plan(
-            self.service.registry,
-            child_config.allowed_tools,
-            child_config,
-            child_kwargs["api_endpoint"],
-            child_kwargs["messages"],
-            skill_file_enabled=bool(
-                self.service.skill_file_bindings is not None
-                and self.service.skill_file_bindings.authorized
-            ),
-            install_skill_enabled=False,
-            run_skill_script_enabled=self.service._run_skill_script_tool is not None,
-            run_log_active=False,
-            agent_kind=AGENT_KIND_SUBAGENT,
-            reporting_available=bool(self.fleet is not None and not inline),
-            peers_available=bool(self.fleet is not None and not inline),
-        )
-        tool_ids = {
-            name: self.service.registry.snapshot_for_hook(name).tool_id
-            for name in child_config.allowed_tools
-        }
-        tool_ids.update(
-            {
-                schema.name: ToolDefinitionSnapshot.from_schema(
-                    schema, "runtime", 0, id(schema)
-                ).tool_id
-                for schema in child_plan.runtime_schemas
-            }
-        )
-        child_scope = self.service._hooks_v2_lifecycle.open_scope(parent=self.run_id)
-        event = self.service._hooks_v2_lifecycle.event(
-            "SubagentStart",
+        if run_child_start_hooks(
+            self.service,
+            child_kwargs,
+            child_task,
+            parent_scope=self.run_id,
             run_id=self.run_id,
-            turn_id=self.service._hooks_v2_turn_id,
-            data={
-                "child_task": child_task,
-                "tool_ids": list(tool_ids.values()),
-                "budget_caps": {
-                    key: getattr(child_config.budget, key) for key in CAPS
-                },
-                **({"model": child_config.model} if child_config.model else {}),
-                **(
-                    {"provider": child_config.provider}
-                    if child_config.provider
-                    else {}
-                ),
-            },
-            initiator="child",
+            should_cancel=self.should_cancel,
+            fleet_child=self.fleet is not None and not inline,
+        ):
+            return None
+        self.sub_agent_spawns -= 1
+        return ToolResult(
+            ok=False,
+            error="sub-agent initialization refused",
+            dispatch_state="settled",
         )
-        try:
-            result = self.service._hooks_v2_engine._sync(
-                self.service._hooks_v2_lifecycle.fire(
-                    event, child_scope, current=lambda: not self.should_cancel()
-                )
-            )
-            child_config, selected_ids = narrow_child(
-                child_config, result, tool_ids
-            )
-            child_kwargs["config"] = child_config
-            child_kwargs["hook_tool_ids"] = selected_ids
-            self.service._hooks_v2_lifecycle.context.refresh_sources(child_scope)
-            child_kwargs["messages"] += list(
-                self.service._hooks_v2_lifecycle.context.blocks(child_scope, "child")
-            )
-        except Exception:  # noqa: BLE001 -- hook boundary
-            self.sub_agent_spawns -= 1
-            return ToolResult(
-                ok=False,
-                error="sub-agent initialization refused",
-                dispatch_state="settled",
-            )
-        finally:
-            self.service._hooks_v2_lifecycle.close_scope(child_scope)
-        return None
 
     def _spawn(
         self,
@@ -559,58 +686,27 @@ class AgentRunTools:
         if review_claim is not None:
             target = review_claim.slot.target
             fallback_targets = review_claim.slot.fallbacks
-            from .agent_routing import execution_provider_for_target
+            child_execution_provider = _execution_provider(self.service, target)
         else:
             try:
-                target = resolve_spawn_target(
-                    self.service._app_config,
-                    # Raw identity first (custom-ep:<slug>): an inheriting
-                    # child of a registry-endpoint parent resolves to the
-                    # endpoint itself — snapshotting its registry base URL —
-                    # not the flattened execution family (qodo PR-2651 High).
-                    parent_provider=(self.parent_raw_provider or self.api_endpoint),
-                    parent_model=self.config.model,
-                    preset=resolved,
-                    override_provider=provider,
-                    override_model=model,
-                    routing=agent_service.load_agents_routing_config(),
-                )
-            except RoutingError as err:
-                return SpawnAdmissionRefusal(
-                    ok=False, error=f"[{err.code}] ({err.level}) {err}"
-                )
-            from .agent_routing import (
-                execution_provider_for_target,
-                freeze_spawn_target,
-                resolve_preset_fallback_targets,
-            )
-
-            try:
-                fallback_targets = resolve_preset_fallback_targets(
-                    self.service._app_config,
-                    resolved,
-                    primary_provider=target.provider,
-                    primary_model=target.model,
-                )
-                if fallback_targets:
-                    target = freeze_spawn_target(
-                        self.service._app_config,
-                        target,
-                        selected_endpoint=(
-                            self.config.base_url
-                            if target.provider
-                            == (self.parent_raw_provider or self.api_endpoint)
-                            else None
-                        ),
+                target, fallback_targets, child_execution_provider = (
+                    resolve_native_target(
+                        self.service,
+                        preset=resolved,
+                        # Raw identity first (custom-ep:<slug>): an inheriting
+                        # child of a registry-endpoint parent resolves to the
+                        # endpoint itself — snapshotting its registry base URL —
+                        # not the flattened execution family (qodo PR-2651 High).
+                        parent_provider=self.parent_raw_provider or self.api_endpoint,
+                        parent_config=self.config,
+                        override_provider=provider,
+                        override_model=model,
                     )
+                )
             except RoutingError as err:
                 return SpawnAdmissionRefusal(
                     ok=False, error=f"[{err.code}] ({err.level}) {err}"
                 )
-        child_execution_provider = (
-            target.execution_provider
-            or execution_provider_for_target(self.service._app_config, target.provider)
-        )
         if self.sub_agent_spawns >= self.config.budget.max_subagents:
             return ToolResult(
                 ok=False,
@@ -1074,6 +1170,10 @@ class AgentRunTools:
             if handle.handle_id not in mine
             and handle.status not in TERMINAL_RUN_STATUSES
         ]
+        # This answer becomes a step of this run. A saved run may say that a
+        # Temporary Chat's private agents exist, and nothing they are doing.
+        shown = [h for h in others if self._shares_store(h)]
+        hidden, others = len(others) - len(shown), shown
         progress_note = ""
         if self.progress_reader is not None and self.progress_authorized():
             from .fleet_messages import MessageError
@@ -1084,10 +1184,20 @@ class AgentRunTools:
                 )
             except MessageError:
                 pass
+        if hidden:
+            progress_note = (
+                f"\n{hidden} other background agent{'s are' if hidden > 1 else ' is'} "
+                "still running." + progress_note
+            )
         if not handles and not others:
             return ToolResult(
                 ok=True,
-                content="No sub-agents have been started yet." + progress_note,
+                content=(
+                    "You have started no sub-agents."
+                    if hidden
+                    else "No sub-agents have been started yet."
+                )
+                + progress_note,
             )
         now = self.service.clock()
 
@@ -1582,7 +1692,14 @@ class AgentRunTools:
                     f"again."
                 ),
             )
-        handles = self.fleet.snapshot()
+        fleet = self.fleet.snapshot()
+        handles = [handle for handle in fleet if self._shares_store(handle)]
+        if any(
+            target_id in (handle.handle_id, handle.run_id)
+            for handle in fleet
+            if not self._shares_store(handle)
+        ):
+            return ToolResult(ok=False, error=QUEUED_SCOPE_REFUSED)
         live = [
             handle
             for handle in handles
@@ -1630,7 +1747,7 @@ class AgentRunTools:
                         "before retrying. This message was not queued."
                     ),
                 )
-            handles = self.fleet.snapshot()
+            handles = [h for h in self.fleet.snapshot() if self._shares_store(h)]
             live = [
                 handle
                 for handle in handles
@@ -1647,6 +1764,8 @@ class AgentRunTools:
         # `finish` (one critical section), so a real retainable child
         # can never be observed terminal-but-unretained by this
         # lookup.
+        if self._outside_queued_scope(self.fleet.retained_run_id(target_id)):
+            return ToolResult(ok=False, error=QUEUED_SCOPE_REFUSED)
         retained = self.fleet.get_retained(target_id)
         if retained is not None:
             self.durable_handle_ids[retained.handle_id] = retained.run_id
