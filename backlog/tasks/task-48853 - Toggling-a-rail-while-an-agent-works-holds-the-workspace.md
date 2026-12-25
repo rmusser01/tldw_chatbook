@@ -27,7 +27,7 @@ Running work pins the config it started with, and every config write counts as a
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 An agent that is working while a Console rail is opened or closed returns its result, and the next send is accepted.
-- [x] #2 The same holds for the other view state a user can change meanwhile: conversation browser groups, theme, Home, Library, Lab and Watchlists panes, the Buddy, MCP hub sections, file picker history and last folders, Library search history and Logs filters.
+- [x] #2 The same holds for the other view state a user can change meanwhile: conversation browser groups, theme, Home, Library, Lab and Watchlists panes, the Buddy, MCP hub sections, the last Kanban board, file picker history and last folders, Library search history and Logs filters.
 - [x] #3 Workflow runs, raw commands and a confirmed Undo use the same rule.
 - [x] #4 The rule holds for an encrypted config as well.
 - [x] #5 Any other setting, another config file, and an outside edit that a view-state save brings in are still refused.
@@ -60,5 +60,5 @@ Running work pins the config it started with, and every config write counts as a
 
 **Live check** (scratch profile, scripted model): two rail saves landed while a sub-agent worked. Its result returned, the turn that reports it completed, the next message in another chat was answered, and the first-send flag was saved.
 
-**Review of PR 4406.** The first version did nothing for an encrypted config and missed the Library panes, the Buddy, the MCP hub sections and the remembered folders; an empty table also counted as a difference. All are fixed. Every config writer in the app was then listed to look for more view state, and none was found.
+**Review of PR 4406.** The first version did nothing for an encrypted config and missed the Library panes, the Buddy, the MCP hub sections, the last Kanban board and the remembered folders; an empty table also counted as a difference. All are fixed. The list is kept by hand, so a new screen that saves its layout needs a row in it. The "do not offer again" button in Meetings still counts as a setting, because the recorder reads it.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
