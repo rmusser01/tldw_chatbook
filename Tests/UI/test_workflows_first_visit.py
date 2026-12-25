@@ -100,7 +100,7 @@ async def test_resize_while_panes_are_built_applies_to_the_finished_panes(
 
         monkeypatch.setattr(screen, "_layout_panes", recorded_layout)
         try:
-            await pilot.resize_terminal(100, 28)
+            await pilot.resize_terminal(110, 28)
             await asyncio.wait_for(laid_out.wait(), WAIT_SECONDS)
         finally:
             may_mount.set()
@@ -108,7 +108,9 @@ async def test_resize_while_panes_are_built_applies_to_the_finished_panes(
         await wait_until(pilot, lambda: screen._loaded)
         await wait_until(pilot, lambda: screen.has_class("workflow-short"))
         assert not errors
+        # Two of the three panes: neither the old width nor an unmeasured one.
         assert not screen.query_one("#workflows-library").display
+        assert screen.query_one("#workflows-navigator").display
         assert screen.query_one("#workflow-selectors").display
 
 
@@ -125,7 +127,9 @@ async def test_f6_while_panes_are_built_does_nothing(tmp_path, monkeypatch):
 
 
 @pytest.mark.bootstrap_profile
-async def test_retry_handled_while_panes_are_built_loads_once(tmp_path, monkeypatch):
+async def test_retry_handled_while_panes_are_built_shows_no_error(
+    tmp_path, monkeypatch
+):
     harness = FirstVisitHarness(tmp_path)
     async with harness.run_test(size=(160, 48)) as pilot:
         may_mount = await hold_build(harness, pilot, monkeypatch)
@@ -133,7 +137,8 @@ async def test_retry_handled_while_panes_are_built_loads_once(tmp_path, monkeypa
             harness.screen.workflow_button(
                 Button.Pressed(Button(id="workflow-retry-save"))
             )
-            await asyncio.sleep(0.2)
+            assert harness.screen._busy
+            await wait_until(pilot, lambda: not harness.screen._busy)
         finally:
             may_mount.set()
         await assert_loaded_once(harness, pilot)

@@ -34,7 +34,7 @@ Both were found by reading the code during the review of PR 4404.
 - [x] #2 Retry after a failed open loads the workflows and shows no error
 - [x] #3 Retry leaves exactly one drafts subscription, also when it is pressed twice
 - [x] #4 A test for each bug fails without the fix and passes with it
-- [x] #5 Every failed open is reported again and leaves Retry usable, also when the failure is in building the panes
+- [x] #5 Every failed open is reported again and leaves Retry usable, also when the screen cannot compose or mount its panes
 - [x] #6 Pressing Retry shows that the reload has started
 <!-- AC:END -->
 
