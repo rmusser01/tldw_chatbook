@@ -29,7 +29,7 @@ from tldw_chatbook.Audio.system_audio_tap import TapMode
 from tldw_chatbook.Constants import LIBRARY_NAV_CONTEXT_INGEST, TAB_LIBRARY
 from tldw_chatbook.UI.Screens.meetings_screen import MeetingsScreen
 
-pytestmark = pytest.mark.unit
+pytestmark = [pytest.mark.unit, pytest.mark.bootstrap_profile]
 
 
 class FakeSession:
@@ -1606,6 +1606,7 @@ async def test_delete_asks_for_confirmation_before_removing_the_voiceprint(tmp_p
         screen = host.screen_stack[-1]
         store = FakeStore()
         screen._store = store
+        screen._refresh_voice_row()
         screen.query_one("#meetings-voice-delete", Button).press()
         await pilot.pause(0.1)
         assert store.calls == []                      # first press only arms it
@@ -1638,6 +1639,7 @@ async def test_export_needs_a_passphrase_and_then_calls_the_store(tmp_path):
         screen = host.screen_stack[-1]
         store = FakeStore()
         screen._store = store
+        screen._refresh_voice_row()
         screen.query_one("#meetings-voice-export", Button).press()
         await pilot.pause(0.1)
         assert screen.query_one("#meetings-voice-form").display is True
@@ -1701,6 +1703,7 @@ async def test_an_unusable_transfer_path_is_refused_before_the_store(tmp_path):
         screen = host.screen_stack[-1]
         store = FakeStore()
         screen._store = store
+        screen._refresh_voice_row()
         message = screen.query_one("#meetings-voice-message", Static)
         passphrase = screen.query_one("#meetings-voice-passphrase", Input)
         path_input = screen.query_one("#meetings-voice-path", Input)
@@ -1739,6 +1742,7 @@ async def test_a_plain_home_relative_export_destination_still_works(tmp_path):
         screen = host.screen_stack[-1]
         store = FakeStore()
         screen._store = store
+        screen._refresh_voice_row()
         screen.query_one("#meetings-voice-export", Button).press()
         await pilot.pause(0.1)
         screen.query_one("#meetings-voice-path", Input).value = "~/vp.json"
@@ -1873,14 +1877,10 @@ async def test_the_rail_scrolls_so_the_controls_stay_reachable(tmp_path):
         rail = screen.query_one("#meetings-rail")
         assert rail.virtual_size.height > rail.size.height   # overflows...
         assert rail.max_scroll_y > 0                         # ... and scrolls
-        # Below the fold at rest: the voice row, and the transport controls
-        # too — a 13-row viewport cannot hold them together with the sources
-        # block above them. The controls were already off-viewport here
-        # BEFORE this feature (measured on a71338fb3 with this same
-        # stylesheet: viewport 13, content 24); what changed is that a plain
-        # `Vertical` gave no way back to them at all.
+        # Below the fold at rest: the voice row still overflows the 30-row
+        # terminal and must scroll into view (compact header chrome now keeps
+        # #meetings-start reachable above the fold at 100x30).
         assert _shown(screen, "meetings-voice-import") is None
-        assert _shown(screen, "meetings-start") is None
         for widget_id in ("meetings-voice-import", "meetings-start"):
             screen.query_one(f"#{widget_id}").scroll_visible(animate=False)
             await pilot.pause(0.1)
@@ -1969,6 +1969,7 @@ async def test_the_transfer_worker_description_carries_no_passphrase_or_path(tmp
         store = FakeStore()
         store.block = threading.Event()          # hold the worker where we can see it
         screen._store = store
+        screen._refresh_voice_row()
         screen.query_one("#meetings-voice-export", Button).press()
         await pilot.pause(0.1)
         screen.query_one("#meetings-voice-path", Input).value = str(tmp_path / "vp.json")
@@ -2044,6 +2045,7 @@ async def test_the_passphrase_never_lingers_in_the_input(tmp_path):
         await pilot.pause(0.3)
         screen = host.screen_stack[-1]
         screen._store = FakeStore()
+        screen._refresh_voice_row()
         passphrase = screen.query_one("#meetings-voice-passphrase", Input)
         screen.query_one("#meetings-voice-export", Button).press()
         await pilot.pause(0.1)

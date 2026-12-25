@@ -22,6 +22,7 @@ from textual.widgets import (
     Collapsible,
 )
 from textual.widget import Widget
+from textual.events import Resize
 from textual.reactive import reactive
 from textual.binding import Binding
 from loguru import logger
@@ -73,12 +74,11 @@ class ImprovedDictationWindow(Widget):
     """
 
     BINDINGS = [
-        Binding("ctrl+d", "toggle_dictation", "Start/Stop Dictation"),
-        Binding("ctrl+p", "pause_dictation", "Pause/Resume"),
-        Binding("ctrl+e", "export_transcript", "Export Transcript"),
-        Binding("ctrl+c", "copy_transcript", "Copy to Clipboard"),
-        Binding("ctrl+shift+c", "clear_transcript", "Clear Transcript"),
-        Binding("f1", "show_help", "Help"),
+        Binding("d", "toggle_dictation", "Start/Stop Dictation", show=False),
+        Binding("p", "pause_dictation", "Pause/Resume", show=False),
+        Binding("x", "clear_transcript", "Clear Transcript", show=False),
+        Binding("y", "copy_transcript", "Copy Transcript", show=False),
+        Binding("e", "export_transcript", "Export Transcript", show=False),
     ]
 
     DEFAULT_CSS = """
@@ -100,7 +100,7 @@ class ImprovedDictationWindow(Widget):
     
     .dictation-header {
         height: auto;
-        padding: 1;
+        padding: 0 1;
         border-bottom: solid $surface;
     }
     
@@ -120,21 +120,49 @@ class ImprovedDictationWindow(Widget):
     
     .transcript-area {
         width: 2fr;
-        padding: 1;
+        padding: 0 1;
         border-right: solid $surface;
     }
     
     .transcript-display {
         height: 1fr;
+        min-height: 4;
         padding: 1;
         border: round $surface;
         background: $boost;
     }
+
+    .dictation-controls-group {
+        height: auto;
+        margin-top: 1;
+    }
+
+    .dictation-controls-row {
+        height: auto;
+        margin-bottom: 0;
+    }
+
+    .dictation-control-btn {
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        margin-right: 1;
+    }
     
     .dictation-sidebar {
         width: 1fr;
+        min-width: 24;
         padding: 1;
         overflow-y: auto;
+    }
+
+    ImprovedDictationWindow.dictation-narrow .transcript-area {
+        width: 100%;
+        border-right: none;
+    }
+
+    ImprovedDictationWindow.dictation-narrow .dictation-sidebar {
+        display: none;
     }
     
     .control-section {
@@ -237,9 +265,10 @@ class ImprovedDictationWindow(Widget):
         with Vertical(classes="dictation-container"):
             # Header
             with Horizontal(classes="dictation-header"):
-                yield Label("🎤 Live Dictation", classes="section-title")
                 yield Label(
-                    "Press Ctrl+D to start/stop • F1 for help", classes="help-text"
+                    "🎤 Live Dictation · d start/stop · p pause",
+                    classes="section-title",
+                    id="dictation-header-title",
                 )
 
             # Status/Error area
@@ -256,22 +285,33 @@ class ImprovedDictationWindow(Widget):
                         read_only=True,
                     )
 
-                    # Control buttons
-                    with Horizontal():
-                        yield _DictationActionButton(
-                            "🎤 Start Dictation",
-                            id="dictation-toggle-btn",
-                            variant="primary",
-                        )
-                        yield _DictationActionButton(
-                            "⏸️ Pause", id="dictation-pause-btn", disabled=True
-                        )
-                        yield _DictationActionButton(
-                            "🗑️ Clear", id="dictation-clear-btn"
-                        )
-                        yield _DictationActionButton(
-                            "🔧 Troubleshoot", id="troubleshoot-btn"
-                        )
+                    # Control buttons (two compact rows so Clear/Troubleshoot
+                    # never clip off-pane at 120x40 or 80x24)
+                    with Vertical(classes="dictation-controls-group"):
+                        with Horizontal(classes="dictation-controls-row"):
+                            yield _DictationActionButton(
+                                "🎤 Start Dictation",
+                                id="dictation-toggle-btn",
+                                classes="dictation-control-btn",
+                                variant="primary",
+                            )
+                            yield _DictationActionButton(
+                                "⏸️ Pause",
+                                id="dictation-pause-btn",
+                                classes="dictation-control-btn",
+                                disabled=True,
+                            )
+                        with Horizontal(classes="dictation-controls-row"):
+                            yield _DictationActionButton(
+                                "🗑️ Clear",
+                                id="dictation-clear-btn",
+                                classes="dictation-control-btn",
+                            )
+                            yield _DictationActionButton(
+                                "🔧 Troubleshoot",
+                                id="troubleshoot-btn",
+                                classes="dictation-control-btn",
+                            )
 
                 # Sidebar
                 with ScrollableContainer(classes="dictation-sidebar"):
@@ -407,6 +447,35 @@ class ImprovedDictationWindow(Widget):
 
         # Update UI based on settings
         self._update_privacy_ui()
+        self._sync_responsive_layout()
+
+    def on_resize(self, _event: Resize) -> None:
+        """Hide the sidebar below 100 terminal columns to prevent a 7-col strip."""
+        self._sync_responsive_layout()
+
+    def _sync_responsive_layout(self) -> None:
+        """Toggle compact layout when the terminal is narrower than 100 columns."""
+        app = getattr(self, "app", None)
+        size = getattr(app, "size", None)
+        width = getattr(size, "width", 0) or 0
+        self.set_class(0 < width < 100, "dictation-narrow")
+
+    def _is_text_input_focused(self) -> bool:
+        """Return True when focus is in an editable text input."""
+        focused = getattr(getattr(self, "app", None), "focused", None)
+        if isinstance(focused, Input):
+            return True
+        if isinstance(focused, TextArea) and not focused.read_only:
+            return True
+        return False
+
+    def check_action(
+        self, action: str, parameters: tuple[object, ...]
+    ) -> bool | None:
+        """Guard single-letter dictation shortcuts while an editable input has focus."""
+        if any(binding.action == action for binding in self.BINDINGS):
+            return not self._is_text_input_focused()
+        return True
 
     def _get_privacy_status_text(self) -> str:
         """Get privacy status description."""
@@ -900,11 +969,11 @@ class ImprovedDictationWindow(Widget):
 Dictation Help:
 
 Keyboard Shortcuts:
-• Ctrl+D: Start/Stop dictation
-• Ctrl+P: Pause/Resume
-• Ctrl+C: Copy transcript
-• Ctrl+E: Export transcript
-• Ctrl+Shift+C: Clear transcript
+• d: Start/Stop dictation
+• p: Pause/Resume
+• y: Copy transcript
+• e: Export transcript
+• x: Clear transcript
 
 Voice Commands (when enabled):
 • "new paragraph": Insert paragraph break

@@ -265,6 +265,11 @@ class AudioBookGenerationWidget(Widget):
         padding: 1;
         height: 100%;
     }
+
+    #content-preview {
+        height: 6;
+        min-height: 4;
+    }
     
     .chapter-list {
         height: 20;
