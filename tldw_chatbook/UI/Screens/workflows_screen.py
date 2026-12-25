@@ -22,6 +22,7 @@ from tldw_chatbook.UI.Workflows_Modules.library import (
     StepChooser,
     WorkflowLibrary,
     compact_button,
+    controls_live,
 )
 from tldw_chatbook.UI.Workflows_Modules.navigator import WorkflowNavigator
 from tldw_chatbook.UI.Workflows_Modules.reference_picker import ReferencePicker
@@ -165,13 +166,9 @@ class WorkflowsScreen(BaseAppScreen):
             await self._attach_session(session)
 
     def _controls_live(self):
-        # TASK-41501: `is_mounted` never turns False again. A screen being
-        # removed reads `_pruning` from the start, and every node reads
-        # detached once the app's exit fence is set (when `recompose` also
-        # returns without building the authoring panes). Its workers run
-        # until its own Unmount, after its children are gone, and its
-        # `call_after_refresh` callbacks run on whichever screen is current.
-        return self.is_mounted and self.is_attached and not self._pruning
+        # TASK-41501: past the app's exit fence `recompose` also returns
+        # without building the authoring panes.
+        return controls_live(self)
 
     async def _initialize_authoring(self):
         ensure = getattr(self.app_instance, "ensure_workflow_authoring", None)
