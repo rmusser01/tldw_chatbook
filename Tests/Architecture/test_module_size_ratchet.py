@@ -626,7 +626,11 @@ _BUDGETS: dict[str, int] = {
     # staged until then; both steps live in console_store_first_persistence: 28,995, exact.
     # 2026-12-27 (TASK-49401): the rest of a failed queued or agent-started turn's
     # closing moved to console_native_commit: 28,945, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28945,
+    # 2026-12-25, stream A2 (owner rule 2026-10-04: raise by the change's own lines),
+    # rebased 2026-12-28 onto dev 51c7766b23 (28,945): the send selection drops a rejected
+    # reasoning level (TASK-47850), gives a local reasoning model a reply budget (TASK-47851)
+    # and filters effort by the send's own model's /props report (round 1): +15, 28,960, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28960,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1187,7 +1191,12 @@ _BUDGETS: dict[str, int] = {
     # review workers run through run_finite_local_worker (rebased onto dev).
     # 2026-12-23 batch merge (PR #4240 joined after the rows above): 34,939 and 35,150 were each
     # raised from 35,137; the merged file measures 34,926 (sum of both changes 34,952).
-    "tldw_chatbook/UI/Screens/settings_screen.py": 34926,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-25, stream A2 rebased onto P0 at dev b1fa51f79b (owner rule 2026-10-04: raise by
+    # the change's own lines): 34,926 measured; the model-default Reasoning effort list reads the
+    # server-reported levels (TASK-47850), the stall timeout is set here (TASK-47852), the
+    # Context window row explains an override saved before an Endpoint edit (TASK-47853)
+    # and round 1's labels: +30, 34,956, exact.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 34956,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1283,7 +1292,10 @@ _BUDGETS: dict[str, int] = {
     # checkpoint-free row reads its card's first sentence (+4): 8,540, exact.
     # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): dev measures 8,529
     # (7 under its row), +4: 8,533, exact.
-    "tldw_chatbook/Widgets/Console/console_transcript.py": 8533,
+    # 2026-12-25, stream A2 rebased onto P0 at dev b1fa51f79b (owner rule 2026-10-04: raise by
+    # the change's own lines): 8,531 measured (pin 8,533); a live thinking body paints its tail
+    # (TASK-47854, +3) and a long live block folds (TASK-47855, +2): +5, 8,536, exact.
+    "tldw_chatbook/Widgets/Console/console_transcript.py": 8536,
     # TASK-33003 (Phase 3) ends at 7,764 measured, down from 7,802: .2 moved
     # the control-height rules to app CSS, .4/.5/.8 spent part of that.
     # TASK-33006.1 lowers it to 7,516: the Model view's field rows, Source
@@ -2087,7 +2099,10 @@ _BUDGETS: dict[str, int] = {
     # context-window warm's two public seams, in place of four privates.
     # 2026-12-27, PR #4319 review round 2 (owner rule 2026-10-04): +15, exact.
     # Google-style Args/Returns sections on those two seams.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8399,
+    # 2026-12-25, stream A2 (same rule): a blank-model llama.cpp send notes the
+    # model it resolved to (round 2): +2; rebased onto the PR #4319 fixes, the
+    # warm seam keeps round 3's blank-Model re-resolve: +3, exact.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8404,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2778,7 +2793,11 @@ _BUDGETS: dict[str, int] = {
     # accepts_new_chats and the 404 hand-off, +14; review r2's default-save
     # gate reading accepts_new_chats, +2; code review item 3's send_again
     # recovery action, +4; dev 9fc2b5ae5b measures 4,265, exact: 4,348).
-    "tldw_chatbook/Chat/console_session_settings.py": 4355,
+    # 2026-12-25, stream A2 rebased onto P0 at dev b1fa51f79b (owner rule 2026-10-04: raise by
+    # the change's own lines): 4,355 measured; settings record the fields the user set and the layer
+    # resolver reads them (round 1, +15), and the v1 snapshot keeps its exact keys (round 2,
+    # +10): +25, 4,380, exact.
+    "tldw_chatbook/Chat/console_session_settings.py": 4380,
     # 2026-12-14, PR #4162 rebased onto dev 1f43e1a5a6 (after PR #4160 merged
     # item-id containment into chatbook_importer.py): combined archive-extraction
     # anchor guards + item-id containment cross the 4,000-line guard at exact
