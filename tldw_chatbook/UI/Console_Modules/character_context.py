@@ -2109,7 +2109,9 @@ class ConsoleCharacterContextController:
         *,
         passive: bool = False,
         _reader_check: Callable[[], None] = lambda: None,
-    ) -> tuple[tuple[CharacterConversationRow, ...], CharacterKeywordIndexStatus]:
+    ) -> tuple[
+        tuple[CharacterConversationRow, ...], CharacterKeywordIndexStatus | None
+    ]:
         current = (
             ResolvedLocalCharacterKey(
                 fingerprint.data_authority_id,
@@ -2171,7 +2173,7 @@ class ConsoleCharacterContextController:
     @staticmethod
     def _search_changes(
         rows: tuple[CharacterConversationRow, ...],
-        status: CharacterKeywordIndexStatus,
+        status: CharacterKeywordIndexStatus | None,
     ) -> dict[str, Any]:
         """Present one Keyword read: its rows, or why it has none to trust."""
         error = {
