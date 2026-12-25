@@ -1722,6 +1722,9 @@ MINIMUM_FILES = 3385
 # TASK-33621.79, TASK-40970, TASK-40971 (PR #3610): append 6 Console Stop and Library onboarding/rail checks; 3338 + 6.
 # Batch merge 2026-12-23: this PR joined after the PRs above (its own floor read 3,344); the floor is the measured entry count.
 MINIMUM_FILES = 3391
+# TASK-48668 (2026-12-24): late Workflows panel updates during removal (nine
+# cases, about 1 s each); 3391 + 1.
+MINIMUM_FILES = 3392
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
