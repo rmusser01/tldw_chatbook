@@ -7,7 +7,6 @@ that are still current. Nothing is read while the panel or the section is closed
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -219,7 +218,8 @@ def _forget(section: ConsoleInspectorSection) -> None:
 def _read(screen: Any, section: ConsoleInspectorSection) -> None:
     """Capture the chat on this thread and start one read of it."""
     current = _current(screen)
-    if current is None:
+    # Quit waits for the reads it finds, so none may start after that.
+    if current is None or getattr(screen, "_console_chat_tearing_down", False):
         return
     store, session, key = current
     reads = _reads(section)
@@ -256,10 +256,13 @@ async def _read_and_show(
 ) -> None:
     from ...Backup_Recovery.participants import run_finite_local_worker
     from ...Chat.console_outputs_reader import read_outputs
+    from .view_workers import owned_display_read
 
     try:
-        snapshot = await asyncio.to_thread(
-            run_finite_local_worker, read_outputs, request, sources
+        # A cancelled read ends with its thread, so quit retires no owner under it.
+        # No one database: ``run_finite_local_worker`` retires what the read opens.
+        snapshot = await owned_display_read(
+            None, run_finite_local_worker, read_outputs, request, sources
         )
     except Exception as exc:  # noqa: BLE001 -- shown to the user as a failed read
         snapshot = _failed(exc)

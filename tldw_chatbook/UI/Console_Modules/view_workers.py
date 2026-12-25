@@ -41,6 +41,7 @@ _GROUPS = frozenset(
         "console-recovered-images",
         "console-flat-conversation-search",
         "console-fleet-seed",  # TASK-44744: its AgentRuns read ends before quit retires it
+        "console-outputs",  # TASK-38935: so do its AgentRuns and ChaChaNotes reads
     }
 )
 

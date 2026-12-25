@@ -40,6 +40,10 @@ from tldw_chatbook.Chat.console_rail_state import coerce_console_rail_preference
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
 from tldw_chatbook.UI.Console_Modules import outputs_section, wiring
+from tldw_chatbook.UI.Console_Modules.view_workers import (
+    capture_console_view_workers,
+    drain_console_view_workers,
+)
 from tldw_chatbook.Video_Generation.video_metadata import VideoGenerationMetadata
 from tldw_chatbook.Widgets.Console.console_inspector_section import (
     VIEW_ALL_BUSY_LABEL,
@@ -85,6 +89,7 @@ class Reader:
         self.threads = []
         self.answers = {}
         self.gates = {}
+        self.ended = []
 
     def __call__(self, request, _sources):
         number = len(self.requests)
@@ -93,6 +98,7 @@ class Reader:
         gate = self.gates.get(number)
         if gate is not None:
             assert gate.wait(30)
+        self.ended.append(number)
         answer = self.answers.get(number)
         return answer or OutputsSnapshot((_entry(f"read {number}"),))
 
@@ -154,6 +160,14 @@ async def _landed(console, section):
             == len(section.rows)
         ),
         "the read shown",
+    )
+
+
+def _reading(console):
+    """Return whether any read, replaced ones included, has yet to end."""
+    return any(
+        worker.group == "console-outputs" and not worker._task.done()
+        for worker in console.screen.workers
     )
 
 
@@ -440,11 +454,7 @@ async def test_closing_the_section_during_a_read_leaves_it_empty(tmp_path, reade
         gate.set()
         await _until(
             console.pilot,
-            lambda: all(
-                worker.is_finished
-                for worker in console.screen.workers
-                if worker.group == "console-outputs"
-            ),
+            lambda: not _reading(console),
             "the read finished",
         )
         assert (section.rows, section.summary, section.notice) == ((), "", "")
@@ -463,14 +473,68 @@ async def test_only_the_last_of_several_overlapping_reads_is_shown(tmp_path, rea
                 f"read {number}",
             )
 
+        # Each began although every earlier one still holds its thread.
+        assert reader.ended == [0]
         gates[0].set()
-        gates[1].set()
+        await _until(console.pilot, lambda: 1 in reader.ended, "read 1 ended")
         await _sync(console)
         assert _titles(section) == ["read 0"]
         assert section._view_all_busy
         gates[2].set()
         await _landed(console, section)
         assert _titles(section) == ["read 3"]
+        # A replaced read that ends last changes nothing.
+        gates[1].set()
+        await _until(console.pilot, lambda: not _reading(console), "every read ended")
+        assert _titles(section) == ["read 3"]
+
+
+async def test_quitting_waits_for_a_read_and_a_replaced_read_to_end(tmp_path, reader):
+    """Quit's own drain, so no owner is retired under a thread still reading it."""
+    async with _console(tmp_path) as console:
+        section = await _open_section(console)
+        await _landed(console, section)
+        gates = [reader.hold(number) for number in (1, 2)]
+        for number in (1, 2):
+            console.screen.query_one(REFRESH, Button).press()
+            await _until(
+                console.pilot,
+                lambda n=number: len(reader.requests) == n + 1,
+                f"read {number}",
+            )
+
+        drain = asyncio.create_task(
+            drain_console_view_workers(capture_console_view_workers(console.pilot.app))
+        )
+        try:
+            for number, gate in enumerate(gates, 1):
+                await asyncio.wait({drain}, timeout=0.2)
+                assert not drain.done(), f"quit went on during read {number}"
+                gate.set()
+                await _until(
+                    console.pilot, lambda n=number: n in reader.ended, "the read ended"
+                )
+        finally:
+            for gate in gates:
+                gate.set()
+            await drain
+        assert not _reading(console)
+        assert _titles(section) == ["read 0"]
+
+
+async def test_no_read_starts_once_quitting_has_begun(tmp_path, reader):
+    """The drain joins only the reads it found, so a later one would escape it."""
+    async with _console(tmp_path) as console:
+        section = await _open_section(console)
+        await _landed(console, section)
+        console.screen._console_chat_tearing_down = True  # as the quit does first
+
+        outputs_section.request_refresh(console.screen)
+        _add(console, ConsoleMessageRole.ASSISTANT, "a new branch end")
+        await _sync(console)
+
+        assert len(reader.requests) == 1
+        assert not _reading(console) and not section._view_all_busy
 
 
 async def test_branch_switch_finished_reply_console_save_and_refresh_each_read_once(
@@ -661,17 +725,31 @@ async def test_a_refresh_that_fails_leaves_the_save_a_success(
         said = []
         monkeypatch.setattr(app, "notify", lambda text, **kwargs: said.append(text))
 
-        def fail(*_args, **_kwargs):
+        real = outputs_section._read, console.screen.run_worker
+
+        def fail(*_args):
             raise RuntimeError("/private/secret title")
+
+        def fail_worker(work, **kwargs):
+            # The Console's own timers start other workers meanwhile.
+            if kwargs.get("group") != "console-outputs":
+                return real[1](work, **kwargs)
+            work.close()
+            return fail()
+
+        def read_with_broken_history(*args):
+            with monkeypatch.context() as inner:
+                inner.setattr(outputs_section, "_run_history", fail)
+                real[0](*args)
 
         logged = []
         sink = logger.add(logged.append, level="DEBUG")
         try:
             with monkeypatch.context() as patch:
                 if broken == "history":
-                    patch.setattr(outputs_section, "_run_history", fail)
+                    patch.setattr(outputs_section, "_read", read_with_broken_history)
                 else:
-                    patch.setattr(console.screen, "run_worker", fail)
+                    patch.setattr(console.screen, "run_worker", fail_worker)
                 message = console.screen._message
                 await message._save_console_message_as_note(reply.id)
                 note_id = await message.save_console_selection_note("Part", "answer")
