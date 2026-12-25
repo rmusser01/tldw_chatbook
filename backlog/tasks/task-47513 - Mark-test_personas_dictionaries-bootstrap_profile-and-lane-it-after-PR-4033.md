@@ -20,6 +20,8 @@ Found in TASK-47123's review (round 1). `Tests/UI/test_personas_dictionaries.py`
 The fix is one line, at the module top: `pytestmark = pytest.mark.asyncio` (line 33) becomes `pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]`. With it all 80 tests passed in the TASK-47123 reviewer's temporary check.
 
 Why it was not fixed in TASK-47123: open PR #4033 (`fix/roleplay-ux-audit-20261206`, another actor; do not touch it) changes exactly that line to the same value, plus assertions and two new test classes in the file, so an edit here would collide at the module top. Draft PR #4149 (`codex/roleplay-usability-20261211`) adds a class-level `bootstrap_profile` on `TestDictionarySettings` and reformats `stub_characters`, but does not touch the module top. Land this after #4033 (if #4033 merges, the marker is already there and only the lane remains; if it closes, add the line here). Then admit the file to the UI PR gate census, whole if its serial time is under the 30 s local convention, otherwise by nodes, raise `MINIMUM_FILES` by the entries added, and run `Tests/CI`.
+
+Update 2026-12-23: TASK-48415 added the marker line (same text as PR 4033). The CI-like whole-file run in AC #1 and the CI lane remain.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

@@ -158,10 +158,9 @@ class BaseAppScreen(Screen):
     _DESTINATION_HEADER_COMPACT_FLOOR_HEIGHT = 24
 
     #: Textual's own breakpoint mechanism (`Screen._on_resize` ->
-    #: `update_classes`, evaluated on every resize AND on the screen's own
-    #: first layout pass -- a freshly pushed screen posts itself a Resize
-    #: the moment it gets a real size, so this is already correct before
-    #: the first paint, not just after a later resize). Every screen shares
+    #: `update_classes`, evaluated on every resize). ``compose`` sets the
+    #: first value itself, so the screen's first resize finds nothing to
+    #: change and does not restyle the tree (TASK-48431). Every screen shares
     #: this base, so every DestinationHeader user gets the trigger with no
     #: per-screen code (`.shell-header-compact .workbench-header` in
     #: components/_workbench.tcss is the only other half of the wiring),
@@ -742,6 +741,16 @@ class BaseAppScreen(Screen):
         # UI.Navigation package init -> base_app_screen, partially
         # initialized).
         from ...Widgets.AppFooterStatus import AppFooterStatus
+
+        # TASK-48431: name the height class before any child mounts. Left to the
+        # first resize (`Screen._on_resize`), it restyled the whole tree right
+        # after the screen's resume had styled it.
+        breakpoints = sorted(self.VERTICAL_BREAKPOINTS or [], reverse=True)
+        height = self.app.size.height
+        active = next((name for floor, name in breakpoints if height >= floor), None)
+        self.update_classes(
+            {name: name == active for _, name in breakpoints}, update=False
+        )
 
         # Navigation bar at the top. task-2854: uses ``nav_bar_active`` (which
         # defaults to ``screen_name``, see ``__init__``), not ``screen_name``

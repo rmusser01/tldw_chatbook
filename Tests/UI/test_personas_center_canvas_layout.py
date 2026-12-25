@@ -25,7 +25,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_character_world_books import
     PersonasCharacterWorldBooksWidget,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 @pytest.fixture

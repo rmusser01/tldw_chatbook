@@ -32,7 +32,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_lore_detail import (
     PersonasLoreDetailWidget,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 _DEFERRED_TYPES = (
     PersonasCharacterEditorWidget,
@@ -55,6 +55,7 @@ _EXPECTED_STACK_ORDER = [
     "personas-conversation-transcript-view",
     "personas-mode-placeholder",
     "personas-characters-empty",
+    "personas-character-link-recovery",
 ]
 
 
@@ -320,7 +321,7 @@ async def test_inactive_editor_compose_cannot_stall_personas_navigation(monkeypa
     from Tests.UI.app_factory import _build_test_app
 
     def blocking_character_editor_compose(self):
-        time.sleep(0.35)
+        time.sleep(0.6)
         yield Static("deliberately slow inactive editor")
 
     monkeypatch.setattr(
@@ -355,4 +356,6 @@ async def test_inactive_editor_compose_cannot_stall_personas_navigation(monkeypa
         assert screen.query_one("#ccp-character-card-view").is_mounted
         assert not list(screen.query(PersonasCharacterEditorWidget))
         assert gaps
-        assert max(gaps) < 0.25, f"event loop stalled for {max(gaps):.3f}s"
+        # A composed editor would stall the loop for >= 0.6 s. 0.45 leaves room for
+        # the cost of opening the screen on a CI runner (0.315 s measured, TASK-48431).
+        assert max(gaps) < 0.45, f"event loop stalled for {max(gaps):.3f}s"

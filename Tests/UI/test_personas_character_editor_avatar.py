@@ -284,6 +284,7 @@ async def _open_editor_for(pilot, screen, char_id):
 
 
 class TestCharacterEditorAvatarThumbnailScreen:
+    @pytest.mark.bootstrap_profile
     @pytest.mark.asyncio
     async def test_editor_with_image_renders_thumbnail(
         self,
@@ -345,6 +346,7 @@ class TestCharacterEditorAvatarThumbnailScreen:
 
 
 class TestCharacterEditorAvatarRemoveGenerationBump:
+    @pytest.mark.bootstrap_profile
     @pytest.mark.asyncio
     async def test_remove_bumps_generation_past_open_time_token(
         self,
@@ -442,6 +444,7 @@ class TestCharacterEditorAvatarThumbnailFit:
         # would throw away detail before baking).
         assert source.width == 200 and source.height == 100
 
+    @pytest.mark.bootstrap_profile
     @pytest.mark.asyncio
     async def test_tiny_avatar_still_produces_pixels_thumbnail(
         self,

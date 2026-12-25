@@ -35,6 +35,8 @@ from tldw_chatbook.UI.Navigation.pending_handoff_store import PendingHandoffStor
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import SchedulesWorkbench
 from tldw_chatbook.UI.Screens.study_screen import StudyScreen
 
+pytestmark = pytest.mark.bootstrap_profile
+
 #: Same floor the responsive-floor suite pins, and the exact threshold
 #: `BaseAppScreen._DESTINATION_HEADER_COMPACT_FLOOR_HEIGHT` uses.
 FLOOR = (80, 24)
@@ -137,9 +139,8 @@ async def test_destination_header_floor_threshold_is_exactly_24(tmp_path):
 @pytest.mark.asyncio
 async def test_destination_header_is_compact_from_first_paint(tmp_path):
     """A screen mounted directly at the floor is compact on its first
-    layout pass -- `pilot.resize_terminal` is never called here, so this
-    exercises Textual's own `_on_resize` firing from the screen's initial
-    size assignment, not a later resize."""
+    layout pass -- `pilot.resize_terminal` is never called here, so the
+    class comes from `BaseAppScreen.compose`, not from a later resize."""
     app = _schedules_app(tmp_path)
     async with app.run_test(size=FLOOR) as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
@@ -147,6 +148,42 @@ async def test_destination_header_is_compact_from_first_paint(tmp_path):
         # already carry the compact class.
         screen = pilot.app.screen
         assert screen.has_class("shell-header-compact")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("size", "expected"),
+    [
+        (FLOOR, "shell-header-compact"),
+        (JUST_ABOVE_FLOOR, "shell-header-normal"),
+        (STANDARD, "shell-header-normal"),
+    ],
+)
+async def test_the_height_class_is_set_before_the_first_style_pass(
+    tmp_path, monkeypatch, size, expected
+):
+    """TASK-48431: opening a screen never restyles it just to add this class.
+
+    Set by the first resize instead, the class styled every widget again right
+    after the screen's resume had styled them all.
+    """
+    app = _schedules_app(tmp_path)
+    async with app.run_test(size=size) as pilot:
+        screen = SchedulesWorkbench(app_instance=pilot.app)
+        passes: list[frozenset[str]] = []
+        update_styles = app.update_styles
+
+        def record(node, animate=True):
+            if node is screen:
+                passes.append(frozenset(node.classes))
+            update_styles(node, animate=animate)
+
+        monkeypatch.setattr(app, "update_styles", record)
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        assert passes
+        assert all(expected in classes for classes in passes), passes
 
 
 # ---------------------------------------------------------------------------

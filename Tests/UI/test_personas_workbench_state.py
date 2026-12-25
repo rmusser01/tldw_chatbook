@@ -26,10 +26,13 @@ never mount a screen before its saved state has been seeded.
 """
 
 import tomllib
+from dataclasses import replace
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
+
+from Tests.Backup_Recovery.config_test_support import select_config_source
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -52,13 +55,14 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_messages import (
     PersonaBuddyActionRequested,
 )
 
+from Tests.UI.roleplay_frame_harness import wait_until
 from Tests.UI.test_personas_dictionaries import (
     PersonasTestApp,
     _mounted,
     patch_character_paging,
 )
 
-pytestmark = pytest.mark.asyncio
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 
 async def test_restart_restores_selection_open_collapsed_and_geometry(
@@ -69,7 +73,7 @@ async def test_restart_restores_selection_open_collapsed_and_geometry(
 ):
     config_path = tmp_path / "restart" / "config.toml"
     config_path.parent.mkdir(mode=0o700)
-    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config_path))
+    select_config_source(monkeypatch, config_path)
     record = {
         "id": "persona-7",
         "name": "Archivist",
@@ -109,6 +113,9 @@ async def test_restart_restores_selection_open_collapsed_and_geometry(
     mock_app_instance.runtime_backend = "local"
     mock_app_instance.character_persona_scope_service = scope
     mock_app_instance.persona_buddy_controller = controller
+    mock_app_instance.ensure_persona_buddy_controller = lambda: (
+        mock_app_instance.persona_buddy_controller
+    )
     mock_app_instance.reconcile_persona_buddy_view = AsyncMock(return_value=True)
 
     app = PersonasTestApp(mock_app_instance)
@@ -145,7 +152,8 @@ async def test_restart_restores_selection_open_collapsed_and_geometry(
     assert restarted.current_preferences() == expected
 
     durable_before = config_path.read_bytes()
-    restarted._preference_writer = lambda _preferences: False
+    refused_writer = Mock(return_value=False)
+    restarted._preference_writer = refused_writer
     mock_app_instance.persona_buddy_controller = restarted
     mock_app_instance.reconcile_persona_buddy_view.reset_mock()
     restarted_app = PersonasTestApp(mock_app_instance)
@@ -165,6 +173,8 @@ async def test_restart_restores_selection_open_collapsed_and_geometry(
         await pilot.app.workers.wait_for_complete()
     await restarted.shutdown()
 
+    # The show request reached the writer, was refused, and was rolled back.
+    refused_writer.assert_any_call(replace(expected, open=True))
     assert restarted.current_preferences() == expected
     assert config_path.read_bytes() == durable_before
     mock_app_instance.reconcile_persona_buddy_view.assert_not_awaited()
@@ -363,6 +373,11 @@ class TestPreviewRestore:
         app2 = _RestoringPersonasTestApp(mock_app_instance, saved)
         async with app2.run_test() as pilot2:
             screen2 = await _mounted(pilot2)
+            await wait_until(
+                pilot2,
+                lambda: screen2._pending_restore is None,
+                what="pending restore applied",
+            )
             readout = str(
                 screen2.query_one("#personas-preview-provider", Static).renderable
             )
@@ -405,6 +420,11 @@ class TestPreviewRestore:
         app2 = _RestoringPersonasTestApp(mock_app_instance, saved)
         async with app2.run_test() as pilot2:
             screen2 = await _mounted(pilot2)
+            await wait_until(
+                pilot2,
+                lambda: screen2._pending_restore is None,
+                what="pending restore applied",
+            )
             pane2 = screen2.query_one(PersonasPreviewPane)
             assert pane2.greeting_text == "Greetings, traveller."
             # the chosen greeting index survives the round-trip (task-438 review)
@@ -440,6 +460,11 @@ class TestPreviewRestore:
         app2 = _RestoringPersonasTestApp(mock_app_instance, saved)
         async with app2.run_test() as pilot2:
             screen2 = await _mounted(pilot2)
+            await wait_until(
+                pilot2,
+                lambda: screen2._pending_restore is None,
+                what="pending restore applied",
+            )
             pane2 = screen2.query_one(PersonasPreviewPane)
             assert screen2.preview.seeded_for == "char-1"
 
