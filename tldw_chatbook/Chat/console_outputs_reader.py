@@ -6,6 +6,7 @@ worker thread and only reads. Each owner fails on its own (ADR-436).
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import cache
@@ -190,7 +191,8 @@ def _read_files(
                 return "missing"
             if folder.status is not RuntimeBindingStatus.BLOCKED:
                 # A nested repository has its own root and can go on its own.
-                return "linked" if path.is_dir() else "missing"
+                # Path.is_dir would raise if a folder above it cannot be searched.
+                return "linked" if os.path.isdir(root) else "missing"
         return "unlinked"
 
     with operation_owned_connection(getattr(registry, "db", None), read_only=True):

@@ -7,11 +7,11 @@ used only where a test breaks a source on purpose.
 
 import asyncio
 import hashlib
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -389,16 +389,36 @@ def test_a_folder_relinked_in_another_case_is_the_same_folder(chat):
     }
 
 
-def test_rows_that_share_a_folder_check_it_once(chat, monkeypatch):
+def test_an_unreadable_nested_folder_does_not_hide_the_other_rows(chat):
     project = chat.add_folder()
+    closed = project / "closed"
+    (closed / "nested").mkdir(parents=True)
+    chat.add_change(project)
+    chat.add_change(closed / "nested")
+    closed.chmod(0)
+    try:
+        if os.access(closed, os.X_OK):
+            pytest.skip("permissions do not apply to this user or platform")
+        snapshot = chat.read()
+    finally:
+        closed.chmod(0o700)
+
+    assert listed(snapshot) == {
+        "5 changed, project": "on disk",
+        "5 changed, nested": "folder missing",
+    }
+
+
+def test_rows_that_share_a_folder_check_it_once(chat, monkeypatch):
+    project = str(chat.add_folder())
     looked_at = []
-    is_dir = Path.is_dir
+    isdir = os.path.isdir
 
     def counted(path):
         looked_at.append(path)
-        return is_dir(path)
+        return isdir(path)
 
-    monkeypatch.setattr(Path, "is_dir", counted)
+    monkeypatch.setattr(os.path, "isdir", counted)
 
     def looks(runs):
         for _ in range(runs):
