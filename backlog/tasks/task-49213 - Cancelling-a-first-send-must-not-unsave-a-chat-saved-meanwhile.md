@@ -37,13 +37,18 @@ A new chat can be saved while its first send is still preparing or paused. Cance
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Two routes reach it in the app.**
+**Three routes reach it in the app.**
 - A `! command` while the first send is paused. The raw-command worker saves the chat before it checks for a saved message to attach to, so the command is refused but the chat is already saved. Needs raw CLI unlocked and armed. Reproduced on the mounted Console screen.
 - Cancel on the "Trace-captured send" card. That send is already accepted and saved, so no second action is needed.
+- Cancel on the "Trace capture blocked" card, shown when the trace record cannot be saved. The send had saved the chat, but the session is told the chat's ID only after this pause. Found in review; reproduced in the live app.
 
 **Fix, in `console_chat_store.py`.**
 - `cancel_preparation` and `rollback_transient_send` share `_restore_pre_send_identity`. It leaves a chat saved when the send started unsaved and the chat has an ID now.
 - `rebind_persisted_conversation` moves the session's Library policy holder to the new conversation.
+
+**Fix, in `console_chat_controller.py`.** Cancel on the "Trace capture blocked" card gives the session its saved ID before it discards the send. This adds 4 lines, so the file's size limit moves from 28,980 to 28,984.
+
+The kept chat keeps the title its cancelled first message gave it.
 
 **Changed test expectation.** `test_send_rollback_preserves_only_the_unchanged_saved_title[None-*]` asserted the detaching. A saved chat with an empty pre-send ID is exactly this fault, so both cases now expect the chat to stay saved.
 

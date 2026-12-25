@@ -8538,6 +8538,10 @@ class ConsoleChatController:
             and preparation.pause_kind is ConsolePreparationPauseKind.TRACE_PROVENANCE
         ):
             try:
+                # TASK-49213: this pause comes before the session learns it is saved.
+                self.store.publish_durable_turn_identity(
+                    preparation.session_id, continuation.commit
+                )
                 self.store.publish_durable_recovery_owner(
                     preparation.session_id,
                     continuation.commit,

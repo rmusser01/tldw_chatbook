@@ -3427,11 +3427,14 @@ class ConsoleChatStore(
         commit. Unbinding it made the next save create a second conversation.
         """
         current = session.persisted_conversation_id
-        if conversation_id is None and current is not None:
+        if conversation_id is None:
+            # Never rebind to None: a raw-command worker may be saving right now.
+            if current is None:
+                session.title = title
             return
         # Saved sends do not auto-title; their older snapshots cannot undo a
         # committed rename. Scratch/rebound identity rollback still restores.
-        if conversation_id is None or current != conversation_id:
+        if current != conversation_id:
             session.title = title
         self.rebind_persisted_conversation(session.id, conversation_id)
 

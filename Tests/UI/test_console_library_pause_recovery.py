@@ -647,7 +647,9 @@ async def test_a_raw_command_during_a_paused_first_send_keeps_one_chat():
                     )
                 await until(lambda: composer.draft_text() == "! pwd")
                 press(host, "enter", "\r")
-                await until(lambda: session.persisted_conversation_id is not None)
+                await until(
+                    lambda: session.persisted_conversation_id is not None, timeout=60
+                )
                 saved_id = session.persisted_conversation_id
                 source = console._console_runtime().raw_cli_source
                 await until(lambda: not source.pending, timeout=60)

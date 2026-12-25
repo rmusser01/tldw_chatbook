@@ -530,7 +530,10 @@ def test_rebinding_a_session_moves_its_policy_holder(tmp_path):
     saved_id = store.persist_session_if_needed(moved.id)
     store.rebind_persisted_conversation(moved.id, None)
     reopened = store.restore_persisted_session(
-        title="Chat 1", workspace_id=None, persisted_conversation_id=saved_id, all_nodes=()
+        title="Chat 1",
+        workspace_id=None,
+        persisted_conversation_id=saved_id,
+        all_nodes=(),
     )
     asyncio.run(store.hydrate_session_library_policy(reopened.id))
     store.stage_session_library_policy(

@@ -625,7 +625,9 @@ async def test_postcommit_trace_provenance_cancel_retires_all_durable_owners(
     db, store, controller, _gateway = _controller(tmp_path)
     _force_capture_on(monkeypatch)
     entries = _record_provider_entries(controller, monkeypatch)
-    _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
+    restore_failure = _fail_trace_request_once(
+        "missing_repository", store=store, monkeypatch=monkeypatch
+    )
 
     first = await controller.submit_draft("secret durable body", session_id="session-1")
     paused = store.preparation_for_session("session-1")
@@ -652,6 +654,14 @@ async def test_postcommit_trace_provenance_cancel_retires_all_durable_owners(
     assert db.get_message_by_id(first.assistant_message_id) is None
     restarted = ConsoleChatStore(persistence=ChatPersistenceService(db))
     assert restarted.dispatch_recovery_for_session("session-1") is None
+    # TASK-49213: the accepted send saved this chat, so the next one stays in it.
+    saved_id = continuation.commit.identity.conversation_id
+    assert store.sessions()[0].persisted_conversation_id == saved_id
+    restore_failure()
+    second = await controller.submit_draft("next body", session_id="session-1")
+    assert second.accepted is True, second.visible_copy
+    rows = db.get_connection().execute("SELECT id FROM conversations").fetchall()
+    assert [row[0] for row in rows] == [saved_id]
 
 
 @pytest.mark.asyncio
