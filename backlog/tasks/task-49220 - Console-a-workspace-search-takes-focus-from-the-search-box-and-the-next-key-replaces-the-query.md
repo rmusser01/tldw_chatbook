@@ -3,7 +3,7 @@ id: TASK-49220
 title: >-
   Console: a workspace search takes focus from the search box, and the next key
   replaces the query
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25 18:45'
@@ -24,12 +24,12 @@ A key pressed while a search rebuilds the section is lost as well: the box is re
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A key typed after the results for 'Search workspaces' land extends the query, with focus still in the box
-- [ ] #2 A search that empties the workspace tree leaves focus in the box, or in the composer if the user moved there before the results landed
-- [ ] #3 When the tree itself had focus and becomes empty, focus still goes to the Workspaces toggle, also when the tree lost focus before the rail handled the request
-- [ ] #4 A search never replaces the box or moves focus while the user types in it
-- [ ] #5 Space on the workspace tree does nothing when no row is selected
-- [ ] #6 Mounted tests with the real search box fail without each fix and pass with it
+- [x] #1 A key typed after the results for 'Search workspaces' land extends the query, with focus still in the box
+- [x] #2 A search that empties the workspace tree leaves focus in the box, or in the composer if the user moved there before the results landed
+- [x] #3 When the tree itself had focus and becomes empty, focus still goes to the Workspaces toggle, also when the tree lost focus before the rail handled the request
+- [x] #4 A search never replaces the box or moves focus while the user types in it
+- [x] #5 Space on the workspace tree does nothing when no row is selected
+- [x] #6 Mounted tests with the real search box fail without each fix and pass with it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -41,3 +41,19 @@ A key pressed while a search rebuilds the section is lost as well: the box is re
 4. Post the recovery request only while the tree holds focus.
 5. Ignore Space on the tree when it has no cursor row (reported by the review of PR 4416).
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Typing.** The Workspaces tray now keeps its mounted search input across a rebuild, through the TASK-33622.6 mechanism the Conversations filter uses. Focus never leaves the box while a search lands, so no key can go to a button or a screen binding. `select_on_focus=False` covers focus that comes back later: the next key extends the query. The query written into an unfocused box keeps the caret at its end; the Conversations filter shares that code. This completes TASK-38010.
+
+**Focus.** `ConsoleWorkspaceTree` posts its recovery request only while it holds focus. The check is in the tree, not in the rail's handler: a trace showed focus already on Textual's reset target when the handler ran, and an emptied tree that has been blurred would have lost a real recovery. A tree whose focus Textual has parked because the terminal window is in the background counts as holding it.
+
+**Space.** With no cursor row, Textual toggled `_tree_lines[-1]`, the last workspace. The tree now ignores it.
+
+**Tests.** `Tests/UI/test_console_workspace_search_typing.py`, and a Space test in `test_console_workspace_tree.py`. Two tests there now focus the tree first, as a real mouse press does. Each fix was removed in turn and its tests failed. The test for the order and height of the rows around the box, and the one for a tree blurred before the rail answers, are guards that also pass without the fixes.
+
+**Not changed by this work.** On the merge base 4588596edd (2026-12-25) these fail the same way in a local run: two tooltip tests in `test_console_workspace_tree_cursor_layout.py`, three in `test_console_rail_reflow_hover_budget.py`, `test_old_projection_baseline_is_reproducible`, two archive tests (`test_console_workspace_tray_shutdown_rebuild.py`, `test_console_workspace_lifecycle.py`) and `test_switcher_modal_is_keyboard_operable`.
+
+The User Guide does not describe any of the changed behaviour, so it is unchanged.
+<!-- SECTION:NOTES:END -->

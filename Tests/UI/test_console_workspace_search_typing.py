@@ -12,6 +12,7 @@ from __future__ import annotations
 from dataclasses import replace
 
 import pytest
+from textual.events import AppBlur, AppFocus
 from textual.widgets import Button, Input
 
 from Tests.UI.console_rail_section_helpers import (
@@ -163,6 +164,7 @@ async def test_a_search_that_empties_the_tree_leaves_focus_with_the_user(
         await pilot.press("z", "q")
         if moved_to is not None:
             await _focus(pilot, console, moved_to)
+            assert tree.workspace_nodes, "the results landed before the move"
         await _wait_for_results(pilot, console, "zq")
         assert not tree.workspace_nodes
 
@@ -171,6 +173,71 @@ async def test_a_search_that_empties_the_tree_leaves_focus_with_the_user(
             return
         await pilot.press("x")
         _assert_typing_in(console, "zqx")
+
+
+@pytest.mark.asyncio
+async def test_the_caret_stays_at_the_end_when_a_late_sync_rewrites_the_box() -> None:
+    """A sync built before the last key shortens the query, the next restores it."""
+    app = _RailHarness(workspace_state=_native_workspace_tree_state())
+    async with app.run_test(size=(60, 60)) as pilot:
+        await _settle(pilot)
+        rail = app.query_one(ConsoleLeftRail)
+        search = app.query_one(SEARCH, Input)
+        await _focus(pilot, app.screen, SEARCH)
+        await pilot.press("k", "a", "y")
+        await _focus(pilot, app.screen, TOGGLE)
+        for query in ("ka", "kay"):
+            rail.sync_workspace_context(
+                replace(_native_workspace_tree_state(), workspace_query=query)
+            )
+            await _wait_for_right_rail_condition(
+                pilot,
+                lambda query=query: search.value == query,
+                description=f"box {query!r}",
+            )
+        await _focus(pilot, app.screen, SEARCH)
+        await pilot.press("x")
+
+        assert search.value == "kayx"
+
+
+@pytest.mark.asyncio
+async def test_rows_around_the_kept_box_stay_in_order_and_fit_the_tray() -> None:
+    plain = replace(_native_workspace_tree_state(), workspace_query="q")
+    failed = replace(
+        plain, workspace_error="Search failed.", workspace_retry_available=True
+    )
+    loading = replace(plain, workspace_loading=True)
+    status, retry = "console-workspace-search-status", "console-workspace-search-retry"
+    app = _RailHarness(workspace_state=plain)
+    async with app.run_test(size=(60, 60)) as pilot:
+        await _settle(pilot)
+        tray = app.query_one("#console-workspaces-context", ConsoleWorkspaceContextTray)
+        search = app.query_one(SEARCH)
+        for state, below in (
+            (loading, [status]),
+            (failed, [status, retry]),
+            (plain, []),
+        ):
+            app.query_one(ConsoleLeftRail).sync_workspace_context(state)
+
+            def shown() -> list[str | None]:
+                ids = [child.id for child in tray.children if child.display]
+                return ids[ids.index(search.id) + 1 :]
+
+            def fits() -> bool:
+                last = [child for child in tray.children if child.display][-1]
+                return tray.region.height == last.virtual_region.bottom
+
+            await _wait_for_right_rail_condition(
+                pilot,
+                lambda below=below: shown()[: len(below) or None] == below and fits(),
+                description=lambda below=below: (
+                    f"{below}; got {shown()}, {tray.region}"
+                ),
+                stable_polls=3,
+            )
+            assert app.query_one(SEARCH) is search
 
 
 @pytest.mark.asyncio
@@ -210,6 +277,34 @@ async def test_focus_is_recovered_when_the_emptied_tree_loses_it_first() -> None
         )
         tree.blur()
         assert app.focused is not tree
+        await _settle(pilot)
+
+        assert app.focused is app.query_one(TOGGLE, Button)
+
+
+@pytest.mark.asyncio
+async def test_focus_is_recovered_when_the_tree_empties_in_an_unfocused_window() -> (
+    None
+):
+    """Textual parks the focus while the terminal window is in the background."""
+    app = _RailHarness(
+        workspace_state=_native_workspace_tree_state(),
+        workspace_tree_expanded_ids=frozenset({"workspace-1"}),
+    )
+    async with app.run_test(size=(60, 60)) as pilot:
+        await _settle(pilot)
+        tree = app.query_one(ConsoleWorkspaceTree)
+        tree.move_cursor(tree.workspace_nodes["workspace-1"])
+        await _focus(pilot, app.screen, "#console-workspace-tree")
+        app.post_message(AppBlur())
+        await _wait_for_right_rail_condition(
+            pilot, lambda: app.focused is None, description="the window to lose focus"
+        )
+
+        app.query_one(ConsoleLeftRail).sync_workspace_context(
+            replace(_native_workspace_tree_state(), workspace_tree=())
+        )
+        app.post_message(AppFocus())
         await _settle(pilot)
 
         assert app.focused is app.query_one(TOGGLE, Button)

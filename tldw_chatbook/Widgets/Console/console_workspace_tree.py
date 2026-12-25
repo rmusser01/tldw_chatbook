@@ -896,7 +896,13 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         TASK-49220: a search empties the tree while the user types in the box.
         Checked here because focus can move before the rail handles the message.
         """
-        if self.is_attached and self.screen.focused is self:
+        if not self.is_attached:
+            return
+        focused = self.screen.focused
+        if focused is None:
+            # In a background terminal window, Textual parks the focus here.
+            focused = getattr(self.app, "_last_focused_on_app_blur", None)
+        if focused is self:
             self.post_message(WorkspaceTreeFocusRecoveryRequested())
 
     def _node_for_stable_key(

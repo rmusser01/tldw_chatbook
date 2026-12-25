@@ -60,11 +60,9 @@ from .conversation_row_presentation import (
 class ConsoleBrowserSearchInput(Input):
     """Search input whose initial value never echoes as a user edit.
 
-    TASK-1900. `ConsoleWorkspaceContextTray.sync_state` re-mounts a fresh
-    search input on every sync that actually changes anything -- which, while
-    the user is typing, is every one of them (TASK-15454 narrowed the tray's
-    recompose to changed states, so a no-op sync no longer replaces this
-    widget; a real search still does). Textual's
+    TASK-1900. `ConsoleWorkspaceContextTray.sync_state` used to re-mount a
+    fresh search input on every sync that changed anything -- which, while
+    the user was typing, was every one of them. Textual's
     `Input._watch_value` posts `Changed` for a constructor-set value
     unconditionally -- its `_initial_value` flag only positions the cursor --
     and that echo travels the message pump, so on a busy machine it lands
@@ -822,9 +820,10 @@ def _sync_kept_search(search: Input, query: str) -> None:
 
     While the input has focus its text is the user's and is never written:
     a sync can be built before the latest keystrokes reached the screen, so
-    its query may be behind what the field shows. Unfocused, nobody is
-    typing into it, so it shows the state's (raw) query -- silently, since a
-    `Changed` echo would read as an edit.
+    its query may be behind what the field shows. Unfocused, it shows the
+    state's (raw) query -- silently, since a `Changed` echo would read as an
+    edit. A state built before the user's last key can shorten the text until
+    the next sync restores it, so the caret goes back to the end each time.
 
     Args:
         search: The mounted search box the rebuild keeps.
@@ -833,6 +832,7 @@ def _sync_kept_search(search: Input, query: str) -> None:
     if not search.has_focus and search.value != query:
         with search.prevent(Input.Changed):
             search.value = query
+        search.cursor_position = len(query)
 
 
 def _sync_retained_filter_row(row: Widget, query: str) -> None:
@@ -873,7 +873,7 @@ def _clear_conversation_filter_input(row: Widget) -> None:
 
 
 class _KeepsConversationFilterRow:
-    """Rebuild the tray's children around its mounted filter row (TASK-33622.6).
+    """Rebuild the tray's children around its mounted search box (TASK-33622.6).
 
     The tray rebuilds every child on a sync that changes what it shows, and a
     rail search changes the rows on every debounced pass -- so it used to
@@ -884,12 +884,14 @@ class _KeepsConversationFilterRow:
     the query, landed on a button, or reached a screen binding ('y' opened
     Trace).
 
+    "Filter row" below is that box and its Clear button; TASK-38010 keeps the
+    Workspaces tray's bare 'Search workspaces' input through the same names.
+
     A rebuild now removes every child except a mounted filter row, composes
     with that row offered back to ``compose`` (``_retained_filter_row``), and
     mounts the new children around it. The input keeps its instance, value,
     cursor and focus; the state's query is never written into it while it
-    has focus (see `_sync_kept_search`). TASK-38010: a tray without that row,
-    the Workspaces one, keeps its 'Search workspaces' input the same way. Sits
+    has focus (see `_sync_kept_search`). Sits
     between ``RecomposeCaptureGuard`` and ``Vertical`` so the guard's
     mouse-capture release and focus keeping still wrap the rebuild.
     """
@@ -2221,10 +2223,7 @@ class ConsoleWorkspaceContextTray(
             yield self._record_composed_node(files_button)
 
         workspace_search = self._retained_filter_row
-        if (
-            isinstance(workspace_search, Input)
-            and workspace_search.id == _WORKSPACE_SEARCH_ID
-        ):
+        if workspace_search is not None and workspace_search.id == _WORKSPACE_SEARCH_ID:
             # TASK-38010: a rebuild keeps the mounted input, a top-level child.
             _sync_kept_search(workspace_search, self.state.workspace_query)
         else:
