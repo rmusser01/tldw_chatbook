@@ -105,8 +105,8 @@ async def _walk(case, output):
         )
         print(trace[-1], file=sys.__stderr__, flush=True)
         assert app.focused is app.screen.query_one("#" + target), (
-            steps,
             _frame_text(app),
+            steps,  # Last, because a failure report keeps only the end.
         )
 
     async def capture(stage, label, *expected):
