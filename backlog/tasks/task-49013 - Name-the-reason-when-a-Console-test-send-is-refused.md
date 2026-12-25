@@ -36,7 +36,7 @@ priority: medium
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**The cause in CI is not found.** This change makes the next failure show the refusal: the traceback if an exception refused the send, otherwise only its notice. One notice can stand for several checks: `Draft, chat or hooks changed; Send again.` covers five. Whether a user can hit the same refusal is also not known, and neither is what the Console would tell them, because that depends on the refusal.
+**The cause in CI is not found.** This change makes the next failure show the refusal: the traceback and the notice if preparing the send raised an error, otherwise only the notice. One notice can stand for several checks: `Draft, chat or hooks changed; Send again.` covers five. Whether a user can hit the same refusal is also not known, and neither is what the Console would tell them, because that depends on the refusal.
 
 **What the logs show.** Both runs log `ui_dispatch` entered, then `refused` 360 to 399 ms after the action began, and no `ui_submit`. A send that is accepted on the ordinary route logs `ui_submit`, so the refusal came before admission. "Workspace activity is busy" is raised later and is not the cause. The same test order passes in other runs, and on a re-run of the same commit, so it does not fail every time.
 
@@ -63,7 +63,7 @@ Not recorded, among others: a send turned away before either route starts, a ref
 PRs 4402 (merged 2026-12-25) and 4414 (open) do not cover this refusal.
 
 **Checks** (macOS, load 74 to 190).
-- New test, both routes: fails with the old `_send` (`DID NOT RAISE`), passes with the new one. It is left out of `scripts/ui_pr_gate_census.txt`, so the UI lanes do not run it; the tests there that use `_send` do run.
+- New test, both routes: fails with the old `_send` (`DID NOT RAISE`), passes with the new one. It is left out of `scripts/ui_pr_gate_census.txt`, so the UI Fast Lane, which gates PRs to dev, does not run it; the full-directory runs (release qualification, nightly) select it. The tests in that list that use `_send` do run on PRs.
 - The three files that use `_send`: 29 passed, 1 expected failure.
 - An earlier version of the helper had three failures in these files, none of them a refused send. In two a database helper process had timed out (`HelperTimeoutError`); in the third the screen did not show the failure text in time. All three passed when run again.
 - Preflight: one check could not run. The Canvas Mermaid check needs a Python patch version this Mac does not have.
