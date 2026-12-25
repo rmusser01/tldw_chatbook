@@ -13,9 +13,10 @@ from typing import Any
 from loguru import logger
 from textual import on, work
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
-from textual.widgets import Button, Input, ProgressBar, RichLog, Select, Static
+from textual.widgets import Button, Input, ProgressBar, RichLog, Select, Static, TextArea
 
 from ...Audio.meeting_owner import PrepareResult, meeting_user_display_name, recover_folder
 from ...Audio.meeting_session import (
@@ -158,6 +159,70 @@ def _validated_transfer_path(text: str, action: str) -> Path:
 class MeetingsScreen(BaseAppScreen):
     """Record a call (mic + system audio) or a room (mic only)."""
 
+    MEETINGS_SHORTCUTS: tuple[tuple[str, str], ...] = (
+        ("r", "start/stop"),
+        ("p", "pause/resume"),
+    )
+
+    BINDINGS = [
+        Binding("r", "toggle_recording", "Start/Stop", show=False),
+        Binding("p", "toggle_pause", "Pause/Resume", show=False),
+        *BaseAppScreen.BINDINGS,
+    ]
+
+    BUNDLED_SCREEN_CSS = """
+    MeetingsScreen #meetings-title {
+        height: 1;
+        min-height: 1;
+        padding: 0 1;
+        margin: 0;
+        border: none;
+    }
+
+    MeetingsScreen #meetings-purpose {
+        height: 1;
+        min-height: 1;
+        padding: 0 1;
+        margin: 0;
+        border: none;
+        color: $text-muted;
+    }
+
+    MeetingsScreen.shell-header-compact #meetings-purpose {
+        display: none;
+    }
+
+    MeetingsScreen .meetings-rail-block,
+    MeetingsScreen .meetings-rail-actions {
+        height: auto;
+    }
+
+    MeetingsScreen .meetings-rail-button {
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        margin-right: 1;
+    }
+
+    MeetingsScreen #meetings-enroll-progress {
+        width: 1fr;
+    }
+
+    MeetingsScreen .meetings-level-row {
+        height: 1;
+    }
+
+    MeetingsScreen .meetings-level-label {
+        width: 4;
+        color: $text-muted;
+    }
+
+    MeetingsScreen #meetings-level-mic,
+    MeetingsScreen #meetings-level-sys {
+        width: 1fr;
+    }
+    """
+
     def __init__(self, app_instance, **kwargs):
         super().__init__(app_instance, "meetings", **kwargs)
         self._owner = getattr(app_instance, "meeting_session_owner", None)
@@ -239,6 +304,7 @@ class MeetingsScreen(BaseAppScreen):
             )
             yield Static(
                 "Record a call or a room and get a live transcript into the Library.",
+                id="meetings-purpose",
                 classes="destination-purpose",
             )
             with Horizontal(id="meetings-workbench", classes="ds-panel destination-workbench"):
@@ -256,25 +322,33 @@ class MeetingsScreen(BaseAppScreen):
                     yield Static("Live speaker labels: probing…", id="meetings-live-diarization-status")
                     yield Static("Voice match: probing…", id="meetings-voice-match-status")
                     yield Static("Recording other people may require their consent.", id="meetings-consent", classes="destination-note")
-                    with Horizontal(id="meetings-controls"):
+                    with Horizontal(id="meetings-controls", classes="meetings-rail-actions"):
                         yield Button(
                             "Start", id="meetings-start", variant="success", disabled=True,
+                            classes="meetings-rail-button",
                             tooltip="Start recording this meeting and begin live transcription.",
                         )
                         yield Button(
                             "Pause", id="meetings-pause", disabled=True,
+                            classes="meetings-rail-button",
                             tooltip="Pause recording; press again to resume.",
                         )
                         yield Button(
                             "Stop", id="meetings-stop", variant="error", disabled=True,
+                            classes="meetings-rail-button",
                             tooltip="Stop recording and finalize the transcript.",
                         )
                     yield Static("00:00:00", id="meetings-timer")
-                    yield PausableProgressBar(total=100, show_eta=False, show_percentage=False, id="meetings-level-mic")
-                    yield PausableProgressBar(total=100, show_eta=False, show_percentage=False, id="meetings-level-sys")
+                    with Horizontal(classes="meetings-level-row"):
+                        yield Static("Mic", id="meetings-level-mic-label", classes="meetings-level-label")
+                        yield PausableProgressBar(total=100, show_eta=False, show_percentage=False, id="meetings-level-mic")
+                    with Horizontal(classes="meetings-level-row"):
+                        yield Static("Sys", id="meetings-level-sys-label", classes="meetings-level-label")
+                        yield PausableProgressBar(total=100, show_eta=False, show_percentage=False, id="meetings-level-sys")
                     yield Static("", id="meetings-recovery")
                     yield Button(
                         "Recover", id="meetings-recover", disabled=True,
+                        classes="meetings-rail-button",
                         tooltip="Recover the unfinished meeting recording found in this folder.",
                     )
                     # ---- learning offer (post-Stop, never modal) -----------
@@ -321,12 +395,14 @@ class MeetingsScreen(BaseAppScreen):
                         yield Button(
                             "Delete", id="meetings-voice-delete",
                             classes="meetings-rail-button",
-                            tooltip="Delete the stored voiceprint from this device.",
+                            disabled=True,
+                            tooltip="Enroll or import a voiceprint before deleting.",
                         )
                         yield Button(
                             "Export…", id="meetings-voice-export",
                             classes="meetings-rail-button",
-                            tooltip="Save an encrypted copy of your voiceprint to a file.",
+                            disabled=True,
+                            tooltip="Enroll or import a voiceprint before exporting.",
                         )
                         yield Button(
                             "Import…", id="meetings-voice-import",
@@ -376,6 +452,49 @@ class MeetingsScreen(BaseAppScreen):
                     )
 
     # ---- lifecycle --------------------------------------------------------
+    def _is_text_input_focused(self) -> bool:
+        return isinstance(self.focused, (Input, TextArea))
+
+    def _sync_footer_shortcuts(self) -> None:
+        if not self.is_mounted:
+            return
+        shortcuts = () if self._is_text_input_focused() else self.MEETINGS_SHORTCUTS
+        self.register_footer_shortcuts(source="meetings", shortcuts=shortcuts)
+        self.refresh_bindings()
+
+    def on_descendant_focus(self) -> None:
+        self._sync_footer_shortcuts()
+
+    def on_descendant_blur(self) -> None:
+        self._sync_footer_shortcuts()
+
+    def check_action(
+        self, action: str, parameters: tuple[object, ...]
+    ) -> bool | None:
+        if action in ("toggle_recording", "toggle_pause"):
+            return not self._is_text_input_focused()
+        return super().check_action(action, parameters)
+
+    def action_toggle_recording(self) -> None:
+        """Start or stop recording via the 'r' shortcut when not in an input."""
+        if not self.is_mounted or self._is_text_input_focused():
+            return
+        start_btn = self.query_one("#meetings-start", Button)
+        if not start_btn.disabled:
+            self._start_pressed()
+            return
+        stop_btn = self.query_one("#meetings-stop", Button)
+        if not stop_btn.disabled:
+            self._stop_pressed()
+
+    def action_toggle_pause(self) -> None:
+        """Pause or resume recording via the 'p' shortcut when not in an input."""
+        if not self.is_mounted or self._is_text_input_focused():
+            return
+        pause_btn = self.query_one("#meetings-pause", Button)
+        if not pause_btn.disabled:
+            self._pause_pressed()
+
     def on_mount(self) -> None:
         for widget_id in ("#meetings-learn-offer", "#meetings-enroll-progress-row",
                           "#meetings-voice-form"):
@@ -384,6 +503,7 @@ class MeetingsScreen(BaseAppScreen):
         # An offer the owner is still holding (this screen answered nothing
         # before it was remounted) is shown again rather than left orphaned.
         self._show_learning_offer(getattr(self._owner, "pending_offer", None))
+        self._sync_footer_shortcuts()
         self._run_prepare()
         self._level_timer = self.set_interval(0.2, self._tick)
 
@@ -1201,18 +1321,34 @@ class MeetingsScreen(BaseAppScreen):
         if not self.is_mounted:
             return
         store = self._voice_store()
+        has_voiceprint = False
         try:
             if store is None:
                 copy = "Voice: unavailable"
             elif not store.exists():
                 copy = "Voice: not enrolled"
             else:
+                has_voiceprint = True
                 mode = "keyring" if store.mode == "keyring" else "key file"
                 copy = f"Voice: enrolled ({mode})"
         except Exception as exc:  # noqa: BLE001 - a rail line, not a feature
             logger.warning("meetings: voiceprint status failed ({})", type(exc).__name__)
             copy = "Voice: unavailable"
         self.query_one("#meetings-voice-status", Static).update(copy)
+        delete_btn = self.query_one("#meetings-voice-delete", Button)
+        export_btn = self.query_one("#meetings-voice-export", Button)
+        delete_btn.disabled = not has_voiceprint
+        export_btn.disabled = not has_voiceprint
+        delete_btn.tooltip = (
+            "Delete the stored voiceprint from this device."
+            if has_voiceprint
+            else "Enroll or import a voiceprint before deleting."
+        )
+        export_btn.tooltip = (
+            "Save an encrypted copy of your voiceprint to a file."
+            if has_voiceprint
+            else "Enroll or import a voiceprint before exporting."
+        )
 
     # ---- learning offer ----------------------------------------------------
     def _show_learning_offer(self, offer: Any | None) -> None:

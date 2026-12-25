@@ -126,6 +126,19 @@ class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
     #backend-selector-container {
         height: 3;
         margin: 1;
+        align-vertical: middle;
+    }
+
+    #backend-select,
+    #test-profile-select {
+        width: 1fr;
+        min-width: 20;
+        margin: 0 1;
+    }
+
+    #backend-status {
+        width: auto;
+        min-width: 12;
     }
     
     #profile-list-container {
@@ -142,8 +155,15 @@ class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
     }
     
     #action-buttons {
-        height: 3;
+        height: auto;
         margin: 1;
+    }
+
+    #action-buttons Button {
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        margin-right: 1;
     }
     
     .form-group {
@@ -243,23 +263,46 @@ class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
                             "Select a profile to view details", id="profile-details"
                         )
 
-                    # Action buttons
-                    with Horizontal(id="action-buttons"):
-                        yield Button(
-                            "➕ New Profile", id="new-profile-btn", variant="primary"
-                        )
-                        yield Button("✏️ Edit", id="edit-profile-btn", disabled=True)
-                        yield Button(
-                            "🗑️ Delete",
-                            id="delete-profile-btn",
-                            disabled=True,
-                            variant="error",
-                        )
-                        yield Button(
-                            "📤 Export", id="export-profile-btn", disabled=True
-                        )
-                        yield Button("📥 Import", id="import-profile-btn")
-                        yield Button("🔄 Refresh", id="refresh-btn")
+                    # Action buttons (two compact rows so all six actions fit
+                    # cleanly at both 120x40 and 80x24)
+                    with Vertical(id="action-buttons"):
+                        with Horizontal(classes="voice-cloning-action-row"):
+                            yield Button(
+                                "➕ New Profile",
+                                id="new-profile-btn",
+                                classes="voice-cloning-action-btn",
+                                variant="primary",
+                            )
+                            yield Button(
+                                "✏️ Edit",
+                                id="edit-profile-btn",
+                                classes="voice-cloning-action-btn",
+                                disabled=True,
+                            )
+                            yield Button(
+                                "🗑️ Delete",
+                                id="delete-profile-btn",
+                                classes="voice-cloning-action-btn",
+                                disabled=True,
+                                variant="error",
+                            )
+                        with Horizontal(classes="voice-cloning-action-row"):
+                            yield Button(
+                                "📤 Export",
+                                id="export-profile-btn",
+                                classes="voice-cloning-action-btn",
+                                disabled=True,
+                            )
+                            yield Button(
+                                "📥 Import",
+                                id="import-profile-btn",
+                                classes="voice-cloning-action-btn",
+                            )
+                            yield Button(
+                                "🔄 Refresh",
+                                id="refresh-btn",
+                                classes="voice-cloning-action-btn",
+                            )
 
                 # Voice Testing Tab
                 with TabPane("Voice Testing", id="testing-tab"):
@@ -285,13 +328,29 @@ class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
                         yield Label("Test Log:")
                         yield RichLog(id="test-log", highlight=True, markup=True)
 
-            # Close button
-            yield Rule()
-            with Horizontal():
+            # Close button (hidden when embedded inline in STTSWindow)
+            yield Rule(id="voice-cloning-close-rule")
+            with Horizontal(id="voice-cloning-close-row"):
                 yield Button("Close", id="close-btn", variant="default")
+
+    def _is_embedded_in_stts_window(self) -> bool:
+        """Return True when mounted inside an STTSWindow frame."""
+        return any(
+            type(ancestor).__name__ == "STTSWindow" for ancestor in self.ancestors
+        )
 
     async def on_mount(self) -> None:
         """Initialize the window on mount"""
+        if self._is_embedded_in_stts_window():
+            for widget_id in (
+                "#voice-cloning-close-rule",
+                "#voice-cloning-close-row",
+                "#close-btn",
+            ):
+                try:
+                    self.query_one(widget_id).display = False
+                except Exception:
+                    pass
         # Warn only when no cloning backend is installed. This used to test
         # `tts_processing` (Kokoro + pyaudio), which no cloning backend uses,
         # so the window blocked OmniVoice/Higgs/Chatterbox users with a

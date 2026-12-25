@@ -760,6 +760,12 @@ def build_field_search_index() -> None:
                     "End-of-turn silence",
                 ),
                 ("settings-speech-realtime-handsfree-engine", "Hands-free engine"),
+                # WF10: discoverability keywords for dictation, STT, and meetings.
+                ("settings-speech-default-provider", "Dictation"),
+                ("settings-speech-default-provider", "Transcription"),
+                ("settings-speech-default-provider", "STT"),
+                ("settings-speech-default-provider", "Meetings"),
+                ("settings-speech-default-provider", "Diarization"),
             ),
             SettingsCategoryId.STORAGE: tuple(
                 (f"settings-storage-{name.replace('_', '-')}", label)

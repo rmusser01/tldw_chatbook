@@ -1640,3 +1640,23 @@ VllmSetupView.vllm-compact > .description {
 VllmSetupView.vllm-compact.vllm-two-actions #vllm-mode-summary {
     display: none;
 }
+
+/* WF10: override _chatbooks.tcss's global `#action-buttons Button { min-width: 20 }`
+ * inside VoiceCloningWindow so all six profile actions stay compact and unclipped.
+ * Class subject avoids the ancestor-scoped bare-type CSS fastpath ratchet. */
+VoiceCloningWindow #action-buttons {
+    layout: vertical;
+    height: auto;
+    align: left middle;
+}
+
+VoiceCloningWindow .voice-cloning-action-row {
+    height: auto;
+}
+
+VoiceCloningWindow #action-buttons .voice-cloning-action-btn {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}

@@ -6,6 +6,7 @@ Helps users resolve common microphone and audio issues.
 
 from typing import List, Dict, Any
 from textual.app import ComposeResult
+from textual.binding import Binding
 from textual.containers import ScrollableContainer, Container
 from textual.widgets import (
     Button,
@@ -46,23 +47,33 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
     - Common issue diagnostics
     """
 
+    BINDINGS = [
+        Binding("escape", "dismiss(False)", "Close", show=False),
+    ]
+
     DEFAULT_CSS = """
     AudioTroubleshootingDialog {
         align: center middle;
     }
     
     .dialog-container {
-        width: 80;
-        height: 50;
+        width: 90%;
+        max-width: 80;
+        height: 85%;
+        max-height: 44;
         background: $panel;
         border: thick $primary;
-        padding: 2;
+        padding: 1 2;
     }
     
     .dialog-title {
         text-style: bold;
         text-align: center;
-        margin-bottom: 2;
+        margin-bottom: 1;
+    }
+
+    .dialog-body {
+        height: 1fr;
     }
     
     .status-section {
@@ -134,11 +145,13 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
     .close-buttons {
         layout: horizontal;
         height: auto;
-        margin-top: 2;
+        margin-top: 1;
         align: center middle;
     }
     
     .close-buttons Button {
+        width: auto;
+        min-width: 0;
         margin: 0 1;
     }
     """
@@ -162,7 +175,7 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
         with Container(classes="dialog-container"):
             yield Label("🔧 Audio Troubleshooting", classes="dialog-title")
 
-            with ScrollableContainer():
+            with ScrollableContainer(classes="dialog-body"):
                 # Status Overview
                 with Container(id="status-container", classes="status-section"):
                     yield Label("Checking audio system...", id="status-text")
