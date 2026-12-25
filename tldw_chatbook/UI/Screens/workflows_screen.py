@@ -6,6 +6,8 @@ from pathlib import Path
 
 from textual import on
 from textual.containers import Horizontal, Vertical
+from textual.css.query import NoMatches
+from textual.widget import MountError
 from textual.widgets import Button, Input, Static, TextArea
 
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
@@ -274,7 +276,7 @@ class WorkflowsScreen(BaseAppScreen):
         values, setup = selection
         try:
             ticket = await session.prepare(revision, values, setup)
-            if not self.is_mounted:
+            if not self._controls_live():
                 return
             if await self.app.push_screen_wait(
                 WorkflowRunConfirmation(
@@ -506,19 +508,26 @@ class WorkflowsScreen(BaseAppScreen):
             self.query_one(WorkflowNavigator).show_document(
                 document, controller.section, controller.issues, rebuild=rebuild
             )
-            await self.query_one(WorkflowEditor).render_draft(
-                draft,
-                section=controller.section,
-                read_only=bool(controller.inspection),
-                rebuild=rebuild,
-                focus=focus,
-                field_edit=None
-                if controller.inspection
-                else controller.drafts.field_edit,
-                raw_repair_required=not controller.inspection
-                and controller.drafts.raw_repair_required,
-                raw_only_reason=self._raw_only_reason or None,
-            )
+            try:
+                await self.query_one(WorkflowEditor).render_draft(
+                    draft,
+                    section=controller.section,
+                    read_only=bool(controller.inspection),
+                    rebuild=rebuild,
+                    focus=focus,
+                    field_edit=None
+                    if controller.inspection
+                    else controller.drafts.field_edit,
+                    raw_repair_required=not controller.inspection
+                    and controller.drafts.raw_repair_required,
+                    raw_only_reason=self._raw_only_reason or None,
+                )
+            except (MountError, NoMatches):
+                # TASK-48668: the rebuild awaits its mounts, so the screen or
+                # the app can go away halfway through it.
+                if self._controls_live():
+                    raise
+                return
         elif rebuild:
             self.query_one("#workflow-editor-heading", Static).update(
                 "No workflows yet · New workflow opens a named draft"
@@ -652,7 +661,7 @@ class WorkflowsScreen(BaseAppScreen):
         cursor = opener.cursor_position if isinstance(opener, Input) else None
 
         def restore(result):
-            if not self.is_mounted:
+            if not self._controls_live():
                 return
             target = (
                 opener
