@@ -88,6 +88,82 @@ async def test_native_plugin_reaches_actual_console_provider_payload(
 
 
 @pytest.mark.asyncio
+async def test_plugin_skill_mentions_are_sent_and_captured(
+    tmp_path, monkeypatch, native_package
+):
+    """TASK-49393: a plugin skill's attributed text keeps its message's saved owner.
+
+    Real controller, agent bridge, gateway, trace factory and plugin service;
+    only provider HTTP is faked. Before the fix the send stopped at "Trace
+    capture blocked" (``trace_owner_unavailable``).
+    """
+    from Tests.Chat.console_controller_factory import update_app
+    from Tests.Chat.test_console_project_instruction_traces import _project_console
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
+    from tldw_chatbook.Plugins.authority_store import FilePluginMarkerStore
+    from tldw_chatbook.Plugins.service import PluginService
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+    from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
+
+    body = "Check the change and explain actionable findings."
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        service = PluginService(
+            tmp_path / "profile",
+            workspace_lookup=app.registry.get_workspace,
+            marker_store_factory=lambda _: FilePluginMarkerStore(tmp_path / "marker"),
+            accept_reduced_protection=True,
+        )
+        try:
+            await service.bootstrap("test passphrase")
+            review = await service.review_install(
+                native_package(), selection=("skill:review",), workspace_id=None
+            )
+            await service.commit(review, review.operation_id)
+            trust = await service.review_trust(review.installation_id)
+            await service.commit(trust, trust.operation_id)
+            enable = await service.review_activation(
+                review.installation_id, workspace_id=None, intent="enabled"
+            )
+            await service.commit(enable, enable.operation_id)
+            name = service.capture_maximum(None)["available_skills"][0]["name"]
+            local = LocalSkillsService(
+                store_dir=tmp_path / "skills", plugin_service=service
+            )
+            skills = SkillsScopeService(local_service=local)
+            app.controller._skills_service = skills
+            app.controller._agent_bridge._skills_service = skills
+            update_app(
+                app.controller, local_skills_service=local, skills_scope_service=skills
+            )
+            for number, draft in enumerate(
+                (f"${name} this change", f"please use ${name} here"), start=1
+            ):
+                result = await app.controller.submit_draft(
+                    draft, session_id=app.session.id
+                )
+                assert not app.reservation_errors
+                assert result.accepted, result.visible_copy
+                run = app.controller.run_state
+                assert run.status.value == "completed", run.visible_copy
+                assert len(app.http_payloads) == number
+                sent = app.http_payloads[-1]["messages"][-1]
+                assert sent["role"] == "user" and body in sent["content"]
+                saved = [
+                    row
+                    for row in app.store.messages_for_session(app.session.id)
+                    if row.role is ConsoleMessageRole.USER
+                ][-1]
+                assert saved.content == draft
+                (call,) = ConsoleTraceNativeReader(app.db).read_calls(
+                    saved.persisted_message_id
+                )
+                assert body in repr(call)
+        finally:
+            await service.aclose()
+
+
+@pytest.mark.asyncio
 async def test_fork_runner_uses_plugin_authority_and_empty_tool_ceiling(native_console):
     import asyncio
 
