@@ -5309,7 +5309,7 @@ class PersonasScreen(BaseAppScreen):
         self, result: object
     ) -> tuple[str, ...]:
         """Refresh each affected mounted consumer without undoing a commit."""
-
+        from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         errors: list[str] = []
         actor_kind = getattr(result, "actor_kind", None)
         actor_id = getattr(result, "local_actor_id", None)
@@ -5326,7 +5326,7 @@ class PersonasScreen(BaseAppScreen):
                         db = self._character_db()
                         card = (
                             await asyncio.to_thread(
-                                db.get_character_card_by_id, int(actor_id)
+                                run_finite_local_worker, db.get_character_card_by_id, int(actor_id)
                             )
                             if db is not None
                             else None
