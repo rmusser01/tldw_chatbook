@@ -45,6 +45,8 @@ if TYPE_CHECKING:
 # its owner so separate DB handles share the original anchor without a cache.
 _CLOCK_OWNER_ID = uuid4().hex
 QUEUED_WORK_SUBMISSION_PREFIX = "queued-user:"
+#: The root submission of a chain the user began by sending held results.
+HELD_SEND_SUBMISSION_PREFIX = "held-results:"
 
 # TASK-33621.153 (owner decision 2026-11-12): a chain paused with one of these
 # codes waits for the user, and that wait does not count against its elapsed
@@ -694,15 +696,19 @@ class AutomaticWorkLedger:
         with self._db.connection() as conn:
             return str(self._allowance_chain(conn, chain_id)["id"])
 
-    @staticmethod
-    def _require_chat_start_root(root: sqlite3.Row) -> None:
+    def _require_chat_start_root(
+        self, conn: sqlite3.Connection, root: sqlite3.Row
+    ) -> None:
         if root["root_submission_id"].startswith(QUEUED_WORK_SUBMISSION_PREFIX):
             raise AutomaticWorkRefused("queued_lineage_chat_start")
+        # Sending a queued agent's result on does not lift its limits (ADR-137).
+        for chain_id in sent_chain_ids(conn, root["id"]):
+            self._require_chat_start_root(conn, self._allowance_chain(conn, chain_id))
 
     def require_chat_start_source(self, chain_id: str) -> None:
         """Check the immutable allowance before a tool requests start approval."""
         with self._db.connection() as conn:
-            self._require_chat_start_root(self._allowance_chain(conn, chain_id))
+            self._require_chat_start_root(conn, self._allowance_chain(conn, chain_id))
 
     @staticmethod
     def _reservation(
@@ -1198,7 +1204,7 @@ class AutomaticWorkLedger:
         with self._admission_transaction(source_chain_id) as conn:
             self._check_runtime_owner(conn, owner_id)
             root = self._allowance_chain(conn, source_chain_id)
-            self._require_chat_start_root(root)
+            self._require_chat_start_root(conn, root)
             existing = conn.execute(
                 "SELECT * FROM automatic_chat_start_attempts WHERE id=?", (attempt_id,)
             ).fetchone()
@@ -1303,6 +1309,7 @@ class AutomaticWorkLedger:
             if attempt["state"] != "prepared":
                 return False
             self._require_chat_start_root(
+                conn,
                 self._allowance_chain(conn, attempt["source_chain_id"])
             )
             self._check_admission(conn, chain_id, kind="generation", limits=limits)
@@ -2459,6 +2466,8 @@ class AutomaticWorkLedger:
                 "UPDATE automatic_wake_attempts SET state='accepted', accepted_at=? WHERE id=?",
                 (now, attempt_id),
             )
+            if kind == "fleet_wake":
+                take_held_claims(conn, attempt)
             if kind == "goal_iteration":
                 conn.execute(
                     "UPDATE goal_iterations SET status='accepted', revision=revision+1 WHERE attempt_id=?",
@@ -3339,3 +3348,39 @@ class AutomaticWorkLedger:
                 "UPDATE workflow_task_attempts SET run_id=? WHERE id=?",
                 (run_id, row["id"]),
             )
+
+
+def take_held_claims(conn: sqlite3.Connection, attempt: sqlite3.Row) -> None:
+    """Move the results' claims to a user's send, as part of its acceptance."""
+    if conn.execute(
+        "SELECT 1 FROM automatic_work_chains WHERE id=? AND root_submission_id=?",
+        (attempt["chain_id"], HELD_SEND_SUBMISSION_PREFIX + attempt["id"]),
+    ).fetchone():
+        conn.execute(
+            "INSERT OR REPLACE INTO automatic_wake_claims (run_id, attempt_id) "
+            "SELECT value, ? FROM json_each(?)",
+            (attempt["id"], attempt["run_ids_json"]),
+        )
+
+
+def sent_run_ids(conn: sqlite3.Connection, chain_id: str) -> tuple[str, ...]:
+    """Name the held results whose send began this chain; empty for other work."""
+    row = conn.execute(
+        "SELECT a.run_ids_json FROM automatic_work_chains c "
+        "JOIN automatic_wake_attempts a ON c.root_submission_id=?||a.id "
+        "WHERE c.id=? AND a.chain_id=c.id",
+        (HELD_SEND_SUBMISSION_PREFIX, chain_id),
+    ).fetchone()
+    return tuple(json.loads(row[0])) if row is not None else ()
+
+
+def sent_chain_ids(conn: sqlite3.Connection, chain_id: str) -> tuple[str, ...]:
+    """Name the chains the results of a user's send came from."""
+    return tuple(
+        row[0]
+        for row in conn.execute(
+            "SELECT DISTINCT work_chain_id FROM agent_runs "
+            "WHERE id IN (SELECT value FROM json_each(?)) AND work_chain_id IS NOT NULL",
+            (json.dumps(sent_run_ids(conn, chain_id)),),
+        )
+    )

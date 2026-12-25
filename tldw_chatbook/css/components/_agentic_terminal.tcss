@@ -548,7 +548,9 @@ ConsoleAgentHistoryModal { align: center middle; background: $background 60%; }
 #agent-history-state { height: auto; color: $ds-text-muted; margin-bottom: $ds-space-1; }
 #agent-history-table { height: $ds-height-fill; min-height: $ds-size-3; }
 #agent-history-actions { height: $ds-size-3; margin-top: $ds-space-1; align-horizontal: right; }
-#agent-history-actions Button { min-width: $ds-size-12; margin-left: $ds-space-1; }
+#agent-history-held { height: auto; margin-top: $ds-space-1; }
+#agent-history-held-actions { height: $ds-size-3; align-horizontal: right; }
+#agent-history-actions Button, #agent-history-held-actions Button { min-width: $ds-size-12; margin-left: $ds-space-1; }
 
 /* task-32287 review: and so do the sibling cards that share the surface.
    With the surface `auto`, a child left on Textual's `height: 1fr` default

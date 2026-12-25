@@ -36,6 +36,13 @@ from tldw_chatbook.Chat.console_fleet_attention import (
     clear_fleet_unseen_completion,
     set_fleet_unseen_completion,
 )
+from tldw_chatbook.Chat.console_held_results import (
+    NO_SLOT,
+    HeldSend,
+    end_held_notice,
+    refresh_held,
+    refused_copy,
+)
 from tldw_chatbook.Chat.console_queued_private import PrivateNews
 from tldw_chatbook.Chat.console_queued_wake import (
     REQUEST_MISSING,
@@ -54,6 +61,7 @@ from tldw_chatbook.DB.base_db import (
     run_owned_db_call_to_end,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.held_results import held_results, prepare_held_send
 
 if TYPE_CHECKING:  # pragma: no cover -- typing only
     from tldw_chatbook.Agents.fleet_messages import MessageIdentity
@@ -287,6 +295,7 @@ class AgentWakeAuthorization:
 class _WakeDelivery:
     session_id: str
     slot_token: object = field(default_factory=object)
+    sent: HeldSend | None = None
     authorization: AgentWakeAuthorization | None = None
 
 
@@ -322,6 +331,8 @@ class ConsoleFleetWakeCoordinator:
         self._owner_id = uuid4().hex
         self._automatic_primary_claims: dict[str, object] = {}
         self._paused: dict[tuple[str, str | None], str] = {}
+        #: Chains of each chat with results only the user may send or dismiss.
+        self._held_chains: dict[str, frozenset[str]] = {}
         self._result_chains: dict[str, str | None] = {}
         #: Per conversation, the news its last delivery left waiting for another
         #: branch, with the messages that branch must show (TASK-41283).
@@ -403,8 +414,13 @@ class ConsoleFleetWakeCoordinator:
             else None
         )
 
-    def try_claim_automatic_primary(self, session_id: str, token: object) -> bool:
-        """Claim one shared automatic slot while retaining manual capacity."""
+    def try_claim_automatic_primary(
+        self, session_id: str, token: object, *, user_sent: bool = False
+    ) -> bool:
+        """Claim one shared automatic slot while retaining manual capacity.
+
+        What the user sent is manual work, so it may use that capacity.
+        """
         if (
             self._disposed
             or getattr(self._controller, "_disposed", False)
@@ -418,13 +434,13 @@ class ConsoleFleetWakeCoordinator:
             return False
         claims = set(self._automatic_primary_claims)
         claims.discard(session_id)
-        if len(claims) >= self.MAX_AUTOMATIC_PRIMARIES:
+        if not user_sent and len(claims) >= self.MAX_AUTOMATIC_PRIMARIES:
             return False
         busy = set(self._controller._live_busy_session_ids())
         busy.update(self.delivering_session_ids())
         busy.update(claims)
         busy.discard(session_id)
-        if len(busy) + 1 > max(0, self._controller.max_parallel_runs - 1):
+        if len(busy) + 1 > max(0, self._controller.max_parallel_runs - (not user_sent)):
             return False
         self._automatic_primary_claims[session_id] = token
         return True
@@ -649,6 +665,14 @@ class ConsoleFleetWakeCoordinator:
             ),
             key=lambda reason: reason == "interrupted_work",
             default=None,
+        )
+
+    def holds_results(self, conversation_id: str) -> bool:
+        """Whether the pause being shown is one the user may send or dismiss."""
+        reason = self.pause_reason(conversation_id)
+        return any(
+            self._paused.get((conversation_id, chain_id)) == reason
+            for chain_id in self._held_chains.get(conversation_id, ())
         )
 
     def on_progress_enqueued(
@@ -950,9 +974,9 @@ class ConsoleFleetWakeCoordinator:
 
         self._retry_timer = loop.call_later(max(delay, 0), retry)
 
-    def _priority_allows(self, session_id, *, accepting=False):
+    def _priority_allows(self, session_id, *, accepting=False, user_sent=False):
         controller = self._controller
-        if (not autowake_enabled() or getattr(controller, "_disposed", False)
+        if (not (user_sent or autowake_enabled()) or getattr(controller, "_disposed", False)
                 or getattr(controller, "_maintenance_paused", False)):
             return False
         if not any(s.id == session_id for s in controller.store.sessions()):
@@ -964,7 +988,7 @@ class ConsoleFleetWakeCoordinator:
             if queue is not None and queue.controls_generation(session_id):
                 return False
             probe = getattr(controller, "wake_user_priority_probe", None)
-            if callable(probe) and probe(session_id):
+            if not user_sent and callable(probe) and probe(session_id):
                 return False
             live = getattr(controller, "_live_busy_session_ids", None)
             busy = set(live()) if callable(live) else set()
@@ -972,7 +996,7 @@ class ConsoleFleetWakeCoordinator:
             busy.update(self._automatic_primary_claims)
             busy.discard(session_id)
             cap = getattr(controller, "max_parallel_runs", 3)
-            return len(busy) + 1 <= max(0, cap - 1)
+            return len(busy) + 1 <= max(0, cap - (not user_sent))
         except Exception:  # noqa: BLE001 - bookkeeping and UI fail closed
             return False
 
@@ -1021,9 +1045,15 @@ class ConsoleFleetWakeCoordinator:
             return
         if self._waits_for_branch(conversation_id, session_id):
             return
+        self._start_delivery(conversation_id, session_id)
+
+    def _start_delivery(
+        self, conversation_id: str, session_id: str, sent: HeldSend | None = None
+    ) -> bool:
+        """Take the chat's slot and schedule one delivery; False if it cannot."""
         loop = self._loop
         if loop is None or loop.is_closed():
-            return
+            return False
         with self._registry_lock:
             if (
                 self._disposed
@@ -1032,13 +1062,18 @@ class ConsoleFleetWakeCoordinator:
                     active.session_id == session_id for active in self._active.values()
                 )
             ):
-                return
-            delivery = _WakeDelivery(session_id)
-            if not self.try_claim_automatic_primary(session_id, delivery.slot_token):
-                return
+                return False
+            delivery = _WakeDelivery(session_id, sent=sent)
+            if not self.try_claim_automatic_primary(
+                session_id, delivery.slot_token, user_sent=sent is not None
+            ):
+                return False
             self._active[conversation_id] = delivery
-            self._coalesce_until.pop(conversation_id, None)
-        coroutine = self._deliver(conversation_id, session_id, delivery.slot_token)
+            if sent is None:
+                self._coalesce_until.pop(conversation_id, None)
+        coroutine = self._deliver(
+            conversation_id, session_id, delivery.slot_token, sent
+        )
         try:
             # Child settlement callbacks may carry their worker execution context.
             # This independent delivery issues its own native wake authority.
@@ -1051,7 +1086,7 @@ class ConsoleFleetWakeCoordinator:
             coroutine.close()
             self._active.pop(conversation_id, None)
             self.release_automatic_primary(session_id, delivery.slot_token)
-            return
+            return False
         cancel_task = False
         with self._registry_lock:
             if (
@@ -1065,8 +1100,14 @@ class ConsoleFleetWakeCoordinator:
                 self._delivery_tasks[task] = conversation_id
         if cancel_task:
             task.cancel()
-            return
+            return False
         task.add_done_callback(self._forget_delivery_task)
+        if sent is not None:
+            before = self._controller.run_state_for(session_id)
+            task.add_done_callback(
+                lambda _task: sent.ended(refused_copy(self, session_id, before))
+            )
+        return True
 
     def _notify_ui(self, session_id):
         if callable(self.delivery_ui_hook):
@@ -1101,8 +1142,11 @@ class ConsoleFleetWakeCoordinator:
             if not authorization.acceptance_started:
                 authorization.preflight_refused = True
             raise PermissionError("wake authority is no longer live")
-        if not self._priority_allows(session_id, accepting=True):
+        user_sent = authorization.context.user_sent
+        if not self._priority_allows(session_id, accepting=True, user_sent=user_sent):
             authorization.preflight_refused = True
+            if user_sent:
+                self._active[authorization.conversation_id].sent.copy = NO_SLOT
             return False
         if authorization.message_ids and not set(authorization.message_ids).issubset(
             self._fresh_progress(authorization.conversation_id, session_id)
@@ -1115,14 +1159,19 @@ class ConsoleFleetWakeCoordinator:
             return False
         authorization.acceptance_started = True
         ledger = authorization.context.ledger
-        accepted = await self._agent_runs_call(
-            "delivery",
-            ledger._db,
-            ledger.accept_wake,
-            authorization.attempt_id,
-            owner_id=self._owner_id,
-            limits=AutomaticWorkLimits.from_settings(),
-        )
+        try:
+            accepted = await self._agent_runs_call(
+                "delivery",
+                ledger._db,
+                ledger.accept_wake,
+                authorization.attempt_id,
+                owner_id=self._owner_id,
+                limits=AutomaticWorkLimits.from_settings(),
+            )
+        except Exception as exc:
+            if user_sent:  # The chat's own words are about automatic work.
+                self._active[authorization.conversation_id].sent.refused(str(exc))
+            raise
         if not accepted:
             raise AutomaticWorkRefused("attempt_not_prepared")
         await self._agent_runs_call(
@@ -1133,6 +1182,8 @@ class ConsoleFleetWakeCoordinator:
             raise AutomaticWorkRefused("wake_owner_released")
         if source is not None and source.left:
             raise AutomaticWorkRefused(source.REFUSED)
+        if user_sent:
+            self._active[authorization.conversation_id].sent.begun()
         # Join the back after acceptance, giving other ready conversations a turn.
         with self._registry_lock:
             bucket = self._pending.pop(authorization.conversation_id, None)
@@ -1169,7 +1220,15 @@ class ConsoleFleetWakeCoordinator:
             for receipt in receipts:
                 if chain_id is None or receipt.chain_id == chain_id:
                     review_owner.mark_continuation_blocked(receipt, reason)
-        self._paused[(conversation_id, chain_id)] = reason
+        delivery = self._active.get(conversation_id)
+        sent = delivery.sent if delivery is not None else None
+        # A user's send runs on a chain of its own; its results wait on theirs.
+        waiting = (
+            sent.source_chains
+            if sent is not None and chain_id == sent.chain_id
+            else (chain_id,)
+        )
+        self._paused.update(((conversation_id, item), reason) for item in waiting)
         self._retry_after.pop(conversation_id, None)
         if chain_id is not None:
             try:
@@ -1187,7 +1246,9 @@ class ConsoleFleetWakeCoordinator:
                     "wake pause could not be saved (exception_type={})",
                     type(exc).__name__,
                 )
-                self._paused[(conversation_id, chain_id)] = "history_unavailable"
+                self._paused.update(
+                    ((conversation_id, item), "history_unavailable") for item in waiting
+                )
         if self._app is not None and owner is None:  # The mark is saved.
             set_fleet_unseen_completion(self._app, conversation_id)
         session_id = self._resolve_session_id(conversation_id)
@@ -1214,6 +1275,8 @@ class ConsoleFleetWakeCoordinator:
         authorization.preflight_refused = True
         if not self.authorizes(authorization, authorization.session_id):
             return False
+        if authorization.context.user_sent:
+            return True  # Still held as before; compacting must not send it.
         await self._pause(
             authorization.conversation_id,
             authorization.work_chain_id,
@@ -1300,7 +1363,7 @@ class ConsoleFleetWakeCoordinator:
                     delivery_task.cancel()
                     return
 
-    async def _deliver(self, conversation_id, session_id, slot_token=None):
+    async def _deliver(self, conversation_id, session_id, slot_token=None, sent=None):
         from tldw_chatbook.Agents.automatic_work_budget import (
             AutomaticWorkLimits,
             AutomaticWorkRefused,
@@ -1326,6 +1389,8 @@ class ConsoleFleetWakeCoordinator:
                 return
             with self._registry_lock:
                 bucket = dict(self._pending.get(conversation_id) or {})
+                if sent is not None:
+                    bucket = {key: bucket.get(key, "done") for key in sent.run_ids}
                 bucket, private = self.private.split(conversation_id, bucket)
             db = self._runs_db()
             stores = [(db, bucket)]
@@ -1367,7 +1432,7 @@ class ConsoleFleetWakeCoordinator:
                 if candidate is None:
                     await self._pause(conversation_id, None, "legacy_lineage")
                     continue
-                if (conversation_id, candidate) not in self._paused:
+                if sent is not None or (conversation_id, candidate) not in self._paused:
                     eligible.append(row)
             sources = {}
             for owner, pending in stores:
@@ -1392,7 +1457,9 @@ class ConsoleFleetWakeCoordinator:
                 if not shows(store, session_id, found)
             }
             eligible = [row for row in eligible if str(row["id"]) not in held]
-            progress = self._fresh_progress(conversation_id, session_id)
+            progress = (
+                self._fresh_progress(conversation_id, session_id) if sent is None else {}
+            )
             progress_sources = await self._agent_runs_call(
                 "delivery",
                 ledger._db,
@@ -1438,6 +1505,8 @@ class ConsoleFleetWakeCoordinator:
             with self._registry_lock:
                 candidates = tuple(
                     self._pending_reviews.get(conversation_id, {}).values()
+                    if sent is None
+                    else ()
                 )
             valid_reviews = []
             for receipt in candidates:
@@ -1482,9 +1551,11 @@ class ConsoleFleetWakeCoordinator:
                 ledger = private_db.automatic_work
             elif save_hold is not None:
                 save_hold.release()  # This wake is about saved work.
-            selected = [row for row in eligible if row["work_chain_id"] == chain_id][
-                : self.MAX_RESULTS_PER_ATTEMPT
-            ]
+            selected = [
+                row
+                for row in eligible
+                if sent is not None or row["work_chain_id"] == chain_id
+            ][: self.MAX_RESULTS_PER_ATTEMPT]
             run_ids = tuple(str(row["id"]) for row in selected)
             selected_progress = tuple(
                 (mid, source_id)
@@ -1500,6 +1571,19 @@ class ConsoleFleetWakeCoordinator:
                 progress_owner_key = progress_binding[1] if message_ids else None
             claim_task = asyncio.create_task(
                 self._agent_runs_call(
+                    "delivery",
+                    ledger._db,
+                    prepare_held_send,
+                    ledger,
+                    conversation_id,
+                    attempt_id=attempt_id,
+                    owner_id=self._owner_id,
+                    session_id=session_id,
+                    run_ids=run_ids,
+                    limits=AutomaticWorkLimits.from_settings(),
+                )
+                if sent is not None
+                else self._agent_runs_call(
                     "delivery",
                     ledger._db,
                     ledger.claim_wake,
@@ -1526,14 +1610,21 @@ class ConsoleFleetWakeCoordinator:
                     await asyncio.shield(claim_task)
                 except asyncio.CancelledError:
                     claim_cancelled = True
-            claim_task.result()
+            chain_id = claim_task.result().chain_id
+            if sent is not None:
+                sent.claimed(chain_id, {row["work_chain_id"] for row in selected})
             source = wake_source(
                 {key: sources[key] for key in (*run_ids, *message_ids)},
                 message_ids,
                 partial(shows, store, session_id),
             )
             context = AutomaticWorkContext(
-                ledger, chain_id, self._owner_id, attempt_id, queued_source=source
+                ledger,
+                chain_id,
+                self._owner_id,
+                attempt_id,
+                queued_source=source,
+                user_sent=sent is not None,
             )
             authorization = AgentWakeAuthorization(
                 self,
@@ -1626,6 +1717,8 @@ class ConsoleFleetWakeCoordinator:
                     )
             returned = True
         except AutomaticWorkRefused as exc:
+            if sent is not None:
+                sent.refused(str(exc))
             if authorization is None and str(exc) == "conversation_wake_active":
                 self._back_off(conversation_id)  # a wait, no fault of this chain
                 with suppress(Exception):  # Unsettled still: the retry asks again.
@@ -1636,7 +1729,7 @@ class ConsoleFleetWakeCoordinator:
                         conversation_id,
                         owner_id=self._owner_id,
                     )
-            else:
+            elif sent is None or (authorization and authorization.acceptance_started):
                 await self._pause(conversation_id, chain_id, str(exc), ledger=ledger)
         except asyncio.CancelledError:
             pass
@@ -1644,8 +1737,10 @@ class ConsoleFleetWakeCoordinator:
             logger.warning(
                 "wake delivery failed (exception_type={})", type(exc).__name__
             )
-            if authorization is None and chain_id is None:
+            if authorization is None and (chain_id is None or sent is not None):
                 self._back_off(conversation_id)  # nothing claimed or chosen
+            elif sent is not None and not authorization.acceptance_started:
+                pass  # its attempt is aborted below: still held as before
             elif authorization is None or not (
                 authorization.preflight_refused or left_branch(authorization)
             ):
@@ -1702,6 +1797,7 @@ class ConsoleFleetWakeCoordinator:
             if delivery is not None:
                 self.release_automatic_primary(session_id, delivery.slot_token)
             self.retry_soon()
+            await refresh_held(self, conversation_id)
 
     async def _finish_attempt(self, authorization, returned):
         cid, chain_id = authorization.conversation_id, authorization.work_chain_id
@@ -1718,7 +1814,7 @@ class ConsoleFleetWakeCoordinator:
                     "settlement", ledger._db,
                     ledger.abort_wake, attempt.id, owner_id=self._owner_id,
                 )
-                if authorization.preflight_refused:
+                if authorization.preflight_refused or authorization.context.user_sent:
                     self._back_off(cid)
                     return
             snapshot = await self._agent_runs_call(
@@ -1762,6 +1858,9 @@ class ConsoleFleetWakeCoordinator:
                     ):
                         self._pending.pop(cid, None)
                 self._discard_pending_progress(cid, attempt.message_ids)
+                delivery = self._active.get(cid)
+                if delivery is not None and delivery.sent is not None:
+                    await end_held_notice(self, cid, delivery.sent.source_chains)
                 with self._registry_lock:
                     nothing_pending = cid not in self._pending
                 self._release_exact_wakes(cid, attempt.run_ids)
@@ -1795,6 +1894,11 @@ class ConsoleFleetWakeCoordinator:
                 cid, chain_id, "completion_unrecorded", review=True, path="settlement",
                 ledger=ledger,
             )
+            with suppress(Exception):  # In review, the user can send or dismiss it.
+                await self._agent_runs_call(
+                    "settlement", ledger._db, ledger.release_leftover_wakes, cid,
+                    owner_id=self._owner_id,
+                )
 
     async def _seed_owned_history(self) -> int:
         """Seed one captured ledger, retire its worker, and request live retry."""
@@ -1950,6 +2054,15 @@ class ConsoleFleetWakeCoordinator:
                             self._paused[(cid, chain_id)] = (
                                 snapshot.pause_reason or "review_required"
                             )
+                # A send the user made since says more than its first chain.
+                held = await run_owned_db_call(
+                    ledger._db, held_results, ledger._db, cid
+                )
+                if self._disposed:
+                    return
+                self._held_chains[cid] = frozenset(item.chain_id for item in held)
+                for item in held:
+                    self._paused[(cid, item.chain_id)] = item.reason
             self.seed_progress_hints()
             with self._registry_lock:
                 if self._disposed:

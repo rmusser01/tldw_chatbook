@@ -102,7 +102,7 @@ def test_queued_lineage_cannot_accept_existing_chat_start(db, monkeypatch):  # n
     )
     with monkeypatch.context() as previous_version:
         previous_version.setattr(
-            db.automatic_work, "_require_chat_start_root", lambda root: None
+            db.automatic_work, "_require_chat_start_root", lambda *_: None
         )
         attempt = prepare(db, source, "target", "attempt")
     before = db.automatic_work.snapshot(receipt.work_chain_id)

@@ -265,3 +265,39 @@ and consumed/uncertain replay fences remain authoritative. Restart cannot restor
 an ephemeral review bundle or mint a new stage grant. The original decision above
 retains its scope; the [qualification record](../../Docs/superpowers/qa/2026-10-18-multi-model-code-review/README.md)
 distinguishes deterministic checks from missing live-provider evidence.
+
+## Held results amendment (TASK-48481, 2026-12-24)
+
+An accepted attempt is still never replayed, by the app or by the user. What changes
+is that the user has a way on from a result left in `review_required`:
+
+- **Send** creates a new attempt on a new chain (`root_submission_id`
+  `held-results:<attempt id>`) with its own finite allowance. The old attempt and
+  chain stay in review as history. Reopening the old chain was rejected: its latch
+  and, after a restart, its elapsed deadline would refuse the turn, and other results
+  on it would start moving by themselves.
+- The new attempt names the results in `run_ids_json`. Their claims move to it only
+  in the transaction that accepts it. A send stopped before acceptance therefore
+  frees nothing for automatic delivery. If the app closes in the meantime, recovery
+  puts the attempt in review like any other, and the press is not repeated.
+- One press makes at most one attempt. The open-attempt index refuses a second one.
+- **May have reached the model** is answered from the attempt history. Every earlier
+  accepted attempt that names the result counts, unless its stored reason proves that
+  the reply's own call never went out (`reply_not_started`, `source_branch_changed`).
+  That reason is stored once per allowance, so it proves nothing when a second
+  accepted attempt in review shares the allowance. When unsure, the user is warned.
+- **Dismiss** sets `agent_runs.wake_delivered_at`. For such a run the stamp means
+  "no longer owed", not "Main read it".
+- A send is the user's own action. The automatic-wake switch, the composer-draft
+  rule and the slot kept free for manual work do not apply to that turn; the
+  allowance, the branch check and the chat's own send rules do. The results of
+  agents it starts are automatic wakes again.
+- The new chain keeps the origin of what it carries. Work it starts goes back to the
+  branch of the original queued request, and the ban on starting chats from queued
+  work ([ADR-137](137-queued-console-agent-delegation.md)) still applies to it.
+- If the end of an accepted wake cannot be saved, the attempt goes to review at once
+  instead of at the next start, so the user can send or dismiss its results.
+- Goal and workflow results are left out, because their own controls own them. A
+  Temporary Chat keeps no saved ledger and is not covered.
+
+No schema change: AgentRunsDB keeps its version.
