@@ -1812,7 +1812,10 @@ _BUDGETS: dict[str, int] = {
     # long streamed tool call alive adds 25 (+28/-3): 10,386, exact.
     # 2026-12-26, PR #4319 review fixes (owner rule 2026-10-04): +4, exact. The
     # live status sizes the named tool call and still counts every call's bytes.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10390,
+    # 2026-12-25, stream A1 (TASK-47849, TASK-47904, TASK-48402; same rule): the
+    # unoffered-call answer on fenced runs, the Tools chip selection and the cut-off
+    # step marker add 10 (+15/-5), exact.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10400,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
