@@ -71,5 +71,5 @@ The check is deleted. It was meant for rows that change under a still pointer. `
 
 **Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The pointer test fails on the old code with `hover_line` -1, and each of the two later fixes has its own reorder test that fails without it.
 
-**Changed files:** `Widgets/Console/console_workspace_tree.py`, `UI/Console_Modules/left_rail.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (three new tests), and the tree's hover line in the User Guide.
+**Changed files:** `Widgets/Console/console_workspace_tree.py`, `UI/Console_Modules/left_rail.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (four new tests), and the tree's hover line in the User Guide.
 <!-- SECTION:NOTES:END -->
