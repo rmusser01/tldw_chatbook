@@ -1928,9 +1928,9 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
     warm-up's backoff that full sync used to defer to the pending replay, so
     the Console stayed unrendered until the backoff ran out (up to 5 s).
 
-    The backoff is paused here, so it never runs out and only the read's own
-    full sync can render. A limit in seconds also fails when that read or sync
-    is merely slow (TASK-49012).
+    The pending backoff is paused here, so its running out cannot be what
+    renders. A limit in seconds also fails when the read or its full sync is
+    merely slow (TASK-49012).
     """
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
@@ -1946,22 +1946,16 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
                 exclusive=True,
                 group="console-sync",
             )
-            _armed_at, delay, timer = await _fresh_backoff(armed, 1.6)
+            _armed_at, _delay, timer = await _fresh_backoff(armed, 1.6)
             timer.pause()
             refusing[0] = False
             projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
             projection.key = None  # The read lands as a change, so it publishes.
             asked = loop.time()
             projection.run(lambda: None)  # The projection's own read starts.
-            try:
-                await until(
-                    lambda: any(ok for when, ok in fulls if when >= asked), timeout=30
-                )
-            except AssertionError:
-                pytest.fail(
-                    "the published read rendered nothing: its full sync was left "
-                    f"to the pending {delay} s backoff"
-                )
+            await until(
+                lambda: any(ok for when, ok in fulls if when >= asked), timeout=30
+            )
 
 
 @pytest.mark.asyncio
