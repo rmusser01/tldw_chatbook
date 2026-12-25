@@ -86,7 +86,7 @@ Use the existing `cards_with_notices` result for both decisions in one read snap
 
 ## Integration and verification
 
-The completed implementation came from the working tree at `9eaa21f958`. The isolated branch started at Chatbook `0c3af114d5`. The move to `87eb18e611` changed a separate sync test and its task. The preview task moved from the already occupied TASK-47561 to TASK-47559 and the three Radar decisions moved from 410–412 to 418–420. The existing tasks and decisions on dev keep their original identifiers.
+The completed implementation came from the working tree at `9eaa21f958`. The isolated branch started at Chatbook `0c3af114d5`. The move to `87eb18e611` changed a separate sync test and its task. The preview task moved from the already occupied TASK-47561 to TASK-47559 and the three Radar decisions moved from 410–412 to 418–420 (ADR-418 is now ADR-433). The existing tasks and decisions on dev keep their original identifiers.
 
 The integration reuses dev's reviewed briefing scope and generation approval helper. A shared Chat history v91 catalog initially classified as unrecognized once Radar tables were present. The existing historical catalog lookup now follows exact installed predecessor mappings for Subscriptions versions 5 through 10. A direct replay recognized all six versions and retained the matching primary history. No new migration or server schema was required for this integration.
 
