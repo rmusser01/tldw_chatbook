@@ -3410,17 +3410,30 @@ class ConsoleChatStore(
         """Remove one optimistic echo and restore its pre-send identity."""
 
         self.delete_message(message_id)
-        session = self._session_or_raise(session_id)
+        self._restore_pre_send_identity(
+            self._session_or_raise(session_id), title, persisted_conversation_id
+        )
+
+    def _restore_pre_send_identity(
+        self,
+        session: ConsoleChatSession,
+        title: str,
+        conversation_id: str | None,
+    ) -> None:
+        """Undo one send's title and chat identity, but never a save.
+
+        A chat that was unsaved when the send began and is saved now stays
+        saved: by a raw command, a temporary-chat save, or this send's own
+        commit. Unbinding it made the next save create a second conversation.
+        """
+        current = session.persisted_conversation_id
+        if conversation_id is None and current is not None:
+            return
         # Saved sends do not auto-title; their older snapshots cannot undo a
         # committed rename. Scratch/rebound identity rollback still restores.
-        if (
-            persisted_conversation_id is None
-            or session.persisted_conversation_id != persisted_conversation_id
-        ):
+        if conversation_id is None or current != conversation_id:
             session.title = title
-        session.persisted_conversation_id = persisted_conversation_id
-        if self.on_persisted_identity is not None:
-            self.on_persisted_identity(session.id, session.persisted_conversation_id)
+        self.rebind_persisted_conversation(session.id, conversation_id)
 
     def _durable_thinking_history_policy(
         self,
@@ -5895,15 +5908,8 @@ class ConsoleChatStore(
                         updated = replace(
                             updated, cancelled_draft_revision=session.draft_revision
                         )
-                if (
-                    current.pre_send_conversation_id is None
-                    or session.persisted_conversation_id
-                    != current.pre_send_conversation_id
-                ):
-                    session.title = current.pre_send_title
-                self.rebind_persisted_conversation(
-                    session.id,
-                    current.pre_send_conversation_id,
+                self._restore_pre_send_identity(
+                    session, current.pre_send_title, current.pre_send_conversation_id
                 )
             self._preparations_by_session[session_id] = updated
             self._preparations_by_id[updated.preparation_id] = updated
@@ -8961,6 +8967,11 @@ class ConsoleChatStore(
                 session.persisted_conversation_id = conversation_id
                 if self.on_persisted_identity is not None:
                     self.on_persisted_identity(session.id, session.persisted_conversation_id)
+                if self.library_policy_coordinator is not None:
+                    # Else a policy saved for the chat it left still reaches it.
+                    self.library_policy_coordinator.register_holder(
+                        session_id, conversation_id, session.library_policy_holder
+                    )
                 session.settings_persistence_failures.clear()
                 session.generation_durable_snapshot = None
                 session.context_policy_durable_revision = None
