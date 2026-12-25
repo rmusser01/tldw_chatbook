@@ -2517,14 +2517,15 @@ def _extend_records(
     """Parse the members that follow ``accepted`` exactly as a full parse would."""
     records = list(accepted)
     previous = hashlib.sha256(_encoded(records[-1])).hexdigest() if records else ""
-    prepared: list[_Prepared] = []
+    prepared = None
 
     def validate_prepared(evidence):
-        # A log has one ``prepared`` record (a second is refused before it gets
-        # here), and every later record is checked against it: validate it once.
-        if not prepared:
-            prepared.append(_Prepared.model_validate(evidence))
-        return prepared[0]
+        # Nearly every later record is checked against the ``prepared`` record,
+        # and a log has only one: validate it once per parse.
+        nonlocal prepared
+        if prepared is None or prepared[0] != evidence:
+            prepared = evidence, _Prepared.model_validate(evidence)
+        return prepared[1]
 
     for index, (name, value) in enumerate(members, start=len(records)):
         if index >= MAX_EVENTS:
