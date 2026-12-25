@@ -25,8 +25,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunMarker,
 )
 
+# The mounted tests import the app, which reads the config chosen at collection.
+pytestmark = pytest.mark.bootstrap_profile
+
 _CORE_VARIABLES = Path("tldw_chatbook/css/core/_variables.tcss")
-_SOURCE = Path("tldw_chatbook/css/components/_agentic_terminal.tcss")
 
 _ROW_MARKER_CLASSES = {
     marker: f"console-workspace-conversation-row-{marker.value}"
@@ -218,6 +220,7 @@ async def test_selected_conversation_line_is_marked_active_only_with_a_summary()
         _browser_row,
         _build_test_app,
         _grouped_browser_state,
+        _hold_workspace_state,
         _wait_for_selector,
     )
     from tldw_chatbook.Widgets.Console.console_workspace_context import (
@@ -264,14 +267,23 @@ async def test_selected_conversation_line_is_marked_active_only_with_a_summary()
         state = _base_grouped_workspace_state()
         selected = _grouped_browser_state(rows=(_chats_bucket_row(True),))
         assert selected.selected_summary, "fixture must select a row"
-        tray.sync_state(replace(state, conversation_browser=selected))
+        # Held, so a Console sync landing later republishes it (TASK-42148).
+        tray.sync_state(
+            _hold_workspace_state(
+                console, replace(state, conversation_browser=selected)
+            )
+        )
         line = await _line_after_recompose(selected.selected_summary)
         assert line.has_class(active_class)
 
         # No selected row -> placeholder copy stays muted.
         unselected = _grouped_browser_state(rows=(_chats_bucket_row(False),))
         assert not unselected.selected_summary
-        tray.sync_state(replace(state, conversation_browser=unselected))
+        tray.sync_state(
+            _hold_workspace_state(
+                console, replace(state, conversation_browser=unselected)
+            )
+        )
         line = await _line_after_recompose("No active conversation.")
         assert not line.has_class(active_class)
 
@@ -303,14 +315,14 @@ def test_status_labels_are_muted_and_not_bold(entry) -> None:
     assert "bold" not in block, f"{label}: labels must not compete with values"
 
 
-def test_selected_row_rule_follows_every_marker_rule_in_source() -> None:
+@pytest.mark.parametrize("entry", _STYLESHEETS, ids=lambda e: _stylesheet_text(e)[0])
+def test_selected_row_rule_follows_every_marker_rule(entry) -> None:
     """Equal specificity: source order decides, and selection must win."""
-    text = re.sub(
-        r"/\*.*?\*/", "", _SOURCE.read_text(encoding="utf-8"), flags=re.DOTALL
-    )
+    label, text = _stylesheet_text(entry)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
     selected_at = text.index(".console-workspace-conversation-row-selected {")
     for cls in _ROW_MARKER_CLASSES.values():
-        assert text.index(f".{cls} {{") < selected_at, cls
+        assert text.index(f".{cls} {{") < selected_at, f"{label}: {cls}"
 
 
 # --- resolved paint --------------------------------------------------------------
@@ -388,6 +400,7 @@ async def test_focused_selected_row_still_paints_the_focus_contract() -> None:
         _browser_row,
         _build_test_app,
         _grouped_browser_state,
+        _hold_workspace_state,
         _wait_for_selector,
     )
     from tldw_chatbook.Widgets.Console.console_workspace_context import (
@@ -415,7 +428,10 @@ async def test_focused_selected_row_still_paints_the_focus_contract() -> None:
             )
         )
         tray.sync_state(
-            replace(_base_grouped_workspace_state(), conversation_browser=browser)
+            _hold_workspace_state(
+                console,
+                replace(_base_grouped_workspace_state(), conversation_browser=browser),
+            )
         )
         selected: Button | None = None
         for _ in range(200):
@@ -471,9 +487,6 @@ async def test_fresh_rail_compose_applies_the_agent_status_class() -> None:
     )
     from tldw_chatbook.Chat.console_session_settings import ConsoleSettingsSummaryState
     from tldw_chatbook.UI.Console_Modules.left_rail import ConsoleLeftRail
-    from tldw_chatbook.Widgets.Console.console_inspector_section import (
-        ConsoleInspectorSectionState,
-    )
 
     class _RailApp(App[None]):
         def compose(self) -> ComposeResult:
@@ -493,9 +506,6 @@ async def test_fresh_rail_compose_applies_the_agent_status_class() -> None:
                 fleet_line="",
                 agent_status_line="Agent: done",
                 agent_steps_text="",
-                agent_fleet_section_state=ConsoleInspectorSectionState(
-                    rows=(), summary=""
-                ),
                 agent_drilldown_active=False,
                 agent_full_log_available=False,
                 show_character_section=False,
