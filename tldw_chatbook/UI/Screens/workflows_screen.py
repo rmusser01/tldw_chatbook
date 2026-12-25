@@ -58,6 +58,7 @@ class WorkflowsScreen(BaseAppScreen):
         self._busy = False
         self._publishing = False
         self._loaded = False
+        self._building_panes = False
         self._error = ""
         self._notice = ""
         self._raw_only_reason = ""
@@ -171,7 +172,13 @@ class WorkflowsScreen(BaseAppScreen):
         # returns without building the authoring panes). Its workers run
         # until its own Unmount, after its children are gone, and its
         # `call_after_refresh` callbacks run on whichever screen is current.
-        return self.is_mounted and self.is_attached and not self._pruning
+        # TASK-48908: the first visit has a controller before its panes.
+        return (
+            self.is_mounted
+            and self.is_attached
+            and not self._pruning
+            and not self._building_panes
+        )
 
     async def _initialize_authoring(self):
         ensure = getattr(self.app_instance, "ensure_workflow_authoring", None)
@@ -179,10 +186,15 @@ class WorkflowsScreen(BaseAppScreen):
             return
         try:
             await ensure()
-            self.controller = WorkflowsController(
-                self.app_instance.workflow_documents, self.app_instance.workflow_drafts
-            )
-            await self.recompose()
+            self._building_panes = True
+            try:
+                self.controller = WorkflowsController(
+                    self.app_instance.workflow_documents,
+                    self.app_instance.workflow_drafts,
+                )
+                await self.recompose()
+            finally:
+                self._building_panes = False
         except Exception:  # noqa: BLE001 -- bounded setup failure keeps Retry available
             self.query_one("#workflow-draft-status", Static).update(
                 "Local authoring could not open. Retry to open the same store."
@@ -584,7 +596,7 @@ class WorkflowsScreen(BaseAppScreen):
 
     def action_focus_next_workbench_pane(self):
         """Delegate consumed by the existing app-global F6; no local binding."""
-        if not self.controller:
+        if not self.controller or not self._controls_live():
             return
         visible = visible_pane_ids(self.query_one("#workflow-panes").content_size.width)
         preferred = {
@@ -1398,7 +1410,8 @@ class WorkflowsScreen(BaseAppScreen):
         if self.controller is None:
             if event.button.id == "workflow-retry-save":
                 event.stop()
-                self._start(self.on_mount())
+                # Its exclusive worker replaces a reload already under way.
+                self.on_mount()
             return
         identifier = event.button.id
         if not identifier or not identifier.startswith("workflow-"):
