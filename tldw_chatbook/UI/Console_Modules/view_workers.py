@@ -4,7 +4,10 @@ import asyncio
 import threading
 from typing import Any
 
-from textual.worker import Worker, get_current_worker
+from textual.worker import Worker
+
+# Re-exported for `review_selection.py`, which may not import Textual.
+from textual.worker import get_current_worker as get_current_worker  # noqa: PLC0414
 from textual.worker_manager import WorkerManager
 
 CONSOLE_BROWSER_WORKER_GROUPS = frozenset(
@@ -86,11 +89,6 @@ async def agent_runs_read_to_end(read: Any, /, *args: Any) -> None:
     from ...DB.base_db import run_owned_db_call_to_end
 
     await run_owned_db_call_to_end(None, read, *args)
-
-
-def read_is_cancelled() -> bool:
-    """Whether the worker that started this thread's read has been cancelled."""
-    return get_current_worker().is_cancelled
 
 
 _CANCEL, _WAIT = Worker.cancel, Worker.wait

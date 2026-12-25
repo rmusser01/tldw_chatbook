@@ -1205,7 +1205,10 @@ class ConsoleReviewSelectionController:
                 agent_runs_db=agent_runs_db,
             )
 
-        def present(snapshot: TrajectorySnapshot) -> None:
+        def present(snapshot: TrajectorySnapshot, worker: Any) -> None:
+            # Checked on the UI thread, where quit and a newer launch cancel it.
+            if worker.is_cancelled or self._agent_runs_reads_closed():
+                return
             self._present_trajectory(
                 ConsoleTrajectoryLaunch(
                     snapshot=snapshot,
@@ -1217,14 +1220,15 @@ class ConsoleReviewSelectionController:
                 )
             )
 
-        from .view_workers import agent_runs_read_to_end, read_is_cancelled
+        from .view_workers import agent_runs_read_to_end, get_current_worker
 
         def build_worker() -> None:
-            if read_is_cancelled():  # Cancelled while still queued.
+            worker = get_current_worker()
+            if worker.is_cancelled:  # Cancelled while still queued.
                 return
             snapshot = build()
-            if snapshot is not None and not read_is_cancelled():
-                self._marshal_to_ui(present, snapshot)
+            if snapshot is not None:
+                self._marshal_to_ui(present, snapshot, worker)
 
         self._notify("Building trace…")
         self._run_worker(

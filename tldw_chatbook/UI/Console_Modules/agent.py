@@ -1896,7 +1896,10 @@ class ConsoleAgentController:
 
         self.run_worker(
             partial(
-                agent_runs_read_to_end, self._load_console_agent_run_log, bridge, selection
+                agent_runs_read_to_end,
+                self._load_console_agent_run_log,
+                bridge,
+                selection,
             ),
             group="run-log-viewer",
             name="_load_console_agent_run_log",
