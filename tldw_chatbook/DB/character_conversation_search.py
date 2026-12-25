@@ -499,6 +499,8 @@ class CharacterConversationSearchRepository:
         limit: int = 50,
     ) -> CharacterConversationPage:
         match_query = '"' + query.strip().replace('"', '""') + '"'
+        # CROSS JOIN pins the full-text matches as the outer loop. Without
+        # statistics SQLite walks every indexed chat and runs one MATCH per chat.
         with self._database.transaction() as connection:
             revision = self._revision(connection)
             generation = connection.execute(
@@ -530,7 +532,7 @@ class CharacterConversationSearchRepository:
                     f"""
                     SELECT COUNT(*)
                       FROM character_conversation_fts
-                      JOIN character_conversation_search_documents AS d
+                      CROSS JOIN character_conversation_search_documents AS d
                         ON d.document_id = character_conversation_fts.rowid
                       JOIN conversations AS c ON c.id = d.conversation_id
                       JOIN character_cards AS card ON card.id = c.character_id
@@ -632,7 +634,7 @@ class CharacterConversationSearchRepository:
                    card.deleted AS card_deleted,
                    bm25(character_conversation_fts) AS search_rank
               FROM character_conversation_fts
-              JOIN character_conversation_search_documents AS d
+              CROSS JOIN character_conversation_search_documents AS d
                 ON d.document_id = character_conversation_fts.rowid
               JOIN conversations AS c ON c.id = d.conversation_id
               JOIN character_cards AS card ON card.id = c.character_id
@@ -1206,6 +1208,40 @@ class CharacterConversationSearchRepository:
         if state is None or not state["activated"] or ready is None:
             return CharacterKeywordIndexStatus.ABSENT
         return self._reconcile_generation(str(ready["generation_id"]))
+
+    def maintain_keyword_index(self) -> CharacterKeywordIndexStatus | None:
+        """Apply only changed conversations to a ready corpus, for passive checks.
+
+        Unlike ``ensure_keyword_index`` this never activates, builds or fully
+        reconciles, and it opens no write transaction when nothing is dirty.
+        ``keyword_search`` validates a retained corpus against live source rows,
+        so a revision that moved without dirtying a conversation needs no write.
+
+        Returns:
+            None when there is nothing to apply (including no ready corpus);
+            otherwise READY, or FAILED when the changes could not be applied.
+        """
+
+        with self._database.transaction() as connection:
+            ready = connection.execute(
+                "SELECT generation_id FROM character_conversation_search_generations "
+                "WHERE data_authority_id = ? AND policy_version = ? "
+                "AND status = 'ready' "
+                "AND EXISTS (SELECT 1 FROM character_conversation_search_dirty "
+                "WHERE data_authority_id = ?) "
+                "AND NOT EXISTS (SELECT 1 FROM "
+                "character_conversation_search_generations "
+                "WHERE data_authority_id = ? AND status = 'building') LIMIT 1",
+                (
+                    self._authority,
+                    self._POLICY_VERSION,
+                    self._authority,
+                    self._authority,
+                ),
+            ).fetchone()
+        if ready is None:
+            return None
+        return self._apply_dirty_generation(str(ready["generation_id"]))
 
     def _apply_dirty_generation(
         self, generation_id: str
