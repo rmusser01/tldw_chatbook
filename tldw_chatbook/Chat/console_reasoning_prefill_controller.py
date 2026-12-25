@@ -97,7 +97,7 @@ async def prepare_reasoning_prefill_admission(
     session = next(item for item in self.store.sessions() if item.id == session_id)
     settings_revision = session.generation_settings_revision
     selection = self._provider_selection_for_session(session_id)
-    config_generation = config.get_runtime_config_generation()
+    config_identity = config.config_source_identity()
     values = (state.next_value, state.pinned_value)
     status = replace(self.store.reasoning_prefill_pin_status(session_id))
     resolution = await self._resolve_for_send_bounded(configuration.provider_selection)
@@ -125,7 +125,7 @@ async def prepare_reasoning_prefill_admission(
         or not any(item is session for item in self.store.sessions())
         or session.generation_settings_revision != settings_revision
         or self._provider_selection_for_session(session_id) != selection
-        or config.get_runtime_config_generation() != config_generation
+        or config.config_source_identity() != config_identity
     ):
         raise PrefillUnsupportedError(
             "Reasoning prefill changed while checking readiness. Send again."

@@ -118,7 +118,7 @@ def preparation_native_runner(
     app, store = controller.app, controller.store
     runtime = getattr(controller, "_hooks_v2_runtime", None)
     app_config = getattr(app, "app_config", None)
-    identity = config.current_config_identity()
+    identity = config.config_source_identity()
     session = next((row for row in store.sessions() if row.id == session_id), None)
     incarnation = getattr(session, "incarnation_id", None)
     binding = getattr(session, "conversation_binding_revision", None)
@@ -133,7 +133,7 @@ def preparation_native_runner(
             or controller.app is not app
             or controller.store is not store
             or getattr(app, "app_config", None) is not app_config
-            or config.current_config_identity() != identity
+            or config.config_source_identity() != identity
             or controller._disposed
             or controller._shutdown_requested.is_set()
             or getattr(controller, "_hooks_v2_runtime", None) is not runtime
@@ -204,7 +204,7 @@ def received_preparation_source(runtime, *, configuration_preparation=None):
         runtime._chat_controller,
         getattr(runtime._chat_controller, "app", None),
         config,
-        config.current_config_identity(),
+        config.config_source_identity(),
         runtime._hook_permissions,
         configuration_preparation,
         _prompt_scope_service(runtime._app),
@@ -236,7 +236,7 @@ def require_received_source(runtime, record, source, *, inputs=True):
             and source.controller._shutdown_requested.is_set()
         )
         or sys.modules.get("tldw_chatbook.config") is not source.config
-        or source.config.current_config_identity() != source.config_identity
+        or source.config.config_source_identity() != source.config_identity
         or (
             source.permissions is not None
             and runtime._hook_permissions is not source.permissions
