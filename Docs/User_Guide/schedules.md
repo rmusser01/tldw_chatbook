@@ -248,9 +248,9 @@ that would make a genuinely successful push look lost.
 
 On a very busy computer the schedules database can take too long to open.
 The page still opens: its header reads "Could not read sync status", and
-Schedules tries again up to three times, a few seconds apart, then
-refreshes the list once a try succeeds. If they all fail, a notice asks you
-to reopen Schedules.
+Schedules tries again up to three times, a few seconds apart. The task list
+does the same on its own when only its read was too slow. If every try fails,
+a notice says so; reopen Schedules to try again.
 
 ## Scheduler liveness
 
@@ -267,7 +267,9 @@ every 5 seconds.
 
 If the schedules database opens too slowly for the scheduler, a notice says
 reminders may be late and the scheduler starts itself again every few seconds
-until the database opens.
+until the database opens. When only the record of a reminder already delivered
+cannot be written, the scheduler waits and tries that again without a notice,
+so the reminder is not delivered twice.
 
 When the Console's **emergency stop** is active, the line adds "scheduled
 dispatches are held by the emergency stop (/emergency-stop clear in

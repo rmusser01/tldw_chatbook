@@ -985,7 +985,13 @@ class LifecycleMixin:
         # miss its start limit. Nothing was opened and a later open can succeed,
         # so one worker's slow open must not end the app. Workers only: they
         # default to `exit_on_error`, and the rest of the app is still running.
-        if isinstance(underlying, HelperTimeoutError):
+        # `Worker._run` passes a `WorkerFailed` it never raised; one with a
+        # traceback came out of a `worker.wait()` in some handler, whose message
+        # loop has ended, so that still exits.
+        cause = underlying
+        while isinstance(cause, WorkerFailed):
+            cause = cause.error
+        if isinstance(cause, HelperTimeoutError) and error.__traceback__ is None:
             try:
                 self.notify(
                     "A private database took too long to open, so a background "

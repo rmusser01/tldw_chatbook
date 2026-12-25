@@ -49,6 +49,7 @@ from ....Scheduling.events import (
     ViewDefinitionAuditRequested,
     ViewDefinitionResultsRequested,
 )
+from ....DB.private_sqlite_process import HelperTimeoutError
 from ....Scheduling.models import ReminderTask, ScheduledTask
 from ....Scheduling.services.server_client import (
     ServerClientError,
@@ -146,7 +147,8 @@ NEXT_RUN_REFRESH_SECONDS = 60.0
 SCHEDULER_LIVENESS_REFRESH_SECONDS = 5.0
 
 #: TASK-49037: a private database can open too slowly on a busy machine. The
-#: status strip's read tries again this many times, this far apart.
+#: status strip's read and the queue load each try again this many times,
+#: this far apart.
 STATUS_READ_RETRIES = 3
 STATUS_READ_RETRY_SECONDS = 5.0
 
@@ -554,6 +556,8 @@ class SchedulesWorkbench(BaseAppScreen):
         self._status_read_again = False
         self._status_read_failed = False
         self._status_read_failures = 0
+        self._status_retry_timer: Timer | None = None
+        self._queue_load_retries = 0
         self._notification_cancel_event: asyncio.Event | None = None
 
     def apply_navigation_context(self, context: Mapping[str, Any] | None) -> None:
@@ -1378,7 +1382,18 @@ class SchedulesWorkbench(BaseAppScreen):
             # first (never-succeeded) load, `_all_rows` is still its
             # `__init__` empty-list default, and that copy would assert
             # a last-good display that never existed.
-            if self._all_rows:
+            retry = (
+                isinstance(exc, HelperTimeoutError)
+                and self._queue_load_retries < STATUS_READ_RETRIES
+            )
+            self._queue_load_retries = self._queue_load_retries + 1 if retry else 0
+            if retry:
+                self.set_timer(STATUS_READ_RETRY_SECONDS, self._request_tasks_refresh)
+                message = (
+                    "Could not load tasks: the schedules database is slow to "
+                    "open. Trying again."
+                )
+            elif self._all_rows:
                 message = (
                     "Could not refresh tasks (showing the last-loaded "
                     "queue). Check the scheduling service and retry."
@@ -1387,10 +1402,12 @@ class SchedulesWorkbench(BaseAppScreen):
                 message = (
                     "Could not load tasks. Check the scheduling service and retry."
                 )
-            self.app_instance.notify(message, severity="error", markup=False)
+            if self._queue_load_retries < 2:  # one notice for a run of retries
+                self.app_instance.notify(message, severity="error", markup=False)
             await self._refresh_console_context()
             return
 
+        self._queue_load_retries = 0
         self._tasks = reminders
         # Marks must always refer to rows that still exist (task-23107
         # review F1): a task deleted or filtered out of existence must not
@@ -1424,6 +1441,10 @@ class SchedulesWorkbench(BaseAppScreen):
         """
         try:
             local_rows = await asyncio.to_thread(service.db.list_automation_definitions)
+        except HelperTimeoutError:
+            # `load_tasks` reports it and tries again; "no automations"
+            # would be a silent wrong answer (TASK-49037).
+            raise
         except Exception:
             # `owner_id`/"Queue list" context only (Qodo LOW) -- never
             # payload content.
@@ -4686,6 +4707,9 @@ class SchedulesWorkbench(BaseAppScreen):
         """Read the sync state and both badge counts once, on a worker thread."""
         if not self._controls_live() or self._service() is None:
             return
+        if self._status_retry_timer is not None:
+            self._status_retry_timer.stop()  # this read replaces the retry
+            self._status_retry_timer = None
         if self._status_read_running:
             self._status_read_again = True
             return
@@ -4729,30 +4753,29 @@ class SchedulesWorkbench(BaseAppScreen):
                         "Schedules status read failed (owner_id={owner_id})",
                         owner_id=owner_id,
                     )
-                    if self._controls_live():
-                        self._status_read_did_fail()
+                    if not self._controls_live():
+                        return
+                    if self._status_read_again:
+                        continue
+                    self._status_read_did_fail()
                     return
                 if not self._controls_live():
                     return
                 if self._status_read_again:
                     continue
-                recovered = self._status_read_failed
                 self._status_read_failed = False
                 self._status_read_failures = 0
                 self._sync_state, self._sync_state_owner = state, owner_id
-                self.query_one("#scheduling-conflicts-badge", Button).label = (
-                    f"Conflicts ({conflicts})" if conflicts else "Conflicts"
-                )
-                self.query_one("#scheduling-results-badge", Button).label = (
-                    f"Results ({unread})" if unread else "Results"
-                )
+                self._paint_status_counts(conflicts, unread)
                 self._paint_owner_and_sync_status()
-                if recovered:
-                    # The queue load most likely hit the same slow database.
-                    self._request_tasks_refresh()
                 return
         finally:
             self._status_read_running = False
+
+    def _paint_status_counts(self, conflicts: int, unread: int) -> None:
+        for name, count in (("Conflicts", conflicts), ("Results", unread)):
+            label = f"{name} ({count})" if count else name
+            self.query_one(f"#scheduling-{name.lower()}-badge", Button).label = label
 
     def _status_read_did_fail(self) -> None:
         """Say the strip could not be read, and try again a few times."""
@@ -4766,7 +4789,9 @@ class SchedulesWorkbench(BaseAppScreen):
                 "Reopen Schedules to try again."
             )
         else:
-            self.set_timer(STATUS_READ_RETRY_SECONDS, self._request_status_read)
+            self._status_retry_timer = self.set_timer(
+                STATUS_READ_RETRY_SECONDS, self._request_status_read
+            )
             if self._status_read_failures > 1:
                 return
             message = "Could not read the schedules database. Trying again."
@@ -4841,6 +4866,9 @@ class SchedulesWorkbench(BaseAppScreen):
                     self._sync_header_status("loading", "Checking sync status…")
             else:
                 self._sync_header_status("empty", "Server configured but not reachable")
+        elif self._sync_state_owner != service.owner_id:
+            # Not read yet: a stored sync error may still turn up.
+            self._sync_header_status("loading", "Checking sync status…")
         elif service.owner_id.startswith("server:"):
             self._sync_header_status("ready", "Synced with server")
         else:

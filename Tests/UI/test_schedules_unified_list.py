@@ -32,6 +32,9 @@ from tldw_chatbook.UI.Screens.scheduling.forms.automation_definition_form import
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import SchedulesWorkbench
 from tldw_chatbook.UI.Screens.scheduling.task_detail import TaskDetail
 
+# The mounted footer reads the config, so every test needs a bootstrapped profile.
+pytestmark = pytest.mark.bootstrap_profile
+
 _NOW = datetime(2026, 8, 27, 12, 0, tzinfo=timezone.utc)
 
 

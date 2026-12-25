@@ -15,6 +15,7 @@ from typing import Any, Callable, Coroutine, Optional, TYPE_CHECKING
 from loguru import logger
 
 from tldw_chatbook.Backup_Recovery.activation import execution_scope
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.Metrics.metrics_logger import log_counter
 from tldw_chatbook.Utils.persistent_diagnostics import persist_event
 
@@ -44,6 +45,9 @@ if TYPE_CHECKING:
     )
 
 Handler = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
+
+#: TASK-49037: between tries to record a dispatch in a slow-to-open database.
+MARK_RETRY_PAUSE_SECONDS = 1.0
 
 
 def _admitted_dispatch(method):
@@ -542,7 +546,8 @@ class SchedulerLoop:
                 # TASK-26026: before dispatching anything, fail any run rows left
                 # `running` by a prior process exit (AC#4) and prune history to
                 # its retention bound (AC#3). Runs before the poll loop starts,
-                # so no live run of THIS process can be wrongly failed -- no row
+                # so no live run of THIS process can be wrongly failed (after a
+                # TASK-49037 restart a manual run's own finish corrects it) -- no row
                 # boundary needed (unlike the watchlist sweep, which runs
                 # alongside live work). Never lets maintenance break startup.
                 await self._reconcile_and_prune_run_ledger()
@@ -1001,13 +1006,7 @@ class SchedulerLoop:
                 run_id, "failed", now, error=f"{type(exc).__name__}: {exc}"
             )
             if task_type == "reminder" and task_id:
-                await self._offload(
-                    self.db.mark_reminder_dispatched,
-                    task_id,
-                    now,
-                    False,
-                    grace_seconds=self.missed_fire_grace_seconds,
-                )
+                await self._mark_dispatched(task_id, now, False)
                 self._notify_reminder_dispatched(task_id)
             return False
 
@@ -1018,16 +1017,39 @@ class SchedulerLoop:
             error="handler cancelled at execution deadline" if timed_out else None,
         )
         if task_type == "reminder" and task_id:
-            await self._offload(
-                self.db.mark_reminder_dispatched,
-                task_id,
-                now,
-                not timed_out,
-                grace_seconds=self.missed_fire_grace_seconds,
-                timed_out=timed_out,
+            await self._mark_dispatched(
+                task_id, now, not timed_out, timed_out=timed_out
             )
             self._notify_reminder_dispatched(task_id)
         return not timed_out
+
+    async def _mark_dispatched(
+        self, task_id: Any, now: datetime, success: bool, *, timed_out: bool = False
+    ) -> None:
+        """Record a dispatch, waiting out a database that opens too slowly.
+
+        TASK-49037: the handler has already delivered the reminder. An error
+        here ends ``run()``, whose restart would reload the still-due row and
+        deliver it again. A timed-out open wrote nothing, so trying again is
+        safe, and nothing can be dispatched while the database will not open.
+        """
+        while True:
+            try:
+                await self._offload(
+                    self.db.mark_reminder_dispatched,
+                    task_id,
+                    now,
+                    success,
+                    grace_seconds=self.missed_fire_grace_seconds,
+                    timed_out=timed_out,
+                )
+                return
+            except HelperTimeoutError:
+                logger.warning(
+                    "Scheduler: the private database helper timed out while "
+                    "recording a dispatch; trying again"
+                )
+            await asyncio.sleep(MARK_RETRY_PAUSE_SECONDS)
 
     def _notify_reminder_dispatched(self, task_id: Any) -> None:
         """Tell the app a reminder's row just changed (finding 3a).
@@ -1314,7 +1336,12 @@ class SchedulerLoop:
         succeeded = await self.dispatch_reminder(
             row, handler, "reminder", self.clock(), scheduled=False
         )
-        await self._load_queue()
+        try:
+            await self._load_queue()
+        except HelperTimeoutError:
+            # The reminder is delivered; calling the run failed would invite a
+            # second one. The loop reloads the queue instead (TASK-49037).
+            self.request_reload()
         return succeeded
 
     def stop(self) -> None:

@@ -49,10 +49,10 @@ Both were seen on dev b1fa51f79b with the tests held to a Mac's efficiency cores
 <!-- SECTION:NOTES:BEGIN -->
 The helper, its 5 s limit and its safety checks are unchanged; only what happens after a timeout changed.
 
-- **Any worker** (`app_lifecycle.py`): a worker that ends with `HelperTimeoutError` no longer exits the app. The crash record is still written and the user gets a notice. Only this error type and only workers; everything else still goes to Textual's exit. An AST count found 632 `run_worker` calls in `app*.py` and `UI/` that keep the default `exit_on_error`, so one guard covers them rather than an edit at each.
-- **`resume_startup`** (`app_ingest_queue.py`): tries again after 5, 15 and 30 s, says so once, and asks for a restart if all tries fail. It only picks up unfinished work, so running it again is safe.
-- **Scheduler loop** (`app.py`): found in the check below. With the guard alone the app would stay up with a dead scheduler and no reminder would fire, so it now restarts itself every 5 s and tells the user once. `run()` reloads its queue on entry, and a run's final status is written by row id, so a restart cannot leave a live run marked failed.
-- **Schedules** (`schedules_workbench.py`, `scheduling_service.py`): the sync state and both badge counts are one read on a worker thread instead of three on the UI thread, single-flight. A failure shows "Could not read sync status" in the header plus a notice, retries three times 5 s apart, and reloads the queue on recovery. `list_tasks`, the queue load's reminder read, also moved off the UI thread.
+- **Any worker** (`app_lifecycle.py`): a worker that ends with `HelperTimeoutError` no longer exits the app. The crash record is still written and the user gets a notice. Only this error type and only a worker's own failure (a `WorkerFailed` raised by `worker.wait()` in a handler still exits, because that handler's message loop has ended); everything else still goes to Textual's exit. An AST count found 632 `run_worker` calls in `app*.py` and `UI/` that keep the default `exit_on_error`, so one guard covers them rather than an edit at each.
+- **`resume_startup`** (`app_ingest_queue.py`): tries again after 5, 15 and 30 s, says so once, and asks for a restart if all tries fail. It only picks up unfinished work, so running it again is safe. A timeout in one operation's own bookkeeping used to be only logged; `report_resume_failures` now raises it after logging all outcomes, so it is tried again too. A timeout while linking a source is still recorded as that source's failure, as before, and the user can retry it there.
+- **Scheduler loop** (`app.py`): found in the check below. With the guard alone the app would stay up with a dead scheduler and no reminder would fire, so it now restarts itself every 5 s and tells the user once. `run()` reloads its queue on entry, and a run's final status is written by row id, so a restart cannot leave a live run marked failed. A delivered reminder whose row could not be marked is not redelivered: `SchedulerLoop._mark_dispatched` repeats only the mark, which a timed-out open never wrote. A manual run whose queue reload times out after delivery is no longer reported as failed.
+- **Schedules** (`schedules_workbench.py`, `scheduling_service.py`): the sync state and both badge counts are one read on a worker thread instead of three on the UI thread, single-flight. A failure shows "Could not read sync status" in the header plus a notice, and retries three times 5 s apart. The queue load retries the same way on its own. Until the first read finishes the header says "Checking sync status…" rather than claiming to be synced. A timed-out automations read now counts as a failed load instead of showing no automations. `list_tasks`, the queue load's reminder read, also moved off the UI thread.
 
 Checked for the same gap (AC #3):
 
@@ -61,9 +61,11 @@ Checked for the same gap (AC #3):
 | Scheduler worker | Had the gap, and would have stayed dead; now restarts |
 | Research held-job reconcile, paste-staging sweep, settled-source resume | Already contained |
 | Notes deletion poll, Dreams boot reconcile, legacy Buddy copy | Already contained |
-| ChaChaNotes and Subscriptions search backfills, Dreams catch-up | Had the gap; now covered by the shared guard, and run again at the next start |
+| ChaChaNotes and Subscriptions search backfills | Already contained: they log and run again at the next start |
+| Dreams catch-up | Had the gap; now covered by the shared guard, and runs again at the next start |
 | Actor pack recovery, tool packs, workspace agents, ingest restore | Already `exit_on_error=False` or contained |
 | Pages that read a database while mounting | Only Schedules did so unguarded, by a syntax-tree walk of `on_mount`, `on_show`, `on_screen_resume` and `compose` with the methods they call on the same class. The Evals editors read while composing, through a connection already held for the thread. |
+| Modals and widgets, same walk over `Widgets/` | `ResponseRulesModal` reads its store on the UI thread while mounting. It is not a page; a timeout there closes the dialog with TASK-32533's notice and the app stays up. |
 
 Not changed: a button handler that writes on the UI thread (for example Clear on the sync bar) is not a worker or a page opening; TASK-32533's keep-alive handles it.
 

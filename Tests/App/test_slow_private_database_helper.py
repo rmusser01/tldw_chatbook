@@ -12,11 +12,12 @@ import os
 import threading
 import time
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button, DataTable
-from textual.worker import WorkerState
+from textual.worker import WorkerFailed, WorkerState
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
@@ -170,7 +171,103 @@ async def test_schedules_stops_retrying_and_says_how_to_try_again(
             )
             assert app.is_running and app.screen is screen
             assert _header_label(screen) == "Could not read sync status"
-            assert sum("Trying again" in notice for notice in notices) == 1
+            assert (
+                notices.count("Could not read the schedules database. Trying again.")
+                == 1
+            )
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_a_slow_automations_read_alone_is_tried_again(tmp_path, monkeypatch):
+    """It used to show a queue without automations, and nothing read it again."""
+    monkeypatch.setattr(schedules_workbench, "STATUS_READ_RETRY_SECONDS", 0.01)
+    app, db = _schedules_app(tmp_path)
+    db.create_automation_definition(
+        owner_id="local", family="recurring_question", name="Daily digest"
+    )
+    read, slow = db.list_automation_definitions, [True, True]
+
+    def slow_twice(*args, **kwargs):
+        if slow:
+            slow.pop()
+            raise process.HelperTimeoutError()
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(db, "list_automation_definitions", slow_twice)
+    try:
+        async with app.run_test(size=(160, 48)) as pilot:
+            notices = _record_notices(app, monkeypatch)
+            screen = SchedulesWorkbench(app_instance=app)
+            await app.push_screen(screen)
+            await _until(pilot, lambda: screen._all_rows, "the automation's row")
+            assert sum("Could not load tasks" in notice for notice in notices) == 1
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_the_header_claims_nothing_before_the_first_read(tmp_path, monkeypatch):
+    monkeypatch.setattr(SchedulesWorkbench, "_server_available", lambda *_args: True)
+    app, db = _schedules_app(tmp_path)
+    read, release = db.get_sync_state, threading.Event()
+
+    def held(owner_id):
+        release.wait(45)
+        return read(owner_id)
+
+    monkeypatch.setattr(db, "get_sync_state", held)
+    try:
+        async with app.run_test(size=(160, 48)) as pilot:
+            screen = SchedulesWorkbench(app_instance=app)
+            await app.push_screen(screen)
+            await pilot.pause()
+            assert _header_label(screen) == "Checking sync status…"
+            release.set()
+            await _until(
+                pilot,
+                lambda: _header_label(screen) == "Local schedules",
+                "the first read",
+            )
+    finally:
+        release.set()
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_a_newer_status_request_replaces_a_failed_read_and_its_retry(
+    tmp_path, monkeypatch
+):
+    app, db = _schedules_app(tmp_path)
+    try:
+        async with app.run_test(size=(160, 48)) as pilot:
+            notices = _record_notices(app, monkeypatch)
+            screen = SchedulesWorkbench(app_instance=app)
+            await app.push_screen(screen)
+            badge = screen.query_one("#scheduling-conflicts-badge", Button)
+            await _until(pilot, lambda: str(badge.label) == "Conflicts (1)", "a read")
+            read, slow = db.get_sync_state, [True]
+
+            def fail(owner_id):
+                if slow:
+                    screen._status_read_again = slow.pop()
+                    raise process.HelperTimeoutError()
+                return read(owner_id)
+
+            # Asked again while the read was failing: read on, say nothing.
+            monkeypatch.setattr(db, "get_sync_state", fail)
+            screen._request_status_read()
+            await _until(pilot, lambda: not screen._status_read_running, "the reads")
+            assert not slow and not notices and screen._status_retry_timer is None
+
+            # Failed with nothing newer: a retry is armed, and a request ends it.
+            slow.append(False)
+            screen._request_status_read()
+            await _until(pilot, lambda: screen._status_retry_timer, "the retry")
+            screen._request_status_read()
+            assert screen._status_retry_timer is None
+            await _until(pilot, lambda: not screen._status_read_failed, "recovery")
     finally:
         db.close()
 
@@ -246,7 +343,8 @@ async def test_startup_resume_gives_up_with_a_notice(
         slow_helper.paths.add(path)
         worker = _start_research_resume(app, scheduler)
         await _until(pilot, lambda: worker.is_finished, "the resume to give up")
-        assert slow_helper.timeouts == 2
+        # At least: the app's own startup may queue a second resume worker.
+        assert slow_helper.timeouts >= 2
         assert app.is_running and app._exception is None
         assert "Restart the app" in notices[-1]
 
@@ -284,25 +382,150 @@ async def test_any_worker_hit_by_a_slow_helper_leaves_the_app_up(
 
 
 @pytest.mark.asyncio
-async def test_scheduler_restarts_after_a_slow_helper(monkeypatch):
-    """Left dead, it would fire no reminder while the app still looks healthy."""
+async def test_scheduler_restarts_and_never_repeats_a_delivered_reminder(
+    tmp_path, monkeypatch, slow_helper
+):
+    """The real loop: a slow first load restarts it; a slow mark does not.
+
+    Left dead it would fire no reminder. Restarted after the handler ran but
+    before the row was marked, it would deliver the same reminder again.
+    """
     from tldw_chatbook import app as app_module
+    from tldw_chatbook.Scheduling.scheduler import loop as loop_module
 
-    monkeypatch.setattr(
-        app_module, "SCHEDULER_RESTART_PAUSE_SECONDS", 0.0, raising=False
+    monkeypatch.setattr(app_module, "SCHEDULER_RESTART_PAUSE_SECONDS", 0.01)
+    monkeypatch.setattr(loop_module, "MARK_RETRY_PAUSE_SECONDS", 0.01)
+    db = ScheduledTasksDB(tmp_path / "scheduled_tasks.db")
+    due = datetime.now(timezone.utc) - timedelta(seconds=1)
+    task_id = db.create_reminder_task(
+        "local", "Once", schedule_kind="one_time", run_at=due, next_run_at=due
     )
+    slow_helper.paths.add(db.db_path_str)
+    delivered: list[int] = []
+
+    async def deliver(_task) -> None:
+        delivered.append(slow_helper.timeouts)
+        slow_helper.slow = True
+
+    loop = loop_module.SchedulerLoop(
+        db,
+        {"reminder": deliver},
+        poll_interval=0.01,
+        heartbeat_path=tmp_path / "heartbeat.json",
+        emergency_stop_path=tmp_path / "emergency_stop.json",
+    )
+    notices: list[str] = []
+    app = SimpleNamespace(
+        _scheduling_local_ready=None,
+        _shutting_down=False,
+        _exit=False,
+        scheduler_loop=loop,
+        loguru_logger=SimpleNamespace(warning=lambda *_args: None),
+        notify=lambda message, **_kwargs: notices.append(message),
+    )
+
+    async def until(condition, what: str) -> None:
+        deadline = time.monotonic() + 45
+        while not condition():
+            assert not running.done(), running.exception()
+            assert time.monotonic() < deadline, f"timed out waiting for {what}"
+            await asyncio.sleep(0.02)
+
+    running = asyncio.create_task(
+        app_module.TldwCli._run_scheduler_after_local_recovery(app)
+    )
+    try:
+        await until(lambda: slow_helper.timeouts >= 2, "two failed starts")
+        slow_helper.slow = False
+        await until(lambda: delivered, "the delivery")
+        await until(lambda: slow_helper.timeouts >= delivered[0] + 4, "slow marks")
+        slow_helper.slow = False
+        await until(
+            lambda: not db.get_reminder_task(task_id)["enabled"], "the recorded mark"
+        )
+        assert len(delivered) == 1
+        assert len(notices) == 1 and "Reminders may be late" in notices[0]
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        db.close()
+
+
+def test_a_waiter_that_dies_of_a_slow_helper_still_exits(monkeypatch):
+    """A raised ``WorkerFailed`` means a handler's own message loop has ended."""
     app = _build_test_app()
-    runs: list[int] = []
     notices = _record_notices(app, monkeypatch)
+    try:
+        raise WorkerFailed(process.HelperTimeoutError())
+    except WorkerFailed as error:
+        app._handle_exception(error)
+    assert app._return_code == 1
+    assert not notices
 
-    async def run() -> None:
-        runs.append(1)
-        if len(runs) < 3:
-            raise process.HelperTimeoutError()
 
-    monkeypatch.setattr(app.scheduler_loop, "run", run)
-    monkeypatch.setattr(app, "_scheduling_local_ready", None)
-    await app._run_scheduler_after_local_recovery()
+def test_a_worker_that_waited_on_a_slow_worker_leaves_the_app_up(monkeypatch):
+    app = _build_test_app()
+    notices = _record_notices(app, monkeypatch)
+    app._handle_exception(WorkerFailed(WorkerFailed(process.HelperTimeoutError())))
+    assert app._return_code is None
+    assert any("too long to open" in notice for notice in notices), notices
 
-    assert len(runs) == 3
-    assert len(notices) == 1 and "Reminders may be late" in notices[0]
+
+@pytest.mark.asyncio
+async def test_a_slow_open_inside_the_resume_fan_out_reaches_the_retry(monkeypatch):
+    """One operation's timeout was only logged, so nothing tried it again."""
+    readiness: list[int] = []
+
+    async def resume_readiness(*, limit: int) -> None:
+        readiness.append(limit)
+
+    async def resume(_operation_id: str) -> None:
+        raise process.HelperTimeoutError()
+
+    waiting = SimpleNamespace(
+        operation_id="a", catalog_status=None, association_status=None
+    )
+    scheduler = ResearchSourceAssociationScheduler(
+        coordinator=SimpleNamespace(),
+        operation_store=SimpleNamespace(
+            list_association_actionable=lambda limit: [waiting]
+        ),
+        readiness_coordinator=SimpleNamespace(resume_incomplete=resume_readiness),
+    )
+    monkeypatch.setattr(scheduler, "resume", resume)
+    with pytest.raises(process.HelperTimeoutError):
+        await scheduler.resume_startup()
+    assert readiness == [50], "the other stage lost its turn"
+
+
+@pytest.mark.asyncio
+async def test_a_delivered_manual_run_is_not_reported_as_failed(tmp_path, monkeypatch):
+    from tldw_chatbook.Scheduling.scheduler.loop import SchedulerLoop
+
+    db = ScheduledTasksDB(tmp_path / "scheduled_tasks.db")
+    due = datetime.now(timezone.utc) + timedelta(hours=1)
+    task_id = db.create_reminder_task(
+        "local", "Once", schedule_kind="one_time", run_at=due, next_run_at=due
+    )
+    delivered: list[str] = []
+
+    async def deliver(task) -> None:
+        delivered.append(task["id"])
+
+    async def slow_load() -> None:
+        raise process.HelperTimeoutError()
+
+    loop = SchedulerLoop(
+        db,
+        {"reminder": deliver},
+        heartbeat_path=tmp_path / "heartbeat.json",
+        emergency_stop_path=tmp_path / "emergency_stop.json",
+    )
+    reloads: list[bool] = []
+    monkeypatch.setattr(loop, "_load_queue", slow_load)
+    monkeypatch.setattr(loop, "request_reload", lambda: reloads.append(True))
+    try:
+        assert await loop.run_reminder_now(task_id) is True
+        assert delivered == [task_id] and reloads == [True]
+    finally:
+        db.close()

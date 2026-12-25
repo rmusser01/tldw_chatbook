@@ -359,8 +359,8 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-12, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +4: the media cleanup worker runs
     # through run_finite_local_worker (rebased onto dev).
     # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
-    # lines): 2184 -> 2196, measured; a worker's slow database open no longer ends the app.
-    "tldw_chatbook/app_lifecycle.py": 2196,
+    # lines): 2184 -> 2202, measured; a worker's slow database open no longer ends the app.
+    "tldw_chatbook/app_lifecycle.py": 2202,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
@@ -2500,8 +2500,8 @@ _BUDGETS: dict[str, int] = {
     # Grew on #4287 (light tier, which skips this file): markup=False on its notify()
     # calls, the _QueueTable repaint subclass. Expand the limit, not the code.
     # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
-    # lines): 5636 -> 5692, measured; the status strip is read off the UI thread and retried.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5692,
+    # lines): 5636 -> 5720, measured; the status strip is read off the UI thread and retried.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5720,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,
