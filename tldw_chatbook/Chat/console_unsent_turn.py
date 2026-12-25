@@ -71,9 +71,7 @@ class ConsoleRestoreNeedsComposerError(RuntimeError):
     """Restore refused: the composer holds other text it must not replace."""
 
     def __init__(self) -> None:
-        super().__init__(
-            "Send or clear the text in the composer first, then press Restore."
-        )
+        super().__init__("Recovery live draft changed; refusing ambiguous merge.")
 
 
 def slot_refusal(store: Any, session_id: str, fallback: str) -> RuntimeError:

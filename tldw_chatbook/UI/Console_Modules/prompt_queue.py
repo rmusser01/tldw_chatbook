@@ -802,7 +802,7 @@ class ConsolePromptQueueUIController:
 
                 # Storage cleanup may fail; keep recovery available for retry.
                 self._notify(
-                    str(error)
+                    "Send or clear the text in the composer first, then press Restore."
                     if isinstance(error, ConsoleRestoreNeedsComposerError)
                     else "That unsent turn could not be restored safely.",
                     "warning",

@@ -258,7 +258,7 @@ async def test_a_send_behind_a_trace_card_moves_to_the_shelf_once(intent_case, k
     assert runtime.recoveries_for_session(session.id) == (entry,)
     assert store.session_draft(session.id) == "a third message"
 
-    with pytest.raises(RuntimeError, match="Send or clear the text"):
+    with pytest.raises(RuntimeError, match="live draft changed"):
         runtime.restore_turn_recovery(entry.turn_id)
     assert runtime.recoveries_for_session(session.id) == (entry,)
 
