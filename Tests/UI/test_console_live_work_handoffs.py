@@ -3,13 +3,15 @@
 import json
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
 from textual.css.query import NoMatches
-from textual.widgets import Static
+from textual.pilot import Pilot
+from textual.widgets import Button, Static
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app, run_on_host, swap_app_aliases
@@ -20,25 +22,27 @@ from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.test_destination_shells import (
     DestinationHarness,
     _CssTrueDestinationHarness,
-    _wait_for_selector,
+    _WatchlistsScopeContract,
 )
+from Tests.UI import test_destination_shells as _shells
 from tldw_chatbook.Chat.chat_handoff_models import ChatHandoffPayload
 from tldw_chatbook.Chat.citation_evidence_models import (
     EvidenceBundle,
     EvidenceReference,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chatbooks.local_chatbook_service import LocalChatbookService
 from tldw_chatbook.Event_Handlers.Chat_Events.chat_rag_events import (
     capture_console_staged_evidence_for_chat,
 )
 from tldw_chatbook.RAG_Search.scope_evidence import LocalRagContextResult
 from Tests.app_services_doubles import with_alias_services
 from tldw_chatbook.Home.dashboard_state import HomeActiveWorkItem, HomeDashboardInput
+from tldw_chatbook.Library.library_artifacts_state import ArtifactKey
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
 from tldw_chatbook.UI.Screens import chat_screen as chat_screen_module
-from tldw_chatbook.UI.Screens.artifacts_screen import ArtifactsScreen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.chat_screen_state import TaskResumeState
 from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
@@ -56,10 +60,32 @@ _POLL_INTERVAL_SECONDS = 0.02
 #: on `test_watchlists_destination_retries_console_follow_after_initial_adapter_failure`.
 _RECOVERY_POLL_LIMIT = 600
 
-#: Polls to wait for an already-triggered action's observable EFFECT (~2s).
-#: Shorter than the recovery budget on purpose: by this point the press has
-#: landed, so a long wait here would only slow a genuine failure down.
-_EFFECT_POLL_LIMIT = 100
+#: Seconds to wait for a page or an effect the test depends on. Every wait ends
+#: as soon as its condition holds, so this only bounds a real failure.
+_READY_TIMEOUT_SECONDS = 30.0
+
+_wait_for_mock_call = partial(
+    _shells._wait_for_mock_call, timeout=_READY_TIMEOUT_SECONDS
+)
+_wait_for_selector = partial(_shells._wait_for_selector, timeout=_READY_TIMEOUT_SECONDS)
+_wait_for_visible_text = partial(
+    _shells._wait_for_visible_text, timeout=_READY_TIMEOUT_SECONDS
+)
+
+
+@pytest.fixture(autouse=True)
+def _allow_a_slow_app_start(monkeypatch):
+    """Give the app's first settle 120 s; later pauses keep Textual's 30 s.
+
+    Starting the full app takes about 36 s on throttled cores (TASK-49035).
+    """
+    settle = Pilot._wait_for_screen
+
+    async def first_settle(pilot):
+        monkeypatch.setattr(Pilot, "_wait_for_screen", settle)
+        return await settle(pilot, 120.0)
+
+    monkeypatch.setattr(Pilot, "_wait_for_screen", first_settle)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -154,7 +180,7 @@ def _active_console_screen(host: ConsoleHarness):
 
 
 async def _wait_for_production_chat_screen(
-    app, pilot, *, timeout: float = 6.0
+    app, pilot, *, timeout: float = _READY_TIMEOUT_SECONDS
 ) -> ChatScreen:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -168,20 +194,12 @@ async def _wait_for_production_chat_screen(
     )
 
 
-async def _wait_for_production_artifacts_screen(
-    app, pilot, *, timeout: float = 6.0
-) -> ArtifactsScreen:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        screen = app.screen
-        if isinstance(screen, ArtifactsScreen) and screen.region.width > 0:
-            await pilot.pause()
-            return screen
-        await pilot.pause(0.01)
-    raise AssertionError(
-        f"Timed out waiting for production ArtifactsScreen; "
-        f"active={type(app.screen).__name__}"
-    )
+async def _wait_until(pilot, condition, what: str) -> None:
+    deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
+    while not condition():
+        if time.monotonic() >= deadline:
+            raise AssertionError(f"Timed out waiting for {what}")
+        await pilot.pause(_POLL_INTERVAL_SECONDS)
 
 
 def _screen_static_text(screen) -> str:
@@ -274,7 +292,6 @@ class StaticLocalChatbookService:
     def __init__(self, chatbooks):
         self.chatbooks = tuple(chatbooks)
         self.calls = []
-        self.get_calls = []
 
     async def list_chatbooks(self, *, q=None, limit=100, offset=0, **kwargs):
         self.calls.append(
@@ -288,7 +305,6 @@ class StaticLocalChatbookService:
         return list(self.chatbooks)[int(offset) : int(offset) + int(limit)]
 
     async def get_chatbook(self, chatbook_id):
-        self.get_calls.append(chatbook_id)
         for chatbook in self.chatbooks:
             record_id = chatbook.get("chatbook_id") or chatbook.get("id")
             if str(record_id) == str(chatbook_id):
@@ -304,7 +320,7 @@ async def _wait_for_destination_recovery_state(
     static_selector: str,
     expected_tooltip: str,
     expected_fragments: tuple[str, ...],
-    timeout: float = 2.0,
+    timeout: float = _READY_TIMEOUT_SECONDS,
 ) -> tuple[object, str]:
     deadline = time.monotonic() + timeout
     last_recovery_text = ""
@@ -421,12 +437,9 @@ class RaisingLocalChatbookService:
         raise RuntimeError("registry read failed")
 
 
-class StaticWatchlistSnapshotService:
+class StaticWatchlistSnapshotService(_WatchlistsScopeContract):
     async def list_watch_items(self, **kwargs):
         return []
-
-    def create_form_source_types(self, *, runtime_backend=None):
-        return ("rss", "atom", "url")
 
 
 class StaticReadItLaterSnapshotService:
@@ -916,7 +929,7 @@ async def test_skeletal_destination_console_actions_are_disabled_with_recovery_c
     host = DestinationHarness(app, route)
 
     async with host.run_test(size=(180, 40)) as pilot:
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
         while expected_copy not in _screen_static_text(host.screen):
             if time.monotonic() >= deadline:
                 raise AssertionError(
@@ -989,15 +1002,16 @@ async def test_schedules_destination_routes_latest_active_run_to_console(request
     host = DestinationHarness(app, "schedules")
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
         screen = _active_console_screen(host)
+        # The button starts off; a worker turns it on once the queue has loaded.
+        await _wait_for_selector(screen, pilot, "#schedules-follow-in-console:enabled")
         button = screen.query_one("#schedules-follow-in-console")
 
         assert button.disabled is False
         assert str(button.label) == "Follow in Console"
 
         button.press()
-        await pilot.pause(0.1)
+        await _wait_for_mock_call(app.open_active_home_item_in_console, pilot)
 
     app.open_active_home_item_in_console.assert_called_once_with(
         target_id="schedule:run:7",
@@ -1083,9 +1097,12 @@ async def test_workflows_destination_loads_console_follow_item_off_main_thread(r
     host = DestinationHarness(app, "workflows")
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
+        await _wait_until(
+            pilot,
+            lambda: app.home_active_work_adapter.call_threads,
+            "the workflow run lookup",
+        )
 
-    assert app.home_active_work_adapter.call_threads
     assert main_thread_id not in app.home_active_work_adapter.call_threads
 
 
@@ -1100,15 +1117,21 @@ async def test_workflows_destination_keeps_console_launch_disabled_without_activ
     host = DestinationHarness(app, "workflows")
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
         screen = _active_console_screen(host)
+        # The page says this only once it has finished loading.
+        await _wait_for_visible_text(screen, pilot, "Run a saved revision")
         button = screen.query_one("#workflows-launch-in-console")
+        # The tooltip changes once the worker has looked for an active run.
+        await _wait_until(
+            pilot,
+            lambda: "workflow run" in str(button.tooltip),
+            "the workflow run lookup",
+        )
 
         assert button.disabled is True
         assert str(button.label) == "Open in Console"
         screen_text = _screen_static_text(screen)
-        assert "No active workflow run" in screen_text
-        assert "Run unavailable in this authoring release" in screen_text
+        assert "No existing Console handoff" in screen_text
         assert "Start or select a workflow run" in str(button.tooltip)
 
     app.open_active_home_item_in_console.assert_not_called()
@@ -1142,8 +1165,10 @@ async def test_workflows_destination_routes_latest_active_run_to_console(request
     host = DestinationHarness(app, "workflows")
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
         screen = _active_console_screen(host)
+        # Loading rebuilds the page once, which replaces and moves the button.
+        for selector in ("#workflow-panes", "#workflows-launch-in-console:enabled"):
+            await _wait_for_selector(screen, pilot, selector)
         button = screen.query_one("#workflows-launch-in-console")
 
         assert button.disabled is False
@@ -1153,7 +1178,7 @@ async def test_workflows_destination_routes_latest_active_run_to_console(request
         assert screen.query_one("#workflow-run").disabled
 
         await pilot.click("#workflows-launch-in-console")
-        await pilot.pause(0.1)
+        await _wait_for_mock_call(app.open_active_home_item_in_console, pilot)
 
     app.open_active_home_item_in_console.assert_called_once_with(
         target_id="workflow:run:7",
@@ -1180,8 +1205,9 @@ async def test_workflows_destination_preserves_existing_pending_status(request):
     host = DestinationHarness(app, "workflows")
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
         screen = _active_console_screen(host)
+        for selector in ("#workflow-panes", "#workflows-launch-in-console:enabled"):
+            await _wait_for_selector(screen, pilot, selector)
         screen_text = _screen_static_text(screen)
 
         assert "Approval workflow · pending" in screen_text
@@ -1260,7 +1286,7 @@ async def test_watchlists_destination_routes_latest_active_run_to_console(reques
         assert button.region.bottom <= screen.region.bottom
         assert screen.get_widget_at(*button.region.center)[0] is button
         await pilot.click("#watchlists-follow-in-console")
-        await pilot.pause(0.1)
+        await _wait_for_mock_call(app.open_active_home_item_in_console, pilot)
 
     app.open_active_home_item_in_console.assert_called_once_with(
         target_id="local:watchlist_run:5",
@@ -1315,7 +1341,7 @@ async def test_watchlists_destination_retries_console_follow_after_initial_adapt
 ):
     """Console follow recovers after the adapter's first build fails.
 
-    **task-2769 -- this test is load-sensitive, and the residue is real.**
+    **task-2769 -- this test is load-sensitive.**
     Three genuine races were fixed here: `query_one` was called inside the
     retry loop and RAISED on a not-yet-mounted node (making the first
     iteration fatal rather than a retry); the gate waited on the label alone,
@@ -1331,12 +1357,8 @@ async def test_watchlists_destination_retries_console_follow_after_initial_adapt
     standing in for both. Cross-size hit-testing has its own coverage in
     `Tests/UI/test_console_shell_regions.py`.
 
-    Under CPU load the recovery itself can still exceed the wait budget --
-    measured 7 of 12 isolated runs at load average ~8, against 10 of 10 on an
-    idle machine, with a 12-second budget that raising further did not help
-    (it is stuck, not slow). That points at nondeterminism in the recovery
-    retry rather than at this test, and is recorded on task-2769 rather than
-    hidden behind a longer sleep.
+    A later failure at any speed was not timing: the stub service lacked
+    `list_reader_items_page`, so the page's refresh crashed (TASK-49035).
     """
     app = _build_test_app()
     app.home_active_work_adapter = FailOnceHomeActiveWorkAdapter(
@@ -1404,17 +1426,7 @@ async def test_watchlists_destination_retries_console_follow_after_initial_adapt
         await pilot.pause()
         assert button.region.area, "follow button has no drawn region"
         button.press()
-        # A fixed pause after the press assumes the async handler finished
-        # inside it. Wait for the observable effect instead.
-        for _ in range(_EFFECT_POLL_LIMIT):
-            if app.open_active_home_item_in_console.call_count:
-                break
-            await pilot.pause(_POLL_INTERVAL_SECONDS)
-        else:
-            raise AssertionError(
-                "Console follow click produced no open_active_home_item_in_console "
-                f"call. Text: {_screen_static_text(screen)}"
-            )
+        await _wait_for_mock_call(app.open_active_home_item_in_console, pilot)
 
     assert app.home_active_work_adapter.build_calls >= 2
     app.open_active_home_item_in_console.assert_called_once_with(
@@ -1463,7 +1475,7 @@ async def test_watchlists_destination_click_uses_item_promised_by_button_label(r
         button.scroll_visible()
         await pilot.pause()
         button.press()
-        await pilot.pause(0.1)
+        await _wait_for_mock_call(app.open_active_home_item_in_console, pilot)
 
     app.open_active_home_item_in_console.assert_called_once_with(
         target_id="local:watchlist_run:5",
@@ -1513,7 +1525,11 @@ async def test_schedules_destination_keeps_console_launch_disabled_without_diges
     host = DestinationHarness(app, "schedules")
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
+        await _wait_until(
+            pilot,
+            lambda: app.local_media_reading_service.calls,
+            "the digest output lookup",
+        )
         screen = _active_console_screen(host)
         button = screen.query_one("#schedules-follow-in-console")
 
@@ -1555,15 +1571,16 @@ async def test_schedules_destination_routes_latest_digest_output_to_console(requ
     host = DestinationHarness(app, "schedules")
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
         screen = _active_console_screen(host)
+        # The button starts off; a worker turns it on once the queue has loaded.
+        await _wait_for_selector(screen, pilot, "#schedules-follow-in-console:enabled")
         button = screen.query_one("#schedules-follow-in-console")
 
         assert button.disabled is False
         assert str(button.label) == "Follow in Console"
 
         button.press()
-        await pilot.pause(0.1)
+        await _wait_for_mock_call(app.open_console_for_live_work, pilot)
 
     app.open_console_for_live_work.assert_called_once_with(
         source="schedules",
@@ -1934,56 +1951,49 @@ async def test_artifacts_destination_uses_numeric_id_tie_break_for_latest_chatbo
 @pytest.mark.asyncio
 @private_profile_test
 async def test_artifacts_destination_consumes_pending_chatbook_target_before_latest_fallback(
-    request,
+    request, tmp_path
 ):
+    """The Artifacts route opens Library on the requested Chatbook (ADR-172)."""
     app = _build_test_app()
-    chatbook_service = StaticLocalChatbookService(
-        (
-            {
-                "chatbook_id": 77,
-                "id": "77",
-                "name": "Requested Pack",
-                "updated_at": "2026-05-01T20:00:00Z",
-            },
-            {
-                "chatbook_id": 99,
-                "id": "99",
-                "name": "Latest Pack",
-                "updated_at": "2026-05-05T20:00:00Z",
-            },
-        )
-    )
+    service = LocalChatbookService(registry_path=tmp_path / "chatbooks.json")
+    # The newest Chatbook opens by default, so the requested one must be older.
+    service._utc_now = lambda: "2026-05-01T20:00:00+00:00"
+    requested = await service.create_chatbook(name="Requested Pack")
+    service._utc_now = lambda: "2026-05-05T20:00:00+00:00"
+    await service.create_chatbook(name="Latest Pack")
+    target = ArtifactKey("chatbook", requested["chatbook_id"])
     app.open_console_for_live_work = Mock()
 
     async with app.run_test(size=(180, 40)) as pilot:
         await _wait_for_production_chat_screen(app, pilot)
-        app.local_chatbook_service = chatbook_service
+        app.local_chatbook_service = service
         app.pending_handoffs.stage(
             HandoffChannel.ARTIFACT_CHATBOOK_TARGET,
-            "local:chatbook:77",
+            f"local:chatbook:{target.native_id}",
         )
         app.post_message(NavigateToScreen("artifacts"))
-        screen = await _wait_for_production_artifacts_screen(app, pilot)
-        await _wait_for_selector(screen, pilot, "#artifacts-console-available")
 
-        text = _screen_static_text(screen)
-        assert "Open Console for requested Chatbook artifact: Requested Pack." in text
-        assert "Latest Pack" not in text
+        def requested_is_open() -> bool:
+            controller = getattr(app.screen, "_artifacts_controller", None)
+            detail = getattr(controller, "detail", None)
+            return detail is not None and detail.key == target and not controller.busy
+
+        await _wait_until(pilot, requested_is_open, "the requested Chatbook in Library")
+        assert app.screen._artifacts_controller.selected == target
         assert not app.pending_handoffs.has_pending(
             HandoffChannel.ARTIFACT_CHATBOOK_TARGET
         )
         assert (
             app.pending_handoffs.claim(HandoffChannel.ARTIFACT_CHATBOOK_TARGET) is None
         )
-        assert chatbook_service.get_calls == ["77"]
 
-        await pilot.click("#artifacts-use-in-console")
+        app.screen.query_one("#library-artifacts-console", Button).press()
+        await _wait_for_mock_call(app.open_console_for_live_work, pilot)
 
     app.open_console_for_live_work.assert_called_once()
-    assert (
-        app.open_console_for_live_work.call_args.kwargs["payload"]["target_id"]
-        == "local:chatbook:77"
-    )
+    launch = app.open_console_for_live_work.call_args.kwargs
+    assert launch["title"] == "Requested Pack"
+    assert launch["payload"]["target_id"] == f"local:chatbook:{target.native_id}"
 
 
 @pytest.mark.asyncio
@@ -2138,7 +2148,10 @@ def _bare_console_screen_for_restore(app_instance=None) -> ChatScreen:
     stub_session_controller(
         screen, context="live work handoffs screen", app_instance=resolved_app
     )
-    screen._console_chat_store = ConsoleChatStore()
+    # A real app's store outlives its screens and says which chat owns the staged
+    # evidence (TASK-33620.7), so only a shell without one gets a new store.
+    if screen._console_chat_store is None:
+        screen._console_chat_store = ConsoleChatStore()
     screen._session = ConsoleSessionController.__new__(ConsoleSessionController)
     # The `__new__` session lacks the attribute its `__init__` seeds, and the
     # screen proxy's setter reads it first (TASK-38988).
@@ -2173,10 +2186,10 @@ async def test_console_staged_launch_with_evidence_bundle_survives_screen_recrea
     survive screen re-creation; PR-T1 C1: a launch staged AFTER it must
     supersede it on the next consume.
 
-    This test explicitly constructs a fresh screen to qualify the saved-state
-    fallback; ordinary navigation now reuses the mounted Console. The fresh
-    screen still needs ``save_state``/``restore_state`` to carry the launch
-    and its sent notice. Before D3, neither
+    This test explicitly constructs fresh screens; ordinary navigation now
+    reuses the mounted Console. In the same app the launch and its sent notice
+    live in the shared runtime; a runtime without them takes both from the
+    saved state. Before D3, neither
     ``_serialize_native_console_state`` nor ``_restore_native_console_state``
     touched either field at all: ANY navigation away from Console silently
     dropped staged evidence with no error and no user-visible warning.
@@ -2273,14 +2286,21 @@ async def test_console_staged_launch_with_evidence_bundle_survives_screen_recrea
         screen2 = _bare_console_screen_for_restore(app)
         screen2._restore_native_console_state(saved)
 
+        # This one has no app, so its runtime knows only the saved state.
+        saved_only = _bare_console_screen_for_restore()
+        saved_only._restore_native_console_state(saved)
+
         # The restore itself is complete and faithful, newer store entry or
         # not: this is the D3 half of the test, asserted before any consume.
-        launch2 = screen2._pending_console_launch_context
-        assert isinstance(launch2, ConsoleLiveWorkLaunch)
-        assert launch2.title == "Incident Review"
-        assert launch2.source == "Library Search/RAG"
-        assert launch2.payload["evidence_bundle"] == launch1.payload["evidence_bundle"]
-        assert screen2._console_evidence_sent_notice == 2
+        for restored in (saved_only, screen2):
+            launch2 = restored._pending_console_launch_context
+            assert isinstance(launch2, ConsoleLiveWorkLaunch)
+            assert launch2.title == "Incident Review"
+            assert launch2.source == "Library Search/RAG"
+            assert (
+                launch2.payload["evidence_bundle"] == launch1.payload["evidence_bundle"]
+            )
+            assert restored._console_evidence_sent_notice == 2
 
         strip_state = screen2._build_console_staged_evidence_strip_state(launch2)
         assert strip_state.visible is True
@@ -2490,7 +2510,7 @@ async def test_console_stage_then_navigate_then_stage_again_displays_the_newest_
         keeper = store.active_session_id
 
         app.post_message(NavigateToScreen("library"))
-        deadline = time.monotonic() + 6
+        deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
         while (
             type(app.screen).__name__ != "LibraryScreen" and time.monotonic() < deadline
         ):
@@ -2510,7 +2530,7 @@ async def test_console_stage_then_navigate_then_stage_again_displays_the_newest_
         app.post_message(NavigateToScreen("chat"))
         screen2 = await _wait_for_production_chat_screen(app, pilot)
         assert screen2 is screen1
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
         while (
             app.pending_handoffs.exact_revision_status(channel, revision) != "settled"
             and time.monotonic() < deadline
@@ -2684,11 +2704,10 @@ async def test_console_renders_source_readiness_summary_without_pending_launch(r
     host = ConsoleHarness(app)
 
     async with host.run_test(size=(180, 40)) as pilot:
-        await pilot.pause(0.1)
         screen = _active_console_screen(host)
+        await _wait_for_selector(screen, pilot, "#console-live-work-source-readiness")
 
         assert len(screen.query("#console-pending-launch-card")) == 0
-        assert screen.query_one("#console-live-work-source-readiness")
         assert (
             screen.query_one("#console-live-work-source-readiness-title").renderable
             == "Live work sources"
@@ -2757,7 +2776,7 @@ async def test_console_wc_live_work_action_button_routes_run_details(request):
         assert str(button.label) == "Open Watchlists run"
 
         button.press()
-        deadline = time.monotonic() + 2.0
+        deadline = time.monotonic() + _READY_TIMEOUT_SECONDS
         while time.monotonic() < deadline and not navigation_messages:
             await pilot.pause(0.01)
 
@@ -2871,14 +2890,17 @@ async def test_stage_console_library_rag_launch_restage_replaces_single_card(req
         screen._retrieval._stage_console_library_rag_launch(
             _library_rag_launch("staged")
         )
-        await pilot.pause()
-        await pilot.pause()
+        await _wait_until(
+            pilot,
+            lambda: (
+                [w.renderable for w in screen.query("#console-live-work-status")]
+                == ["Status: staged"]
+            ),
+            "the staged card",
+        )
 
         assert recompose_calls == []
         assert len(screen.query("#console-pending-launch-card")) == 1
-        assert (
-            screen.query_one("#console-live-work-status").renderable == "Status: staged"
-        )
 
 
 @pytest.mark.asyncio
@@ -2979,9 +3001,12 @@ async def test_stage_console_library_rag_launch_still_auto_opens_inspector(reque
         screen._retrieval._stage_console_library_rag_launch(
             _library_rag_launch("blocked")
         )
-        await pilot.pause()
-
-        assert screen.query_one("#console-right-rail").styles.display != "none"
+        # A deferred refresh opens the rail, and it waits if settings are busy.
+        await _wait_until(
+            pilot,
+            lambda: screen.query_one("#console-right-rail").styles.display != "none",
+            "the Inspector rail to open",
+        )
 
 
 # --------------------------------------------------------------------------

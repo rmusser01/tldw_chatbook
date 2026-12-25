@@ -17,6 +17,7 @@
 
 ## Real Paths vs Fakes & Harness Fidelity
 
+- **Run a "slow CI" failure on unmodified code at normal speed before calling it timing (TASK-49035).** Three of five tests filed as slow-runner flakes were red on dev at any speed: a stub missing a service method, a route that now opens another screen, a helper that swapped the app's store. A longer wait would have hidden all three.
 - **Open databases and artifacts like a stranger (TASK-21441, TASK-33621.80).** A test that shares one connection or has no second writer misses real WAL/lock contention and stale-instance bugs. Test encrypted deletion and recovery with stale open instances (TASK-24400) and real writer concurrency where production has it.
 - **Never substitute a synchronous stub for a thread-worker method when testing sequencing (TASK-38954).** Synchronous stand-ins collapse everything that runs before the worker lands and hide UI-loop interleavings.
 - **Do not swap an `app` alias when consumers read `app.services` (TASK-36947.3), and pin globals via `fn.__globals__` rather than `vars(reexport_module)` (TASK-40323).** Re-exports break module-namespace pins.
