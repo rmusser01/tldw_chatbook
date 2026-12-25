@@ -180,16 +180,6 @@
     width: $ds-width-full;     /* Full width like other sidebar buttons */
 }
 
-/* Chat Sidebar - Prompts Section */
-.loaded-prompt-area { /* Container for loaded prompt details in chat sidebar */
-    margin-top: $ds-space-stack;
-    padding: $ds-space-0 $ds-space-inline;   /* Padding for content inside */
-    background: $ds-surface-raised; /* Slightly different background to group elements */
-    /* To get rounded corners for the area itself, apply a border style */
-    border: round $primary-background-lighten-1; /* Example: round border with a light color */
-                                               /* Or use 'round $surface' if you want it less distinct */
-                                               /* Or 'none' if you only want background and no explicit border */
-}
 /* End of Character Sidebar Specific Styles */
 
 /* --- Chat Settings Mode Styles --- */
@@ -223,11 +213,6 @@
 }
 
 
-
-/* RAG preset select */
-.rag-preset-select {
-    width: $ds-percent-50;
-}
 
 /* Section headers.
  * ADR-161 task 6: this rule was a bare `.section-header` redefinition
@@ -328,20 +313,6 @@ Screen .section-header {
     border: solid $primary;
 }
 
-/* Advanced Settings checkbox styling */
-.advanced-settings-checkbox {
-    margin-top: $ds-space-stack;
-    margin-bottom: $ds-space-stack;
-}
-
-.advanced-settings-checkbox > Checkbox {
-    color: $ds-text-primary;
-}
-
-.advanced-settings-checkbox:hover {
-    color: $accent;
-}
-
 /* Settings search input */
 .settings-search-input {
     width: $ds-width-full;
@@ -373,26 +344,6 @@ Screen .section-header {
 .rag-settings-panel.collapsed {
     border: round $ds-surface-raised !important;
     background: $ds-surface-panel !important;
-}
-
-/* RAG enable toggle */
-.rag-enable-toggle {
-    margin-bottom: $ds-space-stack;
-}
-
-/* RAG preset select */
-.rag-preset-select {
-    width: $ds-width-full;
-    margin-bottom: $ds-space-stack;
-}
-
-/* RAG scope options */
-.rag-scope-options {
-    margin-bottom: $ds-space-stack;
-}
-
-.rag-scope-options Checkbox {
-    margin-bottom: $ds-space-0;
 }
 
 /* Ensure proper spacing for sidebar labels in RAG panel */

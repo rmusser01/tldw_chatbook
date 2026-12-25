@@ -447,6 +447,62 @@ def test_preparation_is_frozen_and_mutation_needs_approved_token(creation_contro
     )
 
 
+@pytest.mark.parametrize("queued", [True, False])
+def test_queued_lineage_refuses_new_chat_start_before_approval(
+    creation_controller, tmp_path, queued
+):
+    from contextlib import closing
+    from unittest.mock import Mock
+
+    from Tests.DB.test_automatic_work_budget import chain
+    from Tests.DB.test_queued_agent_delegation import accept
+
+    controller, source, db = creation_controller
+    conversation_id = source.persisted_conversation_id
+    with closing(owned_agent_runs_db(tmp_path / "runs.sqlite")) as runs:
+        runs.automatic_work.recover(current_owner_id="owner")
+        if queued:
+            receipt, _ = accept(runs, conversation_id=conversation_id)
+            chain_id = receipt.work_chain_id
+        else:
+            chain_id = chain(runs, conversation=conversation_id)
+        runs.create_run(
+            run_id="source-run",
+            conversation_id=conversation_id,
+            agent_kind="primary",
+            work_chain_id=chain_id,
+        )
+        controller._agent_bridge.runs_db = runs
+        execute = Mock(wraps=controller.execute_agent_chat_create)
+        confirm = _FakeConfirm([{"allow": False, "remember": False}])
+        _, new_chat = build_chat_create_tool_closures(
+            confirm=confirm,
+            execute=execute,
+            prepare=controller.prepare_agent_chat_create,
+            session_id=source.id,
+            run_id="source-message",
+        )
+
+        result = new_chat({"mode": "start", "opening_prompt": "opening"})
+        assert not result.ok
+        if queued:
+            assert result.error == "creation_preparation_refused"
+            assert not confirm.payloads
+            assert not controller._chat_creation_records
+            assert not new_chat({"mode": "draft", "opening_prompt": "opening"}).ok
+            assert [payload["mode"] for payload in confirm.payloads] == ["draft"]
+        else:
+            assert [payload["mode"] for payload in confirm.payloads] == ["start"]
+        execute.assert_not_called()
+        assert (
+            db.get_connection()
+            .execute("SELECT COUNT(*) FROM conversations")
+            .fetchone()[0]
+            == 1
+        )
+        assert runs.automatic_work.snapshot(chain_id).used["generation"] == 0
+
+
 def test_remembered_creation_works_detached_and_restores_fresh_defaults(
     creation_controller,
 ):

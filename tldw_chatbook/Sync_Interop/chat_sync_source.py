@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping
 
+from tldw_chatbook.Chat.message_metadata import is_delegated_message_json
 from tldw_chatbook.DB.assistant_generation_state import (
     normalize_assistant_generation_state,
 )
@@ -37,6 +38,7 @@ from tldw_chatbook.Provider_Contract.provider_continuation import (
     dump_provider_continuation_json,
     parse_provider_continuation_json,
 )
+from tldw_chatbook.Sync_Interop.chat_capture import portable_parent_id
 from tldw_chatbook.Sync_Interop.chat_outbox_producer import (
     ChatSyncDeleteIntentRecord,
     ChatSyncIntentRecord,
@@ -217,7 +219,7 @@ class CharactersRAGDBChatSyncSource:
         try:
             query = """
                 SELECT m.id, m.conversation_id, m.parent_message_id, m.sender,
-                       m.role, m.content, m.image_mime_type,
+                       m.role, m.content, m.image_mime_type, m.metadata_json,
                        m.provider_continuation_json,
                        m.thinking_blocks_json,
                        m.assistant_generation_state, m.timestamp, m.ranking,
@@ -239,6 +241,9 @@ class CharactersRAGDBChatSyncSource:
                 if len(rows) != 1:
                     return None
                 row = rows[0]
+                if is_delegated_message_json(row["metadata_json"]):
+                    return None
+                sync_parent_id = portable_parent_id(conn, row)
                 base_payload_hash = self._previous_committed_chat_payload_hash(
                     conn,
                     message_id=message_id,
@@ -359,7 +364,7 @@ class CharactersRAGDBChatSyncSource:
                 message_id=row["id"],
                 role=role,
                 content=content,
-                parent_message_id=row["parent_message_id"],
+                parent_message_id=sync_parent_id,
                 provider_continuation_json=private_json,
                 thinking_blocks_json=thinking_json,
                 assistant_generation_state=row_state.value
@@ -529,7 +534,7 @@ class CharactersRAGDBChatSyncSource:
         try:
             query = """
                 SELECT m.id, m.conversation_id, m.deleted, m.version,
-                       m.last_modified, m.client_id, m.role, m.content,
+                       m.last_modified, m.client_id, m.role, m.content, m.metadata_json,
                        m.provider_continuation_json,
                        m.assistant_generation_state,
                        intent.operation, intent.payload
@@ -549,7 +554,11 @@ class CharactersRAGDBChatSyncSource:
                 if len(rows) != 1:
                     return None
                 row = rows[0]
-            if not row["deleted"] or row["operation"] != "delete":
+            if (
+                is_delegated_message_json(row["metadata_json"])
+                or not row["deleted"]
+                or row["operation"] != "delete"
+            ):
                 return None
             intent_payload = _normalize_legacy_chat_delete_intent_payload(
                 json.loads(row["payload"])
@@ -875,7 +884,7 @@ class CharactersRAGDBChatSyncSource:
             return []
         try:
             query = """
-                SELECT m.id, m.conversation_id, m.role, m.content,
+                SELECT m.id, m.conversation_id, m.role, m.content, m.metadata_json,
                        m.provider_continuation_json,
                        m.thinking_blocks_json,
                        m.assistant_generation_state, m.deleted, m.version,
@@ -908,6 +917,8 @@ class CharactersRAGDBChatSyncSource:
                 ).fetchall()
             intents: List[Dict[str, Any]] = []
             for row in rows:
+                if is_delegated_message_json(row["metadata_json"]):
+                    continue
                 message_id = row["id"]
                 message_version = row["version"]
                 if row["deleted"]:

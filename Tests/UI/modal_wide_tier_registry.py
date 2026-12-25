@@ -118,6 +118,8 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     "ConsoleMessageDeleteReceiptModal": "tiny delete receipt (base width 60)",
     # TASK-41730: TASK-41307's list of held tool slots, one row each.
     "ConsoleHeldToolSlotsModal": "compact held-slot list (base width 76)",
+    # ADR-137: one agent name per row.
+    "ConsoleQueueAgentModal": "compact agent list (base width 60)",
     "ConsolePromptDraftSaveDialog": "tiny save-draft confirm (base width 60)",
     "SessionSummaryDialog": "tiny summary dialog (base width 44)",
     "ThemeLeaveModal": "tiny leave confirmation (base width 60)",

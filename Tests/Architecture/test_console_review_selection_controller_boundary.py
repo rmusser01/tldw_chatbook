@@ -73,7 +73,8 @@ _, LIVE_SCREEN_LINE_CEILING, LIVE_SCREEN_METHOD_CEILING = _SCREEN_SIZE_BUDGETS[
 #: 2026-12-23, TASK-34100.16.1.5 rebase onto dev acb876154a: 24,670 -> 24,671 / 745.
 #: 2026-12-23 batch merge of the armed PRs: moved with the row, 24,671 -> 24,675 / 745.
 #: 2026-12-24, batch merge of dev 344aeac73f (PR #3345, shared runtime): back to dev's row.
-LIVE_RATCHET_ROW = ("ChatScreen", 24_670, 745)
+#: 2026-12-24: raised with the row (TASK-41286): 24670 -> 24683.
+LIVE_RATCHET_ROW = ("ChatScreen", 24_683, 745)
 MAX_DELEGATE_LINES = 5
 
 MOVE_METHODS = frozenset(

@@ -123,6 +123,7 @@ def test_standalone_and_constructor_workflow_catalogs_match_exactly(tmp_path):
         for migration in (
             "agent_runs_v31_to_v32_console_command_receipts.sql",
             "agent_runs_v32_to_v33_mobile_consolidation.sql",
+            "agent_runs_v33_to_v34_queued_delegation.sql",
         ):
             conn.executescript(
                 (Path("tldw_chatbook/DB/migrations") / migration).read_text()
@@ -173,14 +174,20 @@ def test_real_v24_goal_and_fleet_rows_survive_workflow_upgrade(tmp_path, standal
             "INSERT INTO automatic_work_reservations(id,chain_id,owner_id,kind,amount,state,created_at,updated_at) VALUES ('old-charge','fleet-chain','owner','tokens',17,'committed',1,1)"
         )
         conn.commit()
-        before = {
-            table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+        columns = {
+            table: ", ".join(
+                row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+            )
             for table in (
                 "agent_runs",
                 "goal_runs",
                 "automatic_work_chains",
                 "automatic_work_reservations",
             )
+        }
+        before = {
+            table: conn.execute(f"SELECT {fields} FROM {table} ORDER BY rowid").fetchall()
+            for table, fields in columns.items()
         }
     if standalone:
         with closing(sqlite3.connect(path)) as conn:
@@ -193,8 +200,8 @@ def test_real_v24_goal_and_fleet_rows_survive_workflow_upgrade(tmp_path, standal
         pass
     with closing(sqlite3.connect(path)) as conn:
         assert {
-            table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
-            for table in before
+            table: conn.execute(f"SELECT {fields} FROM {table} ORDER BY rowid").fetchall()
+            for table, fields in columns.items()
         } == before
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
 

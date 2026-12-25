@@ -394,3 +394,55 @@ def test_only_a_refusal_carrying_its_record_ends_the_run(
     else:
         assert result.termination_reason is not RunTerminationReason.CLEANUP_UNPROVEN
         assert "previous_tool_cleanup_unproven" in result.error, result.error
+
+
+def _child(capacity):
+    return capacity.begin_execution(
+        origin=WorkOrigin.MANUAL, conversation_id="c", child=True
+    )
+
+
+@pytest.mark.parametrize("last", ["tool", "model", "root"])
+def test_child_availability_tracks_owner_removal_even_when_drain_is_unproven(last):
+    capacity = RuntimeCapacity(max_child_executions=1, reserved_manual_children=0)
+    child = _child(capacity)
+    operation = child.reserve_model() if last == "model" else child.reserve_tool()
+    child.mark_cleanup_unproven()
+    drained, replacements = [], []
+    child.on_drained(drained.append)
+    # Admitting from the callback proves the slot is free and the lock is not held.
+    capacity.subscribe_child_availability(lambda: replacements.append(_child(capacity)))
+    finishes = [operation.finish, child.finish_root]
+    if last != "root":
+        finishes.reverse()
+    finishes[0]()
+    assert replacements == []
+    with pytest.raises(CapacityRefused, match="child_capacity"):
+        _child(capacity)
+    finishes[1]()
+    assert len(replacements) == 1
+    assert replacements[0].is_admitted
+    finishes[0]()
+    finishes[1]()
+    assert len(replacements) == 1
+    assert drained == [False]
+
+
+def test_child_availability_ignores_tool_releases_and_primary_owners():
+    capacity = RuntimeCapacity()
+    events = []
+    unsubscribe = capacity.subscribe_child_availability(lambda: events.append(1))
+    child = _child(capacity)
+    child.reserve_tool().finish()
+    primary = capacity.begin_execution(origin=WorkOrigin.MANUAL, conversation_id="p")
+    primary.reserve_tool().finish()
+    primary.finish_root()
+    capacity.set_tool_limits(20, 2)
+    capacity.set_child_limits(6, 2)
+    capacity.set_child_limits(5, 2)
+    assert events == []
+    capacity.set_child_limits(7, 2)
+    assert events == [1]
+    unsubscribe()
+    child.finish_root()
+    assert events == [1]

@@ -139,7 +139,10 @@ class _OnceSent:
             MessageMetadata,
         )
         from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
-        from tldw_chatbook.Chat.console_message_actions import turn_user
+        from tldw_chatbook.Chat.console_message_actions import (
+            is_refused_echo,
+            turn_user,
+        )
 
         store = self._controller.store
         for note in self._notes:
@@ -153,7 +156,10 @@ class _OnceSent:
         reply = next(i for i, row in enumerate(rows) if row.id == self._assistant_id)
         user = turn_user(rows[:reply])
         turn = rows.index(user) if user is not None else 0
-        if turn_user(rows[reply:]) is not None:
+        if any(
+            row.role is ConsoleMessageRole.USER and not is_refused_echo(row)
+            for row in rows[reply:]
+        ):
             # Only a Retry sent with Capture Off; SYSTEM rows render literally.
             words = " ".join(rows[turn].content.split()) or "an image"
             named = words if len(words) <= 60 else words[:59].rstrip() + "…"

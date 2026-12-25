@@ -43,6 +43,7 @@ class ConsoleCommandProvider(Provider):
             ACTION_ATTACH_CONTEXT,
             ACTION_IMPERSONATE,
             ACTION_IMPROVE_CURRENT_DRAFT,
+            ACTION_QUEUE_AGENT,
             ACTION_SAVE_CHATBOOK,
         )
 
@@ -188,6 +189,13 @@ class ConsoleCommandProvider(Provider):
                 "Console: Open composer menu",
                 partial(run_controls.open_composer_menu, screen),
                 "Prompts, attach, save as Chatbook, image, caption, impersonate",
+            ),
+            (
+                "Console: Choose agent for next prompt…",
+                partial(
+                    run_controls.run_composer_menu_action, screen, ACTION_QUEUE_AGENT
+                ),
+                "Give the next queued prompt to Main or one of your agents",
             ),
             (
                 "Console: Attach file…",

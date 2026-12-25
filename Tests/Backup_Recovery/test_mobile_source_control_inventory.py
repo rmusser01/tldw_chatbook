@@ -395,7 +395,7 @@ def test_distinct_alias_capture_preserves_source_and_canonical_bytes(
                 ("legacy", "runs", 25),
                 ("canonical", "chat", 101),
                 ("canonical", "workspaces", 16),
-                ("canonical", "runs", 33),
+                ("canonical", "runs", 34),
             )
             columns, rows = reads.page("legacy", "chat", "messages")
             assert "private fixture prompt" in [

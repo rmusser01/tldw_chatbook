@@ -490,6 +490,10 @@ def test_final_binding_rechecks_the_proof(branch, anchor, change):
             recheck()
 
 
+#: A request sent to a named agent: the user's text, in no Main request.
+DELEGATED_ROW = {"role": "user", "metadata_json": '{"origin": "queued_delegation"}'}
+
+
 def _hook_row(branch, parent, **columns):
     """A saved run-hook row below ``parent``, as a prompt hook's notice is."""
     row = {"role": "system", "metadata_json": '{"origin": "hook"}'} | columns
@@ -512,7 +516,11 @@ def _hook_row(branch, parent, **columns):
         ({"metadata_json": '{"origin": "goal_iteration"}'}, False),
         ({"metadata_json": "not json"}, False),
         ({"role": "user"}, False),
+        ({"role": "user", "metadata_json": None}, False),
         ({"role": "assistant"}, False),
+        (DELEGATED_ROW, True),
+        (DELEGATED_ROW | {"role": "system"}, False),
+        (DELEGATED_ROW | {"deleted": 1}, False),
         ({"deleted": 1}, False),
         ({"conversation_id": "another"}, False),
     ],
@@ -525,7 +533,11 @@ def _hook_row(branch, parent, **columns):
         "goal",
         "malformed",
         "user",
+        "user_no_metadata",
         "assistant",
+        "delegated",
+        "delegated_system",
+        "delegated_deleted",
         "deleted",
         "another_chat",
     ],
@@ -538,8 +550,9 @@ def test_only_a_saved_notice_between_history_rows_is_passed_over(
     without an origin) hangs between the rows a request carries and is in no
     request: the proof passes over one or several, at the anchor and in the
     chain, when the witness is built and when it is bound (ADR-337 amendments
-    2026-11-29 and 2026-12-29). An automatic turn's notice is in that turn's
-    request; it and any other row there refuse the proof, as before."""
+    2026-11-29 and 2026-12-29). So does a request sent to a named agent
+    (TASK-41282). An automatic turn's notice is in that turn's request; it and
+    any other row there refuse the proof, as before."""
     parent, child = (
         (branch.a1, branch.q2_edit) if place == "anchor" else (branch.a2_edit, branch.q3)
     )

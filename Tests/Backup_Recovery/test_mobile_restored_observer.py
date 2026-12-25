@@ -310,6 +310,23 @@ def assert_actual_restored_gate_controls(
     finally:
         schema_owner.close_connection()
     gate("restored-native-schema")
+    # An app update after the restore raises a schema: the import still counts.
+    # A store older than the recorded one is not the restored store.
+    from tldw_chatbook.Backup_Recovery import sqlite_validation
+
+    real_check = sqlite_validation._check
+    for label, step, expected in (
+        ("later-app-schema", 1, None),
+        ("earlier-schema", -1, "mobile_restored_schema_changed"),
+    ):
+
+        def shifted(*args, _step=step):
+            issues, version = real_check(*args)
+            return issues, version + _step
+
+        with monkeypatch.context() as patch:
+            patch.setattr(sqlite_validation, "_check", shifted)
+            gate(label, expected)
     operation = "isolated-restored-pending-refusal"
     pending = root / ("pending-" + bootstrap._key(operation) + ".json")
     value = {

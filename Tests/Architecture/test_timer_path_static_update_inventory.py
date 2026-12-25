@@ -335,6 +335,14 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "ConsolePromptQueueModal._apply_snapshot",
         "state",
     ): "NEEDS-LAYOUT: modal state block is height:auto.",
+    (
+        "tldw_chatbook/Widgets/Console/console_prompt_queue_modal.py",
+        "ConsolePromptQueueModal._apply_snapshot",
+        "hint",
+    ): (
+        "NEEDS-LAYOUT: the notices under the list are height:auto and shown or "
+        "hidden in the same call; the render key makes an unchanged tick a no-op."
+    ),
     # -- tldw_chatbook/Widgets/Console/console_session_surface.py
     (
         "tldw_chatbook/Widgets/Console/console_session_surface.py",

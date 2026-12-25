@@ -1,6 +1,7 @@
 # ADR-135: Fleet completion delivery and crash recovery
 
 Status: Accepted; durable ledger and runtime integration implemented in TASK-32036/32037
+Amended by: [ADR-137](137-queued-console-agent-delegation.md) (accepted 2026-12-24)
 Date: 2026-09-08
 Tasks: TASK-32020, TASK-32021; implementation in TASK-32036/32037
 Amends: [ADR-129](129-fleet-mailbox-and-wake-reliability.md), [ADR-134](134-fleet-admission-and-automatic-work-budgets.md)

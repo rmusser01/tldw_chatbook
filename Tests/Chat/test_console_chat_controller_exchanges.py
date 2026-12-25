@@ -888,6 +888,18 @@ async def test_save_and_send_refreshes_durable_authority_before_trace_admission(
         assert paused is not None
         original_attempt_id = paused.attempt_id
 
+        # Queued background work still owns this chat's private store.
+        hold = store.temporary_save_fence.hold(session.id)
+        blocked = await controller.save_and_send(paused.preparation_id)
+        assert blocked.accepted is False
+        assert blocked.visible_copy == (
+            "Wait for background agent activity to finish before saving. "
+            "Nothing was sent."
+        )
+        assert store.session_is_ephemeral(session.id)
+        assert store.preparation_for_session(session.id) == paused
+        hold.release()
+
         result = await controller.save_and_send(paused.preparation_id)
         promoted = store.preparation_for_session(session.id)
 

@@ -20,6 +20,77 @@ from tldw_chatbook.Sync_Interop.sync_state_repository import SyncStateRepository
 from tldw_chatbook.Sync_Interop.chat_sync_source import CharactersRAGDBChatSyncSource
 
 
+@pytest.mark.parametrize("linked", [True, False])
+def test_restore_scan_excludes_delegated_chat_intents(tmp_path, linked):
+    db = CharactersRAGDB(tmp_path / "delegation.db", client_id="sync-source")
+    try:
+        conversation = db.add_conversation({"title": "Delegation"})
+
+        def add(content, *, parent=None, metadata=None):
+            return db.add_message({
+                "conversation_id": conversation,
+                "sender": "user",
+                "role": "user",
+                "content": content,
+                "parent_message_id": parent,
+                "metadata_json": json.dumps(metadata) if metadata else None,
+            })
+
+        first = add("ordinary request")
+        metadata = {"origin": "queued_delegation"}
+        if linked:
+            metadata["delegated_run_id"] = "run-id"
+        else:
+            metadata["console_fork"] = {"version": 2, "status": "complete"}
+        delegated = add("delegated request", parent=first, metadata=metadata)
+        last = add("ordinary followup", parent=delegated)
+        assert json.loads(db.get_message_by_id(delegated)["metadata_json"]) == metadata
+        source = CharactersRAGDBChatSyncSource(db)
+        intents = source.list_current_committed_chat_sync_intents(conversation)
+        assert {intent["message_id"] for intent in intents} == {first, last}
+        last_intent = next(intent for intent in intents if intent["message_id"] == last)
+        record = source.read_committed_chat_sync_intent(
+            message_id=last, message_version=last_intent["message_version"],
+            payload_hash=last_intent["payload_hash"],
+        )
+        assert record.parent_message_id == first
+        producer = ChatSyncV2OutboxProducer(
+            state_repository=_local_first_repo(tmp_path),
+            dataset_keys={"dataset-1": generate_dataset_key()},
+            source=source,
+        )
+        sync_scope = {
+            "server_profile_id": "server-a",
+            "authenticated_principal_id": "user-a",
+            "workspace_scope": None,
+        }
+        assert producer.reconcile_chat_message_intent(
+            **sync_scope, message_id=last,
+            message_version=last_intent["message_version"],
+            payload_hash=last_intent["payload_hash"],
+        )["status"] == "enqueued"
+        assert producer.reconcile_chat_message_intent(
+            **sync_scope,
+            message_id=delegated, message_version=1,
+            payload_hash=canonical_payload_hash({
+                "assistant_generation_state": None, "content": "delegated request",
+                "role": "user",
+            }),
+        )["reason"] == "source_intent_unavailable"
+        db.soft_delete_message(delegated, expected_version=1)
+        assert delegated not in {
+            intent["message_id"] for intent in
+            source.list_current_committed_chat_sync_intents(conversation)
+        }
+        assert producer.reconcile_chat_message_delete_intent(
+            **sync_scope,
+            message_id=delegated, message_version=2,
+            payload_hash=canonical_payload_hash({"deleted": True}),
+        )["reason"] == "source_intent_unavailable"
+    finally:
+        db.close_connection()
+
+
 @pytest.mark.parametrize(
     "state", [None, *(item.value for item in AssistantGenerationState)]
 )

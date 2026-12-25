@@ -1032,6 +1032,8 @@ def _launch_prepared_child_result(
 ):
     """The native fleet launch/settlement tail, with captured parent inputs."""
     authorization = child_kwargs.get("workflow_task_authorization")
+    # A user-delegated queue entry: accepted by receipt, with no parent run.
+    queued = child_kwargs.pop("queued_acceptance", None)
     entry = _workflow_entry
     if authorization is not None:
         if (
@@ -1119,6 +1121,7 @@ def _launch_prepared_child_result(
             # resolved_* kwargs remain the original persisted audit.
             resolved_provider=child_kwargs["config"].provider,
             resolved_model=child_kwargs["config"].model,
+            private=getattr(self.db, "is_memory_db", False) is True,
         )
         if handle is None:
             # At the live cap. Unlike a budget refusal this is
@@ -1152,30 +1155,36 @@ def _launch_prepared_child_result(
             child_kwargs.get("requested_run_id") or native_host.uuid.uuid4().hex
         )
         tree = getattr(self, "_ordinary_tree", None)
-        if tree is not None:
+        # A private run (TASK-41285) owes no saved row, so none is looked for.
+        if tree is not None and not self.private_runs:
             tree.row_started(child_owner, child_run_id)
         try:
-            self.db.create_run(
-                run_id=child_run_id,
-                conversation_id=child_kwargs["conversation_id"],
-                agent_kind=child_kwargs["agent_kind"],
-                task=native_host._safe_agent_task_summary(
-                    child_kwargs.get("task"), tree=tree
-                ),
-                parent_run_id=child_kwargs.get("parent_run_id"),
-                budget=native_host.dataclasses.asdict(child_kwargs["config"].budget),
-                agent_definition=child_kwargs.get("agent_definition"),
-                definition_fingerprint=child_kwargs.get("definition_fingerprint"),
-                resumed_from_run_id=child_kwargs.get("resumed_from_run_id"),
-                spawn_event_id=child_kwargs.get("spawn_event_id"),
-                work_chain_id=self._work_chain_id,
-                resolved_provider=child_kwargs.get("resolved_provider"),
-                resolved_model=child_kwargs.get("resolved_model"),
-                resolved_base_url=child_kwargs.get("resolved_base_url"),
-                resolved_params_json=child_kwargs.get("resolved_params_json"),
-                fallback_targets_json=child_kwargs.get("fallback_targets_json"),
-                active_fallback_index=child_kwargs.get("active_fallback_index", 0),
-            )
+            if queued is None:
+                self.db.create_run(
+                    run_id=child_run_id,
+                    conversation_id=child_kwargs["conversation_id"],
+                    agent_kind=child_kwargs["agent_kind"],
+                    task=native_host._safe_agent_task_summary(
+                        child_kwargs.get("task"), tree=tree
+                    ),
+                    parent_run_id=child_kwargs.get("parent_run_id"),
+                    budget=native_host.dataclasses.asdict(child_kwargs["config"].budget),
+                    agent_definition=child_kwargs.get("agent_definition"),
+                    definition_fingerprint=child_kwargs.get("definition_fingerprint"),
+                    resumed_from_run_id=child_kwargs.get("resumed_from_run_id"),
+                    spawn_event_id=child_kwargs.get("spawn_event_id"),
+                    work_chain_id=self._work_chain_id,
+                    resolved_provider=child_kwargs.get("resolved_provider"),
+                    resolved_model=child_kwargs.get("resolved_model"),
+                    resolved_base_url=child_kwargs.get("resolved_base_url"),
+                    resolved_params_json=child_kwargs.get("resolved_params_json"),
+                    fallback_targets_json=child_kwargs.get("fallback_targets_json"),
+                    active_fallback_index=child_kwargs.get("active_fallback_index", 0),
+                )
+            elif not queued.accept(child_kwargs, handle.handle_id):
+                return None, native_host.SpawnAdmissionRefusal(
+                    ok=False, error="queued child was not accepted"
+                )
         except Exception as exc:  # noqa: BLE001 — spawn refusal, never parent abort
             fleet.finish(
                 handle.handle_id,
@@ -1277,15 +1286,18 @@ def _launch_prepared_child_result(
         # of the run-wide `should_cancel` it also honours. wait_agents
         # and the end-of-turn settle both set it to unwind stragglers
         # without cancelling the parent.
-        child_cancel = native_host.threading.Event()
+        child_cancel = (
+            native_host.threading.Event() if queued is None else queued.attempt.cancel
+        )
         child_kwargs["continuation_agent_kind"] = "fleet"
+        # Save copies a chat's reports, so private agents get no way to send one.
         child_kwargs["progress_sender_factory"] = lambda: (
             fleet.bind_progress_sender(
                 handle.handle_id,
                 parent_run_id=run_id,
                 chain_id=message_chain_id,
             )
-            if run_id is not None
+            if run_id is not None and not self.private_runs
             else None
         )
         child_kwargs["peer_messenger_factory"] = lambda: (
@@ -1294,7 +1306,7 @@ def _launch_prepared_child_result(
                 parent_run_id=run_id,
                 chain_id=message_chain_id,
             )
-            if run_id is not None
+            if run_id is not None and not self.private_runs
             else None
         )
         # PR3b Task 1: THIS child's steering drain -- a closure over
@@ -1311,6 +1323,10 @@ def _launch_prepared_child_result(
         )
         fleet_cancels[handle.handle_id] = child_cancel
         my_handle_ids.append(handle.handle_id)
+        if queued is not None and child_cancel.is_set():
+            return None, native_host.SpawnAdmissionRefusal(
+                ok=False, error="queued child stopped before it started"
+            )
 
         # PR3b Task 5 (spec Sec 8, Stop-semantics decoupling): with
         # `subagents_outlive_turn` ON, a child's cancellation is ITS
@@ -1457,6 +1473,14 @@ def _launch_prepared_child_result(
                 if hook_run is not None and settled_id:
                     self._set_terminal_status(settled_id, status)
                     self._install_child_stop(settled_id, status, run_id, should_cancel)
+                elif queued is not None and self._hooks_v2_engine is not None:
+                    # No parent run holds the result: observe the child's own id,
+                    # which acceptance reserved even if its body never began.
+                    accepted_id = queued.receipt.run_id
+                    self._set_terminal_status(accepted_id, status)
+                    self._install_child_stop(
+                        accepted_id, status, accepted_id, should_cancel
+                    )
                 fleet.finish(
                     handle.handle_id,
                     status,
@@ -1516,6 +1540,20 @@ def _launch_prepared_child_result(
                         status=status,
                         total_tokens=total_tokens_spent,
                     )
+                if queued is not None:
+                    try:
+                        self._finalize_run_log(
+                            child_kwargs["run_log_writer"],
+                            run_id=child_run_id,
+                            config=child_kwargs["config"],
+                            api_endpoint=child_kwargs["api_endpoint"],
+                            status=status,
+                            total_tokens=total_tokens_spent,
+                        )
+                    except Exception:  # noqa: BLE001 - logs cannot break settlement
+                        native_host.logger.warning(
+                            "could not finalize queued child run log"
+                        )
                 if child_run_id and child_kwargs.get("review_service") is not None:
                     self._settle_review_capture(
                         child_kwargs["review_service"], child_run_id
@@ -1584,6 +1622,7 @@ def _launch_prepared_child_result(
                 error = exc
                 if child_body_entered:
                     child_owner.mark_cleanup_unproven()
+                    self._queued_receipt = None  # This outcome is not proved.
                     fleet.finish(
                         handle.handle_id,
                         native_host.RUN_ERROR,
@@ -1600,6 +1639,8 @@ def _launch_prepared_child_result(
                     # Release the root only after all native source scopes exit.
                     if child_body_entered or admission.cancelled():
                         self._finish_execution(child_owner)
+                        if queued is not None and not child_owner.cleanup_unproven:
+                            queued.drained()
                 except BaseException as exc:  # noqa: BLE001 - cleanup uncertainty retains protection
                     child_owner.mark_cleanup_unproven()
                     error = error or exc

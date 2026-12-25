@@ -1,7 +1,7 @@
 """Pure state machine for concurrent sub-agent handles.
 
 No DB, Textual, app, or I/O imports — stdlib only (threading, dataclasses, uuid,
-typing) plus agent_models constants. The impure thread-launching lives in
+typing) plus loguru and agent_models constants. The impure thread-launching lives in
 agent_service. Thread-safe: every public method holds a Lock.
 """
 
@@ -13,6 +13,8 @@ import json
 import threading
 import uuid
 from typing import TYPE_CHECKING, Callable
+
+from loguru import logger
 
 from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
@@ -127,6 +129,9 @@ class FleetHandle:
     managed_resume_pin: str | None = dataclasses.field(default=None, repr=False)
     managed_resume_run_id: str | None = None
     managed_resume_handle_id: str | None = None
+    # Its run is only in a Temporary Chat's memory (TASK-41285). A turn whose own
+    # steps are saved must not be told its task, nor the two steer each other.
+    private: bool = False
     # Frozen run selection; no endpoint credentials or sampling parameters.
     resolved_provider: str | None = None
     resolved_model: str | None = None
@@ -256,6 +261,7 @@ class FleetCoordinator:
         self._retained_transcript_max_chars = retained_transcript_max_chars
         self._retained: dict[str, RetainedTranscript] = {}
         self._on_reserve = on_reserve
+        self._availability_observers: frozenset[Callable[[], None]] = frozenset()
         self._pruned_identities: dict[str, PrunedFleetIdentity] = {}
 
     def reserve(
@@ -267,6 +273,7 @@ class FleetCoordinator:
         definition_wall_seconds: float | None = None,
         resolved_provider: str | None = None,
         resolved_model: str | None = None,
+        private: bool = False,
     ) -> FleetHandle | None:
         """Reserve a slot for a new task, returning a handle or None if at cap.
 
@@ -280,6 +287,8 @@ class FleetCoordinator:
                 a later retention/resume can see it (finding 7).
             resolved_provider: Frozen provider selection for this child.
             resolved_model: Frozen model selection for this child.
+            private: Whether the child's run is only in a Temporary Chat's
+                memory.
 
         Returns:
             A copy of the new FleetHandle if a slot is available, else
@@ -312,6 +321,7 @@ class FleetCoordinator:
                 definition_wall_seconds=definition_wall_seconds,
                 resolved_provider=resolved_provider,
                 resolved_model=resolved_model,
+                private=private,
             )
             self._handles[handle_id] = handle
             self._live_ids.add(handle_id)
@@ -690,6 +700,51 @@ class FleetCoordinator:
             # transition above -- see the `transcript` arg docstring.
             if transcript is not None:
                 self._retain_locked(handle_id, transcript)
+        self._notify_available()
+
+    def forget(self, handle_id: str) -> None:
+        """Drop a finished handle whose child never existed, with no trace.
+
+        ``finish`` comes first, so the slot's release is announced as usual.
+        """
+        with self._lock:
+            if handle_id in self._live_ids:
+                return
+            self._handles.pop(handle_id, None)
+            self._steering.pop(handle_id, None)
+            self._revoked_message_handles.discard(handle_id)
+            self._events = [
+                event for event in self._events if event.handle_id != handle_id
+            ]
+
+    def subscribe_availability(
+        self, callback: Callable[[], None]
+    ) -> Callable[[], None]:
+        """Observe a finished handle or a raised cap, outside the lock.
+
+        The callback runs on whichever thread finished the handle. It only
+        prompts another ``reserve``: the child's own resources may still be
+        draining.
+
+        Returns:
+            A function that stops the notifications.
+        """
+        with self._lock:
+            self._availability_observers |= {callback}
+
+        def unsubscribe() -> None:
+            with self._lock:
+                self._availability_observers -= {callback}
+
+        return unsubscribe
+
+    def _notify_available(self) -> None:
+        # Replaced whole under the lock, so a plain read sees one complete set.
+        for callback in self._availability_observers:
+            try:
+                callback()
+            except Exception:  # noqa: BLE001 - observers cannot undo a finish
+                logger.warning("Fleet availability observer failed")
 
     def get(self, handle_id: str) -> FleetHandle | None:
         """Retrieve a handle by ID.
@@ -706,6 +761,11 @@ class FleetCoordinator:
             if handle_id not in self._handles:
                 return None
             return self._copy_with_queued(self._handles[handle_id])
+
+    def private_live(self) -> bool:
+        """Whether a child still uses a Temporary Chat's in-memory run store."""
+        with self._lock:
+            return any(self._handles[live].private for live in self._live_ids)
 
     def snapshot(self) -> list[FleetHandle]:
         """Return a snapshot of all handles.
@@ -789,7 +849,10 @@ class FleetCoordinator:
             max_live: The new cap.
         """
         with self._lock:
+            raised = max_live > self._max_live
             self._max_live = max_live
+        if raised:
+            self._notify_available()
 
     @property
     def retained_transcripts(self) -> int:
@@ -956,19 +1019,36 @@ class FleetCoordinator:
             mutation can never corrupt the store), or ``None``.
         """
         with self._lock:
-            entry = self._retained.get(target_id)
-            if entry is None:
-                entry = next(
-                    (
-                        candidate
-                        for candidate in self._retained.values()
-                        if candidate.run_id == target_id
-                    ),
-                    None,
-                )
+            entry = self._find_retained_locked(target_id)
             if entry is None:
                 return None
             return dataclasses.replace(entry, messages=copy.deepcopy(entry.messages))
+
+    def retained_run_id(self, target_id: str) -> str | None:
+        """Name a retained child's run without reading its transcript.
+
+        Args:
+            target_id: A retained child's handle id, or its run id.
+
+        Returns:
+            The run id, or ``None`` when nothing is retained or it has none.
+        """
+        with self._lock:
+            entry = self._find_retained_locked(target_id)
+            return None if entry is None else entry.run_id
+
+    def _find_retained_locked(self, target_id: str) -> RetainedTranscript | None:
+        entry = self._retained.get(target_id)
+        if entry is not None:
+            return entry
+        return next(
+            (
+                candidate
+                for candidate in self._retained.values()
+                if candidate.run_id == target_id
+            ),
+            None,
+        )
 
     def get_pruned_identity(self, target_id: str) -> PrunedFleetIdentity | None:
         """Resolve recent pruned identity by handle ID, then run ID.

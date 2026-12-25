@@ -11,9 +11,10 @@ This module admits that one shape only when the replacement rows are the
 current branch's exact saved history: each row's message is the direct parent
 of the next, the last row is the current user, and the oldest row hangs off a
 proven anchor (the last retained saved row, the active conversation memory's
-boundary, or the conversation root). A saved notice (a SYSTEM row) between two
-of them is not history (no request carries it) and is passed over, except the
-notice of an automatic turn, which that turn's request carries. It reads
+boundary, or the conversation root). A saved notice (a SYSTEM row), or a request
+sent to a named agent (TASK-41282), between two of them is not history (no
+request carries it) and is passed over, except the notice of an automatic turn,
+which that turn's request carries. It reads
 messages and memory records only; it writes nothing.
 """
 
@@ -57,11 +58,14 @@ def _conversation_id(
 _PARENTS_SQL = """SELECT id, parent_message_id FROM messages
  WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})"""
 # A notice without metadata, or without an origin, is an ordinary app notice.
-_NOTICE_PARENTS_SQL = (
+_UNSENT_PARENTS_SQL = (
     _PARENTS_SQL
-    + """ AND role = 'system' AND CASE WHEN metadata_json IS NULL THEN 1
-  WHEN json_valid(metadata_json)
-  THEN COALESCE(json_extract(metadata_json, '$.origin'), '') IN ('', 'hook') END"""
+    + """ AND CASE WHEN metadata_json IS NULL THEN role = 'system'
+  WHEN json_valid(metadata_json) THEN CASE role
+   WHEN 'system'
+   THEN COALESCE(json_extract(metadata_json, '$.origin'), '') IN ('', 'hook')
+   WHEN 'user'
+   THEN json_extract(metadata_json, '$.origin') = 'queued_delegation' END END"""
 )
 
 
@@ -72,8 +76,9 @@ def history_parents(
 
     That is its parent, or the first ancestor past the saved notices (SYSTEM
     rows) above it: a run hook's, "Citation repair canceled by user.", and any
-    other but an automatic turn's. No request carries them (ADR-337 amendments
-    2026-11-29 and 2026-12-29).
+    other but an automatic turn's. Requests sent to a named agent are passed
+    over too. No Main request carries either (ADR-337 amendments 2026-11-29,
+    2026-12-23 and 2026-12-29).
 
     Args:
         cursor: Cursor in the caller-owned transaction.
@@ -98,19 +103,19 @@ def history_parents(
     parents = read(_PARENTS_SQL, message_ids)
     if len(parents) != len(set(message_ids)):
         return None
-    # Most parents are among the messages; the others may be notices, and
-    # each round finds the notices directly above the ones it has.
-    notices: dict[str, str | None] = {}
+    # Most parents are among the messages; the others may be unsent rows, and
+    # each round finds the unsent rows directly above the ones it has.
+    unsent: dict[str, str | None] = {}
     above = set(parents.values()) - {None, *parents}
     while above:
-        found = read(_NOTICE_PARENTS_SQL, above)
-        notices |= found
-        above = set(found.values()) - {None, *parents, *notices}
+        found = read(_UNSENT_PARENTS_SQL, above)
+        unsent |= found
+        above = set(found.values()) - {None, *parents, *unsent}
     for message_id, parent in parents.items():
         passed = set()
-        while parent in notices and parent not in passed:  # a cycle proves nothing
+        while parent in unsent and parent not in passed:  # a cycle proves nothing
             passed.add(parent)
-            parent = notices[parent]
+            parent = unsent[parent]
         parents[message_id] = parent
     return parents
 
