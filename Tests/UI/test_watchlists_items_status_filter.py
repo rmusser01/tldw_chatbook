@@ -309,12 +309,14 @@ async def test_ingest_repaints_the_live_row_instead_of_removing_it(request):
         screen._load_items = _no_reload
 
         screen.post_message(IngestRequested(dict(target)))
+        # Wait for the row: the save lands in the database before the repaint.
         for _ in range(60):
-            await pilot.pause()
-            if db.get_item_status(int(target["item_id"])) == "ingested":
+            await pilot.pause(0.05)
+            pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+            if "Ingested · " in _row_texts_by_id(pane).get(str(target["id"]), ""):
                 break
 
-        pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+        assert db.get_item_status(int(target["item_id"])) == "ingested"
         assert len(pane.displayed_items()) == rows_before, (
             "ingesting must not remove the row from a view whose filter includes it"
         )
@@ -350,11 +352,9 @@ async def test_ingest_feedback_toast_never_parses_markup(request):
         target = next(item for item in pane.items if item["title"] == SEEDED["new"])
         screen.post_message(IngestRequested(dict(target)))
         for _ in range(60):
-            await pilot.pause()
-            if db.get_item_status(int(target["item_id"])) == "ingested":
+            await pilot.pause(0.05)
+            if any(message == "Item marked ingested." for message, _ in toasts):
                 break
-        for _ in range(10):
-            await pilot.pause()
 
         matching = [
             kwargs for message, kwargs in toasts if message == "Item marked ingested."
@@ -380,10 +380,11 @@ async def test_an_ingested_item_survives_the_reload_that_follows(request):
         target = next(item for item in pane.items if item["title"] == SEEDED["new"])
         screen.post_message(IngestRequested(dict(target)))
         for _ in range(80):
-            await pilot.pause()
-            if db.get_item_status(int(target["item_id"])) == "ingested":
+            await pilot.pause(0.05)
+            pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
+            if "new" not in {row["status"] for row in pane.displayed_items()}:
                 break
-        for _ in range(40):
+        for _ in range(40):  # Then let the reload that follows settle.
             await pilot.pause()
 
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
@@ -578,7 +579,8 @@ async def test_the_delete_gesture_on_an_item_says_and_does_ignore(request):
         screen.handle_delete_requested(DeleteRequested(dict(target)))
         for _ in range(60):
             await pilot.pause(0.05)
-            if db.get_item_status(raw_ids["new"]) == "ignored":
+            # Sent after the save lands in the database.
+            if any("ignored" in message.lower() for message in toasts):
                 break
         assert dialogs == [], "an item must not be offered a delete dialog"
         assert db.get_item_status(raw_ids["new"]) == "ignored"
