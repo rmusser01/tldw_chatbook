@@ -451,10 +451,14 @@ class StudyQuizzesController:
         )
         self.current_quiz_questions = list(questions)
 
+        if not list_view.is_attached:
+            return
         if not questions:
             await list_view.append(ListItem(Label("No questions in this quiz.")))
         else:
             for question in questions:
+                if not list_view.is_attached:
+                    return
                 label = str(question.get("question_text") or "Untitled question")
                 await list_view.append(ListItem(Label(label, markup=False)))
             list_view.index = 0
@@ -529,6 +533,83 @@ class StudyQuizzesController:
             history_select.value = str(selected_before)
         else:
             history_select.value = str(options[0][1])
+        self._notify_shell_state_changed()
+
+    def confirm_delete_quiz_target(self) -> Optional[str]:
+        """Validate quiz deletion pre-conditions and return the quiz display name."""
+        service = self._scope_service()
+        if service is None:
+            self._notify("Study quizzes backend is unavailable.")
+            return None
+        if self._attempt_active():
+            self._notify("Finish the current attempt before changing quizzes.")
+            return None
+        if not self._scope_is_available():
+            self._notify(self._scope_unavailable_message())
+            return None
+
+        quiz_id = self._selected_quiz_id()
+        if quiz_id is None:
+            self._notify("Select a quiz before deleting it.")
+            return None
+        return self.selected_quiz_label() or "this quiz"
+
+    def confirm_delete_question_target(self) -> Optional[str]:
+        """Validate question deletion pre-conditions and return a display label."""
+        service = self._scope_service()
+        if service is None:
+            self._notify("Study quizzes backend is unavailable.")
+            return None
+        if self._attempt_active():
+            self._notify("Finish the current attempt before changing quizzes.")
+            return None
+        if not self._scope_is_available():
+            self._notify(self._scope_unavailable_message())
+            return None
+
+        quiz_id = self._selected_quiz_id()
+        selected_question = self._selected_question()
+        if quiz_id is None:
+            self._notify("Select a quiz before deleting a question.")
+            return None
+        if selected_question is None:
+            self._notify("Select a question before deleting it.")
+            return None
+        question_id = str(
+            selected_question.get("backing_id") or selected_question.get("id") or ""
+        )
+        if not question_id:
+            self._notify("Selected question is missing an identifier.")
+            return None
+        text = str(selected_question.get("question_text") or "").strip()
+        if len(text) > 80:
+            text = f"{text[:77]}..."
+        return text or "this question"
+
+    def _record_quiz_study_session(self) -> None:
+        screen = getattr(self.window, "screen", None)
+        start_session = getattr(screen, "start_study_session", None)
+        if not callable(start_session):
+            return
+        quiz_name = self.selected_quiz_label() or "Quiz session"
+        start_session(quiz_name, section="quizzes")
+
+    def cancel_attempt(self) -> None:
+        """Abandon the active quiz attempt and unlock quiz editing controls."""
+        if not self._attempt_active():
+            self._notify("No active quiz attempt to cancel.")
+            return
+        self.current_attempt_id = None
+        self.current_attempt_questions = []
+        self.current_attempt_answers = []
+        self.current_question_index = 0
+        try:
+            self.window.query_one("#quiz-answer-input", Input).value = ""
+        except Exception:
+            pass
+        self._set_attempt_question("")
+        self._set_attempt_status("Quiz attempt cancelled.")
+        self._sync_quiz_controls()
         self._notify_shell_state_changed()
 
     async def delete_quiz(self) -> None:
@@ -802,6 +883,7 @@ class StudyQuizzesController:
                 return
 
             self._show_current_question()
+            self._record_quiz_study_session()
             self._sync_quiz_controls()
             self._notify_shell_state_changed()
         finally:
@@ -851,6 +933,7 @@ class StudyQuizzesController:
             self.current_question_index += 1
             answer_widget.value = ""
             self._show_current_question()
+            self._record_quiz_study_session()
             self._sync_quiz_controls()
             self._notify_shell_state_changed()
             return

@@ -10,12 +10,12 @@ from typing import Any, Dict, List, Optional
 
 from loguru import logger
 from rich.markup import escape as escape_markup
-from textual import on
+from textual import events, on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.reactive import reactive
-from textual.widgets import Button
+from textual.widgets import Button, Input, OptionList, Select, TextArea
 
 from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...Constants import LIBRARY_NAV_CONTEXT_MODE, TAB_HOME, TAB_LIBRARY
@@ -94,6 +94,26 @@ class StudyScreen(BaseAppScreen):
     BUNDLED_SCREEN_CSS = """
     StudyScreen #study-section-bar {
         height: auto;
+    }
+
+    StudyScreen .study-section-btn {
+        min-width: 0;
+        width: auto;
+        height: 1;
+        padding: 0;
+        margin-right: 1;
+    }
+
+    StudyScreen .study-section-btn-last {
+        margin-right: 0;
+    }
+
+    StudyScreen .study-section-placeholder {
+        color: $text-muted;
+    }
+
+    StudyScreen .study-section-placeholder.-primary {
+        color: $text;
     }
     """
 
@@ -218,42 +238,50 @@ class StudyScreen(BaseAppScreen):
                 yield Button(
                     "Dashboard",
                     id="view-dashboard-btn",
+                    classes="study-section-btn",
                     variant="primary",
                     tooltip=self._SECTION_TOOLTIPS["dashboard"],
                 )
                 yield Button(
-                    "Paths",
-                    id="view-structured-btn",
-                    tooltip=self._SECTION_TOOLTIPS["paths"],
-                )
-                yield Button(
                     "Flashcards",
                     id="view-flashcards-btn",
+                    classes="study-section-btn",
                     tooltip=self._SECTION_TOOLTIPS["flashcards"],
                 )
                 yield Button(
                     "Quizzes",
                     id="view-quizzes-btn",
+                    classes="study-section-btn",
                     tooltip=self._SECTION_TOOLTIPS["quizzes"],
+                )
+                yield Button(
+                    "Paths",
+                    id="view-structured-btn",
+                    classes="study-section-btn study-section-placeholder",
+                    tooltip=self._SECTION_TOOLTIPS["paths"],
                 )
                 yield Button(
                     "Guides",
                     id="view-study-guide-btn",
+                    classes="study-section-btn study-section-placeholder",
                     tooltip=self._SECTION_TOOLTIPS["guides"],
                 )
                 yield Button(
                     "Mindmaps",
                     id="view-mindmaps-btn",
+                    classes="study-section-btn study-section-placeholder",
                     tooltip=self._SECTION_TOOLTIPS["mindmaps"],
                 )
                 yield Button(
                     "Course",
                     id="view-course-btn",
+                    classes="study-section-btn study-section-placeholder",
                     tooltip=self._SECTION_TOOLTIPS["course"],
                 )
                 yield Button(
                     "Map",
                     id="view-learning-map-btn",
+                    classes="study-section-btn study-section-placeholder study-section-btn-last",
                     tooltip=self._SECTION_TOOLTIPS["learning_map"],
                 )
             yield self.study_dashboard
@@ -553,8 +581,17 @@ class StudyScreen(BaseAppScreen):
             button.variant = "primary" if section == self.current_section else "default"
 
     def watch_current_section(self, old_section: str, new_section: str) -> None:
-        del old_section, new_section
         self._apply_section_layout()
+        if (
+            new_section == "dashboard"
+            and old_section != "dashboard"
+            and self.is_mounted
+        ):
+            self.run_exclusive_worker(
+                self._refresh_dashboard_snapshot(),
+                group="study-refresh-dashboard",
+                exit_on_error=False,
+            )
 
     def watch_current_study_session(
         self,
@@ -1415,6 +1452,72 @@ class StudyScreen(BaseAppScreen):
             await study_window.initialize()
         self._apply_pending_section_handoff()
         self.sync_shell_from_window()
+        if self.is_mounted:
+            self.call_after_refresh(self._focus_primary_study_control)
+
+    def _focus_primary_study_control(self) -> None:
+        """Move focus off top-level nav chrome onto the primary Study control."""
+        if not self.is_mounted or not self.is_current:
+            return
+        focused = getattr(self.app, "focused", None)
+        focused_id = str(getattr(focused, "id", "") or "")
+        if focused is not None and not focused_id.startswith("nav-"):
+            return
+
+        if self.current_section == "dashboard":
+            candidates = (
+                "#study-open-flashcards",
+                "#view-dashboard-btn",
+            )
+        elif self.current_section == "flashcards":
+            candidates = (
+                "#deck-select",
+                "#new-deck-name-input",
+                "#view-flashcards-btn",
+            )
+        elif self.current_section == "quizzes":
+            candidates = (
+                "#quiz-select",
+                "#new-quiz-name-input",
+                "#view-quizzes-btn",
+            )
+        else:
+            candidates = ("#view-dashboard-btn",)
+
+        for selector in candidates:
+            try:
+                target = self.query_one(selector)
+            except Exception:
+                continue
+            if target.display and not target.disabled and target.can_focus:
+                target.focus()
+                return
+
+    def on_key(self, event: events.Key) -> None:
+        """Handle flashcards review keyboard shortcuts when no text/select widget is focused."""
+        if self.current_section != "flashcards" or not self.is_current:
+            return
+        study_window = self.study_window_widget
+        if (
+            study_window is None
+            or not study_window.display
+            or study_window.current_view != "flashcards"
+        ):
+            return
+        focused = getattr(self.app, "focused", None)
+        if isinstance(focused, (Input, TextArea, Select, OptionList)):
+            return
+
+        controller = study_window.flashcards_controller
+        if event.key == "space" and controller.can_reveal_answer():
+            controller.show_answer()
+            event.prevent_default()
+            event.stop()
+            return
+        if event.key in {"0", "1", "2", "3", "4", "5"} and controller.can_submit_rating():
+            study_window.submit_flashcard_rating(int(event.key))
+            event.prevent_default()
+            event.stop()
 
     async def on_screen_suspend(self) -> None:
         """Save state when screen is suspended (navigated away)."""
@@ -1444,6 +1547,8 @@ class StudyScreen(BaseAppScreen):
                 await study_window.restore_session(self.current_study_session)
         self._apply_pending_section_handoff()
         self.sync_shell_from_window()
+        if self.is_mounted:
+            self.call_after_refresh(self._focus_primary_study_control)
 
     async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
         normalized_backend = str(runtime_backend or "").strip().lower()
@@ -1644,10 +1749,6 @@ class StudyScreen(BaseAppScreen):
 
         async def start_and_sync() -> None:
             await study_window.quizzes_controller.start_attempt()
-            quiz_name = (
-                study_window.quizzes_controller.selected_quiz_label() or "Quiz session"
-            )
-            self._record_study_session(section="quizzes", topic=quiz_name)
             self.sync_shell_from_window()
 
         self.run_worker(start_and_sync(), group="study-shell-start-quiz")

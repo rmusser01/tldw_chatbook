@@ -992,6 +992,63 @@ class StudyFlashcardsController:
         )
         self.reset_review_panel(message)
 
+    def confirm_delete_selected_card_target(self) -> Optional[str]:
+        """Validate card deletion pre-conditions and return a display label."""
+        service = self._scope_service()
+        self._reconcile_live_selection_state()
+        selected_card = self.selected_card_record
+        if service is None or selected_card is None or not self._scope_is_available():
+            return None
+        front = str(selected_card.get("front") or "").strip()
+        if len(front) > 80:
+            front = f"{front[:77]}..."
+        return front or "this flashcard"
+
+    def confirm_delete_selected_deck_target(self) -> Optional[str]:
+        """Validate deck deletion pre-conditions and return the deck display name."""
+        service = self._scope_service()
+        self._reconcile_live_selection_state()
+        selected_deck = self.selected_deck_record
+        if service is None or selected_deck is None or not self._scope_is_available():
+            return None
+        if self._current_mode() == "server":
+            return None
+        name = str(selected_deck.get("name") or "").strip()
+        return name or "this deck"
+
+    def can_reveal_answer(self) -> bool:
+        """Return True when an active review card's answer can be revealed."""
+        if not self.current_review_card or not self._review_panel_is_live():
+            return False
+        try:
+            show_button = self.window.query_one("#show-answer-button", Button)
+            back_widget = self.window.query_one("#review-back", Static)
+        except Exception:
+            return False
+        return not show_button.disabled and not back_widget.display
+
+    def can_submit_rating(self) -> bool:
+        """Return True when the active review card's answer is revealed and ratable."""
+        if not self.current_review_card or not self._review_panel_is_live():
+            return False
+        try:
+            back_widget = self.window.query_one("#review-back", Static)
+            rating_button = self.window.query_one("#review-rating-0", Button)
+        except Exception:
+            return False
+        return bool(back_widget.display) and not rating_button.disabled
+
+    def _record_flashcards_study_session(self) -> None:
+        screen = getattr(self.window, "screen", None)
+        start_session = getattr(screen, "start_study_session", None)
+        if not callable(start_session):
+            return
+        deck_record = self._selected_deck_record()
+        deck_name = (
+            str((deck_record or {}).get("name") or "").strip() or "Flashcards review"
+        )
+        start_session(deck_name, section="flashcards")
+
     async def start_review(self) -> None:
         if not self._scope_is_available():
             return
@@ -1007,6 +1064,8 @@ class StudyFlashcardsController:
             self._notify("Select a deck before starting review.")
             return
         await self._load_next_review_candidate(deck_id=deck_id)
+        if self.current_review_card is not None:
+            self._record_flashcards_study_session()
 
     def show_answer(self) -> None:
         if not self.current_review_card:
