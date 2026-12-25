@@ -1776,3 +1776,114 @@ async def test_pointer_selects_then_double_click_and_enter_activate_exact_row() 
         await pilot.press("space")
         await pilot.pause()
         assert opened[-1] == second.character_row.target
+
+
+def _revisioned_controller(**overrides):
+    """A controller whose fake database revision a test can move."""
+    revision = [7]
+    database = SimpleNamespace(
+        get_local_authority_id=lambda: "authority",
+        get_character_conversation_search_revision=lambda: revision[0],
+    )
+    return _controller(database_accessor=lambda: database, **overrides), revision
+
+
+@pytest.mark.asyncio
+async def test_background_refresh_reruns_the_open_search_and_keeps_browse_position() -> (
+    None
+):
+    """A reload while a finished search shows used to drop query and rows."""
+    controller, revision = _revisioned_controller()
+    await controller.refresh()
+    key = _groups()[1].key
+    controller.toggle_group(key)
+    focus = ConsoleCharacterFocusIdentity("group", group_key=key)
+    controller.capture_browse(focus=focus, scroll_offset=6)
+    await controller.search("needle")
+    _Service.search_calls.clear()
+
+    revision[0] = 8
+    assert await controller.refresh_if_scope_changed()
+
+    assert controller.state.query == "needle"
+    assert len(controller.state.search_rows) == 8
+    # Read again for the new revision: activation admits a row by this exact
+    # revision, so older rows must never be published under it.
+    assert _Service.search_calls == [("needle", CONSOLE_CHARACTER_SEARCH_LIMIT)]
+    assert controller.state.data_revision == 8
+    assert controller.state.phase is ConsoleCharacterOperationPhase.IDLE
+
+    await controller.search("")
+    assert controller.state.search_rows == ()
+    assert controller.state.expanded_key == key
+    assert controller.state.restore_focus == focus
+    assert controller.state.restore_scroll_offset == 6
+
+
+@pytest.mark.asyncio
+async def test_background_refresh_offers_retry_while_the_keyword_index_rebuilds() -> (
+    None
+):
+    status = [CharacterKeywordIndexStatus.READY]
+
+    class RebuildingService(_Service):
+        def keyword_search(self, query, *, limit):
+            return replace(
+                super().keyword_search(query, limit=limit), keyword_status=status[0]
+            )
+
+    controller, revision = _revisioned_controller(service_factory=RebuildingService)
+    await controller.refresh()
+    await controller.search("needle")
+
+    status[0] = CharacterKeywordIndexStatus.BUILDING
+    revision[0] = 8
+    assert await controller.refresh_if_scope_changed()
+
+    assert controller.state.query == "needle"
+    assert controller.state.search_rows == ()
+    assert controller.state.error == "Character chat search is rebuilding · Retry"
+
+
+@pytest.mark.asyncio
+async def test_background_refresh_keeps_the_search_box_text_focus_and_cursor() -> None:
+    controller, revision = _revisioned_controller()
+    app = _CharacterIdentityApp(controller)
+
+    async def settled(query: str) -> None:
+        for _ in range(100):
+            await pilot.pause(0.02)
+            state = controller.state
+            widget = app.screen.query_one(ConsoleCharacterContext)
+            if (
+                state.query == query
+                and state.phase is ConsoleCharacterOperationPhase.IDLE
+                and state.groups
+                and not widget._render_tasks
+                and app.focused in widget.query(Input)
+            ):
+                return
+        raise AssertionError(
+            f"did not settle on {query!r}: query={controller.state.query!r} "
+            f"phase={controller.state.phase} focused={app.focused!r}"
+        )
+
+    async with app.run_test(size=(80, 45)) as pilot:
+        await settled("")  # the mount focuses the search box
+        await pilot.press("n")
+        await settled("n")
+        await pilot.press("e")
+        await settled("ne")
+        await pilot.press("space")  # the query is trimmed; the box is not
+        await settled("ne")
+
+        revision[0] = 8
+        assert await controller.refresh_if_scope_changed()
+        await settled("ne")
+        await pilot.pause()
+
+        assert app.screen.query_one("#console-character-search", Input).value == "ne "
+        assert len(app.screen.query(".console-character-search-row")) == 8
+
+        await pilot.press("e")
+        await settled("ne e")
