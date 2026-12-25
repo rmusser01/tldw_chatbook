@@ -382,7 +382,11 @@ async def test_an_ingested_item_survives_the_reload_that_follows(request):
         for _ in range(80):
             await pilot.pause(0.05)
             pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-            if "new" not in {row["status"] for row in pane.displayed_items()}:
+            if "ingested" in {
+                row["status"]
+                for row in pane.displayed_items()
+                if row["title"] == SEEDED["new"]
+            }:
                 break
         for _ in range(40):  # Then let the reload that follows settle.
             await pilot.pause()
@@ -620,7 +624,10 @@ async def test_the_open_item_survives_a_reload_under_a_narrow_filter(request):
         for _ in range(60):
             await pilot.pause(0.05)
             pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
-            if [row for row in pane.items if row.get("status") == "new"]:
+            # An open made while the filter's reload is running can be dropped.
+            if not screen._items_page_loading and {
+                row.get("status") for row in pane.items
+            } == {"new"}:
                 break
         assert [row["title"] for row in pane.displayed_items()] == [SEEDED["new"]]
 
