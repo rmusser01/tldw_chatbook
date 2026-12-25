@@ -34,6 +34,8 @@ Both were found by reading the code during the review of PR 4404.
 - [x] #2 Retry after a failed open loads the workflows and shows no error
 - [x] #3 Retry leaves exactly one drafts subscription, also when it is pressed twice
 - [x] #4 A test for each bug fails without the fix and passes with it
+- [x] #5 Every failed open is reported again and leaves Retry usable, also when the failure is in building the panes
+- [x] #6 Pressing Retry shows that the reload has started
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -56,6 +58,9 @@ Both bugs were reproduced before the fix.
 - **Retry.** `on_mount` stopped being async in TASK-34964, but the button handler still passed its result to `_start`, which awaited `None`. The handler now only calls `on_mount()`.
 - **Subscriptions.** A second Retry press replaces the first reload, because the mount worker is exclusive. Once a controller exists, Retry takes the ordinary `_retry` path, which does not subscribe, so there is never a second subscription.
 - **Why a flag and not a query for `#workflow-panes`.** Containers mount their own children after they are mounted themselves, so the panes container can exist before the panes and selector buttons in it.
+
+- **After review.** If building the panes itself failed, the old content was already gone, so the screen stayed blank without Retry and the next resize could still close the app. The failure path now drops the controller and puts the Retry view back. Retry also shows "Loading local definitions…" at once, because a second failure writes the same text as the first and looked like a dead button.
+- **Test trap.** Textual ignores clicks on a button for 0.2 s after a press, so two quick `pilot.click` calls send one press. The first version of the double-press test passed without testing anything; it now counts the opens.
 
 F6 was not in the original report. It has the same cause and failed the same way in the test, so it is fixed here.
 

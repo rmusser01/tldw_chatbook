@@ -187,19 +187,21 @@ class WorkflowsScreen(BaseAppScreen):
         try:
             await ensure()
             self._building_panes = True
-            try:
-                self.controller = WorkflowsController(
-                    self.app_instance.workflow_documents,
-                    self.app_instance.workflow_drafts,
-                )
-                await self.recompose()
-            finally:
-                self._building_panes = False
+            self.controller = WorkflowsController(
+                self.app_instance.workflow_documents, self.app_instance.workflow_drafts
+            )
+            await self.recompose()
         except Exception:  # noqa: BLE001 -- bounded setup failure keeps Retry available
+            if self.controller is not None:
+                # The build removed the old content: put the Retry view back.
+                self.controller = None
+                await self.recompose()
             self.query_one("#workflow-draft-status", Static).update(
                 "Local authoring could not open. Retry to open the same store."
             )
             self.query_one("#workflow-retry-save", Button).disabled = False
+        finally:
+            self._building_panes = False
 
     def on_unmount(self):
         if self._release:
@@ -1410,8 +1412,12 @@ class WorkflowsScreen(BaseAppScreen):
         if self.controller is None:
             if event.button.id == "workflow-retry-save":
                 event.stop()
-                # Its exclusive worker replaces a reload already under way.
-                self.on_mount()
+                if not self._building_panes:
+                    self.query_one("#workflow-draft-status", Static).update(
+                        "Loading local definitions…"
+                    )
+                    # Its exclusive worker replaces an open already under way.
+                    self.on_mount()
             return
         identifier = event.button.id
         if not identifier or not identifier.startswith("workflow-"):

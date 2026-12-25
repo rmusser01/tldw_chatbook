@@ -4,23 +4,28 @@ import asyncio
 
 import pytest
 from textual.css.query import NoMatches
+from textual.widgets import Button
 
 from Tests.UI.test_workflows_editor import WorkflowEditorHarness, painted_text
+from tldw_chatbook.UI.Workflows_Modules.editor import WorkflowEditor
+
+OPEN_FAILED = "Local authoring could not open"
+WAIT_SECONDS = 30
 
 
 class FirstVisitHarness(WorkflowEditorHarness):
     """Supplies the authoring services on demand, as the app does."""
 
-    def __init__(self, tmp_path):
+    def __init__(self, tmp_path, *, failures=0):
         super().__init__(tmp_path)
         self._services = self.workflow_documents, self.workflow_drafts
         self.workflow_documents = self.workflow_drafts = None
-        self.opening = asyncio.Event()
         self.may_open = asyncio.Event()
-        self.failures = 0
+        self.opens = 0
+        self.failures = failures
 
     async def ensure_workflow_authoring(self):
-        self.opening.set()
+        self.opens += 1
         await self.may_open.wait()
         if self.failures:
             self.failures -= 1
@@ -28,38 +33,63 @@ class FirstVisitHarness(WorkflowEditorHarness):
         self.workflow_documents, self.workflow_drafts = self._services
 
     async def on_unmount(self):
-        await self._services[1].close()
-        self.db.close()
+        # Textual runs the parent's handler next; it closes both services.
+        self.workflow_documents, self.workflow_drafts = self._services
 
 
 async def wait_until(pilot, condition):
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(WAIT_SECONDS):
         while not condition():
             await pilot.pause(0.01)
 
 
-async def loaded(screen, pilot):
+async def press_retry(harness, pilot):
+    # Textual ignores a click while the button still shows its last press.
+    button = harness.screen.query_one("#workflow-retry-save", Button)
+    await wait_until(pilot, lambda: not button.has_class("-active"))
+    assert await pilot.click(button)
+
+
+async def assert_loaded_once(harness, pilot):
+    screen = harness.screen
     await wait_until(pilot, lambda: screen._loaded)
-    await pilot.pause()
+    await harness.workers.wait_for_complete()
+    await wait_until(pilot, lambda: screen.query_one(WorkflowEditor).draft)
+    assert screen._error == ""
+    assert "operation failed" not in painted_text(screen)
+    assert screen.controller.drafts._listeners == [screen._owner_changed]
+
+
+async def hold_build(harness, pilot, monkeypatch):
+    """Stop the rebuild after the old content is gone; return its release."""
+    await wait_until(pilot, lambda: harness.opens)
+    screen = harness.screen
+    removed, may_mount = asyncio.Event(), asyncio.Event()
+    mount_all = screen.mount_all
+
+    async def held_mount_all(widgets):
+        removed.set()
+        await may_mount.wait()
+        await mount_all(widgets)
+
+    monkeypatch.setattr(screen, "mount_all", held_mount_all)
+    harness.may_open.set()
+    await asyncio.wait_for(removed.wait(), WAIT_SECONDS)
+    assert screen.controller is not None
+    assert not screen.query("#workflow-panes")
+    return may_mount
 
 
 @pytest.mark.bootstrap_profile
-@pytest.mark.parametrize("act", ["on_resize", "action_focus_next_workbench_pane"])
-async def test_layout_requests_wait_for_the_first_visits_panes(
-    tmp_path, monkeypatch, act
+async def test_resize_while_panes_are_built_applies_to_the_finished_panes(
+    tmp_path, monkeypatch
 ):
     harness = FirstVisitHarness(tmp_path)
     async with harness.run_test(size=(160, 48)) as pilot:
-        await asyncio.wait_for(harness.opening.wait(), 10)
+        may_mount = await hold_build(harness, pilot, monkeypatch)
         screen = harness.screen
-        removed, may_mount = asyncio.Event(), asyncio.Event()
-        mount_all, layout_panes = screen.mount_all, screen._layout_panes
+        layout_panes = screen._layout_panes
         laid_out, errors = asyncio.Event(), []
-
-        async def held_mount_all(widgets):
-            removed.set()
-            await may_mount.wait()
-            await mount_all(widgets)
 
         def recorded_layout():
             try:
@@ -68,64 +98,98 @@ async def test_layout_requests_wait_for_the_first_visits_panes(
                 errors.append(error)
             laid_out.set()
 
-        monkeypatch.setattr(screen, "mount_all", held_mount_all)
         monkeypatch.setattr(screen, "_layout_panes", recorded_layout)
-        harness.may_open.set()
-        await asyncio.wait_for(removed.wait(), 10)
         try:
-            assert screen.controller is not None
-            assert not screen.query("#workflow-panes")
-            getattr(screen, act)()
-            if act == "on_resize":
-                await asyncio.wait_for(laid_out.wait(), 10)
+            await pilot.resize_terminal(100, 28)
+            await asyncio.wait_for(laid_out.wait(), WAIT_SECONDS)
         finally:
             may_mount.set()
         assert not errors
-        await loaded(screen, pilot)
-        # The mount load's own pass still lays the finished panes out.
-        await wait_until(
-            pilot, lambda: not screen.query_one("#workflow-selectors").display
-        )
+        await wait_until(pilot, lambda: screen._loaded)
+        await wait_until(pilot, lambda: screen.has_class("workflow-short"))
         assert not errors
+        assert not screen.query_one("#workflows-library").display
+        assert screen.query_one("#workflow-selectors").display
 
 
 @pytest.mark.bootstrap_profile
-async def test_retry_after_a_failed_open_loads_without_a_false_error(tmp_path):
+async def test_f6_while_panes_are_built_does_nothing(tmp_path, monkeypatch):
     harness = FirstVisitHarness(tmp_path)
-    harness.failures = 1
-    harness.may_open.set()
     async with harness.run_test(size=(160, 48)) as pilot:
-        await wait_until(
-            pilot,
-            lambda: "Local authoring could not open" in painted_text(harness.screen),
-        )
-        screen = harness.screen
-        assert await pilot.click("#workflow-retry-save")
-        await loaded(screen, pilot)
-        await harness.workers.wait_for_complete()
-        await pilot.pause()
-        assert screen._error == ""
-        assert "operation failed" not in painted_text(screen)
-        assert screen.controller.drafts._listeners == [screen._owner_changed]
+        may_mount = await hold_build(harness, pilot, monkeypatch)
+        try:
+            harness.screen.action_focus_next_workbench_pane()
+        finally:
+            may_mount.set()
+        await assert_loaded_once(harness, pilot)
 
 
 @pytest.mark.bootstrap_profile
-async def test_second_retry_press_restarts_the_open_and_subscribes_once(tmp_path):
+async def test_retry_handled_while_panes_are_built_loads_once(tmp_path, monkeypatch):
     harness = FirstVisitHarness(tmp_path)
-    harness.failures = 1
+    async with harness.run_test(size=(160, 48)) as pilot:
+        may_mount = await hold_build(harness, pilot, monkeypatch)
+        try:
+            harness.screen.workflow_button(
+                Button.Pressed(Button(id="workflow-retry-save"))
+            )
+            await asyncio.sleep(0.2)
+        finally:
+            may_mount.set()
+        await assert_loaded_once(harness, pilot)
+
+
+@pytest.mark.bootstrap_profile
+async def test_each_failed_open_is_reported_and_the_next_retry_loads(tmp_path):
+    harness = FirstVisitHarness(tmp_path, failures=2)
     harness.may_open.set()
     async with harness.run_test(size=(160, 48)) as pilot:
-        await wait_until(
-            pilot,
-            lambda: "Local authoring could not open" in painted_text(harness.screen),
-        )
-        screen = harness.screen
+        await wait_until(pilot, lambda: OPEN_FAILED in painted_text(harness.screen))
         harness.may_open.clear()
-        assert await pilot.click("#workflow-retry-save")
-        assert await pilot.click("#workflow-retry-save")
+        await press_retry(harness, pilot)
+        # The press is acknowledged, so a repeated failure is not mistaken
+        # for a dead button.
+        await wait_until(pilot, lambda: "Loading local" in painted_text(harness.screen))
         harness.may_open.set()
-        await loaded(screen, pilot)
+        await wait_until(pilot, lambda: OPEN_FAILED in painted_text(harness.screen))
+        assert harness.opens == 2
+        await press_retry(harness, pilot)
+        await assert_loaded_once(harness, pilot)
+
+
+@pytest.mark.bootstrap_profile
+async def test_second_retry_press_replaces_the_first_open(tmp_path):
+    harness = FirstVisitHarness(tmp_path, failures=1)
+    harness.may_open.set()
+    async with harness.run_test(size=(160, 48)) as pilot:
+        await wait_until(pilot, lambda: OPEN_FAILED in painted_text(harness.screen))
+        harness.may_open.clear()
+        for opens in (2, 3):
+            await press_retry(harness, pilot)
+            await wait_until(pilot, lambda opens=opens: harness.opens == opens)
+        harness.may_open.set()
+        await assert_loaded_once(harness, pilot)
+
+
+@pytest.mark.bootstrap_profile
+async def test_failed_pane_build_offers_retry_and_survives_resize(
+    tmp_path, monkeypatch
+):
+    harness = FirstVisitHarness(tmp_path)
+    async with harness.run_test(size=(160, 48)) as pilot:
+        await wait_until(pilot, lambda: harness.opens)
+        screen = harness.screen
+        mount_all = screen.mount_all
+
+        def failing_mount_all(widgets):
+            monkeypatch.setattr(screen, "mount_all", mount_all)
+            raise RuntimeError("pane build failed")
+
+        monkeypatch.setattr(screen, "mount_all", failing_mount_all)
+        harness.may_open.set()
         await harness.workers.wait_for_complete()
-        await pilot.pause()
-        assert screen._error == ""
-        assert screen.controller.drafts._listeners == [screen._owner_changed]
+        screen._layout_panes()
+        screen.action_focus_next_workbench_pane()
+        await wait_until(pilot, lambda: OPEN_FAILED in painted_text(screen))
+        await press_retry(harness, pilot)
+        await assert_loaded_once(harness, pilot)
