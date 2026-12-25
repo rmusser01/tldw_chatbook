@@ -19,7 +19,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-A Console send can be refused with "Chat or settings changed while preparing Send. Your draft was kept; send again." although the user changed nothing. The app builds its plugin service the first time something reads it. If that happens while a send is capturing its configuration, the send takes the new service for a changed source. Opening the Inspector's Tools section just before the first send of a run is enough. Found while investigating TASK-49013; it is not the known cause of that CI failure.
+A Console send can be refused with "Chat or settings changed while preparing Send. Your draft was kept; send again." although the user changed nothing. The app builds its plugin service the first time something reads it. If that happens while a send is capturing its configuration, the send takes the new service for a changed source. Opening the Inspector's Tools section just before the first send of a run is enough. Found while investigating a CI failure (https://github.com/rmusser01/tldw_chatbook/pull/4428); it is not the known cause of that failure.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -52,11 +52,13 @@ Pointing at Send does not cause it. Working out the price does read the service,
 
 **Cause.** A capture records its sources without building any (`_ready_published_plugin`), then reads them again and compares. A service that did not exist at the first read and did at the second counted as a changed source.
 
-**Fix.** `_source_references` takes the earlier read (`_captured`). If that had no plugin service and the current one is the app's own, the plugin source is unchanged. All five places that read again pass it. The skill trust service already had this rule. A replaced service, or one the app did not build, still refuses the send. The change is in `Chat/console_configuration_preparation.py`.
+**Fix.** `_source_references` takes the earlier read (`_captured`). If that had no plugin service and the current one is the stock service the app has published, the plugin source is unchanged. All five places that read again pass it. The skill trust service already had this rule, stock type included. A replaced service that the capture had recorded, one the app did not publish, or one of another type still refuses the send. A capture that recorded no service accepts whichever stock service the app holds by then, because it used none. The change is in `Chat/console_configuration_preparation.py`.
 
 Building the service before every capture was rejected: it would do that work on the UI loop, and `test_exact_stock_cold_plugin_factory_is_not_called_for_published_read` pins that a capture never builds it.
 
-**Tests.** `test_the_first_plugin_build_during_a_send_does_not_refuse_it` (mounted, both routes) and the `first_build` cases of `test_only_the_apps_first_plugin_build_may_happen_during_a_capture` fail on the old code and pass now. The `replaced` and `foreign` cases pass on both. The affected suites had other failures on a heavily loaded machine; each failing test was run again on the old and the new code, and none failed only on the new code.
+**Tests.** `test_the_first_plugin_build_during_a_send_does_not_refuse_it` (mounted, both routes) and the `first_build` cases of three capture-level tests fail on the old code and pass now. The capture-level tests cover all five places that read again; with the argument removed at one of the three that the first version left untested, its test fails. The `replaced`, `foreign` and `not_stock` cases are refused on both. The affected suites had other failures on a heavily loaded machine; each failing test was run again on the old and the new code, and none failed only on the new code.
 
-Not checked in a live terminal session. The cause of TASK-49013 is still unknown.
+The mounted test waits for the rail toggles to be saved before it sends. A config save that lands while a send is prepared refuses that send too, which is a separate defect (https://github.com/rmusser01/tldw_chatbook/pull/4429). Until that is fixed, toggling Tools and pressing Enter at once can still be refused by the save.
+
+Not checked in a live terminal session. The cause of the CI failure named above is still unknown.
 <!-- SECTION:NOTES:END -->

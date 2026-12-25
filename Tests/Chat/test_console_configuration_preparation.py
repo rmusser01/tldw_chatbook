@@ -594,8 +594,23 @@ def _cold_plugin_stack(case, tmp_path, monkeypatch):
     return local, service
 
 
+def _change_plugin_service(case, local, service, change):
+    if change == "first_build":
+        assert local.plugin_service is case.app._plugin_service is not None
+    elif change == "replaced":
+        local._plugin_service = case.app._plugin_service = service("replacement")
+    elif change == "foreign":
+        local._plugin_service = service("foreign")
+    else:
+        assert change == "not_stock"
+        case.app._plugin_service = SimpleNamespace(capture_maximum=dict)
+
+
+_PLUGIN_CHANGES = ["first_build", "replaced", "foreign", "not_stock"]
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("change", ["first_build", "replaced", "foreign"])
+@pytest.mark.parametrize("change", _PLUGIN_CHANGES)
 @pytest.mark.parametrize("route", ["capture", "received"])
 async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
     runtime_case, tmp_path, monkeypatch, route, change
@@ -604,8 +619,8 @@ async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
 
     Opening the Inspector's Tools section builds the service. During a send's
     capture that changed the recorded source from ``None`` to an object, so the
-    send was refused as "Chat or settings changed". Another service in place of a recorded one, or one the app did
-    not build, still refuses.
+    send was refused as "Chat or settings changed". Another service in place of
+    a recorded one, or one the app did not build, still refuses.
     """
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.Chat.console_configuration_preparation import (
@@ -622,12 +637,7 @@ async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
 
     def change_the_service():
         changed.append(True)
-        if change == "first_build":
-            assert local.plugin_service is case.app._plugin_service is not None
-        elif change == "replaced":
-            local._plugin_service = case.app._plugin_service = service("replacement")
-        else:
-            local._plugin_service = service("foreign")
+        _change_plugin_service(case, local, service, change)
 
     async def capture():
         if route == "received":
@@ -645,7 +655,7 @@ async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
 
         def require_current():
             checks.append(True)
-            if len(checks) == 3:  # the first native read has been issued
+            if len(checks) == 3:  # the first native read is about to be issued
                 change_the_service()
 
         return await capture_console_turn_configuration_owned(
@@ -667,6 +677,141 @@ async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
     else:
         with pytest.raises(RecoveryRequired, match="console_snapshot_owner_changed"):
             await capture()
+    assert changed == [True]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", _PLUGIN_CHANGES)
+async def test_a_finished_capture_still_matches_after_the_first_plugin_build(
+    runtime_case, tmp_path, monkeypatch, change
+):
+    """TASK-49240: admission compares the finished capture with its sources."""
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        original_mcp_capture_matches,
+    )
+
+    case = runtime_case
+    local, service = _cold_plugin_stack(case, tmp_path, monkeypatch)
+    if change == "replaced":
+        assert local.plugin_service is not None
+    captured = await case.controller.capture_turn_configuration_snapshot(
+        case.session.id
+    )
+
+    def matches():
+        return original_mcp_capture_matches(
+            case.controller,
+            case.session,
+            captured,
+            pending=captured.mcp_capture_pending,
+        )
+
+    assert matches()
+    _change_plugin_service(case, local, service, change)
+    assert matches() is (change == "first_build")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["first_build", "foreign"])
+@pytest.mark.parametrize("step", ["projecting", "prepared"])
+async def test_a_managed_skill_context_survives_only_the_first_plugin_build(
+    runtime_case, tmp_path, monkeypatch, step, change
+):
+    """TASK-49240: a send with managed skills re-reads its sources twice more.
+
+    Once while the captured catalog is projected, and once when the prepared
+    context is used. Only the trust initializer and the catalog's own checks
+    are stubbed; the source reads and comparisons are the real ones.
+    """
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat import console_configuration_capture as skill_capture
+    from tldw_chatbook.Chat import console_configuration_preparation as preparation
+    from tldw_chatbook.Chat.console_turn_context import _freeze
+
+    case = runtime_case
+    owners = (case.app, case.store, case.controller)
+    local, service = _cold_plugin_stack(case, tmp_path, monkeypatch)
+    trust = SimpleNamespace()
+    local._trust_service = trust
+    monkeypatch.setattr(case.app, "_local_skill_trust_service", trust, raising=False)
+
+    async def ensure_trust(**_kwargs):
+        return trust
+
+    monkeypatch.setattr(
+        case.app, "ensure_local_skill_trust_service", ensure_trust, raising=False
+    )
+    monkeypatch.setattr(
+        preparation, "_require_skill_catalog_current", lambda *_args, **_kwargs: None
+    )
+    monkeypatch.setattr(
+        preparation, "standard_console_configuration_sources", lambda *_a, **_k: True
+    )
+    project = skill_capture._capture_skill_context_from_records
+    changed = []
+
+    def change_the_service():
+        changed.append(True)
+        _change_plugin_service(case, local, service, change)
+
+    def change_then_project(*args, **kwargs):
+        if step == "projecting":
+            change_the_service()
+        return project(*args, **kwargs)
+
+    monkeypatch.setattr(
+        skill_capture, "_capture_skill_context_from_records", change_then_project
+    )
+    selection = _selection(case)
+    receipt = preparation.ConsoleReceivedConfigurationPreparation(
+        *owners,
+        case.session,
+        (),
+        None,
+        None,
+        None,
+        SimpleNamespace(app=case.app, local=local),
+    )
+    reads = case.controller._preparation_reads
+    catalog = preparation.ConsoleSkillCatalogRead(
+        receipt,
+        case.session.id,
+        "turn",
+        selection.skill_workspace_id,
+        _freeze({}),
+        None,
+        False,
+        lambda: None,
+        reads,
+        (),
+    )
+    record = SimpleNamespace(
+        session_id=case.session.id,
+        store=case.store,
+        received_intent=SimpleNamespace(turn_id="turn", selection=selection),
+    )
+    monkeypatch.setattr(
+        case.controller,
+        "_hooks_v2_runtime",
+        SimpleNamespace(_turn_custody={"turn": record}),
+    )
+
+    async def prepare():
+        prepared = await preparation.finish_console_skill_catalog_owned(
+            catalog, reads=reads, require_current=lambda: None
+        )
+        assert prepared.trust_refs.plugin is None
+        if step == "prepared":
+            change_the_service()
+        preparation.require_prepared_skill_context(
+            prepared, *owners, session_id=case.session.id, selection=selection
+        )
+
+    if change == "first_build":
+        await prepare()
+    else:
+        with pytest.raises(RecoveryRequired, match="console_snapshot_owner_changed"):
+            await prepare()
     assert changed == [True]
 
 

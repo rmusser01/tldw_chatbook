@@ -1343,6 +1343,18 @@ async def test_the_first_plugin_build_during_a_send_does_not_refuse_it(
                 timeout=30.0,
                 what="opening Tools did not read the Tools inventory",
             )
+            # Both toggles save the rail on a worker, and a config save landing
+            # during the send refuses it for a reason of its own.
+            await _until(
+                h.pilot,
+                lambda: all(
+                    worker.is_finished
+                    for worker in h.console.workers
+                    if worker.name == "_save_console_rail_preferences"
+                ),
+                timeout=30.0,
+                what="the Inspector's rail state was not saved",
+            )
             local = h.console.app_instance._skills_scope_service.local_service
             assert local._plugin_service is None
             read = preparation.run_preparation_read

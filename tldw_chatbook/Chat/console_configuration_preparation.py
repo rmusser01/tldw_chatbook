@@ -272,7 +272,9 @@ def _source_references(
 ):
     """Read the sources a capture depends on, without building any of them.
 
-    ``_captured`` is the earlier read this one is compared with.
+    ``_captured`` is the earlier read this one is compared with. The result is
+    then for that comparison only: its ``plugin`` stays ``None`` when the app
+    has published its own stock service since a capture that had none.
     """
     registry = _ready_attribute(
         app, "workspace_registry_service", "_workspace_registry_service"
@@ -301,15 +303,18 @@ def _source_references(
         # initializer's ready publication is not a changed data dependency.
         trust = None
     plugin = _ready_published_plugin(local, app)
-    if (
-        _captured is not None
-        and _captured.plugin is None
-        and plugin is vars(app).get("_plugin_service")
-    ):
-        # The capture read no plugin input. The app's first build of its own
-        # service (the Inspector's Tools inventory) changes nothing it used;
-        # any other service still differs (TASK-49240).
-        plugin = None
+    if plugin is not None and _captured is not None and _captured.plugin is None:
+        from tldw_chatbook.Plugins.service import PluginService
+
+        if (
+            plugin is vars(app).get("_plugin_service")
+            and type(plugin) is PluginService
+            and "capture_maximum" not in vars(plugin)
+        ):
+            # The capture read no plugin input, so a stock service the app has
+            # published since, whoever read it first, changed nothing it used.
+            # Any other service still differs (TASK-49240).
+            plugin = None
     mcp = _ready_attribute(app, "unified_mcp_service")
     if mcp is not None:
         from tldw_chatbook.MCP.console_snapshot import unbound_console_sources
