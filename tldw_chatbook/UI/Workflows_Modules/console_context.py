@@ -11,7 +11,7 @@ from textual.containers import Horizontal, Vertical
 from textual.widgets import Button, Static
 
 from tldw_chatbook.UI.Navigation.screen_state_store import RuntimeIdentity
-from tldw_chatbook.UI.Workflows_Modules.library import compact_button
+from tldw_chatbook.UI.Workflows_Modules.library import compact_button, controls_live
 
 if TYPE_CHECKING:
     from tldw_chatbook.Home.dashboard_state import HomeActiveWorkItem
@@ -85,7 +85,7 @@ class WorkflowConsoleContext(Vertical):
     def apply_context(self, item: HomeActiveWorkItem | None) -> None:
         """Update only stable labels/buttons; draft and focus remain attached."""
         self.item = item
-        if not self.is_mounted:
+        if not controls_live(self):
             return
         status = "No active workflow run"
         if item:

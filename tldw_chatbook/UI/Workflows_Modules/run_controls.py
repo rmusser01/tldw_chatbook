@@ -19,7 +19,11 @@ from tldw_chatbook.Chat.provider_readiness import (
     provider_config_key,
     resolve_provider_credential,
 )
-from tldw_chatbook.UI.Workflows_Modules.library import WorkflowButton, compact_button
+from tldw_chatbook.UI.Workflows_Modules.library import (
+    WorkflowButton,
+    compact_button,
+    controls_live,
+)
 from tldw_chatbook.Utils.input_validation import validate_json_size
 from tldw_chatbook.Workflows.models import Revision
 from tldw_chatbook.Workflows.session import (
@@ -483,7 +487,7 @@ class WorkflowRunPanel(Vertical):
 
     def refresh_view(self) -> None:
         """Render current session state and fence unavailable or stale actions."""
-        if not self.is_mounted:
+        if not controls_live(self):
             return
         view = self.session.view()
         previous, self.shown = self.shown, view
