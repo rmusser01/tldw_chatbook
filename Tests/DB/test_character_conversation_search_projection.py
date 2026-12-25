@@ -240,6 +240,83 @@ def test_ensure_keyword_index_ready_requires_no_write_transaction(
         db.close_connection()
 
 
+def test_maintain_keyword_index_applies_changes_but_never_builds_or_reconciles(
+    tmp_path: Path, monkeypatch
+) -> None:
+    db = CharactersRAGDB(tmp_path / "maintain.sqlite", client_id="maintain")
+    try:
+        card_id = _card(db, "Searcher")
+
+        def chat(name: str) -> None:
+            _chat(
+                db,
+                conversation_id=name,
+                character_id=card_id,
+                title=name,
+                content="lantern",
+                modified="2026-09-03T10:00:00Z",
+            )
+
+        chat("first")
+        service = CharacterConversationNavigationService(db)
+        assert service.maintain_keyword_index() is None
+        assert service.keyword_index_status() is CharacterKeywordIndexStatus.ABSENT
+        assert service.ensure_keyword_index() is CharacterKeywordIndexStatus.READY
+
+        def refuse(*_args):
+            raise AssertionError("a passive check started a full reconcile")
+
+        monkeypatch.setattr(service._repository, "_reconcile_generation", refuse)
+        chat("second")
+        assert service.maintain_keyword_index() is CharacterKeywordIndexStatus.READY
+        assert service.keyword_search("lantern").total == 2
+
+        _card(db, "Revision mover")  # moves the revision, changes no conversation
+        assert service.maintain_keyword_index() is None
+        page = service.keyword_search("lantern")
+        assert page.total == 2
+        assert page.keyword_status is CharacterKeywordIndexStatus.READY
+    finally:
+        db.close_connection()
+
+
+def test_keyword_search_reads_full_text_matches_before_documents(
+    tmp_path: Path,
+) -> None:
+    """One MATCH per search, not one per indexed chat (5.0 s to 45 ms at 3,000)."""
+    db = CharactersRAGDB(tmp_path / "search-plan.sqlite", client_id="plan")
+    try:
+        _chat(
+            db,
+            conversation_id="plan-chat",
+            character_id=_card(db, "Searcher"),
+            title="Plan",
+            content="lantern",
+            modified="2026-09-03T10:00:00Z",
+        )
+        service = CharacterConversationNavigationService(db)
+        assert service.ensure_keyword_index() is CharacterKeywordIndexStatus.READY
+        connection = db.get_connection()
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'"
+        ).fetchall()
+        statements: list[str] = []
+        connection.set_trace_callback(statements.append)
+        try:
+            assert service.keyword_search("lantern").total == 1
+        finally:
+            connection.set_trace_callback(None)
+        searches = [
+            text for text in statements if "character_conversation_fts MATCH" in text
+        ]
+        assert len(searches) == 2  # the count and the page
+        for text in searches:
+            plan = [row[3] for row in connection.execute("EXPLAIN QUERY PLAN " + text)]
+            assert plan[0].startswith("SCAN character_conversation_fts"), plan
+    finally:
+        db.close_connection()
+
+
 def _chat(
     db: CharactersRAGDB,
     *,

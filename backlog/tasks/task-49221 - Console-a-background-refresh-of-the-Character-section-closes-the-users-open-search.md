@@ -32,6 +32,11 @@ A second defect wipes the query even when it is kept: every render rebuilds and 
 - [x] #3 Clearing the search after a background refresh restores the disclosure, focus and scroll position from before the search
 - [x] #4 The search box keeps its text and keyboard focus through a background refresh, and the next key typed extends the query instead of replacing it
 - [x] #5 A display check that finds changed data while a search is open still opens one database handle
+- [x] #6 A background refresh with a search open never starts a full index build or reconcile; it only applies the chats that changed
+- [x] #7 A search that fails during a refresh keeps the refreshed character list and offers its own Retry
+- [x] #8 A search costs one full-text lookup, not one per indexed chat, so rerunning it stays cheap on a large library
+- [x] #9 Groups read at an older revision are reloaded, and are not actionable as newer ones, after a search over moved data
+- [x] #10 Focus moves to the search box when the focused result disappears, and Escape clears a box holding only spaces
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -41,6 +46,7 @@ A second defect wipes the query even when it is kept: every render rebuilds and 
 2. Rerun the open query inside the reload's own fenced read and publish its rows together with the groups, in both reload routes. Do not carry the old rows over: activation admits a row by the exact published revision.
 3. Stop the rebuilt search box from selecting its text on focus.
 4. Run the Character suites and preflight, and confirm in the running app.
+5. Fix what the code review of PR #4438 found (AC #6 to #10), each with a test.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -48,10 +54,15 @@ A second defect wipes the query even when it is kept: every render rebuilds and 
 <!-- SECTION:NOTES:BEGIN -->
 A reload now reruns the open query and publishes its rows together with the groups, so the query survives and the results match the refreshed data.
 
-- `UI/Console_Modules/character_context.py`: `_open_search_sync` reruns the query under the reload's own scope fingerprint. The one-handle batch (`_read_recent_scope_sync`) runs it on the handle it already holds; the original route in `refresh()` runs it before its final scope check. Both publish through `_publish_recent_groups`, which replaces a second copy of that code in `refresh()`. `search()` and the reload share `_search_changes` for the row bound and the index messages. The two search readers joined the qualified reader registry.
+- `UI/Console_Modules/character_context.py`: `_open_search_sync` reruns the query under the reload's own scope fingerprint. The one-handle batch (`_read_recent_scope_sync`) runs it on the handle it already holds; the original route in `refresh()` runs it before its final scope check, with the query captured on the UI loop. Both publish through `_publish_recent_groups`, which replaces a second copy of that code in `refresh()`. `search()` and the reload share `_search_changes` for the row bound and the index messages. Every reader the rerun uses is in the qualified reader registry, and the batch rechecks it around each one.
+- `DB/character_conversation_search.py`: new `maintain_keyword_index`, used by the rerun in place of `ensure_keyword_index`. A check with a search open can therefore write, but only the chats that changed. With no usable index it shows the existing Retry message, and Retry does the full build.
+- The same file: both search statements now use `CROSS JOIN`, so the full-text matches drive the query. Without statistics SQLite ran one MATCH per indexed chat. On 3,000 chats a common word went from 5.0 s to 45 ms and a rare one from 1.4 s to 1 ms, with the same rows in the same order. This was slow before this task, but the rerun would have repeated it on every change.
+- `search()` no longer stamps the new scope onto groups it did not reload, and clearing returns to the groups' own revision. Clearing also opens a live group when the remembered one has gone.
 - Rerunning was chosen over keeping the old rows: activation compares the published revision exactly, so old rows under the new revision would pass a check they should fail.
 - `Widgets/Console/console_character_context.py`: the rebuilt search box no longer selects its text on focus, and it is rebuilt from the text as typed, because the controller's query is trimmed ("lantern " plus a refresh plus "x" gave "lanternx").
 - Opening a chat from the results also reloads, so the search now stays open there too. The navigation design ends a search only on clear or Escape. The User Guide says so.
+
+Measured on a loaded Mac with 3,000 chats, one changing before each check: applying it to the index took 73 ms (median; 217 ms at most) and the search 26 ms (126 ms at most). A second connection writing throughout waited 5.8 ms (median) and 193 ms at worst.
 
 Verified on 2026-12-25 against dev 62681d74ca. The new controller, widget and real-SQLite tests fail on dev code and pass with the fix. In the running app (scratch profile, local fake model streaming a reply), a chat added while "lantern" was open closed the search on dev; with the fix the new chat joined the results, the next key extended the query, and Escape restored the list.
 

@@ -7,7 +7,9 @@ the scope changed paid two finite callbacks (the scope probe, then the reload
 batch, which reads the same scope again), so two helpers. These tests pin one
 finite callback, one handle and one helper per display check, changed or not,
 and that the merged check keeps the original admission, maintenance fence,
-retirement and database-switch behaviour.
+retirement and database-switch behaviour. A changed check with a search open
+also applies the changed conversations to the Keyword index on that handle
+(TASK-49221), so it can write; every other check only reads.
 
 The spawn-counting seam is ``private_sqlite.prepare_in_helper`` (one call per
 helper process), observed by code object through ``_original_calls`` without
@@ -196,7 +198,12 @@ async def test_changed_display_check_reruns_an_open_search_on_the_same_handle(
         await controller.search("lantern")
         assert [row.title for row in controller.state.search_rows] == ["First chat"]
 
-        _add_chat(database, character_id, "Second chat")
+        # Another store instance writes, as a second app window or worker would.
+        writer = CharactersRAGDB(tmp_path / "search.sqlite", "other-writer")
+        try:
+            _add_chat(writer, character_id, "Second chat")
+        finally:
+            writer.close()
         with _original_calls(database) as observed:
             assert await _display(controller, screen) is True
 
