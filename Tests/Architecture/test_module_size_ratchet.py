@@ -1789,7 +1789,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-47845 rebased onto dev b1fa51f79b (owner rule 2026-10-04: raise by
     # the change's own lines): dev measures 10,361; the tool-call progress item that keeps a
     # long streamed tool call alive adds 25 (+28/-3): 10,386, exact.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10386,
+    # 2026-12-25, stream A1 (TASK-47849, TASK-47904, TASK-48402) rebased onto P0 at dev
+    # b1fa51f79b (owner rule 2026-10-04: raise by the change's own lines): 10,386 measured;
+    # the unoffered-call answer on fenced runs, the Tools chip selection and the cut-off
+    # step marker add 10 (+15/-5): 10,396, exact.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10396,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
