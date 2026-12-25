@@ -981,7 +981,7 @@ def _running_run() -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_a_poll_tick_on_an_unchanged_run_schedules_no_detail_load():
-    """`run_poll` fires for as long as the run is live, with no user action.
+    """`run_poll` fires once a second for up to a minute, with no user action.
 
     It used to re-post `RunSelected`, which the screen cannot tell from a
     click — so a selected running run ran a full `_load_run_detail`, worker

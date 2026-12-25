@@ -50,5 +50,5 @@ The Watchlists Runs tab follows a selected running run by itself, but only for o
 
 **Verification (2026-12-24, on this branch, cut from PR 4393).** `test_a_run_is_followed_past_the_first_minute_until_it_ends` stopped at exactly 60 ticks before the fix. In the running app, on a throwaway profile, a run that finished 80 seconds after it was selected updated its row, detail and both buttons within five seconds, with no input. That check included the queued and deleted-run changes, but not the later once-per-selection limit.
 
-**Files.** `runs_pane.py`, `watchlists_collections_screen.py`, `Tests/Watchlists/test_watchlists_runs_pane.py`, `Tests/UI/test_watchlists_destination_shell.py`, and a docstring in `Tests/UI/test_watchlists_run_detail.py`.
+**Files.** `runs_pane.py`, `watchlists_collections_screen.py`, `Tests/Watchlists/test_watchlists_runs_pane.py` and `Tests/UI/test_watchlists_destination_shell.py`. One docstring in `Tests/UI/test_watchlists_run_detail.py` still says the poll lasts "up to a minute". Editing it makes CI run that file, where 46 of 50 tests fail on `dev` because their fake service lacks `list_reader_items_page`; PR 4148 adds it.
 <!-- SECTION:NOTES:END -->
