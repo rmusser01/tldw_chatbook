@@ -1158,7 +1158,7 @@ async def test_watchlists_screen_matches_approved_control_plane_columns():
             >= 0
         )
         visible_text = _visible_static_text(screen)
-        assert screen.query_one("#watchlists-header-bar").region.height == 3
+        assert screen.query_one("#watchlists-header-bar").region.height == 1
         # TASK-2313, AC#3: on Overview (not a `_LOCAL_ONLY_SECTIONS`
         # member), the Select's own value is the only place "Local"
         # appears now -- the old trailing "Backend: local" restated it.

@@ -570,7 +570,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("5", "switch_section('notifications')", "Notifications"),
         ("6", "switch_section('artifacts')", "Briefings"),
         ("7", "switch_section('overview')", "Overview"),
-        ("question", "show_help", "Help"),
+        ("question_mark", "show_help", "Help"),
         ("n", "new_source", "New source"),
         # Round 2, O3: the label names BOTH verbs because the key performs
         # both. On a source/run/rule it deletes, after a confirmation dialog;
@@ -609,6 +609,14 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("left_square_bracket", "toggle_left_rail", "Navigation"),
         ("right_square_bracket", "toggle_right_rail", "Inspector"),
     ]
+
+    WATCHLISTS_SHORTCUTS = (
+        ("1-7", "sections"),
+        ("n", "new"),
+        ("/", "search"),
+        ("c", "check"),
+        ("?", "help"),
+    )
 
     active_section = reactive("items")
     runtime_backend = reactive("local")
@@ -1242,6 +1250,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # future caller) still gets the persistence reconciliation pass
         # `_apply_layout` performs for anything that genuinely did change.
         self._rendered_section = self.active_section
+        self._register_baseline_footer_shortcuts()
         self._recompute_effective_layout(cause="initial")
         # TASK-34967 (review revert): the revisit-TTL gate shipped here
         # stranded fresh screen instances in a permanent loading state --
@@ -5293,9 +5302,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if region := self._widget_region(event.widget):
             self.focused_region = region
 
+    def _register_baseline_footer_shortcuts(self) -> None:
+        """Register Watchlists baseline shortcuts when Sources selection hints aren't active."""
+        self.register_footer_shortcuts(
+            source="watchlists", shortcuts=self.WATCHLISTS_SHORTCUTS
+        )
+
     @on(events.DescendantBlur, "#sources-table")
     def _clear_selection_hints(self) -> None:
         self.clear_footer_shortcuts(source="sources-table")
+        self._register_baseline_footer_shortcuts()
 
     def watch_active_section(self) -> None:
         self._item_detail_generation += 1

@@ -1698,8 +1698,14 @@ AutomationDefinitionForm #automation-cron-group,
 AutomationDefinitionForm #automation-timezone-group,
 AutomationDefinitionForm #automation-preset-time-group,
 AutomationDefinitionForm #automation-cron-custom-group,
-AutomationDefinitionForm #automation-provider-group {
+AutomationDefinitionForm #automation-provider-group,
+AutomationDefinitionForm #automation-provider-row {
     height: auto;
+}
+
+AutomationDefinitionForm #automation-provider,
+AutomationDefinitionForm #automation-model {
+    width: 1fr;
 }
 
 AutomationDefinitionForm #automation-form-errors {

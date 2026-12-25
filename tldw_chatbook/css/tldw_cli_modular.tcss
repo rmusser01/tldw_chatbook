@@ -16239,6 +16239,9 @@ TaskDetail, DefinitionDetail {
 }
 
 .detail-secondary-action-button {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
@@ -16250,6 +16253,9 @@ TaskDetail, DefinitionDetail {
 }
 
 #scheduling-automation-detail-lifecycle .detail-lifecycle-button {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
@@ -16388,6 +16394,15 @@ DetailGroup Contents {
 
 .workbench-host-body {
     height: $ds-height-fill;
+}
+
+.workbench-host-footer {
+    dock: bottom;
+    height: $ds-size-1;
+    width: $ds-width-full;
+    background: $ds-surface-panel;
+    color: $ds-text-muted;
+    padding: $ds-space-0 $ds-space-1;
 }
 
 /* ===== MODULE: features/_code_repo.tcss ===== */

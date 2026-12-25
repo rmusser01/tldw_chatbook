@@ -24,7 +24,7 @@ from textual.binding import Binding
 from textual.message import Message
 from textual.screen import Screen
 from textual.widget import Widget
-from textual.widgets import Footer, Header
+from textual.widgets import Header, Static
 
 
 class WorkbenchHostScreen(Screen):
@@ -45,6 +45,7 @@ class WorkbenchHostScreen(Screen):
     # documented on `SchedulesWorkbench`.
 
     BINDINGS: ClassVar = [Binding("escape", "dismiss_screen", "Back")]
+    HOST_SHORTCUTS: ClassVar[tuple[tuple[str, str], ...]] = (("Esc", "back"),)
 
     def __init__(
         self,
@@ -81,13 +82,21 @@ class WorkbenchHostScreen(Screen):
         self._dismissed = dismissed
         self._route_message = route_message
 
+    def _format_footer_hints(self) -> str:
+        """Render the host's own compact single-row shortcut strip."""
+        return " · ".join(f"{key} {label}" for key, label in self.HOST_SHORTCUTS)
+
     def compose(self) -> ComposeResult:
-        """Header (title) + the hosted widget (fills remaining space) + Footer (Esc hint)."""
+        """Header (title) + the hosted widget (fills remaining space) + compact shortcut footer."""
         yield Header()
         body = self._widget_factory()
         body.add_class("workbench-host-body")
         yield body
-        yield Footer()
+        yield Static(
+            self._format_footer_hints(),
+            id="workbench-host-footer-status",
+            classes="workbench-host-footer",
+        )
 
     async def _on_message(self, message: Message) -> None:
         """Dispatch normally, then hand the message to ``route_message``.
