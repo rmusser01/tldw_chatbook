@@ -12,6 +12,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Button, Input, Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.test_console_character_context import held_index_build  # noqa: F401
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     CharacterConversationPage,
     CharacterConversationRow,
@@ -263,6 +264,32 @@ async def test_character_sqlite_rank_survives_visible_page_projection(tmp_path):
             assert "Ranked chat 50" in frame
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_character_query_typed_during_the_first_index_build_shows_results(
+    held_index_build,  # noqa: F811
+):
+    """TASK-49281: entering this mode starts the build the typed query overlaps."""
+    held = held_index_build
+    app = _CharacterSwitcherApp(character_loader=held.controller.keyword_page)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        modal = app.screen
+        await pilot.press("shift+f3", "shift+f3")
+        await pilot.pause()
+        assert modal._mode is SwitcherMode.CHARACTER_CHATS
+        assert await asyncio.to_thread(held.started.wait, 20)
+        modal.query_one("#console-switcher-query", Input).value = "lantern"
+        await pilot.pause(SEARCH_DEBOUNCE_SECONDS + 0.5)
+        held.release.set()
+        for _ in range(100):
+            if modal._rendered_query == "lantern":
+                break
+            await pilot.pause(0.1)
+        assert modal._rendered_query == "lantern"
+        assert modal._character_search_error == ""
+        assert [entry.target.conversation_id for entry in modal._entries] == ["lit"]
 
 
 @pytest.mark.asyncio

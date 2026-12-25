@@ -2111,3 +2111,106 @@ async def test_a_search_refreshed_while_hidden_shows_its_results_on_opening() ->
             "needle"
         )
         assert len(app.screen.query(".console-character-search-row")) == 8
+
+
+@pytest.fixture
+def held_index_build(tmp_path, monkeypatch):
+    """A real one-chat profile whose first Keyword build waits for a release."""
+    from Tests.DB.test_character_conversation_search_projection import _card, _chat
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        CharacterConversationNavigationService,
+    )
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.DB.character_conversation_search import (
+        CharacterConversationSearchRepository as Repository,
+    )
+
+    db = CharactersRAGDB(tmp_path / "held.sqlite", client_id="held")
+    _chat(
+        db,
+        conversation_id="lit",
+        character_id=_card(db, "Keeper"),
+        title="Lighthouse",
+        content="the lantern is lit",
+        modified="2026-09-01T00:00:00Z",
+    )
+    started, release = threading.Event(), threading.Event()
+    reads: list[str] = []
+    store = Repository._replace_documents
+    find = CharacterConversationNavigationService.keyword_search
+
+    def held_store(self, *args, **kwargs):
+        started.set()
+        assert release.wait(20)
+        return store(self, *args, **kwargs)
+
+    def recorded_find(self, query, **kwargs):
+        reads.append(query)
+        return find(self, query, **kwargs)
+
+    monkeypatch.setattr(Repository, "_replace_documents", held_store)
+    monkeypatch.setattr(
+        CharacterConversationNavigationService, "keyword_search", recorded_find
+    )
+    controller = _controller(
+        database_accessor=lambda: db,
+        service_factory=CharacterConversationNavigationService,
+    )
+    try:
+        yield SimpleNamespace(
+            controller=controller, started=started, release=release, reads=reads
+        )
+    finally:
+        release.set()
+        db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("latest", ["lantern", ""])
+async def test_the_last_query_settles_after_the_index_build_it_overlapped(
+    held_index_build, latest
+) -> None:
+    """TASK-49281: it stayed on "rebuilding · Retry" once the index was ready."""
+    held = held_index_build
+    controller = held.controller
+    first = asyncio.create_task(controller.search("l"))
+    assert await asyncio.to_thread(held.started.wait, 20)
+    waiting = asyncio.create_task(controller.search("lan"))
+    await asyncio.wait({waiting}, timeout=0.5)
+    last = asyncio.create_task(controller.search(latest))
+    await asyncio.wait({last}, timeout=0.5)
+    held.release.set()
+    await asyncio.gather(first, waiting, last)
+
+    state = controller.state
+    assert (state.query, state.error) == (latest, "")
+    assert state.phase is ConsoleCharacterOperationPhase.IDLE
+    assert [row.title for row in state.search_rows] == (
+        ["Lighthouse"] if latest else []
+    )
+    # The query replaced while it waited is never read.
+    assert held.reads == (["l", "lantern"] if latest else ["l"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", ["building", "waiting"])
+async def test_a_cancelled_search_lets_the_next_one_run_after_the_build(
+    held_index_build, cancelled
+) -> None:
+    held = held_index_build
+    controller = held.controller
+    building = asyncio.create_task(controller.search("l"))
+    assert await asyncio.to_thread(held.started.wait, 20)
+    waiting = asyncio.create_task(controller.search("lan"))
+    await asyncio.wait({waiting}, timeout=0.5)
+    (building if cancelled == "building" else waiting).cancel()
+    last = asyncio.create_task(controller.search("lantern"))
+    await asyncio.wait({last}, timeout=0.5)
+    # A cancelled build still owns the database until its thread returns.
+    assert not last.done()
+    held.release.set()
+    await asyncio.gather(building, waiting, return_exceptions=True)
+    await asyncio.wait_for(last, 20)
+
+    assert controller.state.error == ""
+    assert [row.title for row in controller.state.search_rows] == ["Lighthouse"]

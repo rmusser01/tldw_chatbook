@@ -126,6 +126,9 @@ that is interrupted before it finishes, or whose chat or data profile changes
 while it reads, clears "Refreshing local character chats…", and the next check
 loads the list again. An interrupted search shows "Could not search local
 character chats" with **Retry** for the same query.
+The first search in a profile builds a local search index. Results for the
+last text you typed appear when that build finishes; until then the section
+shows "Searching local character chats…".
 When a Context search is active, **Continue search in Character chats** opens
 that same validated query in Ctrl+K's complete local Character-chat results.
 Enter or double-click opens an exact saved conversation in its Console tab;

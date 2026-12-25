@@ -1,0 +1,64 @@
+---
+id: TASK-49281
+title: >-
+  Console: a Character search typed while its index is first built stays on
+  "rebuilding · Retry"
+status: Done
+assignee:
+  - '@claude'
+created_date: '2026-12-25 21:20'
+labels:
+  - console
+  - left-rail
+  - bug
+dependencies:
+  - TASK-49221
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+On a profile whose Keyword index was never built, typing a word in the Character section's search ends on "Character chat search is rebuilding · Retry" and stays there after the index is ready, until the user presses Retry or chat data changes.
+
+Seen in the running app on 2026-12-25. The first keystroke builds the index, but a newer keystroke has replaced it by then, so its result is dropped. The later keystrokes, including the last, finish while the build still runs and are told it is in progress. Nothing searches again when the build ends. Reproduced on a real SQLite file with 60 chats.
+
+The Ctrl+K switcher has the same race: entering Character chats starts the build, and a query typed meanwhile stays on "Keyword search rebuilding".
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 The last typed query shows its results once the index build it overlapped finishes, without pressing Retry
+- [x] #2 A query typed or cleared while an older search waits for the build wins: the older one reads nothing and publishes nothing
+- [x] #3 A cancelled search lets the next one proceed, and only after its own database work has ended
+- [x] #4 A passive background check still never starts an index build, and nothing polls for the build to end
+- [x] #5 The Ctrl+K switcher's Character chats search also shows the last query's results when typed during the first index build
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add failing tests on real SQLite that hold the first index build open: the rail's last query, a replaced or cleared waiting query, a cancelled search, and the mounted Ctrl+K switcher.
+2. Run typed searches one at a time in the shared controller, and drop a search that was replaced while it waited.
+3. Run the Character suites and preflight, and confirm in the running app on a scratch profile.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Typed Character searches now do their database work one at a time, so the last one waits for the index build instead of being told that it is running.
+
+- `UI/Console_Modules/character_context.py`: one `asyncio.Lock` around the database work of `search()` (the rail) and `keyword_page()` (Ctrl+K), the two typed entry points that can start a build. After taking the lock, `search()` checks its generation and returns if it was replaced or cleared. Every existing generation and scope check stays.
+- On a file database a cancelled read returns only after its thread has ended, so a cancelled build still holds the lock until the build is over. Ctrl+K cancels its previous query on each new one, so this is what makes the lock work there.
+- Passive checks do not take the lock and still use `maintain_keyword_index`, which never builds. Nothing polls.
+- While it waits, the section shows "Searching local character chats…". The User Guide says so.
+
+Not covered: a build held by another process, or by Roleplay's own service, still ends on Retry. A search that waited behind such a build is not rerun.
+
+Verified on 2026-12-25 on PR #4438's final commit 63bd975dd8. The five new tests hold a real SQLite index build open; they fail without the fix and pass with it. In the running app (scratch profiles, 150 character chats, base commit and fix side by side):
+
+- Rail, "lantern" typed on a never-built index, then again with the index removed: the base commit ended on "rebuilding · Retry" in 4 of 4 rounds with the index ready. With the fix no round did, and the results appeared in 1 to 2 seconds.
+- Ctrl+K, index removed before each round: the base commit stayed on "Keyword search rebuilding" in 1 of 3 rounds, the fix in none. In the third round of each run the typed word did not stay in the box, so that round shows nothing about results.
+
+Eight Console tests fail the same way on the base commit: the seven in `test_character_navigation_screen_reuse.py` (`raw_source_selection_changed`, run without the other Library tests) and `test_history_reuse_preserves_exact_saved_identity[native-prefix]`.
+<!-- SECTION:NOTES:END -->

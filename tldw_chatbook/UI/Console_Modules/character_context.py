@@ -769,6 +769,9 @@ class ConsoleCharacterContextController:
         self._generation = 0
         self._preparation_reads: set[Any] = set()
         self._presentation_scope_lock = asyncio.Lock()
+        # TASK-49281: one typed search at a time. The first may build the
+        # Keyword index; one run beside it would only be told BUILDING.
+        self._keyword_search_lock = asyncio.Lock()
         self._presentation_scope_key: tuple | None = None
         self._presentation_scope_at = 0.0
         self._successful_refresh_generation: int | None = None
@@ -2248,14 +2251,15 @@ class ConsoleCharacterContextController:
                 return CharacterConversationPage(
                     (), 0, None, 0, CharacterKeywordIndexStatus.ABSENT
                 )
-            page = await self._await_database_work(
-                snapshot.database, self._keyword_page_sync,
-                snapshot.database,
-                snapshot.fingerprint,
-                query,
-                offset,
-                limit,
-            )
+            async with self._keyword_search_lock:
+                page = await self._await_database_work(
+                    snapshot.database, self._keyword_page_sync,
+                    snapshot.database,
+                    snapshot.fingerprint,
+                    query,
+                    offset,
+                    limit,
+                )
             if await self._scope_is_current(snapshot):
                 return page
         return CharacterConversationPage(
@@ -2358,12 +2362,15 @@ class ConsoleCharacterContextController:
                         )
                     return
                 try:
-                    rows, status = await self._await_database_work(
-                        snapshot.database, self._search_sync,
-                        snapshot.database,
-                        snapshot.fingerprint,
-                        normalized,
-                    )
+                    async with self._keyword_search_lock:
+                        if generation != self._generation:
+                            return  # Replaced or cleared while it waited.
+                        rows, status = await self._await_database_work(
+                            snapshot.database, self._search_sync,
+                            snapshot.database,
+                            snapshot.fingerprint,
+                            normalized,
+                        )
                 except Exception:  # noqa: BLE001 - DB boundary becomes visible recovery
                     if generation != self._generation:
                         return
