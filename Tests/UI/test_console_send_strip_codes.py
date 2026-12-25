@@ -867,18 +867,18 @@ async def test_a_queue_refusal_on_the_received_route_reads_as_the_ordinary_route
 
         try:
             await _press_send(h, DRAFT)
+            await _pilot_until(
+                h.pilot, lambda: len(bodies) == 1, timeout=30.0,
+                what="the first send did not reach the provider",
+            )
             # The provider can receive the first request while the composer
             # still shows Preparing. A press then takes the ordinary route.
             composer = h.console._console_composer_or_none()
             await _pilot_until(
                 h.pilot,
-                lambda: (
-                    len(bodies) == 1
-                    and composer._send_label == "Queue"
-                    and not composer._send_blocked
-                ),
+                lambda: composer._send_label == "Queue" and not composer._send_blocked,
                 timeout=30.0,
-                what="the first send did not reach the provider with Queue ready",
+                what="Send did not become Queue while the first turn ran",
             )
             if refusal == "full":
                 join(MAX_CONSOLE_QUEUE_ENTRIES)
