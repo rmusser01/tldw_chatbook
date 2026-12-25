@@ -195,6 +195,7 @@ class ConsoleCharacterContext(Vertical):
         if action == "clear_search":
             return bool(
                 self._state.query
+                or self._search_text  # spaces alone make no query
                 or self._state.phase is ConsoleCharacterOperationPhase.OPENING
             )
         return True
@@ -205,7 +206,7 @@ class ConsoleCharacterContext(Vertical):
         if self._state.phase is ConsoleCharacterOperationPhase.OPENING:
             self._controller.cancel_activation()
             return
-        if self._state.query:
+        if self._state.query or self._search_text:
             try:
                 self.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).value = ""
             except (NoMatches, QueryError):
@@ -374,7 +375,9 @@ class ConsoleCharacterContext(Vertical):
             try:
                 self.query_one(f"#{self._resolve_focus_id(focus)}").focus()
             except (NoMatches, QueryError):
-                pass
+                if self._state.query:  # the focused result row is gone
+                    for box in self.query(f"#{CONSOLE_CHARACTER_SEARCH_ID}"):
+                        box.focus()
         outer = self._outer_scroll()
         if outer is not None and scroll_offset is not None:
             outer.scroll_to(y=scroll_offset, animate=False, immediate=True, force=True)
@@ -761,7 +764,7 @@ class ConsoleCharacterContext(Vertical):
                 event.stop()
                 self._controller.cancel_activation()
                 return
-            if self._state.query:
+            if self._state.query or self._search_text:
                 event.stop()
                 try:
                     self.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).value = ""
