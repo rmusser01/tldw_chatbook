@@ -47,6 +47,7 @@ from tldw_chatbook.Model_Artifacts.machine_memory import (
     ProbeReason,
     SystemMemoryState,
 )
+from tldw_chatbook.Model_Artifacts.recommended_models import recommendation_for
 from tldw_chatbook.Model_Artifacts.remote_huggingface import (
     HuggingFaceRemoteAdapter,
     RemoteDiscoveryError,
@@ -335,6 +336,16 @@ async def _submit(app: _RemoteApp, pilot, query: str) -> None:
     await pilot.click("#remote-model-search")
     await app.workers.wait_for_complete()
     await pilot.pause()
+
+
+async def _wait_for_variants(view, pilot, count: int) -> list[Button]:
+    """Return the listed variants once the debounced filter shows ``count``."""
+    for _ in range(100):
+        await pilot.pause(0.05)
+        visible = list(view.query(".remote-candidate").results(Button))
+        if len(visible) == count:
+            break
+    return visible
 
 
 def _text(view) -> str:
@@ -802,6 +813,87 @@ async def test_memory_scenario_retained_failure_stays_visible_when_71_details_co
         )
 
 
+async def _wait_for_display(view, pilot, selector: str, shown: bool) -> None:
+    """Wait for a rebuilt detail row, which one pause can read too early."""
+    for _ in range(200):
+        rows = list(view.query(selector))
+        if len(rows) == 1 and rows[0].display is shown:
+            return
+        await pilot.pause(0.05)
+    raise AssertionError(f"{selector} did not reach display={shown}")
+
+
+@pytest.mark.asyncio
+async def test_memory_estimate_that_arrives_before_the_panel_is_mounted_is_shown() -> (
+    None
+):
+    """Dropping it left "Checking local memory…" up with no details button."""
+    adapter = _Adapter(search_result=(_summary(),), resolved=_memory_resolved())
+    view = _view(
+        adapter_factory=lambda: adapter,
+        resolver_factory=lambda: _Resolver([]),
+    )
+    snapshot = _memory_snapshot()
+    presentation = _memory_presentation(snapshot)
+    apply_resolved = view._apply_resolve_result
+
+    def resolve_then_answer(*args) -> None:
+        apply_resolved(*args)
+        view.apply_machine_memory_state(presentation, snapshot)
+
+    view._apply_resolve_result = resolve_then_answer
+    app = _RemoteApp(view)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _submit(app, pilot, "test model")
+        view.query_one(".remote-result", Button).press()
+        await app.workers.wait_for_complete()
+        await _wait_for_display(view, pilot, "#remote-machine-details-toggle", True)
+
+        headline = view.query_one("#remote-machine-headline", Static)
+        assert str(headline.renderable) == presentation.headline
+        outcome = view.query_one("#remote-fit-outcome-0", Static)
+        candidate = view._resolved.candidates[0]
+        expected = view._candidate_memory_presentation(candidate).outcome
+        assert str(outcome.renderable) == expected
+
+
+@pytest.mark.asyncio
+async def test_memory_estimate_that_arrives_during_a_variant_rebuild_is_shown() -> None:
+    """The sort control rebuilds the variant rows once after every inspection."""
+    adapter = _Adapter(search_result=(_summary(),), resolved=_memory_resolved())
+    view = _view(
+        adapter_factory=lambda: adapter,
+        resolver_factory=lambda: _Resolver([]),
+    )
+    snapshot = _memory_snapshot()
+    presentation = _memory_presentation(snapshot)
+    rebuild = view._refresh_variant_list
+
+    def rebuild_then_answer() -> None:
+        rebuild()
+        view.apply_machine_memory_state(presentation, snapshot)
+
+    view._refresh_variant_list = rebuild_then_answer
+    app = _RemoteApp(view)
+    async with app.run_test(size=(120, 40)) as pilot:
+        await _submit(app, pilot, "test model")
+        view.query_one(".remote-result", Button).press()
+        await app.workers.wait_for_complete()
+
+        shown, expected = "", None
+        for _ in range(100):
+            await pilot.pause(0.05)
+            rows = list(view.query("#remote-fit-outcome-0").results(Static))
+            if view._machine_presentation is not presentation or len(rows) != 1:
+                continue
+            candidate = view._resolved.candidates[0]
+            expected = view._candidate_memory_presentation(candidate).outcome
+            shown = str(rows[0].renderable)
+            if shown == expected:
+                break
+        assert shown == expected
+
+
 @pytest.mark.asyncio
 async def test_memory_scenario_new_71_search_resets_expanded_details_to_collapsed() -> (
     None
@@ -824,22 +916,19 @@ async def test_memory_scenario_new_71_search_resets_expanded_details_to_collapse
         await app.workers.wait_for_complete()
         await pilot.pause()
         view.apply_machine_memory_state(_memory_presentation(snapshot), snapshot)
-        await pilot.pause()
+        await _wait_for_display(view, pilot, "#remote-machine-details-toggle", True)
         toggle = view.query_one("#remote-machine-details-toggle", Button)
         toggle.press()
-        await pilot.pause()
-        assert view.query_one("#remote-fit-details-0", Static).display is True
+        await _wait_for_display(view, pilot, "#remote-fit-details-0", True)
 
-        query = view.query_one("#remote-model-query", Input)
-        query.value = "second model"
-        view.query_one("#remote-model-search", Button).press()
-        await app.workers.wait_for_complete()
-        await pilot.pause()
+        await _submit(app, pilot, "second model")
+        # One result, not the recommendations shown while the search is running.
+        await _wait_for_display(view, pilot, ".remote-result", True)
         view.query_one(".remote-result", Button).press()
         await app.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_display(view, pilot, "#remote-machine-details-toggle", True)
 
-        assert view.query_one("#remote-fit-details-0", Static).display is False
+        await _wait_for_display(view, pilot, "#remote-fit-details-0", False)
         assert (
             str(view.query_one("#remote-machine-details-toggle", Button).label)
             == "Show estimate details"
@@ -874,6 +963,7 @@ async def test_drill_down_controls_are_reachable_by_tab() -> None:
         saw_candidate = False
         for _ in range(18):
             await pilot.press("tab")
+            await pilot.pause()
             focused = app.focused
             if focused is None:
                 continue
@@ -1262,8 +1352,7 @@ async def test_variant_rows_use_exact_file_authority_for_long_paths_and_shards()
         assert "Quantization: Q5_K_M · 2 shards" in rendered
 
         view.query_one("#remote-variant-filter", Input).value = "00002"
-        await pilot.pause()
-        visible = list(view.query(".remote-candidate").results(Button))
+        visible = await _wait_for_variants(view, pilot, 1)
 
     assert len(visible) == 1
     assert getattr(visible[0], "candidate") == candidates[1]
@@ -1290,9 +1379,7 @@ async def test_variant_filter_is_local_and_clears_a_hidden_selection() -> None:
         variant_filter = view.query_one("#remote-variant-filter", Input)
         app.screen.set_focus(variant_filter)
         variant_filter.value = "q4_k_m"
-        await pilot.pause()
-
-        visible = list(view.query(".remote-candidate").results(Button))
+        visible = await _wait_for_variants(view, pilot, 1)
         assert len(visible) == 1
         assert getattr(visible[0], "candidate") == resolved.candidates[1]
         assert view._selected_candidate is None
@@ -1301,10 +1388,8 @@ async def test_variant_filter_is_local_and_clears_a_hidden_selection() -> None:
         assert adapter.resolve_calls == [(resolved.repository, "configured-token")]
 
         variant_filter.value = "does-not-exist"
-        await pilot.pause()
-
+        assert await _wait_for_variants(view, pilot, 0) == []
         assert "No GGUF variants match this filter" in _text(view)
-        assert list(view.query(".remote-candidate").results(Button)) == []
         assert adapter.resolve_calls == [(resolved.repository, "configured-token")]
 
 
@@ -1600,9 +1685,14 @@ async def test_resolution_mismatch_removes_stale_rendered_candidate_controls() -
         )
         await pilot.pause()
 
-        stale_controls = list(
-            view.query(".remote-result, .remote-candidate").results(Button)
-        )
+        # The offline Recommended Models cards return here; nothing else may stay.
+        stale_controls = [
+            button
+            for button in view.query(".remote-result, .remote-candidate").results(
+                Button
+            )
+            if recommendation_for(getattr(button, "repository", None)) is None
+        ]
         status = str(view.query_one("#remote-model-status", Static).renderable)
         search_disabled = view.query_one("#remote-model-search", Button).disabled
         query_disabled = query.disabled
@@ -1661,6 +1751,23 @@ async def test_discovery_errors_render_sanitized_retry_guidance(
 
     assert expected in rendered
     assert repr(error) not in rendered
+
+
+@pytest.mark.asyncio
+async def test_unreadable_search_results_do_not_blame_a_repository() -> None:
+    """A failed search names the search and the way that still works."""
+    view = _view(adapter_factory=MagicMock(), resolver_factory=MagicMock())
+    app = _RemoteApp(view)
+
+    async with app.run_test() as pilot:
+        view._apply_search_result(
+            view._search_generation, "", (), RemoteDiscoveryError("invalid_response")
+        )
+        await pilot.pause()
+        status = str(view.query_one("#remote-model-status", Static).renderable)
+
+    assert "search results could not be read" in status
+    assert "exact owner/repository ID" in status
 
 
 @pytest.mark.asyncio
@@ -1967,6 +2074,9 @@ async def test_install_dependency_failure_keeps_the_selected_candidate_retryable
     ]
 
 
+# The per-test sandbox refuses the real resolver's config read
+# (RecoveryRequired: raw_source_selection_changed).
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_default_credential_resolver_factory_builds_env_config_resolver_for_the_posted_intent() -> (
     None

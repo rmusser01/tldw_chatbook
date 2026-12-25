@@ -1320,8 +1320,20 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
             query = remote.query_one("#remote-model-query", Input)
             query.value = "memory model"
             remote.query_one("#remote-model-search", Button).press()
-            assert await _wait_for(lambda: bool(remote.query(".remote-result")), pilot)
-            result = remote.query_one(".remote-result", Button)
+
+            def searched_result() -> Button | None:
+                """The search result, not a Recommended Models card."""
+                return next(
+                    (
+                        button
+                        for button in remote.query(".remote-result").results(Button)
+                        if button.repository == repository
+                    ),
+                    None,
+                )
+
+            assert await _wait_for(lambda: searched_result() is not None, pilot)
+            result = searched_result()
             result.focus()
             assert await _wait_for(lambda: app.focused is result, pilot)
             result.press()
@@ -3549,7 +3561,9 @@ async def test_surviving_model_rails_trigger_no_unprompted_http_or_search(monkey
 
         expected = (
             "GET",
-            "https://huggingface.co/api/models?search=quantized+model&limit=50",
+            "https://huggingface.co/api/models?search=quantized+model&limit=50"
+            "&expand%5B%5D=private&expand%5B%5D=gated&expand%5B%5D=downloads"
+            "&expand%5B%5D=likes&expand%5B%5D=lastModified",
         )
         assert search_calls == ["quantized model"]
         assert http_calls == [expected]

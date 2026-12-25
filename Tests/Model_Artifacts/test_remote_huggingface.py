@@ -70,6 +70,14 @@ async def test_search_trims_query_and_uses_fixed_bounded_request() -> None:
     assert str(requests[0].url).split("?")[0] == "https://huggingface.co/api/models"
     assert requests[0].url.params["search"] == "whisper"
     assert requests[0].url.params["limit"] == "50"
+    # Every field the parser reads is named: the default field set has changed.
+    assert set(requests[0].url.params.get_list("expand[]")) == {
+        "private",
+        "gated",
+        "downloads",
+        "likes",
+        "lastModified",
+    }
     assert requests[0].headers["authorization"] == "Bearer secret"
 
 
@@ -305,7 +313,7 @@ async def test_search_parses_valid_bounded_metadata() -> None:
     """Catches loss of valid private/gated metadata or malformed optional fields."""
     models = [
         {
-            "modelId": "acme/private",
+            "id": "acme/private",
             "private": True,
             "gated": False,
             "downloads": 42,
@@ -313,7 +321,7 @@ async def test_search_parses_valid_bounded_metadata() -> None:
             "lastModified": "2026-08-01T00:00:00Z",
         },
         {
-            "modelId": "acme/auto",
+            "id": "acme/auto",
             "private": False,
             "gated": "auto",
             "downloads": -1,
@@ -321,7 +329,7 @@ async def test_search_parses_valid_bounded_metadata() -> None:
             "lastModified": "x" * 65,
         },
         {
-            "modelId": "acme/manual",
+            "id": "acme/manual",
             "private": False,
             "gated": "manual",
             "downloads": 2**63 - 1,
@@ -355,10 +363,71 @@ async def test_search_parses_valid_bounded_metadata() -> None:
 
 
 @pytest.mark.asyncio
+async def test_search_reads_the_current_response_shape() -> None:
+    """An entry as Hugging Face returned it on 2026-12-22 (TASK-48401)."""
+    entry = {
+        "_id": "69a5ebb435468e1470916cd0",
+        "id": "google/gemma-4-E4B-it",
+        "gated": False,
+        "lastModified": "2026-11-03T16:13:15.000Z",
+        "likes": 2149,
+        "trendingScore": 38,
+        "private": False,
+        "downloads": 3235541,
+    }
+    adapter = HuggingFaceRemoteAdapter(
+        client_factory=_client_factory(lambda _: httpx.Response(200, json=[entry]))
+    )
+
+    assert await adapter.search("gemma") == (
+        RemoteModelSummary(
+            repository="google/gemma-4-E4B-it",
+            private=False,
+            gated="none",
+            downloads=3235541,
+            likes=2149,
+            last_modified="2026-11-03T16:13:15.000Z",
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_leaves_out_unusable_entries() -> None:
+    """One odd repository must not hide every other result."""
+    good = {"id": "owner/good", "private": False, "gated": False}
+    models = [
+        {**good, "id": "legacy-name-without-owner"},
+        {**good, "id": "owner/no-gated-field", "gated": None},
+        "not an object",
+        good,
+    ]
+    adapter = HuggingFaceRemoteAdapter(
+        client_factory=_client_factory(lambda _: httpx.Response(200, json=models))
+    )
+
+    assert [item.repository for item in await adapter.search("x")] == ["owner/good"]
+
+
+@pytest.mark.asyncio
+async def test_search_reports_a_response_with_no_usable_entry() -> None:
+    """A changed response format is an error, not "no matching repositories"."""
+    adapter = HuggingFaceRemoteAdapter(
+        client_factory=_client_factory(
+            lambda _: httpx.Response(200, json=[{"id": "owner/x", "private": False}])
+        )
+    )
+
+    with pytest.raises(RemoteDiscoveryError) as raised:
+        await adapter.search("x")
+
+    assert raised.value.code == "invalid_response"
+
+
+@pytest.mark.asyncio
 async def test_search_caps_results_at_fifty() -> None:
     """Catches a server response exceeding the declared result limit."""
     models = [
-        {"modelId": f"owner/model-{index}", "private": False, "gated": False}
+        {"id": f"owner/model-{index}", "private": False, "gated": False}
         for index in range(51)
     ]
     adapter = HuggingFaceRemoteAdapter(
@@ -384,7 +453,9 @@ async def test_search_caps_results_at_fifty() -> None:
         ("owner", False),
         (" owner/repository", False),
         ("owner/repository ", False),
-        ("owner/" + ("a" * 91), False),
+        ("owner/" + ("a" * 96), True),
+        ("owner/" + ("a" * 97), False),
+        (("a" * 97) + "/repository", False),
         ("owner/repo?query", False),
         ("owner/repo--name", False),
         ("owner/repo..name", False),
@@ -614,6 +685,29 @@ async def test_resolve_keeps_all_missing_indexes_for_a_maximum_label_warning() -
     assert len(warning) == 552
     assert warning.startswith(f"{repository} · {stem} missing 00001")
     assert warning.endswith("00064")
+
+
+@pytest.mark.asyncio
+async def test_resolve_keeps_variants_of_a_long_repository_id_distinguishable() -> None:
+    """The label becomes the Installed title, so it must keep the file name."""
+    repository = ("o" * 96) + "/" + ("r" * 96)
+    adapter = HuggingFaceRemoteAdapter(
+        client_factory=_client_factory(
+            lambda _: httpx.Response(
+                200,
+                json=_model_info(
+                    [_lfs_file("model-Q4_0.gguf"), _lfs_file("model-Q8_0.gguf")]
+                ),
+            )
+        )
+    )
+
+    candidates = (await adapter.resolve(repository)).candidates
+
+    assert [item.label.rsplit(" · ", 1)[-1] for item in candidates] == [
+        "model-Q4_0.gguf",
+        "model-Q8_0.gguf",
+    ]
 
 
 @pytest.mark.asyncio

@@ -26,13 +26,19 @@ from .service import (
 _API_MODELS_URL = "https://huggingface.co/api/models"
 _MAX_METADATA_BYTES = 2 * 1024 * 1024
 _MAX_SEARCH_RESULTS = 50
+# Named explicitly because Hugging Face's default search fields change: on
+# 2026-12-22 they no longer included ``gated``. ``id`` is always returned.
+_SEARCH_FIELDS = ("private", "gated", "downloads", "likes", "lastModified")
 _MAX_QUERY_CHARACTERS = 256
-_MAX_REPOSITORY_CHARACTERS = 96
+# Hugging Face allows 96 characters for the name alone, so a full ID can be longer.
+_MAX_REPOSITORY_PART_CHARACTERS = 96
 _MAX_FILE_ENTRIES = 2_048
 _MAX_GGUF_CANDIDATES = 100
 _MAX_PATH_BYTES = 1_024
 _MAX_LICENSE_CHARACTERS = 128
 _MAX_LABEL_CHARACTERS = 160
+# Longer IDs are shortened so the file name, which tells variants apart, stays.
+_MAX_LABEL_REPOSITORY_CHARACTERS = 96
 _MAX_COUNTER = (2**63) - 1
 # Hugging Face LFS byte counts must fit the signed 64-bit artifact size domain.
 _MAX_LFS_SIZE_BYTES = (2**63) - 1
@@ -185,6 +191,7 @@ class HuggingFaceRemoteAdapter:
                     params={
                         "search": normalized_query,
                         "limit": str(_MAX_SEARCH_RESULTS),
+                        "expand[]": _SEARCH_FIELDS,
                     },
                     headers=headers,
                     follow_redirects=False,
@@ -254,11 +261,12 @@ def is_exact_repository(value: str) -> bool:
     Returns:
         True when the value is an exact supported repository identifier.
     """
-    if not isinstance(value, str) or len(value) > _MAX_REPOSITORY_CHARACTERS:
+    if not isinstance(value, str):
         return False
     parts = value.split("/")
     return len(parts) == 2 and all(
-        _REPOSITORY_COMPONENT_RE.fullmatch(part)
+        len(part) <= _MAX_REPOSITORY_PART_CHARACTERS
+        and _REPOSITORY_COMPONENT_RE.fullmatch(part)
         and "--" not in part
         and ".." not in part
         for part in parts
@@ -354,13 +362,19 @@ def _validate_error_details(details: tuple[str, ...]) -> None:
 def _parse_search_results(payload: object) -> tuple[RemoteModelSummary, ...]:
     if not isinstance(payload, list) or len(payload) > _MAX_SEARCH_RESULTS:
         raise RemoteDiscoveryError("invalid_response")
-    return tuple(_parse_search_result(item) for item in payload)
-
-
-def _parse_search_result(item: object) -> RemoteModelSummary:
-    if not isinstance(item, dict):
+    results = tuple(
+        summary for item in payload if (summary := _parse_search_result(item))
+    )
+    if payload and not results:
         raise RemoteDiscoveryError("invalid_response")
-    repository = item.get("modelId")
+    return results
+
+
+def _parse_search_result(item: object) -> RemoteModelSummary | None:
+    """Return one listed repository, or None for an entry that cannot be used."""
+    if not isinstance(item, dict):
+        return None
+    repository = item.get("id")
     private = item.get("private")
     gated = item.get("gated")
     if (
@@ -368,10 +382,10 @@ def _parse_search_result(item: object) -> RemoteModelSummary:
         or not is_exact_repository(repository)
         or type(private) is not bool
     ):
-        raise RemoteDiscoveryError("invalid_response")
+        return None
     normalized_gated = _normalized_gated(gated)
     if normalized_gated is None:
-        raise RemoteDiscoveryError("invalid_response")
+        return None
     return RemoteModelSummary(
         repository=repository,
         private=private,
@@ -587,7 +601,8 @@ def _group_display_path(directory: str, stem: str) -> str:
 
 
 def _candidate_label(repository: str, path: str) -> str:
-    return f"{repository} · {path}"[:_MAX_LABEL_CHARACTERS]
+    shown = repository[:_MAX_LABEL_REPOSITORY_CHARACTERS]
+    return f"{shown} · {path}"[:_MAX_LABEL_CHARACTERS]
 
 
 def _incomplete_warning(

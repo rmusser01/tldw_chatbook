@@ -57,6 +57,38 @@ A `parakeet-mlx` model name that is not installed here, including any name
 not on this list, is still downloaded by the library itself the first time
 you dictate.
 
+### Choosing a model with Recommended Models
+
+New to local models? Open **Remote** in the Models screen. Before you search,
+the left side shows **Recommended Models**, a short list picked by Chatbook:
+
+| Pick | Model | Good for | Download |
+|---|---|---|---|
+| **Best starting point** | Gemma 4 E4B Instruct | Everyday chat, questions and summaries | 4378.1 MiB |
+| **Lightweight** | Gemma 4 E2B Instruct | The same tasks with a smaller download | 2709.8 MiB |
+| **Coding** | Nanbeige 4.2 3B | Writing, explaining and fixing code | 2559.7 MiB |
+| **Reasoning · larger download** | Qwen4 35B A3B | Multi-step problems, on a computer with plenty of memory | 31373.8 MiB, in three files |
+
+1. Press **View model** on a card. Chatbook asks Hugging Face for that
+   repository's current file list, the same request a search result makes.
+2. The right side opens with the recommended download first in the list. It is
+   marked **Recommended by Chatbook** and already selected. For a model split
+   into several files, the whole set is selected.
+3. Read the memory estimate on that row, then press **Review and install…**.
+   Nothing downloads until you confirm the review.
+
+The cards need no connection; opening one does. If the request fails, the cards
+stay, so press **View model** again. If the recommended files are not found in
+the repository, the screen says so and selects nothing. The list is a
+starting point, not a guarantee: Chatbook has not checked that a model runs
+with your installed runtime.
+
+Search results take the place of the cards. **Show Recommended Models** above
+the results brings the cards back.
+
+In a narrow window the model opens in place of the cards. Press **Back to
+repositories** to return to them.
+
 ## Getting there
 
 - Press **F2**, click **F2 Lab** in the nav bar, or press **Ctrl+P** →
