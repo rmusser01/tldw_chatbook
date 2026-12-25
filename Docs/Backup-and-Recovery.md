@@ -293,6 +293,16 @@ since, or access to it declined. The app shows only a general recovery message.
    or undo the restore. Do not move it yourself: at the wrong moment, moving it or putting
    it back can block recovery or change your Calendar.
 
+Recovery copies remain until explicit deletion. Deleting a copy removes that
+later-rollback option; the UI asks for acknowledgement and protects copies needed
+by active recovery. There is no automatic retention cleanup in this version.
+
+For each server or calendar password it installs, a **Replace** restore creates a new
+keyring entry and leaves the old one alone. **Finish recovery** refuses if the old
+entry was changed or removed after the restore started, but before the new one was
+created. The app shows only a general recovery message. Put the old entry back as it
+was and try again, or choose **Roll back interrupted replacement**.
+
 **Roll back interrupted replacement** also stops when a password saved for your previous
 data was changed since the restore started and the keyring can be read but not changed.
 Rollback then needs a new keyring entry for the previous password. The app shows only a
@@ -304,24 +314,17 @@ moved back yet, and you can choose:
 - To keep the restored data instead, choose **Finish recovery**. The recovery copy of your
   previous data is kept. If the keyring took part of the change, an unused entry with a
   previous password can stay in it. Leave it there: entries in use have similar names.
+  After this, do not open the profile with an older Chatbook version. It does not start
+  with this recovery record, but it changes nothing, and this version still opens it.
 
 If the restore stopped before it had saved its own passwords, **Finish recovery** refuses
 too. It has not replaced any file by then. Let Chatbook change the keyring and choose
 **Roll back interrupted replacement**.
 
 Once rollback has begun to move files back, only the rollback can go on, so
-**Finish recovery** is no longer offered. If a saved password changes again after that,
-the rollback needs a keyring it can change before it can end.
-
-Recovery copies remain until explicit deletion. Deleting a copy removes that
-later-rollback option; the UI asks for acknowledgement and protects copies needed
-by active recovery. There is no automatic retention cleanup in this version.
-
-For each server or calendar password it installs, a **Replace** restore creates a new
-keyring entry and leaves the old one alone. **Finish recovery** refuses if the old
-entry was changed or removed after the restore started, but before the new one was
-created. The app shows only a general recovery message. Put the old entry back as it
-was and try again, or choose **Roll back interrupted replacement**.
+**Finish recovery** is no longer offered. If another saved password, one that rollback has
+not already given a new entry, changes after that, the rollback needs a keyring it can
+change before it can end.
 
 Later rollback replaces changes made since the selected copy while first
 preserving those current changes in a new verified encrypted safety copy. Select

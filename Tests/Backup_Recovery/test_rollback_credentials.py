@@ -19,7 +19,14 @@ from Tests.Backup_Recovery.test_replacement import (
     _credential_candidate,
     profile_provider,
 )
-from tldw_chatbook.Backup_Recovery import bootstrap, crypto, publication, replacement
+from tldw_chatbook.Backup_Recovery import (
+    bootstrap,
+    control_records,
+    crypto,
+    publication,
+    replacement,
+)
+from tldw_chatbook.Backup_Recovery.isolated_restore import installation_client_id
 from tldw_chatbook.Backup_Recovery.journal import Journal
 
 
@@ -257,10 +264,6 @@ def test_late_old_scope_drift_requires_new_terminal_proof(
             profile_provider(store)._get_credential_secret("peer", "api_key")
             == "late-foreign-value"
         )
-        from tldw_chatbook.Backup_Recovery.isolated_restore import (
-            installation_client_id,
-        )
-
         assert len(installation_client_id()) == 32
 
 
@@ -1035,10 +1038,15 @@ def test_wal_guard_does_not_follow_a_link(tmp_path, beside, replayable):
     assert _has_replayable_wal(tmp_path / "calendar.db", ()) is replayable
 
 
+@pytest.mark.parametrize("behind_plan", [False, True])
 def test_caldav_later_restore_remaps_account_inside_real_maintenance(
-    tmp_path, monkeypatch, helper_resource_root
+    tmp_path, monkeypatch, helper_resource_root, behind_plan
 ):
-    """TASK-48343: staging under a held session runs the same rewrite."""
+    """TASK-48343: staging under a held session runs the same rewrite.
+
+    With ``behind_plan`` the replacement was finished after a rollback that could not
+    write the keyring (TASK-49005).
+    """
     from tldw_chatbook.Backup_Recovery import recovery_copies
     from tldw_chatbook.Backup_Recovery.later_rollback import preview_rollback
 
@@ -1048,8 +1056,19 @@ def test_caldav_later_restore_remaps_account_inside_real_maintenance(
         helper_resource_root,
         lambda source: _leave_calendar_wal(source, "empty"),
     ) as (plan, backend, live, replace):
-        operation = replace()
-        backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+        if behind_plan:
+            operation = _interrupt_caldav(tmp_path, monkeypatch, replace)
+            backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+            with monkeypatch.context() as patch:
+                _refuse_writes(patch, backend)
+                with pytest.raises(
+                    ValueError, match="^rollback_credential_value_changed$"
+                ):
+                    _recover(tmp_path, operation)
+                assert _recover(tmp_path, operation, "finish") == "committed"
+        else:
+            operation = replace()
+            backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
         approved = preview_rollback(
             operation,
             control_root=tmp_path / "control",
@@ -1358,6 +1377,20 @@ def _offered(tmp_path, operation):
         service.close()
 
 
+def _interrupt_caldav(tmp_path, monkeypatch, run):
+    """Stop a CalDAV Replace after publication and return its operation."""
+
+    def stopped(*args, **kwargs):
+        raise KeyboardInterrupt("replacement interrupted")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication, "finalize_candidate", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            run()
+    pending, _ = bootstrap._records(tmp_path / "bootstrap")
+    return pending[0]["operation_id"]
+
+
 @contextmanager
 def _changed_password(tmp_path, monkeypatch, helper, kind):
     """Interrupt a published Replace, then change the password it had saved."""
@@ -1376,17 +1409,9 @@ def _changed_password(tmp_path, monkeypatch, helper, kind):
             yield backend, operation
         return
     with _caldav_case(tmp_path, monkeypatch, helper) as (_plan, backend, _live, run):
-
-        def stopped(*args, **kwargs):
-            raise KeyboardInterrupt("replacement interrupted")
-
-        with monkeypatch.context() as patch:
-            patch.setattr(publication, "finalize_candidate", stopped)
-            with pytest.raises(KeyboardInterrupt):
-                run()
+        operation = _interrupt_caldav(tmp_path, monkeypatch, run)
         backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
-        pending, _ = bootstrap._records(tmp_path / "bootstrap")
-        yield backend, pending[0]["operation_id"]
+        yield backend, operation
 
 
 def _refuse_writes(patch, backend, stop="all"):
@@ -1444,6 +1469,7 @@ def test_unwritable_keyring_leaves_both_ways_out(
                 # The keyring still refuses writes: Finish needs none by now.
                 assert _recover(tmp_path, operation, "finish") == "committed"
                 assert backend.values == values
+                assert len(installation_client_id()) == 32
         if way_out == "rollback":
             assert _recover(tmp_path, operation) == "rolled_back"
             rows = _records(tmp_path, operation)
@@ -1517,6 +1543,16 @@ def test_partial_credential_write_leaves_both_ways_out(
         }
         assert len(written) == 1
         assert targets.read_bytes() == published
+        if stop != "second":
+            # The journal itself refuses to select a rollback with a password missing.
+            journal = Journal(tmp_path / "control", operation)
+            with (
+                journal._locked(exclusive=True) as parent,
+                pytest.raises(
+                    ValueError, match="^rollback_credential_application_incomplete$"
+                ),
+            ):
+                journal._append(parent, "rollback_started", {})
         assert _offered(tmp_path, operation) == ("finish", "rollback")
         if way_out == "rollback":
             assert _recover(tmp_path, operation) == "rolled_back"
@@ -1539,6 +1575,7 @@ def test_partial_credential_write_leaves_both_ways_out(
 @pytest.mark.parametrize(
     ("boundary", "rejected"),
     [
+        ("credential_applied", False),
         ("credentials_completed", False),
         ("artifact_retired", False),
         ("artifact_retired", True),
@@ -1583,9 +1620,7 @@ def test_finish_resumes_publication_past_a_recorded_credential_plan(
         profile_provider(store).store_scoped_credential("peer", "api_key", "foreign")
         with monkeypatch.context() as patch:
             _refuse_writes(patch, backend)
-            with pytest.raises(
-                ValueError, match="^rollback_credential_value_changed$"
-            ):
+            with pytest.raises(ValueError, match="^rollback_credential_value_changed$"):
                 _recover(tmp_path, operation)
         if rejected:
 
@@ -1594,6 +1629,13 @@ def test_finish_resumes_publication_past_a_recorded_credential_plan(
 
             with monkeypatch.context() as patch:
                 patch.setattr(publication, "_validate_installed", reject)
+                with monkeypatch.context() as unwritable:
+                    _refuse_writes(unwritable, backend)
+                    with pytest.raises(
+                        ValueError, match="^rollback_credential_value_changed$"
+                    ):
+                        _recover(tmp_path, operation, "finish")
+                assert _offered(tmp_path, operation) == ("finish", "rollback")
                 with pytest.raises(ValueError, match="^replacement_rolled_back$"):
                     _recover(tmp_path, operation, "finish")
         else:
@@ -1611,10 +1653,59 @@ def test_finish_resumes_publication_past_a_recorded_credential_plan(
         ) is rejected
 
 
-def test_finish_is_closed_once_the_rollback_has_started(
-    tmp_path, monkeypatch, helper_resource_root
+@pytest.mark.parametrize("boundary", ["rollback_verified", "credential_intended"])
+def test_unwritable_keyring_before_own_passwords_leaves_rollback_for_later(
+    tmp_path, monkeypatch, helper_resource_root, boundary
 ):
-    """TASK-49005: from here on files move back, so only a rollback may go on."""
+    """TASK-49005: both ways refuse here, but no file moved and rollback still works."""
+    with replacement_case(tmp_path, monkeypatch, prepared=False) as case:
+        monkeypatch.setattr(
+            crypto, "_package_resource_root", lambda: helper_resource_root
+        )
+        candidate, plan, store, backend, targets = _credential_candidate(
+            case, tmp_path, monkeypatch
+        )
+        append = Journal._append
+
+        def stopped(self, parent, event, evidence):
+            append(self, parent, event, evidence)
+            if event == boundary:
+                raise KeyboardInterrupt("own passwords not written yet")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(Journal, "_append", stopped)
+            with pytest.raises(KeyboardInterrupt):
+                replacement.replace(
+                    plan,
+                    candidate,
+                    control_root=tmp_path / "control",
+                    rollback_password=b"rollback",
+                    cancel=Event(),
+                )
+        pending, _ = bootstrap._records(tmp_path / "bootstrap")
+        operation = pending[0]["operation_id"]
+        profile_provider(store).store_scoped_credential("peer", "api_key", "foreign")
+        original = targets.read_bytes()
+        with monkeypatch.context() as patch:
+            _refuse_writes(patch, backend)
+            with pytest.raises(ValueError, match="^rollback_credential_value_changed$"):
+                _recover(tmp_path, operation)
+            with pytest.raises(ValueError, match="^credential_scope_changed$"):
+                _recover(tmp_path, operation, "finish")
+        assert targets.read_bytes() == original
+        assert _offered(tmp_path, operation) == ("finish", "rollback")
+        assert _recover(tmp_path, operation) == "rolled_back"
+
+
+@pytest.mark.parametrize("waited", [False, True])
+def test_finish_is_closed_once_the_rollback_has_started(
+    tmp_path, monkeypatch, helper_resource_root, waited
+):
+    """TASK-49005: from here on files move back, so only a rollback may go on.
+
+    With ``waited`` the rollback starts while Finish waits for its turn, after
+    Finish first read the journal.
+    """
     with _changed_password(tmp_path, monkeypatch, helper_resource_root, "server") as (
         _backend,
         operation,
@@ -1626,11 +1717,29 @@ def test_finish_is_closed_once_the_rollback_has_started(
             if event == "rollback_started":
                 raise KeyboardInterrupt("direction recorded")
 
+        def start_rollback():
+            with monkeypatch.context() as patch:
+                patch.setattr(Journal, "_append", stopped)
+                with pytest.raises(KeyboardInterrupt):
+                    _recover(tmp_path, operation)
+
         with monkeypatch.context() as patch:
-            patch.setattr(Journal, "_append", stopped)
-            with pytest.raises(KeyboardInterrupt):
-                _recover(tmp_path, operation)
+            if waited:
+                authority = control_records._existing_admission_authority
+
+                def overtaken(root):
+                    patch.setattr(
+                        control_records, "_existing_admission_authority", authority
+                    )
+                    start_rollback()
+                    return authority(root)
+
+                patch.setattr(
+                    control_records, "_existing_admission_authority", overtaken
+                )
+            else:
+                start_rollback()
+            with pytest.raises(ValueError, match="^rollback_direction_selected$"):
+                _recover(tmp_path, operation, "finish")
         assert _offered(tmp_path, operation) == ("rollback",)
-        with pytest.raises(ValueError, match="^rollback_direction_selected$"):
-            _recover(tmp_path, operation, "finish")
         assert _recover(tmp_path, operation) == "rolled_back"

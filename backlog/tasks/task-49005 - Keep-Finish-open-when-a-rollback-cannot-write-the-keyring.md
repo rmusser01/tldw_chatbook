@@ -45,13 +45,19 @@ When an interrupted Replace is rolled back after a saved password changed, the p
 
 **Change.** `Journal._validate` checks a forward row as if the credential rows were not there, until `rollback_started`. The checks in `replacement.py` and `recovery_service.py` follow. A rollback chosen again, also the automatic one after a failed Finish, reuses the recorded plan.
 
+**From the Opus review.** Three weak spots around this flow, all older than this task:
+- The journal refuses `rollback_started` while a planned password has no receipt. Until now only the order of the calls ensured that.
+- A server password is stored before its index entry. If the index was refused, a retry accepted the value and never added the entry, so clearing the server missed it. `set_recovery_secret_if_absent` now adds it, for rollback and for the restore itself.
+- `recover_replacement` reads the journal again once it has its turn, so a rollback that started meanwhile closes Finish.
+
 **Changed on purpose.** `test_interrupted_plan_rejects_changed_value_or_candidate` expected Finish to be refused after a plan. It now expects Finish to complete.
 
 **Limits.**
-- If the restore stopped before its own new entries were written and an old password has changed since, Finish refuses as well. Both ways then stay closed until the keyring can be written. No file has been replaced at that point, and rollback works afterwards. Checked with a one-off run.
-- If a password changes again after `rollback_started`, the rollback needs a second plan and a keyring it can write. Files have moved back by then, so Finish stays closed.
+- If the restore stopped before its own new entries were written and an old password has changed since, Finish refuses as well. Both ways then stay closed until the keyring can be written. No file has been replaced at that point, and rollback works afterwards.
+- If a saved password that no plan covers yet changes after `rollback_started`, the rollback needs another plan and a keyring it can write. Files may have moved back by then, so Finish stays closed.
+- After Finish behind a stopped rollback, an older version does not start with that profile. It changes nothing, and this version still opens it. The guide and the ADR say so.
 - Finish leaves an entry that the abandoned rollback wrote, and rollback's private copy of the previous file.
 - The screen and the command line still show only the general recovery message, as for every failed recovery. The guide says so.
 
-**Files.** `Backup_Recovery/journal.py`, `replacement.py`, `recovery_service.py`, comments in `rollback_credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Docs/Backup-and-Recovery.md`, `Docs/Architecture/protocol-invariants.md`, ADR-435.
+**Files.** `Backup_Recovery/journal.py`, `replacement.py`, `recovery_service.py`, `credentials.py`, comments in `rollback_credentials.py`, `runtime_policy/server_credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `test_credential_profile_scopes.py`, `Docs/Backup-and-Recovery.md`, `Docs/Architecture/protocol-invariants.md`, ADR-435.
 <!-- SECTION:NOTES:END -->

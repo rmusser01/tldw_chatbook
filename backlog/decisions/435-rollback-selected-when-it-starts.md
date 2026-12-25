@@ -18,7 +18,8 @@ written again, although no file had been moved back.
 `rollback_started` alone selects the rollback. It is journalled after every
 planned credential has been written and read back, and before the first file moves
 back. Until then the recovery screen, `recover_replacement` and the journal all
-keep Finish open, whether or not part of the credentials was written.
+keep Finish open, whether or not part of the credentials was written. The journal
+refuses `rollback_started` while a planned credential has no receipt.
 
 - The plan is still journalled and flushed before the first keyring write.
 - `rollback_credentials_planned` and `rollback_credential_applied` rows stay in the
@@ -48,13 +49,21 @@ keep Finish open, whether or not part of the credentials was written.
 - Finish can leave an unused, recorded entry with a previous password, and the
   private copy that rollback prepared (`credential-candidate-*` beside the kept
   original). Nothing removes either of them.
-- When the password changes again after `rollback_started`, the rollback needs a
-  second plan and a writable keyring. Files have already moved back by then, so
-  Finish stays closed.
+- When a saved password that no plan covers yet changes after `rollback_started`, the
+  rollback needs another plan and a writable keyring. Files may have moved back by
+  then, so Finish stays closed. A password that already has its new entry can change
+  again without effect.
 - When the restore stopped before its own new entries were written, Finish needs a
   writable keyring too, and refuses an old entry that has changed since. With a
   keyring that cannot be written, both ways then stay closed. No file has been
   replaced at that point, and rollback works once the keyring can be written.
 - An older version refuses a journal in which forward rows follow a credential plan
-  (`journal_transition_invalid`). Such a journal exists only after Finish was
-  chosen behind a stopped rollback.
+  (`journal_transition_invalid`). Such a journal exists only after Finish was chosen
+  behind a stopped rollback, also when that Finish failed and rolled back.
+  - While the operation is pending, the older version offers no recovery action and
+    lists no recovery copies.
+  - After it has ended, the older version does not start with that profile at all. It
+    reads the journal for the installation identity when it loads its configuration.
+  - Nothing is changed, and this version still opens the profile. The guide warns
+    about it. Any design that journals the plan before the write and then goes
+    forward in the same journal has this effect.

@@ -2629,9 +2629,9 @@ def recover_replacement(
         journal, 30, cancel=cancel
     ) as session:
         with journal._locked(exclusive=False) as parent:
-            config_scopes = _recorded_config_scopes(
-                journal, journal._records(parent), plan=plan
-            )
+            # Another recovery may have gone on while this one waited.
+            records = journal._records(parent)
+            config_scopes = _recorded_config_scopes(journal, records, plan=plan)
         _finalization_session(
             session, prepared.publication, prepared, config_scopes=config_scopes
         )
