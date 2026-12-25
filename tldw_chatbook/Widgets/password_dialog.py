@@ -85,16 +85,36 @@ class PasswordDialog(ModalScreen):
         background: $surface;
         border: thick $primary;
         padding: 1 2;
-        width: 60;
+        width: 90%;
+        max-width: 60;
         height: auto;
-        max-height: 32;
+        max-height: 92%;
     }
-    
+
     PasswordDialog .dialog-title {
+        dock: top;
+        width: 100%;
+        height: auto;
         text-align: center;
         text-style: bold;
         margin-bottom: 1;
         color: $primary;
+    }
+
+    PasswordDialog .dialog-body {
+        height: auto;
+        max-height: 1fr;
+    }
+
+    PasswordDialog .dialog-footer {
+        dock: bottom;
+        height: auto;
+    }
+
+    PasswordDialog .dialog-hint {
+        text-align: center;
+        color: $text-muted;
+        height: 1;
     }
     
     PasswordDialog .dialog-message {
@@ -128,6 +148,7 @@ class PasswordDialog(ModalScreen):
     
     PasswordDialog .button-container {
         align: center middle;
+        height: auto;
         margin-top: 1;
     }
     
@@ -221,12 +242,11 @@ class PasswordDialog(ModalScreen):
     def compose(self) -> ComposeResult:
         """Create the dialog layout."""
         with Container():
-            # TASK-21141 (UAT K-3): scrollable so the button row stays
-            # reachable even when a short terminal clips the container —
-            # focus movement scrolls it into view. TASK-34100.4: never
-            # focusable itself (see AUTO_FOCUS).
-            with VerticalScroll(can_focus=False):
-                yield Label(self.custom_title, classes="dialog-title")
+            yield Label(self.custom_title, classes="dialog-title")
+            # TASK-21141 (UAT K-3): scrollable form body with pinned footer
+            # buttons so Cancel/Submit stay inside the viewport even at 80x24.
+            # TASK-34100.4: never focusable itself (see AUTO_FOCUS).
+            with VerticalScroll(can_focus=False, classes="dialog-body"):
                 yield Static(self.custom_message, classes="dialog-message")
 
                 if self.mode == "change":
@@ -237,7 +257,17 @@ class PasswordDialog(ModalScreen):
                         classes="password-input",
                     )
 
-                # Password input
+                # Password input (length validator only for new passwords, not unlock)
+                password_validators = (
+                    [
+                        Length(
+                            minimum=8,
+                            failure_description="Password must be at least 8 characters",
+                        )
+                    ]
+                    if self.mode in ("setup", "change")
+                    else []
+                )
                 yield Input(
                     placeholder=(
                         "New password" if self.mode == "change" else "Enter password"
@@ -245,12 +275,7 @@ class PasswordDialog(ModalScreen):
                     password=True,
                     id="password-input",
                     classes="password-input",
-                    validators=[
-                        Length(
-                            minimum=8,
-                            failure_description="Password must be at least 8 characters",
-                        )
-                    ],
+                    validators=password_validators,
                 )
 
                 # Confirm password for setup/change modes
@@ -284,10 +309,12 @@ class PasswordDialog(ModalScreen):
                 # DEFAULT_CSS comment for why not .error-message).
                 yield Static("", id="error-message", classes="password-dialog-error")
 
-                # Buttons
+            # Pinned footer outside the scroll container so buttons never clip.
+            with Vertical(classes="dialog-footer"):
                 with Horizontal(classes="button-container"):
                     yield Button("Cancel", variant="default", id="cancel-button")
                     yield Button("Submit", variant="primary", id="submit-button")
+                yield Static("Esc to cancel", classes="dialog-hint")
 
     def check_password_strength(self, password: str) -> tuple[str, str]:
         """
@@ -344,6 +371,7 @@ class PasswordDialog(ModalScreen):
         error_widget = self.query_one("#error-message", Static)
         error_widget.update(message)
         error_widget.add_class("visible")
+        error_widget.scroll_visible(animate=False)
 
     def hide_error(self) -> None:
         """Hide the error message."""
@@ -363,7 +391,7 @@ class PasswordDialog(ModalScreen):
             self.show_error("Password cannot be empty")
             return
 
-        if len(password) < 8:
+        if self.mode in ("setup", "change") and len(password) < 8:
             self.show_error("Password must be at least 8 characters")
             return
 
@@ -428,51 +456,79 @@ class PasswordDialog(ModalScreen):
 class EncryptionSetupDialog(ModalScreen):
     """Dialog for setting up config encryption with API key detection."""
 
+    BINDINGS = [
+        Binding("escape", "cancel_dialog", "Cancel", show=False),
+    ]
+
     DEFAULT_CSS = """
     EncryptionSetupDialog {
         align: center middle;
     }
-    
+
     EncryptionSetupDialog > Container {
         background: $surface;
         border: thick $primary;
-        padding: 2;
-        width: 70;
+        padding: 1 2;
+        width: 90%;
+        max-width: 70;
         height: auto;
-        max-height: 30;
+        max-height: 90%;
     }
-    
+
     EncryptionSetupDialog .dialog-title {
+        dock: top;
+        width: 100%;
+        height: auto;
         text-align: center;
         text-style: bold;
         margin-bottom: 1;
         color: $primary;
     }
-    
+
+    EncryptionSetupDialog .dialog-body {
+        height: auto;
+        max-height: 1fr;
+    }
+
     EncryptionSetupDialog .info-section {
+        height: auto;
         margin-bottom: 1;
         padding: 1;
         background: $boost;
         border: solid $primary;
     }
-    
+
     EncryptionSetupDialog .warning-section {
+        height: auto;
         margin-bottom: 1;
         padding: 1;
         background: $warning 20%;
         border: solid $warning;
     }
-    
+
     EncryptionSetupDialog .api-key-list {
-        margin: 1 0;
+        height: auto;
+        margin: 1 0 0 0;
         padding-left: 2;
     }
-    
+
+    EncryptionSetupDialog .dialog-footer {
+        dock: bottom;
+        height: auto;
+    }
+
     EncryptionSetupDialog .button-container {
         align: center middle;
-        margin-top: 2;
+        height: auto;
+        margin-top: 1;
     }
-    
+
+    EncryptionSetupDialog .dialog-hint {
+        text-align: center;
+        color: $text-muted;
+        height: 1;
+    }
+
     EncryptionSetupDialog Button {
         margin: 0 1;
         min-width: 12;
@@ -503,9 +559,9 @@ class EncryptionSetupDialog(ModalScreen):
     def compose(self) -> ComposeResult:
         """Create the dialog layout."""
         with Container():
-            with Vertical():
-                yield Label("Config Encryption Setup", classes="dialog-title")
+            yield Label("Config Encryption Setup", classes="dialog-title")
 
+            with VerticalScroll(can_focus=False, classes="dialog-body"):
                 # Info section
                 with Vertical(classes="info-section"):
                     yield Static("🔐 API Keys Detected!")
@@ -531,12 +587,14 @@ class EncryptionSetupDialog(ModalScreen):
                     yield Static("• Make sure to use a strong, memorable password")
                     yield Static(COMMENT_LOSS_WARNING)
 
-                # Buttons
+            # Pinned footer outside the scroll container so buttons never clip.
+            with Vertical(classes="dialog-footer"):
                 with Horizontal(classes="button-container"):
                     yield Button("Not Now", variant="default", id="cancel-button")
                     yield Button(
                         "Setup Encryption", variant="primary", id="proceed-button"
                     )
+                yield Static("Esc to cancel", classes="dialog-hint")
 
     @on(Button.Pressed, "#proceed-button")
     def on_proceed(self) -> None:
@@ -551,3 +609,7 @@ class EncryptionSetupDialog(ModalScreen):
         if self.on_cancel_callback:
             self.on_cancel_callback()
         self.dismiss(False)
+
+    def action_cancel_dialog(self) -> None:
+        """Escape follows the exact Cancel-button path."""
+        self.on_cancel()
