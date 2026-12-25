@@ -1,7 +1,7 @@
 ---
 id: TASK-48992
 title: Fix workspace tree hover and the stale Console menu and hover tests
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24 22:20'
@@ -54,9 +54,9 @@ The check is deleted. It was meant for rows that change under a still pointer. `
 
 **Two more faults in the same lines, found by the review and fixed here.**
 - After rows moved, Textual unmarked the row now at the old line, so the moved row stayed highlighted next to the one under the pointer. The deleted check had hidden this while the cursor was on a chat.
-- `_update_tooltip` read the cursor line before the pending row rebuild that can move it. After most reorders the tooltip described another chat until the next cursor or hover move.
+- `_update_tooltip` read the cursor line before the pending row rebuild that can move it. With nothing hovered, a reorder that moved the cursor's row usually left the tooltip describing another chat until the next cursor or hover move.
 
-**Not done.** The two repaired files are still in no PR lane (`scripts/ui_pr_gate_census.txt`), so they can go stale again. Adding them costs every PR about 24 mounted Console tests, and the cursor-layout file is in the same position, so that is one decision for all three. `test_console_workspace_tree_performance.py::test_old_projection_baseline_is_reproducible` fails with and without this change (fixture digest).
+**Not done.** The two repaired files are still in no PR lane (`scripts/ui_pr_gate_census.txt`), so they can go stale again. Adding them costs every PR 20 mounted Console tests, and the cursor-layout file is in the same position, so that is one decision for all three. `test_console_workspace_tree_performance.py::test_old_projection_baseline_is_reproducible` fails with and without this change (fixture digest).
 
 **Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The pointer test fails on the old code with `hover_line` -1, and each of the two later fixes has its own reorder test that fails without it.
 
