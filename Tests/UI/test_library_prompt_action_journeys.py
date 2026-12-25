@@ -85,10 +85,11 @@ async def test_more_actions_keyboard_reaches_every_painted_control(
         assert "More actions" in _painted_text(host, opener.region)
 
 
-async def _focus_painted(screen, pilot, selector):
+async def _focus_painted(screen, pilot, selector, label=None):
     """Focus a button once it is there and enabled, and wait until it paints.
 
     A list that is still redrawing can have the button off the page, or swap it.
+    Pass ``label`` when the button does not paint its own label as one string.
     """
     asked = None
 
@@ -98,8 +99,8 @@ async def _focus_painted(screen, pilot, selector):
         if button is not asked and not button.disabled:
             asked = button
             button.focus()
-        return screen.focused is button and str(button.label) in _painted_text(
-            pilot.app, button.region
+        return screen.focused is button and (label or str(button.label)) in (
+            _painted_text(pilot.app, button.region)
         )
 
     await _wait_for_condition(
@@ -179,7 +180,7 @@ async def test_duplicate_delete_cancel_failure_undo_and_dismiss_journey(
         )
         assert db.fetch_prompt_details(original_id) == original
         assert not screen.query_one("#library-prompt-more-actions", Button).display
-        screen.query_one("#library-prompt-save", Button).focus()
+        await _focus_painted(screen, pilot, "#library-prompt-save")
         await pilot.press("enter")
         await _wait_for_condition(
             pilot,
@@ -278,7 +279,9 @@ async def test_duplicate_delete_cancel_failure_undo_and_dismiss_journey(
                 restored = db.fetch_prompt_details(copy_id)
                 assert restored["user_prompt"] == original["user_prompt"]
                 assert restored["version"] == 3
-                screen.query_one(f"#library-prompt-row-{copy_id}", Button).focus()
+                await _focus_painted(
+                    screen, pilot, f"#library-prompt-row-{copy_id}", "Action review"
+                )
                 await pilot.press("enter")
                 await _wait_for_condition(
                     pilot,
@@ -311,7 +314,7 @@ async def test_new_prompt_route_can_delete_and_restore_its_saved_item(tmp_path, 
         screen.query_one("#library-prompt-name", Input).value = "Created source"
         screen.query_one("#library-prompt-user", TextArea).text = "Created body"
         await pilot.pause()
-        screen.query_one("#library-prompt-save", Button).focus()
+        await _focus_painted(screen, pilot, "#library-prompt-save")
         await pilot.press("enter")
         await _wait_for_condition(
             pilot,
