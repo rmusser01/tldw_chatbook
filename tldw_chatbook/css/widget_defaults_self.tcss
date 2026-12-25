@@ -400,6 +400,11 @@ BackupRestoreScreen .backup-form Checkbox { height: auto; width: 100%; }
 BackupRestoreScreen #backup-message { height: auto; padding: 0 2; max-height: 4; }
 BackupRestoreScreen #backup-footer-actions { height: auto; padding: 0 1; }
 BackupRestoreScreen #backup-footer-actions Button.backup-restore-screen-button { min-width: 10; width: 1fr; }
+BackupRestoreScreen.-compact-height #backup-title { padding: 0 2; }
+BackupRestoreScreen.-compact-height #backup-actions { height: 2; }
+BackupRestoreScreen.-compact-height #backup-actions Button.backup-restore-screen-button { height: 1; border: none; }
+BackupRestoreScreen.-compact-height #backup-body { padding: 0 2; }
+BackupRestoreScreen.-compact-height #backup-footer-actions Button.backup-restore-screen-button { height: 1; border: none; }
 
 /* ===== WIDGET: ChatScreen (UI/Screens/chat_screen.py) ===== */
 
