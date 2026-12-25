@@ -30,6 +30,7 @@ from Tests.UI.test_console_workspace_tree_cursor_layout import (
     _console_with_probe_tree,
     _probe_workspace_state,
 )
+from tldw_chatbook.Chat import console_voice_input as voice_module
 from tldw_chatbook.UI.Console_Modules import dictation as dictation_module
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
@@ -175,6 +176,11 @@ async def test_marker_menus_claim_escape_before_hands_free_exit(monkeypatch) -> 
         dictation_module.ConsoleDictationController,
         "_create_console_dictation_session",
         lambda self: fake,
+    )
+    # Hands-free refuses to start without a capture backend, which a CI runner
+    # does not have. The fake session above stands in for the microphone.
+    monkeypatch.setattr(
+        voice_module, "probe", lambda: voice_module.Availability(ok=True)
     )
 
     async with make_console_pilot(size=(160, 44), production_styles=True) as pilot:
