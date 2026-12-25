@@ -56,6 +56,13 @@ The check is deleted. It was meant for rows that change under a still pointer. `
 - After rows moved, Textual unmarked the row now at the old line, so the moved row stayed highlighted next to the one under the pointer. The deleted check had hidden this while the cursor was on a chat.
 - `_update_tooltip` read the cursor line before the pending row rebuild that can move it. With nothing hovered, a reorder that moved the cursor's row usually left the tooltip describing another chat until the next cursor or hover move.
 
+**A later review of the whole PR added five points.**
+- Wheel-scrolling the rail left the highlight and tooltip on the old row. The tree is as tall as its rows, so the wheel scrolls the rail's outer body, and nothing told the tree. That gap is older than this task, but the deleted check had hidden it while the cursor was on a chat. The outer body now asks for the same deferred check a rail reflow uses, which costs one tooltip check per wheel step. `test_wheel_scrolling_the_rail_clears_hover_under_a_still_pointer` fails without it.
+- A hovered chat's tooltip offered the `m` key, which opens the selected row's menu. Only the selected chat's tooltip offers it now.
+- Stuck cursor after the tree empties and refills: not changed, because the app does not get there. It needs Home or Down pressed while the emptied tree has focus, which a search with no matches can produce. Refilling the tree then means going back to the search box, and that focus change makes Textual rebuild the tree and reset the cursor line. Checked in the mounted Console with the real search box.
+- The User Guide line left out status and error rows.
+- `render_label` still described the old `*` marker, and its table entry was never read.
+
 **Two more failures on the CI runner.** Both passed on macOS.
 - `test_marker_menus_claim_escape_before_hands_free_exit` needed a microphone backend, which a runner does not have. It now states that dictation is available; the fake session already stands in for the microphone. Seen failing in a Linux container before the change and passing after.
 - `test_escape_focus_restore_keeps_two_row_workspace_tree_visible` lost its focus to the composer. The Console checks its focus again 0.2 s after its first sync (`_restore_console_workbench_focus`) and moves it to the composer when the focused control is hidden, as the tree is in a collapsed section. `_console_with_probe_tree` now waits for the Console to go quiet before it focuses the tree. With that check delayed and the event loop stalled at the tree's focus, the old helper fails 3 of 3 with the runner's message and the new one passes 3 of 3. That this is the order the runner had is inferred.
@@ -64,5 +71,5 @@ The check is deleted. It was meant for rows that change under a still pointer. `
 
 **Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The pointer test fails on the old code with `hover_line` -1, and each of the two later fixes has its own reorder test that fails without it.
 
-**Changed files:** `Widgets/Console/console_workspace_tree.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (three new tests), and the tree's hover line in the User Guide.
+**Changed files:** `Widgets/Console/console_workspace_tree.py`, `UI/Console_Modules/left_rail.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (three new tests), and the tree's hover line in the User Guide.
 <!-- SECTION:NOTES:END -->

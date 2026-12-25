@@ -663,7 +663,8 @@ async def test_pointer_hover_reaches_other_rows_while_the_cursor_is_on_a_chat() 
         assert str(tree.tooltip) == "Chat A · m: conversation actions"
 
         for node, tooltip in (
-            (tree.conversation_nodes["b"], "Chat B · m: conversation actions"),
+            # `m` opens the cursor row's menu, so only that row's help offers it.
+            (tree.conversation_nodes["b"], "Chat B"),
             (tree.workspace_nodes["other"], "None"),
             (tree.conversation_nodes["a"], "Chat A · m: conversation actions"),
         ):
@@ -671,6 +672,14 @@ async def test_pointer_hover_reaches_other_rows_while_the_cursor_is_on_a_chat() 
             await pilot.pause()
             assert tree.hover_line == node.line
             assert str(tree.tooltip) == tooltip
+
+        # The key is offered as soon as the cursor reaches the hovered row.
+        assert await pilot.hover(tree, offset=(6, tree.conversation_nodes["b"].line))
+        await pilot.pause()
+        assert str(tree.tooltip) == "Chat B"
+        tree.move_cursor(tree.conversation_nodes["b"])
+        await pilot.pause()
+        assert str(tree.tooltip) == "Chat B · m: conversation actions"
 
 
 @pytest.mark.asyncio
@@ -711,7 +720,7 @@ async def test_a_row_that_moved_under_the_pointer_does_not_stay_highlighted() ->
         await pilot.pause()
         assert background("d") != background("c")
         assert background("b") == background("c")
-        assert str(tree.tooltip) == "Chat D · m: conversation actions"
+        assert str(tree.tooltip) == "Chat D"
 
 
 @pytest.mark.asyncio
@@ -796,7 +805,7 @@ async def test_collapse_does_not_transfer_fitting_child_hover_to_long_row() -> N
         child_line = child.line
         tree.hover_line = child_line
         await pilot.pause()
-        assert str(tree.tooltip) == "Fits · m: conversation actions"
+        assert str(tree.tooltip) == "Fits"
 
         parent.collapse()
         await pilot.pause()
