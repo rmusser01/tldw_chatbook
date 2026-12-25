@@ -11072,6 +11072,17 @@ RecoveryPassphraseDialog {
     margin: $ds-space-0;
 }
 
+#agents-definition-list {
+    height: auto;
+    max-height: $ds-size-4;
+    min-height: $ds-size-1;
+}
+
+#agents-form {
+    height: 1fr;
+    min-height: $ds-size-5;
+}
+
 #agents-form .agents-area {
     height: $ds-size-5;
     min-height: $ds-size-3;

@@ -393,6 +393,7 @@ from ...Chat.console_display_state import (
     ConsoleRetrievalScopeState,
     ConsoleStagedContextState,
     ConsoleStagedEvidenceStripState,
+    subagent_routing_inspector_summary,
     build_console_evidence_display_state,
     build_console_staged_evidence_strip_state,
     coerce_non_negative_int,
@@ -13131,6 +13132,11 @@ class ChatScreen(BaseAppScreen):
             if callable(has_pending) and has_pending(session_id or "")
             else ""
         )
+        subagent_routing_summary, subagent_routing_status = (
+            subagent_routing_inspector_summary(
+                getattr(self.app_instance, "app_config", None)
+            )
+        )
         inspector_state = ConsoleInspectorState.from_values(
             pending_interrupt_copy=pending_copy,
             live_work_title=pending_launch.title if pending_launch else None,
@@ -13166,6 +13172,8 @@ class ChatScreen(BaseAppScreen):
             mcp_unavailable_reason=console_mcp_unavailable_reason(
                 read_mcp_service(self.app_instance)
             ),
+            subagent_routing_summary=subagent_routing_summary,
+            subagent_routing_status=subagent_routing_status,
             can_save_chatbook=can_save_chatbook,
             scope_item_count=self._retrieval._console_retrieval_scope_run_recipe_count(),
             change_review_available=(

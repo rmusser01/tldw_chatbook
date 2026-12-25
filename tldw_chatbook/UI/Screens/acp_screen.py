@@ -239,7 +239,7 @@ class ACPScreen(BaseAppScreen):
                 classes="ds-destination-header",
             )
             yield Static(
-                "Agent Client Protocol interoperability for agent sessions, runtimes, diffs, and terminals.",
+                "Agent Client Protocol interoperability for local runtime processes, sessions, diffs, and terminals.",
                 id="acp-purpose",
                 classes="destination-purpose",
             )
@@ -337,6 +337,14 @@ class ACPScreen(BaseAppScreen):
                             "2. Start or resume an ACP session.\n"
                             "3. Follow live work in Console.",
                             id="acp-runtime-setup-steps",
+                        )
+                        yield Static(
+                            "Note: ACP launches a local runtime process — it does "
+                            "not add a chat or orchestrator LLM provider. For API "
+                            "keys, Claude subscription, or custom endpoints, open "
+                            "F4 Settings → Providers & Models.",
+                            id="acp-provider-boundary-note",
+                            markup=False,
                         )
                         yield Static(
                             ACP_CONSOLE_FOLLOW_UNAVAILABLE.visible_copy,

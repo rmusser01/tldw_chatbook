@@ -341,16 +341,51 @@ class ToolsHubPanel(Vertical):
         self._initial_view_state = initial_view_state
         self.workbench: MCPWorkbench | None = None
 
+    def _purpose_text(self) -> str:
+        """Return honest landing copy including live ``full_agent_tools_enabled`` status."""
+        from collections.abc import Mapping
+
+        from ...Agents.plain_chat_tool_surface import full_agent_tools_enabled
+
+        enabled = False
+        try:
+            app_config = getattr(self._app_instance, "app_config", None)
+            if isinstance(app_config, Mapping) and "tools" in app_config:
+                tools_section = app_config.get("tools")
+                enabled = full_agent_tools_enabled(
+                    tools_section if isinstance(tools_section, Mapping) else {}
+                )
+            else:
+                enabled = full_agent_tools_enabled()
+        except Exception:  # noqa: BLE001 -- bare harnesses may lack config
+            enabled = False
+        gate_state = "On" if enabled else "Off"
+        return (
+            "What agents can use, what asks first, what they did · "
+            f"Full agent tools: {gate_state} (Servers ▸ built-in ▸ Tool gates)."
+        )
+
+    def _refresh_purpose_copy(self) -> None:
+        """Keep the landing purpose line in sync with ``full_agent_tools_enabled``."""
+        for widget in self.query("#tools-hub-purpose"):
+            if isinstance(widget, Static):
+                widget.update(self._purpose_text())
+
     def compose(self) -> ComposeResult:
         # TASK-35155: the purpose line answers the three questions users
-        # actually bring here (what can my agents use, what asks first,
-        # what did they do) instead of restating the protocol's name.
-        yield Static(
-            "What your agents can use, what asks first, and what they "
-            "did — most people never need to change anything here.",
+        # actually bring here (what can agents use, what asks first,
+        # what did they do) and surfaces the live Full agent tools gate.
+        purpose = Static(
+            self._purpose_text(),
             id="tools-hub-purpose",
             classes="destination-purpose",
+            markup=False,
         )
+        purpose.tooltip = (
+            "Turn on Full agent tools in Servers ▸ built-in ▸ Tool gates "
+            "(or Settings ▸ Agents) for sub-agents, skills, web & workspace tools."
+        )
+        yield purpose
         with DestinationModeStrip(
             id="mcp-mode-strip", classes="destination-mode-strip"
         ):
@@ -391,6 +426,7 @@ class ToolsHubPanel(Vertical):
             return
         self.workbench.set_mode(mode)
         self._sync_mode_chips(self.workbench.active_mode)
+        self._refresh_purpose_copy()
 
     def add_server(self) -> None:
         """Switch to Servers mode and open the Add-server form (worker-mounted)."""
@@ -408,6 +444,7 @@ class ToolsHubPanel(Vertical):
         """Force-reload the workbench (bypasses the revisit cache, TASK-34965)."""
         if self.workbench is None:
             return
+        self._refresh_purpose_copy()
         self.run_worker(
             self.workbench.reload(force=True),
             name="settings-tools-hub-manual-refresh",
@@ -429,6 +466,7 @@ class ToolsHubPanel(Vertical):
     def handle_runtime_backend_change(self, runtime_backend: str) -> None:
         """A backend change must fully reload (force, TASK-34965)."""
         _ = runtime_backend
+        self._refresh_purpose_copy()
         if self.workbench:
             self.run_worker(
                 self.workbench.reload(force=True),

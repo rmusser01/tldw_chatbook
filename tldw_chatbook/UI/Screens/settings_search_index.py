@@ -437,6 +437,35 @@ def build_field_search_index() -> None:
                 ),
                 ("settings-console-agent-max-model-turns", "Model turns (backstop)"),
                 ("settings-console-agent-max-steps", "Steps (backstop)"),
+                ("settings-console-agent-max-subagents", "Helpers per run"),
+                ("settings-console-agent-max-subagents", "Sub-agents per run"),
+                (
+                    "settings-console-agent-max-subagent-result-chars",
+                    "Helper result (chars)",
+                ),
+                (
+                    "settings-console-agent-max-subagent-result-chars",
+                    "Sub-agent result (chars)",
+                ),
+                ("settings-workflow-runs-enabled", "Enable workflow runs"),
+                (
+                    "settings-max-workflow-generations",
+                    "Planning and execution phase attempts",
+                ),
+                ("settings-max-workflow-child-launches", "Task launches"),
+                (
+                    "settings-max-workflow-model-calls",
+                    "Model calls including helpers",
+                ),
+                ("settings-max-workflow-budget-tokens", "Budget tokens"),
+                (
+                    "settings-max-workflow-output-tokens",
+                    "Maximum output tokens per call",
+                ),
+                (
+                    "settings-max-workflow-wall-seconds",
+                    "Cumulative active seconds",
+                ),
                 ("settings-console-default-user-display-name", "Chat display name"),
                 ("settings-console-default-streaming", "Streaming"),
                 ("settings-console-default-temperature", "Temperature"),
@@ -616,6 +645,15 @@ def build_field_search_index() -> None:
                 # TASK-33007.2: the one-row Provider control; the Select
                 # behind it is a hidden adapter.
                 ("settings-provider-search", "Provider"),
+                ("settings-provider-search", "Google Gemini provider"),
+                ("settings-provider-search", "Anthropic Claude Opus provider"),
+                ("settings-provider-search", "OpenAI provider"),
+                ("settings-provider-search", "Ollama local provider"),
+                ("settings-provider-search", "llama.cpp local provider"),
+                ("settings-provider-search", "vLLM local provider"),
+                ("settings-provider-search", "MLX LM local provider"),
+                ("settings-provider-search", "LM Studio local provider"),
+                ("settings-provider-search", "Local model provider"),
                 ("settings-provider-api-mode", "API mode"),
                 (
                     "settings-provider-api-mode",
@@ -810,6 +848,26 @@ def build_field_search_index() -> None:
             # pins chachanotes_db=None, so AgentsSettingsPanel composes only
             # a notice) -- declared in the guard's HARNESS_BLIND_CATEGORIES.
             SettingsCategoryId.AGENTS: (
+                (
+                    "agents-full-tools-checkbox",
+                    "Full agent tools (enable sub-agents)",
+                ),
+                (
+                    "agents-quick-local-provider",
+                    "Orchestrator local worker provider",
+                ),
+                (
+                    "agents-quick-local-model",
+                    "Orchestrator local worker model",
+                ),
+                (
+                    "agents-quick-create-implementer",
+                    "Create/update implementer preset (local worker)",
+                ),
+                (
+                    "agents-quick-allow-override",
+                    "Allow orchestrator ad-hoc local overrides",
+                ),
                 ("agents-name-input", "Agent name"),
                 ("agents-description-input", "Agent description"),
                 (
@@ -817,8 +875,39 @@ def build_field_search_index() -> None:
                     "Agent instructions (appended to the sub-agent prompt)",
                 ),
                 ("agents-model-input", "Agent model override"),
+                ("agents-provider-select", "Agent provider (sub-agent routing)"),
+                ("agents-params-area", "Agent sampling params"),
+                ("agents-fallback-models-area", "Agent fallback models"),
+                ("agents-wall-seconds-input", "Child time cap (seconds)"),
                 ("agents-tools-input", "Agent tools"),
                 ("agents-enabled-switch", "Agent enabled"),
+                (
+                    "agents-default-provider-select",
+                    "Sub-agent default provider (routing)",
+                ),
+                (
+                    "agents-default-model-input",
+                    "Sub-agent default model (routing)",
+                ),
+                (
+                    "agents-override-enabled-checkbox",
+                    "Allow ad-hoc spawn overrides",
+                ),
+                (
+                    "agents-override-allowlist-area",
+                    "Spawn override allowlist (routing)",
+                ),
+                (
+                    "agents-max-live-input",
+                    "Max concurrent sub-agents",
+                ),
+                (
+                    "agents-child-wall-seconds-input",
+                    "Sub-agent wall-clock cap (seconds)",
+                ),
+                ("agents-review-preset", "Code review team reviewer preset"),
+                ("agents-review-focus", "Code review team focus"),
+                ("agents-review-verifier", "Code review team verifier preset"),
             ),
             SettingsCategoryId.VIDEO_GENERATION: (
                 ("settings-videogen-default_backend", "Default video backend"),

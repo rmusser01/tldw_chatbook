@@ -791,6 +791,29 @@ def _compose_native_child(
             if name in {"code_review_read", "code_review_submit"}
         )
         plugin_instructions = ()
+    same_provider_and_model = (
+        child_model == config.model
+        and target.provider == (parent_raw_provider or api_endpoint)
+    )
+    if same_provider_and_model:
+        child_reasoning_replay = config.reasoning_replay
+    else:
+        from .agent_routing import resolve_child_reasoning_replay
+
+        child_reasoning_replay = resolve_child_reasoning_replay(
+            getattr(self, "_app_config", None) or {},
+            provider=target.provider,
+            model=child_model,
+            execution_provider=child_execution_provider,
+            base_url=(
+                target.base_url
+                or (
+                    config.base_url
+                    if target.provider == (parent_raw_provider or api_endpoint)
+                    else None
+                )
+            ),
+        )
     child_config = native_host.AgentConfig(
         review_binding=review_claim.binding if review_claim else None,
         model=child_model,
@@ -804,12 +827,7 @@ def _compose_native_child(
         allowed_tools=child_allowed_tools,
         budget=child_budget,
         native_tools=config.native_tools,
-        reasoning_replay=(
-            config.reasoning_replay
-            if child_model == config.model
-            and target.provider == (parent_raw_provider or api_endpoint)
-            else None
-        ),
+        reasoning_replay=child_reasoning_replay,
         # A sub-agent operates on the same workspace roots as its
         # parent, so it inherits the same environment note verbatim
         # (appended to its own prompt in call_model, after its identity

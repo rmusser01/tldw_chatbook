@@ -90,6 +90,7 @@ def test_bundled_provider_defaults_use_current_models():
     assert model_capabilities["models"]["claude-sonnet-5"] == {
         "vision": True,
         "max_images": 5,
+        "context_window": 200000,
     }
 
     providers = parsed["providers"]

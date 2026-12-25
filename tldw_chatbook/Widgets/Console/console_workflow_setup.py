@@ -92,6 +92,13 @@ class ConsoleWorkflowSetup(SafeModalDismissMixin, ModalScreen):
                     id="workflow-target",
                 )
                 yield Static("", id="workflow-targets", markup=False)
+                if len(self.targets) == 1:
+                    yield Static(
+                        "Tip: add a local worker preset in F4 Settings → Agents to run tasks on a local model while this chat plans.",
+                        id="workflow-targets-tip",
+                        classes="workflow-copy",
+                        markup=False,
+                    )
                 limits = self.policy
                 yield Static(
                     f"Limits\n{limits.generations} generations · {limits.child_launches} task launches · "

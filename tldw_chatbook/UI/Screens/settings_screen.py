@@ -1495,8 +1495,8 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
         unit="seconds",
         help_text=(
             "How long ONE run may take end to end. Stop works throughout. "
-            "Sub-agents are bounded separately by [agents] "
-            "child_max_wall_seconds, so raising this does not extend them."
+            "Sub-agents have their own time cap in Settings → Agents, so "
+            "raising this does not extend them."
         ),
     ),
     AgentBudgetField(
@@ -1548,9 +1548,9 @@ AGENT_BUDGET_FIELDS: tuple[AgentBudgetField, ...] = (
         is_float=False,
         unit="helpers",
         help_text=(
-            "0 disables new helpers. This counts launches, including restarts. "
-            "Separate limits control how many can run at once. Each helper has "
-            "its own token budget. Retries and wrap-up calls can add requests."
+            "Sub-agents (helpers) launched per run, including restarts. "
+            "0 disables sub-agents. Concurrent cap and routing live in "
+            "Settings → Agents. Each sub-agent has its own token budget."
         ),
     ),
     AgentBudgetField(
@@ -2586,8 +2586,8 @@ _INSPECTOR_GUIDANCE: dict[SettingsCategoryId, tuple[tuple[str, str], ...]] = {
         "Edits backend, key, and generation defaults here; Save applies to config.toml",
     ),
     SettingsCategoryId.AGENTS: _config_guidance(
-        "agent_definitions table in agent_runs.db (DB, not config.toml)",
-        "definitions are soft-deleted; re-create or re-enable from this screen",
+        "agent_definitions table in agent_runs.db and [agents] / [tools] in config.toml",
+        "named presets are soft-deleted; routing defaults and Full agent tools save to config.toml",
         "definitions only narrow a sub-agent's tools — [tools] gates and permission cards still apply",
     ),
 }
@@ -5837,7 +5837,7 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.AGENTS,
                 "Agents",
-                "Named sub-agent definitions the Console supervisor can spawn.",
+                "Sub-agent routing, orchestrator + local worker setup, and named presets.",
                 "Local",
             ),
         )
@@ -6639,6 +6639,7 @@ class SettingsScreen(BaseAppScreen):
                     SettingsCategoryId.WORKSPACES,
                     SettingsCategoryId.TOOL_PROFILES,
                     SettingsCategoryId.TOOLS,
+                    SettingsCategoryId.AGENTS,
                     SettingsCategoryId.PRIVACY_SECURITY,
                     SettingsCategoryId.NETWORK,
                     SettingsCategoryId.PERSONAL_CONTEXT,
@@ -6649,7 +6650,6 @@ class SettingsScreen(BaseAppScreen):
                 (
                     SettingsCategoryId.DIAGNOSTICS,
                     SettingsCategoryId.ABOUT,
-                    SettingsCategoryId.AGENTS,
                 ),
             ),
             (
@@ -7206,10 +7206,14 @@ class SettingsScreen(BaseAppScreen):
             ),
             SettingsOwnershipRecord(
                 category=SettingsCategoryId.AGENTS,
-                owns_config_sections=("agent_definitions table in agent_runs.db",),
-                reads_runtime_state_from=("agent_runs.db",),
+                owns_config_sections=(
+                    "agent_definitions table in agent_runs.db",
+                    "agents",
+                    "tools.full_agent_tools_enabled",
+                ),
+                reads_runtime_state_from=("agent_runs.db", "config.toml"),
                 writes_allowed=True,
-                runtime_owner="Agents panel (immediate CRUD)",
+                runtime_owner="Agents panel (immediate CRUD & routing save)",
                 boundary_copy=(
                     "Definitions only narrow a sub-agent's tools; [tools] gates and "
                     "permission cards still apply at spawn time."

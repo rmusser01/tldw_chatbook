@@ -224,8 +224,8 @@ async def test_phase6_recovery_copy_is_visible_in_running_app(
             # enumerate what the surface manages). TASK-35155: the explainer
             # now answers the three user questions in plain words.
             assert (
-                "What your agents can use, what asks first, and what they "
-                "did — most people never need to change anything here." in mcp_text
+                "What agents can use, what asks first, what they did · "
+                "Full agent tools: Off (Servers ▸ built-in ▸ Tool gates)." in mcp_text
             )
             assert "scoped tools" not in mcp_text
             assert (
