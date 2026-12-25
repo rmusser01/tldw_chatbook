@@ -674,6 +674,70 @@ async def test_pointer_hover_reaches_other_rows_while_the_cursor_is_on_a_chat() 
 
 
 @pytest.mark.asyncio
+async def test_a_row_that_moved_under_the_pointer_does_not_stay_highlighted() -> None:
+    """TASK-48992: only the row under the pointer is highlighted after a reorder."""
+
+    def projection(order: str):
+        chats = [(key, f"Chat {key.upper()}") for key in order]
+        return (_workspace("ws", "Work", *chats),)
+
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection("abcd"), expanded_workspace_ids={"ws"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        rows = tree.conversation_nodes
+
+        def background(key: str):
+            label = f"Chat {key.upper()}"
+            return next(
+                segment.style.bgcolor
+                for segment in tree.render_line(rows[key].line)
+                if label in segment.text
+            )
+
+        tree.move_cursor(rows["a"])
+        assert await pilot.hover(tree, offset=(6, rows["b"].line))
+        await pilot.pause()
+        assert background("b") != background("c")
+
+        tree.sync_projection(projection("cabd"), expanded_workspace_ids={"ws"})
+        await pilot.pause()
+        assert tree.hover_line == -1
+        assert tree.cursor_node is rows["a"]
+        assert str(tree.tooltip) == "Chat A · m: conversation actions"
+
+        assert await pilot.hover(tree, offset=(6, rows["d"].line))
+        await pilot.pause()
+        assert background("d") != background("c")
+        assert background("b") == background("c")
+        assert str(tree.tooltip) == "Chat D · m: conversation actions"
+
+
+@pytest.mark.asyncio
+async def test_tooltip_follows_the_cursor_row_when_a_reorder_moves_it() -> None:
+    """TASK-48992: with nothing hovered, the tooltip describes the cursor's chat."""
+
+    def projection(order: str):
+        chats = [(key, f"Chat {key.upper()}") for key in order]
+        return (_workspace("ws", "Work", *chats),)
+
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection("abcd"), expanded_workspace_ids={"ws"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["a"])
+        await pilot.pause()
+
+        tree.sync_projection(projection("dcba"), expanded_workspace_ids={"ws"})
+        await pilot.pause()
+
+        assert tree.cursor_node is tree.conversation_nodes["a"]
+        assert str(tree.tooltip) == "Chat A · m: conversation actions"
+
+
+@pytest.mark.asyncio
 async def test_hover_clears_when_same_label_line_gets_a_different_stable_key() -> None:
     raw = "Same " + "界🙂" * 20
     tree = ConsoleWorkspaceTree()
