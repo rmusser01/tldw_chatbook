@@ -42,5 +42,9 @@ When the run selected in the Watchlists Runs tab finishes, its row and detail up
 
 `test_a_progress_update_repaints_the_selected_runs_action_buttons` covers a selected run that completes, fails retryably and fails non-retryably, plus an unselected run that fails. Without the fix the first three fail.
 
+Checked in the running app: a selected run was finished in the database with no key press or click. Cancel went off for a retryable failure and for a completed run, and Re-run came on only for the failure.
+
+**Limit, not changed here.** The progress update stops one minute after a run is selected (`run_poll` ticks 60 times). A run that finishes later keeps its old row, detail and buttons until the user refreshes or selects again.
+
 **Files.** `tldw_chatbook/UI/Watchlists_Modules/runs_pane.py`, `Tests/Watchlists/test_watchlists_runs_pane.py`.
 <!-- SECTION:NOTES:END -->

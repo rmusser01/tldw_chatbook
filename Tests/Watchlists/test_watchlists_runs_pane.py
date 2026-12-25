@@ -332,13 +332,14 @@ async def test_server_rerun_uses_job_id_and_display_name(source_title, expected_
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("runtime_backend", "run"),
-    [
-        ("local", {"id": "run-1", "source_title": "Missing source"}),
-        ("server", {"id": "run-1", "source_title": "Missing job"}),
-    ],
+    ("runtime_backend", "target_field"),
+    [("local", "source_id"), ("server", "job_id")],
 )
-async def test_runs_pane_disables_rerun_without_backend_target(runtime_backend, run):
+async def test_runs_pane_disables_rerun_without_backend_target(
+    runtime_backend, target_field
+):
+    # Retryable, so the missing launch target is the only reason to refuse.
+    run = {**_RETRYABLE_FAILED_RUN, target_field: None}
     app = RunsPaneHarness()
     async with app.run_test(size=(120, 40)) as pilot:
         pane = app.query_one(RunsPane)
