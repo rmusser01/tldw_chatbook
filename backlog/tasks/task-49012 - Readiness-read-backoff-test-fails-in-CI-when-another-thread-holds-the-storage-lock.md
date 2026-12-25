@@ -40,11 +40,11 @@ priority: medium
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Test change only. The Console does have a fault here, and PR 4402 (TASK-48721) already fixes it.
+Test change only. The Console had a fault here. PR 4402 (TASK-48721) fixed it, and merged into dev on 2026-12-25 while this PR was open. This change removes the test's other weakness: it also failed whenever the read or the sync was slow.
 
-**Cause.** The read's full sync did cut the pending 1.6 s backoff at once, as TASK-38696 requires. The sync that then ran met the storage lock held by another thread for an instant. On dev that counts as one more consecutive refusal, so it waited the next backoff step, 3.2 s. The test compared the render time with the end of the first backoff, so it failed.
+**Cause.** The read's full sync did cut the pending 1.6 s backoff at once, as TASK-38696 requires. The sync that then ran met the storage lock held by another thread for an instant. Before PR 4402 that counted as one more consecutive refusal, so it waited the next backoff step, 3.2 s. The test compared the render time with the end of the first backoff, so it failed.
 
-Event times after the read started, one fault forced at a time on the unmodified code (macOS, load 170-250):
+Event times after the read started, one fault forced at a time on dev b1fa51f79b, before PR 4402 (macOS, load 170-250):
 
 | Forced fault | What happened | Rendered |
 |---|---|---|
@@ -61,9 +61,9 @@ CI measured 3.26 s. All three faults fail the old test on CI's line 1955. Only t
 - Lock held, slow read, slow sync: old test fails, new test passes.
 - `cut_replay_backoff` made a no-op (TASK-38696 undone): new test fails, also together with the slow read.
 - The read's publication dropped: new test fails, so nothing else renders in its place.
-- PR 4402's code, lock held: the refusal count restarts at 1 and even the old test passes. That PR's `test_a_busy_lock_never_grows_the_refusal_backoff` pins this, so this test does not.
+- Repeated on dev 4588596edd, which has PR 4402. Lock held: the refusal count restarts at 1 and even the old test passes. That PR's `test_a_busy_lock_never_grows_the_refusal_backoff` pins this, so this test does not. Slow read and slow sync: the old test still fails, at 2.03 s and 2.09 s against its 1.6 s limit. The new test passes all three faults and fails all three negative controls.
 
-**Left alone.** `test_a_refused_full_sync_backs_off_and_renders_once_the_refusal_clears` still has the same time limit. PR 4402 removes its lock failure, but a very slow runner can still break it.
+**Left alone.** `test_a_refused_full_sync_backs_off_and_renders_once_the_refusal_clears` still has the same time limit. PR 4402 removed its lock failure, but a very slow runner can still break it.
 
 **Files.** `Tests/UI/test_console_projection_reads_off_loop.py`, `backlog/docs/lessons-testing-evidence.md`.
 <!-- SECTION:NOTES:END -->

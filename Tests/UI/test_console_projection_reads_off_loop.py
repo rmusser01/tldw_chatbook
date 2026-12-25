@@ -1929,8 +1929,8 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
     the Console stayed unrendered until the backoff ran out (up to 5 s).
 
     The backoff is paused here, so it never runs out and only the read's own
-    full sync can render. A limit in seconds failed in CI (TASK-49012): a lock
-    another thread held for an instant sent that sync to the next backoff step.
+    full sync can render. A limit in seconds also fails when that read or sync
+    is merely slow (TASK-49012).
     """
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
