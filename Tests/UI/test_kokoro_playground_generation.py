@@ -8,7 +8,11 @@ from textual.app import App, ComposeResult
 from textual.widgets import Button, Select, Switch, TextArea
 
 from Tests.TTS.adapter_fakes import FakeAdapter
-from Tests.UI.speech_playground_fixtures import _resolved, _wait_until
+from Tests.UI.speech_playground_fixtures import (
+    _press_generate,
+    _resolved,
+    _wait_until,
+)
 from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSEventHandler,
     STTSPlaygroundGenerateEvent,
@@ -155,9 +159,7 @@ async def _switch(lab, provider):
 async def _generate(lab):
     lab.pane.query_one("#tts-text-input", TextArea).text = "A short test reply."
     await lab.pilot.pause()
-    count = len(lab.app.requests)
-    lab.pane.action_generate_tts()
-    assert len(lab.app.requests) == count + 1, lab.app.notices
+    await _press_generate(lab)
     await lab.handler.handle_playground_generate(
         STTSPlaygroundGenerateEvent(lab.app.requests[-1])
     )

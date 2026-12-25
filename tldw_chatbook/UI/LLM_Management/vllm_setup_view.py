@@ -831,15 +831,15 @@ class VllmSetupView(VerticalScroll):
             self.call_after_refresh(self._sync_fold_cue)
 
     def _sync_fold_cue(self) -> None:
-        """Paint a cue when the current compact/medium viewport has more work."""
+        """Cue more work below; compact Lab can make this pane wide but short."""
 
         cue = next(iter(self.query("#vllm-fold-cue").results(Label)), None)
         if cue is None:
             return
         cue.display = (
             not self.has_class("vllm-wide")
-            and self.virtual_size.height > self.size.height
-        )
+            or getattr(self.screen, "lab_compact", False)
+        ) and self.virtual_size.height > self.size.height
 
     def _restore_top_scan_if_unfocused(self) -> None:
         """Keep readiness/action in view unless focus owns a deeper form row."""

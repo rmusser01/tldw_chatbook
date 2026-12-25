@@ -19,14 +19,19 @@ from __future__ import annotations
 
 import asyncio
 import math
+from dataclasses import dataclass
 from numbers import Real
 from pathlib import Path
 from typing import Any, Callable, Optional
 import unicodedata
+from weakref import WeakKeyDictionary
 
 from loguru import logger
+from textual.app import ComposeResult
+from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.worker import WorkerCancelled, WorkerError
+from textual.screen import ModalScreen
 from textual.widgets import Button, RichLog, Static, TextArea
 
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
@@ -50,6 +55,132 @@ EXAMPLE_TEXTS = [
 ]
 
 _PROVENANCE_FIELD_MAX_CHARACTERS = 80
+
+
+@dataclass(repr=False, slots=True)
+class SpeechDraft:
+    """Private, in-memory editor snapshot for the app's pinned profile."""
+
+    text: str
+    selection: tuple[tuple[int, int], tuple[int, int]]
+    scroll_x: float
+    scroll_y: float
+
+
+@dataclass(repr=False, slots=True)
+class SpeechEditorSession:
+    """What the Speech editor keeps in memory between visits, for one app."""
+
+    editor_token: object | None = None
+    script: SpeechDraft | None = None
+    exported_operation: str | None = None
+
+
+_EDITOR_SESSIONS: WeakKeyDictionary[Any, SpeechEditorSession] = WeakKeyDictionary()
+
+
+def speech_editor_session(app: Any) -> SpeechEditorSession:
+    """Return ``app``'s editor session, creating it on first use."""
+    return _EDITOR_SESSIONS.setdefault(app, SpeechEditorSession())
+
+
+class ReplaceTakeModal(ModalScreen[str]):
+    """Ask before replacing the only session result."""
+
+    AUTO_FOCUS = "#take-cancel"
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, *, can_save: bool = True) -> None:
+        """Initialize the dialog.
+
+        Args:
+            can_save: Whether the caller can open the export picker itself.
+        """
+        super().__init__()
+        self._can_save = can_save
+
+    def compose(self) -> ComposeResult:
+        advice = (
+            "Save a copy first or replace it. After saving, press Generate again."
+            if self._can_save
+            else "To keep it, cancel and use Save as… under Generate speech."
+        )
+        # Speech's own dialog styles: they load with the app, on every screen.
+        with Vertical(classes="stts-portability-dialog"):
+            yield Static("Replace unsaved take?", classes="stts-portability-title")
+            yield Static(
+                f"A successful generation replaces this temporary take. {advice}",
+                classes="stts-portability-copy",
+            )
+            with Horizontal(classes="stts-portability-actions"):
+                yield Button("Cancel", id="take-cancel")
+                if self._can_save:
+                    yield Button("Save take", id="take-save", variant="primary")
+                yield Button("Replace", id="take-replace", variant="warning")
+
+    def action_cancel(self) -> None:
+        self.dismiss("take-cancel")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.dismiss(event.button.id)
+
+
+#: Operation-id prefix of voice tests and chapter previews. They are throwaway
+#: samples, so replacing one never needs a question.
+PREVIEW_OPERATION_PREFIX = "preview-"
+
+
+def _speech_handler(app: Any) -> Any:
+    """Return the app's Speech handler, or None before Speech has started."""
+    return getattr(app, "_stts_handler", None)
+
+
+def take_is_unsaved(app: Any, artifact: Any) -> bool:
+    """Return whether replacing ``artifact`` would lose the user's only copy."""
+    return bool(
+        artifact is not None
+        and not artifact.operation_id.startswith(PREVIEW_OPERATION_PREFIX)
+        and artifact.operation_id != speech_editor_session(app).exported_operation
+    )
+
+
+def _same_take(app: Any, current: Any, asked: Any) -> bool:
+    """Whether the take the user decided about is still the current one.
+
+    A stale decision cannot authorize replacement of a newer take. Compared by
+    operation id because the view re-projects the same take as a new object.
+    """
+    if getattr(current, "operation_id", None) == asked.operation_id:
+        return True
+    app.notify("The take changed while you decided. Try again.", severity="warning")
+    return False
+
+
+def confirm_preview_replaces_take(app: Any, proceed: Callable[[], None]) -> None:
+    """Run ``proceed``, asking first when it would delete an unsaved take.
+
+    Voice tests and chapter previews share the one session result with
+    Generate speech, so accepting their audio deletes the user's take.
+
+    Args:
+        app: Application owning the Speech handler.
+        proceed: Posts the preview request.
+    """
+
+    def current() -> Any:
+        return getattr(_speech_handler(app), "_current_playground_artifact", None)
+
+    artifact = current()
+    if not take_is_unsaved(app, artifact):
+        proceed()
+        return
+
+    def decide(choice: str | None) -> None:
+        if choice == "take-replace" and _same_take(app, current(), artifact):
+            proceed()
+
+    app.push_screen(ReplaceTakeModal(can_save=False), decide)
 
 
 def _safe_provenance_field(value: object, fallback: str) -> str:
@@ -79,6 +210,37 @@ def _safe_provenance_field(value: object, fallback: str) -> str:
 
 class SpeechPlaybackMixin:
     """Transport, export and picker behaviour, independent of the layout."""
+
+    def _confirm_take_replacement(
+        self, proceed: Callable[[str], None], approved: str | None = None
+    ) -> bool:
+        """Ask before generation replaces an unsaved take.
+
+        Args:
+            proceed: Called with the approved operation id after Replace.
+            approved: Operation id the user already agreed to replace.
+
+        Returns:
+            True when the caller may continue now; False once a dialog is open.
+        """
+        artifact = getattr(self, "current_audio_artifact", None)
+        if not take_is_unsaved(self.app, artifact) or artifact.operation_id == approved:
+            return True
+
+        def decide(choice: str | None) -> None:
+            if (
+                choice not in ("take-save", "take-replace")
+                or not self.is_attached
+                or not _same_take(self.app, self.current_audio_artifact, artifact)
+            ):
+                return
+            if choice == "take-save":
+                self._export_audio()
+            elif choice == "take-replace":
+                proceed(artifact.operation_id)
+
+        self.app.push_screen(ReplaceTakeModal(), decide)
+        return False
 
     def _generation_complete(
         self,
@@ -267,7 +429,7 @@ class SpeechPlaybackMixin:
             return
         self._retired_profile_operation_id = operation_id
         self._generation_operation_id = None
-        handler = getattr(self.app, "_stts_handler", None)
+        handler = _speech_handler(self.app)
         retire = getattr(handler, "retire_playground_generation", None)
         if callable(retire):
             try:
@@ -589,7 +751,7 @@ class SpeechPlaybackMixin:
         if artifact is None or artifact.path != audio_path:
             return audio_path, lambda: None
 
-        handler = getattr(self.app, "_stts_handler", None)
+        handler = _speech_handler(self.app)
         acquire = getattr(handler, "lease_playground_result", None)
         release = getattr(handler, "release_playground_result", None)
         if not callable(acquire) or not callable(release):
@@ -896,9 +1058,17 @@ class SpeechPlaybackMixin:
             context="audio_export",
         )
 
+        artifact = self.current_audio_artifact
+
         def handle_export(path: Optional[str]) -> None:
             try:
-                self._handle_audio_export(path, source_path=original_path)
+                if (
+                    self._handle_audio_export(path, source_path=original_path)
+                    and artifact is not None
+                ):
+                    speech_editor_session(
+                        self.app
+                    ).exported_operation = artifact.operation_id
             finally:
                 release_artifact()
 
@@ -913,12 +1083,12 @@ class SpeechPlaybackMixin:
         path: Optional[str],
         *,
         source_path: Path | None = None,
-    ) -> None:
+    ) -> bool:
         """Handle audio file export"""
         if source_path is None:
             source_path = self._current_generated_audio_path()
         if not path or source_path is None:
-            return
+            return False
 
         try:
             import shutil
@@ -949,10 +1119,12 @@ class SpeechPlaybackMixin:
             # Copy the file
             shutil.copy2(source_path, dest_path)
             self.app.notify(f"Audio exported to: {dest_path.name}", severity="success")
+            return True
 
         except Exception as e:
             logger.error(f"Failed to export audio: {e}")
             self.app.notify(f"Export failed: {str(e)}", severity="error")
+            return False
 
     def _select_reference_audio(self) -> None:
         """Select reference audio file for voice cloning"""
@@ -1042,16 +1214,24 @@ class SpeechPlaybackMixin:
         import random
 
         text_area = self.query_one("#tts-text-input", TextArea)
-        text_area.text = random.choice(self.example_texts)
+        text_area.history.checkpoint()
+        text_area.insert(
+            random.choice(self.example_texts), maintain_selection_offset=False
+        )
+        text_area.history.checkpoint()
         text_area.focus()
         self.app.notify("Sample text inserted", severity="information")
 
     def _clear_text(self) -> None:
         """Clear the text input"""
         text_area = self.query_one("#tts-text-input", TextArea)
+        text_area.history.checkpoint()
         text_area.clear()
+        text_area.history.checkpoint()
         text_area.focus()
-        self.app.notify("Text cleared", severity="information")
+        self.app.notify(
+            "Text cleared · Undo in the editor to restore", severity="information"
+        )
 
     def action_random_text(self) -> None:
         """Insert sample text from the keyboard shortcut."""
@@ -1221,6 +1401,7 @@ class SpeechPlaybackMixin:
         stopping = self._file_output.stop()
         if self._autoplay_intent:
             self._autoplay_intent[1].cancel()
+        self.remember_script()
         try:
             invalidate_profile_mount = getattr(
                 self,
@@ -1253,3 +1434,12 @@ class SpeechPlaybackMixin:
             logger.debug("Playground cleanup completed")
         except Exception as e:
             logger.error(f"Error during Playground cleanup: {e}")
+
+    def remember_script(self) -> None:
+        """Capture the draft before removal, outside navigable or serialized state."""
+        editor = getattr(self, "_script_editor", None)
+        session = speech_editor_session(self.app)
+        if editor is not None and session.editor_token is self._editor_token:
+            session.script = SpeechDraft(
+                editor.text, editor.selection, editor.scroll_x, editor.scroll_y
+            )

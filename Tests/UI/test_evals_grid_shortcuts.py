@@ -184,6 +184,10 @@ async def test_grid_footer_and_f1_follow_keyboard_panes(
         assert grid._lens == "top1"
         await pilot.press("escape")
         assert _grid_hints(screen) == {"l", "b", "s", "e"}
+        if screen.lab_compact:
+            # One pane shows at a time here, so there is nothing to collapse.
+            assert not screen.query_one("#lab-inspector-collapse").is_on_screen
+            return
         # Collapsed panes are skipped by the same existing focus helper.
         screen.query_one("#lab-inspector-collapse").press()
         await pilot.pause()

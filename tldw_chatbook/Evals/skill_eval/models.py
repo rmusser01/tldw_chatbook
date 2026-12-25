@@ -180,6 +180,7 @@ class JudgeLayerResult:
     trigger_recall: Optional[float] = None
     artifacts: Tuple[dict, ...] = ()
     failed: Tuple[str, ...] = ()
+    skipped: bool = False                          # Stop skipped a call
 
 
 @dataclass(frozen=True)

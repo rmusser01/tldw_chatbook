@@ -317,6 +317,9 @@ class LLMManagementWindow(Container):
     DeferredViewsMounted = lab_messages.DeferredViewsMounted
     ManagedGGUFHandoffResolved = lab_messages.ManagedGGUFHandoffResolved
 
+    #: (view key, field selector) of a shortcut whose view is still mounting.
+    _pending_task_focus: tuple[str, str] | None = None
+
     BUNDLED_CSS = """
     LLMManagementWindow {
         layout: horizontal;
@@ -935,9 +938,14 @@ class LLMManagementWindow(Container):
         path -- ``watch_active_view`` plus any external watchers registered
         via ``self.watch(...)`` (e.g. the Lab rail highlighter) -- with the
         child views already mounted.
+
+        A shortcut may have chosen a view before the panes existed. The watcher
+        found nothing to show then, so it is run again for that view.
         """
         if not self.active_view:
             self.active_view = "llama-cpp"
+        elif not self.query(f"#{self.view_mapping[self.active_view]}.-active"):
+            self.watch_active_view("", self.active_view)
         if "llama-cpp" in self._populated_views:
             self._render_gguf_source("llamacpp")
         if "llamafile" in self._populated_views:
@@ -1109,7 +1117,7 @@ class LLMManagementWindow(Container):
             with _LazyServerPane(id="llm-view-llama-cpp", classes="llm-view"):
                 yield Label("Llama.cpp Configuration", classes="section-title")
                 yield Label(
-                    "Launch a llama.cpp server instance with a GGUF model",
+                    "Local launch only · Use Connect llama.cpp for an existing API.",
                     classes="description",
                 )
                 yield Static(
@@ -1840,9 +1848,15 @@ class LLMManagementWindow(Container):
             with select.prevent(Select.Changed):
                 select.value = self._gguf_sources[provider].mode.value
             return
+        # The picker also reports its starting value, which must not scroll.
+        changed = mode is not self._gguf_sources[provider].mode
         self._gguf_sources[provider] = self._gguf_sources[provider].for_mode(mode)
         self._render_gguf_source(provider)
         self._sync_process_controls(provider)
+        # On a short terminal the chosen source's control can open below the fold.
+        if changed:
+            for region in self.query(f"#{provider}-gguf-{mode.value}-region"):
+                self.call_after_refresh(region.scroll_visible, animate=False)
         if mode is GGUFSourceMode.MANAGED:
             self._ensure_managed_gguf_inventory()
 
@@ -2507,6 +2521,8 @@ class LLMManagementWindow(Container):
         """React to active view changes."""
         logger.debug(f"LLM view changing from '{old_view}' to '{new_view}'")
 
+        if self._pending_task_focus and self._pending_task_focus[0] != new_view:
+            self._pending_task_focus = None
         if old_view == "llama-cpp" and new_view != old_view:
             self.deactivate_llamacpp()
 
@@ -2579,6 +2595,41 @@ class LLMManagementWindow(Container):
             return
         self._finish_view_activation(view_name, target)
 
+    def open_existing_connection(self) -> None:
+        """Jump directly to the connection check, including during lazy mount."""
+        self._open_task_field("llama-cpp", "#llamacpp-existing-url")
+
+    def open_model_search(self) -> None:
+        """Jump to the GGUF downloads search box, including during lazy mount."""
+        self._open_task_field("remote", "#remote-model-query")
+
+    def _open_task_field(self, view_name: str, selector: str) -> None:
+        self.active_view = view_name
+        self.call_after_refresh(self._focus_task_field, view_name, selector)
+
+    def _focus_task_field(self, view_name: str, selector: str) -> None:
+        self._pending_task_focus = None
+        if self.active_view != view_name or not self.is_attached:
+            return
+        # Compact Lab shows one pane at a time. A hidden field still accepts
+        # focus, and the keys typed next would vanish into it.
+        if not all(
+            node.display
+            for node in self.ancestors_with_self
+            if isinstance(node, Widget)
+        ):
+            return
+        field = next(iter(self.query(selector)), None)
+        if field is None:
+            self._pending_task_focus = (view_name, selector)
+            return
+        if field.disabled:
+            self.notify(
+                "These controls are busy. Wait for the current operation to finish."
+            )
+        field.focus()
+        field.scroll_visible(animate=False, top=True)
+
     def _finish_view_activation(self, view_name: str, target_view: Widget) -> None:
         """Run behavior that requires the selected pane body to exist."""
 
@@ -2599,6 +2650,8 @@ class LLMManagementWindow(Container):
         if view_name in self._model_library_focus_ids:
             self.call_after_refresh(self._restore_model_library_focus, view_name)
         self._start_view_work(view_name, target_view)
+        if self._pending_task_focus is not None:
+            self.call_after_refresh(self._focus_task_field, *self._pending_task_focus)
         if view_name == "llama-cpp":
             from ..Widgets.llamacpp_snapshot_manager import LlamaCppSnapshotManager
 

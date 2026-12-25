@@ -66,6 +66,7 @@ from ...Widgets.ModelArtifacts import (
     ModelInstallModal,
 )
 from ...Widgets.ModelArtifacts.plan_panel import insufficient_space_recovery
+from ..Lab_Modules.lab_model_actions import MODELS_RAIL_SECTIONS, ModelActionsMixin
 from ..Lab_Modules.lab_rail_layout import LAB_RAIL_INSPECTOR, LAB_RAIL_LEFT
 from ..Lab_Modules.lab_server_status import (
     LAB_SERVER_SOURCES,
@@ -192,32 +193,6 @@ class _VllmProfileDeleteConfirmationDialog(ConfirmationDialog):
         return super().dismiss(result)
 
 
-#: (section title, ((view key, label), ...)) in rail order. The view keys are
-#: exactly LLMManagementWindow.view_mapping's keys.
-MODELS_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
-    (
-        "Local servers",
-        (
-            ("llama-cpp", "Llama.cpp"),
-            ("llamafile", "Llamafile"),
-            ("ollama", "Ollama"),
-            ("vllm", "vLLM"),
-            ("onnx", "ONNX"),
-            ("transformers", "Transformers"),
-            ("mlx-lm", "MLX-LM"),
-        ),
-    ),
-    (
-        "Models",
-        (
-            ("curated", "Curated"),
-            ("installed", "Installed"),
-            ("external", "External"),
-            ("remote", "Remote"),
-        ),
-    ),
-)
-
 #: How often to re-read server liveness. There is deliberately no
 #: refresh-on-press: pressing Start does not synchronously create the
 #: process -- the event handler assigns it from an async worker -- so a
@@ -268,7 +243,7 @@ async def _probe_local_server(host: str = "127.0.0.1", port: int = 11434) -> boo
     return True
 
 
-class LLMScreen(LabScreen):
+class LLMScreen(ModelActionsMixin, LabScreen):
     """Models mode: provider rail, legacy management body, server status.
 
     The ``DestinationHeader`` above the rail is composed by the ``LabScreen``
@@ -620,8 +595,11 @@ class LLMScreen(LabScreen):
         rows = self._current_server_rows()
         return WorkbenchHeaderState(
             title="Models",
-            subtitle="Manage providers, models, and endpoints.",
+            subtitle="Check API first",
             status="running" if any(row.running for row in rows) else "ready",
+            status_label="Process active"
+            if any(row.running for row in rows)
+            else "Idle",
         )
 
     def lab_status_chips(self) -> tuple[LabStatusChip, ...]:
@@ -649,6 +627,8 @@ class LLMScreen(LabScreen):
                 "verify-install": "installing",
                 "activate": "activating",
             }.get(self._model_install_phase or "", "starting")
+        elif self._model_install_succeeded is True:
+            phase = "installed"
         elif self._model_install_succeeded is False:
             phase = "failed"
         else:
@@ -692,6 +672,7 @@ class LLMScreen(LabScreen):
         """Reflect managed-install start and completion in the Lab header."""
         self._model_install_active = event.active
         self._model_install_succeeded = event.succeeded
+        self._sync_install_action()
         if not event.active:
             self._model_install_phase = None
             self._model_install_last_progress = None
@@ -4941,6 +4922,7 @@ class LLMScreen(LabScreen):
         # is hydrated from that exact evidence below.
         self._vllm_body_mounts += 1
         self.watch(self.llm_window, "active_view", self._sync_rail_active, init=True)
+        self._open_pending_model_task()
         self.refresh_lab_status()
         if not self._status_poll_started:
             self._status_poll_started = True
@@ -5087,9 +5069,11 @@ class LLMScreen(LabScreen):
         """Collapse constrained rails through the frame's persisted action."""
 
         view = self._vllm_view()
-        if view is None or not view.is_attached:
+        if view is None or not view.is_attached or self.lab_compact:
             return
         width = view.size.width
+        if width <= 0:
+            return  # not laid out yet; DeferredViewsMounted calls back
         if width <= 70 and not self.rail_layout.is_collapsed(LAB_RAIL_INSPECTOR):
             self.toggle_lab_rail(LAB_RAIL_INSPECTOR)
             self.call_after_refresh(self._adapt_vllm_rails)
@@ -5111,6 +5095,7 @@ class LLMScreen(LabScreen):
         if view_key is None or self.llm_window is None:
             return
         self.llm_window.active_view = view_key
+        self._reveal_model_task()
 
     def on_screen_suspend(self) -> None:
         """Fence llama.cpp evidence on departure, preserving exact handoffs."""

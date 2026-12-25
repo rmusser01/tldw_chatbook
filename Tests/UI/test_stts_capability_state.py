@@ -1,8 +1,8 @@
 import pytest
-from textual.app import App
 from textual.widgets import Button, Static
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.background_signals import wait_for_signal
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.UI.Lab_Modules.lab_speech_status import speech_capability_detail
@@ -26,7 +26,7 @@ from tldw_chatbook.Utils.optional_deps import DEPENDENCIES_AVAILABLE
 pytestmark = pytest.mark.bootstrap_profile
 
 
-class _SpeechHarness(App):
+class _SpeechHarness(ConsolidatedCSSApp):
     CSS_PATH = TldwCli.CSS_PATH
 
     def __init__(self, app_instance):
@@ -200,7 +200,9 @@ async def test_speech_surfaces_share_fresh_local_dependency_snapshot(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_speech_capability_summary_stays_visible_at_minimum_terminal(monkeypatch):
+async def test_speech_capability_summary_stays_visible_at_minimum_terminal(
+    monkeypatch, tmp_path
+):
     monkeypatch.setattr(
         "tldw_chatbook.UI.Lab_Modules.lab_speech_status.find_spec",
         lambda _module_name: None,
@@ -215,9 +217,49 @@ async def test_speech_capability_summary_stays_visible_at_minimum_terminal(monke
         await pilot.pause()
 
         rail = app.screen.query_one("#lab-rail")
+        if app.screen.lab_compact:
+            app.screen.query_one("#show-lab-rail", Button).focus()
+            await pilot.press("enter")
+            await pilot.pause()
+        assert rail.display
         summary = app.screen.query_one("#speech-capability-summary", Static)
         assert summary.region.height == 1
         assert summary.region.bottom <= rail.region.bottom
+        assert app.screen.lab_header_state().status_label == "Studio"
+        await app.workers.wait_for_complete()
+        app.screen.query_one("#lab-speech-row-playground", Button).focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        body = app.screen.query_one("#lab-body")
+        assert body.display
+        assert body in app.focused.ancestors
+        assert app.focused.id != "tts-generate-btn"
+        for size in ((80, 24), (100, 30), (120, 40), (160, 50), (200, 60), (80, 24)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            screen = app.screen
+            provider = screen.query_one("#tts-provider-select")
+            strip = screen.query_one("#speech-playground-actions")
+            assert provider.region.y < strip.region.y
+            assert strip.region.height <= 2
+            for button in strip.query(Button):
+                assert strip.region.contains_region(button.region), (
+                    size,
+                    strip.region,
+                    button.id,
+                    button.region,
+                )
+            view = "\n".join(line.text for line in screen._compositor.render_strips())
+            (tmp_path / f"speech-{size[0]}.txt").write_text(view, encoding="utf-8")
+            assert "Welcome to the Text-to-Speech" in view, view
+        await screen.recompose()
+        await _wait_until(pilot, lambda: screen.stts_window is not None)
+        await wait_for_signal(screen.stts_window._mounted_event, what="Speech remount")
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        view = "\n".join(line.text for line in screen._compositor.render_strips())
+        (tmp_path / "speech-80-remount.txt").write_text(view, encoding="utf-8")
+        assert "Welcome to the Text-to-Speech" in view, view
 
 
 @pytest.mark.asyncio
@@ -253,4 +295,7 @@ async def test_speech_screen_mounts_rail_rows_exactly_once():
         # (wrongly) trying to guarantee, now owned by _lab_footer_registration.
         source, shortcuts = screen._footer_shortcut_registration
         assert source == "stts"
-        assert shortcuts == screen.STTS_SHORTCUTS + screen.LAB_FOOTER_SHORTCUTS
+        assert shortcuts == screen._lab_footer_registration()[1]
+        assert ("r", "insert sample") in shortcuts
+        assert ("p", "play") not in shortcuts
+        assert ("s", "stop playback") not in shortcuts

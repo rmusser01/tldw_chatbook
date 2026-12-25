@@ -42,16 +42,16 @@ _EMPTY_STORE_ROW = "No skills in your store — install one, or type a directory
 #: TASK-32884: with zero eval models the pickers must bootstrap, not blank.
 #: The guidance row's sentinel is rejected by the change handler; the
 #: message names the two real creation paths (bench editor "+ New target",
-#: or the rail's "Create sample bench", which seeds a model in one step).
+#: or the rail's "Review sample → Create & run sample", which seeds a model in one step).
 _NO_TARGETS_SENTINEL = "__no_eval_models__"
 _NO_TARGETS_PROMPT = "no eval models configured"
 _NO_TARGETS_ROW = (
-    "No eval models — create one via '+ New target' in a bench editor, "
-    "or run 'Create sample bench' once"
+    "No eval models — create a target via 'Add prompt variant' in a bench editor, "
+    "or run 'Review sample → Create & run sample' once"
 )
 _NO_TARGETS_RUN_TOAST = (
-    "No eval models configured — create one via '+ New target' in a bench "
-    "editor, or run 'Create sample bench' once, then pick generator and "
+    "No eval models configured — create a target via 'Add prompt variant' in a bench "
+    "editor, or run 'Review sample → Create & run sample' once, then pick generator and "
     "judge here."
 )
 
@@ -358,6 +358,12 @@ class SkillEvalPanel(Widget):
 
     def _refresh_estimate(self) -> None:
         label = self.query_one("#skill-eval-estimate", Static)
+        static_only = self._depth is SkillEvalDepth.QUICK
+        for picker in ("#skill-eval-generator", "#skill-eval-judge"):
+            self.query_one(picker, Select).display = not static_only
+        if static_only:
+            label.update("Static checks only · 0 calls")
+            return
         nominal = estimate_calls(self._depth)
         maximum = max_estimate_calls(self._depth)
         # Qodo F1: the judge layer retries each failed cell once, so the
@@ -381,6 +387,9 @@ class SkillEvalPanel(Widget):
                     "Pick a subject skill or type a directory path first.",
                     severity="warning",
                 )
+                return
+            if self._depth is SkillEvalDepth.QUICK:
+                self.post_message(self.RunRequested(self._depth, "", ""))
                 return
             gen = self.query_one("#skill-eval-generator", Select).value
             jud = self.query_one("#skill-eval-judge", Select).value

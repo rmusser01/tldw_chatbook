@@ -149,7 +149,7 @@ async def test_evals_screen_composes_destination_header_in_the_workbench_shell()
         status = screen.query_one(
             "#lab-destination-header #workbench-header-status", Static
         )
-        assert str(status.renderable) == "Ready"
+        assert str(status.renderable) == "Per-target checks"
 
 
 @pytest.mark.asyncio
@@ -195,7 +195,7 @@ async def test_llm_screen_composes_destination_header_in_the_lab_frame():
         status = screen.query_one(
             "#lab-destination-header #workbench-header-status", Static
         )
-        assert str(status.renderable) == "Ready"
+        assert str(status.renderable) == "Idle"
 
 
 class _StudyHarness(ConsolidatedCSSApp):
@@ -341,10 +341,9 @@ async def test_stts_screen_composes_destination_header_in_the_lab_frame():
         assert len(subtitle_text) <= 60
         assert "—" not in subtitle_text
         assert "--" not in subtitle_text
-        # Readiness is derived from local speech dependencies, so this is
-        # whichever of Ready/Blocked matches this machine -- but never blank,
-        # and never color-only.
+        # The header names what Speech is doing. With nothing generating and no
+        # take, that is the studio itself, never blank or color-only.
         status = screen.query_one(
             "#lab-destination-header #workbench-header-status", Static
         )
-        assert str(status.renderable) in {"Ready", "Blocked"}
+        assert str(status.renderable) == "Studio"
