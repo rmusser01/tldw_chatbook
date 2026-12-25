@@ -643,10 +643,10 @@ def make_call_model(
             ]
             from .agent_runtime import split_visible_text_and_tool_call
 
-            fenced = unoffered and split_visible_text_and_tool_call(text)[1]
+            fenced = split_visible_text_and_tool_call(text)[1] if unoffered else None
             return runtime.ModelTurn(
                 text=text,
-                tool_calls=[*unoffered, *([fenced] if fenced else [])],
+                tool_calls=(*unoffered, *((fenced,) if fenced else ())),
                 assistant_message=thinking_echo,
                 tokens=tokens,
                 provider_continuation=provider_continuation,

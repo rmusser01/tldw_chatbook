@@ -361,7 +361,7 @@ def strip_trailing_open_fence(text: str) -> str:
     if idx == -1:
         return text
     after = text[idx + len(FENCE_OPEN) :]
-    after = after[_TAG_PADDING.match(after).end() :]
+    after = _TAG_PADDING.sub("", after, count=1)  # the pattern always matches at 0
     if after[:1] not in ("", "\n", "\r"):
         return text
     if _FENCE_CLOSE in after.lstrip("\r\n"):
@@ -3058,6 +3058,7 @@ def _phase_settle_text_turn(state: LoopState) -> RunOutcome | object | None:
     if state.calls:
         return None
     deps, turn, config = state.deps, state.turn, state.config
+    assert turn is not None  # the model step ran before this phase
     text = strip_trailing_open_fence(turn.text or "")
     # A Stop can land while this (tool-call-free) turn was still
     # streaming. There is no further step/tool-call boundary ahead.
@@ -3218,6 +3219,7 @@ def _phase_record_model_turn(state: LoopState) -> RunOutcome | None:
         # Emptiness and cut-off calls were already classified by
         # `_phase_settle_text_turn` (review I2), so this turn has real text.
         state.consecutive_empty_turns = 0
+        assert turn is not None  # a text turn always has its model turn
         kept = turn.synthetic_text and state.kept_answer  # fallback copy loses
         return _loop_outcome(
             state,
