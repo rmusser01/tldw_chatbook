@@ -33,6 +33,13 @@ _PANES = {
 }
 
 
+def test_every_speech_view_is_covered() -> None:
+    from tldw_chatbook.UI.STTS_Window import STTS_VIEW_KEYS
+
+    # "blends", the Voice Mixer, is in test_voice_mixer_pane.py.
+    assert set(_PANES) | {"blends"} == STTS_VIEW_KEYS
+
+
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # Some panes read their settings from config.
 @pytest.mark.parametrize("ending", ("removed", "app exits"))

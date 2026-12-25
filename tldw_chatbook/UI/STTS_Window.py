@@ -1904,7 +1904,8 @@ class STTSWindow(Container):
             navigation_target=navigation_target,
         )
         if reset_current_tool and view == current_view:
-            await self._mount_view(view, force=True)
+            # Shielded for the same reason: the lock stays held until it mounts.
+            await asyncio.shield(self._mount_view(view, force=True))
         return True
 
     async def confirm_studio_preferences_leave(self) -> bool:
@@ -2106,6 +2107,8 @@ class STTSWindow(Container):
                         )
                     )
                 except QueryError:
+                    if content_container._pruning or self.app._exit:
+                        break  # Textual mounts nothing here any more.
                     await asyncio.sleep(0)
                     continue
                 await asyncio.gather(

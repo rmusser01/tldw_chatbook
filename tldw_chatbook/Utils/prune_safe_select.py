@@ -1,7 +1,9 @@
 # prune_safe_select.py
-# Description: A `Select` that stays silent while Textual is pruning it.
+# Description: A `Select`, and a pane mixin, that stay silent while Textual prunes them.
 #
 """Prune-safe `Select` (TASK-1960).
+
+`PruneSafeMountMixin` applies the same rule to a whole pane (TASK-48551).
 
 Textual's `Select` crashes with `NoMatches: No nodes match '#label' on
 SelectCurrent(...)` when a DOM prune lands inside its own mount cascade. The
