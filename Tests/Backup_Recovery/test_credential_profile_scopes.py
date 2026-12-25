@@ -206,6 +206,8 @@ def test_retried_write_repairs_the_index_and_clearing_finds_it(
     assert len(written) == 1
     store.clear_all()
     assert not [name for _, name in backend.values if plan["purpose"] in name]
+    # The repair kept the entry of the original password, so that is cleared too.
+    assert "captured" not in backend.values.values()
 
 
 def test_mixed_default_and_retargeted_inventory_captures_each_profile(

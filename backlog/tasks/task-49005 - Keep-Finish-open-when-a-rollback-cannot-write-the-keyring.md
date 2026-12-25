@@ -49,7 +49,7 @@ When an interrupted Replace is rolled back after a saved password changed, the p
 
 **From the Opus review.** Three weak spots around this flow, all older than this task:
 - The journal refuses `rollback_started` while a planned password has no receipt. Until now only the order of the calls ensured that.
-- A server password is stored before its index entry. If the index was refused, a retry accepted the value and never added the entry, so clearing the server missed it. `set_recovery_secret_if_absent` now adds it, for rollback and for the restore itself. If the index is refused again, the retry goes on as before.
+- A server password is stored before its index entry. If the index was refused, a retry accepted the value and never added the entry, so clearing the server missed it. `set_recovery_secret_if_absent` now adds it, for rollback and for the restore itself. If the index is refused again, the retry goes on as before. That refusal is logged with the exception class only, never a name or value (diagnostic inventory row reviewed and updated).
 - `recover_replacement` reads the journal again once it has its turn, so a rollback that started meanwhile closes Finish.
 
 **Changed on purpose.** `test_interrupted_plan_rejects_changed_value_or_candidate` expected Finish to be refused after a plan. It now expects Finish to complete.
