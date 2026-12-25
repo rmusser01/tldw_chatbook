@@ -170,3 +170,60 @@ async def test_skip_while_paused_removes_next_question_before_earlier_response()
     await queue.wait_idle()
     assert spoken == ["response"]
     await queue.aclose()
+
+
+@pytest.mark.asyncio
+async def test_restart_repeats_only_what_was_not_finished():
+    spoken = []
+    failing = {"failed"}
+    blocked = asyncio.Event()
+
+    async def play(entry, _current):
+        spoken.append(entry.key)
+        if entry.key in ("skipped", "interrupted") and not blocked.is_set():
+            await asyncio.Event().wait()
+        return entry.key not in failing
+
+    queue = BuddySpeechQueue(play)
+    for key in ("heard", "failed"):
+        queue.enqueue(item(key))
+    await queue.wait_idle()
+    for key in ("skipped", "interrupted", "waiting"):
+        queue.enqueue(item(key))
+    while queue.state.current_title == "" or spoken[-1] != "skipped":
+        await asyncio.sleep(0)
+    queue.skip()
+    while spoken[-1] != "interrupted":
+        await asyncio.sleep(0)
+    queue.reset(keep_finished=True)
+    await queue.wait_idle()
+    spoken.clear()
+    failing.clear()
+    blocked.set()
+    for key in ("heard", "failed", "skipped", "interrupted", "waiting"):
+        queue.enqueue(item(key))
+    await queue.wait_idle()
+    assert spoken == ["failed", "interrupted", "waiting"]
+    queue.enqueue(item("muted"))
+    queue.mute()
+    queue.unmute()
+    queue.reset(keep_finished=True)
+    assert not queue.enqueue(item("muted")), "mute discards what was waiting"
+    queue.reset()
+    assert queue.enqueue(item("heard")), "a new scope starts clean"
+    await queue.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_source_that_ends_during_playback_is_not_an_error():
+    valid = [True]
+
+    async def play(_entry, current):
+        valid[0] = False  # e.g. the user answers while it is being prepared
+        return current()
+
+    queue = BuddySpeechQueue(play)
+    queue.enqueue(item("answered", current=lambda: valid[0]))
+    await queue.wait_idle()
+    assert queue.state.error == ""
+    await queue.aclose()

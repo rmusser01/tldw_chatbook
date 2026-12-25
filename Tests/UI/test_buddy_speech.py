@@ -174,6 +174,51 @@ async def test_a_failed_poll_keeps_the_instruction_the_user_still_needs(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_hiding_and_showing_the_buddy_does_not_repeat_a_reply():
+    app, store, owner, other, _, handler = setup()
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+    binding = BuddyBinding.for_session(owner)
+    speech = BuddySpeechCoordinator(app)
+
+    async def show(shown, enabled=True):
+        speech.configure(shown, enabled)
+        await speech.refresh()
+        await speech.queue.wait_idle()
+
+    try:
+        await show(binding)
+        assert len(handler.spoken) == 1
+        await show(binding, False)
+        await show(binding)
+        assert len(handler.spoken) == 1
+        store.append_message(
+            owner.id, role=ConsoleMessageRole.ASSISTANT, content="A newer reply"
+        )
+        await show(binding)
+        assert len(handler.spoken) == 2
+        await show(BuddyBinding.for_session(other))
+        await show(binding)
+        assert len(handler.spoken) == 3, "a changed binding starts clean"
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
+async def test_showing_the_buddy_again_still_asks_for_a_missing_consent():
+    app, _store, owner, *_ = setup()
+    binding = BuddyBinding.for_session(owner)
+    speech = BuddySpeechCoordinator(app)
+    try:
+        for enabled in (True, False, True):
+            speech.configure(binding, enabled)
+            await speech.refresh()
+            await speech.queue.wait_idle()
+            assert speech.needs_consent is enabled
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
 async def test_no_destination_consent_means_no_synthesis_or_background_modal():
     app, _store, owner, _, _, handler = setup()
     app.push_screen = lambda *_args: pytest.fail(
