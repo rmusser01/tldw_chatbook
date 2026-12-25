@@ -55,7 +55,7 @@ class _UserRawCliCall:
         self.registry_db = getattr(self.registry, "db", None)
         self.registry_revision = getattr(self.registry, "_mutation_generation", None)
         self.app_config = read_app_config(self.app)
-        self.config_generation = config.get_runtime_config_generation()
+        self.config_identity = config.config_source_identity()
         self._db = self.runtime._agent_runs_db
         self.receipts = self.runtime._activity_receipts
         self.capacity, self.activity = (
@@ -112,7 +112,7 @@ class _UserRawCliCall:
             or getattr(self.persistence, "db", None) is not self.database
             or read_chat_database(self.app) is not self.database
             or read_app_config(self.app) is not self.app_config
-            or config.get_runtime_config_generation() != self.config_generation
+            or config.config_source_identity() != self.config_identity
             or read_workspace_registry(self.app)
             is not self.registry
             or getattr(self.registry, "db", None) is not self.registry_db

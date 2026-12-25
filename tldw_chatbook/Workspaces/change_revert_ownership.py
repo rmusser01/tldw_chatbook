@@ -98,7 +98,7 @@ class _UndoConfirmation:
         self.chat_db = getattr(self.persistence, "db", None)
         self.shadow_root, self.git = self.service._data_dir, self.service._git
         self.scratch = self.runtime.scratch_spaces
-        self.config_generation = config.get_runtime_config_generation()
+        self.config_identity = config.config_source_identity()
         self.sources = self.selection = None
         self.chains, self.scratch_snapshots, self.rows = {}, {}, []
         self.prepared = self.confirmed = self.consumed = False
@@ -133,7 +133,7 @@ class _UndoConfirmation:
             or self.service._data_dir != self.shadow_root
             or self.service._git != self.git
             or r.scratch_spaces is not self.scratch
-            or config.get_runtime_config_generation() != self.config_generation
+            or config.config_source_identity() != self.config_identity
             or self.issuer.capacity is not None
             and r._execution_capacity is not self.issuer.capacity
             or self.issuer.activity is not None

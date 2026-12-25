@@ -1705,7 +1705,9 @@ _BUDGETS: dict[str, int] = {
     # change merged into this branch's version): exact: 9,475.
     # 2026-12-22, TASK-659 (owner rule 2026-10-04: raise by the change's own lines):
     # +71, the helper limits, turn/step capacity and workspace budget overrides. Exact: 9,546.
-    "tldw_chatbook/config.py": 9546,
+    # 2026-12-24, TASK-48853 (owner rule 2026-10-04: raise by the change's own lines):
+    # +89, the source identity that a view-state save does not move. Exact: 9,616.
+    "tldw_chatbook/config.py": 9616,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
