@@ -15,9 +15,12 @@ fine print are documented as config.toml keys in the advanced-hint line.
 
 from __future__ import annotations
 
+import os
+import shutil
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -38,7 +41,7 @@ BACKEND_IDS: tuple[str, ...] = (
 )
 
 BACKEND_LABELS: dict[str, str] = {
-    "minimax": "MiniMax H3 (cloud)",
+    "minimax": "MiniMax (cloud)",
     "comfyui": "ComfyUI (local server)",
     "stable_diffusion_cpp": "SD.cpp video (local)",
 }
@@ -157,6 +160,15 @@ def effective_placeholder(
     flat_field = _NON_SECRET[(backend_id, toml_key)]
     value = getattr(cfg, flat_field, None)
     return "" if value is None else str(value)
+
+
+def effective_secret_value(cfg: VideoGenerationConfig, backend_id: str) -> str | None:
+    """Return the resolved effective secret for ``backend_id``, or ``None``."""
+    secret_entry = _SECRETS.get(backend_id)
+    if secret_entry is None:
+        return None
+    value = getattr(cfg, secret_entry[0], None)
+    return value if isinstance(value, str) and value else None
 
 
 def load_user_video_generation_table() -> Mapping[str, Any]:
@@ -453,3 +465,86 @@ def validate_draft(draft: VideoGenDraftValues) -> tuple[list[str], list[str]]:
         )
 
     return errors, warnings
+
+
+# ---------------------------------------------------------------------------
+# Backend probes ("Test" action)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class VideoGenProbeResult:
+    """Outcome of one live/filesystem video-backend probe.
+
+    Uses the same closed-set sanitized badge strings as Image Gen so raw
+    URLs, headers, secrets, or exception strings never enter the UI.
+    """
+
+    ok: bool
+    badge: str
+
+
+def _probe_sd_cpp_video(form_values: Mapping[str, str]) -> VideoGenProbeResult:
+    binary_raw = (form_values.get("binary_path") or "").strip()
+    binary_ok = False
+    if binary_raw:
+        if shutil.which(binary_raw):
+            binary_ok = True
+        else:
+            binary_path = Path(binary_raw).expanduser()
+            binary_ok = binary_path.is_file() and os.access(binary_path, os.X_OK)
+    if not binary_ok:
+        return VideoGenProbeResult(ok=False, badge="Binary missing or not executable")
+
+    model_raw = (form_values.get("diffusion_model_path") or "").strip()
+    if not model_raw or not Path(model_raw).expanduser().is_file():
+        return VideoGenProbeResult(ok=False, badge="Model file missing")
+
+    return VideoGenProbeResult(ok=True, badge="Binary found")
+
+
+def _probe_comfyui_video(base_url: str) -> VideoGenProbeResult:
+    from tldw_chatbook.UI.Settings_Modules.settings_image_gen_defaults import (
+        _guarded_get,
+    )
+    from tldw_chatbook.Utils.input_validation import validate_url
+
+    cleaned = base_url.strip().rstrip("/")
+    if not cleaned or not validate_url(cleaned):
+        return VideoGenProbeResult(ok=False, badge="Unreachable: invalid URL")
+    status_code, blocked_badge = _guarded_get(f"{cleaned}/object_info")
+    if blocked_badge is not None:
+        return VideoGenProbeResult(ok=False, badge=blocked_badge)
+    if status_code is not None and 200 <= status_code < 300:
+        return VideoGenProbeResult(ok=True, badge="Reachable")
+    return VideoGenProbeResult(ok=False, badge=f"Unreachable: HTTP {status_code or 0}")
+
+
+def _probe_minimax_video(base_url: str) -> VideoGenProbeResult:
+    from tldw_chatbook.UI.Settings_Modules.settings_image_gen_defaults import (
+        _guarded_get,
+    )
+    from tldw_chatbook.Utils.input_validation import validate_url
+
+    cleaned = base_url.strip()
+    if not cleaned or not validate_url(cleaned):
+        return VideoGenProbeResult(ok=False, badge="Unreachable: invalid URL")
+    _status_code, blocked_badge = _guarded_get(cleaned)
+    if blocked_badge is not None:
+        return VideoGenProbeResult(ok=False, badge=blocked_badge)
+    return VideoGenProbeResult(ok=True, badge="Reachable (auth unverified)")
+
+
+def probe_backend(
+    backend_id: str, form_values: Mapping[str, str], secret: str | None = None
+) -> VideoGenProbeResult:
+    """Run one short Test-action probe for a video backend. BLOCKING."""
+    del secret  # MiniMax uses async submit/poll without a cheap auth GET
+    if backend_id == "stable_diffusion_cpp":
+        return _probe_sd_cpp_video(form_values)
+    base_url = (form_values.get("base_url") or "").strip()
+    if backend_id == "comfyui":
+        return _probe_comfyui_video(base_url)
+    if backend_id == "minimax":
+        return _probe_minimax_video(base_url)
+    raise ValueError(f"unknown backend_id: {backend_id!r}")

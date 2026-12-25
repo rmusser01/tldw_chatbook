@@ -407,11 +407,15 @@ from ..Settings_Modules.settings_image_gen_defaults import (
 from ..Settings_Modules.settings_video_gen_defaults import (
     BACKEND_IDS as VIDEO_GEN_BACKEND_IDS,
     DEFAULT_BACKEND_SELECT_ID as VIDEO_GEN_DEFAULT_BACKEND_SELECT_ID,
+    FIELD_SCHEMA as VIDEO_GEN_FIELD_SCHEMA,
     RETENTION_SELECT_ID as VIDEO_GEN_RETENTION_SELECT_ID,
     VideoGenDraftValues,
     diff_to_sections as video_gen_diff_to_sections,
+    effective_placeholder as video_gen_effective_placeholder,
+    effective_secret_value as video_gen_effective_secret_value,
     expected_select_mount_values as video_gen_expected_select_mount_values,
     key_source_after_clear as video_gen_key_source_after_clear,
+    probe_backend as video_gen_probe_backend,
     validate_draft as validate_video_gen_draft,
 )
 from ...Video_Generation.config import (
@@ -3650,11 +3654,23 @@ class SettingsScreen(BaseAppScreen):
             model = registered.commit_model  # ADR-303 says what s and r do
             return model.saves if action == "save" else model.reverts
         if action == "save":
-            return category in GUIDED_SETTINGS_MUTATION_CATEGORIES
+            return (
+                category in GUIDED_SETTINGS_MUTATION_CATEGORIES
+                or category
+                in (
+                    SettingsCategoryId.IMAGE_GENERATION,
+                    SettingsCategoryId.VIDEO_GENERATION,
+                )
+            )
         if action == "revert":
             return (
                 category in GUIDED_SETTINGS_MUTATION_CATEGORIES
-                or category is SettingsCategoryId.ADVANCED_CONFIG
+                or category
+                in (
+                    SettingsCategoryId.ADVANCED_CONFIG,
+                    SettingsCategoryId.IMAGE_GENERATION,
+                    SettingsCategoryId.VIDEO_GENERATION,
+                )
             )
         if action == "test":
             return category in SettingsScreen.TESTABLE_SETTINGS_CATEGORIES
@@ -4056,6 +4072,8 @@ class SettingsScreen(BaseAppScreen):
         #: dropped rather than clobbering an unrelated, freshly (re)opened
         #: panel's badge or in-flight state.
         self._image_gen_probe_session: int = 0
+        self._video_gen_probe_in_flight: bool = False
+        self._video_gen_probe_session: int = 0
         #: TASK-32926 (Qodo on #2831): identity tokens for the off-thread
         #: keyring-backed reads. Each start mints a new ``object()``; a
         #: callback whose token is no longer current (a newer load, a panel
@@ -5805,7 +5823,7 @@ class SettingsScreen(BaseAppScreen):
             SettingsCategorySummary(
                 SettingsCategoryId.VIDEO_GENERATION,
                 "Video Gen",
-                "Video generation backend defaults for MiniMax H3, ComfyUI, and "
+                "Video generation backend defaults for MiniMax, ComfyUI, and "
                 "SD.cpp, plus retention, cost-confirm, and playback diagnostics.",
                 "Guided",
             ),
@@ -9719,6 +9737,8 @@ class SettingsScreen(BaseAppScreen):
         panel.overlay = self._video_gen_overlay_values()
         self._queue_video_gen_select_suppression(panel.overlay, cfg)
         await recompose_media_gen_panel(self, panel)
+        if self._video_gen_probe_in_flight:
+            self._video_gen_set_test_buttons_disabled(True)
         if message is not None:
             self._set_static_text("#settings-videogen-save-result", message)
 
@@ -10012,6 +10032,111 @@ class SettingsScreen(BaseAppScreen):
             self._start_video_gen_panel_load({}, "")
         self._update_draft_status_widgets(SettingsCategoryId.VIDEO_GENERATION)
 
+    def _video_gen_test_form_values(
+        self, panel: "VideoGenSettingsPanel", backend_id: str
+    ) -> dict[str, str]:
+        form_values: dict[str, str] = {}
+        for spec in VIDEO_GEN_FIELD_SCHEMA[backend_id]:
+            if spec.kind in ("secret", "bool"):
+                continue
+            try:
+                current = panel.query_one(
+                    f"#settings-videogen-field-{backend_id}-{spec.toml_key}", Input
+                ).value.strip()
+            except QueryError:
+                current = ""
+            form_values[spec.toml_key] = current
+        return form_values
+
+    def _video_gen_test_secret(
+        self, panel: "VideoGenSettingsPanel", backend_id: str
+    ) -> str | None:
+        secret_spec = next(
+            (
+                spec
+                for spec in VIDEO_GEN_FIELD_SCHEMA[backend_id]
+                if spec.kind == "secret"
+            ),
+            None,
+        )
+        if secret_spec is None:
+            return None
+        try:
+            pasted = panel.query_one(
+                f"#settings-videogen-field-{backend_id}-{secret_spec.toml_key}", Input
+            ).value.strip()
+        except QueryError:
+            pasted = ""
+        return pasted
+
+    def _video_gen_set_test_buttons_disabled(self, disabled: bool) -> None:
+        for backend_id in VIDEO_GEN_BACKEND_IDS:
+            try:
+                self.query_one(
+                    f"#settings-videogen-test-{backend_id}", Button
+                ).disabled = disabled
+            except QueryError:
+                continue
+
+    def _handle_video_gen_test(self, backend_id: str) -> None:
+        if self._video_gen_probe_in_flight:
+            return
+        try:
+            panel = self.query_one(
+                "#settings-videogen-panel",
+                _settings_category_symbol("VideoGenSettingsPanel"),
+            )
+        except QueryError:
+            return
+        form_values = self._video_gen_test_form_values(panel, backend_id)
+        secret = self._video_gen_test_secret(panel, backend_id)
+        self._video_gen_probe_in_flight = True
+        self._video_gen_set_test_buttons_disabled(True)
+        self._video_gen_probe_worker(
+            backend_id, form_values, secret, self._video_gen_probe_session
+        )
+
+    @work(thread=True, exclusive=False, exit_on_error=False)
+    def _video_gen_probe_worker(
+        self,
+        backend_id: str,
+        form_values: dict[str, str],
+        secret: str | None,
+        session: int,
+    ) -> None:
+        try:
+            cfg = get_video_generation_config(reload=True)
+            form_values = {
+                key: value or video_gen_effective_placeholder(cfg, backend_id, key)
+                for key, value in form_values.items()
+            }
+            if secret == "":
+                secret = video_gen_effective_secret_value(cfg, backend_id)
+            badge = video_gen_probe_backend(backend_id, form_values, secret).badge
+        except Exception as exc:  # noqa: BLE001 - any escape must degrade safely
+            logger.debug(
+                f"Video Gen probe for {backend_id!r} raised {type(exc).__name__}"
+            )
+            badge = "Unreachable: probe error"
+        finally:
+            self.app.call_from_thread(
+                self._apply_video_gen_probe_result, backend_id, badge, session
+            )
+
+    def _apply_video_gen_probe_result(
+        self, backend_id: str, badge: str, session: int
+    ) -> None:
+        if session != self._video_gen_probe_session:
+            return
+        self._video_gen_probe_in_flight = False
+        self._video_gen_set_test_buttons_disabled(False)
+        try:
+            self.query_one(f"#settings-videogen-status-{backend_id}", Static).update(
+                badge
+            )
+        except QueryError:
+            pass
+
     @on(Button.Pressed)
     async def handle_video_gen_button_pressed(self, event: Button.Pressed) -> None:
         button_id = str(getattr(event.button, "id", "") or "")
@@ -10023,6 +10148,12 @@ class SettingsScreen(BaseAppScreen):
             return
         if button_id == "settings-videogen-revert":
             await self._handle_video_gen_revert()
+            return
+        test_prefix = "settings-videogen-test-"
+        if button_id.startswith(test_prefix):
+            backend_id = button_id[len(test_prefix) :]
+            if backend_id in VIDEO_GEN_BACKEND_IDS:
+                self._handle_video_gen_test(backend_id)
             return
         prefix = "settings-videogen-clear-"
         if not button_id.startswith(prefix):
@@ -10738,8 +10869,14 @@ class SettingsScreen(BaseAppScreen):
             if category is SettingsCategoryId.ADVANCED_CONFIG:
                 return f"State: {unsaved} | Draft kept when you leave; use raw editor controls."
             registered = CATEGORY_PANELS.get(category)
-            if self._category_action_supported(category, "revert") and (
-                registered is None or registered.scope_text(self).banner_revert_hint
+            if (
+                self._category_action_supported(category, "revert")
+                and category
+                not in (
+                    SettingsCategoryId.IMAGE_GENERATION,
+                    SettingsCategoryId.VIDEO_GENERATION,
+                )
+                and (registered is None or registered.scope_text(self).banner_revert_hint)
             ):
                 unsaved += " · revert with r"
             return f"State: {unsaved} | {self._category_state_scope_text(category)}"
@@ -23150,13 +23287,6 @@ class SettingsScreen(BaseAppScreen):
             yield Static(
                 "Image Gen", classes="destination-section settings-column-title"
             )
-            yield Static(
-                "ComfyUI sends the source image and instruction to the configured "
-                "server. ComfyUI retains inputs and saved outputs according to the "
-                "server operator's policy.",
-                id="settings-imagegen-comfyui-disclosure",
-                classes="settings-imagegen-hint",
-            )
             image_gen_overlay = self._image_gen_overlay_values()
             # TASK-32926: composes pending; config loads on a worker.
             yield _settings_category_symbol("ImageGenSettingsPanel")(
@@ -25659,6 +25789,8 @@ class SettingsScreen(BaseAppScreen):
             # brand-new ones, and a stale entry would swallow the FIRST
             # genuine edit the user makes on a later visit.
             self._video_gen_select_suppress_queues().clear()
+            self._video_gen_probe_session += 1
+            self._video_gen_probe_in_flight = False
         # Task 2 review (Important): a stale re-index-confirm in-flight
         # guard must never survive navigating away from (or back into) the
         # category -- e.g. the user backs out mid-fetch. Unconditional
@@ -32906,6 +33038,18 @@ class SettingsScreen(BaseAppScreen):
                 self._guided_action_message(category), severity="information"
             )
             return
+        if category is SettingsCategoryId.IMAGE_GENERATION:
+            if not self._category_has_unsaved_changes(category):
+                self.app.notify("No Settings changes to save.", severity="information")
+                return
+            self._handle_image_gen_save()
+            return
+        if category is SettingsCategoryId.VIDEO_GENERATION:
+            if not self._category_has_unsaved_changes(category):
+                self.app.notify("No Settings changes to save.", severity="information")
+                return
+            self._handle_video_gen_save()
+            return
         if category is SettingsCategoryId.PRIVACY_SECURITY:
             self._save_raw_cli_draft()
             return
@@ -33305,6 +33449,14 @@ class SettingsScreen(BaseAppScreen):
                 )
                 return
             self.run_worker(self._handle_image_gen_revert(), exclusive=False)
+            return
+        if category is SettingsCategoryId.VIDEO_GENERATION:
+            if not self._category_has_unsaved_changes(category):
+                self.app.notify(
+                    "No Settings changes to revert.", severity="information"
+                )
+                return
+            self.run_worker(self._handle_video_gen_revert(), exclusive=False)
             return
         if category in (
             SettingsCategoryId.THEME,

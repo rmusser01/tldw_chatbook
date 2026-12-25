@@ -744,7 +744,20 @@ class ConsoleImageController:
                 style_name=base_meta.style,
             )
             if not batch.successes:
-                detail = "; ".join(batch.errors) or "unknown error"
+                from ...Image_Generation.exceptions import (
+                    friendly_image_generation_error,
+                )
+
+                formatted_errors = list(
+                    dict.fromkeys(
+                        friendly_image_generation_error(
+                            base_meta.backend, err, cfg=cfg
+                        )
+                        or err
+                        for err in batch.errors
+                    )
+                )
+                detail = "; ".join(formatted_errors) or "unknown error"
                 self.app_instance.notify(
                     f"Image regeneration failed: {detail}", severity="error"
                 )
@@ -1485,9 +1498,19 @@ class ConsoleImageController:
                 cfg_scale=prepared.cfg_scale,
             )
             if not batch.successes:
+                from ...Image_Generation.exceptions import (
+                    friendly_image_generation_error,
+                )
+
                 # Put the draft back so the user can edit and retry.
                 hint = restore_command_draft(self._console_composer_or_none(), taken)
-                detail = "; ".join(batch.errors) or "unknown error"
+                formatted_errors = list(
+                    dict.fromkeys(
+                        friendly_image_generation_error(backend, err, cfg=cfg) or err
+                        for err in batch.errors
+                    )
+                )
+                detail = "; ".join(formatted_errors) or "unknown error"
                 await self._append_native_console_system_message(
                     with_resend_hint(f"Image generation failed: {detail}", hint),
                     session_id=session.id,
@@ -1522,8 +1545,13 @@ class ConsoleImageController:
                 "Image generation batch raised (exception_type={})",
                 type(exc).__name__,
             )
+            from ...Image_Generation.exceptions import (
+                friendly_image_generation_error,
+            )
+
+            detail = friendly_image_generation_error(backend, exc, cfg=cfg) or str(exc)
             await self._append_native_console_system_message(
-                with_resend_hint(f"Image generation failed: {exc}", hint),
+                with_resend_hint(f"Image generation failed: {detail}", hint),
                 session_id=session.id,
             )
         finally:
