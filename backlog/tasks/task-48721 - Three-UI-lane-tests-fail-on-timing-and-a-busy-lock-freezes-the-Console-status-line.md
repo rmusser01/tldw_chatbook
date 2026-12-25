@@ -37,6 +37,7 @@ The fourth failure of that day, `test_buddy_conversation_modal.py::test_cold_hom
 - [x] #3 While another thread keeps meeting the Console with a busy config or storage lock, refused full syncs retry every 0.2 s, and the status line shows "Streaming" within the test's own 5 s
 - [x] #4 A lasting refusal still backs off as TASK-38696 requires
 - [x] #5 The folder picker test that failed once in this task's own local run waits for its rows to be painted, shown failing before and passing after under a forced late layout
+- [x] #6 The checked-reader test that failed on this task's own PR keeps asking for its read until the reader is held, shown failing before and passing after when the display was read just before
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,12 +48,13 @@ The fourth failure of that day, `test_buddy_conversation_modal.py::test_cold_hom
 3. Test 3: fix the product. A refusal that only met a busy lock must not grow the full-sync replay backoff. Pin it with a test that holds the real locks.
 4. Show each fix failing before and passing after under the same forced condition.
 5. Review round 1: fix the folder picker test's paint race too, limit the busy-lock flag to the current full sync, and mark the native fallback's busy lock as well.
+6. First CI run: fix the checked-reader test's race.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Two of the three CI failures were test races and are fixed in the tests. The third was a product bug and is fixed in the Console. A fourth race, found in this task's own local run, is fixed too.
+Two of the three CI failures were test races and are fixed in the tests. The third was a product bug and is fixed in the Console. Two more races are fixed too: one found in this task's own local run, one in its PR's first CI run.
 
 **1. Character repair, `assert 42 == 47`: test race.**
 - On the small screen, a loaded page's status text wraps to a second line and moves the buttons down one row. `app.workers.wait_for_complete()` returns before that layout is applied, and `pilot.click` takes the button's top row before it settles. The click landed on the row above.
@@ -71,6 +73,11 @@ Two of the three CI failures were test races and are fixed in the tests. The thi
 - `test_move_note_picker_offers_nested_folders_on_a_fresh_visit_and_narrows_by_typing[settled]` failed once in this task's whole-file run (1 of 48 tests, load about 110), then passed alone on the base and on this branch.
 - The picker mounts its rows and then updates the "5 folders" label. The label repaints in place, while the rows still wait for a layout. The test waited for the row widgets and the label, then read the rows' paint. It now waits for the paint of the rows it asserts.
 
+**5. Checked reader gate, `timed out waiting for <... Event.is_set>`: test race.**
+- `test_console_projection_reads_off_loop.py::test_a_finite_checked_reader_leaves_a_core_push_release_window` failed in this PR's first CI run (smoke shard 1). None of the 60 latest failed runs of that workflow showed it.
+- The test asks once for a display read and waits for the reader to reach its gate. If a late sync had read the display less than a second earlier, or was still reading it, that call starts no read, and an idle Console never asks again. The CI log fits: nothing read the config for 30 s. It does not record the display's age, so this is inferred; only the just-read case was forced. The test now asks until the reader is held.
+- The Console fix does not affect whether that call starts a read. Unforced, the display was 2.9 s old at that point without the fix, and 3.3 s and 7.4 s old with it: too few runs to rule out a timing effect.
+
 **Evidence.** Each pair ran the old and the fixed code under the same scratch-only probe.
 
 | Test | Forced condition | Old | Fixed |
@@ -79,6 +86,7 @@ Two of the three CI failures were test races and are fixed in the tests. The thi
 | 2 | the destination's folder reload 4 s late | failed with CI's `ValueError` | passed |
 | 3, both routes | storage lock held at each rail step, reply released just after a paint | failed with CI's frames: "Sending", "Waiting for reply" | passed: "Streaming" 0.2-0.4 s after the release |
 | 4, both parameters | any layout pass that places new rows held back 1 s | failed with the same message | passed |
+| 5 | the display read just before the call | failed with CI's message | passed |
 
 - The old test 1 stopped at an earlier assertion than CI (`20 == 40`), because the probe also makes the first click miss. The mechanism is the same.
 - New `test_a_busy_lock_never_grows_the_refusal_backoff[config_read|display_check]` holds the real locks. Old code: `[True, 0.4, 0.8, 1.6]`. Fixed: four fixed 0.2 s replays.
@@ -89,6 +97,8 @@ Two of the three CI failures were test races and are fixed in the tests. The thi
 **Review (local, Opus).** No critical finding, one important and four minor, all fixed: the folder picker race above; the busy-lock flag now covers only the current full sync; the native fallback marks a busy lock too, so the sentence in `console.md` is accurate; the new `display_check` test runs on a hand-held clock, so a stalled loop cannot age the display into a different refusal; this file is closed out.
 
 A second round found nothing critical or important. Test 3 and the new backoff test were then run again, old and fixed, on the final code, with the same results. Known limit: a full sync that accepts a still-fresh display just after a read met a busy lock can count one lock as an ordinary refusal, which costs one 0.4 s wait instead of 0.2 s.
+
+A third round covered the checked-reader fix: nothing critical or important, three wording corrections to these notes.
 
 **Files.** `tldw_chatbook/UI/Console_Modules/config_sync.py`, `tldw_chatbook/UI/Console_Modules/console_spend_projection.py`, `Docs/Architecture/console.md`, `backlog/docs/lessons-testing-evidence.md`, and the three test files.
 <!-- SECTION:NOTES:END -->

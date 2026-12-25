@@ -1594,8 +1594,15 @@ async def test_a_finite_checked_reader_leaves_a_core_push_release_window(request
                         backtrace=False,
                         diagnose=False,
                     )
-                    projection.run(lambda: None)
-                    await until(entered.is_set, timeout=30)
+
+                    def reader_entered() -> bool:
+                        # A display a late sync read under a second ago starts
+                        # no read, and an idle Console never asks again (CI,
+                        # TASK-48721): ask until this one expires.
+                        projection.run(lambda: None)
+                        return entered.is_set()
+
+                    await until(reader_entered, timeout=30)
                     assert projection.pending, (
                         "gate did not hold an actual pending read"
                     )
