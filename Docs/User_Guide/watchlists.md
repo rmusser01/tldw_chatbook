@@ -304,7 +304,10 @@ final invoice.
 Radar checks your current limits and today's usage again just before sending.
 Lowering a limit can stop a queued request even if you keep the same model.
 Disabling analysis or failing the final restore check before sending uses
-no budget or retry attempt. Once the model call starts, the estimate counts
+no budget or retry attempt. `/emergency-stop` in Console holds paper analysis
+the same way: nothing is sent or charged, the summary shows **blocked by
+emergency stop**, and work resumes within a minute of
+`/emergency-stop clear`. Once the model call starts, the estimate counts
 even if the call fails or you cancel it. After three transport failures,
 **Retry** authorizes a new attempt cycle within the remaining allowance.
 Each attempt sends one request, without automatic resends. For a model that
