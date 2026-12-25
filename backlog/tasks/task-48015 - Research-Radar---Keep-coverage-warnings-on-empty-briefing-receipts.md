@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_briefing.py
 - tldw_chatbook/Subscriptions/briefing_service.py
 dependencies:
@@ -45,7 +45,7 @@ After both providers were rate limited, Read showed incomplete but the briefing 
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Record local coverage on empty briefing outcomes. Reuse the existing Reports and scheduled generation paths. Verify mixed selection, late arrivals and independent watermarks without model calls.
@@ -56,7 +56,7 @@ Record local coverage on empty briefing outcomes. Reuse the existing Reports and
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_briefing.py and briefing_service.py now keep typed provider coverage and run references on empty selections without model use or watermark advancement. artifacts_pane.py and artifacts_screen.py render the stored receipt. briefing_outcomes.py sends fixed warning text through the existing scheduler. Tests cover mixed lists, a rate-limited retry, capped scheduled collection, reopening and later arrivals. See [ADR-407](../decisions/407-watchlist-briefing-clocks-and-activation.md) and [ADR-323](../decisions/323-daily-reports-surface-and-demo-seeding.md).
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

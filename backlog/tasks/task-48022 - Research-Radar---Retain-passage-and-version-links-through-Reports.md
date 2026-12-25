@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_briefing.py
 - tldw_chatbook/Subscriptions/briefing_service.py
 - tldw_chatbook/Subscriptions/radar_cards.py
@@ -48,7 +48,7 @@ Ready cards put offsets into the model prompt. Deterministic report evidence ret
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
 ADR path: [ADR-420](../decisions/420-radar-reviewed-evidence.md)
-Reason: Extends local evidence and execution safeguards under ADR-418.
+Reason: Extends local evidence and execution safeguards under ADR-433.
 
 Add v10 selection-bound passage links through native and recovery migrations. Verify reopening, duplicate items, fabricated prose and lost access.
 <!-- SECTION:PLAN:END -->
@@ -58,7 +58,7 @@ Add v10 selection-bound passage links through native and recovery migrations. Ve
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 The v10 Subscriptions migration stores item, input key, version and coordinates in the briefing transaction without Library bodies. radar_briefing.py resolves live quotations separately from unverified model prose. Tests/DB/test_radar.py and Tests/Subscriptions/test_radar_revisions.py cover native and recovery upgrades, merged items, fabricated claims, edits, unlinking and deletion.
 
-[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-418](../decisions/418-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
+[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

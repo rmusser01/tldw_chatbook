@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Research_Interop/radar.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/UI/Watchlists_Modules/radar_dialog.py
@@ -40,7 +40,7 @@ The Watchlists preview accepted an OpenAlex page as complete even though the sam
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Drive dated provider responses through preview and collection. Reuse publication validation before exposing examples or advancing coverage and test sibling isolation.
@@ -51,7 +51,7 @@ Drive dated provider responses through preview and collection. Reuse publication
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Dated preview and collection now validate the same publication, journal DOI and reader link before accepting a page. radar_dialog.py and radar_collection.py show recovery guidance. Verified provider isolation with stubbed HTTP, real adapters and keyboard preview. Recorded the first-check fixture trap in lessons-testing-evidence.md.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

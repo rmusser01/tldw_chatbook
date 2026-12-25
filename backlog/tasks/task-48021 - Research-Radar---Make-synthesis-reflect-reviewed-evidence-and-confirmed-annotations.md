@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_review.py
 - tldw_chatbook/Subscriptions/radar_synthesis.py
 - tldw_chatbook/Subscriptions/radar_pairs.py
@@ -49,7 +49,7 @@ Comparing the same paper against different note and media excerpts yielded diffe
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
 ADR path: [ADR-420](../decisions/420-radar-reviewed-evidence.md)
-Reason: Extends local evidence and execution safeguards under ADR-418.
+Reason: Extends local evidence and execution safeguards under ADR-433.
 
 Compare selected excerpts with cited findings, reuse current pair judgments and revalidate previewed additions. Exercise keyboard approval and stale drafts.
 <!-- SECTION:PLAN:END -->
@@ -59,7 +59,7 @@ Compare selected excerpts with cited findings, reuse current pair judgments and 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_review.py and radar_synthesis.py derive wording overlap from live selected excerpts and retain the original replay marker. Shared radar_pairs.py validation limits selectable annotations to confirmed current papers. Tests/Subscriptions/test_radar_review.py covers contrasting selections, invalidation, privacy, target conflicts, keyboard discard and selective append.
 
-[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-418](../decisions/418-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
+[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

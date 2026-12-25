@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_briefing.py
 - tldw_chatbook/Subscriptions/briefing_service.py
 - tldw_chatbook/Subscriptions/radar_history.py
@@ -40,7 +40,7 @@ Two watches in one list produce a single discovery prompt block for a shared wor
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Reproduce duplicate revision prompts across sources. Resolve change receipts against live aliases and group matching work, version and abstract in the existing briefing selection.
@@ -51,7 +51,7 @@ Reproduce duplicate revision prompts across sources. Resolve change receipts aga
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Grouped equivalent revision excerpts in radar_briefing.py and briefing_service.py using the live work, version and normalized abstract. Kept selection order, item links, provider receipts, separate source histories and list watermarks. radar_history.py keeps distinct versions separate. Tests cover queued priority, failed generation, replay, separate lists, differing text and notices.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48129-through-48133).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48129-through-48133).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -1,6 +1,6 @@
 # ADR-419 — Research Radar evidence revisions and current claims
 
-Adopted 2026-12-20 for TASK-48016 through TASK-48020. Extends [ADR-418](418-research-radar-source-ownership.md) under [ADR-208](208-migration-sql-files-are-the-executed-source.md).
+Adopted 2026-12-20 for TASK-48016 through TASK-48020. Extends [ADR-433](433-research-radar-source-ownership.md) under [ADR-208](208-migration-sql-files-are-the-executed-source.md).
 
 ## Decision
 

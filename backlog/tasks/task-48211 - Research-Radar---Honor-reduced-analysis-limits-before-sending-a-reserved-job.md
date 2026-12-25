@@ -37,7 +37,7 @@ Changing the authorized limits on the same model after reservation allowed a 969
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Applies existing local execution, evidence and consent rules without changing the schema or provider boundary.
 
 Exercise separate token and cost reductions, reapproval, stale leases and in-flight updates. Recheck the current limits and daily usage at final dispatch in the local queue. Preserve the single-worker lease and paid history.
@@ -48,7 +48,7 @@ Exercise separate token and cost reductions, reapproval, stale leases and in-fli
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 AnalysisQueue now validates the UTC day, current route, owner, active lease, evidence and daily usage plus one estimate in the transaction that charges the request. The new integration tests cover both limits, exact totals, approval changes, midnight and paid calls in flight. Updated the guide and Watchlists architecture.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification](../../Docs/superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48211-through-48213).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification](../../Docs/superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48211-through-48213).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

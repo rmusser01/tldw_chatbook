@@ -11,7 +11,7 @@ labels:
 priority: high
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47565
 updated_date: 2026-12-20 19:51
@@ -36,14 +36,14 @@ Summarize new publications without another collection or schedule.
 Enrich selected papers before prompt assembly. Retain full provenance while grouping duplicate evidence. Verify citations, failed retries and reopening reports.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Implement the provider and storage boundaries in ADR-418 with existing scheduling and briefing clocks under ADR-407.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Implement the provider and storage boundaries in ADR-433 with existing scheduling and briefing clocks under ADR-407.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 evidence grouping in radar_briefing and briefing_service. Mixed lists keep feeds and all source item links. Reports include paper titles, search matches, evidence limits and gaps. Unknown item citations are marked unverified. The SQLite briefing test covers retry, empty input, curated picks, independent watermarks and reopening through Reports.
+Implemented ADR-433 evidence grouping in radar_briefing and briefing_service. Mixed lists keep feeds and all source item links. Reports include paper titles, search matches, evidence limits and gaps. Unknown item citations are marked unverified. The SQLite briefing test covers retry, empty input, curated picks, independent watermarks and reopening through Reports.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

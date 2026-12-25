@@ -11,7 +11,7 @@ labels:
 priority: high
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47565
 updated_date: 2026-12-20 19:52
@@ -36,14 +36,14 @@ Distinguish no results from missing collection without a separate daemon.
 Persist bounded coverage and retry states per provider. Expose safe summaries in Runs and Read. Exercise recovery using a fake clock.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Implement the provider and storage boundaries in ADR-418 with existing scheduling and briefing clocks under ADR-407.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Implement the provider and storage boundaries in ADR-433 with existing scheduling and briefing clocks under ADR-407.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 coverage in radar_collection, Read, Runs and failed-run sanitization. Per-provider cursors retain missed windows and throttle retries while other providers can cover new dates. Verified quiet, overdue, capped and failed states, late arrivals, alert replay, mounted detail and payload redaction. Updated the UI test profile and paging fixture to exercise the current reader contract.
+Implemented ADR-433 coverage in radar_collection, Read, Runs and failed-run sanitization. Per-provider cursors retain missed windows and throttle retries while other providers can cover new dates. Verified quiet, overdue, capped and failed states, late arrivals, alert replay, mounted detail and payload redaction. Updated the UI test profile and paging fixture to exercise the current reader contract.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

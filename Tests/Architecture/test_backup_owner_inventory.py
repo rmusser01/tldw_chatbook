@@ -2406,7 +2406,7 @@ def test_no_reviewer_approves_the_shared_sync_owners():
             # review is the one approver of `models.artifacts`; RAG's local
             # model review now records only its exact-files receipt.
             ("tldw_chatbook/Backup_Recovery/recovery_service.py", "'models.artifacts'"): 1,
-            # Research Radar (ADR-418): Backup & Restore's review of restored
+            # Research Radar (ADR-433): Backup & Restore's review of restored
             # watches approves `db.subscriptions` alone, neither sync owner.
             ("tldw_chatbook/Backup_Recovery/recovery_service.py", "'db.subscriptions'"): 1,
         }

@@ -1,5 +1,5 @@
 ---
-id: TASK-48426
+id: TASK-48960
 title: Research Radar - Fix the merge-gate review findings
 status: Done
 created_date: 2026-12-23 17:50
@@ -9,7 +9,7 @@ labels:
 priority: high
 references:
 - Docs/User_Guide/watchlists.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 assignee:
 - '@claude'
 ---
@@ -35,7 +35,7 @@ The review that gates PR 4323 found that a watch can pause itself in server mode
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-ADR required: no, amends ADR-418 (skipped records and page size changes).
+ADR required: no, amends ADR-433 (skipped records and page size changes).
 
 1. Confirm each finding in the code.
 2. Fix it in the shared function and add a regression that fails on the old code.
@@ -70,3 +70,7 @@ Not changed:
 
 Checked on 2026-12-23, rebased on dev `e476f17315`: the Radar, layer, size-limit and startup-import tests pass, as do the repository preflight checks, Ruff and mypy. The briefing and file picker tests passed before that rebase. The machine ran at load 120, so five Radar dialog tests needed longer waits, with their assertions unchanged. Two tests fail the same way on a clean copy of dev: `test_destination_action_buttons_explain_their_outcome[watchlists_collections]` and, in this local setup, `test_confirm_coalesces_recent_and_last_dir_into_one_write`.
 <!-- SECTION:NOTES:END -->
+
+## Renumbering provenance
+
+This task held TASK-48426 until 2026-12-25, and its commits still name that id. The older "Read retained media without asking for the whole archive limit" (created 2026-12-23 16:58) keeps the number.

@@ -9,7 +9,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47573
 assignee:
@@ -36,14 +36,14 @@ Explain what a paper adds to a selected local collection.
 Use named local Research Workspace membership and canonical note and media readers. Show the on-device retrieval model and exact scope before consent. Bind cited overlap, possible novelty and missing evidence to live source fingerprints. Test denial, changes, deletion and offline behavior.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Extend ADR-418 with workspace authority, review storage and explicit note acceptance.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Extend ADR-433 with workspace authority, review storage and explicit note acceptance.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Extended ADR-418 and the Watchlists guide. Added radar_review.py and a review dialog launched from local Runs. Canonical workspace owners enforce scoped membership and explicit approval for on-device RAG chunk retrieval. No remote comparison or saved Library excerpts. SQLite and keyboard tests cover selective reads, revocation during retrieval, changed owners, deletion and unavailable retrieval.
+Extended ADR-433 and the Watchlists guide. Added radar_review.py and a review dialog launched from local Runs. Canonical workspace owners enforce scoped membership and explicit approval for on-device RAG chunk retrieval. No remote comparison or saved Library excerpts. SQLite and keyboard tests cover selective reads, revocation during retrieval, changed owners, deletion and unavailable retrieval.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

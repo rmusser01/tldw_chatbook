@@ -8,7 +8,7 @@
 
 The three phases have working paths. Eight narrower findings remain after the 61 completed Radar tasks. Start with revision publication and historical warnings. A later provider check can reverse the conclusion while the original, now stale, interpretation remains visible. The other high-priority findings affect which evidence readers see and what the Library calls possibly novel.
 
-This review adds QA evidence and backlog entries only. [ADR-418](../../../backlog/decisions/418-research-radar-source-ownership.md), [ADR-419](../../../backlog/decisions/419-radar-evidence-revisions.md) and [ADR-420](../../../backlog/decisions/420-radar-reviewed-evidence.md) already define the ownership and verification rules. No new architectural decision was needed.
+This review adds QA evidence and backlog entries only. [ADR-433](../../../backlog/decisions/433-research-radar-source-ownership.md), [ADR-419](../../../backlog/decisions/419-radar-evidence-revisions.md) and [ADR-420](../../../backlog/decisions/420-radar-reviewed-evidence.md) already define the ownership and verification rules. No new architectural decision was needed.
 
 ## Scope and design coverage
 
@@ -135,7 +135,7 @@ The [closure regressions](../../../Tests/Subscriptions/test_radar_closure.py) us
 | [48168](#task-48168) | The local chunker provides source offsets. Ranking uses the entire authorized chunk and display selects up to 420 characters around a hit. The match at offset 605 appears in overlap and the note preview records one matching selection. Repeated wording, revoked access and unavailable retrieval have regression coverage. |
 | [48169](#task-48169) | Overlap and possible novelty retain long sentences. The last statement of a truncated abstract is withheld with a pointer to the original paper. Tests cover limiting clauses beyond character 300, the abstract cutoff and short sentences. |
 
-The implementation follows the existing evidence and ownership decisions in ADRs 418–420. The server branch at `f5a6dbeffd4` binds claims to observations in `Watchlists/academic_delivery.py` and resolves source spans in `Research/discovery/passages.py`. Chatbook uses its existing source receipts and RAG offsets. The server pilot rehearsal in TASK-16944 remains separate. These changes introduce no server calls, schema changes, new dependencies or new permissions.
+The implementation follows the existing evidence and ownership decisions in ADR-433, ADR-419 and ADR-420. The server branch at `f5a6dbeffd4` binds claims to observations in `Watchlists/academic_delivery.py` and resolves source spans in `Research/discovery/passages.py`. Chatbook uses its existing source receipts and RAG offsets. The server pilot rehearsal in TASK-16944 remains separate. These changes introduce no server calls, schema changes, new dependencies or new permissions.
 
 **Results** · 92 distinct targeted tests passed. The first group comprised the 15 closure regressions and two re-audit tests for prior confirmations and exported quotations. The other 75 covered review, revisions, the previous audit fixes, offline release, contracts, mixed-list briefings and card eligibility. The single-source audit probe also withheld the stale conclusion and identified the changed selection when reopened. An early test assumed a specific unqueued duplicate would lead its group. The corrected assertion checks the queued leader and independently verifies every attribution.
 

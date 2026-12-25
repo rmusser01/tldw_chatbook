@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/DB/research_radar.py
 - tldw_chatbook/Research_Interop/academic_providers.py
 - tldw_chatbook/Subscriptions/radar_collection.py
@@ -40,7 +40,7 @@ Encoded DOI resolver paths can fail local validation while tracking parameters b
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Compare resolver and encoded examples against discovery. Share strict publication normalization, guard ambiguous aliases and verify cross-provider state after reopen.
@@ -51,7 +51,7 @@ Compare resolver and encoded examples against discovery. Share strict publicatio
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Shared Publication normalization between Research_Interop/radar.py, academic_providers.py and the DB re-export. Resolver parameters stay outside identity, escaped suffix data stays distinct and contradictory stored aliases go through existing conflict review. Verified provider receipts and reader state after reopening. Contract v1 records conservative punctuation handling.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

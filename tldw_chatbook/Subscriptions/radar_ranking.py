@@ -1,4 +1,4 @@
-"""Explainable, local ordering of a watch's stored discoveries (ADR-418)."""
+"""Explainable, local ordering of a watch's stored discoveries (ADR-433)."""
 
 from __future__ import annotations
 

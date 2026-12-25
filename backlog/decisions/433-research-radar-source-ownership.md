@@ -1,4 +1,6 @@
-# ADR-418 — Ownership of recurring academic searches
+# ADR-433 — Ownership of recurring academic searches
+
+Renumbered: From ADR-418 to ADR-433 on 2026-12-25. The older Kanban ADR-418 (dated 2026-12-08) landed first and keeps the number; Radar's earlier commits still say ADR-418.
 
 Status — Adopted for TASK-47559 and TASK-47562 through TASK-47576 on 2026-12-20. Later phases remain proposals.
 [Design and task index](../../Docs/superpowers/specs/2026-12-20-research-radar-design.md)

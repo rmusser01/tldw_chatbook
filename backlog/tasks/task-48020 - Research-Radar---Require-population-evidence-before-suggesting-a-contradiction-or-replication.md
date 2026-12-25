@@ -13,7 +13,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_pairs.py
 - tldw_chatbook/Subscriptions/radar_cards.py
 - tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py
@@ -49,7 +49,7 @@ Two synthetic cards each said 40 for sample and randomized trial for method. The
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: yes
 ADR path: [ADR-419](../decisions/419-radar-evidence-revisions.md)
-Reason: Extends [ADR-418](../decisions/418-research-radar-source-ownership.md) for private revision history and the conditions for using current claims.
+Reason: Extends [ADR-433](../decisions/433-research-radar-source-ownership.md) for private revision history and the conditions for using current claims.
 
 Require quoted comparable population and intervention context. Test labeled pairs, ambiguous findings, and decision invalidation on classification changes.
 <!-- SECTION:PLAN:END -->
@@ -59,7 +59,7 @@ Require quoted comparable population and intervention context. Test labeled pair
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_pairs.py now compares quoted population descriptions independently of sample counts, checks methods, question context and outcome direction, and explains abstentions. The classifier version and outcome participate in the review fingerprint. Labeled fixtures exercise ages, count-only samples, unequal group sizes, different interventions and endpoints, negation and stale human decisions.
 
-[ADR-419](../decisions/419-radar-evidence-revisions.md) extends [ADR-418](../decisions/418-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
+[ADR-419](../decisions/419-radar-evidence-revisions.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See Tests/Subscriptions/test_radar_revisions.py and the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48016-through-task-48020) for the targeted tests, serial rerun and existing static findings.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

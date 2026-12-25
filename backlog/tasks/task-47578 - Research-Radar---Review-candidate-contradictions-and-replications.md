@@ -9,7 +9,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47577
 assignee:
@@ -36,14 +36,14 @@ Help researchers evaluate competing findings in context.
 Compare two distinct ready paper cards in one watch. Require aligned methods, populations, endpoints and directional findings. Store evidence-bound review choices in SubscriptionsDB v8, including recovery. Distinguish candidate and human decisions in briefings. Test correction invalidation, replay and keyboard review.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Extend ADR-418 with workspace authority, review storage and explicit note acceptance.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Extend ADR-433 with workspace authority, review storage and explicit note acceptance.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Under ADR-418, SubscriptionsDB v8 stores source-owned pair digests and decisions with native and backup upgrades. radar_pairs.py compares exact card passages conservatively. The review dialog supports confirmation, dismissal and reopening. briefing_service.py resolves labels at publication outside the model prompt. Labeled fixtures, restart, correction invalidation and briefing publication passed.
+Under ADR-433, SubscriptionsDB v8 stores source-owned pair digests and decisions with native and backup upgrades. radar_pairs.py compares exact card passages conservatively. The review dialog supports confirmation, dismissal and reopening. briefing_service.py resolves labels at publication outside the model prompt. Labeled fixtures, restart, correction invalidation and briefing publication passed.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

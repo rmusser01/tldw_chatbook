@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_analysis.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_cards.py
@@ -61,7 +61,7 @@ Measure two offline cold runs with recorded providers and a scripted restart. As
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Tests/Subscriptions/test_radar_release.py records two cold databases, provider overlap, a page-two failure, restart, the older late paper, independent list selections and replay. Both offline cases passed with zero duplicate alerts or unauthorized sends. Four of four enabled quotations resolved. The disabled route preserved reading and withheld publication. Published commands, timing definitions, sample sizes and estimated charges in the release measurements.
 
-[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-418](../decisions/418-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
+[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

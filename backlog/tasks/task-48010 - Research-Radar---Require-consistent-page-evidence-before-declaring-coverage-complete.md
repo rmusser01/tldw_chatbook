@@ -13,7 +13,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Research_Interop/radar.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_trends.py
@@ -49,7 +49,7 @@ A result count of zero with one record was called complete. With page size one a
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Exercise page shapes, changing totals and repeated identities. Track provider-local page evidence through restart and verify valid replay restores coverage.
@@ -60,7 +60,7 @@ Exercise page shapes, changing totals and repeated identities. Track provider-lo
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Research_Interop and radar_collection check page size, offset, total, status and record identity. Provider-local cursor hashes persist only for unfinished pages and stay out of receipts. Contradictions restart the frozen window without advancing its bound. Verified empty, repeated, changing and final partial pages across restart in Read, Runs and radar_days. Corrected an older fixture that reported two results on a complete one-record page.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -11,7 +11,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47572
 updated_date: 2026-12-20 20:39
@@ -36,14 +36,14 @@ Let readers distinguish reported results from interpretation.
 Validate direct quotations against the bounded evidence snapshot and bind them to the item version. Surface scope, interpretation and sources in Read and include ready evidence in briefing prompts. Test malformed output and changed inputs.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Extend the existing local evidence, privacy and storage contract under ADR-418.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Extend the existing local evidence, privacy and storage contract under ADR-433.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 in radar_cards.py, radar_analysis.py, radar_details.py and briefing preparation. Cards locate exact passages in authorized input, separate interpretations and open the selected source. Ready evidence is read without dispatch. Unattempted legacy jobs adopt the new key on first dispatch. Tested permission, malformed output, source changes, recovery, citation navigation and briefing behavior.
+Implemented ADR-433 in radar_cards.py, radar_analysis.py, radar_details.py and briefing preparation. Cards locate exact passages in authorized input, separate interpretations and open the selected source. Ready evidence is read without dispatch. Unattempted legacy jobs adopt the new key on first dispatch. Tested permission, malformed output, source changes, recovery, citation navigation and briefing behavior.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

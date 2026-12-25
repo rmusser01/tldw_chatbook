@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/UI/Watchlists_Modules/radar_dialog.py
 - tldw_chatbook/UI/Watchlists_Modules/radar_review_dialog.py
 - tldw_chatbook/UI/Watchlists_Modules/radar_explore.py
@@ -60,7 +60,7 @@ Pilot keyboard journeys with production CSS at 80×24 and larger sizes. Check fo
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Production-style keyboard tests in Tests/Watchlists/test_radar_dialog.py passed at 80×24 and 120×38 with RSS and Radar together. The toolbar now scrolls on focus. An explicit Feed Items open can temporarily narrow the reader under [ADR-042](../decisions/042-watchlists-reader-first-ia.md). radar_details.py discards replies after navigation. The pilots cover preview, save, coverage, original evidence, Escape, retained selection and a delayed reply.
 
-[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-418](../decisions/418-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
+[ADR-420](../decisions/420-radar-reviewed-evidence.md) extends [ADR-433](../decisions/433-research-radar-source-ownership.md). See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-release.md) for offline evidence, server coordination and test boundaries.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

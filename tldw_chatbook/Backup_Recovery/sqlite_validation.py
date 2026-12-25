@@ -1307,7 +1307,7 @@ class _Restrictions:
                 )
                 if allowed:
                     return sqlite3.SQLITE_OK
-            # ADR-418. Only the shipped additive relations and their implicit
+            # ADR-433. Only the shipped additive relations and their implicit
             # primary/unique indexes, during installed Subscriptions migrations.
             if (
                 self.migration_owner == "db.subscriptions"

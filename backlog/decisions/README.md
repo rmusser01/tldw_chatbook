@@ -181,7 +181,6 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-285](285-native-phased-agent-workflows.md) | Accepted (design only) | Reuse Console execution for approved shared-worktree phases, with task scope, durable admission/results, active-time limits and explicit recovery. |
 | [ADR-286](286-console-prompt-mix-ins.md) | Accepted (design only) | Add literal Before/After Mix-in library artifacts through the existing composer Prompts button, with chat-owned selections, exact retry snapshots and current-send-only caching semantics. |
 | [ADR-356](356-native-phase-orchestration-runtime-ownership.md) | Accepted; implementation in progress | Rebuild PR3411 orchestration on native lifecycle owners, injected restrictions and supported recovery reconciliation, without Python implementation attestation. |
-| [ADR-418](418-research-radar-source-ownership.md) | Adopted | Keep recurring academic searches, claims and progress in local Watchlists. |
 | [ADR-419](419-radar-evidence-revisions.md) | Adopted | Preserve evidence revisions and verify current claims. |
 | [ADR-420](420-radar-reviewed-evidence.md) | Adopted | Revalidate reviewed evidence and restore consent before reuse. |
 | [ADR-407](407-watchlist-briefing-clocks-and-activation.md) | Proposed | Keep one Watchlist briefing schedule with an explicit daily local time or rolling interval, consent and durable occurrence claims. |
@@ -268,6 +267,7 @@ Do not reuse numbers.
 | [ADR-359](359-isolated-self-hosted-ci-runners.md) | Accepted; host qualified | Separate disposable local CI test/control pools, repository-scoped registration and hosted rollback. |
 | [ADR-376](376-writing-destination-and-two-mode-harness.md) | Accepted | Promote `writing` to a top-level shell destination (`f10`) in lockstep with `SHELL_DESTINATION_ORDER`/`SHELL_DESTINATION_SHORTCUTS`, use two CSS-switched modes on one mounted `WritingScreen`, and amend ADR-071 with a duck-typed screen-local `handle_focus_toggle()` hook for `ctrl+shift+f`. |
 | [ADR-417](417-writing-background-helpers-and-quiet-inbox.md) | Accepted | Persist Writing background helper jobs in `writing.local` (`v0 → v1` schema + `recovery.py` migration) and run bounded read-only Research/Character/World-Info/Custom helpers through an app-lived, review-first `WritingHelperRuntime` Quiet Inbox. |
+| [ADR-433](433-research-radar-source-ownership.md) | Adopted | Keep recurring academic searches, claims and progress in local Watchlists. |
 
 ### Console approval resync references
 

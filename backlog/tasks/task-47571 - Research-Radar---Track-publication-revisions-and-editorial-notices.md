@@ -11,7 +11,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47563
 - TASK-47565
@@ -37,14 +37,14 @@ Surface meaningful changes to saved or followed works.
 Migrate the local and recovery catalogs together. Record explicit DOI relations and dated notices alongside observations. Test replay, read state, history and retained warnings.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
 Reason: Extend the existing local Radar provider, privacy and persistence contract for Phase 2.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 publication history and the v6 subscription and recovery migrations. Crossref DOI relations, OpenAlex retractions and arXiv versions retain original links, dates and evidence. Read opens history with v. SQLite and Textual tests cover replay, reviewed items, unrelated similar titles, preserved analysis, warnings and v5 rollback and recovery. Updated the architecture and user guides.
+Implemented ADR-433 publication history and the v6 subscription and recovery migrations. Crossref DOI relations, OpenAlex retractions and arXiv versions retain original links, dates and evidence. Read opens history with v. SQLite and Textual tests cover replay, reviewed items, unrelated similar titles, preserved analysis, warnings and v5 rollback and recovery. Updated the architecture and user guides.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

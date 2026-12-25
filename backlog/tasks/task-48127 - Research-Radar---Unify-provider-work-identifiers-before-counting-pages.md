@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Research_Interop/radar.py
 - tldw_chatbook/Research_Interop/academic_providers.py
 - tldw_chatbook/Subscriptions/radar_collection.py
@@ -41,7 +41,7 @@ A short OpenAlex ID and the corresponding URL can count as two works without a D
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Test provider forms in real adapter pages and saved watches. Share canonical keys for work and page checks, preserve legacy links and decisions, reject conflicts and test restart. Compare with server fingerprints.
@@ -52,7 +52,7 @@ Test provider forms in real adapter pages and saved watches. Share canonical key
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Aligned OpenAlex page identity with server monitoring, validated dated adapter identifiers and reused existing aliases in research_radar.py. radar_collection.py replays incompatible continuations and retains split aliases for review. Added real adapter, direct observation, restart, reading history and server contract tests.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48124-through-48128).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48124-through-48128).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

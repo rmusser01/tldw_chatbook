@@ -38,7 +38,7 @@ A second connection replaced an abstract between card verification and the paper
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Applies existing local execution, evidence and consent rules without changing the schema or provider boundary.
 
 Interleave a second SQLite writer with single and multi-paper reads. Use the existing artifact snapshot while resolving papers and release it before retrieval. Exercise later changes, corrections, deletion, pair and note revalidation.
@@ -49,7 +49,7 @@ Interleave a second SQLite writer with single and multi-paper reads. Use the exi
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_review.papers_for now reads the full selection in the existing artifact read snapshot. Single and multi-paper tests interleave replacement, correction and deletion from another connection. Retrieval runs after the snapshot closes and a subsequent change invalidates the comparison. Existing review, pair and note checks remain in place. Updated the guide and Watchlists architecture.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification](../../Docs/superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48211-through-48213).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification](../../Docs/superpowers/qa/2026-12-21-research-radar-integration-audit.md#verification-for-tasks-48211-through-48213).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

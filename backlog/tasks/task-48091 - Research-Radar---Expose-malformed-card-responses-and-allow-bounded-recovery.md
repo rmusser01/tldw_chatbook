@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_analysis.py
 - tldw_chatbook/Subscriptions/radar_cards.py
 assignee:
@@ -39,7 +39,7 @@ A nonempty invalid model response was counted as completed analysis and became a
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Exercise malformed, abstaining and mixed responses. Validate at completion and reuse the existing retry, authorization and charge controls. Test reporting and recovery.
@@ -50,7 +50,7 @@ Exercise malformed, abstaining and mixed responses. Validate at completion and r
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Subscriptions/radar_analysis.py and radar_cards.py distinguish unusable output from valid abstentions and partial cards. Legacy malformed successes are excluded on read. Explicit retries recheck current inputs and keep the three-attempt limit and charges. Tested route changes, policy, leases, budgets, restart and briefing without cards.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

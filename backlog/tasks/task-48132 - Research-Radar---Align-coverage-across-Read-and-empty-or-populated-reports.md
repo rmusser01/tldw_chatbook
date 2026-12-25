@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_briefing.py
 assignee:
@@ -39,7 +39,7 @@ Coverage is calculated separately for the reader and empty reports. When one exp
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Exercise missing and corrupt progress with a fixed clock. Derive Read, populated and empty coverage from one configured-provider assessment with safe diagnostics.
@@ -50,7 +50,7 @@ Exercise missing and corrupt progress with a fixed clock. Derive Read, populated
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Consolidated configured-provider coverage in radar_collection.py and used the same assessment for Read and radar_briefing.py. Empty and populated reports include safe provider states and local run references. Tests cover a deleted receipt, successful recovery, quiet results, missing check time, corrupt data and identifier conflicts.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48129-through-48133).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48129-through-48133).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

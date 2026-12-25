@@ -11,7 +11,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47565
 updated_date: 2026-12-20 20:41
@@ -36,14 +36,14 @@ Avoid false trend alerts from small samples or changed sources.
 Record daily collection coverage alongside cursor commits. Compare distinct first discoveries over equal UTC windows. Test denominators, scope changes, catch-up, missing coverage and intersections with drill-down.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Extend the existing local evidence, privacy and storage contract under ADR-418.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Extend the existing local evidence, privacy and storage contract under ADR-433.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 daily coverage in the collection transaction and three-period discovery reports in radar_trends.py and radar_explore.py. Distinct first discoveries drive counts and shares. Pair convergence requires rising joint share and overlap. Tested duplicate observations, equal periods, small and empty baselines, changed scope, backfill, missing checks, recovery and access to supporting papers. Pre-upgrade days stay unknown.
+Implemented ADR-433 daily coverage in the collection transaction and three-period discovery reports in radar_trends.py and radar_explore.py. Distinct first discoveries drive counts and shares. Pair convergence requires rising joint share and overlap. Tested duplicate observations, equal periods, small and empty baselines, changed scope, backfill, missing checks, recovery and access to supporting papers. Pre-upgrade days stay unknown.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

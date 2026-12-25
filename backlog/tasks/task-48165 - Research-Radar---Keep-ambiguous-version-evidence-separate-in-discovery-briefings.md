@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_briefing.py
 - tldw_chatbook/Subscriptions/briefing_service.py
 assignee:
@@ -39,7 +39,7 @@ Three watches found one DOI with arXiv versions 1 and 2 and a different unversio
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Reproduce ambiguous grouping across watches in both arrival orders. Use explicit version and text evidence to partition prompt excerpts. Preserve queue order, attributed fallback, links and watermark semantics.
@@ -50,7 +50,7 @@ Reproduce ambiguous grouping across watches in both arrival orders. Use explicit
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_briefing.py now resolves version and text compatibility before choosing the queued leader. Distinct abstracts retain separate prompt blocks. test_radar_closure.py covers both arrival orders, equivalent text, failed publication, links and replay. Existing title-only and mixed-list controls pass.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md#implementation-verification).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md#implementation-verification).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

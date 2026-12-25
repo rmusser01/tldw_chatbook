@@ -11,7 +11,7 @@ labels:
 priority: high
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47559
 - TASK-47562
@@ -38,14 +38,14 @@ Give researchers an explicit path from a local question to a monitored source.
 Build a shared keyboard dialog from both local entrances. Gate saving on a current preview. Test opt-in, cancellation, edit and pause.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Implement the provider and storage boundaries in ADR-418 with existing scheduling and briefing clocks under ADR-407.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Implement the provider and storage boundaries in ADR-433 with existing scheduling and briefing clocks under ADR-407.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Added the shared local Radar dialog to Sources and Research Runs under ADR-418. Review gates activation and membership, and edits invalidate previews. Keyboard pilots exercise cancellation, creation, editing, pausing, returning to Read and server exclusion. Updated the user guide and rebuilt token-based styles.
+Added the shared local Radar dialog to Sources and Research Runs under ADR-433. Review gates activation and membership, and edits invalidate previews. Keyboard pilots exercise cancellation, creation, editing, pausing, returning to Read and server exclusion. Updated the user guide and rebuilt token-based styles.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

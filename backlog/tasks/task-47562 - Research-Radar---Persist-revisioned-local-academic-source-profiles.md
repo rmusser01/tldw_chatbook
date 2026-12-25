@@ -11,7 +11,7 @@ labels:
 priority: high
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies: []
 updated_date: 2026-12-20 18:23
 ---
@@ -35,14 +35,14 @@ Keep approved search settings reproducible across restarts in SubscriptionsDB.
 Exercise v4 migration and rollback. Add typed revisioned profiles and atomic progress invalidation. Verify reopening and removal.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Provider and data ownership follow ADR-418.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Provider and data ownership follow ADR-433.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Added SubscriptionsDB v5 and RadarStore under ADR-418 with the same SQL for live and recovery upgrades. Inactive API rows reserve opaque identities until scheduled collection ships. Profile, clock, rollback, backup and restoration tests passed. Generic API dispatch rejects reserved sources.
+Added SubscriptionsDB v5 and RadarStore under ADR-433 with the same SQL for live and recovery upgrades. Inactive API rows reserve opaque identities until scheduled collection ships. Profile, clock, rollback, backup and restoration tests passed. Generic API dispatch rejects reserved sources.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
