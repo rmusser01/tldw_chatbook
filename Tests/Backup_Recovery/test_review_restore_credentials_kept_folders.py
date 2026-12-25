@@ -77,14 +77,16 @@ assert prepared.returncode == 0, prepared.stderr[-4000:]
 
 from tldw_chatbook.Backup_Recovery.profile_paths import user_data_dir
 profile_data = user_data_dir(tomllib.loads(source.read_text()))
+# Workspaces too: dev refuses a Replace that keeps that group in place
+# (preserved_group_path_changed:workspaces, TASK-48535).
 if FOLDER == 'rag':
-    groups = ('settings', 'retrieval')
+    groups = ('settings', 'workspaces', 'retrieval')
     folder = profile_data / 'rag_profiles'
     folder.mkdir(mode=0o700, parents=True)
     (folder / 'custom_profiles.json').write_text('{"profiles": []}')
     (folder / 'custom_profiles.json').chmod(0o600)
 else:
-    groups = ('settings', 'tools')
+    groups = ('settings', 'workspaces', 'tools')
     from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
     from tldw_chatbook.Skills_Interop.skill_trust_service import SkillTrustService
     from tldw_chatbook.Skills_Interop.skill_trust_store import (

@@ -124,19 +124,14 @@ def test_other_store_construction_errors_stay_unreadable(tmp_path, monkeypatch):
     assert "synthetic-backend-secret" not in repr(issues)
 
 
-def test_secure_keychain_without_server_values_reports_missing(tmp_path, monkeypatch):
+def test_secure_keychain_without_server_values_reports_nothing(tmp_path, monkeypatch):
     """The secure-keychain case (an in-memory backend, never the real keychain).
 
-    The four shipped server records read ``None`` there, so they are
-    ``missing``. That too differs from an empty acknowledgement, so before this
-    task a Replace of any profile with the shipped ``[tldw_api]`` binding also
-    stopped after its journal on a machine with a working keychain.
-
-    It describes base behaviour (it passes on base f566302143 too), so it is
-    not RED-before evidence. The safety copy and later rollback still report
-    ``missing``; since review r2 Replace's Review settles these itself (it does
-    not list them and acknowledges them in the plan), which
-    ``test_review_restore_credentials.py[secure]`` pins.
+    The four shipped server records only say where a password would be. A
+    keychain that answers "nothing stored" proves there is none, so since
+    TASK-48348 they are not credentials at all; before it they were reported
+    ``missing``. An empty entry that a setting *names* still is, and Replace's
+    Review settles it, which ``test_review_restore_credentials.py[secure]`` pins.
     """
     from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
     from tldw_chatbook.runtime_policy.server_credentials import (
@@ -151,8 +146,7 @@ def test_secure_keychain_without_server_values_reports_missing(tmp_path, monkeyp
         staging, inventory, mode="rollback", encrypted=True
     )
 
-    assert len(issues) == 4
-    assert all(code.startswith("credential_missing:") for code in issues)
+    assert not issues and not _material(staging), issues
 
 
 def test_installing_a_credential_keeps_its_own_failure_code():
@@ -161,8 +155,7 @@ def test_installing_a_credential_keeps_its_own_failure_code():
     ``plan_credential_scopes`` already raised a bare
     ``credential_store_unavailable`` when a restore installs the archive's
     captured server credentials and the store cannot be built. That failure
-    mapped to the generic ``backup_operation_failed`` on base f566302143; it
-    must not pick up the Review row's copy ("…only a later rollback could not
+    has copy of its own since TASK-48430 (generic before); it must not pick up the Review row's copy ("…only a later rollback could not
     bring this value back"), which is false for a restore that stopped
     because the incoming credential could not be installed.
     """
@@ -173,7 +166,7 @@ def test_installing_a_credential_keeps_its_own_failure_code():
     )
 
     installing = issue_code(ValueError("credential_store_unavailable"))
-    assert installing == "backup_operation_failed"
+    assert installing == "credential_store_unavailable"
     row = credential_row_cause("credential_keychain_unavailable")
     assert "No secure system keychain" in row
     assert issue_message(installing) != row

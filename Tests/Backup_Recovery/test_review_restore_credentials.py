@@ -83,7 +83,21 @@ def journals():
     control = service.control_root
     return sorted(path.name for path in control.glob('operation-*')) if control.exists() else []
 
-options = {'data_groups': ('settings',)}
+# Workspaces too: dev refuses a Replace that keeps that group in place
+# (preserved_group_path_changed:workspaces, TASK-48535).
+GROUPS = ('settings', 'workspaces')
+if KEYCHAIN == 'secure':
+    # A setting that names a password entry the keychain does not have.
+    from tldw_chatbook.Backup_Recovery.profile_paths import user_data_dir
+    from tldw_chatbook.MCP.server_target_store import ConfiguredServerTargetStore
+    from tldw_chatbook.MCP.unified_control_models import ConfiguredServerTarget
+    GROUPS += ('tools',)
+    peer = 'https://peer.example'
+    ConfiguredServerTargetStore(
+        user_data_dir(tomllib.loads(source.read_text())) / 'mcp_server_targets.json'
+    ).save_targets([ConfiguredServerTarget(
+        server_id=peer, label='Peer', base_url=peer, auth_reference='keyring:api_key')])
+options = {'data_groups': GROUPS}
 destination = Path.home() / 'settings.tldw-backup.zip'
 try:
     preview = service.preview_backup((source,), options=options)
@@ -100,7 +114,7 @@ try:
             mode='replace', profile_bases={}, target_configs={profile: source},
             external_destinations={}, profile_names={},
             target=service.preview_backup((source,), options={}),
-            data_groups=('settings',), acknowledged_credential_issues=acknowledged)
+            data_groups=GROUPS, acknowledged_credential_issues=acknowledged)
         plan = service.preview_restore(inspection, **choices)
         assert service.replacement_capability(plan)[0], service.replacement_capability(plan)
         return service.review_restore_credentials(inspection, plan, **dict(choices, **changed))
@@ -174,15 +188,15 @@ try:
     generation = sum(label.startswith(('Image generation key: ', 'Video generation key: '))
                      for label in labels)
     if KEYCHAIN == 'secure':
-        # Nothing stored: the four records of the shipped binding read as
-        # missing, which proves there is nothing to keep. Review r2 (vr2-N1):
-        # they are not listed and need no tick; the safety copy still reports
-        # them, so the plan Review returns acknowledges them itself. This
-        # config names no generation slot, so each optional one reads None
-        # and is not a credential at all.
+        # Nothing stored, which proves there is nothing to keep. The slots of
+        # the shipped binding and of generation are optional, so an empty one
+        # is not a credential at all (TASK-48348). The entry the server target
+        # names reads as missing. Review r2 (vr2-N1): it is not listed and
+        # needs no tick; the safety copy still reports it, so the plan Review
+        # returns acknowledges it itself.
         prefix = 'credential_missing'
         assert codes == () and not labels, labels
-        assert len(found.settled) == 4, found
+        assert len(found.settled) == 1, found
         assert all(code.startswith(prefix + ':') for code in found.settled)
         assert set(found.settled) <= set(plan.acknowledged_credential_issues)
     else:
@@ -192,7 +206,10 @@ try:
         # Unavailable: an optional slot may still hold a key the keychain this
         # process cannot use would show, so every one is reported.
         prefix = 'credential_keychain_unavailable'
-        assert generation == 8 and len(codes) == 12, labels
+        # Workspaces brings the chats along, so their citation key is listed too.
+        others = [row for row in found.rows
+                  if not row.label.startswith('Citation provenance key (')]
+        assert generation == 8 and len(others) == 12, labels
         assert 'No secure system keychain' in credential_row_cause(prefix)
         assert all(code.startswith(prefix + ':') for code in codes), codes
         assert all(row.cause == credential_row_cause(prefix) for row in found.rows)
@@ -258,7 +275,7 @@ def test_review_names_safety_copy_omissions_and_acknowledged_replace_completes(
     and with ``credential_missing`` codes on a working keychain holding none.
     Since review r2 (vr2-N1) the ``[secure]`` Review lists nothing: a keychain
     that answers "nothing stored" leaves the safety copy nothing to keep, so
-    Review acknowledges those itself and the Replace completes with no tick.
+    Review acknowledges the entry a setting names itself and the Replace completes with no tick.
     """
     _run(
         tmp_path,

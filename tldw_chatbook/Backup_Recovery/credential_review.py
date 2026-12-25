@@ -348,6 +348,8 @@ def review_rollback_credentials(
             )
             names = _capture_names(authority, inventory)
             with authority.maintenance(names, 60, cancel=cancel) as session:
+                # private_sqlite: a live read would touch -shm/-wal files, and
+                # the reviewed plan's fingerprint is rechecked after this.
                 session._discover_capture_inventory(
                     selectors,
                     selections,
