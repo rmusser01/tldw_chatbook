@@ -848,6 +848,9 @@ _CREATED_OWNER_CLASSES = {
     "config.history": ("Backup_Recovery.config_adapter", "_History"),
     "db.prompts.primary": ("DB.recovery_core", "_CoreAdapter"),
     "db.agent_runs": ("DB.recovery_operations", "_AgentRunsAdapter"),
+    # Only as legacy mobile databases (legacy_mobile_leaf).
+    "db.chachanotes.primary": ("DB.recovery_core", "_CoreAdapter"),
+    "db.workspaces": ("DB.recovery_operations", "_WorkspacesAdapter"),
     "notes.file_notes": ("Notes.recovery", "_FileNotesAdapter"),
     "tts.profile_store": ("TTS.recovery", "_Profiles"),
     "db.dreams": ("DB.recovery_dreams_guardian", "_DreamsAdapter"),
@@ -905,13 +908,17 @@ def _builtin_sources(plan):
 def _stage_read_sources(plan):
     """Read preserved persona safety trees and reviewed created-tree (and
     created-file) retirements."""
+    from .mobile_consolidation import legacy_mobile_leaf
     from .storage_admission import _config_leaf
 
     sources = {item.logical_id: item for item in _builtin_sources(plan)}
     retired = dict(plan.retire)
     for item in plan.target.items:
         if (
-            item.owner in _CREATED_FILE_OWNERS
+            (
+                item.owner in _CREATED_FILE_OWNERS
+                or legacy_mobile_leaf(item.logical_id, item.owner)
+            )
             # A fixed config leaf's retirement is proven as a config file
             # (TASK-42115: the pet files), under its selector's binding.
             and _config_leaf(item.owner, item.logical_id) is None
@@ -1778,6 +1785,127 @@ def _created_persona_subtree(
     return matching[0].logical_id, tuple(proved)
 
 
+def _rollback_publications(journal, original, prepared, rows, target):
+    """Return the evidence with two restored folders that no inventory row names.
+
+    The review folder of restored run files stays: it lies outside the profile,
+    for the user to read, change or remove. A created ``mobile`` folder was
+    published as one unit, so its databases are named one by one here and then
+    meet the checks for created files. Only the folder's own identity was recorded:
+    a database swapped inside it counts as a later change, which the undo's safety
+    copy keeps.
+    """
+    from .destinations import hashlib_root
+    from .mobile_consolidation import legacy_mobile_leaf
+    from .staging import _items
+
+    known = {
+        (item.logical_id, item.path) for item in (*original.target.items, *target.items)
+    }
+    folders = [
+        row
+        for row in prepared.artifacts
+        if row.action == "publish"
+        and row.previous is None
+        and row.candidate is not None
+        and row.candidate.kind == "directory"
+        and (row.logical_id, Path(row.target)) not in known
+    ]
+    if not folders or rows[-1].event != "committed":
+        return prepared
+    document, _ = _created_manifest(journal, original, prepared, rows)
+    synthetic = {row.logical_id for row in document.directories if row.synthetic}
+    saved = _items(document, original)
+    destinations = dict(original.destinations)
+    replaced = {}
+    for artifact in folders:
+        path = Path(artifact.target)
+        members = [
+            item
+            for item in saved.values()
+            if item.path == path or path in item.path.parents
+        ]
+        root = saved.get(artifact.logical_id)
+        if (
+            root is None
+            or root.path != path
+            or destinations.get(artifact.logical_id) != path
+        ):
+            continue
+        if (
+            artifact.logical_id not in synthetic
+            and all(item.owner == "agents.history" for item in members)
+            # Separate roots of one shared folder take the first root's name.
+            and path.name
+            in {
+                "inert-" + hashlib_root(key)
+                for key, destination in destinations.items()
+                if destination == path
+            }
+            and not any(
+                item.path is not None and bootstrap._overlap(item.path, path)
+                for item in (*original.target.items, *target.items)
+            )
+        ):
+            replaced[artifact.logical_id] = []
+            continue
+        files = [item for item in members if item.logical_id not in synthetic]
+        if (
+            artifact.logical_id not in synthetic
+            or not files
+            or any(
+                legacy_mobile_leaf(item.logical_id, item.owner) != item.path.name
+                or item.path.parent != path
+                for item in files
+            )
+        ):
+            continue
+        replaced[artifact.logical_id] = []
+        if not path.exists() and not path.is_symlink():
+            continue  # The user removed the whole folder: nothing is left to undo.
+        with pinned_directory(path) as descriptor:
+            info = os.fstat(descriptor)
+            if (info.st_dev, info.st_ino) != (
+                artifact.candidate.device,
+                artifact.candidate.inode,
+            ):
+                raise ValueError("local_snapshot_created_root_changed")
+            for item in files:
+                try:
+                    info = os.stat(
+                        item.path.name, dir_fd=descriptor, follow_symlinks=False
+                    )
+                except FileNotFoundError:
+                    continue
+                if not stat.S_ISREG(info.st_mode):
+                    raise ValueError("local_snapshot_created_root_changed")
+                replaced[artifact.logical_id].append(
+                    artifact.model_copy(
+                        update={
+                            "logical_id": item.logical_id,
+                            "target": str(item.path),
+                            "candidate": artifact.candidate.model_copy(
+                                update={
+                                    "kind": "file",
+                                    "path": str(item.path),
+                                    "device": info.st_dev,
+                                    "inode": info.st_ino,
+                                }
+                            ),
+                        }
+                    )
+                )
+    return prepared.model_copy(
+        update={
+            "artifacts": [
+                entry
+                for row in prepared.artifacts
+                for entry in replaced.get(row.logical_id, [row])
+            ]
+        }
+    )
+
+
 def _created_destination_target(
     journal, original, prepared, rows, target, *, session=None, config_files=()
 ):
@@ -1788,6 +1916,7 @@ def _created_destination_target(
 
     from .activation import ActivationStore, _private
     from .generation_witnesses import _witnesses
+    from .mobile_consolidation import legacy_mobile_leaf
     from .models import DISCOVERY_CONTEXT_KEY, DiscoveryContext
     from .owner_registry import install_adapters
     from .recovery_files import _RawDeclaration
@@ -1837,7 +1966,10 @@ def _created_destination_target(
         # root; a file in a declared tree is not one (TASK-41521).
         created_file = (
             item is not None
-            and item.owner in _CREATED_FILE_OWNERS
+            and (
+                item.owner in _CREATED_FILE_OWNERS
+                or legacy_mobile_leaf(item.logical_id, item.owner)
+            )
             and item.status == "included"
             and item.metadata is not None
             and item.metadata.kind == "file"
@@ -2546,6 +2678,7 @@ def _preview(
     target = _builtin_snapshot_target(
         original, authenticated, document, target, session=session
     )
+    prepared = _rollback_publications(journal, original, prepared, rows, target)
     config_files = _created_config_file_targets(
         journal, original, prepared, rows, target, session=session
     )
