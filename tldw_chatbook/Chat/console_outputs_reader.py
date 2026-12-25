@@ -35,6 +35,7 @@ from tldw_chatbook.Utils.timestamps import as_utc
 from tldw_chatbook.Workspaces.change_bounds import change_review_enabled_globally
 from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
 from tldw_chatbook.Workspaces.models import RuntimeBindingStatus
+from tldw_chatbook.Workspaces.registry_service import _same_local_folder
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,13 +179,18 @@ def _read_files(
         # Read once, and only if a row needs it: this looks at each one on disk.
         return registry.list_folder_bindings(request.workspace_id)
 
+    @cache
     def folder_state(root: str) -> str:
+        path = Path(root)
         for folder in folders():  # Folders of one workspace never overlap.
-            if Path(root).is_relative_to(folder.locator):
-                if folder.status is RuntimeBindingStatus.MISSING:
-                    return "missing"
-                if folder.status is not RuntimeBindingStatus.BLOCKED:
-                    return "linked"
+            linked = Path(folder.locator)
+            if not any(_same_local_folder(p, linked) for p in (path, *path.parents)):
+                continue
+            if folder.status is RuntimeBindingStatus.MISSING:
+                return "missing"
+            if folder.status is not RuntimeBindingStatus.BLOCKED:
+                # A nested repository has its own root and can go on its own.
+                return "linked" if path.is_dir() else "missing"
         return "unlinked"
 
     with operation_owned_connection(getattr(registry, "db", None), read_only=True):
@@ -215,9 +221,12 @@ def _read_chatbooks(
 def read_outputs(request: OutputsRequest, sources: OutputsSources) -> OutputsSnapshot:
     """Read what one conversation produced. Blocking: call it on a worker thread.
 
-    Nothing is written. A source that fails is named in ``failed`` and the
-    others still appear. If the conversation's messages cannot be read, no
-    output can be placed on or off the active branch, so every source fails.
+    This writes nothing itself, but the video store may finish its own interrupted
+    recovery work when it opens an existing recovery catalog.
+
+    A source that fails is named in ``failed`` and the others still appear. If the
+    conversation's messages cannot be read, no output can be placed on or off the
+    active branch, so every source fails.
 
     Args:
         request: The chat, branch and media captured on the UI thread.

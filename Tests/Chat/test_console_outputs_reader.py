@@ -11,6 +11,7 @@ import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -203,6 +204,17 @@ class Chat:
     def add_chatbook(self, name, **metadata):
         asyncio.run(self.chatbooks.create_chatbook(name=name, metadata=metadata))
 
+    def add_recovered_video(self, reply_id, name):
+        source = self.path / "recovered-source"
+        source.write_bytes(b"recovered video")
+        RecoveredMedia(self.path / "recovered_media").retain(
+            source,
+            profile="profile",
+            message=reply_id,
+            slug=name,
+            media_type="video/mp4",
+        )
+
     def add_one_of_each(self):
         """Give reply a2 one output of every kind; return the matching request."""
         self.add_canvas("Planner", ("u1", "a1", "u2", "a2"))
@@ -263,11 +275,7 @@ def test_a_temporary_chat_lists_its_branch_by_reply_number(chat):
 def test_videos_say_whether_the_file_is_temporary_recovered_or_gone(chat):
     chat.videos.save("a1", "clip", b"video", extension="mp4")
     chat.videos.save("a2", "gone", b"video", extension="mp4").unlink()
-    source = chat.path / "recovered-source"
-    source.write_bytes(b"recovered video")
-    RecoveredMedia(chat.path / "recovered_media").retain(
-        source, profile="profile", message="a2", slug="kept", media_type="video/mp4"
-    )
+    chat.add_recovered_video("a2", "kept")
 
     def read(reply_id, name):
         fact = MediaFact(reply_id, name, 1, 1, name, "mp4")
@@ -336,24 +344,70 @@ def test_no_canvas_owner_or_no_branch_is_not_a_failure(chat):
 def test_changed_files_say_whether_their_folder_is_still_linked(chat):
     project, gone = chat.add_folder(), chat.add_folder("gone")
     (project / "nested").mkdir()
+    (project / "deleted").mkdir()
     outside = chat.path / "project-copy"
     outside.mkdir()
-    for root in (project, project / "nested", gone, outside):
+    for root in (
+        project,
+        project / "nested",
+        project / "deleted",
+        gone,
+        outside,
+    ):
         chat.add_change(root)
     chat.add_change(project, reply="a2b", files=9)
     chat.add_change(project, conversation="another", files=9)
     gone.rmdir()
+    (project / "deleted").rmdir()
 
     snapshot = chat.read()
 
     assert listed(snapshot) == {
         "5 changed, project": "on disk",
         "5 changed, nested": "on disk",
+        "5 changed, deleted": "folder missing",
         "5 changed, gone": "folder missing",
         "5 changed, project-copy": "folder no longer linked",
     }
     assert snapshot.tracking_off is False
     assert {entry.reply for entry in snapshot.entries} == {ReplyRef(True, AT["a2"], 2)}
+
+
+def test_a_folder_relinked_in_another_case_is_the_same_folder(chat):
+    folder = chat.path.resolve() / "Proj"
+    (folder / "nested").mkdir(parents=True)
+    relinked = folder.with_name("proj")
+    if not relinked.exists():
+        pytest.skip("this file system is case-sensitive")
+    chat.registry.add_folder_binding(WORKSPACE, relinked)
+    chat.add_change(folder)
+    chat.add_change(folder / "nested")
+
+    assert listed(chat.read()) == {
+        "5 changed, Proj": "on disk",
+        "5 changed, nested": "on disk",
+    }
+
+
+def test_rows_that_share_a_folder_check_it_once(chat, monkeypatch):
+    project = chat.add_folder()
+    looked_at = []
+    is_dir = Path.is_dir
+
+    def counted(path):
+        looked_at.append(path)
+        return is_dir(path)
+
+    monkeypatch.setattr(Path, "is_dir", counted)
+
+    def looks(runs):
+        for _ in range(runs):
+            chat.add_change(project)
+        looked_at.clear()
+        assert set(listed(chat.read()).values()) == {"on disk"}
+        return looked_at.count(project)
+
+    assert looks(1) == looks(4) > 0
 
 
 def test_an_imported_folder_still_waiting_for_review_is_not_linked(chat):
@@ -545,13 +599,16 @@ def test_the_worker_thread_keeps_no_connection_open(chat):
 
 def test_reading_changes_no_database_or_file(chat):
     request = chat.add_one_of_each()
+    chat.add_recovered_video("a1", "kept")
+    recovered = MediaFact("a1", "Recovered", 1, 1, "kept", "mp4")
+    request = replace(request, videos=(*request.videos, recovered))
 
     def state():
         found = {}
         for path in sorted(chat.path.rglob("*")):
             if path.is_dir() or path.name.endswith(("-wal", "-shm")):
                 continue
-            if path.suffix == ".db":
+            if path.suffix in {".db", ".sqlite3"}:
                 # Closing a reader may checkpoint the log, which moves bytes only.
                 conn = sqlite3.connect(path)
                 found[path] = list(conn.iterdump())
@@ -561,6 +618,12 @@ def test_reading_changes_no_database_or_file(chat):
         return found
 
     before = state()
-    assert sum(path.suffix == ".db" for path in before) == 3
-    assert len(chat.read(request).entries) == 6
+    databases = {path.name for path, found in before.items() if type(found) is list}
+    assert databases == {
+        "chacha.db",
+        "agent_runs.db",
+        "workspaces.db",
+        "catalog.sqlite3",
+    }
+    assert listed(chat.read(request))["Recovered"] == "saved"
     assert state() == before
