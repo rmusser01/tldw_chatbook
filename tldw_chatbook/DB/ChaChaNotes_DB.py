@@ -9184,7 +9184,9 @@ DELETE FROM keywords
         start_time = time.time()
         self._reject_internal_character_extensions(card_data)
         try:
-            with self.transaction() as cursor:
+            # Preparing the INSERT can read an FTS5 table's settings first, so a
+            # deferred BEGIN could hold a stale snapshot by the time it writes.
+            with self.transaction(immediate=True) as cursor:
                 char_id = self._insert_character_card_in_transaction(cursor, card_data)
                 logger.debug(
                     f"Added character card '{card_data['name']}' with ID: {char_id}."

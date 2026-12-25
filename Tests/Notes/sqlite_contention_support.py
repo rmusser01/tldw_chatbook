@@ -29,7 +29,8 @@ def _statement_kind(sql: str) -> str | None:
     """``read``, ``write`` or ``end`` for one traced statement, else None.
 
     FTS5 runs its own statements on the connection (``'main'.'notes_fts_config'``
-    and the like); they are not the transaction's reads.
+    and the like); these cases do not count them. They can still take the read
+    snapshot: see ``test_a_new_connections_first_insert_holds_off_a_concurrent_writer``.
     """
     if "'main'." in sql:
         return None
