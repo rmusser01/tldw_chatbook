@@ -1927,6 +1927,10 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
     A read that lands a changed value publishes a full sync. During a refused
     warm-up's backoff that full sync used to defer to the pending replay, so
     the Console stayed unrendered until the backoff ran out (up to 5 s).
+
+    The backoff is paused here, so it never runs out and only the read's own
+    full sync can render. A limit in seconds failed in CI (TASK-49012): a lock
+    another thread held for an instant sent that sync to the next backoff step.
     """
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
@@ -1942,20 +1946,22 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
                 exclusive=True,
                 group="console-sync",
             )
-            armed_at, delay, _timer = await _fresh_backoff(armed, 1.6)
+            _armed_at, delay, timer = await _fresh_backoff(armed, 1.6)
+            timer.pause()
             refusing[0] = False
             projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
             projection.key = None  # The read lands as a change, so it publishes.
             asked = loop.time()
             projection.run(lambda: None)  # The projection's own read starts.
-            await until(
-                lambda: any(ok for when, ok in fulls if when >= asked), timeout=30
-            )
-            rendered = next(when for when, ok in fulls if ok and when >= asked)
-            assert rendered < armed_at + delay, (
-                f"the published read rendered {rendered - asked:.2f} s after it "
-                f"started, after its pending {delay} s backoff had run out"
-            )
+            try:
+                await until(
+                    lambda: any(ok for when, ok in fulls if when >= asked), timeout=30
+                )
+            except AssertionError:
+                pytest.fail(
+                    "the published read rendered nothing: its full sync was left "
+                    f"to the pending {delay} s backoff"
+                )
 
 
 @pytest.mark.asyncio
