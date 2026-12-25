@@ -285,6 +285,7 @@ async def test_a_cancelled_profiles_reload_finishes_under_the_mount_lock(
             gate.set()
         await until(lambda: not window._view_mount_lock.locked(), timeout=30)
         assert app._exception is None
+        assert len(screen.query("#stts-profile-table")) == 1
 
 
 @pytest.mark.asyncio
