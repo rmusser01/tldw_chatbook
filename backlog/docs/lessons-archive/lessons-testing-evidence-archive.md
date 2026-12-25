@@ -1,5 +1,78 @@
 # Lessons: what counts as evidence a change works
 
+## Hold a periodic refresh open across the keypress (TASK-48214, 2026-12-21)
+
+**Incident.** Radar's review dialog passed a standalone keyboard run.
+One larger run left the note preview empty. Another left the note at version
+one after acceptance. Both buttons ignored input while a five-second evidence
+check held the same busy flag as a foreground action. Waiting for workers
+after the keypress could never recover the missing action.
+
+**Practice.** Gate the background read with an event. Press the key while
+that read is pending and verify that the foreground action starts its own
+evidence check. Send a second press while the foreground check is blocked,
+then release it and verify exactly one version increment. See
+`Tests/Subscriptions/test_radar_review.py`.
+
+## Count validation calls at the boundary a fixture reaches (TASK-48133, 2026-12-21)
+
+**Incident.** A Radar test counted publication construction on a preview
+and a saved check. Both correctly rejected a malformed DOI, but the spy
+recorded zero calls instead of two. The dated OpenAlex adapter had already
+rejected the DOI. An unsafe landing link reached publication validation once
+per request and produced the same visible failure.
+
+**Practice.** Pair the call count with the outcome at each boundary. Use
+a valid row to measure reuse and distinct malformed rows to verify each
+rejection path. See `Tests/Subscriptions/test_radar_reaudit_completion.py`.
+
+## Compare multi-provider previews with a fresh first check (TASK-48089, 2026-12-20)
+
+**Incident.** A test previewed a broken arXiv journal DOI after testing three
+bad OpenAlex records on the same watch. Runs still said arXiv was complete.
+The watch was retrying only its OpenAlex gap for that date. Saving the
+unchanged profile had correctly preserved the healthy provider's cursor.
+
+**Practice.** Give each first-page comparison a fresh watch or database.
+Use the same stored watch across attempts only when testing continuation
+and retry. See `Tests/Subscriptions/test_radar_recovery.py`.
+
+## Test read snapshots with a second SQLite connection (TASK-48083, 2026-12-20)
+
+**Incident.** The ordinary Radar restore test covered a selected paper. A
+revision-only briefing still reached a recording model after only settings
+approval. Looking up source ownership fixed that case, but deleting the
+profile from a second connection between selection and annotation reproduced
+the same send even inside `SubscriptionsDB.transaction()`. Its default form
+does not begin a SQLite transaction for a sequence of reads.
+
+**Practice.** Use the existing `artifact_read_snapshot()` for related artifact
+reads that determine permission. Exercise removal between the two reads
+through an independent connection and assert that the dispatcher still
+requires approval. See `Tests/Subscriptions/test_radar_final_audit.py`.
+
+## Exercise restored work through the actual dispatcher (TASK-48023, 2026-12-20)
+
+**Incident.** A recovery fixture preserved enabled Radar settings. With a restored SQLite copy, a real generation binding and recording providers, the unapproved startup queue and scheduled handler still attempted one analysis request and two searches. The general scheduler and startup checks did not cover those paths. The same fixture now records zero calls before both local reviews.
+
+**Practice.** Compare an ordinary cold reopen with a restored generation containing pending work. Drive the timer and handler against recording providers and check their call logs, pending rows and reservations. Include partial approval, changed routes and paused work. See `Tests/Backup_Recovery/test_activation_radar.py`.
+
+## Exercise stacked modals through their actual launcher (TASK-47574, 2026-12-20)
+
+**Incident.** The Research Radar exploration test passed when it pushed the dialog directly. Entering from Runs → Radar analysis failed with Textual `DuplicateIds` because the launcher and child both used `research-radar-modal`. Distinct screen IDs sharing one token-backed rule fixed the route.
+
+**Practice.** Open the child from its parent and check that closing it restores the parent controls. A standalone dialog test cannot catch screen-stack ID collisions.
+
+## Watchlists mounts Read before switching sections (TASK-47567, 2026-12-20)
+
+**Incident.** The Runs click test failed to find the Runs pane. After selecting the admitted test profile, the first worker error showed that `StaticWatchlistsScopeService` lacked `list_reader_items_page`. Adding the page exposed a second missing call to `count_reader_item_arrivals`. The full Research and Runs UI group passed once the test service could answer the initial Read requests and list runs.
+
+**Practice.** Check the first worker exception when a Watchlists section fails to mount. Even a test that immediately switches sections needs a typed Read page and an arrival count.
+
+## Upgrade a populated backup, not only an empty one (TASK-48216, 2026-12-22)
+
+TASK-48216 found that every recovery test for the seven Research Radar migrations passed while a real older Watchlists backup with 5,000 articles was refused with `sqlite_resource_limit`. Each migration step scanned the whole database again and all the scans shared one step budget. The fixtures held one or two rows, so the budget was never close. It came to light only because a heavily loaded machine pushed an empty fixture past the 30-second deadline. Counting the SQLite steps then showed the cost growing with the number of migrations and of rows. When a change adds migration steps, restore a backup with thousands of rows on both dev and the branch, and compare the steps. [Regression test](../../../Tests/DB/test_radar.py)
+
 ## Focus can survive while the text under it disappears (TASK-47950.16, 2026-12-19)
 
 **Incident.** At 80×24 the Watchlists URL field held `bad` and had focus, but its outline covered the text. The compositor also listed Open latest as visible when the button had scrolled under the header. Inspecting the painted cells found both failures.
