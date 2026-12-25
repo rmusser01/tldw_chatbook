@@ -3483,6 +3483,14 @@ async def test_a_partial_tray_row_shows_partial_before_a_long_title(request, siz
         await _wait_for_selector(
             screen, pilot, "#console-staged-source-primary-0", timeout=30
         )
+        # The row mounts before the Inspector rail opens itself around it; on a
+        # busy runner that took longer than a fixed half second (TASK-49230).
+        deadline = time.monotonic() + 30
+        while (
+            not screen.query_one("#console-staged-source-primary-0").region.area
+            and time.monotonic() < deadline
+        ):
+            await pilot.pause(0.05)
         for _ in range(10):
             await pilot.pause(0.05)
         row = screen.query_one("#console-staged-source-primary-0")

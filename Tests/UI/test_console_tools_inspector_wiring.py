@@ -192,6 +192,40 @@ async def test_right_rail_mounts_collapsed_tools_section_after_agents():
 
 
 @pytest.mark.asyncio
+async def test_rail_opened_while_the_app_exits_does_not_mount_tools(monkeypatch):
+    """TASK-49230: a late sync can open the rail after shutdown has begun.
+
+    ``TldwCli._shutdown`` sets ``_exit`` while the DOM is still whole, and from
+    then on every node reads as detached, so the lazy Tools mount raised
+    MountError on a body that was mounted and composed.
+    """
+    try:
+        async with make_console_pilot(size=(160, 45)) as pilot:
+            screen = pilot.app.screen
+            rail = screen.query_one("#console-right-rail")
+            body = screen.query_one("#console-inspector-rail-body")
+            assert not rail.query("#console-tools-section")
+
+            with monkeypatch.context() as exiting:
+                exiting.setattr(pilot.app, "_exit", True)
+                assert rail.is_mounted and body.is_mounted and not body.is_attached
+                screen._set_console_rail_preference(right_open=True)
+                assert not rail.query("#console-tools-section")
+
+            # Only the exit held the section back: the next opening mounts it.
+            screen._set_console_rail_preference(right_open=False)
+            screen._set_console_rail_preference(right_open=True)
+            await pilot.pause(0.1)
+            child_ids = [child.id for child in body.children]
+            assert child_ids.count("console-tools-section") == 1
+            agent_idx = child_ids.index("console-agent-section-subagents")
+            assert child_ids[agent_idx + 1] == "console-tools-section"
+    finally:
+        await drain_created_runtimes()
+        drain_created_dirs()
+
+
+@pytest.mark.asyncio
 async def test_expanding_tools_persists_tools_open_and_gathers_inventory_off_loop(
     monkeypatch,
 ):
