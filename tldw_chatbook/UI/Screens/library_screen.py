@@ -492,6 +492,11 @@ from ..Library_Modules import (
     LibraryPromptHistoryRegion,
     LibrarySkillsBrowseController,
 )
+from ..Library_Modules.library_ux_helpers import (
+    focus_library_export_initial_control,
+    focus_notes_sync_roots_control,
+    sync_library_skill_editor_hints,
+)
 from ..Library_Modules.library_media_browse_controller import (
     LibraryMediaBrowseController,
     _retry_failure_reason,
@@ -8164,22 +8169,7 @@ class LibraryScreen(BaseAppScreen):
 
     def _apply_library_notes_footer_context(self) -> None:
         self._notes_controller._apply_library_notes_footer_context()
-        self._sync_library_skill_editor_hints()
-
-    def _sync_library_skill_editor_hints(self) -> None:
-        """Keep the Skill editor's inline shortcut hint in sync with Ctrl+S."""
-        if not self.is_mounted or not self._library_skill_editor_active():
-            return
-        from ...Widgets.Library.library_skills_canvas import (
-            skill_editor_shortcut_hints,
-        )
-
-        expected = skill_editor_shortcut_hints(
-            ctrl_s_available=bool(self._library_ctrl_s_chip("skill"))
-        )
-        for hint in self.query("#library-skill-editor-hints").results(Static):
-            if str(hint.content) != expected:
-                hint.update(expected)
+        sync_library_skill_editor_hints(self)
 
     def _rehydrate_library_notes_after_recompose(
         self, restore: _LibraryNotesRecomposeCapture
@@ -19127,29 +19117,9 @@ class LibraryScreen(BaseAppScreen):
                 self._build_library_export_state(),
                 id="library-export-canvas",
             ),
-            then=self._focus_library_export_initial_control,
+            then=partial(focus_library_export_initial_control, self),
         )
         self._start_library_export_counts_worker()
-
-    def _focus_library_export_initial_control(self) -> None:
-        """Focus the export form's primary field when landing on Export."""
-        if (
-            not self.is_mounted
-            or self._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT
-        ):
-            return
-        canvases = self.query("#library-export-canvas")
-        if not canvases:
-            return
-        canvas = canvases.first()
-        focused = self.focused
-        if focused is not None and (focused is canvas or canvas in focused.ancestors):
-            return
-        for selector in ("#library-export-name", "#library-export-destination", "#library-export-back"):
-            for widget in canvas.query(selector):
-                if widget.is_mounted and widget.display and not widget.disabled:
-                    self.set_focus(widget)
-                    return
 
     def _resolve_library_export_chachanotes_db(self) -> Any:
         return self._export_controller._resolve_library_export_chachanotes_db()
@@ -19453,18 +19423,8 @@ class LibraryScreen(BaseAppScreen):
             titles=self._export_state.preview.titles,
             approx_bytes=self._export_state.preview.approx_bytes,
             item_count=self._export_state.preview.item_count,
-            back_label=(
-                back_cue_label("Notes")
-                if self._export_state.origin_row_id == LIBRARY_ROW_BROWSE_NOTES
-                else ""
-            ),
+            back_label=back_cue_label("Notes") if self._export_state.origin_row_id == LIBRARY_ROW_BROWSE_NOTES else "",
         )
-
-    @on(Button.Pressed, "#library-export-back")
-    async def handle_library_export_back(self, event: Button.Pressed) -> None:
-        """Return from the Export canvas to its origin section (e.g. Notes)."""
-        event.stop()
-        await self.action_library_export_back()
 
     # ----- Export canvas: execution (Task 3) ------------------------------
 
@@ -20896,32 +20856,6 @@ class LibraryScreen(BaseAppScreen):
 
     def _refresh_library_onboarding_evidence(self) -> Worker | None:
         return refresh_library_onboarding_evidence(self)
-
-    def _refresh_notes_rail_count_immediately(self) -> None:
-        """Update the Library rail's Notes (N) count synchronously after a local write."""
-        if not self.is_mounted or self._runtime_active_source() != "local":
-            return
-        chachanotes_db = self._resolve_library_export_chachanotes_db()
-        count_fn = getattr(chachanotes_db, "count_notes", None)
-        if not callable(count_fn):
-            return
-        try:
-            new_count = int(count_fn())
-        except Exception:
-            return
-        if self._local_source_counts.get("notes") == new_count:
-            return
-        self._local_source_counts = {
-            **self._local_source_counts,
-            "notes": new_count,
-        }
-        self._local_source_total_known = {
-            **self._local_source_total_known,
-            "notes": True,
-        }
-        rail = self._active_library_rail()
-        if rail is not None:
-            self._sync_library_rail_state(rail)
 
     def _sync_library_rail_state(
         self, rail: LibraryRail, shell: LibraryShellState | None = None
@@ -25056,8 +24990,9 @@ class LibraryScreen(BaseAppScreen):
     async def action_library_ingest_back(self) -> None:
         return await self._ingest_controller.action_library_ingest_back()
 
-    async def action_library_export_back(self) -> None:
-        return await self._export_controller.action_library_export_back()
+    @on(Button.Pressed, "#library-export-back")
+    async def action_library_export_back(self, event: Button.Pressed | None = None) -> None:
+        return await self._export_controller.action_library_export_back(event)
 
     async def action_library_handoff_back(self) -> None:
         """Escape: leave a Study staging canvas for the hub (task-4023 AC#7).
@@ -27077,11 +27012,7 @@ class LibraryScreen(BaseAppScreen):
         self._notes_state.lasting_origin = None
         self._notes_state.view = "lasting_roots"
         self._apply_library_notes_footer_context()
-        _sync_library_canvas(
-            self,
-            "notes",
-            then=self._notes_controller._focus_library_notes_sync_roots_control,
-        )
+        _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
         # task-32534 AC#3: the Receipts section is the only trace of the
         # writes lasting sync performs on its own, and this is the route the
         # reader takes to it. Opportunistic: a runtime that cannot answer
@@ -32652,6 +32583,10 @@ class LibraryScreen(BaseAppScreen):
     @on(Button.Pressed, ".library-rag-result-open")
     async def open_library_rag_result(self, event: Button.Pressed) -> None:
         return await self._rag_search_controller.open_library_rag_result(event)
+
+    @on(Button.Pressed, ".library-rag-result-use-console")
+    async def use_library_rag_result_row_in_console(self, event: Button.Pressed) -> None:
+        return await self._rag_search_controller.use_library_rag_result_row_in_console(event)
 
     def _focused_library_rag_result_card_index(self) -> int | None:
         return self._rag_search_controller._focused_library_rag_result_card_index()

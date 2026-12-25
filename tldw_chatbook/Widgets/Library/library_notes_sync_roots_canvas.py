@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 from textual import on
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenStackError
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches, QueryError
 from textual.message import Message
 from textual.widgets import Button, Static
 
@@ -306,7 +307,7 @@ class LibraryNotesSyncRootsCanvas(PostRecomposeCallback, Vertical):
             return
         try:
             screen = self.screen
-        except Exception:
+        except (ScreenStackError, NoMatches, QueryError):
             return
         for selector in (
             ".console-action-primary",
@@ -324,7 +325,7 @@ class LibraryNotesSyncRootsCanvas(PostRecomposeCallback, Vertical):
         if self.is_attached:
             try:
                 focused = self.screen.focused
-            except Exception:
+            except (ScreenStackError, NoMatches, QueryError):
                 focused = None
         focused_id = (
             focused.id
@@ -353,7 +354,7 @@ class LibraryNotesSyncRootsCanvas(PostRecomposeCallback, Vertical):
             return
         try:
             screen = self.screen
-        except Exception:
+        except (ScreenStackError, NoMatches, QueryError):
             return
         focused = screen.focused
         if (

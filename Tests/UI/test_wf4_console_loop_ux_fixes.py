@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from textual.containers import VerticalScroll
+from textual.screen import Screen
 from textual.widgets import Button, Input, Select, Static
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
@@ -97,6 +97,7 @@ async def test_composer_menu_modal_scrolls_and_keeps_header_hint_and_actions_rea
         assert hint.parent is box
         assert header.region.bottom <= height
         assert hint.region.bottom <= height
+        assert box.region.contains_region(hint.region)
         assert scroller.region.height >= 4
 
         for action_id in (ACTION_LIBRARY_ACCESS, ACTION_SIDE_QUESTION, ACTION_BUDDY):
@@ -107,6 +108,29 @@ async def test_composer_menu_modal_scrolls_and_keeps_header_hint_and_actions_rea
             assert button.region.height >= 1
             assert scroller.region.y <= button.region.y
             assert button.region.bottom <= scroller.region.bottom
+
+
+@pytest.mark.asyncio
+async def test_composer_menu_modal_hugs_short_menu_on_tall_viewport() -> None:
+    """F2: short menu does not force an empty 26-row box on a 120x40 viewport."""
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await app.push_screen(
+            ConsoleComposerMenuModal(
+                attachment_kind="image",
+                ephemeral=False,
+                can_save_chatbook=True,
+                draft_available=False,
+                improvement_undo_available=False,
+            )
+        )
+        await pilot.pause()
+
+        modal = app.screen
+        assert isinstance(modal, ConsoleComposerMenuModal)
+        box = modal.query_one("#console-composer-menu")
+        assert box.region.height < 26
+        assert box.region.bottom <= 40
 
 
 # ---------------------------------------------------------------------------
@@ -391,6 +415,24 @@ def test_send_price_availability_suppresses_slash_commands_and_unknown_pricing()
     assert priced.availability_for_draft("hello world") is True
     assert priced.availability_for_draft("/help") is False
 
+    missing_store = ConsoleSendPriceController(
+        settings_accessor=lambda: settings,
+        chat_store_accessor=lambda: None,
+        provider_history_accessor=lambda _sid: ConsoleNextSendHistoryProjection(),
+        pending_launch_accessor=lambda: None,
+        pricing_catalog_accessor=lambda: _KnownPriceCatalog(),
+    )
+    assert missing_store.availability_for_draft("hello world") is False
+
+    broken_store = ConsoleSendPriceController(
+        settings_accessor=lambda: settings,
+        chat_store_accessor=lambda: (_ for _ in ()).throw(RuntimeError("boom")),
+        provider_history_accessor=lambda _sid: ConsoleNextSendHistoryProjection(),
+        pending_launch_accessor=lambda: None,
+        pricing_catalog_accessor=lambda: _KnownPriceCatalog(),
+    )
+    assert broken_store.availability_for_draft("hello world") is False
+
 
 # ---------------------------------------------------------------------------
 # F11: Deduplicate F6 in Inspect-rail footer
@@ -432,53 +474,59 @@ async def test_inspect_rail_footer_never_duplicates_f6(width: int) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_chat_screen_suspending_and_modal_actions_dismiss_conversation_action_menus() -> None:
-    """F12: on_screen_suspend and modal openers fold open conversation action menus."""
-    dismissed: list[str] = []
+@pytest.mark.asyncio
+async def test_modal_actions_and_suspend_dismiss_mounted_conversation_action_menu() -> None:
+    """F12: opening a Console modal action or suspending dismisses an open action menu."""
+    from tldw_chatbook.Chat.console_conversation_actions import ConversationMenuTarget
+    from tldw_chatbook.Widgets.Console.console_conversation_action_menu import (
+        ConsoleConversationActionMenu,
+        conversation_action_menus_on_screen,
+    )
 
-    class _FakeScreen:
-        _console_sync_suspended = False
-        _console_attach_visit_generation = 0
-        _console_discovery_rearm_pending = False
-        _hooks = SimpleNamespace(review_open=True, cancel_pending=lambda: None)
-        _resume_navigation_dispatch_worker = None
-        _resume_navigation_startup_worker = None
-        _console_chat_controller = None
+    opened_actions: list[str] = []
 
-        def _dismiss_console_conversation_action_menus(self) -> bool:
-            dismissed.append("dismissed")
-            return True
+    class _ConsoleHostScreen(Screen):
+        _dismiss_console_conversation_action_menus = (
+            ChatScreen._dismiss_console_conversation_action_menus
+        )
+        action_open_console_side_question = ChatScreen.action_open_console_side_question
 
         def _console_setup_modal_blocking(self) -> bool:
             return False
 
-        def _console_may_open_dialog(self) -> bool:
-            return False
+        def _open_console_composer_menu_action(self, action_id: str) -> None:
+            opened_actions.append(action_id)
 
-        def _console_runtime(self):
-            return None
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = _ConsoleHostScreen()
+        await app.push_screen(screen)
+        await pilot.pause()
 
-        def _session_stub(self):
-            return None
-
-    fake = _FakeScreen()
-    # Calling _dismiss_console_conversation_action_menus is wired into
-    # action_open_console_rewind, action_open_console_side_question,
-    # action_export_console_conversation_markdown, and on_screen_suspend.
-    import inspect
-
-    for method in (
-        ChatScreen.on_screen_suspend,
-        ChatScreen._dispatch_console_command,
-        ChatScreen._console_command_rewind,
-        ChatScreen._open_console_composer_menu,
-        ChatScreen.action_compact_console_context,
-        ChatScreen.action_open_console_side_question,
-        ChatScreen.action_export_console_conversation_markdown,
-        ChatScreen.action_open_console_rewind,
-    ):
-        assert "_dismiss_console_conversation_action_menus" in inspect.getsource(method), (
-            f"{method.__qualname__} does not dismiss open conversation action menus"
+        menu = ConsoleConversationActionMenu(
+            target=ConversationMenuTarget(
+                conversation_id="conv-1",
+                title="Release planning",
+                native_session_id="sess-1",
+                has_messages=True,
+            ),
+            opener_id="row-menu-0",
+            screen_x=4,
+            screen_y=4,
         )
-    assert fake._dismiss_console_conversation_action_menus() is True
-    assert dismissed == ["dismissed"]
+        await screen.mount(menu)
+        await pilot.pause()
+        assert len(conversation_action_menus_on_screen(screen)) == 1
+
+        # Triggering a modal action (e.g. /side) folds the mounted menu first.
+        from unittest.mock import patch
+
+        with patch(
+            "tldw_chatbook.UI.Console_Modules.composer_run_controls.run_composer_menu_action",
+            side_effect=lambda _s, action_id: opened_actions.append(action_id),
+        ):
+            screen.action_open_console_side_question()
+        await pilot.pause()
+
+        assert opened_actions == [ACTION_SIDE_QUESTION]
+        assert not conversation_action_menus_on_screen(screen)

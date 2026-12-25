@@ -218,7 +218,7 @@
     padding-right: $ds-space-0;
 }
 
-.gguf-source-narrow .input_container Input {
+.gguf-source-narrow .input_container .llm-path-input {
     width: $ds-width-fill;
     min-width: $ds-size-10;
     margin-right: $ds-space-0;

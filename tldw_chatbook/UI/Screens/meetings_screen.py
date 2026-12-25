@@ -458,9 +458,23 @@ class MeetingsScreen(BaseAppScreen):
     def _sync_footer_shortcuts(self) -> None:
         if not self.is_mounted:
             return
-        shortcuts = () if self._is_text_input_focused() else self.MEETINGS_SHORTCUTS
-        self.register_footer_shortcuts(source="meetings", shortcuts=shortcuts)
+        shortcuts: list[tuple[str, str]] = []
+        if not self._is_text_input_focused():
+            try:
+                start_enabled = not self.query_one("#meetings-start", Button).disabled
+                stop_enabled = not self.query_one("#meetings-stop", Button).disabled
+                pause_enabled = not self.query_one("#meetings-pause", Button).disabled
+            except NoMatches:
+                start_enabled = stop_enabled = pause_enabled = False
+            if start_enabled or stop_enabled:
+                shortcuts.append(("r", "start/stop"))
+            if pause_enabled:
+                shortcuts.append(("p", "pause/resume"))
+        self.register_footer_shortcuts(source="meetings", shortcuts=tuple(shortcuts))
         self.refresh_bindings()
+
+    def on_screen_resume(self) -> None:
+        self._sync_footer_shortcuts()
 
     def on_descendant_focus(self) -> None:
         self._sync_footer_shortcuts()
@@ -686,6 +700,7 @@ class MeetingsScreen(BaseAppScreen):
             recover.disabled = True
         if not prepared.capture_error and not (self._owner is not None and self._owner.is_active):
             self.query_one("#meetings-start", Button).disabled = self._enrolling()
+        self._sync_footer_shortcuts()
 
     # ---- device pickers ---------------------------------------------------
     def _clear_syncing_pickers(self) -> None:
@@ -719,6 +734,7 @@ class MeetingsScreen(BaseAppScreen):
         self.query_one("#meetings-open-library", Button).disabled = True
         self._seen_speakers.clear()
         self.query_one("#meetings-speaker-legend", Vertical).remove_children()
+        self._sync_footer_shortcuts()
         self._start_worker()
 
     @work(exclusive=True, group="meetings-start", thread=True)
@@ -735,6 +751,7 @@ class MeetingsScreen(BaseAppScreen):
             return
         self.app_instance.notify(f"Meeting failed to start: {reason}", severity="error")
         self.query_one("#meetings-start", Button).disabled = False
+        self._sync_footer_shortcuts()
 
     def _on_started(self, session: Any) -> None:
         # Navigation can unmount Meetings while the threaded start is still
@@ -781,6 +798,7 @@ class MeetingsScreen(BaseAppScreen):
         self._stop_requested = True
         self.query_one("#meetings-stop", Button).disabled = True
         self.query_one("#meetings-pause", Button).disabled = True
+        self._sync_footer_shortcuts()
         self._stop_worker()
 
     @work(exclusive=True, group="meetings-stop", thread=True, exit_on_error=False)
@@ -1169,6 +1187,7 @@ class MeetingsScreen(BaseAppScreen):
         pause.label = "Resume" if state == "paused" else "Pause"
         # ... and the reverse: enrolling needs the mic a meeting is holding.
         self.query_one("#meetings-enroll", Button).disabled = active or self._enrolling()
+        self._sync_footer_shortcuts()
 
     def _sync_controls(self) -> None:
         """Re-apply the button rules for the current session state."""

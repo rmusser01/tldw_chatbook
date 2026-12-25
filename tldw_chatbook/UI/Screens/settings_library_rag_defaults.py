@@ -281,7 +281,7 @@ def build_rag_embedding_readiness_line(
 
             raw_provider = get_cli_setting("Embeddings", "embedding_provider", "")
             provider = str(raw_provider or "").strip()
-        except Exception:
+        except (ImportError, OSError, RuntimeError, ValueError):
             provider = ""
     provider_label = provider or "local"
     model_label = str(embedding_model or "").strip() or "not configured"
@@ -290,8 +290,8 @@ def build_rag_embedding_readiness_line(
             from tldw_chatbook.Utils.optional_deps import embeddings_rag_deps_installed
 
             extras_installed = embeddings_rag_deps_installed()
-        except Exception:
-            extras_installed = True
+        except (ImportError, OSError, RuntimeError, ValueError):
+            extras_installed = False
     suffix = "" if extras_installed else " — RAG extras not installed"
     return f"Embedding: {provider_label} · {model_label}{suffix}"
 

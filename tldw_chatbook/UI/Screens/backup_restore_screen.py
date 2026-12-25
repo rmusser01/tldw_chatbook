@@ -453,6 +453,9 @@ class BackupRestoreScreen(Screen):
                     id="backup-copy-password",
                     classes="backup-restore-screen-input",
                 )
+                yield StateCheckbox(
+                    "Show passwords", id="backup-later-show-passwords"
+                )
                 yield Vertical(id="backup-list", classes="backup-form")
                 yield Static("", id="backup-delete-preview", markup=False)
                 yield Checkbox(
@@ -509,9 +512,6 @@ class BackupRestoreScreen(Screen):
                         password=True,
                         id="backup-safety-confirm",
                         classes="backup-restore-screen-input",
-                    )
-                    yield StateCheckbox(
-                        "Show passwords", id="backup-later-show-passwords"
                     )
                     yield Checkbox(
                         "I reviewed the affected data and understand current changes will be replaced",
@@ -981,6 +981,7 @@ class BackupRestoreScreen(Screen):
         )
         for identifier in (
             "backup-copy-password",
+            "backup-later-show-passwords",
             "backup-delete-confirm",
             "backup-delete-copy",
         ):
@@ -2120,13 +2121,12 @@ class BackupRestoreScreen(Screen):
             if self._running_operation_id != current["operation_id"]:
                 self._running_operation_id = current["operation_id"]
                 self._running_started_monotonic = time.monotonic()
-            elapsed = max(
-                0,
-                int(
-                    time.monotonic()
-                    - (self._running_started_monotonic or time.monotonic())
-                ),
+            started = (
+                time.monotonic()
+                if self._running_started_monotonic is None
+                else self._running_started_monotonic
             )
+            elapsed = max(0, int(time.monotonic() - started))
             header = f"{current['state'].capitalize()}: {phase} ({elapsed}s)"
         else:
             self._running_operation_id = None
@@ -2222,7 +2222,7 @@ class BackupRestoreScreen(Screen):
             self._last_terminal = current["operation_id"]
             if self._mode == "create" and current["kind"] == "backup":
                 message_widget = self.query_one("#backup-message", Static)
-                shown = str(message_widget.render())
+                shown = str(message_widget.content)
                 if shown in (
                     CREATE_STARTED,
                     "Cancellation requested; waiting for a safe stopping point.",

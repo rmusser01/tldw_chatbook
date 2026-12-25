@@ -8,8 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button
-from Tests.UI.consolidated_css import ConsolidatedCSSApp
-from tldw_chatbook.app import TldwCli
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 
 
 # The real footer reads configuration registered during application bootstrap.
@@ -17,7 +16,7 @@ pytestmark = pytest.mark.bootstrap_profile
 
 
 class _ProductionWorkspaceHarness(ConsolidatedCSSApp):
-    CSS_PATH = TldwCli.CSS_PATH
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     async def on_mount(self) -> None:
         from tldw_chatbook.UI.Screens.research_workspace_screen import (
@@ -28,7 +27,7 @@ class _ProductionWorkspaceHarness(ConsolidatedCSSApp):
 
 
 class _ProductionRunsHarness(ConsolidatedCSSApp):
-    CSS_PATH = TldwCli.CSS_PATH
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     async def on_mount(self) -> None:
         from tldw_chatbook.UI.Screens.research_screen import ResearchScreen

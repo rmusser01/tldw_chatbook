@@ -14,7 +14,6 @@ Covers:
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace as NS
 
 import pytest
@@ -22,9 +21,7 @@ from textual.widgets import Button, Input
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.test_settings_configuration_hub import (
-    DestinationHarness,
     _active_destination_screen,
-    _build_test_app,
     _open_settings_category,
     _visible_text,
 )

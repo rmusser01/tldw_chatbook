@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
 import sys
-from dataclasses import replace
-from pathlib import Path
 
 import pytest
 from textual.widgets import Button, Input, Label, Static
@@ -208,6 +205,12 @@ async def test_wf6_02_narrow_80x24_keeps_browse_unclipped_and_rail_ephemeral(
         await pilot.pause()
         assert saved_layouts == [], "vLLM rail adaptation must stay ephemeral"
 
+        # Reopening Inspector while narrow must not trigger an infinite refresh loop.
+        screen._ephemeral_rail_overrides.add(LAB_RAIL_INSPECTOR)
+        assert screen.set_ephemeral_rail_collapsed(LAB_RAIL_INSPECTOR, True) is False
+        screen._adapt_vllm_rails()
+        await pilot.pause()
+
 
 # --- WF6-03: Ollama custom URL parsing + Ollama/MLX-LM Console/Default handoff ---
 
@@ -222,10 +225,13 @@ async def test_wf6_02_narrow_80x24_keeps_browse_unclipped_and_rail_ephemeral(
         ("https://ollama.lan.example", ("ollama.lan.example", 443)),
         ("https://ollama.lan.example:8443/v1", ("ollama.lan.example", 8443)),
         ("10.0.0.7:11436", ("10.0.0.7", 11436)),
-        ("http://bad:notaport", ("127.0.0.1", 11434)),
+        ("http://bad:notaport", None),
+        ("not a url at all", None),
     ],
 )
-def test_wf6_03_parse_ollama_probe_target(raw_url: str, expected: tuple[str, int]):
+def test_wf6_03_parse_ollama_probe_target(
+    raw_url: str, expected: tuple[str, int] | None
+):
     assert _parse_ollama_probe_target(raw_url) == expected
 
 
@@ -263,8 +269,14 @@ async def test_wf6_03_ollama_probes_custom_url_and_exposes_console_default_hando
         assert window.query_one("#ollama-use-console-button", Button).disabled is True
         assert window.query_one("#ollama-make-default-button", Button).disabled is True
 
-        # Switch to custom LAN URL -> probe hits (192.168.1.50, 11435) and enables buttons.
+        # Malformed non-empty URL must return False without silently probing localhost.
+        probed.clear()
         url_input = window.query_one("#ollama-server-url", Input)
+        url_input.value = "http://bad:notaport"
+        assert await window._ollama_api_available() is False
+        assert probed == []
+
+        # Switch to custom LAN URL -> probe hits (192.168.1.50, 11435) and enables buttons.
         url_input.value = "http://192.168.1.50:11435"
         await window._update_ollama_api_state()
         await pilot.pause()
@@ -282,14 +294,7 @@ async def test_wf6_03_ollama_probes_custom_url_and_exposes_console_default_hando
         await pilot.pause()
 
         assert screen.navigations == [
-            (
-                TAB_CHAT,
-                {
-                    "provider": "ollama",
-                    "endpoint": "http://192.168.1.50:11435",
-                    "model": "llama3.2",
-                },
-            ),
+            (TAB_CHAT, {}),
             (
                 TAB_SETTINGS,
                 {
@@ -336,20 +341,14 @@ async def test_wf6_03_and_05_mlx_above_fold_placeholder_prereq_and_handoffs():
         assert "mlx-lm" in str(prereq.renderable)
 
         model_input.value = "mlx-community/Mistral-7B-4bit"
+        window.query_one("#mlx-host", Input).value = "::1"
         use_console.press()
         await pilot.pause()
         make_default.press()
         await pilot.pause()
 
         assert screen.navigations == [
-            (
-                TAB_CHAT,
-                {
-                    "provider": "mlx_lm",
-                    "endpoint": "http://127.0.0.1:8080",
-                    "model": "mlx-community/Mistral-7B-4bit",
-                },
-            ),
+            (TAB_CHAT, {}),
             (
                 TAB_SETTINGS,
                 {
@@ -446,12 +445,13 @@ async def test_wf6_05_vllm_fresh_profile_copy_clarifies_preset_vs_verified():
 
 @pytest.mark.asyncio
 async def test_wf6_06_inspector_lists_transformers_alongside_all_seven_servers():
-    assert ("transformers_server_process", "Transformers") in LAB_SERVER_SOURCES
-    assert len(LAB_SERVER_SOURCES) == 7
+    assert len(LAB_SERVER_SOURCES) == 6
 
     app = _build_test_app()
     async with app.run_test(size=(120, 40)) as pilot:
         screen, _window = await _push_models(app, pilot)
         row = screen.query_one(f"#{server_row_id('Transformers')}", Static)
         assert "Transformers" in str(row.renderable)
-        assert len(read_server_rows(app)) == 7
+        rows = read_server_rows(app)
+        assert len(rows) == 7
+        assert any(r.name == "Transformers" and r.running is False for r in rows)

@@ -8,6 +8,7 @@ from typing import List, Dict, Any
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import ScrollableContainer, Container
+from textual.css.query import NoMatches
 from textual.widgets import (
     Button,
     Label,
@@ -237,6 +238,10 @@ class AudioTroubleshootingDialog(ModalScreen[bool]):
 
     def on_mount(self):
         """Initialize when dialog is shown."""
+        try:
+            self.query_one("#cancel-btn", Button).focus()
+        except NoMatches:
+            pass
         # _initialize_audio is @work-decorated: calling it already creates
         # and starts the worker. Re-passing that Worker to run_worker always
         # raised WorkerError (TASK-32830), so the device scan never

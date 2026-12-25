@@ -8,18 +8,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from textual.app import App, ComposeResult
+from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.widgets import Button, Input, RichLog, Static
 
 from Tests.Calendar.fixtures.pr3019_responses import CALENDAR_RESPONSE
-from Tests.UI.consolidated_css import CSS_DIR, ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook import app as app_module
 from tldw_chatbook.Calendar_Interop import CalendarScopeService, LocalCalendarService
 from tldw_chatbook.Home.dashboard_state import HomeDashboardInput
 from tldw_chatbook.UI.Calendar.calendar_modals import CalendarItemModal
 from tldw_chatbook.UI.Calendar.calendar_screen import CalendarScreen
-from tldw_chatbook.UI.Kanban.board_models import BoardRef, BoardSnapshot, CardView
+from tldw_chatbook.UI.Kanban.board_models import BoardSnapshot, CardView
 from tldw_chatbook.UI.Kanban.kanban_board_screen import KanbanBoardScreen
 from tldw_chatbook.UI.Logs_Window import LogsWindow
 from tldw_chatbook.UI.Screens.home_screen import HomeScreen
@@ -96,10 +96,7 @@ def test_f1_help_honors_explicit_screen_help_title() -> None:
 
 
 class _HomePaneHarness(ConsolidatedCSSApp):
-    CSS_PATH = [
-        str(CSS_DIR / "tldw_cli_modular.tcss"),
-        str(CSS_DIR / "screen_feature_home.tcss"),
-    ]
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self) -> None:
         super().__init__()
@@ -161,10 +158,7 @@ async def test_home_f6_cycles_all_four_panes() -> None:
 
 
 class _KanbanStyledHarness(ConsolidatedCSSApp):
-    CSS_PATH = [
-        str(CSS_DIR / "tldw_cli_modular.tcss"),
-        str(CSS_DIR / "screen_feature_kanban.tcss"),
-    ]
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, snapshot: BoardSnapshot) -> None:
         super().__init__()
@@ -258,10 +252,7 @@ async def test_kanban_selected_card_expands_inspector_and_footer_shortcuts() -> 
 
 
 class _WritingStyledHarness(ConsolidatedCSSApp):
-    CSS_PATH = [
-        str(CSS_DIR / "tldw_cli_modular.tcss"),
-        str(CSS_DIR / "screen_feature_writing.tcss"),
-    ]
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, scope: WritingScopeService) -> None:
         super().__init__()
@@ -325,17 +316,14 @@ async def test_writing_f6_cycles_visible_panes_in_workbench(tmp_path: Path) -> N
         await _wait_until(pilot, lambda: screen._initial_load_done)
         assert screen.has_class("-writing-workbench")
 
-        # Empty workspace starts on #writing-empty-create-project -> agent -> outline -> create
+        # Empty workspace starts on #writing-empty-create-project -> agent -> create
+        # (empty outline rail is gated until a project exists).
         assert screen.focused is screen.query_one("#writing-empty-create-project", Button)
 
         screen.action_focus_next_workbench_pane()
         await pilot.pause(0.05)
         agent = screen.query_one("#writing-agent-panel")
         assert screen.focused is agent or agent in getattr(screen.focused, "ancestors", ())
-
-        screen.action_focus_next_workbench_pane()
-        await pilot.pause(0.05)
-        assert screen.focused is screen.query_one("#writing-outline-rail")
 
         screen.action_focus_next_workbench_pane()
         await pilot.pause(0.05)
@@ -348,10 +336,7 @@ async def test_writing_f6_cycles_visible_panes_in_workbench(tmp_path: Path) -> N
 
 
 class _CalendarStyledHarness(ConsolidatedCSSApp):
-    CSS_PATH = [
-        str(CSS_DIR / "tldw_cli_modular.tcss"),
-        str(CSS_DIR / "screen_feature_calendar.tcss"),
-    ]
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, scope: CalendarScopeService) -> None:
         super().__init__()
@@ -415,10 +400,7 @@ async def test_calendar_month_view_collapses_inspector_and_no_date_wrap(
 
 
 class _ModalHostHarness(ConsolidatedCSSApp):
-    CSS_PATH = [
-        str(CSS_DIR / "tldw_cli_modular.tcss"),
-        str(CSS_DIR / "screen_feature_calendar.tcss"),
-    ]
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def compose(self) -> ComposeResult:
         yield Static("host")
@@ -451,7 +433,7 @@ async def test_calendar_item_modal_pins_cancel_and_create_visible_at_80x24() -> 
 
 
 class _LogsScreenHarness(ConsolidatedCSSApp):
-    CSS_PATH = [str(CSS_DIR / "tldw_cli_modular.tcss")]
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self) -> None:
         super().__init__()

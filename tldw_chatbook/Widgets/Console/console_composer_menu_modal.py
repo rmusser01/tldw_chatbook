@@ -275,7 +275,7 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
     #console-composer-menu {
         width: 56;
         max-width: 95%;
-        height: 26;
+        height: auto;
         max-height: 90%;
         border: tall $tldw-boundary;
         background: $panel;
@@ -285,7 +285,8 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
 
     #console-composer-menu-list {
         width: 100%;
-        height: 1fr;
+        height: auto;
+        max-height: 1fr;
         min-height: 0;
         overflow-y: auto;
         overflow-x: hidden;
@@ -302,6 +303,7 @@ class ConsoleComposerMenuModal(SafeModalDismissMixin, ModalScreen["str | None"])
     }
 
     .console-composer-menu-hint {
+        dock: bottom;
         color: $text-muted;
         height: auto;
         margin-top: 1;

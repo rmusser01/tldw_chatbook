@@ -464,7 +464,7 @@ class BenchEditor(Vertical):
 
     def on_resize(self) -> None:
         """Stack target creation controls when the editor pane is narrow."""
-        self.set_class(0 < self.size.width < 55, "-narrow")
+        self.set_class(0 < self.size.width < 55, "evals-editor-narrow")
 
     def is_dirty(self) -> bool:
         """True when the mounted form differs from ``self._loaded_config``

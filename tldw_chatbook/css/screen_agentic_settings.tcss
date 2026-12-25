@@ -854,6 +854,10 @@ Button.settings-category-group-toggle:focus {
     overflow: hidden;
 }
 
+#settings-shell.settings-tools-active.settings-compact-height .settings-tools-hub-purpose {
+    display: none;
+}
+
 /* ADR-161 task 9: the bare .settings-detail-row definition moved to
    components/_forms.tcss (documented variant of form-row; consumed on TWO
    production surfaces -- the Settings workbench and the STTS speech
@@ -1199,6 +1203,24 @@ Button.settings-category-group-toggle:focus {
     margin: $ds-space-0;
 }
 
+/* Keep the preset list bounded on short terminals (80x24) so the scrollable
+   routing & preset form retains usable rows. */
+.settings-agents-section-nav {
+    height: auto;
+    margin: $ds-space-0;
+}
+
+.settings-agents-definition-list {
+    height: auto;
+    max-height: $ds-size-4;
+    min-height: $ds-size-1;
+}
+
+.settings-agents-form {
+    height: $ds-height-fill;
+    min-height: $ds-size-5;
+}
+
 #settings-library-rag-direct-library-tools {
     width: $ds-width-full;
     height: $ds-height-auto;
@@ -1496,6 +1518,12 @@ Button.settings-category-group-toggle:focus {
 
 .settings-workbench-compact .settings-workspace-ssh-field-row > Input {
     width: $ds-width-full;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-row-actions {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-3;
 }
 
 .settings-workbench-compact .settings-workspace-ssh-actions {

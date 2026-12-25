@@ -11,6 +11,7 @@ from croniter import croniter
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import QueryError
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, Select, Static, TextArea
 
@@ -604,7 +605,7 @@ class ReminderForm(ModalScreen):
             self.query_one("#reminder-form-box", VerticalScroll).scroll_home(
                 animate=False
             )
-        except Exception:  # noqa: BLE001 - not mounted yet
+        except QueryError:
             pass
 
     def _set_errors(self, errors: list[str]) -> None:

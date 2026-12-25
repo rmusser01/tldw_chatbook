@@ -333,6 +333,9 @@ class ToolsHubPanel(Vertical):
         text-style: bold underline;
         outline: none;
     }
+    ToolsHubPanel.tools-hub-compact-height #tools-hub-purpose {
+        display: none;
+    }
     """
 
     def __init__(
@@ -351,19 +354,16 @@ class ToolsHubPanel(Vertical):
         from collections.abc import Mapping
 
         from ...Agents.plain_chat_tool_surface import full_agent_tools_enabled
+        from ...app_services import read_app_config
 
-        enabled = False
-        try:
-            app_config = getattr(self._app_instance, "app_config", None)
-            if isinstance(app_config, Mapping) and "tools" in app_config:
-                tools_section = app_config.get("tools")
-                enabled = full_agent_tools_enabled(
-                    tools_section if isinstance(tools_section, Mapping) else {}
-                )
-            else:
-                enabled = full_agent_tools_enabled()
-        except Exception:  # noqa: BLE001 -- bare harnesses may lack config
-            enabled = False
+        app_config = read_app_config(self._app_instance)
+        if isinstance(app_config, Mapping):
+            tools_section = app_config.get("tools")
+            enabled = full_agent_tools_enabled(
+                tools_section if isinstance(tools_section, Mapping) else {}
+            )
+        else:
+            enabled = full_agent_tools_enabled()
         gate_state = "On" if enabled else "Off"
         return (
             "What agents can use, what asks first, what they did · "
@@ -385,7 +385,7 @@ class ToolsHubPanel(Vertical):
         purpose = Static(
             self._purpose_text(),
             id="tools-hub-purpose",
-            classes="destination-purpose",
+            classes="destination-purpose settings-tools-hub-purpose",
             markup=False,
         )
         purpose.tooltip = (
@@ -425,8 +425,7 @@ class ToolsHubPanel(Vertical):
             return
         screen_height = self.screen.size.height
         compact = 0 < screen_height <= _COMPACT_HEIGHT_MAX
-        for purpose in self.query("#tools-hub-purpose"):
-            purpose.display = not compact
+        self.set_class(compact, "tools-hub-compact-height")
 
     def focus_active_mode_chip(self) -> bool:
         """Focus the active mode chip inside ToolsHubPanel."""

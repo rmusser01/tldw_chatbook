@@ -667,6 +667,7 @@ class ChatApprovalCard(Container):
         self._details_page_index = 0
         self._details_area: TextArea | None = None
         self._rows_area: Vertical | None = None
+        self._watched_rows_area: Vertical | None = None
         self._details_opener: ApprovalActionButton | None = None
         self._details: ApprovalDetailsController | None = None
         self._information_ready = False
@@ -1169,7 +1170,7 @@ class ChatApprovalCard(Container):
         """
         self._sync_control_layout()
 
-    def _sync_hidden_calls_hint(self) -> None:
+    def _sync_hidden_calls_hint(self, *_args: Any) -> None:
         """Surface an explicit sticky cue when additional calls sit below the fold."""
         try:
             hint = self.query_one("#approval-hidden-calls-hint", Static)
@@ -1197,6 +1198,9 @@ class ChatApprovalCard(Container):
             hint.display = False
             self.set_class(False, "approval-has-hidden-calls")
             return
+        # Keep height reservation tied to total overflow so scrolling to the
+        # bottom never expands #approval-batch-rows and jumps the viewport.
+        self.set_class(rows_area.max_scroll_y > 0, "approval-has-hidden-calls")
         rows = [
             child
             for child in rows_area.children
@@ -1213,7 +1217,6 @@ class ChatApprovalCard(Container):
         if not hidden_indices:
             hint.update("")
             hint.display = False
-            self.set_class(False, "approval-has-hidden-calls")
             return
         hidden_call_count = sum(
             self._batch_row_counts[i] if i < len(self._batch_row_counts) else 1
@@ -1235,7 +1238,6 @@ class ChatApprovalCard(Container):
         if hint.content != text:
             hint.update(text)
         hint.display = True
-        self.set_class(True, "approval-has-hidden-calls")
 
     def _sync_control_layout(self) -> None:
         # A hidden card lays out nothing; flipping its compact class would
@@ -1464,6 +1466,9 @@ class ChatApprovalCard(Container):
         batch_actions = self.query_one("#approval-batch-actions", Horizontal)
         self._save_presentation()
         self._rows_area = rows_container
+        if self._watched_rows_area is not rows_container:
+            self._watched_rows_area = rows_container
+            self.watch(rows_container, "scroll_y", self._sync_hidden_calls_hint)
         self._presentation_state = presentation_state
         self._information_ready = False
         self._close_details()

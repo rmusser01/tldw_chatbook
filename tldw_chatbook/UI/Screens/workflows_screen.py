@@ -108,7 +108,11 @@ _SESSION_ERROR_MESSAGES: dict[str, str] = {
 def _format_session_error(error: ValueError) -> str:
     """Translate payload-free SessionError codes into readable UI guidance."""
     code = getattr(error, "code", None)
-    if not isinstance(code, str) or type(error).__name__ != "SessionError":
+    if not isinstance(code, str):
+        return str(error)
+    from ...Workflows.session import SessionError
+
+    if not isinstance(error, SessionError):
         return str(error)
     mapped = _SESSION_ERROR_MESSAGES.get(code)
     if mapped is not None:
@@ -1573,9 +1577,45 @@ class WorkflowsScreen(BaseAppScreen):
                 and self.controller.draft is not None
                 and self.controller.draft.raw_text == self.controller.head.raw_json
             ):
-                self._notice = (
-                    "Structure valid locally — valid saved revision ready to run."
+                from tldw_chatbook.Workflows.session import SessionError, admit_definition
+
+                revision = self.controller.inspection or self.controller.head
+                session = getattr(self.app_instance, "_workflow_session", None)
+                view = session.view() if session else None
+                running = view is not None and view.state not in {
+                    "completed",
+                    "cancelled",
+                    "failed",
+                    "rejected",
+                    "uncertain",
+                }
+                failed_drain = (
+                    view is not None and view.message_code == "note_cleanup_failed"
                 )
+                quit_in_progress = bool(
+                    getattr(self.app_instance, "_quit_in_progress", False)
+                )
+                try:
+                    admit_definition(revision)
+                except SessionError as err:
+                    self._notice = f"Structure valid locally. {_format_session_error(err)}"
+                else:
+                    if quit_in_progress:
+                        self._notice = (
+                            "Structure valid locally. Run is unavailable while quitting."
+                        )
+                    elif failed_drain:
+                        self._notice = (
+                            "Structure valid locally. Run is blocked until prior note cleanup failure is resolved."
+                        )
+                    elif running:
+                        self._notice = (
+                            "Structure valid locally. Run is unavailable while another workflow run is active."
+                        )
+                    else:
+                        self._notice = (
+                            "Structure valid locally — valid saved revision ready to run."
+                        )
             else:
                 self._notice = "Structure valid locally. Save revision to run."
             self._show_status()

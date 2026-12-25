@@ -662,7 +662,7 @@ class CalendarItemModal(
                 heading = "Edit Calendar Item"
             yield Static(heading, classes="dialog-title", markup=False)
 
-            with VerticalScroll(id="calendar-item-fields"):
+            with VerticalScroll(id="calendar-item-fields", can_focus=False):
                 banner_text: str | None = None
                 if is_edit and self._edit_scope == "single":
                     banner_text = (

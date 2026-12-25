@@ -4,8 +4,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 import pytest
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Checkbox, Label, Select, Static
@@ -130,6 +128,21 @@ async def test_f03_narrow_80x24_ephemerally_collapses_inspector_and_gives_detail
         checkbox = screen.query_one("#evals-bench-capture-continuations", Checkbox)
         assert len(CAPTURE_CONTINUATIONS_LABEL) + 4 <= detail.region.width
         assert checkbox.region.width <= detail.region.width
+
+        # Toggling Inspector open while narrow ephemerally collapses the left rail
+        # without persisting preferences, and resizing back wide restores both rails.
+        screen.toggle_lab_rail("inspector")
+        await pilot.pause()
+        assert screen.query_one("#lab-inspector").display is True
+        assert screen.query_one("#lab-rail").display is False
+        assert saved_layouts == []
+
+        await pilot.resize_terminal(140, 40)
+        await pilot.pause()
+        assert not screen.has_class("evals-narrow")
+        assert screen.query_one("#lab-rail").display is True
+        assert screen.query_one("#lab-inspector").display is True
+        assert saved_layouts == []
 
 
 @pytest.mark.asyncio

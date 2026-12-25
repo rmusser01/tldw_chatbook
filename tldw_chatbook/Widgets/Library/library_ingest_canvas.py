@@ -2401,8 +2401,9 @@ class LibraryIngestCanvas(PostRecomposeCallback, VerticalScroll):
             )
             clear_button.display = state.show_clear_path
             yield clear_button
-        # WF3-07: 1-line post-import confirmation directly under the path row
-        # so completion stays visible above the fold even at 80x24.
+        # WF3-07: 1-line post-import confirmation docked to the top of the
+        # canvas (``dock: top`` in `_library_panels.tcss`) so completion stays
+        # visible above the fold even at 80x24.
         post_receipt = Static(
             state.post_import_receipt_line,
             id="library-ingest-post-import-receipt",

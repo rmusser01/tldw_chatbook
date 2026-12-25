@@ -11,6 +11,7 @@ from loguru import logger
 # Textual imports
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal, Vertical
+from textual.css.query import NoMatches
 from textual.widgets import (
     Static,
     Button,
@@ -349,7 +350,7 @@ class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
             ):
                 try:
                     self.query_one(widget_id).display = False
-                except Exception:
+                except NoMatches:
                     pass
         # Warn only when no cloning backend is installed. This used to test
         # `tts_processing` (Kokoro + pyaudio), which no cloning backend uses,

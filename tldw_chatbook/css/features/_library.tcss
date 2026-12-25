@@ -558,11 +558,6 @@
 #library-skill-mode-strip > .library-canvas-action {
     width: auto;
     min-width: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-}
-
-#library-skill-mode-strip > .library-canvas-action.is-active {
-    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
 /* task-4023 AC#1 (RC-07): Legible Disabled (TASK-1801/DESIGN.md) for the

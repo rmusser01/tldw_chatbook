@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from textual.containers import Vertical
 from textual.geometry import Region
-from textual.widgets import Button, Checkbox, Input, RadioSet, Select, Static
+from textual.widgets import Button, Checkbox, Input, Select, Static
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from tldw_chatbook.Chat.console_display_state import ConsoleLibraryPolicyDisplayState
@@ -88,6 +88,22 @@ def test_retrieval_notice_surfaces_diagnostic_reason_and_keyword_fallback() -> N
     assert "keyword Search still works" in notice
     assert library_rag_retrieval_shows_settings_action(state) is True
 
+    keyword_failed = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="tides",
+        mode="search",
+        retrieval_status="failed",
+    )
+    assert library_rag_retrieval_shows_settings_action(keyword_failed) is False
+
+    blocked_search = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="tides",
+        mode="search",
+        retrieval_status="blocked",
+    )
+    assert library_rag_retrieval_shows_settings_action(blocked_search) is True
+
 
 def test_retrieval_notice_generic_rag_failure_keeps_retry_and_settings_guidance() -> None:
     """Generic RAG retrieval failure keeps retry copy and points to settings."""
@@ -102,6 +118,22 @@ def test_retrieval_notice_generic_rag_failure_keeps_retry_and_settings_guidance(
     assert "Retrieval failed. Run again to retry." in notice
     assert "keyword Search still works" in notice
     assert library_rag_retrieval_shows_settings_action(state) is True
+
+    keyword_failed = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="tides",
+        mode="search",
+        retrieval_status="failed",
+    )
+    assert library_rag_retrieval_shows_settings_action(keyword_failed) is False
+
+    blocked_search = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="tides",
+        mode="search",
+        retrieval_status="blocked",
+    )
+    assert library_rag_retrieval_shows_settings_action(blocked_search) is True
 
 
 @pytest.mark.asyncio
@@ -210,6 +242,10 @@ async def test_ingest_canvas_shows_receipt_and_rag_settings_link_at_80x24() -> N
         btn = canvas.query_one("#library-ingest-open-rag-settings", Button)
         assert btn.display is True
         assert str(btn.label) == "RAG & Embeddings settings"
+        assert btn.region.width > 0 and btn.region.height > 0
+        canvas.scroll_to_widget(btn, animate=False)
+        await pilot.pause()
+        _assert_inside(btn, canvas.region)
         btn.press()
         await pilot.pause()
         assert len(nav_events) == 1
@@ -411,3 +447,103 @@ def test_empty_source_toggle_omits_checkbox_and_ingest_route_is_mapped() -> None
     assert scope_toggle_label(excluded_opt) == "☐ Notes (3)"
     assert scope_toggle_label(selected_opt) == "☑ Notes (3)"
     assert LIBRARY_NAV_MODE_TO_ROW_ID["ingest"] == LIBRARY_ROW_INGEST_MEDIA
+
+
+def test_index_status_notice_clears_on_recovery_import_and_clean_prep(
+    monkeypatch,
+) -> None:
+    """WF3-01: stale index_status_notice clears on new local import or clean prep."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Library import library_ingest_jobs as jobs_mod
+
+    registry = LibraryIngestJobRegistry()
+    registry.set_index_status_notice("Semantic indexing failed — keyword search is ready.")
+    assert registry.index_status_notice
+
+    # While semantic indexing is still unavailable, submitting keeps the notice.
+    monkeypatch.setattr(jobs_mod, "_semantic_indexing_available", lambda: False)
+    registry.submit(source_path="/tmp/first.md", origin="local")
+    assert registry.index_status_notice
+
+    # Once embeddings are configured, starting a new local batch clears it.
+    monkeypatch.setattr(jobs_mod, "_semantic_indexing_available", lambda: True)
+    registry.submit(source_path="/tmp/second.md", origin="local")
+    assert registry.index_status_notice == ""
+
+    # Clean indexing preparation (no failure/guidance recorded during batch) clears it.
+    registry.set_index_status_notice("Old indexing failure — keyword search is ready.")
+    fake_app = SimpleNamespace(
+        library_ingest_jobs=registry,
+        call_from_thread=lambda fn, *args: fn(*args),
+    )
+    notify_prep = jobs_mod.index_preparation_notifier(fake_app)
+    notify_prep("Downloading embedding model…")
+    assert registry.index_status_notice == ""
+    notify_prep(None)
+    assert registry.index_status_notice == ""
+
+    # If a failure was recorded during preparation, completion preserves it.
+    notify_prep("Downloading embedding model…")
+    registry.set_index_status_notice("New failure during batch")
+    notify_prep(None)
+    assert registry.index_status_notice == "New failure during batch"
+
+
+@pytest.mark.asyncio
+async def test_library_screen_inline_use_in_console_button_hands_off_to_console() -> None:
+    """WF3-05: pressing #library-rag-use-result-0 on LibraryScreen opens Console."""
+    from unittest.mock import Mock
+
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_library_shell import (
+        LibraryProductionCSSHarness,
+        _StaticLibraryRagSearchService,
+        _active_library_screen,
+        _seed_conversations,
+        _wait_for_library_rag_query_ready,
+        _wait_for_library_shell,
+        _wait_for_selector,
+    )
+
+    app = _build_test_app()
+    _seed_conversations(app, [], notes=[{"id": "note-1", "title": "Architecture Spec"}])
+    app.library_rag_search_service = _StaticLibraryRagSearchService(
+        {
+            "results": [
+                {
+                    "document_title": "Architecture Spec",
+                    "source_id": "note-1",
+                    "source_type": "notes",
+                    "snippet": "Modular architecture notes.",
+                }
+            ]
+        }
+    )
+    app.open_console_for_live_work = Mock()
+    host = LibraryProductionCSSHarness(app)
+
+    async with host.run_test(size=(140, 40)) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-search", Button).press()
+        await _wait_for_selector(screen, pilot, "#library-rag-query-input")
+        screen._rag_search_state.mode = "search"
+        query_input = screen.query_one("#library-rag-query-input", Input)
+        query_input.value = "architecture"
+        await _wait_for_library_rag_query_ready(screen, pilot, "architecture")
+        query_input.focus()
+        await pilot.press("enter")
+        await _wait_for_selector(screen, pilot, "#library-rag-use-result-0")
+
+        use_btn = screen.query_one("#library-rag-use-result-0", Button)
+        assert not use_btn.has_class("library-rag-result-action")
+        use_btn.press()
+        await pilot.pause()
+        await pilot.pause()
+
+        app.open_console_for_live_work.assert_called_once()
+        kwargs = app.open_console_for_live_work.call_args.kwargs
+        assert "Architecture Spec" in str(kwargs.get("title", "")) or (
+            "Architecture Spec" in str(kwargs)
+        )

@@ -41,7 +41,6 @@ LAB_SERVER_SOURCES: tuple[tuple[str, str], ...] = (
     ("ollama_server_process", "Ollama"),
     ("vllm_server_process", "vLLM"),
     ("onnx_server_process", "ONNX"),
-    ("transformers_server_process", "Transformers"),
     ("mlx_server_process", "MLX-LM"),
 )
 
@@ -86,12 +85,18 @@ def read_server_rows(app: Any) -> tuple[LabServerRow, ...]:
             attributes read as stopped, since the app may not have set them.
 
     Returns:
-        One row per entry in :data:`LAB_SERVER_SOURCES`, in that order.
+        One row per entry in :data:`LAB_SERVER_SOURCES`, plus a static stopped
+        row for Transformers (model-list only; no managed server subprocess).
     """
-    return tuple(
+    rows = [
         LabServerRow(name=name, running=_is_running(getattr(app, attribute, None)))
         for attribute, name in LAB_SERVER_SOURCES
-    )
+    ]
+    # Transformers pane is model-list only (no managed subprocess in
+    # SERVER_PROCESS_ATTRS); emit a static stopped row without adding an
+    # app-attribute lookup.
+    rows.insert(-1, LabServerRow(name="Transformers", running=False))
+    return tuple(rows)
 
 
 def servers_chip_text(rows: Sequence[LabServerRow]) -> str:

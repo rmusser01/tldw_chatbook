@@ -11,6 +11,8 @@ import threading
 import time
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, ScrollableContainer, Container
+from textual.css.query import NoMatches
+from textual.message_pump import NoActiveAppError
 from textual.widgets import (
     Label,
     Button,
@@ -455,14 +457,29 @@ class ImprovedDictationWindow(Widget):
 
     def _sync_responsive_layout(self) -> None:
         """Toggle compact layout when the terminal is narrower than 100 columns."""
-        app = getattr(self, "app", None)
-        size = getattr(app, "size", None)
-        width = getattr(size, "width", 0) or 0
-        self.set_class(0 < width < 100, "dictation-narrow")
+        try:
+            width = self.app.size.width
+        except NoActiveAppError:
+            width = 0
+        narrow = 0 < width < 100
+        self.set_class(narrow, "dictation-narrow")
+        if narrow:
+            try:
+                focused = self.app.focused
+                sidebar = self.query_one(".dictation-sidebar")
+                if focused is not None and (
+                    focused is sidebar or sidebar in focused.ancestors
+                ):
+                    self.query_one("#dictation-toggle-btn", Button).focus()
+            except (NoActiveAppError, NoMatches):
+                pass
 
     def _is_text_input_focused(self) -> bool:
         """Return True when focus is in an editable text input."""
-        focused = getattr(getattr(self, "app", None), "focused", None)
+        try:
+            focused = self.app.focused
+        except NoActiveAppError:
+            return False
         if isinstance(focused, Input):
             return True
         if isinstance(focused, TextArea) and not focused.read_only:

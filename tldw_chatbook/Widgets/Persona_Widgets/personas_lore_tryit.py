@@ -19,6 +19,8 @@ _POSITION_LABELS = {
 }
 
 LORE_TRYIT_TOGGLE_LABEL = "Try it — injection preview"
+_LORE_TRYIT_COLLAPSED_LABEL = "▸ Try it — injection preview"
+_LORE_TRYIT_EXPANDED_LABEL = "▾ Try it — injection preview"
 
 
 class LoreTryItRunRequested(Message):
@@ -81,7 +83,7 @@ class PersonasLoreTryItWidget(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Button(
-            f"▸ {LORE_TRYIT_TOGGLE_LABEL}",
+            _LORE_TRYIT_COLLAPSED_LABEL,
             id="personas-lore-tryit-toggle",
             classes="console-action-subdued",
             tooltip="Expand or collapse the world book injection preview.",
@@ -110,7 +112,7 @@ class PersonasLoreTryItWidget(Vertical):
         self.query_one("#personas-lore-tryit-body").display = True
         self.query_one(
             "#personas-lore-tryit-toggle", Button
-        ).label = f"▾ {LORE_TRYIT_TOGGLE_LABEL}"
+        ).label = _LORE_TRYIT_EXPANDED_LABEL
 
     def collapse(self) -> None:
         """Hide the collapsible preview body, handing focus back to the toggle if needed."""
@@ -119,7 +121,7 @@ class PersonasLoreTryItWidget(Vertical):
         had_focus = focused is not None and (focused is body or body in focused.ancestors)
         body.display = False
         toggle = self.query_one("#personas-lore-tryit-toggle", Button)
-        toggle.label = f"▸ {LORE_TRYIT_TOGGLE_LABEL}"
+        toggle.label = _LORE_TRYIT_COLLAPSED_LABEL
         if had_focus:
             toggle.focus()
 

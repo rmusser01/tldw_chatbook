@@ -658,3 +658,42 @@ $ds-writing-modal-height: 88%;
     height: $ds-height-auto;
     max-height: $ds-size-16;
 }
+
+/* WF9: shared Dictionary & Lore form rows (moved out of widget BUNDLED_CSS so
+   they stay lazy in screen_feature_roleplay.tcss with zero bare-type rules). */
+.personas-work-form-row {
+    height: $ds-height-auto;
+    align-vertical: middle;
+}
+
+.personas-work-form-row .personas-work-form-label {
+    width: $ds-width-auto;
+    margin-right: $ds-space-1;
+}
+
+.personas-work-form-row .personas-work-form-control {
+    width: $ds-width-fill;
+    min-width: $ds-size-5;
+    margin-right: $ds-space-1;
+}
+
+.personas-work-form-row .personas-work-form-switch {
+    width: $ds-width-auto;
+    height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0;
+    margin-right: $ds-space-1;
+}
+
+.personas-work-form-row .personas-work-form-btn {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+    margin-right: $ds-space-1;
+}
+
+.personas-work-field-label {
+    width: $ds-width-auto;
+    height: $ds-size-1;
+    color: $ds-text-muted;
+}

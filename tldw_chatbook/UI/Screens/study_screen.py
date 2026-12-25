@@ -1487,7 +1487,7 @@ class StudyScreen(BaseAppScreen):
         for selector in candidates:
             try:
                 target = self.query_one(selector)
-            except Exception:
+            except NoMatches:
                 continue
             if target.display and not target.disabled and target.can_focus:
                 target.focus()

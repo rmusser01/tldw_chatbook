@@ -1650,52 +1650,16 @@ class VllmSetupView(VerticalScroll):
         if self._rendering:
             return
         input_contracts = {
-            "vllm-profile-name": (
-                "profile_name",
-                None,
-                "vllm-profile-name-help",
-            ),
-            "vllm-python-environment": (
-                "python_environment",
-                "python_environment",
-                "vllm-python-environment-help",
-            ),
-            "vllm-hf-model": (
-                "hugging_face_model",
-                "model_value",
-                "vllm-model-help",
-            ),
-            "vllm-local-model-directory": (
-                "local_model_directory",
-                "model_value",
-                "vllm-model-help",
-            ),
-            "vllm-bind-address": (
-                "bind_address",
-                "bind_address",
-                "vllm-bind-address-help",
-            ),
-            "vllm-existing-server-url": (
-                "existing_server_url",
-                "existing_server_url",
-                "vllm-existing-server-url-help",
-            ),
+            "vllm-profile-name": ("profile_name", None, "vllm-profile-name-help"),
+            "vllm-python-environment": ("python_environment", "python_environment", "vllm-python-environment-help"),
+            "vllm-hf-model": ("hugging_face_model", "model_value", "vllm-model-help"),
+            "vllm-local-model-directory": ("local_model_directory", "model_value", "vllm-model-help"),
+            "vllm-bind-address": ("bind_address", "bind_address", "vllm-bind-address-help"),
+            "vllm-existing-server-url": ("existing_server_url", "existing_server_url", "vllm-existing-server-url-help"),
             "vllm-port": ("port", "port", "vllm-port-help"),
-            "vllm-tensor-parallel-size": (
-                "tensor_parallel_size",
-                "tensor_parallel_size",
-                "vllm-tensor-parallel-size-help",
-            ),
-            "vllm-maximum-model-length": (
-                "maximum_model_length",
-                "maximum_model_length",
-                "vllm-maximum-model-length-help",
-            ),
-            "vllm-gpu-memory-utilization": (
-                "gpu_memory_utilization",
-                "gpu_memory_utilization",
-                "vllm-gpu-memory-utilization-help",
-            ),
+            "vllm-tensor-parallel-size": ("tensor_parallel_size", "tensor_parallel_size", "vllm-tensor-parallel-size-help"),
+            "vllm-maximum-model-length": ("maximum_model_length", "maximum_model_length", "vllm-maximum-model-length-help"),
+            "vllm-gpu-memory-utilization": ("gpu_memory_utilization", "gpu_memory_utilization", "vllm-gpu-memory-utilization-help"),
         }
         contract = input_contracts.get(event.input.id or "")
         if contract is None:

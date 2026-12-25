@@ -16,14 +16,18 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, MutableMapping
+from dataclasses import replace
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from loguru import logger
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches, QueryError
 from textual.widgets import (
     Button,
     Checkbox,
@@ -74,9 +78,11 @@ from tldw_chatbook.Provider_Contract.sampling_params import (
     validate_sampling_params,
 )
 from tldw_chatbook.provider_registry import RECORDS_BY_KEY
+from tldw_chatbook.app_services import read_workspace_registry
 from tldw_chatbook.config import save_settings_to_cli_config
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.base_db import run_owned_db_call
+from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID
 from tldw_chatbook.Widgets.state_checkbox import StateCheckbox
 from tldw_chatbook.Widgets.status_line import set_status_line
 
@@ -310,14 +316,20 @@ class AgentsSettingsPanel(Vertical):
             classes="settings-detail-row",
             markup=False,
         )
-        with Horizontal(id="agents-section-nav", classes="settings-input-row"):
+        with Horizontal(
+            id="agents-section-nav",
+            classes="settings-input-row settings-agents-section-nav",
+        ):
             yield Button("Routing", id="agents-jump-routing-button", compact=True)
             yield Button("Presets", id="agents-jump-presets-button", compact=True)
             yield Button(
                 "Review Team", id="agents-jump-review-button", compact=True
             )
-        yield ListView(id="agents-definition-list")
-        with VerticalScroll(id="agents-form"):
+        yield ListView(
+            id="agents-definition-list",
+            classes="settings-agents-definition-list",
+        )
+        with VerticalScroll(id="agents-form", classes="settings-agents-form"):
             with Horizontal(classes="settings-input-row"):
                 yield StateCheckbox(
                     "Full agent tools",
@@ -747,9 +759,9 @@ class AgentsSettingsPanel(Vertical):
         if not app_config:
             return False
         tools_section = app_config.get("tools")
-        if isinstance(tools_section, Mapping):
-            return full_agent_tools_enabled(tools_section)
-        return full_agent_tools_enabled()
+        return full_agent_tools_enabled(
+            tools_section if isinstance(tools_section, Mapping) else {}
+        )
 
     def _load_prerequisites(self) -> None:
         """Populate the Full agent tools toggle and sub-agent budget summary."""
@@ -793,7 +805,7 @@ class AgentsSettingsPanel(Vertical):
             return
         try:
             banner = self.query_one("#agents-readiness-banner", Static)
-        except Exception:
+        except (NoMatches, QueryError):
             return
         app_config = self._app_config()
         if full_tools is None:
@@ -835,13 +847,22 @@ class AgentsSettingsPanel(Vertical):
         # 3. Workspace write authority hint
         ws_name = ""
         ws_folders = 0
-        ws_mgr = getattr(self._app_instance, "workspace_manager", None)
-        if ws_mgr is not None:
-            active_ws = getattr(ws_mgr, "active_workspace", None)
+        registry = read_workspace_registry(self._app_instance)
+        if registry is not None:
+            try:
+                active_ws = registry.get_active_workspace()
+            except Exception:
+                active_ws = None
             if active_ws is not None:
-                ws_name = str(getattr(active_ws, "name", "") or "").strip()
-                bindings = getattr(active_ws, "folder_bindings", None) or ()
-                ws_folders = len(bindings)
+                ws_name = str(active_ws.name or "").strip()
+                ws_id = active_ws.workspace_id
+                if ws_id and ws_id != DEFAULT_WORKSPACE_ID:
+                    try:
+                        ws_folders = len(registry.list_folder_bindings(ws_id)) + len(
+                            registry.list_ssh_bindings(ws_id)
+                        )
+                    except Exception:
+                        ws_folders = 0
         if ws_name and ws_folders > 0:
             ws_text = f"{ws_name} ({ws_folders} folder{'s' if ws_folders != 1 else ''})"
         elif ws_name:
@@ -861,10 +882,10 @@ class AgentsSettingsPanel(Vertical):
             {"tools": {FULL_AGENT_TOOLS_GATE_KEY: bool(enabled)}}
         )
         if ok:
-            app_config = getattr(self._app_instance, "app_config", None)
-            if isinstance(app_config, dict):
+            app_config = self._app_config()
+            if isinstance(app_config, MutableMapping):
                 tools_section = app_config.get("tools")
-                if not isinstance(tools_section, dict):
+                if not isinstance(tools_section, MutableMapping):
                     tools_section = {}
                     app_config["tools"] = tools_section
                 tools_section[FULL_AGENT_TOOLS_GATE_KEY] = bool(enabled)
@@ -1081,7 +1102,7 @@ class AgentsSettingsPanel(Vertical):
         self._pending_delete_id = None
         try:
             self.query_one("#agents-delete-button", Button).label = "Delete"
-        except Exception:
+        except (NoMatches, QueryError):
             pass
 
     def _clear_form(self) -> None:
@@ -1527,6 +1548,8 @@ class AgentsSettingsPanel(Vertical):
                 warning.update(msg)
                 return msg
             values["max_live_subagents"] = parsed_live
+        else:
+            values["max_live_subagents"] = DEFAULT_MAX_LIVE_SUBAGENTS_UI
         raw_child_wall = self.query_one(
             "#agents-child-wall-seconds-input", Input
         ).value.strip()
@@ -1540,16 +1563,18 @@ class AgentsSettingsPanel(Vertical):
                 warning.update(msg)
                 return msg
             values["child_max_wall_seconds"] = parsed_wall
+        else:
+            values["child_max_wall_seconds"] = DEFAULT_CHILD_MAX_WALL_SECONDS_UI
         if not problems:
             values["spawn_override_allowlist"] = entries
         note = None
         if not save_settings_to_cli_config({"agents": values}):
             note = "Could not write the [agents] routing keys to config.toml."
         else:
-            app_config = getattr(self._app_instance, "app_config", None)
-            if isinstance(app_config, dict):
+            app_config = self._app_config()
+            if isinstance(app_config, MutableMapping):
                 agents_section = app_config.get("agents")
-                if not isinstance(agents_section, dict):
+                if not isinstance(agents_section, MutableMapping):
                     agents_section = {}
                     app_config["agents"] = agents_section
                 agents_section.update(values)
@@ -1634,19 +1659,30 @@ class AgentsSettingsPanel(Vertical):
 
         # Optionally create or update the 'implementer' preset routed to this local model.
         preset_note = ""
-        if bool(self.query_one("#agents-quick-create-implementer", Checkbox).value):
-            implementer = AgentDefinition(
-                name="implementer",
-                description=_IMPLEMENTER_DESCRIPTION,
-                instructions=_IMPLEMENTER_INSTRUCTIONS,
-                tool_allowlist=_IMPLEMENTER_TOOL_ALLOWLIST,
-                model=model,
-                enabled=True,
-                provider=provider,
-            )
+        if (
+            self._runs_db is not None
+            and bool(self.query_one("#agents-quick-create-implementer", Checkbox).value)
+        ):
             existing = next(
                 (row for row in self._rows if row["name"] == "implementer"), None
             )
+            if existing is None:
+                implementer = AgentDefinition(
+                    name="implementer",
+                    description=_IMPLEMENTER_DESCRIPTION,
+                    instructions=_IMPLEMENTER_INSTRUCTIONS,
+                    tool_allowlist=_IMPLEMENTER_TOOL_ALLOWLIST,
+                    model=model,
+                    enabled=True,
+                    provider=provider,
+                )
+            else:
+                implementer = replace(
+                    definition_from_row(existing),
+                    provider=provider,
+                    model=model,
+                    enabled=True,
+                )
             try:
                 if existing is None:
                     self._runs_db.create_agent_definition(implementer)
@@ -1670,9 +1706,7 @@ class AgentsSettingsPanel(Vertical):
         self._set_status(
             f"Quick setup applied: {provider} / {model} (Full agent tools On{preset_note})."
         )
-        if self._endpoint_prober is not None or isinstance(
-            self._app_config().get("general"), Mapping
-        ):
+        if self._endpoint_prober is not None:
             self.run_worker(
                 self._probe_live_endpoints(),
                 name="agents-routing-probe",
@@ -1728,11 +1762,28 @@ class AgentsSettingsPanel(Vertical):
         return f"{label} -> {target.provider} / {target.model} — configured (unverified)"
 
     @staticmethod
+    def _is_loopback_url(base_url: str) -> bool:
+        """Return True when ``base_url`` targets localhost or a loopback IP."""
+        if not base_url:
+            return False
+        parsed = urlparse(base_url if "://" in base_url else f"http://{base_url}")
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            return False
+        if host in {"localhost", "0.0.0.0"} or host.endswith(".localhost"):
+            return True
+        try:
+            return ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    @staticmethod
     async def _default_probe_endpoint(provider: str, base_url: str) -> tuple[bool, str]:
         """Bounded non-blocking HTTP reachability check for a local endpoint."""
         import httpx
 
         root = base_url.rstrip("/")
+        probe_urls: tuple[str, ...]
         if provider in {"ollama", "local_ollama"}:
             probe_urls = (
                 f"{root}/api/tags" if not root.endswith("/v1") else f"{root}/models",
@@ -1742,6 +1793,16 @@ class AgentsSettingsPanel(Vertical):
             probe_urls = (f"{root}/models",)
         else:
             probe_urls = (f"{root}/v1/models", f"{root}/models")
+        if not AgentsSettingsPanel._is_loopback_url(base_url):
+            from tldw_chatbook.Utils.egress import (
+                EgressBlockedError,
+                check_url_or_raise_async,
+            )
+
+            try:
+                await check_url_or_raise_async(probe_urls[0])
+            except EgressBlockedError as exc:
+                return False, f"blocked by egress policy ({base_url}: {exc.reason})"
         last_error = "unreachable"
         try:
             async with httpx.AsyncClient(
@@ -1751,8 +1812,10 @@ class AgentsSettingsPanel(Vertical):
                 for url in probe_urls:
                     try:
                         resp = await client.get(url)
-                        if resp.status_code < 500:
+                        if 200 <= resp.status_code < 300:
                             return True, f"reachable ({base_url}, HTTP {resp.status_code})"
+                        if resp.status_code in (401, 403):
+                            return False, f"auth required ({base_url}, HTTP {resp.status_code})"
                         last_error = f"HTTP {resp.status_code}"
                     except httpx.HTTPError as exc:
                         last_error = type(exc).__name__
@@ -1806,8 +1869,9 @@ class AgentsSettingsPanel(Vertical):
             record = RECORDS_BY_KEY.get(frozen.execution_provider) or RECORDS_BY_KEY.get(
                 provider_config_key(frozen.provider)
             )
+            is_loopback = self._is_loopback_url(frozen.base_url or "")
             is_local = bool(
-                split_custom_endpoint_id(frozen.provider)
+                (split_custom_endpoint_id(frozen.provider) and is_loopback)
                 or (record is not None and record.classification == "local")
             )
             if not is_local or not frozen.base_url:

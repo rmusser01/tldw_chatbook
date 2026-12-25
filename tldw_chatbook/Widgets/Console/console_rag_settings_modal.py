@@ -15,6 +15,7 @@ from typing import Any, Sequence
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches, QueryError
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
@@ -204,7 +205,7 @@ class ConsoleRagSettingsModal(
             return
         try:
             self.query_one("#console-rag-settings-query", Input).focus()
-        except Exception:
+        except (NoMatches, QueryError):
             return
 
     def __init__(

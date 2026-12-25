@@ -773,8 +773,34 @@ $ds-writing-modal-height: 88%;
     width: auto;
 }
 
+/* Narrow viewports (`width < 100`, e.g. 80x24): narrow the left Catalog rail
+   while Inspector is ephemerally collapsed so Detail keeps >= 45 cols, and
+   stack the create-target mini-form vertically so inputs remain usable. */
+.evals-narrow .evals-narrow-rail {
+    min-width: $ds-size-22 !important;
+    max-width: $ds-size-24 !important;
+}
+
+.evals-narrow #evals-bench-create-target-form,
+#evals-bench-editor.evals-editor-narrow #evals-bench-create-target-form {
+    layout: vertical;
+    height: auto;
+}
+
+.evals-narrow #evals-bench-create-target-form > Input,
+#evals-bench-editor.evals-editor-narrow #evals-bench-create-target-form > Input {
+    width: $ds-width-full;
+    margin-right: $ds-space-0;
+    margin-bottom: $ds-space-1;
+}
+
 #evals-skill-eval-panel {
     height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+#evals-skill-eval-panel .evals-skill-eval-panel-scroll {
+    height: $ds-height-full;
     min-height: $ds-size-0;
 }
 

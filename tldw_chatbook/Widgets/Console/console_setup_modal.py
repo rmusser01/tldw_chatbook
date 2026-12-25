@@ -28,10 +28,13 @@ from typing import Any, ClassVar
 
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.actions import SkipAction
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenStackError
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.css.query import NoMatches, QueryError
+from textual.dom import NoScreen
 from textual.events import Key, Resize
+from textual.message_pump import NoActiveAppError
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_onboarding_state import (
@@ -44,6 +47,7 @@ from tldw_chatbook.Chat.console_onboarding_state import (
     ConsoleDetectedServerAction,
     ConsoleEnvKeyAction,
     ConsoleReadyProviderAction,
+    ConsoleReadyProviderChoice,
     ConsoleSetupCardState,
     ConsoleSetupStep,
     build_console_ready_provider_action,
@@ -72,6 +76,13 @@ CONSOLE_SETUP_MODAL_NOTES_WORKBENCH_ACTION = "write-note-library"
 CONSOLE_SETUP_MODAL_ENV_KEY_ACTION_ID = "console-setup-modal-env-key-action"
 _DEFAULT_ACTION_LABEL = "Choose model"
 _DEFAULT_ACTION_TOOLTIP = "Choose the provider and model for this Console session."
+LOCAL_DISCOVERY_PORTS_LABEL = (
+    "Ollama (:11434), LM Studio (:1234), llama.cpp (:8080/:9099), vLLM (:8000)"
+)
+_LOOK_AGAIN_NONE_TOOLTIP = (
+    f"Checked localhost {LOCAL_DISCOVERY_PORTS_LABEL}. "
+    "Start a server and try again, or choose Set up provider."
+)
 
 #: TASK-2154.8 (FR-09): one informational toast per blocking episode when the
 #: user types while the composer is locked. Not per keystroke -- a toast on
@@ -452,7 +463,7 @@ class ConsoleSetupModal(Vertical):
         detected.display = self.is_blocking and self._detected_action is not None
         try:
             look_again = self.query_one(f"#{CONSOLE_SETUP_MODAL_LOOK_AGAIN_ID}", Button)
-        except Exception:
+        except (NoMatches, QueryError):
             return
         look_again.display = self.is_blocking and self._detected_action is None
         if self._local_discovery_scanning:
@@ -462,11 +473,7 @@ class ConsoleSetupModal(Vertical):
         elif self._local_discovery_checked_none:
             look_again.label = "Look again — none found"
             look_again.disabled = False
-            look_again.tooltip = (
-                "Checked localhost Ollama (:11434), LM Studio (:1234), "
-                "llama.cpp (:8080/:9099), vLLM (:8000). Start a server and try "
-                "again, or choose Set up provider."
-            )
+            look_again.tooltip = _LOOK_AGAIN_NONE_TOOLTIP
         else:
             look_again.label = "Look again for a local server"
             look_again.disabled = False
@@ -518,7 +525,7 @@ class ConsoleSetupModal(Vertical):
             return
         try:
             screen = self.screen
-        except Exception:
+        except (NoScreen, NoActiveAppError, ScreenStackError):
             return
         config_getter = getattr(screen, "_provider_readiness_app_config", None)
         display_getter = getattr(screen, "_active_console_provider_model_display", None)
@@ -552,7 +559,7 @@ class ConsoleSetupModal(Vertical):
             button = self.query_one(
                 f"#{CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID}", Button
             )
-        except Exception:
+        except (NoMatches, QueryError):
             return
         new_label = self._ready_provider_action_label()
         if str(button.label) != new_label:
@@ -569,7 +576,9 @@ class ConsoleSetupModal(Vertical):
         """Return a concise comma-separated list of ready provider display names."""
         if self._ready_provider_action is None:
             return ""
-        providers = self._ready_provider_action.providers
+        providers: tuple[ConsoleReadyProviderChoice, ...] = (
+            self._ready_provider_action.providers
+        )
         if not providers:
             return ""
         shown = ", ".join(choice.display_name for choice in providers[:3])
@@ -583,7 +592,7 @@ class ConsoleSetupModal(Vertical):
         names = self._ready_provider_names_brief() if self.is_blocking else ""
         try:
             subtitle = self.query_one("#console-setup-modal-subtitle", Static)
-        except Exception:
+        except (NoMatches, QueryError):
             subtitle = None
         if subtitle is not None:
             desired_subtitle = (
@@ -596,7 +605,7 @@ class ConsoleSetupModal(Vertical):
                 subtitle.update(desired_subtitle)
         try:
             step_one = self.query_one("#console-setup-step-1", Static)
-        except Exception:
+        except (NoMatches, QueryError):
             return
         step = self._step_at(1)
         base_text = self._step_text(1, step)
@@ -623,28 +632,21 @@ class ConsoleSetupModal(Vertical):
     def _open_ready_provider_switcher(self) -> None:
         """Open Switch model from the blocking setup card."""
         from tldw_chatbook.UI.Console_Modules.model_switcher import (
-            _open_switcher,
             open_setup_card_switcher,
         )
 
         try:
             screen = self.screen
-        except Exception:
+        except (NoScreen, NoActiveAppError, ScreenStackError):
             return
         if callable(getattr(screen, "_owns_console_screen_stack", None)):
-            providers = (
+            providers: tuple[ConsoleReadyProviderChoice, ...] = (
                 self._ready_provider_action.providers
                 if self._ready_provider_action is not None
                 else ()
             )
-            if len(providers) == 1:
-                _open_switcher(
-                    screen,
-                    query=f"{providers[0].display_name} ",
-                    card=True,
-                )
-            else:
-                open_setup_card_switcher(screen)
+            query = f"{providers[0].display_name} " if len(providers) == 1 else ""
+            open_setup_card_switcher(screen, query=query)
         else:
             self.post_message(
                 WorkbenchActionRequested(

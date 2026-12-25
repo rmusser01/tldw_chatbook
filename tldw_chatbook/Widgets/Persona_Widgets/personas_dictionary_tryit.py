@@ -60,6 +60,8 @@ def word_diff(original: str, processed: str) -> tuple[Text, Text]:
 
 
 DICT_TRYIT_TOGGLE_LABEL = "Try it — substitution preview"
+_DICT_TRYIT_COLLAPSED_LABEL = "▸ Try it — substitution preview"
+_DICT_TRYIT_EXPANDED_LABEL = "▾ Try it — substitution preview"
 
 
 class DictionaryTryItRunRequested(Message):
@@ -118,7 +120,7 @@ class PersonasDictionaryTryItWidget(Vertical):
 
     def compose(self) -> ComposeResult:
         yield Button(
-            f"▸ {DICT_TRYIT_TOGGLE_LABEL}",
+            _DICT_TRYIT_COLLAPSED_LABEL,
             id="personas-dict-tryit-toggle",
             classes="console-action-subdued",
             tooltip="Expand or collapse the dictionary substitution preview.",
@@ -148,7 +150,7 @@ class PersonasDictionaryTryItWidget(Vertical):
         self.query_one("#personas-dict-tryit-body").display = True
         self.query_one(
             "#personas-dict-tryit-toggle", Button
-        ).label = f"▾ {DICT_TRYIT_TOGGLE_LABEL}"
+        ).label = _DICT_TRYIT_EXPANDED_LABEL
 
     def collapse(self) -> None:
         """Hide the collapsible preview body, handing focus back to the toggle if needed."""
@@ -157,7 +159,7 @@ class PersonasDictionaryTryItWidget(Vertical):
         had_focus = focused is not None and (focused is body or body in focused.ancestors)
         body.display = False
         toggle = self.query_one("#personas-dict-tryit-toggle", Button)
-        toggle.label = f"▸ {DICT_TRYIT_TOGGLE_LABEL}"
+        toggle.label = _DICT_TRYIT_COLLAPSED_LABEL
         if had_focus:
             toggle.focus()
 

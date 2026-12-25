@@ -759,7 +759,7 @@ class ConsoleToolsInspectorSection(RecomposeCaptureGuard, Vertical):
                 )
                 banner.tooltip = escape_markup(banner_text) if banner_text else None
                 if not banner_text:
-                    banner.styles.display = "none"
+                    banner.display = False
                 yield banner
 
                 with HorizontalGroup(

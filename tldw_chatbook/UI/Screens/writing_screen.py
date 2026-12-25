@@ -514,16 +514,14 @@ class WritingScreen(BaseAppScreen):
             )
         try:
             agent = self._agent_widget()
+            agent.set_project_available(bool(self._projects))
             composer = agent.query_one("#writing-agent-composer", Input)
             if not self._projects:
                 composer.placeholder = "Create a project to ask the assistant…"
-                composer.disabled = True
             elif not self.session_state.scene_id:
                 composer.placeholder = "Open a scene to ask about it…"
-                composer.disabled = getattr(agent, "_block_reason", None) is not None
             else:
                 composer.placeholder = "Ask about this scene…"
-                composer.disabled = getattr(agent, "_block_reason", None) is not None
         except NoMatches:
             pass
 
@@ -630,7 +628,7 @@ class WritingScreen(BaseAppScreen):
         self._command_state = False
         self._close_leader_if_open()
         panes: list[tuple[Any, Any]] = []
-        if self._is_outline_visible():
+        if self._is_outline_visible() and bool(self._projects):
             try:
                 outline = self._outline_widget()
                 panes.append((outline, outline))

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock
 
 import pytest
 from textual.widgets import Button, Input, Select, Static, Switch, TabbedContent, TextArea
@@ -28,11 +27,7 @@ from tldw_chatbook.Chat.console_live_work import (
     console_setup_staged_receipt,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-from tldw_chatbook.UI.Screens.personas_screen import (
-    PersonasScreen,
-    _DEMAND_CENTER_VIEW_ROOTS,
-    _DEMAND_CENTER_VIEW_SLOTS,
-)
+from tldw_chatbook.UI.Screens.personas_screen import _DEMAND_CENTER_VIEW_SLOTS
 from tldw_chatbook.Widgets.Persona_Widgets.personas_dictionary_detail import (
     PersonasDictionaryDetailWidget,
 )
@@ -326,7 +321,7 @@ async def test_wf9_04_ctrl_s_saves_dictionary_and_lore_and_footer_hints_are_trut
         screen.query_one("#personas-library-rows", RoleplayItemList).focus()
         await pilot.pause()
         rendered_on_list = screen._shortcut_context().render().lower()
-        assert "ctrl+s save" in rendered_on_list
+        assert "ctrl+s save" not in rendered_on_list
         assert "space toggle" in rendered_on_list
 
         screen.query_one("#personas-dict-tabs", TabbedContent).active = "personas-dict-tab-settings"

@@ -23,7 +23,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
-from textual.events import DescendantFocus, Key, Resize
+from textual.events import DescendantFocus, Key, MouseDown, Resize
 from textual.message import Message
 from textual.widgets import Button, DataTable, Input, Select, Static
 
@@ -914,34 +914,21 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
                 "the chat bridge. Does not affect Hub tool tests."
             ),
         )
-        # task-2242/task-32285: the kill switch's blast radius is stated
-        # persistently, not just in the tooltip -- it gates BUILT-IN tools
-        # too (see `_kill_switch_label()`), which "tool calls in chat"
-        # alone does not tell the user. The old copy named only
-        # calculator/date-time; the switch's real reach is every chat
-        # tool call, including the file/note built-ins
-        # (`_GATEABLE_BUILTINS`, `Agents/tool_catalog.py`) and local
-        # workspace tools (`LocalToolProvider`'s own kill-switch check
-        # reads the same `service.get_kill_switch()` this button drives).
+        # task-2242/task-32285: persist kill-switch blast radius (built-in + workspace tools).
         yield Static(
             "Also blocks the app's own built-in tools (calculator, "
             "date/time, file and note tools).",
             id="mcp-perm-kill-switch-hint",
             markup=False,
         )
-        # Task 4 (MCP Hub Phase 6): free-text matrix filter -- no
-        # constructor `value=`, so mounting this Input never fires a
-        # spurious `Input.Changed` echo (see `on_input_changed()`'s own
-        # docstring below for why no mount-echo guard is needed here,
-        # unlike the filter Select in `mcp_tools_mode.py`).
+        # Task 4: no constructor value= so mounting never fires a spurious Input.Changed echo.
         yield Input(placeholder="Filter tool or server…", id="mcp-perm-filter-text")
         table = MCPPermissionsTable(id="mcp-perm-table")
         table.cursor_type = "row"
         yield table
         yield Static("", id="mcp-perm-preview", markup=False)
         yield Static(_LEGEND_TEXT, id="mcp-perm-legend", markup=False)
-        # TASK-18928: suggestion review (approval-history mining). The whole
-        # section hides while there is nothing to review -- no dead chrome.
+        # TASK-18928: hide suggestion review while empty.
         suggestions_label = Static("", id="mcp-perm-suggestions-label", markup=False)
         suggestions_label.display = False
         yield suggestions_label
@@ -952,13 +939,7 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         suggestions_hint = Static("", id="mcp-perm-suggestions-hint", markup=False)
         suggestions_hint.display = False
         yield suggestions_hint
-        # T8: dedicated slot container for the server-source governance
-        # listing -- mirrors `MCPToolsMode`'s own
-        # `#mcp-tools-filter-server-slot` pattern (a persistent empty
-        # container that `update_server_profiles()` remove+remounts into),
-        # so the section can be entirely ABSENT (not merely hidden) for
-        # local/builtin sources without `compose()` itself needing to know
-        # the source.
+        # T8: slot container for server-source governance listing.
         yield Vertical(id="mcp-perm-server-profiles-slot")
 
     async def on_mount(self) -> None:
@@ -968,11 +949,7 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         suggestions_table.add_columns("Server / tool", "Approvals", "Status")
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:
-        """Reveal the focused descendant after its layout settles.
-
-        Args:
-            event: Textual notification that a descendant received focus.
-        """
+        """Reveal the focused descendant after its layout settles."""
         if getattr(event.widget, "id", None) != "mcp-perm-table":
             self._keep_top_on_initial_focus = False
         self.call_after_refresh(self.reveal_focused_control)
@@ -981,13 +958,12 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         """Release initial top-pin once the user actively navigates inside."""
         self._keep_top_on_initial_focus = False
 
-    def on_resize(self, event: Resize) -> None:
-        """Refit the table and reveal focus after the new viewport is laid out.
-
-        Args:
-            event: Canvas resize notification, allowed to propagate.
-        """
+    def on_mouse_down(self, event: MouseDown) -> None:
+        """Release initial top-pin on user pointer interaction."""
         self._keep_top_on_initial_focus = False
+
+    def on_resize(self, event: Resize) -> None:
+        """Refit the table and reveal focus after the new viewport is laid out."""
         self.call_after_refresh(self._reflow_table)
         self.call_after_refresh(self.reveal_focused_control)
 
@@ -1193,7 +1169,7 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
             if extra_line:
                 legend_text = f"{legend_text}\n{extra_line}"
         self.query_one("#mcp-perm-legend", Static).update(legend_text)
-        if not self._initial_scroll_reset_done:
+        if rows and not self._initial_scroll_reset_done:
             self._initial_scroll_reset_done = True
             self.scroll_home(animate=False)
             self.call_after_refresh(self.scroll_home, animate=False)
@@ -1656,43 +1632,25 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         self.post_message(self.SuggestionDismissalsClearRequested())
 
     def action_cycle_state(self) -> None:
-        """Cycle the matrix's CURSOR row one Space-press (T2's cycle rules).
-
-        Reads `table.cursor_row`, resolves it back to the `PermRow` it
-        renders (via the row-key map `update_matrix()` last built), and
-        posts `StateCycleRequested` with the next state already computed --
-        the workbench applies it, it never re-derives it.
-        """
+        """Cycle the matrix's cursor row one Space-press via T2 cycle rules."""
         suggestions_table = self.query_one("#mcp-perm-suggestions-table", DataTable)
         if getattr(self.screen, "focused", None) is suggestions_table:
             return
         table = self.query_one("#mcp-perm-table", DataTable)
-        if table.row_count == 0:
-            return
-        cursor_row = table.cursor_row
-        if cursor_row < 0:
+        if table.row_count == 0 or table.cursor_row < 0:
             return
         try:
-            row_key, _ = table.coordinate_to_cell_key((cursor_row, 0))
+            row_key, _ = table.coordinate_to_cell_key((table.cursor_row, 0))
         except Exception:
-            # Defensive: a cursor position that doesn't resolve to a live
-            # cell (e.g. a table mid-rebuild) is a no-op, not a crash.
             return
-        key_value = row_key.value
-        if key_value is None:
-            return
-        row = self._rows_by_key.get(str(key_value))
+        row = self._rows_by_key.get(str(row_key.value)) if row_key.value is not None else None
         if row is None:
             return
-        if row.kind == "global":
-            # T2's cycle_global has no Inherit rung -- it never returns
-            # None. `cycle_current` is always a concrete state for the
-            # global row (the workbench always resolves SOME
-            # global_default), but the `or DEFAULT_GLOBAL` fallback keeps
-            # this safe even against a malformed row.
-            new_state: str | None = cycle_global(row.cycle_current or DEFAULT_GLOBAL)
-        else:
-            new_state = cycle_ui_state(row.cycle_current)
+        new_state: str | None = (
+            cycle_global(row.cycle_current or DEFAULT_GLOBAL)
+            if row.kind == "global"
+            else cycle_ui_state(row.cycle_current)
+        )
         self.post_message(
             self.StateCycleRequested(
                 row_kind=row.kind,

@@ -623,14 +623,13 @@ from ...Notes.note_import_plan_models import (
     stored_note_link,
     wikilink_completion_context,
 )
-from ...Widgets.Library.library_notes_sync_roots_canvas import (
-    LibraryNotesSyncRootsCanvas,
-)
+from ...Widgets.Library.library_notes_sync_roots_canvas import LibraryNotesSyncRootsCanvas
 from .canvas_sync import (
     _apply_library_row_toggle,
     _previous_folder_row_above,
     _sync_library_canvas,
 )
+from .library_ux_helpers import clear_notes_filter_draft, focus_notes_sync_roots_control
 from .library_notes_state import LibraryNotesState, notes_state_shim_attr, uses_server_notes_source
 from . import library_notes_sync_attention as notes_sync_attention
 from .library_notes_work_session import (
@@ -6488,13 +6487,6 @@ class LibraryNotesController:
             self.query_one(LibraryNotesAddFromFilesCanvas).focus_first_safe_control()
         except (NoMatches, QueryError):
             pass
-
-    def _focus_library_notes_sync_roots_control(self) -> None:
-        """Focus the primary control after a Manage sync folders recompose."""
-        try:
-            self.query_one(LibraryNotesSyncRootsCanvas).focus_first_safe_control()
-        except (NoMatches, QueryError):
-            pass
     def _focus_library_note_import_control(self) -> None:
         """Land a re-entry to the running import on its progress region.
 
@@ -6557,11 +6549,6 @@ class LibraryNotesController:
         runs once and the Trash's busy reason ("Restore waits…" or "Delete
         forever waits…") clears without the user pressing anything.
         """
-        refresh_count = getattr(
-            self._screen, "_refresh_notes_rail_count_immediately", None
-        )
-        if callable(refresh_count):
-            refresh_count()
         self._refresh_local_source_snapshot()
         self._request_library_notes_tree_initial_load()
         # A writer that was already in flight when the import began owns its
@@ -6704,15 +6691,7 @@ class LibraryNotesController:
             _sync_library_canvas(self, "notes")
             self._push_library_note_import_picker()
             return
-        _sync_library_canvas(
-            self,
-            "notes",
-            then=(
-                self._focus_library_notes_lasting_control
-                if route == "configure"
-                else None
-            ),
-        )
+        _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control if route == "configure" else None)
     @on(LibraryNotesAddFromFilesCanvas.SetupChanged)
     def handle_library_notes_lasting_setup_changed(
         self, event: LibraryNotesAddFromFilesCanvas.SetupChanged
@@ -6808,9 +6787,7 @@ class LibraryNotesController:
             self._library_notes_lasting_origin = None
             self._library_notes_view = "lasting_roots"
             self._apply_library_notes_footer_context()
-            _sync_library_canvas(
-                self, "notes", then=self._focus_library_notes_sync_roots_control
-            )
+            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ActivateRequested)
     async def handle_library_notes_lasting_activate(
         self, event: LibraryNotesAddFromFilesCanvas.ActivateRequested
@@ -6821,9 +6798,7 @@ class LibraryNotesController:
         )
         if self._library_notes_sync_controller.snapshot.phase == "roots":
             self._library_notes_view = "lasting_roots"
-            _sync_library_canvas(
-                self, "notes", then=self._focus_library_notes_sync_roots_control
-            )
+            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ChoiceRequested)
     def handle_library_notes_lasting_choice(
         self, event: LibraryNotesAddFromFilesCanvas.ChoiceRequested
@@ -6876,9 +6851,7 @@ class LibraryNotesController:
             self._library_notes_lasting_origin = None
             self._library_notes_view = "lasting_roots"
             self._apply_library_notes_footer_context()
-            _sync_library_canvas(
-                self, "notes", then=self._focus_library_notes_sync_roots_control
-            )
+            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.DismissRequested)
     async def handle_library_notes_lasting_dismiss(
         self, event: LibraryNotesAddFromFilesCanvas.DismissRequested
@@ -6961,16 +6934,12 @@ class LibraryNotesController:
                 self._library_notes_lasting_origin = "roots"
                 self._library_notes_view = "lasting_add"
                 self._apply_library_notes_footer_context()
-                _sync_library_canvas(
-                    self, "notes", then=self._focus_library_notes_lasting_control
-                )
+                _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control)
         elif event.action in {"migration", "review"}:
             self._library_notes_lasting_origin = "roots"
             self._library_notes_view = "lasting_add"
             self._apply_library_notes_footer_context()
-            _sync_library_canvas(
-                self, "notes", then=self._focus_library_notes_lasting_control
-            )
+            _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control)
             if event.action == "migration":
                 await controller.check_migration(event.root_id)
             else:
@@ -7067,11 +7036,7 @@ class LibraryNotesController:
         self._supersede_library_notes_navigation()
         self._library_notes_lasting_origin = None
         self._library_notes_view = "list"
-        if not self._library_notes_filter:
-            for notes_canvas in self.query("#library-notes-canvas"):
-                clear_draft = getattr(notes_canvas, "clear_filter_draft", None)
-                if callable(clear_draft):
-                    clear_draft()
+        clear_notes_filter_draft(self)
         _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
         return True
     @on(Button.Pressed, "#library-notes-import-back")

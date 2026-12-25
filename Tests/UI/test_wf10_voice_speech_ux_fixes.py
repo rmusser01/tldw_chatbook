@@ -6,7 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 from rich.cells import cell_len
-from textual.app import App
 from textual.widgets import Button, Input, Label, Select, Static, TextArea
 
 from Tests.UI.app_factory import _build_test_app
@@ -238,16 +237,20 @@ async def test_meetings_compact_controls_meters_empty_voiceprint_and_shortcuts(t
         # Shortcuts registered honestly in footer and drive Start -> Pause -> Stop.
         hints = _footer_hints(screen)
         assert "r start/stop" in hints
-        assert "p pause/resume" in hints
+        assert "p pause/resume" not in hints
 
         screen.query_one("#meetings-start", Button).focus()
         await pilot.pause(0.05)
         await pilot.press("r")
         await _wait_until(pilot, lambda: owner.is_active)
+        active_hints = _footer_hints(screen)
+        assert "r start/stop" in active_hints
+        assert "p pause/resume" in active_hints
         await pilot.press("p")
         await _wait_until(pilot, lambda: owner.session.state == "paused")
         await pilot.press("r")
         await _wait_until(pilot, lambda: not owner.is_active)
+        assert "p pause/resume" not in _footer_hints(screen)
 
 
 @pytest.mark.asyncio

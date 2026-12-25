@@ -590,6 +590,11 @@ class PluginsScreen(BaseAppScreen):
         self.query_one("#plugins-search").focus()
 
     def action_plugins_back(self):
+        if (
+            self.browse.entry_action is None
+            and not (self.size.width < 100 and self.browse.details_open)
+        ):
+            return
         self.browse.request_generation += 1
         self.browse.entry_action = None
         self.browse.details_open = False
@@ -833,9 +838,11 @@ class PluginsScreen(BaseAppScreen):
                 location = state.location.strip()
                 if not location:
                     message = "Enter a repository URL or absolute local directory."
-                    self.query_one("#plugins-form-result", Static).update(message)
+                    for widget in self.query("#plugins-form-result").results(Static):
+                        widget.update(message)
                     self._status(message)
-                    self.query_one("#plugins-location", Input).focus()
+                    for widget in self.query("#plugins-location").results(Input):
+                        widget.focus()
                     return
                 if state.entry_action == "import":
                     from ...Plugins.imports import inspect_app_import

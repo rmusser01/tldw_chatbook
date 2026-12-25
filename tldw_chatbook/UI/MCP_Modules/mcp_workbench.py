@@ -4067,10 +4067,7 @@ class MCPWorkbench(Container):
             except Exception:
                 pass
         try:
-            if self._tool_policy_profile_id == "default":
-                canvas.focus_matrix_keeping_top()
-            else:
-                canvas.query_one("#mcp-perm-table", DataTable).focus()
+            canvas.focus_matrix_keeping_top()
         except NoMatches:
             pass
 

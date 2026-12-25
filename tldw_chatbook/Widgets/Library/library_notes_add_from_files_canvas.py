@@ -10,10 +10,10 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from textual import on
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenStackError
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.css.query import NoMatches
+from textual.css.query import NoMatches, QueryError
 from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Checkbox, Input, Static, TextArea
@@ -336,7 +336,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
     def compose(self) -> ComposeResult:
         self.set_class(
             self.snapshot.phase == "review" and self.snapshot.comparison is not None,
-            "has-comparison",
+            "library-notes-has-comparison",
         )
         yield Static(
             self._authority_heading(),
@@ -607,6 +607,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             yield Static(
                 self._review_summary_text(review),
                 id="notes-sync-review-summary",
+                classes="library-notes-sync-review-summary",
                 markup=False,
             )
             # task-32621 AC#3: this pass reads .md/.markdown/.txt only
@@ -618,7 +619,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             yield Static(
                 "Syncs .md, .markdown and .txt only; other files are left alone.",
                 id="notes-sync-review-scope",
-                classes="library-disabled-reason",
+                classes="library-notes-sync-review-scope library-disabled-reason",
                 markup=False,
             )
             if review.stale:
@@ -714,7 +715,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
                     rendered=len(members),
                     total=totals.get((category, effect), len(members)),
                 ),
-                classes="notes-sync-review-group-heading destination-section",
+                classes="library-notes-sync-review-group-heading notes-sync-review-group-heading destination-section",
                 markup=False,
             )
             for run in uniform_runs(tuple(members), key=self._run_key):
@@ -734,7 +735,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
                     self._run_summary(run),
                     dom_token=str(run[0][0]),
                     id_prefix="notes-sync-run",
-                    classes="notes-sync-run",
+                    classes="library-notes-sync-run notes-sync-run",
                 ):
                     for index, row in run:
                         yield from self._compose_review_row(index, row)
@@ -780,12 +781,12 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             id=f"notes-sync-review-row-{index}",
             classes="library-notes-sync-review-row"
             + (" -plain library-notes-sync-review-plain" if plain else "")
-            + (" has-open-comparison" if expanded else ""),
+            + (" library-notes-has-open-comparison" if expanded else ""),
         )
         with review_row:
             yield Static(
                 self._review_row_line(row),
-                classes="notes-sync-review-line",
+                classes="library-notes-sync-review-line notes-sync-review-line",
                 markup=False,
             )
             yield from self._compose_review_row_body(index, row)
@@ -804,7 +805,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             yield Static(
                 row.conflict_title,
                 id=f"notes-sync-conflict-title-{index}",
-                classes="notes-sync-conflict-title",
+                classes="library-notes-sync-conflict-title notes-sync-conflict-title",
                 markup=False,
             )
             yield ReviewActionButton(
@@ -916,7 +917,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
                     read_only=True,
                     show_cursor=False,
                     id=f"notes-sync-comparison-diff-{index}",
-                    classes="notes-sync-comparison-diff",
+                    classes="library-notes-sync-comparison-diff notes-sync-comparison-diff",
                 )
                 yield ReviewActionButton(
                     "Return to choices",
@@ -1406,7 +1407,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
         if self.is_attached:
             try:
                 focused_before = self.screen.focused
-            except Exception:
+            except (ScreenStackError, NoMatches, QueryError):
                 focused_before = None
         restore_phase_focus = (
             previous_phase != snapshot.phase
@@ -1419,7 +1420,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
         ) and self._focus_owned_by_canvas_or_stranded(focused_before)
         self.set_class(
             snapshot.phase == "review" and snapshot.comparison is not None,
-            "has-comparison",
+            "library-notes-has-comparison",
         )
         self.refresh(recompose=True)
         self._schedule_conflict_focus_request()
@@ -1458,7 +1459,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             return
         try:
             focused = self.screen.focused
-        except Exception:
+        except (ScreenStackError, NoMatches, QueryError):
             return
         if (
             focused is not None
@@ -1478,7 +1479,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             return
         try:
             screen = self.screen
-        except Exception:
+        except (ScreenStackError, NoMatches, QueryError):
             return
         focused = screen.focused
         focused_hidden = focused is not None and any(
@@ -1507,7 +1508,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
         snapshot: LibraryNotesLastingSyncSnapshot,
         previous_snapshot: LibraryNotesLastingSyncSnapshot,
     ) -> None:
-        self.set_class(snapshot.comparison is not None, "has-comparison")
+        self.set_class(snapshot.comparison is not None, "library-notes-has-comparison")
         authority = self.query("#notes-sync-authority")
         if authority:
             authority.first(Static).update(self._authority_heading())
@@ -1587,7 +1588,9 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             comparison_panel = self.query_one(f"#notes-sync-comparison-{index}")
             review_row = self.query(f"#notes-sync-review-row-{index}")
             if review_row:
-                review_row.first().set_class(expanded, "has-open-comparison")
+                review_row.first().set_class(
+                    expanded, "library-notes-has-open-comparison"
+                )
             choices.display = not expanded
             comparison_panel.display = expanded
             if comparison is not None and expanded:
@@ -1739,7 +1742,7 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             return
         try:
             screen = self.screen
-        except Exception:
+        except (ScreenStackError, NoMatches, QueryError):
             return
         phase = self.snapshot.phase
         if phase == "review":
@@ -1925,8 +1928,8 @@ class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
             comparison = self.query_one(f"#notes-sync-comparison-{index}")
             review_row = self.query(f"#notes-sync-review-row-{index}")
             if review_row:
-                review_row.first().remove_class("has-open-comparison")
-            self.remove_class("has-comparison")
+                review_row.first().remove_class("library-notes-has-open-comparison")
+            self.remove_class("library-notes-has-comparison")
             choices.display = True
             comparison.display = False
             self.screen.set_focus(

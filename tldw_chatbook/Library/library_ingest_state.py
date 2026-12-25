@@ -3840,7 +3840,7 @@ def library_semantic_indexing_available() -> bool:
         )
 
         return bool(semantic_indexing_available())
-    except Exception:
+    except (ImportError, OSError, RuntimeError, ValueError):
         return False
 
 

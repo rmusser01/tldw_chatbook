@@ -25,7 +25,7 @@ from types import SimpleNamespace
 import pytest
 from textual.app import App
 from textual.containers import Container, VerticalScroll
-from textual.widgets import Button, Checkbox, Footer, Input, Select, Static
+from textual.widgets import Button, Checkbox, Footer, Input, Static
 
 from tldw_chatbook.Widgets.password_dialog import (
     COMMENT_LOSS_WARNING,

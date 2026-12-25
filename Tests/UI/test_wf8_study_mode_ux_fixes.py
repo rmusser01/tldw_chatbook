@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable
 
 import pytest
+from textual.css.query import QueryError
 from textual.widgets import Button, Input, ListView, Select, Static, TextArea
 
 from Tests.UI.test_study_flashcards_real_service_contract import (  # noqa: F401
@@ -37,14 +38,14 @@ def _build_full_local_study_app():
 
 
 async def _wait_for_condition(
-    pilot, predicate: Callable[[], bool], *, what: str, timeout: float = 10.0
+    pilot, predicate: Callable[[], bool], *, what: str, timeout_seconds: float = 10.0
 ) -> None:
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout_seconds
     while time.monotonic() < deadline:
         try:
             if predicate():
                 return
-        except Exception:
+        except (AssertionError, KeyError, AttributeError, LookupError, QueryError):
             pass
         await pilot.pause(0.02)
     raise AssertionError(f"Timed out waiting for {what}")

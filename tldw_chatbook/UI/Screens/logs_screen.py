@@ -3,6 +3,7 @@
 from typing import TYPE_CHECKING
 
 from textual.app import ComposeResult
+from textual.widget import Widget
 
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Logs_Window import LogsWindow
@@ -56,7 +57,7 @@ class LogsScreen(BaseAppScreen):
             ("#logs-action-bar", "#copy-visible-logs-button"),
         )
         focus_set = set(self.focus_chain)
-        resolved: list[tuple[object, object]] = []
+        resolved: list[tuple[Widget, Widget]] = []
         for container_sel, target_sel in pane_specs:
             try:
                 container = self.query_one(container_sel)

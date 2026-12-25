@@ -9,7 +9,6 @@ import pytest
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Collapsible, Input, Label, Select, Static, TextArea
 
-from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from Tests.UI.test_destination_shells import (
     DestinationHarness,
@@ -375,7 +374,7 @@ async def test_wf17_04_console_generate_image_modal_height_budget_and_labels(siz
             backends=("swarmui", "openrouter"),
             styles={"anime": "Anime", "photo": "Photoreal"},
             backend_labels={
-                "swarmui": "SwarmUI (local) · ready",
+                "swarmui": "SwarmUI (local) · local (unverified)",
                 "openrouter": "OpenRouter · not configured",
             },
         )

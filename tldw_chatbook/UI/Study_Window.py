@@ -1222,9 +1222,10 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-deck-button")
     async def handle_delete_deck(self) -> None:
-        deck_name = self.flashcards_controller.confirm_delete_selected_deck_target()
-        if deck_name is None:
+        target = self.flashcards_controller.confirm_delete_selected_deck_target()
+        if target is None:
             return
+        deck_id, deck_name = target
         self._confirm_destructive_action(
             title="Delete Deck",
             message=(
@@ -1233,7 +1234,9 @@ class StudyWindow(Container):
             ),
             confirm_label="Delete Deck",
             on_confirm=lambda: self.run_worker(
-                self.flashcards_controller.delete_selected_deck(),
+                self.flashcards_controller.delete_selected_deck(
+                    expected_deck_id=deck_id
+                ),
                 exclusive=True,
                 group="study-delete-deck",
             ),
@@ -1249,9 +1252,10 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-selected-card-button")
     async def handle_delete_selected_card(self) -> None:
-        card_label = self.flashcards_controller.confirm_delete_selected_card_target()
-        if card_label is None:
+        target = self.flashcards_controller.confirm_delete_selected_card_target()
+        if target is None:
             return
+        card_id, card_label = target
         self._confirm_destructive_action(
             title="Delete Flashcard",
             message=(
@@ -1259,7 +1263,9 @@ class StudyWindow(Container):
             ),
             confirm_label="Delete Card",
             on_confirm=lambda: self.run_worker(
-                self.flashcards_controller.delete_selected_card(),
+                self.flashcards_controller.delete_selected_card(
+                    expected_card_id=card_id
+                ),
                 exclusive=True,
                 group="study-delete-card",
             ),
@@ -1333,9 +1339,10 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-quiz-button")
     def handle_delete_quiz(self) -> None:
-        quiz_name = self.quizzes_controller.confirm_delete_quiz_target()
-        if quiz_name is None:
+        target = self.quizzes_controller.confirm_delete_quiz_target()
+        if target is None:
             return
+        quiz_id, quiz_name = target
         self._confirm_destructive_action(
             title="Delete Quiz",
             message=(
@@ -1344,7 +1351,7 @@ class StudyWindow(Container):
             ),
             confirm_label="Delete Quiz",
             on_confirm=lambda: self.run_worker(
-                self.quizzes_controller.delete_quiz(),
+                self.quizzes_controller.delete_quiz(expected_quiz_id=quiz_id),
                 exclusive=True,
                 group="study-delete-quiz",
             ),
@@ -1360,9 +1367,10 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-quiz-question-button")
     def handle_delete_quiz_question(self) -> None:
-        question_label = self.quizzes_controller.confirm_delete_question_target()
-        if question_label is None:
+        target = self.quizzes_controller.confirm_delete_question_target()
+        if target is None:
             return
+        question_id, question_label = target
         self._confirm_destructive_action(
             title="Delete Question",
             message=(
@@ -1371,7 +1379,9 @@ class StudyWindow(Container):
             ),
             confirm_label="Delete Question",
             on_confirm=lambda: self.run_worker(
-                self.quizzes_controller.delete_question(),
+                self.quizzes_controller.delete_question(
+                    expected_question_id=question_id
+                ),
                 exclusive=True,
                 group="study-delete-quiz-question",
             ),

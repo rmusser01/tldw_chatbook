@@ -2568,38 +2568,6 @@ PersonasDictionaryDetailWidget #personas-dict-entries-table {
     min-height: 6;
     max-height: 12;
 }
-PersonasDictionaryDetailWidget .personas-dict-form-row {
-    height: auto;
-    align-vertical: middle;
-}
-PersonasDictionaryDetailWidget .personas-dict-form-row Static {
-    width: auto;
-    margin-right: 1;
-}
-PersonasDictionaryDetailWidget .personas-dict-form-row Input,
-PersonasDictionaryDetailWidget .personas-dict-form-row Select {
-    width: 1fr;
-    min-width: 5;
-    margin-right: 1;
-}
-PersonasDictionaryDetailWidget .personas-dict-form-row Switch {
-    width: auto;
-    height: 1;
-    border: none;
-    padding: 0;
-    margin-right: 1;
-}
-PersonasDictionaryDetailWidget .personas-dict-form-row Button {
-    width: auto;
-    min-width: 0;
-    padding: 0 1;
-    margin-right: 1;
-}
-PersonasDictionaryDetailWidget .personas-dict-field-label {
-    width: auto;
-    height: 1;
-    color: $text-muted;
-}
 PersonasDictionaryDetailWidget #personas-dict-entry-replacement,
 PersonasDictionaryDetailWidget #personas-dict-description {
     height: 4;
@@ -2784,38 +2752,6 @@ PersonasLoreDetailWidget #personas-lore-settings-scroll {
 PersonasLoreDetailWidget #personas-lore-entries-table {
     min-height: 6;
     max-height: 12;
-}
-PersonasLoreDetailWidget .personas-lore-form-row {
-    height: auto;
-    align-vertical: middle;
-}
-PersonasLoreDetailWidget .personas-lore-form-row Static {
-    width: auto;
-    margin-right: 1;
-}
-PersonasLoreDetailWidget .personas-lore-form-row Input,
-PersonasLoreDetailWidget .personas-lore-form-row Select {
-    width: 1fr;
-    min-width: 5;
-    margin-right: 1;
-}
-PersonasLoreDetailWidget .personas-lore-form-row Switch {
-    width: auto;
-    height: 1;
-    border: none;
-    padding: 0;
-    margin-right: 1;
-}
-PersonasLoreDetailWidget .personas-lore-form-row Button {
-    width: auto;
-    min-width: 0;
-    padding: 0 1;
-    margin-right: 1;
-}
-PersonasLoreDetailWidget .personas-lore-field-label {
-    width: auto;
-    height: 1;
-    color: $text-muted;
 }
 PersonasLoreDetailWidget #personas-lore-entry-content,
 PersonasLoreDetailWidget #personas-lore-description {

@@ -393,12 +393,6 @@ ConsoleRunLogModal {
   border: none;
 }
 
-#watchlists-header-bar {
-    /* The backend Select needs three rows; auto height consumes the shell. */
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-}
-
 .home-dashboard-region,
 .library-region,
 #artifacts-list-pane,

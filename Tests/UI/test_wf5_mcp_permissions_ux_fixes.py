@@ -26,7 +26,6 @@ from tldw_chatbook.MCP.readiness import ReadinessState, ReasonCode, builtin_read
 from tldw_chatbook.state.settings_config_models import SettingsCategoryId
 from tldw_chatbook.UI.MCP_Modules.mcp_audit_mode import MCPAuditMode
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import MCPPermissionsMode
-from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPProfileForm
 from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import (
     MCPServersMode,
     _callout_tooltip,
@@ -37,10 +36,7 @@ from tldw_chatbook.UI.Screens.settings_screen import (
     SETTINGS_SINGLE_PANE_MAX_WIDTH,
     SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH,
 )
-from tldw_chatbook.UI.Screens.settings_tools_hub import (
-    TOOLS_HUB_PURPOSE_TEXT,
-    ToolsHubPanel,
-)
+from tldw_chatbook.UI.Screens.settings_tools_hub import ToolsHubPanel
 
 
 class _StyledSettingsHarness(DestinationHarness):
@@ -211,11 +207,13 @@ async def test_settings_tools_layout_focus_shortcuts_and_permissions_scroll(
         assert not detail_pane.has_class("settings-detail-holds")
         assert detail_pane.region.width > 64
 
-        # Honest purpose copy naming Full agent tools.
+        # Honest purpose copy naming live Full agent tools status.
         purpose = pane.query_one("#tools-hub-purpose", Static)
-        assert str(purpose.render()) == TOOLS_HUB_PURPOSE_TEXT
-        assert "Full agent tools" in TOOLS_HUB_PURPOSE_TEXT
-        assert "most people never need to change anything here" not in TOOLS_HUB_PURPOSE_TEXT
+        purpose_text = str(purpose.render())
+        assert purpose_text == pane._purpose_text()
+        assert "Full agent tools:" in purpose_text
+        assert "Servers ▸ built-in ▸ Tool gates" in purpose_text
+        assert "most people never need to change anything here" not in purpose_text
 
         # F4: Focus moved into ToolsHubPanel (not trapped on #nav-home).
         assert host.focused is not None

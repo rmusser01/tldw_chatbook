@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import TYPE_CHECKING, Any, get_args
 from uuid import uuid4
 
@@ -76,14 +77,41 @@ class HooksSettingsPanel(Vertical):
             or self.app.screen is not self.screen
         ):
             return
+        self._pending_focus_ids = ()
         for target_id in target_ids:
             matches = self.query(f"#{target_id}")
             if matches and not matches.first().disabled and matches.first().focusable:
-                self._pending_focus_ids = ()
                 target = matches.first()
                 self.screen.set_focus(target)
                 target.scroll_visible(animate=False)
                 return
+
+    def show_save_error(
+        self, status_message: str, validation_message: str | None = None
+    ) -> None:
+        """Render save/validation feedback inline inside the Hooks panel."""
+        if not self.is_mounted:
+            return
+        for status in self.query("#settings-hooks-status").results(Static):
+            status.update(status_message)
+        if validation_message is not None:
+            for validation in self.query("#settings-hooks-validation").results(Static):
+                validation.update(validation_message)
+                validation.scroll_visible(animate=False)
+
+    def restore_focus_after_save(self, focused: object) -> None:
+        """Keep keyboard focus inside the Hooks panel when save finishes."""
+        focused_id = getattr(focused, "id", None) or ""
+        if focused_id == "settings-category-list":
+            return
+        ancestors = getattr(focused, "ancestors", ()) if focused is not None else ()
+        if focused is None or focused_id.startswith("nav-") or self not in ancestors:
+            self.restore_focus(
+                "settings-hooks-list",
+                "settings-hooks-save",
+                "settings-hooks-add",
+                "settings-hooks-review",
+            )
 
     def _disarm_remove_confirmation(self) -> None:
         if self._confirm_remove_index is None:
@@ -266,7 +294,7 @@ class HooksSettingsPanel(Vertical):
             ):
                 label += " · " + raw["command"][0].rsplit("/", 1)[-1]
             issue = inventory.rows[index].error
-            safe_label = json.dumps(str(label), ensure_ascii=True)[1:-1]
+            safe_label = re.sub(r"[\x00-\x1f\x7f]+", " ", str(label))
             labels.append(
                 f"{index + 1}. {safe_label} · {state}{' · Invalid' if issue else ''}"
             )

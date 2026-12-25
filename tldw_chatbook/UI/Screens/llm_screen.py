@@ -66,7 +66,11 @@ from ...Widgets.ModelArtifacts import (
     ModelInstallModal,
 )
 from ...Widgets.ModelArtifacts.plan_panel import insufficient_space_recovery
-from ..Lab_Modules.lab_rail_layout import LAB_RAIL_INSPECTOR, LAB_RAIL_LEFT
+from ..Lab_Modules.lab_models_helpers import (
+    adapt_narrow_rails,
+    adapt_vllm_rails,
+    handle_local_provider_handoff,
+)
 from ..Lab_Modules.lab_server_status import (
     LAB_SERVER_SOURCES,
     LabServerRow,
@@ -4979,40 +4983,7 @@ class LLMScreen(LabScreen):
         self, event: lab_messages.LocalProviderHandoffRequested
     ) -> None:
         """Handle Console or Settings default handoff for Ollama / MLX-LM."""
-        event.stop()
-        if not self.is_attached:
-            return
-        provider_label = {
-            "ollama": "Ollama",
-            "mlx_lm": "MLX-LM",
-        }.get(event.provider, event.provider)
-        if event.target == "settings":
-            context: dict[str, object] = {
-                "category": "providers-models",
-                "provider": event.provider,
-            }
-            if event.model:
-                context["model"] = event.model
-            self.post_message(NavigateToScreen(TAB_SETTINGS, context))
-            self.app_instance.notify(
-                f"Opened Settings › Providers & Models for {provider_label}. "
-                "Review and Save to make it your default.",
-                severity="information",
-            )
-            return
-        console_context: dict[str, object] = {
-            "provider": event.provider,
-            "endpoint": event.endpoint,
-        }
-        if event.model:
-            console_context["model"] = event.model
-        self.post_message(NavigateToScreen(TAB_CHAT, console_context))
-        detail = f"{event.endpoint}" + (f" · {event.model}" if event.model else "")
-        self.app_instance.notify(
-            f"Opened Console for {provider_label} ({detail}). "
-            "Use Alt+M or Settings to select this model.",
-            severity="information",
-        )
+        handle_local_provider_handoff(self, event)
 
     @on(lab_messages.DeferredViewsMounted)
     def _on_deferred_views_mounted(self) -> None:
@@ -5126,40 +5097,19 @@ class LLMScreen(LabScreen):
         """Re-evaluate ephemeral narrow rail collapse on terminal resize."""
         self.call_after_refresh(self._adapt_narrow_rails)
 
+    def set_ephemeral_rail_collapsed(self, rail: str, collapsed: bool) -> bool:
+        """Temporarily collapse or restore a rail; return True if state changed."""
+        before = self._ephemeral_collapsed_rails
+        super().set_ephemeral_rail_collapsed(rail, collapsed)
+        return self._ephemeral_collapsed_rails != before
+
     def _adapt_narrow_rails(self) -> None:
         """Ephemerally collapse constrained rails without mutating persisted config."""
-        if not self.is_attached:
-            return
-        screen_width = self.size.width
-        if 0 < screen_width <= LAB_MODELS_NARROW_RAIL_WIDTH:
-            self.set_ephemeral_rail_collapsed(LAB_RAIL_LEFT, True)
-        elif screen_width > LAB_MODELS_NARROW_RAIL_WIDTH:
-            self.set_ephemeral_rail_collapsed(LAB_RAIL_LEFT, False)
-        if self.llm_window is not None and self.llm_window.active_view == "vllm":
-            self._adapt_vllm_rails()
-        else:
-            self.set_ephemeral_rail_collapsed(LAB_RAIL_INSPECTOR, False)
+        adapt_narrow_rails(self, LAB_MODELS_NARROW_RAIL_WIDTH)
 
     def _adapt_vllm_rails(self) -> None:
         """Ephemerally collapse constrained vLLM rails without saving config."""
-        view = self._vllm_view()
-        if view is None or not view.is_attached:
-            return
-        width = view.size.width
-        if width <= 0:
-            return
-        if width <= 70 and not self._effective_rail_layout().is_collapsed(
-            LAB_RAIL_INSPECTOR
-        ):
-            self.set_ephemeral_rail_collapsed(LAB_RAIL_INSPECTOR, True)
-            self.call_after_refresh(self._adapt_vllm_rails)
-            return
-        if width > 70 and LAB_RAIL_INSPECTOR in self._ephemeral_collapsed_rails:
-            self.set_ephemeral_rail_collapsed(LAB_RAIL_INSPECTOR, False)
-        if width <= 55 and not self._effective_rail_layout().is_collapsed(
-            LAB_RAIL_LEFT
-        ):
-            self.set_ephemeral_rail_collapsed(LAB_RAIL_LEFT, True)
+        adapt_vllm_rails(self)
 
     @on(Button.Pressed, f".{LAB_RAIL_ROW_CLASS}")
     def _handle_rail_press(self, event: Button.Pressed) -> None:

@@ -2,17 +2,15 @@
 
 from __future__ import annotations
 
-from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace as NS
 from typing import ClassVar
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Button, Checkbox, Input, Select, Static
+from textual.widgets import Button, Checkbox, Select, Static
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.consolidated_css import APP_STYLESHEETS, BUNDLED_STYLESHEET, ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Chat.console_display_state import (
     ConsoleProjectInstructionSourceRow,
     ConsoleProjectInstructionState,
@@ -50,11 +48,6 @@ from tldw_chatbook.Widgets.Console.console_workspace_files_modal import (
 from tldw_chatbook.Widgets.workspace_create_modal import (
     WorkspaceCreateModal,
     _elide_folder_locator,
-)
-from tldw_chatbook.Widgets.workspace_persona_default import (
-    WorkspacePersonaChoice,
-    WorkspacePersonaPicker,
-    WorkspacePersonaSelection,
 )
 from tldw_chatbook.Workspaces.file_inspector import (
     BindingScope,
@@ -332,6 +325,15 @@ async def test_wf2_03_approval_card_clean_copy_dedup_and_80x24_hidden_signal():
         assert review.region.bottom <= 24
         assert deny_all.region.bottom <= 24
 
+        # Scrolling to the bottom hides the sticky hint without dropping the
+        # overflow reservation class (preventing a viewport jump).
+        rows_area = card.query_one("#approval-batch-rows")
+        assert card.has_class("approval-has-hidden-calls")
+        rows_area.scroll_end(animate=False, immediate=True)
+        await pilot.pause()
+        assert hidden_hint.display is False
+        assert card.has_class("approval-has-hidden-calls")
+
 
 # ---------------------------------------------------------------------------
 # WF2-04: WorkspaceCreateModal pinned footer at 80x24, elision, hidden memory
@@ -361,17 +363,28 @@ async def test_wf2_04_workspace_create_modal_80x24_pinned_footer_and_persona_mem
     assert elided.startswith("…/")
     assert elided.endswith("sample-repo")
 
+    shallow_long = "/" + "a" * 60
+    elided_shallow = _elide_folder_locator(shallow_long, max_len=44)
+    assert len(elided_shallow) <= 44
+    assert "…" in elided_shallow
+
+    bracket_repo = tmp_path / "repo[v1]"
+    bracket_repo.mkdir()
+
     personas = Personas()
     registry, _ = build(tmp_path, personas)
     app = _StyledHost()
     try:
         async with app.run_test(size=(80, 24)) as pilot:
-            await app.push_screen(
-                WorkspaceCreateModal(registry_service=registry, persona_service=personas)
+            modal = WorkspaceCreateModal(
+                registry_service=registry, persona_service=personas
             )
+            modal._folders.append(str(bracket_repo))
+            await app.push_screen(modal)
             await pilot.pause()
-            modal = app.screen
-            assert isinstance(modal, WorkspaceCreateModal)
+            assert isinstance(app.screen, WorkspaceCreateModal)
+            locator_widget = modal.query_one(".workspace-create-folder-locator", Static)
+            assert locator_widget.tooltip == r"%s" % str(bracket_repo).replace("[", r"\[")
 
             # Persona memory controls hidden by default when AUTO is selected
             mem_select = modal.query_one("#workspace-default-memory", Select)
@@ -396,6 +409,24 @@ async def test_wf2_04_workspace_create_modal_80x24_pinned_footer_and_persona_mem
             assert create_btn.region.height > 0
             assert create_btn.region.bottom <= 24
             assert cancel_btn.region.bottom <= 24
+
+        # On a tall terminal (120x44), modal hugs content instead of forcing 32 rows.
+        class _StandaloneModalHost(App):
+            CSS = (
+                WorkspaceCreateModal.BUNDLED_CSS
+                + "\nWorkspacePersonaPicker { height: auto; }"
+            )
+
+        app_tall = _StandaloneModalHost()
+        async with app_tall.run_test(size=(120, 44)) as pilot:
+            await app_tall.push_screen(
+                WorkspaceCreateModal(registry_service=registry, persona_service=personas)
+            )
+            await pilot.pause()
+            box = app_tall.screen.query_one("#workspace-create-modal")
+            confirm = app_tall.screen.query_one("#workspace-create-confirm", Button)
+            assert box.region.height < 32
+            assert box.region.contains_region(confirm.region)
     finally:
         registry.db.close()
 
@@ -409,8 +440,8 @@ async def test_wf2_04_workspace_create_modal_80x24_pinned_footer_and_persona_mem
 async def test_wf2_05_console_access_modal_has_workspaces_button_at_80x24():
     dismissed: list[str | None] = []
 
-    class AccessModalHost(App):
-        CSS_PATH = str(BUNDLED_STYLESHEET)
+    class AccessModalHost(ConsolidatedCSSApp):
+        CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
         def on_mount(self) -> None:
             view = AccessView(
@@ -584,9 +615,12 @@ async def test_wf2_07_workspace_files_modal_alignment_exclude_label_and_fold():
     app2 = _StyledHost()
     async with app2.run_test(size=(80, 24)) as pilot:
         await app2.push_screen(modal_many)
-        for _ in range(10):
+        for _ in range(15):
             await pilot.pause(0.05)
-            if modal_many.query(".console-workspace-files-entry"):
+            if (
+                modal_many.query(".console-workspace-files-entry")
+                and modal_many.has_class("-list-overflow")
+            ):
                 break
         await pilot.pause()
 
@@ -632,4 +666,74 @@ async def test_wf2_05_settings_workspaces_pluralization_and_auto_select(
         # Active named workspace should be auto-selected with its card rendered
         assert screen._settings_selected_workspace_id == record.workspace_id
         assert screen.query("#settings-workspace-card")
+
+
+def test_effective_access_degraded_ssh_filters_import_review_fingerprint_and_dedups(
+    monkeypatch,
+) -> None:
+    import tldw_chatbook.Chat.console_chat_controller as controller
+    from tldw_chatbook.Chat.console_effective_access import (
+        _degraded_ssh_details,
+        _degraded_ssh_statuses,
+    )
+    from tldw_chatbook.Tools.remote_binding_status import (
+        RemoteBindingStatusCache,
+        TransportFailureKind,
+    )
+
+    cache = RemoteBindingStatusCache()
+    for bid in ("ssh-pending", "ssh-a", "ssh-b"):
+        cache.record_transport_failure(
+            bid, TransportFailureKind.UNREACHABLE, "unreachable or auth failed"
+        )
+    monkeypatch.setattr(controller, "_app_remote_binding_status_cache", lambda: cache)
+
+    rows = [
+        NS(
+            binding_id="ssh-pending",
+            locator="ssh://dev@127.0.0.1:2/srv/a",
+            binding_kind="ssh-filesystem",
+            import_review_required=True,
+            metadata={},
+        ),
+        NS(
+            binding_id="ssh-a",
+            locator="ssh://dev@127.0.0.1:2/srv/a",
+            binding_kind="ssh-filesystem",
+            import_review_required=False,
+            metadata={},
+        ),
+        NS(
+            binding_id="ssh-b",
+            locator="ssh://dev@127.0.0.1:2/srv/b",
+            binding_kind="ssh-filesystem",
+            import_review_required=False,
+            metadata={},
+        ),
+    ]
+    registry = NS(list_runtime_bindings=lambda _ws: rows)
+    state_all = NS(
+        project_instructions_enabled=False,
+        working_folder_binding_id=None,
+        working_folder_locator_fingerprint=None,
+    )
+    statuses = _degraded_ssh_statuses(
+        AccessRequest("chat-1", "ws-1", state_all), registry
+    )
+    assert len(statuses) == 2
+    details = _degraded_ssh_details(statuses)
+    assert details == "SSH folders degraded · 2 bindings (unreachable or auth failed)"
+
+    # Selected working folder with mismatched fingerprint is excluded.
+    state_mismatch = NS(
+        project_instructions_enabled=True,
+        working_folder_binding_id="ssh-a",
+        working_folder_locator_fingerprint="wrong-fingerprint",
+    )
+    assert (
+        _degraded_ssh_statuses(
+            AccessRequest("chat-1", "ws-1", state_mismatch), registry
+        )
+        == ()
+    )
 

@@ -1,0 +1,175 @@
+"""Shared UX helpers for Library screen, Notes controller, and Notes canvas."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from textual.css.query import NoMatches, QueryError
+from textual.widgets import Static
+
+from ...Library.library_shell_state import (
+    LIBRARY_ROW_INGEST_EXPORT,
+    library_disabled_action_label,
+)
+
+
+def sync_library_skill_editor_hints(screen: Any) -> None:
+    """Keep the Skill editor's inline shortcut hint in sync with Ctrl+S."""
+    if not screen.is_mounted or not screen._library_skill_editor_active():
+        return
+    from ...Widgets.Library.library_skills_canvas import (
+        skill_editor_shortcut_hints,
+    )
+
+    expected = skill_editor_shortcut_hints(
+        ctrl_s_available=bool(screen._library_ctrl_s_chip("skill"))
+    )
+    for hint in screen.query("#library-skill-editor-hints").results(Static):
+        if str(hint.content) != expected:
+            hint.update(expected)
+
+
+def focus_library_export_initial_control(screen: Any) -> None:
+    """Focus the export form's primary field when landing on Export."""
+    if (
+        not screen.is_mounted
+        or screen._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT
+    ):
+        return
+    canvases = screen.query("#library-export-canvas")
+    if not canvases:
+        return
+    canvas = canvases.first()
+    focused = screen.focused
+    if focused is not None and (focused is canvas or canvas in focused.ancestors):
+        return
+    for selector in (
+        "#library-export-name",
+        "#library-export-destination",
+        "#library-export-back",
+    ):
+        for widget in canvas.query(selector):
+            if widget.is_mounted and widget.display and not widget.disabled:
+                screen.set_focus(widget)
+                return
+
+
+def focus_notes_sync_roots_control(owner: Any) -> None:
+    """Focus the primary control after a Manage sync folders recompose."""
+    from ...Widgets.Library.library_notes_sync_roots_canvas import (
+        LibraryNotesSyncRootsCanvas,
+    )
+
+    try:
+        owner.query_one(LibraryNotesSyncRootsCanvas).focus_first_safe_control()
+    except (NoMatches, QueryError):
+        pass
+
+
+def clear_notes_filter_draft(owner: Any) -> None:
+    """Unconditionally clear any unsubmitted filter draft on the Notes canvas."""
+    for notes_canvas in owner.query("#library-notes-canvas"):
+        clear_draft = getattr(notes_canvas, "clear_filter_draft", None)
+        if callable(clear_draft):
+            clear_draft()
+
+
+def sync_mounted_notes_subcanvas(
+    canvas: Any,
+    selector: str,
+    widget_cls: type[Any],
+    snapshot: Any,
+    *,
+    compact: bool | None = None,
+) -> bool:
+    """Delegate same-route snapshot sync to a mounted child subcanvas.
+
+    Installs any explicit caller post-recompose callback BEFORE ``child.sync_state``
+    so explicit caller focus handoffs always take precedence over child default
+    focus restoration (matching ``import_canvases``).
+    """
+    children = canvas.query(selector)
+    if snapshot is None or not children:
+        return False
+    try:
+        canvas.query_one(f"#{canvas.authority_id}", Static).update(
+            canvas._authority_copy()
+        )
+    except NoMatches:
+        pass
+    child = children.first(widget_cls)
+    if compact is not None:
+        child.compact = compact
+    callback = canvas._post_recompose_callback
+    canvas._post_recompose_callback = None
+    child.queue_after_recompose(callback)
+    child.sync_state(snapshot)
+    if not getattr(child, "_recompose_required", False):
+        child.queue_after_recompose(None)
+        if callback is not None:
+            canvas.call_after_refresh(callback)
+    return True
+
+
+def build_notes_transfer_action_specs(
+    list_state: Any,
+    import_snapshot: Any,
+    *,
+    rendered_count: int,
+    filter_value: str,
+    tree_rows_loading: bool,
+    running_tooltip: str,
+) -> tuple[bool, tuple[tuple[str, str, bool, str | None], ...]]:
+    """Build ``(export_empty, ((label, button_id, disabled, tooltip), ...))``."""
+    import_label = (
+        import_snapshot.reopen_label
+        or ("View import" if import_snapshot.phase == "importing" else "")
+        if import_snapshot is not None
+        else ""
+    )
+    export_empty = (
+        rendered_count == 0
+        and list_state.total_count == 0
+        and not filter_value
+        and not tree_rows_loading
+    )
+    specs: list[tuple[str, str, bool, str | None]] = []
+    for base_label, button_id in (
+        ("Add from files…", "library-notes-add-from-files"),
+        ("Export", "library-notes-export"),
+    ):
+        view_import = button_id == "library-notes-add-from-files" and bool(import_label)
+        is_empty_export = button_id == "library-notes-export" and export_empty
+        disabled = (list_state.operation_running and not view_import) or is_empty_export
+        tooltip = (
+            running_tooltip
+            if list_state.operation_running and not view_import
+            else "No notes to export yet."
+            if is_empty_export
+            else None
+        )
+        label = library_disabled_action_label(
+            import_label if view_import else base_label, disabled
+        )
+        specs.append((label, button_id, disabled, tooltip))
+    return export_empty, tuple(specs)
+
+
+def focus_initial_notes_subcanvas(canvas: Any, mode: str) -> None:
+    """Focus the initial safe control when a lasting-sync wrapper mounts."""
+    if mode == "lasting_add":
+        from ...Widgets.Library.library_notes_add_from_files_canvas import (
+            LibraryNotesAddFromFilesCanvas,
+        )
+
+        canvases = canvas.query("#library-notes-lasting-add-canvas")
+        if canvases:
+            canvases.first(LibraryNotesAddFromFilesCanvas).focus_first_safe_control()
+    elif mode == "lasting_roots":
+        from ...Widgets.Library.library_notes_sync_roots_canvas import (
+            LibraryNotesSyncRootsCanvas,
+        )
+
+        canvases = canvas.query("#library-notes-lasting-roots-canvas")
+        if canvases:
+            canvases.first(LibraryNotesSyncRootsCanvas).focus_first_safe_control()

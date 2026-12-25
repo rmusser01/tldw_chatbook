@@ -28,6 +28,7 @@ from textual import events, on, work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Container, HorizontalScroll
+from textual.message_pump import NoActiveAppError
 from textual.timer import Timer
 from textual.widgets import Button, Input, Select, Static, TextArea
 
@@ -264,7 +265,12 @@ class KanbanBoardScreen(BaseAppScreen):
 
     def _sync_footer_shortcuts(self) -> None:
         """Publish truthful ADR-299 Kanban footer shortcuts based on live state."""
-        focused = self.focused if self.focused is not None else getattr(self.app, "focused", None)
+        focused = self.focused
+        if focused is None:
+            try:
+                focused = self.app.focused
+            except NoActiveAppError:
+                focused = None
         if _is_form_control_focused(focused):
             self.register_footer_shortcuts(
                 source="kanban",

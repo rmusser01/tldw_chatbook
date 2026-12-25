@@ -26,6 +26,10 @@ from tldw_chatbook.Chat.console_library_policy import (
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
 )
+from .console_subagent_summary import (  # noqa: F401
+    CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID, CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_LABEL,
+    append_subagent_inspector_entries as _append_subagent_inspector_entries, subagent_routing_inspector_summary,
+)
 from tldw_chatbook.Chat.provider_catalog import provider_display_name
 from tldw_chatbook.Chat.rag_scope import EffectiveScope, RagScope
 from tldw_chatbook.RAG_Search.local_citation_capture import (
@@ -56,8 +60,6 @@ CONSOLE_INSPECTOR_REVIEW_TOOL_CALL_ID = "console-inspector-review-tool-call"
 CONSOLE_INSPECTOR_REVIEW_TOOL_CALL_LABEL = "Review tool call"
 CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID = "console-inspector-save-chatbook"
 CONSOLE_INSPECTOR_SAVE_CHATBOOK_LABEL = "Save as Chatbook"
-CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID = "console-inspector-configure-subagents"
-CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_LABEL = "Configure sub-agents"
 CONSOLE_INSPECTOR_NO_APPROVAL_REASON = "No approval is pending."
 CONSOLE_INSPECTOR_NO_TOOL_CALLS_REASON = "No tool calls are ready for review."
 CONSOLE_INSPECTOR_NO_CHATBOOK_ARTIFACT_REASON = "No Chatbook artifact is available."
@@ -243,116 +245,11 @@ def _mcp_inspector_row(
     normalized_not_connected_count = coerce_non_negative_int(not_connected_count)
     if normalized_not_connected_count > 0:
         server_word = "server" if normalized_not_connected_count == 1 else "servers"
-        return ConsoleDisplayRow(
-            "MCP",
-            f"{normalized_not_connected_count} {server_word} enabled, not connected",
-            status="blocked",
-        )
+        return ConsoleDisplayRow("MCP", f"{normalized_not_connected_count} {server_word} enabled, not connected", status="blocked")
     if normalized_tool_count > 0:
         tool_word = "tool" if normalized_tool_count == 1 else "tools"
         return ConsoleDisplayRow("MCP", f"{normalized_tool_count} {tool_word} ready")
     return None
-
-
-def _coerce_config_bool(value: Any, default: bool = False) -> bool:
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        norm = value.strip().lower()
-        if norm in {"true", "1", "yes", "on"}:
-            return True
-        if norm in {"false", "0", "no", "off", ""}:
-            return False
-    return default
-
-
-def subagent_routing_inspector_summary(
-    app_config: Any,
-) -> tuple[str | None, str]:
-    """Derive a concise pre-send Sub-agents row ``(value, status)`` from ``app_config``.
-
-    Pure and import-free so it stays off the Console boot-budget ratchet and
-    performs zero disk or DB I/O. Returns ``(None, "ready")`` on stock chats
-    where neither Full agent tools nor sub-agent routing is configured.
-    """
-    if not isinstance(app_config, Mapping) or not app_config:
-        return None, "ready"
-    tools_cfg = app_config.get("tools")
-    agents_cfg = app_config.get("agents")
-    console_cfg = app_config.get("console")
-    tools_map = tools_cfg if isinstance(tools_cfg, Mapping) else {}
-    agents_map = agents_cfg if isinstance(agents_cfg, Mapping) else {}
-    console_map = console_cfg if isinstance(console_cfg, Mapping) else {}
-
-    full_tools = _coerce_config_bool(
-        tools_map.get("full_agent_tools_enabled"), False
-    )
-    default_provider = str(agents_map.get("subagent_default_provider") or "").strip()
-    default_model = str(agents_map.get("subagent_default_model") or "").strip()
-    override_enabled = _coerce_config_bool(
-        agents_map.get("spawn_override_enabled"), False
-    )
-    raw_max_subagents = console_map.get("agent_max_subagents", 2)
-    try:
-        max_subagents = (
-            int(raw_max_subagents)
-            if not isinstance(raw_max_subagents, bool)
-            else 2
-        )
-    except (TypeError, ValueError):
-        max_subagents = 2
-
-    has_routing = bool(default_provider or default_model or override_enabled)
-    if not has_routing and not full_tools:
-        return None, "ready"
-
-    target = ""
-    if default_provider:
-        provider_label = default_provider
-        resolved_model = default_model
-        if default_provider.startswith("custom-ep:"):
-            slug = default_provider[len("custom-ep:") :]
-            custom_eps = app_config.get("custom_endpoints")
-            entry = (
-                custom_eps.get(slug) if isinstance(custom_eps, Mapping) else None
-            )
-            if isinstance(entry, Mapping):
-                display = str(entry.get("display_name") or "").strip()
-                if display:
-                    provider_label = display
-        elif not resolved_model:
-            api_settings = app_config.get("api_settings")
-            if isinstance(api_settings, Mapping):
-                section = api_settings.get(default_provider)
-                if not isinstance(section, Mapping) and default_provider == "mlx_lm":
-                    section = api_settings.get("local_mlx_lm")
-                if isinstance(section, Mapping):
-                    resolved_model = str(section.get("model") or "").strip()
-        target = (
-            f"{provider_label} · {resolved_model}"
-            if resolved_model
-            else provider_label
-        )
-
-    if not full_tools:
-        suffix = (
-            f" · → {target}"
-            if target
-            else (" · ad-hoc" if override_enabled else "")
-        )
-        return f"Off (enable Full agent tools){suffix}", "blocked"
-
-    if max_subagents <= 0:
-        return "Disabled (0 helpers/run)", "blocked"
-
-    if target:
-        suffix = " · ad-hoc" if override_enabled else ""
-        return f"→ {target}{suffix}", "ready"
-    if override_enabled:
-        return "Inherit chat · ad-hoc on", "ready"
-    if default_model:
-        return f"Inherit provider · {default_model}", "ready"
-    return "Inherit chat model", "ready"
 
 
 #: TASK-33625.1: the send control's queue-state labels (the prompt-queue
@@ -1050,12 +947,8 @@ class ConsoleLibraryPolicyDisplayState:
         cls,
         snapshot: ConsoleLibraryPolicySnapshot,
         *,
-        provider_intent_label: str = (
-            "Agent search method: Direct Library tools (change in Settings ▸ RAG)"
-        ),
-        resolved_destination_label: str = (
-            "Last external destination: none used in this chat yet"
-        ),
+        provider_intent_label: str = "Agent search method: Direct Library tools (change in Settings ▸ RAG)",
+        resolved_destination_label: str = "Last external destination: none used in this chat yet",
         feedback: Literal[
             "idle", "saving", "saved", "conflict", "unavailable", "error"
         ] = "idle",
@@ -2155,15 +2048,6 @@ class ConsoleInspectorState:
         )
         if mcp_row is not None:
             rows.append(mcp_row)
-        subagent_summary = _clean(subagent_routing_summary, "")
-        if subagent_summary:
-            rows.append(
-                ConsoleDisplayRow(
-                    "Sub-agents",
-                    subagent_summary,
-                    status=_clean(subagent_routing_status, "ready"),
-                )
-            )
         if _clean(evidence_summary, ""):
             rows.append(
                 ConsoleDisplayRow(
@@ -2207,14 +2091,7 @@ class ConsoleInspectorState:
                 ),
             ),
         ]
-        if subagent_summary and _clean(subagent_routing_status, "ready") != "ready":
-            actions.append(
-                ConsoleInspectorAction(
-                    widget_id=CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID,
-                    label=CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_LABEL,
-                    enabled=True,
-                )
-            )
+        _append_subagent_inspector_entries(rows, actions, _clean(subagent_routing_summary, ""), _clean(subagent_routing_status, "ready"), row_cls=ConsoleDisplayRow, action_cls=ConsoleInspectorAction)
         return cls(
             rows=tuple(rows),
             actions=tuple(actions),

@@ -10,15 +10,12 @@ from loguru import logger
 from textual.app import App
 from textual.widgets import Button, Collapsible, OptionList, Static
 
-from Tests.UI.test_workflows_editor import WorkflowEditorHarness, assert_hit, painted_text
+from Tests.UI.test_workflows_editor import WorkflowEditorHarness, assert_hit
 from tldw_chatbook.Agents.automatic_work_budget import AutomaticWorkLimits
 from tldw_chatbook.Agents.goal_models import GoalBindingRef
 from tldw_chatbook.DB.Workflows_DB import WorkflowsDB
 from tldw_chatbook.UI.Console_Modules.workflows import workflow_view_error
-from tldw_chatbook.UI.Screens.workflows_screen import (
-    WorkflowsScreen,
-    _format_session_error,
-)
+from tldw_chatbook.UI.Screens.workflows_screen import _format_session_error
 from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
 from tldw_chatbook.UI.Workflows_Modules.controller import WorkflowsController
 from tldw_chatbook.UI.Workflows_Modules.library import ChoiceModal
@@ -30,6 +27,7 @@ from tldw_chatbook.Workflows.draft_session import DraftSession
 from tldw_chatbook.Workflows.session import SessionError, admit_definition
 
 
+@pytest.mark.asyncio
 async def test_new_workflow_seeds_version_1_and_admits_after_adding_step(tmp_path):
     """F-01: WorkflowAuthoring.create and WorkflowsController.create seed version=1."""
     owner = WorkflowAuthoring(lambda: tmp_path / "authoring.sqlite3")

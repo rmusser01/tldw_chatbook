@@ -1,8 +1,17 @@
 """Exceptions for image generation adapters."""
 
+from ipaddress import ip_address
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 
+_LOCAL_IMAGE_GEN_BACKENDS = frozenset(
+    {
+        "swarmui",
+        "comfyui",
+        "stable_diffusion_cpp",
+    }
+)
 _CONNECTION_ERROR_CLASS_NAMES = frozenset(
     {
         "ConnectError",
@@ -20,6 +29,26 @@ _CONNECTION_ERROR_MARKERS = (
     "name or service not known",
     "nodename nor servname provided",
 )
+
+
+def _is_loopback_url(url: str) -> bool:
+    """Return True when ``url`` targets localhost or a loopback IP address."""
+    if not url:
+        return False
+    parsed = urlparse(url if "://" in url else f"http://{url}")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if host in {"localhost", "0.0.0.0"} or host.endswith(".localhost"):
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_local_backend(backend: str, url: str) -> bool:
+    return backend.strip().lower() in _LOCAL_IMAGE_GEN_BACKENDS or _is_loopback_url(url)
 
 
 def _is_connection_error(error: Exception | str) -> bool:
@@ -74,15 +103,14 @@ def friendly_image_generation_error(
         return None
     backend_name = (backend or "the image backend").strip()
     url = _configured_backend_url(backend_name, cfg=cfg)
-    if url:
-        return (
-            f"Could not reach {backend_name} at {url}. Start the local server "
-            "or pick another backend in Settings ▸ Image Generation (F4)."
-        )
-    return (
-        f"Could not reach {backend_name}. Start the local server "
-        "or pick another backend in Settings ▸ Image Generation (F4)."
+    guidance = (
+        "Start the local server or pick another backend in Settings ▸ Image Generation (F4)."
+        if _is_local_backend(backend_name, url)
+        else "Check your network connection and backend URL, or pick another backend in Settings ▸ Image Generation (F4)."
     )
+    if url:
+        return f"Could not reach {backend_name} at {url}. {guidance}"
+    return f"Could not reach {backend_name}. {guidance}"
 
 
 ComfyUIImageEditPhase = Literal[

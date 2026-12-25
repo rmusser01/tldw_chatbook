@@ -1,7 +1,7 @@
 from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Agents.agent_routing import (
     AgentsRoutingConfig, RoutingError, _strict_bool, allowlist_matches,
-    load_agents_routing_config, resolve_child_params, resolve_spawn_target,
+    load_agents_routing_config, resolve_spawn_target,
 )
 
 READY = lambda cfg, provider: None                      # readiness fake: ready

@@ -264,7 +264,7 @@ class LogsWindow(Container):
             highlight=True,
             markup=False,  # Prevent log messages from being interpreted as markup
             auto_scroll=True,
-            max_lines=MAX_LOG_RECORDS,
+            max_lines=MAX_RENDERED_LINES,
         )
         yield Static("", id="logs-status-line")
         with HorizontalScroll(id="logs-action-bar"):
@@ -493,10 +493,12 @@ class LogsWindow(Container):
         """
         record = LogRecord(level, name, message)
         was_empty = not self._records
+        evicted: LogRecord | None = None
         if len(self._records) == self._records.maxlen:
             # The deque is full: appending evicts the oldest record, so its
-            # level count must leave with it.
-            self._level_counts[self._records[0].level] -= 1
+            # level count (and visible match count) must leave with it.
+            evicted = self._records[0]
+            self._level_counts[evicted.level] -= 1
         self._records.append(record)
         self._level_counts[record.level] += 1
         # The header chip must track errors even while the view is paused.
@@ -512,6 +514,8 @@ class LogsWindow(Container):
             # once so the first record is never written twice.
             self._render_view()
             return
+        if evicted is not None and self._passes(evicted):
+            self._visible_total = max(0, self._visible_total - 1)
         if self._passes(record):
             self.query_one("#app-log-display", RichLog).write(_styled_line(record))
             self._visible_total += 1

@@ -1132,11 +1132,6 @@ WatchlistPickerDialog {
     text-style: bold underline;
 }
 
-#watchlists-header-bar {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
-
 #watchlists-backend-select {
     width: $ds-size-12;
 }

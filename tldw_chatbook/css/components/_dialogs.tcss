@@ -324,12 +324,10 @@ Button#skill-trust-bootstrap-submit {
     min-height: $ds-control-height;
 }
 
-/* TASK-32773: shared creation dialog follows the current theme. Keep token
-   rules in the app sheet: the consolidated widget-defaults source has its
-   own variable scope. Python retains the matching standalone fallback. */
+/* TASK-32773: theme tokens for shared creation modal; Python keeps standalone fallback. */
 WorkspaceCreateModal #workspace-create-modal {
     max-width: $ds-percent-95;
-    height: $ds-size-32;
+    height: auto;
     max-height: $ds-percent-92;
     background: $ds-surface-raised;
     color: $ds-text-primary;
@@ -337,9 +335,14 @@ WorkspaceCreateModal #workspace-create-modal {
 }
 
 WorkspaceCreateModal #workspace-create-body {
-    height: $ds-height-fill;
+    height: auto;
+    max-height: $ds-height-fill;
     min-height: $ds-size-4;
-    scrollbar-size: 1 1;
+    scrollbar-size: $ds-size-1 $ds-size-1;
+}
+
+WorkspaceCreateModal #workspace-create-actions {
+    dock: bottom;
 }
 
 WorkspaceCreateModal #workspace-create-error {

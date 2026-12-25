@@ -10,7 +10,7 @@ from textual.timer import Timer
 from textual.widgets import ListView, Select, Static
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Research_Interop.local_research_service import LocalResearchService
 from tldw_chatbook.Research_Interop.research_scope_service import ResearchScopeService
 from tldw_chatbook.UI.Screens.research_screen import ResearchScreen
@@ -47,7 +47,7 @@ def _snapshot(window):
 
 
 class _Harness(ConsolidatedCSSApp):
-    CSS_PATH = BUNDLED_STYLESHEET
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, scope, local):
         super().__init__()

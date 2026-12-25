@@ -109,15 +109,12 @@ from ..Evals.skill_eval_launch import (
     reserved_names_for,
     store_skill_names,
 )
+from ..Evals import evals_screen_helpers as _wf13
+from ..Evals.evals_screen_helpers import _extract_chat_reply_text
 from ..Evals.skill_eval_panel import SkillEvalPanel
 from ..Evals.snippet_editor import DatasetRenamed, SnippetEditor
 from ..Workbench.workbench_state import WorkbenchHeaderState
-from ..Lab_Modules.lab_rail_layout import (
-    LAB_RAIL_INSPECTOR,
-    LAB_RAIL_LEFT,
-    LabRailLayout,
-)
-from ..Lab_Modules.lab_workbench import LabWorkbench
+from ..Lab_Modules.lab_rail_layout import LabRailLayout
 from .lab_frame import LabScreen, LabStatusChip
 
 if TYPE_CHECKING:
@@ -129,62 +126,10 @@ if TYPE_CHECKING:
 #: Frame-owned chrome, not mode content -- a region swap must step around it.
 _FRAME_REGION_HEADER_CLASS = "console-rail-header"
 
-#: Narrow-terminal threshold below which Inspector auto-collapses ephemerally
-#: so the Detail pane keeps generous usable width (`>= 45` cols at `80x24`).
-_EVALS_NARROW_WIDTH_THRESHOLD = 100
-
 
 def _hf_datasets_available() -> bool:
     """Whether the optional HuggingFace ``datasets`` package is installed."""
     return importlib.util.find_spec("datasets") is not None
-
-
-def _extract_chat_reply_text(response: Any) -> str:
-    """The generated text out of one ``chat_api_call(streaming=False)`` reply.
-
-    ``chat_api_call`` is a thin dispatcher: for a non-streaming call it
-    returns whatever its provider handler returns verbatim, and llama.cpp's
-    handler (``chat_with_llama`` -> ``_chat_with_openai_compatible_local_
-    server``) returns the raw, already-JSON-decoded OpenAI-shaped response
-    body -- never pre-extracted text. This is the one place that extraction
-    happens for a character probe run.
-
-    Per ``character_probe.models.ConversationTurn``'s own docstring, a
-    reply that legitimately generated NO content (``message.content`` is
-    ``""`` or ``None``) must become ``""``, not an error -- "the model said
-    nothing" is a real, recordable observation this eval exists to surface.
-    Anything else that does not have the expected shape (no ``choices``, a
-    non-mapping ``message``, ...) raises instead: that is a genuine
-    extraction failure, and ``CharacterProbeRunner._run_conversation``
-    already catches it per-turn and records it as that conversation's own
-    ``error`` -- silently degrading it to ``""`` here would misrepresent a
-    real failure as an empty-but-successful reply.
-
-    Args:
-        response: Whatever ``chat_api_call`` returned.
-
-    Returns:
-        str: The generated text, or ``""`` for a legitimately contentless
-        reply.
-
-    Raises:
-        ValueError: If ``response`` carries no usable
-            ``choices[0].message.content`` at all.
-    """
-    if isinstance(response, str):
-        return response
-    if isinstance(response, Mapping):
-        choices = response.get("choices")
-        if isinstance(choices, list) and choices:
-            first = choices[0]
-            message = first.get("message") if isinstance(first, Mapping) else None
-            if isinstance(message, Mapping):
-                content = message.get("content")
-                if content is None or isinstance(content, str):
-                    return content or ""
-    raise ValueError(
-        f"llama.cpp chat response had no usable message content: {response!r}"
-    )
 
 
 def _default_character_probe_chat_factory(
@@ -466,9 +411,7 @@ class EvalsScreen(LabScreen):
         #: worker start and settled-path refresh -- one rail rebuild per
         #: run, not one per cell.
         self._rail_shows_active_run: bool = False
-        #: Ephemeral narrow-viewport layout state (`width < 100`). Never
-        #: persisted to `lab_rail_store` so resizing back to a wide terminal
-        #: restores the user's real `self.rail_layout`.
+        # Ephemeral narrow-viewport layout state (`width < 100`, never persisted).
         self._is_narrow: bool = False
         self._narrow_user_expanded: set[str] = set()
         self._narrow_user_collapsed: set[str] = set()
@@ -908,127 +851,28 @@ class EvalsScreen(LabScreen):
         if shortcuts:
             self.register_footer_shortcuts(source="evals-grid", shortcuts=shortcuts)
         else:
-            self.clear_footer_shortcuts(source="evals-grid")
-            source, lab_shortcuts = self._lab_footer_registration()
-            registration = (source, tuple(lab_shortcuts))
-            if getattr(self, "_footer_shortcut_registration", None) != registration:
-                self.register_footer_shortcuts(source=source, shortcuts=lab_shortcuts)
+            _wf13.restore_lab_footer_shortcuts(self)
 
     def _effective_rail_layout(self) -> LabRailLayout:
-        """Compute the displayed rail layout without mutating persisted prefs.
-
-        When the viewport is narrow (`width < _EVALS_NARROW_WIDTH_THRESHOLD`),
-        the Inspector auto-collapses ephemerally so the Detail pane retains
-        usable width (`>= 45` cols at `80x24`). Explicit rail toggles while
-        narrow apply ephemerally without persisting to `lab_rail_store`.
-        """
-        if not self._is_narrow:
-            return self.rail_layout
-        collapsed = set(self.rail_layout.collapsed)
-        if LAB_RAIL_INSPECTOR not in self._narrow_user_expanded:
-            collapsed.add(LAB_RAIL_INSPECTOR)
-        collapsed.update(self._narrow_user_collapsed)
-        collapsed.difference_update(self._narrow_user_expanded)
-        return LabRailLayout(collapsed=frozenset(collapsed))
+        return _wf13.effective_rail_layout(self)
 
     def _sync_narrow_layout(self) -> None:
-        """Apply ephemeral narrow-width rail layout and CSS class on mount/resize."""
-        if not self.is_mounted:
-            return
-        width = self.size.width
-        if width <= 0:
-            return
-        narrow = width < _EVALS_NARROW_WIDTH_THRESHOLD
-        if narrow != self._is_narrow:
-            self._is_narrow = narrow
-            if not narrow:
-                self._narrow_user_expanded.clear()
-                self._narrow_user_collapsed.clear()
-        if self.has_class("evals-narrow") != self._is_narrow:
-            self.set_class(self._is_narrow, "evals-narrow")
-        try:
-            workbench = self.query_one(LabWorkbench)
-        except QueryError:
-            return
-        effective = self._effective_rail_layout()
-        if workbench.rail_layout != effective:
-            workbench.apply_rail_layout(effective)
+        _wf13.sync_narrow_layout(self)
 
     def toggle_lab_rail(self, rail: str) -> None:
-        """Collapse or expand a Lab rail.
-
-        At wide viewports this delegates to `LabScreen.toggle_lab_rail` and
-        persists the user's preference. At narrow viewports (`width < 100`)
-        toggles are ephemeral and keep at most one side rail open at a time so
-        Detail is never crushed to ~18 columns.
-        """
-        if not self._is_narrow:
-            super().toggle_lab_rail(rail)
-            return
-        currently_collapsed = self._effective_rail_layout().is_collapsed(rail)
-        other = LAB_RAIL_LEFT if rail == LAB_RAIL_INSPECTOR else LAB_RAIL_INSPECTOR
-        if currently_collapsed:
-            self._narrow_user_expanded.add(rail)
-            self._narrow_user_collapsed.discard(rail)
-            self._narrow_user_expanded.discard(other)
-            self._narrow_user_collapsed.add(other)
+        if self._is_narrow:
+            _wf13.toggle_narrow_lab_rail(self, rail)
         else:
-            self._narrow_user_expanded.discard(rail)
-            self._narrow_user_collapsed.add(rail)
-        try:
-            self.query_one(LabWorkbench).apply_rail_layout(
-                self._effective_rail_layout()
-            )
-        except QueryError:
-            pass
+            super().toggle_lab_rail(rail)
 
     def on_resize(self) -> None:
-        """Re-evaluate ephemeral narrow-width rail collapse on terminal resize."""
-        self._sync_narrow_layout()
+        _wf13.sync_narrow_layout(self)
 
     def _focus_initial_control(self) -> None:
-        """Move initial focus off `#nav-home` onto `#lab-rail` / primary control."""
-        if not self.is_mounted or self._selection.kind != "none":
-            return
-        focused = self.app.focused if self.is_running else None
-        focused_id = getattr(focused, "id", None)
-        if focused is not None and focused_id != "nav-home":
-            # Respect any deliberate focus already placed inside the screen.
-            in_nav = any(
-                getattr(node, "id", None) == "main-nav-bar"
-                for node in focused.ancestors_with_self
-            )
-            if not in_nav:
-                return
-        effective = self._effective_rail_layout()
-        if not effective.is_collapsed(LAB_RAIL_LEFT):
-            for candidate_id in (
-                "#evals-rail-row-benches-0",
-                "#evals-create-sample-bench",
-                "#evals-rail-new-skill-eval",
-                "#evals-rail-open-settings",
-                "#evals-rail-toggle-benches",
-            ):
-                try:
-                    widget = self.query_one(candidate_id)
-                except QueryError:
-                    continue
-                if widget.display and not widget.disabled:
-                    widget.focus()
-                    return
-            try:
-                rail = self.query_one("#lab-rail")
-                for child in rail.query("Button"):
-                    if child.display and not child.disabled:
-                        child.focus()
-                        return
-            except QueryError:
-                pass
-        else:
-            try:
-                self.query_one("#lab-rail-open").focus()
-            except QueryError:
-                pass
+        _wf13.focus_initial_control(self)
+
+    def _focus_initial_lab_target_if_stranded(self) -> bool:
+        return _wf13.focus_initial_control(self)
 
     def on_lab_body_ready(self) -> None:
         """Refresh support after the selected detail has finished mounting."""
@@ -1475,17 +1319,8 @@ class EvalsScreen(LabScreen):
             group="evals-sample-bench",
         )
 
-    def _run_group_all_cells_failed(self, run_group_id: str) -> tuple[bool, int]:
-        """Return ``(all_failed, total_cells)`` for ``run_group_id``."""
-        db = self._view_model.db
-        if db is None or not run_group_id:
-            return False, 0
-        try:
-            counts = db.run_group_cell_failure_counts()
-        except Exception:
-            return False, 0
-        total_cells, errored_cells = counts.get(run_group_id, (0, 0))
-        return (total_cells > 0 and errored_cells == total_cells), total_cells
+    def _run_group_failure_summary(self, run_group_id: str) -> tuple[bool, int, str]:
+        return _wf13.run_group_failure_summary(self._view_model.db, run_group_id)
 
     async def _create_sample_bench_worker(self) -> None:
         """Creates and runs the one-click sample bench (see
@@ -1560,51 +1395,26 @@ class EvalsScreen(LabScreen):
         # group), so the token is the only cancellation signal here.
         was_cancelled = cancel_token.is_cancelled
         if result is not None:
-            all_failed, total_cells = (
-                (False, 0)
+            all_failed, total_cells, failure_reason = (
+                (False, 0, "")
                 if was_cancelled
-                else self._run_group_all_cells_failed(result.run_group_id)
+                else self._run_group_failure_summary(result.run_group_id)
             )
-            if self._selection_unmoved_since_launch(
+            auto_nav = self._selection_unmoved_since_launch(
                 self._sample_bench_launch_selection, result.task_id
-            ):
-                if was_cancelled:
-                    message = "Sample bench created; run cancelled."
-                    severity = "information"
-                elif all_failed:
-                    message = (
-                        f"Sample bench created, but all {total_cells} cells "
-                        "failed (server unreachable)."
-                    )
-                    severity = "warning"
-                else:
-                    message = "Sample bench created and run."
-                    severity = "information"
-                self.app_instance.notify(
-                    message,
-                    severity=severity,
-                    markup=False,
-                )
+            )
+            message, severity = _wf13.format_run_completion_notification(
+                is_sample=True,
+                was_cancelled=was_cancelled,
+                all_failed=all_failed,
+                total_cells=total_cells,
+                failure_reason=failure_reason,
+                auto_navigated=auto_nav,
+            )
+            self.app_instance.notify(message, severity=severity, markup=False)
+            if auto_nav:
                 self.select(kind="run_group", id=result.run_group_id)
             else:
-                # The user navigated elsewhere while the run was in flight
-                # -- see `_selection_unmoved_since_launch`'s own docstring.
-                # The bench and run group both still exist; only the
-                # auto-navigate is skipped.
-                if all_failed:
-                    message = (
-                        f"Sample bench created, but all {total_cells} cells "
-                        "failed (server unreachable) — see the Runs section."
-                    )
-                    severity = "warning"
-                else:
-                    message = "Sample bench created and run — see the Runs section."
-                    severity = "information"
-                self.app_instance.notify(
-                    message,
-                    severity=severity,
-                    markup=False,
-                )
                 self._refresh_rail_for_settled_run()
         else:
             # task-1510/1512: the failure path never selects, so the rail
@@ -1892,54 +1702,25 @@ class EvalsScreen(LabScreen):
         # token is the only signal distinguishing that from completion.
         was_cancelled = cancel_token.is_cancelled
         if result is not None:
-            all_failed, total_cells = (
-                (False, 0)
+            all_failed, total_cells, failure_reason = (
+                (False, 0, "")
                 if was_cancelled
-                else self._run_group_all_cells_failed(result.run_group_id)
+                else self._run_group_failure_summary(result.run_group_id)
             )
             launch_selection = EvalsSelection(kind="bench", id=task_id)
-            if self._selection_unmoved_since_launch(launch_selection, task_id):
-                # markup=False for uniformity with the error toast above --
-                # this string is static today, but pinning it keeps the
-                # pair consistent if it ever starts interpolating the
-                # bench name.
-                if was_cancelled:
-                    message = "Bench run cancelled."
-                    severity = "information"
-                elif all_failed:
-                    message = (
-                        f"Bench run finished, but all {total_cells} cells "
-                        "failed (server unreachable)."
-                    )
-                    severity = "warning"
-                else:
-                    message = "Bench run finished."
-                    severity = "information"
-                self.app_instance.notify(
-                    message,
-                    severity=severity,
-                    markup=False,
-                )
+            auto_nav = self._selection_unmoved_since_launch(launch_selection, task_id)
+            message, severity = _wf13.format_run_completion_notification(
+                is_sample=False,
+                was_cancelled=was_cancelled,
+                all_failed=all_failed,
+                total_cells=total_cells,
+                failure_reason=failure_reason,
+                auto_navigated=auto_nav,
+            )
+            self.app_instance.notify(message, severity=severity, markup=False)
+            if auto_nav:
                 self.select(kind="run_group", id=result.run_group_id)
             else:
-                # The user navigated elsewhere while the run was in flight
-                # -- see `_selection_unmoved_since_launch`'s own docstring.
-                # The run group still exists; only the auto-navigate is
-                # skipped.
-                if all_failed:
-                    message = (
-                        f"Bench run finished, but all {total_cells} cells "
-                        "failed (server unreachable) — see the Runs section."
-                    )
-                    severity = "warning"
-                else:
-                    message = "Bench run finished — see the Runs section."
-                    severity = "information"
-                self.app_instance.notify(
-                    message,
-                    severity=severity,
-                    markup=False,
-                )
                 self._refresh_rail_for_settled_run()
         else:
             # task-1510/1512: the failure path never selects, so the rail
@@ -2711,15 +2492,7 @@ class EvalsScreen(LabScreen):
                 "Results grid commands act on loaded word-bench results. "
                 "Use F6 to reach the detail pane; text fields and open "
                 "selectors keep printable keys for typing or search.",
-                *(
-                    (
-                        "HuggingFace datasets support requires the optional "
-                        "'datasets' package (pip install datasets); local "
-                        "CSV/JSON/text datasets work without it.",
-                    )
-                    if not _hf_datasets_available()
-                    else ()
-                ),
+                *_wf13.datasets_help_notes(_hf_datasets_available()),
             ),
             shortcuts=(
                 ("←/→ [ ]", "Move mode focus (Enter goes)"),
@@ -2747,16 +2520,7 @@ class EvalsScreen(LabScreen):
             self, lambda _screen: self._register_grid_shortcuts()
         )
         self._sync_narrow_layout()
-        if not _hf_datasets_available():
-            try:
-                chip = self.query_one("#lab-status-chip-datasets", Static)
-                chip.tooltip = (
-                    "Optional 'datasets' package not installed "
-                    "(pip install datasets). Local CSV/JSON/text datasets "
-                    "work normally."
-                )
-            except QueryError:
-                pass
+        _wf13.apply_datasets_chip_tooltip(self, _hf_datasets_available())
         self.run_worker(
             self._probe_store_skills_presence(),
             exclusive=False,
@@ -3589,15 +3353,7 @@ class EvalsScreen(LabScreen):
         )
 
     def lab_status_chips(self) -> tuple[LabStatusChip, ...]:
-        """Surface missing optional ``datasets`` package honestly without noise."""
-        if _hf_datasets_available():
-            return ()
-        return (
-            LabStatusChip(
-                chip_id="datasets",
-                text="HF datasets: not installed",
-            ),
-        )
+        return _wf13.datasets_status_chips(_hf_datasets_available())
 
     def compose_lab_rail(self) -> ComposeResult:
         """Yield the library rail.

@@ -591,15 +591,7 @@ class SchedulesWorkbench(BaseAppScreen):
     def _is_local_only_sync_state(
         cls, service: Any, active_server_id: str | None
     ) -> bool:
-        """Return True when Schedules has no usable configured server connection.
-
-        Shared by the header status (`_refresh_owner_select`) and `action_sync_now`
-        so a fresh local-only profile (which may carry a placeholder `[tldw_api]`
-        URL whose capabilities probe was refused by local runtime policy, or no
-        connected `notifications_service`) reports the same local-only state on
-        both surfaces instead of contradicting the header with "Server configured
-        but not reachable".
-        """
+        """Return True when Schedules has no usable configured server connection."""
         if not cls._server_configured(service, active_server_id):
             return True
         return getattr(service, "server_reachable", True) is None and bool(

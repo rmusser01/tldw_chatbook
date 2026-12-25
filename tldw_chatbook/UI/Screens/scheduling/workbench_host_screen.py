@@ -96,6 +96,7 @@ class WorkbenchHostScreen(Screen):
             self._format_footer_hints(),
             id="workbench-host-footer-status",
             classes="workbench-host-footer",
+            markup=False,
         )
 
     async def _on_message(self, message: Message) -> None:

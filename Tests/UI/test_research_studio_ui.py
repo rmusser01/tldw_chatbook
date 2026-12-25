@@ -11,7 +11,7 @@ import zipfile
 import pytest
 from textual.widgets import Button, Input, Select, Static, TextArea
 
-from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
@@ -122,7 +122,7 @@ async def test_comparison_needs_multiple_sources_and_keeps_workspace_order(studi
 
 
 class StudioApp(ConsolidatedCSSApp):
-    CSS_PATH = BUNDLED_STYLESHEET
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, studio):
         from tldw_chatbook.UI.Screens.research_workspace_screen import (

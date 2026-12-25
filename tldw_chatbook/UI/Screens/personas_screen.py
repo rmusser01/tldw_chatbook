@@ -76,7 +76,6 @@ from textual.widgets import (
     Select,
     Static,
     TabbedContent,
-    TextArea,
 )
 
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import (
@@ -402,7 +401,8 @@ from ..CCP_Modules.ccp_persona_handler import CCPPersonaHandler
 from .destination_recovery import DestinationRecoveryState
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
-from ..Navigation.shortcut_context import ShortcutAction, ShortcutContext
+from ..CCP_Modules import ccp_screen_ux_helpers as _ux_helpers
+from ..Navigation.shortcut_context import ShortcutContext
 from ..Workbench.workbench_widgets import DestinationHeader
 from ..Persona_Modules.personas_conversations_controller import (
     _CONVERSATION_VIEW_ID,
@@ -2055,18 +2055,7 @@ class PersonasScreen(BaseAppScreen):
             return
         self._workbench_compact = compact
         self._workbench_narrow = narrow
-        if compact and not narrow:
-            if (
-                not self._inspector_rail_collapsed
-                and not self._inspector_compact_user_expanded
-            ):
-                self._inspector_rail_collapsed = True
-                self._inspector_auto_collapsed_for_compact = True
-        elif not compact:
-            if self._inspector_auto_collapsed_for_compact:
-                self._inspector_rail_collapsed = False
-                self._inspector_auto_collapsed_for_compact = False
-            self._inspector_compact_user_expanded = False
+        _ux_helpers.sync_compact_inspector_collapse(self, compact, narrow)
         workbench.set_class(compact, "personas-workbench-compact")
         workbench.set_class(narrow, "personas-workbench-narrow")
         for pane_id in (
@@ -16754,7 +16743,7 @@ class PersonasScreen(BaseAppScreen):
             root_selector = _DEMAND_CENTER_VIEW_ROOTS[view_key]
             try:
                 slot = self.query_one(slot_selector)
-            except Exception:
+            except QueryError:
                 continue
             slot.display = root_selector == visible_id
         try:
@@ -17005,48 +16994,12 @@ class PersonasScreen(BaseAppScreen):
         await self._attach_selection_to_console(intent="attach")
 
     def _can_save_current_view(self) -> bool:
-        """True when Ctrl+S has an active editor or detail Settings form to save."""
-        if self._edit_mode in ("create", "edit"):
-            return True
-        for view_id in ("#personas-dictionary-detail", "#personas-lore-detail"):
-            try:
-                if self.query_one(view_id).display:
-                    return True
-            except QueryError:
-                continue
-        return False
+        """True when Ctrl+S has an active editor or detail Settings tab to save."""
+        return _ux_helpers.can_save_current_view(self)
 
     def action_personas_save(self) -> None:
-        """Ctrl+S: trigger the visible editor or detail Settings Save path; no-op otherwise.
-
-        Pressing the editor's own Save button reuses its validation flow
-        (name-required check, message posting) without a second code path.
-        """
-        targets: list[tuple[str, str]] = []
-        if self._edit_mode in ("create", "edit"):
-            targets.extend(
-                (
-                    ("#ccp-character-editor-view", "#personas-char-editor-save"),
-                    ("#ccp-persona-editor-view", "#personas-editor-save"),
-                )
-            )
-        targets.extend(
-            (
-                ("#personas-dictionary-detail", "#personas-dict-settings-save"),
-                ("#personas-lore-detail", "#personas-lore-settings-save"),
-            )
-        )
-        for view_id, button_id in targets:
-            try:
-                view = self.query_one(view_id)
-            except QueryError:
-                continue
-            if view.display:
-                try:
-                    view.query_one(button_id, Button).press()
-                except QueryError:
-                    logger.warning(f"Save button {button_id} is not mounted.")
-                return
+        """Ctrl+S: trigger the visible editor or detail Settings Save path; no-op otherwise."""
+        _ux_helpers.trigger_personas_save(self)
 
     def action_personas_escape(self) -> None:
         """Escape, context-sensitive; a strict no-op outside its contexts.
@@ -17178,54 +17131,16 @@ class PersonasScreen(BaseAppScreen):
     # ===== Focus management =====
 
     def _widget_effectively_displayed(self, widget: Widget | None) -> bool:
-        """True when ``widget`` and every ancestor up to this screen are displayed."""
-        if widget is None or not widget.is_attached:
-            return False
-        node: Any = widget
-        while node is not None:
-            if getattr(node, "display", True) is False:
-                return False
-            if node is self:
-                break
-            node = getattr(node, "parent", None)
-        if self.size.height > 0 and widget.region.height <= 0:
-            return False
-        return True
+        return _ux_helpers.widget_effectively_displayed(self, widget)
 
     def _focus_in_text_input(self) -> bool:
-        """True when focus sits inside a visible text input or text area."""
-        if not self.is_attached:
-            return False
-        focused = self.app.focused
-        return isinstance(focused, (Input, TextArea)) and self._widget_effectively_displayed(
-            focused
-        )
+        return _ux_helpers.focus_in_text_input(self)
 
     def _focus_is_library_list(self) -> bool:
-        """True when focus is on the library's RoleplayItemList (where Space toggles rows)."""
-        if not self.is_attached:
-            return False
-        focused = self.app.focused
-        return isinstance(focused, RoleplayItemList) and focused.id == "personas-library-rows"
+        return _ux_helpers.focus_is_library_list(self)
 
     def _focus_steal_blocked(self) -> bool:
-        """True when focus sits in an active, visible text input outside the editors.
-
-        Mirrors the chat screen's "don't steal focus from an active input"
-        rule. Hidden/collapsed inputs never block focus moves, and editor
-        fields are exempt because focus moves are requested when the editor is
-        being dismissed (save/cancel).
-        """
-        focused = self.app.focused
-        if not isinstance(focused, (Input, TextArea)):
-            return False
-        if not self._widget_effectively_displayed(focused):
-            return False
-        return not any(
-            getattr(node, "id", None)
-            in ("ccp-character-editor-view", "ccp-persona-editor-view")
-            for node in focused.ancestors
-        )
+        return _ux_helpers.focus_steal_blocked(self)
 
     def _focus_editor_name(self) -> None:
         """Focus the visible editor's Name input (after the center switch)."""
@@ -17260,17 +17175,13 @@ class PersonasScreen(BaseAppScreen):
     def action_focus_next_workbench_pane(self) -> None:
         """F6: move focus to the next Personas workbench pane."""
         focus_relative_workbench_pane(
-            self,
-            self._WORKBENCH_FOCUS_TARGETS,
-            direction=1,
+            self, self._WORKBENCH_FOCUS_TARGETS, direction=1
         )
 
     def action_focus_previous_workbench_pane(self) -> None:
         """Shift+F6: move focus to the previous Personas workbench pane."""
         focus_relative_workbench_pane(
-            self,
-            self._WORKBENCH_FOCUS_TARGETS,
-            direction=-1,
+            self, self._WORKBENCH_FOCUS_TARGETS, direction=-1
         )
 
     def _focus_conversations_list(self, *, force: bool = False) -> None:
@@ -17294,82 +17205,10 @@ class PersonasScreen(BaseAppScreen):
     # ===== Header/console-action sync and footer shortcut context =====
 
     def _shortcut_context(self) -> ShortcutContext:
-        """Truthful footer hints built from the live workbench state.
-
-        Re-registered (replace-on-change) on every transition that changes an
-        availability: entering/leaving an editor, selection changes, saves,
-        deletes, mode switches, and focus changes.
-        """
-        editing = self._edit_mode in ("create", "edit")
-        can_save = self._can_save_current_view()
-        in_text_input = self._focus_in_text_input()
-        try:
-            transcript_open = bool(self.query_one(_CONVERSATION_VIEW_ID).display)
-        except QueryError:
-            transcript_open = False
-        return ShortcutContext(
-            source="personas",
-            actions=(
-                ShortcutAction(
-                    "ctrl+n",
-                    "new",
-                    available=(
-                        self.state.active_mode != "characters"
-                        or self._local_character_actions_allowed()
-                    ),
-                ),
-                ShortcutAction("ctrl+f", "search"),
-                ShortcutAction("ctrl+s", "save", available=can_save),
-                ShortcutAction("esc", "back", available=editing or transcript_open),
-                # task-2232: the hint names the one secondary CTA verbatim.
-                ShortcutAction(
-                    "ctrl+enter",
-                    "Send to Console draft",
-                    available=self._console_action_allowed(),
-                ),
-                # F-038: disclose the always-on accelerators that used to be
-                # invisible (show=False bindings with no footer/chip mention).
-                ShortcutAction("f6", "pane"),
-                ShortcutAction("c/p/d/l", "mode"),
-                ShortcutAction("[ ]", "mode"),
-                # F-040: s cycles sort at screen level outside text inputs in sortable modes.
-                ShortcutAction(
-                    "s",
-                    "sort",
-                    available=(
-                        self.state.active_mode in ("characters", "personas")
-                        and not in_text_input
-                    ),
-                ),
-                # The items list's space binding turns dictionary and lore
-                # book rows on and off; only advertise it while focus sits on
-                # the items list so Space never lies on buttons/inputs/switches.
-                ShortcutAction(
-                    "space",
-                    "toggle",
-                    available=(
-                        self.state.active_mode in ("dictionaries", "lore")
-                        and self._focus_is_library_list()
-                    ),
-                ),
-            ),
-        )
+        return _ux_helpers.build_shortcut_context(self, _CONVERSATION_VIEW_ID)
 
     def _sync_footer_shortcuts(self) -> None:
-        """Push the live shortcut context to AppFooterStatus when it changed."""
-        if not self.is_attached:
-            return
-        try:
-            footer = self.query_one("AppFooterStatus")
-        except QueryError:
-            return
-        ctx = self._shortcut_context()
-        if ctx == self._last_shortcut_context:
-            return
-        self._last_shortcut_context = ctx
-        set_ctx = getattr(footer, "set_shortcut_context", None)
-        if callable(set_ctx):
-            set_ctx(ctx)
+        _ux_helpers.sync_footer_shortcuts(self)
 
     def on_descendant_focus(self, _event: Any) -> None:
         self._sync_footer_shortcuts()
@@ -17377,14 +17216,12 @@ class PersonasScreen(BaseAppScreen):
     def on_descendant_blur(self, _event: Any) -> None:
         self._sync_footer_shortcuts()
 
-    def _sync_title_and_console_actions(self) -> None:
-        """Refresh the header title, inspector console actions, and footer hints.
+    @on(TabbedContent.TabActivated)
+    def _on_detail_tab_activated(self, _event: TabbedContent.TabActivated) -> None:
+        self._sync_footer_shortcuts()
 
-        Called on exactly the transitions that change the editing/selection
-        state, which are also the transitions the live header reflects. The
-        contextual shortcut hints render through the per-screen
-        ``AppFooterStatus`` (upstream task-264 channel, restored on rebase).
-        """
+    def _sync_title_and_console_actions(self) -> None:
+        """Refresh the header title, inspector console actions, and footer hints."""
         self._console_handoff_readiness_gate = None  # Poll rechecks (TASK-40322)
         self._update_title()
         self._sync_inspector_console_actions()
@@ -17393,10 +17230,4 @@ class PersonasScreen(BaseAppScreen):
         self._sync_footer_shortcuts()
 
     def _clear_footer_shortcuts(self) -> None:
-        try:
-            footer = self.query_one("AppFooterStatus")
-        except QueryError:
-            return
-        clear_ctx = getattr(footer, "clear_shortcut_context", None)
-        if callable(clear_ctx):
-            clear_ctx(source="personas")
+        _ux_helpers.clear_footer_shortcuts(self)

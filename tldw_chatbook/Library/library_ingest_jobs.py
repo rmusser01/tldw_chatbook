@@ -555,6 +555,18 @@ def is_cancellable_queued_member(job: LibraryIngestJob, batch_id: str | None) ->
     )
 
 
+def _semantic_indexing_available() -> bool:
+    """Cheap probe for whether local post-ingest semantic indexing is available."""
+    try:
+        from tldw_chatbook.RAG_Search.ingestion_indexing import (
+            semantic_indexing_available,
+        )
+
+        return bool(semantic_indexing_available())
+    except (ImportError, OSError, RuntimeError, ValueError):
+        return False
+
+
 def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
     """Build the indexer-thread callback that shows ``app``'s preparation line.
 
@@ -563,12 +575,16 @@ def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
     ``app.call_from_thread``. With no running app loop (not started yet, or
     shutting down) the line is dropped: the log records the download.
 
+    Also clears any stale ``index_status_notice`` when indexing preparation
+    starts or completes cleanly without recording a new failure/guidance notice.
+
     Args:
         app: The running application (it owns ``library_ingest_jobs``).
 
     Returns:
         A callable taking the line, or ``None`` to clear it.
     """
+    start_seq: list[int | None] = [None]
 
     def notify(line: str | None) -> None:
         try:
@@ -578,8 +594,21 @@ def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
         set_line = getattr(registry, "set_index_preparation", None)
         if not callable(set_line):
             return
+        set_notice = getattr(registry, "set_index_status_notice", None)
+        clear_notice = (lambda: set_notice("")) if callable(set_notice) else None
+        should_clear_notice = False
+        current_seq = int(getattr(registry, "index_status_notice_seq", 0))
+        if line:
+            start_seq[0] = current_seq
+            should_clear_notice = True
+        else:
+            if start_seq[0] is not None and current_seq == start_seq[0]:
+                should_clear_notice = True
+            start_seq[0] = None
         try:
             app.call_from_thread(set_line, line)
+            if should_clear_notice and callable(clear_notice):
+                app.call_from_thread(clear_notice)
         except Exception as exc:
             logger.debug(f"Index preparation line not shown: {type(exc).__name__}")
 
@@ -613,6 +642,7 @@ class LibraryIngestJobRegistry:
         # and never persisted.
         self._index_preparation: str = ""
         self._index_status_notice: str = ""
+        self._index_status_notice_seq: int = 0
         self._notifying_preparation_only = False
 
     # -- id allocation -----------------------------------------------------
@@ -757,6 +787,11 @@ class LibraryIngestJobRegistry:
         return self._index_status_notice
 
     @property
+    def index_status_notice_seq(self) -> int:
+        """Monotonic counter bumped whenever a non-empty notice is recorded."""
+        return self._index_status_notice_seq
+
+    @property
     def notifying_preparation_only(self) -> bool:
         """True while listeners run for a preparation-line change alone.
 
@@ -784,6 +819,8 @@ class LibraryIngestJobRegistry:
     def set_index_status_notice(self, line: str | None) -> None:
         """Record (or clear) a post-ingest semantic indexing status/failure notice."""
         value = (line or "").strip()
+        if value:
+            self._index_status_notice_seq += 1
         if value == self._index_status_notice:
             return
         self._index_status_notice = value
@@ -956,6 +993,8 @@ class LibraryIngestJobRegistry:
             research_source_operation_id=operation_id,
             dispatch_held=dispatch_held,
         )
+        if origin == "local" and self._index_status_notice and _semantic_indexing_available():
+            self._index_status_notice = ""
         if require_persisted:
             self._persist_required(job)
             self._jobs.append(job)
@@ -1649,6 +1688,12 @@ class LibraryIngestJobRegistry:
                     f"ingest retry persist failed: {source.job_id}"
                 )
                 return None
+        if (
+            source.origin == "local"
+            and self._index_status_notice
+            and _semantic_indexing_available()
+        ):
+            self._index_status_notice = ""
         self._next_id += 1
         self._jobs[index] = superseded_source
         self._jobs.append(new_job)

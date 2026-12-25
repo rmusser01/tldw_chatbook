@@ -442,7 +442,7 @@ Button.settings-category-group-toggle:focus {
     overflow: hidden;
 }
 
-#settings-shell.settings-tools-active.settings-compact-height #tools-hub-purpose {
+#settings-shell.settings-tools-active.settings-compact-height .settings-tools-hub-purpose {
     display: none;
 }
 
@@ -827,19 +827,19 @@ Button.settings-category-group-toggle:focus {
 
 /* Keep the preset list bounded on short terminals (80x24) so the scrollable
    routing & preset form retains usable rows. */
-#agents-section-nav {
+.settings-agents-section-nav {
     height: auto;
     margin: $ds-space-0;
 }
 
-#agents-definition-list {
+.settings-agents-definition-list {
     height: auto;
     max-height: $ds-size-4;
     min-height: $ds-size-1;
 }
 
-#agents-form {
-    height: 1fr;
+.settings-agents-form {
+    height: $ds-height-fill;
     min-height: $ds-size-5;
 }
 
@@ -1247,6 +1247,12 @@ Button.settings-category-group-toggle:focus {
 
 .settings-workbench-compact .settings-workspace-ssh-field-row > Input {
     width: $ds-width-full;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-row-actions {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-3;
 }
 
 .settings-workbench-compact .settings-workspace-ssh-actions {

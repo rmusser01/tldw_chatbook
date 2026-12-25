@@ -15,8 +15,6 @@ line by line with diff coloring, never markup-parsed: file content is data
 
 from __future__ import annotations
 
-import os
-
 import asyncio
 from typing import TYPE_CHECKING, Callable, Sequence
 
@@ -891,7 +889,9 @@ class ChangeReviewScreen(Screen):
             # forbids. `_land_git_detection` lands the real empty copy if
             # detection finds nothing.
             self._show_empty(CHECKING_FOR_CHANGES_COPY)
-        self._refresh_untracked_writable_banner()
+        from . import change_review_loading
+
+        change_review_loading._dispatch_untracked_writable_banner(self)
         self._update_banner()
         self._refresh_mode_affordances()
         # TASK-16801 arc B: the `current` mode is OFFERED (never opened on)
@@ -2495,101 +2495,10 @@ class ChangeReviewScreen(Screen):
         return label
 
     def _refresh_untracked_writable_banner(self) -> None:
-        """Disclose an agent-writable root that change review cannot see.
+        """Disclose an agent-writable root that change review cannot see."""
+        from . import change_review_loading
 
-        Under ADR-082, Console chats never inherit write authority from the
-        process CWD: only explicitly configured ``[console] workspace_root``
-        (compatibility) or writable admitted workspace folder bindings that
-        lack Change Review consent can create an untracked-write gap.
-        """
-        self._untracked_writable_banners = []
-        try:
-            from tldw_chatbook.config import get_cli_setting
-
-            configured = str(
-                get_cli_setting("console", "workspace_root", "") or ""
-            ).strip()
-        except Exception as exc:  # noqa: BLE001 -- a bad config never breaks review
-            logger.debug(
-                "change_review: could not read [console] workspace_root for "
-                "the untracked-writable disclosure operation=untracked-writable "
-                "exception_type={}",
-                type(exc).__name__,
-            )
-            configured = ""
-
-        candidate_raws: list[str] = []
-        if configured:
-            candidate_raws.append(configured)
-
-        # Also check actually writable admitted local workspace bindings
-        # lacking Change Review consent (never process CWD).
-        registry = getattr(getattr(self, "app", None), "workspace_registry_service", None)
-        if registry is not None:
-            try:
-                from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID
-
-                active = registry.get_active_workspace()
-                if active is not None and active.workspace_id != DEFAULT_WORKSPACE_ID:
-                    for binding in registry.list_folder_bindings(active.workspace_id):
-                        meta = getattr(binding, "metadata", None) or {}
-                        access = str(meta.get("access", "") or "").strip().lower()
-                        if (
-                            getattr(binding, "binding_kind", "") == "local-filesystem"
-                            and access == "rw"
-                            and getattr(binding, "locator", "")
-                        ):
-                            candidate_raws.append(str(binding.locator))
-            except Exception as exc:  # noqa: BLE001 -- registry failures never break review
-                logger.debug(
-                    "change_review: could not read writable workspace bindings "
-                    "operation=untracked-writable exception_type={}",
-                    type(exc).__name__,
-                )
-
-        if not candidate_raws:
-            return
-
-        from tldw_chatbook.Utils.path_validation import validate_path_simple
-
-        resolved_targets: list[object] = []
-        seen_targets = set()
-        for raw in candidate_raws:
-            try:
-                target = validate_path_simple(raw)
-            except (ValueError, OSError, RuntimeError) as exc:
-                logger.debug(
-                    "change_review: skipping untracked-writable disclosure "
-                    "operation=untracked-writable root_sha256={} exception_type={}",
-                    content_fingerprint(raw),
-                    type(exc).__name__,
-                )
-                continue
-            if target in seen_targets:
-                continue
-            seen_targets.add(target)
-            resolved_targets.append(target)
-
-        if not resolved_targets:
-            return
-
-        try:
-            tracked = {validate_path_simple(root) for root in self._workspace_roots}
-        except (ValueError, OSError, RuntimeError) as exc:
-            logger.debug(
-                "change_review: skipping untracked-writable disclosure "
-                "operation=untracked-writable exception_type={}",
-                type(exc).__name__,
-            )
-            return
-
-        for target in resolved_targets:
-            if any(target == root or root in target.parents for root in tracked):
-                continue
-            self._untracked_writable_banners.append(
-                f"⚠ agents can write in {target} — it is not tracked here, so "
-                f"changes made there will not appear in this review"
-            )
+        change_review_loading._refresh_untracked_writable_banner(self)
 
     def _empty_history_copy(self) -> str:
         """What an empty history actually means, distinguished (TASK-19702).

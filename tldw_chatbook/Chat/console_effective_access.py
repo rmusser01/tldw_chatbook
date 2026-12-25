@@ -207,8 +207,10 @@ def _degraded_ssh_statuses(request, registry) -> tuple[str, ...]:
     returns bounded display words (never hostnames, paths, or binding labels)
     for any ``ssh-filesystem`` binding whose cached state is degraded.
     """
+    from ..Tools.remote_binding_locator import locator_string, parse_remote_locator
     from ..Tools.remote_binding_status import BindingState, cached_status_display
     from .console_chat_controller import _app_remote_binding_status_cache
+    from .console_project_instructions import fingerprint_canonical_locator
 
     if request.workspace_id in {CONSOLE_GLOBAL_WORKSPACE_ID, DEFAULT_WORKSPACE_ID}:
         return ()
@@ -232,14 +234,35 @@ def _degraded_ssh_statuses(request, registry) -> tuple[str, ...]:
     )
     statuses: list[str] = []
     for binding in bindings:
+        if getattr(binding, "import_review_required", False):
+            continue
         kind = getattr(getattr(binding, "binding_kind", None), "value", None) or str(
             getattr(binding, "binding_kind", "")
         )
         if kind != "ssh-filesystem":
             continue
         binding_id = str(getattr(binding, "binding_id", "") or "")
-        if not binding_id or (selected_id is not None and binding_id != selected_id):
+        if not binding_id:
             continue
+        if selected_id is not None:
+            if binding_id != selected_id:
+                continue
+            try:
+                parsed = parse_remote_locator(str(binding.locator))
+                locator = locator_string(parsed)
+            except (ValueError, TypeError, AttributeError):
+                continue
+            recorded = (getattr(binding, "metadata", None) or {}).get(
+                "canonical_fingerprint"
+            )
+            fingerprint_source = (
+                f"ssh-destination:{recorded}" if recorded else locator
+            )
+            if (
+                fingerprint_canonical_locator(fingerprint_source)
+                != state_filter.working_folder_locator_fingerprint
+            ):
+                continue
         cached = cache.status(binding_id)
         cached_state = (
             cached
@@ -263,9 +286,10 @@ def _degraded_ssh_details(degraded_ssh: tuple[str, ...]) -> str:
     if not degraded_ssh:
         return ""
     noun = "binding" if len(degraded_ssh) == 1 else "bindings"
+    unique_reasons = tuple(dict.fromkeys(degraded_ssh))
     return (
         f"SSH folders degraded · {len(degraded_ssh)} {noun} "
-        f"({', '.join(degraded_ssh)})"
+        f"({', '.join(unique_reasons)})"
     )
 
 

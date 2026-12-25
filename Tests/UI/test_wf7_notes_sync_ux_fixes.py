@@ -39,6 +39,7 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     LastingSyncApplyBlocker,
     LastingSyncReview,
     LastingSyncReviewRow,
+    LastingSyncReviewSource,
     LastingSyncRootRow,
     build_reconciliation_review,
     initial_lasting_sync_snapshot,
@@ -79,7 +80,7 @@ def _conflict_and_unchanged_review(
     selected_choice: NotesSyncConflictChoice | None = None,
     can_apply: bool = False,
     apply_blocker: LastingSyncApplyBlocker = LastingSyncApplyBlocker.NOTHING_SELECTED,
-    source: str = "root",
+    source: LastingSyncReviewSource = "root",
 ) -> LastingSyncReview:
     unchanged_row = LastingSyncReviewRow(
         "bind-beta",
@@ -105,7 +106,7 @@ def _conflict_and_unchanged_review(
     return LastingSyncReview(
         root_id="root-1",
         observation_token=TOKEN,
-        source=source,  # type: ignore[arg-type]
+        source=source,
         rows=(conflict_row, unchanged_row),
         safe_count=0,
         unchanged_count=1,

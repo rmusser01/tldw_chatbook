@@ -192,9 +192,13 @@ class SkillEvalPanel(Widget):
         #: never clears it: that matches what a run would actually use (the
         #: screen persists every SubjectChanged the moment it posts).
         self._subject_ref: str = ""
+        self._subject_kind: str = ""
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="skill-eval-panel-scroll"):
+        with VerticalScroll(
+            id="skill-eval-panel-scroll",
+            classes="evals-skill-eval-panel-scroll",
+        ):
             yield Static("No subject selected.",
                          id="skill-eval-subject", markup=False)
             yield SetSelect([], id="skill-eval-subject-picker",
@@ -244,8 +248,10 @@ class SkillEvalPanel(Widget):
         """
         if name and name != self._NO_SUBJECT_DISPLAY:
             self._subject_ref = name
+            self._subject_kind = source
         else:
             self._subject_ref = ""
+            self._subject_kind = ""
         widget = self.query_one("#skill-eval-subject", Static)
         widget.update(f"Subject: {name} ({source})")
         self.refresh_run_readiness()
@@ -344,6 +350,7 @@ class SkillEvalPanel(Widget):
             directory = self.query_one("#skill-eval-subject-dir", Input)
             directory.value = ""
             self._subject_ref = str(event.value)
+            self._subject_kind = "store"
             self.refresh_run_readiness()
             self.post_message(self.SubjectChanged(str(event.value), "store"))
 
@@ -356,6 +363,14 @@ class SkillEvalPanel(Widget):
             # Emptying the Input is not a subject choice (and must not
             # resurrect a cleared store pick -- re-pick explicitly).
             hint.update(_DIR_HINT_DEFAULT)
+            picker = self.query_one("#skill-eval-subject-picker", Select)
+            if self._subject_kind == "directory" or (
+                (picker.value is Select.NULL or not picker.value)
+                and self._subject_kind != "store"
+            ):
+                self._subject_ref = ""
+                self._subject_kind = ""
+            self.refresh_run_readiness()
             return
         # TASK-32883: immediate inline feedback instead of a failed run
         # later -- the validator mirrors subject_from_directory's contract.
@@ -374,6 +389,7 @@ class SkillEvalPanel(Widget):
         # Last-touched wins: a (valid) typed path resets the store pick.
         self.query_one("#skill-eval-subject-picker", Select).value = Select.NULL
         self._subject_ref = ref
+        self._subject_kind = "directory"
         self.refresh_run_readiness()
         self.post_message(self.SubjectChanged(ref, "directory"))
 

@@ -122,8 +122,8 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
                 config so this widget stays I/O free.
             styles: Mapping of style id -> display name.
             backend_labels: Optional mapping of backend id -> display label
-                (e.g. with readiness hints like ``(configured)`` /
-                ``(not configured)``).
+                (e.g. with readiness hints like ``· ready``,
+                ``· local (unverified)``, or ``· not configured``).
             **kwargs: Forwarded to ``ModalScreen``.
         """
         super().__init__(**kwargs)

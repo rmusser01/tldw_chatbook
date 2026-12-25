@@ -38,6 +38,11 @@ class ConsoleNextSendPrice:
 #: below renders this instead of raising.
 UNAVAILABLE_PRICE = ConsoleNextSendPrice("Next request: cost unavailable")
 
+#: Internal marker for missing store/session context so ``presentation_for_draft``
+#: degrades to ``UNAVAILABLE_PRICE`` while ``availability_for_draft`` suppresses
+#: the ``| $`` label suffix.
+_STORE_UNAVAILABLE = object()
+
 
 @dataclass(frozen=True, slots=True)
 class _DraftPriceContext:
@@ -83,7 +88,7 @@ class ConsoleSendPriceController:
 
     def _resolve_context(
         self, draft_text: str
-    ) -> "_DraftPriceContext | ConsoleNextSendPrice | None":
+    ) -> "_DraftPriceContext | ConsoleNextSendPrice | object | None":
         """Settle the availability question without touching the transcript.
 
         Args:
@@ -91,8 +96,9 @@ class ConsoleSendPriceController:
 
         Returns:
             A :class:`_DraftPriceContext` when a real estimate should be
-            derived, or the final answer already (the degraded copy, or
-            ``None`` when there is nothing to price).
+            derived, ``_STORE_UNAVAILABLE`` when the store/session is missing,
+            ``UNAVAILABLE_PRICE`` for an invalid non-empty draft, or ``None``
+            when there is nothing to price.
 
         Raises:
             Exception: Whatever the store accessor raises; both public
@@ -106,16 +112,20 @@ class ConsoleSendPriceController:
             allow_empty=True,
         )
         if validation_error is not None:
-            return UNAVAILABLE_PRICE if raw_has_draft else None
+            if not raw_has_draft:
+                return None
+            if store is None or session_id is None:
+                return _STORE_UNAVAILABLE
+            return UNAVAILABLE_PRICE
         has_draft = bool(validated_draft.strip())
         if validated_draft.startswith("/"):
             return None
         if store is None or session_id is None:
-            return UNAVAILABLE_PRICE if has_draft else None
+            return _STORE_UNAVAILABLE if has_draft else None
         try:
             attachment_count = len(store.pending_attachments(session_id))
         except KeyError:
-            return UNAVAILABLE_PRICE if has_draft else None
+            return _STORE_UNAVAILABLE if has_draft else None
         if not has_draft and attachment_count == 0:
             return None
         return _DraftPriceContext(
@@ -126,41 +136,36 @@ class ConsoleSendPriceController:
         )
 
     def availability_for_draft(self, draft_text: str) -> bool:
-        """Return whether a price tooltip exists for ``draft_text``.
+        """Return whether the Send button should show the ``| $`` cost cue.
 
-        Answers exactly ``presentation_for_draft(draft_text) is not None``
-        -- both route through :meth:`_resolve_context`, so the two cannot
-        drift -- but without the whole-session history projection or any
-        token counting. TASK-23018: this is the only price question the
-        composer is allowed to ask per keystroke, because the Send button's
-        ``| $`` label suffix depends on it; the rendered tooltip itself is
-        derived on demand when the pointer actually reaches Send.
+        Runs on the keystroke path (TASK-23018) without projecting session
+        history or counting tokens. Returns ``False`` when there is nothing to
+        price (empty draft or slash command) or when the chat store, active
+        session, or model pricing is unavailable so the button never advertises
+        a dangling ``Send | $`` cue without real pricing; hovering Send still
+        degrades honestly via :meth:`presentation_for_draft`.
 
         Args:
             draft_text: Current composer text before send validation.
 
         Returns:
-            True when hovering Send would show a price tooltip.
+            True when ``draft_text`` has a priceable payload and configured
+            model pricing.
         """
         try:
             resolved = self._resolve_context(draft_text)
-        except Exception:  # noqa: BLE001 -- mirrors presentation_for_draft
-            # presentation_for_draft renders the degraded copy for this, so a
-            # tooltip does exist.
-            return True
-        if resolved is None:
+        except Exception:
             return False
-        if isinstance(resolved, _DraftPriceContext):
-            try:
-                settings = self._settings_accessor()
-                pricing = self._pricing_catalog_accessor().get_pricing(
-                    settings.provider, settings.model or ""
-                )
-            except Exception:  # noqa: BLE001 -- unknown/broken pricing suppresses "$".
-                return False
-            if pricing is None:
-                return False
-        return True
+        if resolved is None or resolved is _STORE_UNAVAILABLE:
+            return False
+        try:
+            settings = self._settings_accessor()
+            pricing = self._pricing_catalog_accessor().get_pricing(
+                settings.provider, settings.model or ""
+            )
+        except Exception:
+            return False
+        return pricing is not None
 
     def presentation_for_draft(self, draft_text: str) -> ConsoleNextSendPrice | None:
         """Return a best-effort next-request estimate for the current draft.
@@ -177,6 +182,8 @@ class ConsoleSendPriceController:
         """
         try:
             resolved = self._resolve_context(draft_text)
+            if resolved is _STORE_UNAVAILABLE:
+                return UNAVAILABLE_PRICE
             if not isinstance(resolved, _DraftPriceContext):
                 return resolved
 

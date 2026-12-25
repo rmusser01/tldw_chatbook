@@ -23,7 +23,7 @@ from tldw_chatbook.Skills_Interop.project_skills_discovery import (
     discover_project_skills,
 )
 from tldw_chatbook.Third_Party.textual_fspicker import SelectDirectory
-from tldw_chatbook.Utils.input_validation import sanitize_string
+from tldw_chatbook.Utils.input_validation import escape_markup, sanitize_string
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
 from tldw_chatbook.Widgets.workspace_persona_default import (
     WorkspacePersonaPicker,
@@ -67,7 +67,11 @@ def _elide_folder_locator(path: str, max_len: int = 44) -> str:
         return path
     parts = Path(path).parts
     if len(parts) <= 2:
-        return path
+        if max_len < 3:
+            return path[:max_len]
+        keep_head = max(1, (max_len - 1) // 2)
+        keep_tail = max_len - 1 - keep_head
+        return f"{path[:keep_head]}…{path[-keep_tail:]}"
     tail = parts[-1]
     if len(tail) + 2 >= max_len:
         return f"…/{tail}"
@@ -99,7 +103,7 @@ class WorkspaceCreateModal(
     #workspace-create-modal {
         width: 72;
         max-width: 95%;
-        height: 32;
+        height: auto;
         max-height: 92%;
         border: tall $surface-lighten-2;
         background: $surface;
@@ -108,7 +112,8 @@ class WorkspaceCreateModal(
     }
 
     #workspace-create-body {
-        height: 1fr;
+        height: auto;
+        max-height: 1fr;
         min-height: 4;
         scrollbar-size: 1 1;
     }
@@ -132,6 +137,7 @@ class WorkspaceCreateModal(
     }
 
     #workspace-create-actions {
+        dock: bottom;
         height: auto;
         margin: 1 0 0 0;
         align-horizontal: right;
@@ -289,7 +295,7 @@ class WorkspaceCreateModal(
                                 classes="workspace-create-folder-locator",
                                 markup=False,
                             )
-                            locator_widget.tooltip = folder
+                            locator_widget.tooltip = escape_markup(folder)
                             yield locator_widget
                             yield Button(
                                 "Remove",

@@ -52,8 +52,13 @@ def _current_width(screen: CalendarScreen) -> int:
         width = screen._last_width
     if width <= 0:
         app = screen._safe_app()
-        if app is not None and getattr(app, "size", None) is not None:
-            width = app.size.width
+        if app is not None:
+            try:
+                app_size = app.size
+            except Exception:  # noqa: BLE001
+                app_size = None
+            if app_size is not None:
+                width = app_size.width
     return max(0, int(width))
 
 
@@ -90,10 +95,15 @@ def sync_responsive_panes(
             screen._inspector_open = False
             screen._inspector_auto_collapsed_for_grid = True
     elif (
-        resolved_width >= _NARROW_FILTER_COLLAPSE_WIDTH
-        and screen._view_mode not in _GRID_VIEW_MODES
-        and screen._inspector_auto_collapsed_for_grid
+        screen._inspector_auto_collapsed_for_grid
         and not screen._inspector_user_toggled
+        and (
+            resolved_width >= _GRID_VIEW_INSPECTOR_COLLAPSE_WIDTH
+            or (
+                resolved_width >= _NARROW_FILTER_COLLAPSE_WIDTH
+                and screen._view_mode not in _GRID_VIEW_MODES
+            )
+        )
     ):
         screen._inspector_open = True
         screen._inspector_auto_collapsed_for_grid = False

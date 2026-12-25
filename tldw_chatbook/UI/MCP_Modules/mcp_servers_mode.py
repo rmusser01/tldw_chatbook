@@ -663,7 +663,7 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                 button.tooltip = "Select a server target first."
             else:
                 button.disabled = False
-                button.tooltip = _plain_tooltip(
+                button.tooltip = Text(
                     f"Adds to server: {self._mutation_target_label}."
                 )
         else:

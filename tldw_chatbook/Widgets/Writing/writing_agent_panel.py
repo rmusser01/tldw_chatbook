@@ -140,6 +140,7 @@ class WritingAgentPanel(Vertical):
         self.add_class("writing-agent-panel")
         self._provider_label: str = "Writing Assistant"
         self._block_reason: str | None = None
+        self._project_available: bool = True
         self._turns: list[WritingChatTurn] = []
         self._streaming: bool = False
         self._stream_chunks: list[str] = []
@@ -449,6 +450,11 @@ class WritingAgentPanel(Vertical):
         else:
             composer.focus()
 
+    def set_project_available(self, available: bool) -> None:
+        """Track whether a writing project exists so provider refreshes cannot re-enable an empty composer."""
+        self._project_available = bool(available)
+        self._sync_provider_widgets()
+
     def set_provider_status(self, label: str, block_reason: str | None) -> None:
         """Update the provider header and optional unavailability notice.
 
@@ -621,7 +627,7 @@ class WritingAgentPanel(Vertical):
     @on(Input.Submitted, "#writing-agent-composer")
     def _handle_composer_submitted(self, event: Input.Submitted) -> None:
         event.stop()
-        if self._block_reason is not None:
+        if self._block_reason is not None or not self._project_available:
             return
         prompt = event.value.strip()
         if not prompt:
@@ -955,7 +961,9 @@ class WritingAgentPanel(Vertical):
             pass
         try:
             composer = self.query_one("#writing-agent-composer", Input)
-            composer.disabled = self._block_reason is not None
+            composer.disabled = (self._block_reason is not None) or (
+                not self._project_available
+            )
         except NoMatches:
             pass
 

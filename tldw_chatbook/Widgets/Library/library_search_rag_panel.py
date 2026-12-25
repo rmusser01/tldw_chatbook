@@ -644,6 +644,8 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             )
             for child in library_rag_query_status_children(self.state):
                 yield child
+            for child in _library_rag_retained_query_status_widgets(self.state):
+                yield child
             yield Button(
                 self.state.query_state.run_action.label,
                 id=self.state.query_state.run_action.widget_id,
@@ -1240,9 +1242,45 @@ def library_rag_retrieval_notice_text(state: LibraryRagPanelState) -> str:
 
 def library_rag_retrieval_shows_settings_action(state: LibraryRagPanelState) -> bool:
     """True when the retrieval-failure notice should offer RAG & Embeddings settings."""
-    return bool(library_rag_retrieval_notice_text(state)) and (
-        state.retrieval_status in {"failed", "blocked"}
+    return (
+        bool(library_rag_retrieval_notice_text(state))
+        and state.retrieval_status in {"failed", "blocked"}
+        and (state.query_state.mode == "rag" or state.retrieval_status == "blocked")
     )
+
+
+def _library_rag_retained_query_status_widgets(
+    state: LibraryRagPanelState,
+) -> list[Widget]:
+    """Build retained query-region status widgets whose display toggles in place."""
+    notice_text = library_rag_retrieval_notice_text(state)
+    notice = Static(
+        notice_text,
+        id="library-rag-retrieval-notice",
+        classes="library-rag-callout is-blocked",
+    )
+    notice.display = bool(notice_text)
+    rag_settings_button = Button(
+        "RAG & Embeddings settings",
+        id="library-rag-open-rag-settings",
+        classes="library-canvas-action",
+        compact=True,
+        tooltip="Open Settings ▸ Library & RAG to check embeddings and index readiness.",
+    )
+    rag_settings_button.display = library_rag_retrieval_shows_settings_action(state)
+    # TASK-34000.34 L-13 (final review I1): the rail's two-step ask. A rail
+    # Enter that would ask while the line above is off screen asks nothing;
+    # it shows the line and fills this row. Composed hidden: the controller
+    # fills and clears it in place, and every rebuild (a mode change) starts
+    # it hidden again.
+    rail_prompt = Static(
+        "",
+        id=LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
+        classes="library-rag-quiet-line",
+        markup=False,
+    )
+    rail_prompt.display = False
+    return [notice, rag_settings_button, rail_prompt]
 
 
 def library_rag_query_status_children(state: LibraryRagPanelState) -> list[Widget]:
@@ -1286,38 +1324,7 @@ def library_rag_query_status_children(state: LibraryRagPanelState) -> list[Widge
         markup=False,
     )
     quiet_line.add_class("h-1")
-    # TASK-32712: the detailed Evidence error can be below the viewport
-    # while the user retains query focus. Keep a brief, wrapping notice
-    # beside Run without replacing its paid-provider disclosure above.
-    # Retain the node so synchronous gate refreshes can clear it on retry.
-    notice_text = library_rag_retrieval_notice_text(state)
-    notice = Static(
-        notice_text,
-        id="library-rag-retrieval-notice",
-        classes="library-rag-callout is-blocked",
-    )
-    notice.display = bool(notice_text)
-    rag_settings_button = Button(
-        "RAG & Embeddings settings",
-        id="library-rag-open-rag-settings",
-        classes="library-canvas-action",
-        compact=True,
-        tooltip="Open Settings ▸ Library & RAG to check embeddings and index readiness.",
-    )
-    rag_settings_button.display = library_rag_retrieval_shows_settings_action(state)
-    # TASK-34000.34 L-13 (final review I1): the rail's two-step ask. A rail
-    # Enter that would ask while the line above is off screen asks nothing;
-    # it shows the line and fills this row. Composed hidden: the controller
-    # fills and clears it in place, and every rebuild (a mode change) starts
-    # it hidden again.
-    rail_prompt = Static(
-        "",
-        id=LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
-        classes="library-rag-quiet-line",
-        markup=False,
-    )
-    rail_prompt.display = False
-    children: list[Widget] = [quiet_line, notice, rag_settings_button, rail_prompt]
+    children: list[Widget] = [quiet_line]
     shows_full_recovery = library_rag_query_shows_full_recovery(query_state)
     _log_query_recovery_record(query_state.recovery_copy if shows_full_recovery else "")
     if shows_full_recovery:
@@ -1565,7 +1572,7 @@ def library_rag_result_row_children(
         Button(
             "Use in Console",
             id=f"library-rag-use-result-{index}",
-            classes="library-rag-result-use-console library-rag-result-action",
+            classes="library-rag-result-use-console",
             tooltip="Select and send this evidence directly to Console.",
         )
     )

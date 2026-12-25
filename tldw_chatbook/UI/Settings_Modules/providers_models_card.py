@@ -2256,6 +2256,11 @@ def compose_custom_endpoints_children(screen: SettingsScreen) -> ComposeResult:
         One row and action row per named endpoint, any open rename or edit
         form, the built-in slot rows, and the shared status line.
     """
+    from .custom_endpoint_actions import (
+        compose_custom_endpoint_action_buttons,
+        compose_new_custom_endpoint_bar,
+    )
+
     config = screen._custom_endpoints_view_config()
     entries = load_custom_endpoints(config, include_refused=True)  # TASK-40300
     loaded = load_custom_endpoints(config)  # a refused entry offers no Duplicate (M-c)
@@ -2263,16 +2268,7 @@ def compose_custom_endpoints_children(screen: SettingsScreen) -> ComposeResult:
     active_default_provider = str(
         screen._chat_defaults().get("provider", "") or ""
     ).strip()
-    with Horizontal(classes="settings-action-row"):
-        yield Button(
-            "New custom endpoint…",
-            id="settings-cep-new",
-            variant="primary",
-            tooltip=(
-                "Create a named custom endpoint (OpenAI-compatible, Ollama, "
-                "llama.cpp, vLLM, or Anthropic-compatible) from a starter template."
-            ),
-        )
+    yield from compose_new_custom_endpoint_bar()
     if not rows:
         yield Static(
             "No named endpoints yet. Choose New custom endpoint… above, or "
@@ -2293,61 +2289,12 @@ def compose_custom_endpoints_children(screen: SettingsScreen) -> ComposeResult:
             classes="settings-detail-row",
             markup=False,
         )
-        with Horizontal(classes="settings-action-row"):
-            yield Button(
-                "Active default" if is_active_default else "Use as default",
-                id=f"settings-cep-use-{slug}",
-                variant="default" if is_active_default else "primary",
-                disabled=is_active_default,
-                classes="" if slug in loaded else "settings-gated-profile-hidden",
-                tooltip=(
-                    "Current Console default provider."
-                    if is_active_default
-                    else "Make this custom endpoint the default Console provider."
-                ),
-            )
-            yield Button(
-                "Rename",
-                id=f"settings-cep-rename-{slug}",
-                tooltip="Rename this endpoint. Its id never changes.",
-            )
-            yield Button(
-                "Edit",
-                id=f"settings-cep-edit-{slug}",
-                tooltip="Edit the endpoint URL, Env var, or model list. Existing conversations re-resolve on their next send.",
-            )
-            yield Button(
-                "Duplicate",
-                id=f"settings-cep-duplicate-{slug}",
-                classes="" if slug in loaded else "settings-gated-profile-hidden",
-                tooltip=(
-                    "Create another endpoint from this one via the "
-                    "template flow: same family, new URL (a full copy "
-                    "stays one row below the preselected starter)."
-                ),
-            )
-            yield Button(
-                "Detach references",
-                id=f"settings-cep-detach-{slug}",
-                classes=(
-                    ""
-                    if screen._custom_endpoint_detach_slug == slug
-                    else "settings-gated-profile-hidden"
-                ),
-                tooltip=(
-                    "Keep each referencing conversation's current "
-                    "endpoint as conversation-only, then delete the "
-                    "entry."
-                ),
-            )
-            yield Button(
-                "Delete",
-                id=f"settings-cep-delete-{slug}",
-                tooltip=(
-                    "Delete this endpoint. Blocked while any "
-                    "conversation still references it."
-                ),
-            )
+        yield from compose_custom_endpoint_action_buttons(
+            slug,
+            is_active_default=is_active_default,
+            is_loaded=slug in loaded,
+            detach_visible=screen._custom_endpoint_detach_slug == slug,
+        )
         if screen._custom_endpoint_rename_slug == slug:
             with Horizontal(classes="settings-input-row"):
                 yield Static("Name", classes="settings-input-label")

@@ -2421,7 +2421,6 @@ async def test_disabled_reason_hints_sit_under_their_own_buttons(
     BETWEEN its own button and the next one."""
     async with configured_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
-        from textual.widgets import Button, Static
 
         screen = pilot.app.screen
         body = screen.query_one("#evals-rail-section-body-benches")

@@ -17,6 +17,7 @@ from textual.app import ComposeResult, compose as compose_widgets
 from textual.containers import Container, VerticalScroll, Horizontal, Vertical
 from textual.css.query import QueryError
 from textual.reactive import reactive
+from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import (
     Static,
@@ -96,10 +97,11 @@ if TYPE_CHECKING:
 # Functions:
 
 
-def _parse_ollama_probe_target(raw_url: str | None) -> tuple[str, int]:
+def _parse_ollama_probe_target(raw_url: str | None) -> tuple[str, int] | None:
     """Parse ``(host, port)`` from an Ollama server URL for TCP liveness probing.
 
-    Defaults to ``("127.0.0.1", 11434)`` when empty or malformed. Maps
+    Defaults to ``("127.0.0.1", 11434)`` when empty. Returns ``None`` for
+    malformed non-empty URLs so callers do not silently probe localhost. Maps
     ``localhost`` to ``127.0.0.1`` so IPv4 loopback probing stays deterministic.
     """
     default_host = "127.0.0.1"
@@ -107,17 +109,25 @@ def _parse_ollama_probe_target(raw_url: str | None) -> tuple[str, int]:
     text = (raw_url or "").strip()
     if not text:
         return default_host, default_port
+    if any(ch.isspace() for ch in text):
+        return None
     candidate = text if "://" in text else f"http://{text}"
     try:
         parsed = urlparse(candidate)
-        host = (parsed.hostname or "").strip() or default_host
-        if host.lower() == "localhost":
-            host = default_host
         port = parsed.port
     except ValueError:
-        return default_host, default_port
+        return None
+    if parsed.scheme not in {"http", "https"}:
+        return None
+    host = (parsed.hostname or "").strip()
+    if not host:
+        return None
+    if host.lower() == "localhost":
+        host = default_host
     if port is None:
         port = 443 if parsed.scheme == "https" else default_port
+    elif not 1 <= port <= 65535:
+        return None
     return host, port
 
 
@@ -188,6 +198,7 @@ class OllamaServiceView(VerticalScroll):
             yield Label("Ollama Executable Path:", classes="inline-label")
             yield Input(
                 id="ollama-exec-path",
+                classes="llm-path-input",
                 placeholder="Path to ollama executable (e.g., /usr/local/bin/ollama)",
             )
             yield Button(
@@ -464,36 +475,6 @@ class LLMManagementWindow(Container):
         width: auto;
         margin: 0 0 0 1;
     }
-
-    .gguf-source-narrow .input_container {
-        layout: grid;
-        grid-size: 2;
-        grid-columns: 1fr auto;
-        grid-rows: auto;
-        grid-gutter: 0 1;
-        height: auto;
-    }
-
-    .gguf-source-narrow .input_container .inline-label {
-        column-span: 2;
-        width: auto;
-        height: auto;
-        content-align: left middle;
-        padding-right: 0;
-    }
-
-    .gguf-source-narrow .input_container Input {
-        width: 1fr;
-        min-width: 10;
-        margin-right: 0;
-    }
-
-    .gguf-source-narrow .input_container Button {
-        width: auto;
-        min-width: 10;
-        height: 3;
-        margin: 0;
-    }
     
     .button_container {
         layout: horizontal;
@@ -682,6 +663,7 @@ class LLMManagementWindow(Container):
         self._populated_views: set[str] = set()
         self._populating_views: set[str] = set()
         self._vllm_preflight_generation = 0
+        self._ollama_url_probe_timer: Timer | None = None
 
         # Map navigation button IDs to view IDs. Order matters: it drives the
         # [/] cycling and the position indicator, so it matches the sidebar's
@@ -871,12 +853,28 @@ class LLMManagementWindow(Container):
         raw_url: str | None = None
         try:
             raw_url = self.query_one("#ollama-server-url", Input).value
-        except Exception:  # noqa: BLE001 - view not mounted
+        except QueryError:
             raw_url = None
-        host, port = _parse_ollama_probe_target(raw_url)
+        target = _parse_ollama_probe_target(raw_url)
+        if target is None:
+            return False
+        host, port = target
         from .Screens.llm_screen import _probe_local_server
 
         return await _probe_local_server(host, port)
+
+    def _schedule_debounced_ollama_api_state(self) -> None:
+        """Debounce Ollama URL probing so typing does not fire a probe per key."""
+        if self._ollama_url_probe_timer is not None:
+            self._ollama_url_probe_timer.stop()
+            self._ollama_url_probe_timer = None
+        self._ollama_url_probe_timer = self.set_timer(
+            0.35, self._fire_debounced_ollama_api_state
+        )
+
+    def _fire_debounced_ollama_api_state(self) -> None:
+        self._ollama_url_probe_timer = None
+        self._schedule_ollama_api_state()
 
     def _schedule_ollama_api_state(self) -> None:
         """Run the Ollama API-state refresh as a widget-owned worker.
@@ -1260,6 +1258,7 @@ class LLMManagementWindow(Container):
                     yield Label("Executable", classes="inline-label")
                     yield Input(
                         id="llamacpp-exec-path",
+                        classes="llm-path-input",
                         placeholder="Manual path or file to register",
                         disabled=initial_active["llamacpp"],
                     )
@@ -1362,6 +1361,7 @@ class LLMManagementWindow(Container):
                     )
                     yield Input(
                         id="llamafile-exec-path",
+                        classes="llm-path-input",
                         placeholder="/path/to/model.llamafile",
                         disabled=initial_active["llamafile"],
                     )
@@ -1448,6 +1448,7 @@ class LLMManagementWindow(Container):
                     yield Label("Python Interpreter Path:", classes="inline-label")
                     yield Input(
                         id="onnx-python-path",
+                        classes="llm-path-input",
                         value="python",
                         placeholder="e.g., /path/to/venv/bin/python",
                     )
@@ -1464,6 +1465,7 @@ class LLMManagementWindow(Container):
                     )
                     yield Input(
                         id="onnx-script-path",
+                        classes="llm-path-input",
                         placeholder="/path/to/your/onnx_server_script.py",
                     )
                     yield Button(
@@ -1479,6 +1481,7 @@ class LLMManagementWindow(Container):
                     )
                     yield Input(
                         id="onnx-model-path",
+                        classes="llm-path-input",
                         placeholder="Path to your .onnx model file or directory",
                     )
                     yield Button(
@@ -1526,6 +1529,7 @@ class LLMManagementWindow(Container):
                 with Container(classes="input_container"):
                     yield Input(
                         id="transformers-models-dir-path",
+                        classes="llm-path-input",
                         placeholder="/path/to/your/hf_models_cache_or_local_dir",
                     )
                     yield Button(
@@ -1599,6 +1603,7 @@ class LLMManagementWindow(Container):
                 with Container(classes="input_container"):
                     yield Input(
                         id="mlx-model-path",
+                        classes="llm-path-input",
                         placeholder="mlx-community/Mistral-7B-4bit",
                     )
                     yield Button(
@@ -2019,7 +2024,7 @@ class LLMManagementWindow(Container):
 
         input_id = event.input.id or ""
         if input_id == "ollama-server-url":
-            self._schedule_ollama_api_state()
+            self._schedule_debounced_ollama_api_state()
             return
         if input_id in {
             "llamacpp-exec-path",
@@ -2059,6 +2064,15 @@ class LLMManagementWindow(Container):
             self._render_gguf_source(provider)
             self._sync_process_controls(provider)
             return
+
+    @on(Input.Submitted, "#ollama-server-url")
+    def _on_ollama_server_url_submitted(self, event: Input.Submitted) -> None:
+        """Probe Ollama immediately when the user submits the server URL."""
+        event.stop()
+        if self._ollama_url_probe_timer is not None:
+            self._ollama_url_probe_timer.stop()
+            self._ollama_url_probe_timer = None
+        self._schedule_ollama_api_state()
 
     def _ensure_managed_gguf_inventory(self) -> None:
         """Load inventory once; explicit Refresh may always start a new generation."""
@@ -2283,7 +2297,12 @@ class LLMManagementWindow(Container):
                     severity="warning",
                 )
                 return
-            endpoint = _normalize_local_handoff_endpoint(f"http://{host}:{port}")
+            host_for_url = (
+                f"[{host}]" if ":" in host and not host.startswith("[") else host
+            )
+            endpoint = _normalize_local_handoff_endpoint(
+                f"http://{host_for_url}:{port}"
+            )
             if endpoint is None:
                 self.app_instance.notify(
                     "Enter a valid MLX-LM host before continuing.",
