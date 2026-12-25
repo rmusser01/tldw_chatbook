@@ -1263,6 +1263,66 @@ async def test_restored_profiles_model_files_review_approves_models_alone(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "status, coverage, shown",
+    [
+        (
+            "verified",
+            (
+                (
+                    "profile:new:db.chachanotes.primary",
+                    "profile:old:db.chachanotes.primary",
+                ),
+                (
+                    "profile:new:db.chachanotes.primary:sqlite-wal",
+                    "profile:old:db.chachanotes.primary",
+                ),
+                ("profile:new:skills", "profile:old:skills"),
+                ("profile:new:skills:1", "profile:old:skills:1"),
+                ("id-without-an-owner", "profile:old:skills:2"),
+            ),
+            "Notes and chats, Skills",
+        ),
+        ("verified", (), "unknown until you inspect this copy"),
+        ("recovery_required", (), "unknown"),
+    ],
+    ids=["several-items-of-two-kinds", "still-locked", "cannot-be-inspected"],
+)
+async def test_recovery_copies_name_the_kinds_of_data_each_copy_covers(
+    tmp_path, monkeypatch, status, coverage, shown
+):
+    """TASK-49310: one name per kind of saved data, never the internal ids. A
+    copy whose contents are not known yet must not read as covering nothing."""
+    import asyncio
+
+    from textual.widgets import Static
+
+    from tldw_chatbook.Backup_Recovery.recovery_copies import RecoveryCopy
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    copy = RecoveryCopy("replace-1", tmp_path / "copy.age", 10, coverage, status, False)
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(service, "recovery_copies", lambda: (copy,))
+    app = _harness(service)
+    try:
+        async with app.run_test(size=(100, 36)) as pilot:
+            await pilot.click("#backup-open-copies")
+            async with asyncio.timeout(10):
+                while not app.screen.query(".backup-inspect-copy"):
+                    await pilot.pause(0.02)
+            texts = [
+                str(widget.render())
+                for widget in app.screen.query("#backup-list Static").results(Static)
+            ]
+            assert (
+                f"replace-1\n{status} · 10 bytes\n{copy.path}\nCoverage: {shown}"
+                in texts
+            )
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
 async def test_restored_profiles_needs_setup_names_owners_by_their_labels(
     tmp_path, monkeypatch
 ):

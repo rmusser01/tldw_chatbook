@@ -112,12 +112,15 @@ def _copy_evidence(journal: Journal):
         status = "missing"
     else:
         status = "verified" if _matches(proof.ciphertext, str(path)) else "changed"
+    # The map has one entry per file, but a shared database holds several owners.
+    coverage = set(proof.coverage.items())
+    coverage.update((row.logical_id, row.logical_id) for row in proof.sqlite_groups)
     return (
         RecoveryCopy(
             journal.operation_id,
             path,
             proof.ciphertext.size,
-            tuple(sorted(proof.coverage.items())),
+            tuple(sorted(coverage)),
             status,
             unresolved,
         ),
