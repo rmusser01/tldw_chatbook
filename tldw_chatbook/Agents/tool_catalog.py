@@ -2579,15 +2579,15 @@ class ToolCatalogRegistry:
                         hub = hub_tool_for(bare)
                     except KeyError:
                         hub = None
-            elif callable(getattr(target, "hub_tool", None)):
-                hub = target.hub_tool()
+            elif callable(hub_tool_fn := getattr(target, "hub_tool", None)):
+                hub = hub_tool_fn()
             if hub is not None:
                 server_key = str(getattr(hub, "server_key", "") or "")
                 canonical_name = str(getattr(hub, "name", "") or call.name)
                 tags = tuple(getattr(hub, "tags", ()) or ())
                 source = str(getattr(hub, "source", "") or "")
-            elif callable(getattr(target, "tool_for", None)):
-                tool = target.tool_for(call.name)
+            elif callable(tool_for_fn := getattr(target, "tool_for", None)):
+                tool = tool_for_fn(call.name)
                 if tool is not None:
                     server_key = BUILTIN_TOOL_SERVER_KEY
                     canonical_name = str(tool.name)
