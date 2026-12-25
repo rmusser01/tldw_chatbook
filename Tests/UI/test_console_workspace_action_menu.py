@@ -4,12 +4,13 @@ TASK-25712. TASK-23200 gave the grouped browser's conversation rows an
 asterisk menu and TASK-25709 made it dismissable everywhere; this suite pins
 the same pattern on the Workspaces tree: workspace rows open the workspace
 action menu through ``@``, chat rows open the shared conversation menu through
-``*``, both pointer affordances sit at the right edge, and the ``m`` binding is
-the keyboard equivalent.
+their state icon (💬 at rest), both pointer affordances end at the right edge,
+and the ``m`` binding is the keyboard equivalent.
 """
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
@@ -24,8 +25,10 @@ from Tests.UI.test_console_left_rail import (
     _click_rail_toggle,
     make_console_pilot,
 )
+from Tests.UI.test_console_workspace_context_rail import _hold_workspace_state
 from Tests.UI.test_console_workspace_tree_cursor_layout import (
     _console_with_probe_tree,
+    _probe_workspace_state,
 )
 from tldw_chatbook.UI.Console_Modules import dictation as dictation_module
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
@@ -46,6 +49,7 @@ from tldw_chatbook.Widgets.Console.console_workspace_tree import (
     WorkspaceTreeMenuRequested,
 )
 
+pytestmark = pytest.mark.bootstrap_profile
 
 _MENU_SETTLE_SECONDS = 0.4
 
@@ -121,7 +125,7 @@ def test_row_action_menu_open_tracks_only_live_unpruned_menus(
 
 @pytest.mark.asyncio
 async def test_tree_rows_paint_distinct_right_edge_affordances() -> None:
-    """Workspace and chat rows carry distinct openers in one edge column."""
+    """Workspace and chat rows carry distinct openers that end at the edge."""
     async with make_console_pilot(size=(160, 44), production_styles=True) as pilot:
         host = pilot.app
         console, _rail, tree = await _console_with_probe_tree(host, pilot)
@@ -133,16 +137,19 @@ async def test_tree_rows_paint_distinct_right_edge_affordances() -> None:
         workspace_key = tree.workspace_nodes["ws-alpha"].data.key
         conversation_key = tree.conversation_nodes["conv-a0"].data.key
         assert workspace_key in tree._menu_zones, "workspace row lost its @"
-        assert conversation_key in tree._menu_zones, "chat row lost its *"
+        assert conversation_key in tree._menu_zones, "chat row lost its icon"
 
         edge = tree.scrollable_content_region.width
         workspace_zone = tree._menu_zones[workspace_key]
         conversation_zone = tree._menu_zones[conversation_key]
-        assert workspace_zone == conversation_zone == (edge - 2, edge)
+        # The chat opener is a state icon in a fixed four-cell slot (PR #2725).
+        assert workspace_zone == (edge - 2, edge)
+        assert conversation_zone == (edge - 4, edge)
         workspace = tree.workspace_nodes["ws-alpha"]
         conversation = tree.conversation_nodes["conv-a0"]
         assert tree.render_line(int(workspace._line)).text[edge - 1] == "@"
-        assert tree.render_line(int(conversation._line)).text[edge - 1] == "*"
+        chat_line = tree.render_line(int(conversation._line))
+        assert "💬" in chat_line.crop(edge - 4, edge).text
 
         start, end = conversation_zone
         # The affordance press is recognized inside the zone and not outside.
@@ -274,10 +281,18 @@ async def test_escape_focus_restore_keeps_two_row_workspace_tree_visible() -> No
     """The restored focus cue remains visible without overpainting rows."""
     async with make_console_pilot(size=(160, 44), production_styles=True) as pilot:
         host = pilot.app
-        console, _rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_probe_tree(host, pilot)
         console.app_instance.workspace_registry_service = _stub_registry()
+        # Two rows of content, not a height override: the rail sizes the tree
+        # from its rows and overwrites any height set on it from outside.
+        state = _probe_workspace_state()
+        alpha = state.workspace_tree[0]
+        two_rows = replace(
+            state,
+            workspace_tree=(replace(alpha, conversations=alpha.conversations[:1]),),
+        )
+        rail.sync_workspace_context(_hold_workspace_state(console, two_rows))
         await _click_rail_toggle(pilot, "workspace")
-        tree.styles.height = 2
         await pilot.pause(_MENU_SETTLE_SECONDS)
         assert tree.region.height == 2
 
@@ -298,7 +313,7 @@ async def test_escape_focus_restore_keeps_two_row_workspace_tree_visible() -> No
         rendered = "\n".join(
             tree.render_line(row).text for row in range(tree.region.height)
         )
-        assert "@" in rendered and "*" in rendered
+        assert "@" in rendered and "💬" in rendered
 
         composer = console.query_one("#console-native-composer")
         console.set_focus(composer)
@@ -527,7 +542,7 @@ async def test_tree_chat_row_opens_the_shared_conversation_menu() -> None:
 
         menu = console.query_one(ConsoleConversationActionMenu)
         labels = [str(button.label).strip() for button in menu.query(Button)]
-        assert labels[:2] == ["Favourite", "Change status ▸"]
+        assert labels[:3] == ["Favourite", "Mark as unread", "Change status ▸"]
         assert menu.target.conversation_id == "conv-a0"
 
 

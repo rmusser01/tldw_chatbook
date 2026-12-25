@@ -21,13 +21,15 @@ from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_console_workspace_tree_cursor_layout import (
     APP_SIZE,
-    _console_with_probe_tree,
+    _console_with_visible_probe_tree,
     _settle,
 )
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Widgets.Console.console_workspace_tree import ConsoleWorkspaceTree
+
+pytestmark = pytest.mark.bootstrap_profile
 
 #: Reconcile passes per probe -- more than a second of streaming at ~5 Hz.
 PASSES = 8
@@ -58,7 +60,7 @@ async def test_reconcile_passes_that_move_nothing_keep_the_hover_row(
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         hovered = tree.workspace_nodes["ws-alpha"]
         tree.hover_line = int(hovered.line)
         await _settle(pilot, passes=4)
@@ -94,7 +96,7 @@ async def test_a_reflow_that_moves_the_tree_still_clears_hover() -> None:
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         hovered = tree.workspace_nodes["ws-alpha"]
         tree.hover_line = int(hovered.line)
         await _settle(pilot, passes=4)
@@ -119,7 +121,7 @@ async def test_hover_survives_a_reconcile_burst_then_clears_on_a_real_move() -> 
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         hovered = tree.workspace_nodes["ws-alpha"]
         tree.hover_line = int(hovered.line)
         await _settle(pilot, passes=4)
@@ -144,7 +146,7 @@ async def test_reflow_leg_is_safe_when_the_tree_is_gone() -> None:
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         rail.request_allocation_reconcile()
         await tree.remove()
         await _settle(pilot, passes=6)

@@ -645,6 +645,35 @@ async def test_hover_tooltip_clears_when_projection_reflows_hovered_line() -> No
 
 
 @pytest.mark.asyncio
+async def test_pointer_hover_reaches_other_rows_while_the_cursor_is_on_a_chat() -> None:
+    """TASK-48992: the tooltip of one row must not cancel hover on the next."""
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(
+        (
+            _workspace("ws", "Work", ("a", "Chat A"), ("b", "Chat B")),
+            _workspace("other", "Other"),
+        ),
+        expanded_workspace_ids={"ws"},
+    )
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["a"])
+        await pilot.pause()
+        assert str(tree.tooltip) == "Chat A · m: conversation actions"
+
+        for node, tooltip in (
+            (tree.conversation_nodes["b"], "Chat B · m: conversation actions"),
+            (tree.workspace_nodes["other"], "None"),
+            (tree.conversation_nodes["a"], "Chat A · m: conversation actions"),
+        ):
+            assert await pilot.hover(tree, offset=(6, node.line))
+            await pilot.pause()
+            assert tree.hover_line == node.line
+            assert str(tree.tooltip) == tooltip
+
+
+@pytest.mark.asyncio
 async def test_hover_clears_when_same_label_line_gets_a_different_stable_key() -> None:
     raw = "Same " + "界🙂" * 20
     tree = ConsoleWorkspaceTree()
