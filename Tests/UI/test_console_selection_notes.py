@@ -448,6 +448,7 @@ async def test_note_buttons_save_full_message_selected_in_menu(go):
         ConsoleChatMessage,
         ConsoleMessageRole,
     )
+    from Tests.UI.test_console_selection_menu import _wait_for_menu
     from Tests.UI.test_console_trace_copy import TraceCopyApp, open_trace_menu
 
     body = "full selected body\n" * 800 + "LAST CHARACTERS"
@@ -476,15 +477,26 @@ async def test_note_buttons_save_full_message_selected_in_menu(go):
 
     app = NoteCaptureApp()
     async with app.run_test(size=(100, 40)) as pilot:
-        await open_trace_menu(app, pilot, "user")
-        await pilot.click("#console-selection-full-message")
+        _, row = await open_trace_menu(app, pilot, "user")
+        # A click before the menu is laid out misses its button, and the note
+        # then saves the old three-character selection.
+        await _wait_for_menu(
+            app,
+            pilot,
+            lambda menu: menu.region.contains_region(
+                menu.query_one("#console-selection-full-message").region
+            )
+            and menu.query_one("#console-selection-full-message").region.height > 0,
+        )
+        assert await pilot.click("#console-selection-full-message")
         await pilot.pause()
+        assert row.get_selection_text(capped=False) == body
         button = (
             "#console-selection-create-note-go"
             if go
             else "#console-selection-create-note"
         )
-        await pilot.click(button)
+        assert await pilot.click(button)
         await pilot.pause()
         await asyncio.gather(*app.jobs)
         assert len(app.writes) == 1 and app.writes[0].startswith(body + "\n\n")
