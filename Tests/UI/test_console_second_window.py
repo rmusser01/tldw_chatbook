@@ -289,14 +289,14 @@ async def test_second_window_stays_usable_and_retry_opens_the_requested_chat() -
 
             # Launch wakes, Buddy and remote opens start Console with no screen.
             assert _ensure_launch_runtime(app) is None
-            # So does the retention pass, which needs an existing store.
+            # So does the retention pass, which needs an existing store. Leave the
+            # file: an earlier test may have a real one open there.
             run_store.touch(mode=0o600)
             logged: list[str] = []
             sink = logger.add(logged.append, level="WARNING", format="{message}")
             await app._perform_change_review_retention()
             logger.remove(sink)
             assert not any("retention" in line for line in logged), logged
-            run_store.unlink()
             # Roleplay refuses with its own result, not as stale search results.
             request = object.__new__(CharacterConversationActivationRequest)
             object.__setattr__(request, "target", SimpleNamespace())
