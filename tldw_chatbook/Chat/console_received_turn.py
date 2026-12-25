@@ -212,6 +212,43 @@ class ConsoleReceivedTurnAdmissionMixin:
             object.__setattr__(claim, "_draft_transfer_revision", transferred_revision)
             return True
 
+    def move_paused_send_draft(
+        self: ConsoleChatStore, preparation_id: str, *, expected: str, draft: str
+    ) -> bool:
+        """Swap the draft one paused manual send still owns, keeping it owned.
+
+        The preparation's draft revision moves with the draft, so the paths
+        that give a cancelled send's text back still find it theirs.
+
+        Args:
+            preparation_id: The session's current, PAUSED preparation.
+            expected: The exact draft the send must still own.
+            draft: The draft to leave in its place.
+
+        Returns:
+            False, changing nothing, when any of that no longer holds.
+        """
+        from .console_received_intent import _replace_session_draft_locked
+
+        with self._preparation_lock:
+            paused = self._preparations_by_id.get(preparation_id)
+            session = self._sessions.get(getattr(paused, "session_id", None))
+            if (
+                session is None
+                or self._preparations_by_session.get(session.id) is not paused
+                or paused.state is not ConsoleTurnPreparationState.PAUSED
+                or paused.origin != "manual"
+                or paused.input_draft_revision != session.draft_revision
+                or session.draft != expected
+            ):
+                return False
+            _replace_session_draft_locked(session, draft)
+            moved = replace(paused, input_draft_revision=session.draft_revision)
+            self._preparations_by_session[session.id] = moved
+            self._preparations_by_id[preparation_id] = moved
+        self._publish_session_draft_handoff(session, draft)
+        return True
+
     def promote_received_turn(
         self: ConsoleChatStore,
         claim: ConsoleReceivedTurnClaim,

@@ -1246,7 +1246,12 @@ The paused message is also listed as an **unsent turn** above the composer.
 Its **Restore** and **Discard** release the paused send too, so the next
 message you send in that conversation goes through. Once you act on the card,
 the message leaves that list while the card handles it, so it is never sent
-twice. On a busy machine the list can take a moment to catch up; Restore or
+twice. **Retry Library search**, **Retry send** and **Send once without
+Library** also take the message out of the composer, so you can type your next
+one while the card works. If the send pauses again, the message comes back to
+the composer, unless you have typed something there meanwhile. If you changed
+the text in the composer while the send was paused, it stays there. On a busy
+machine the list can take a moment to catch up; Restore or
 Discard pressed meanwhile only says the unsent turn is no longer available.
 If Cancel finds other text in the composer, that text stays and the message
 goes back on the list for **Restore** later. If you switch to another

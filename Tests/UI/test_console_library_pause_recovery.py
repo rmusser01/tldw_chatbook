@@ -151,10 +151,20 @@ async def test_send_once_with_a_provider_that_is_not_ready_never_jams_the_chat()
             assert console._console_runtime().recoveries_for_session(session_id) == ()
             await until(lambda: not _shelf_offers_unsent_turn(console))
             assert gateway.stream_calls == 0
+            # Unsent again, so its text is back (TASK-33621.143). Cancel is
+            # therefore waited for by what it ends, not by the text alone.
+            await until(lambda: composer.draft_text() == FIRST)
 
             controller._resolve_for_send_bounded = ready_resolver
             library.release.set()
             console.query_one(_CARD_ACTIONS["Cancel send"], Button).press()
+            await until(
+                lambda: (
+                    not _paused(
+                        controller, ConsolePreparationPauseKind.DESTINATION_CHANGED
+                    )
+                )
+            )
             await until(lambda: composer.draft_text() == FIRST)
             assert controller.store.preparation_for_session(
                 controller.store.active_session_id
@@ -214,15 +224,91 @@ async def test_the_shelf_never_offers_a_send_the_card_is_sending(phase):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("label", ["Retry Library search", "Send once without Library"])
+async def test_a_follow_up_typed_while_the_card_sends_never_carries_the_sent_text(
+    label,
+):
+    """TASK-33621.143: only the follow-up is left, as after an ordinary send.
+
+    The card's send left its text in the composer until acceptance, and only
+    cleared a draft that was still exactly that text. A follow-up typed while
+    the search ran stayed glued to it, and the next Enter sent it all again.
+    """
+    gateway = _HeldGateway()
+    host = _build_with(gateway)
+    library = _StalledLibrary()
+    host.app_instance.library_rag_search_service = library
+    async with host.run_test(size=(120, 40)) as pilot:
+        with eager_tasks():
+            console, controller, composer = await _timed_out_send(host, pilot, library)
+            controller._library_preparation_timeout = 60.0
+            console.query_one(_CARD_ACTIONS[label], Button).press()
+            await until(lambda: composer.draft_text() == "")
+            composer.focus()
+            await pilot.pause()
+            for key in "next":
+                press(host, key, key)
+            await until(lambda: composer.draft_text() == "next")
+
+            library.release.set()
+            gateway.release.set()
+            await until(lambda: REPLY in _screen_text(host))
+            await until(lambda: not _shelf_offers_unsent_turn(console))
+            assert composer.draft_text() == "next"
+            assert controller.store.session_draft(
+                controller.store.active_session_id
+            ) == ("next")
+            assert gateway.stream_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_cancel_after_a_resend_leaves_the_message_on_the_shelf_for_a_follow_up():
+    """TASK-33621.143: with a follow-up typed, only the shelf holds the message."""
+    gateway = _Gateway()
+    host = _build_with(gateway)
+    library = _StalledLibrary()
+    host.app_instance.library_rag_search_service = library
+    async with host.run_test(size=(120, 40)) as pilot:
+        with eager_tasks():
+            console, controller, composer = await _timed_out_send(host, pilot, library)
+            runtime = console._console_runtime()
+            session_id = controller.store.active_session_id
+            (entry,) = runtime.recoveries_for_session(session_id)
+            controller._library_preparation_timeout = 60.0
+            console.query_one(_CARD_ACTIONS["Retry Library search"], Button).press()
+            await until(lambda: library.calls == 2)
+            await until(lambda: composer.draft_text() == "")
+            composer.focus()
+            await pilot.pause()
+            for key in "next":
+                press(host, key, key)
+            await until(lambda: composer.draft_text() == "next")
+            console.query_one("#console-stop-generation", Button).press()
+            await until(lambda: _paused_retrieval(controller))
+            cancel = console.query_one(_CARD_ACTIONS["Cancel send"], Button)
+            await until(lambda: cancel.display and not cancel.disabled)
+            assert composer.draft_text() == "next"  # not glued to the message
+
+            cancel.press()
+            await until(lambda: _shelf_offers_unsent_turn(console))
+            assert not _paused_retrieval(controller)
+            assert runtime.recoveries_for_session(session_id) == (entry,)
+            assert entry.draft == FIRST
+            assert composer.draft_text() == "next"
+            library.release.set()
+
+
+@pytest.mark.asyncio
 async def test_card_cancel_returns_the_message_with_its_staged_attachment(
     monkeypatch,
 ):
     """IMPORTANT 3: Cancel puts back the text and the staged image."""
-    from tldw_chatbook.Chat import attachment_core
-    from tldw_chatbook.Chat import console_chat_controller as controller_module
+    from tldw_chatbook.Chat import attachment_core, console_configuration_capture
 
-    monkeypatch.setattr(attachment_core, "vision_block_reason", lambda *a, **k: None)
-    monkeypatch.setattr(controller_module, "vision_block_reason", lambda *a, **k: None)
+    # A received send is refused on its captured configuration's own vision
+    # verdict (TASK-33621.230), so the model itself must accept images.
+    for module in (attachment_core, console_configuration_capture):
+        monkeypatch.setattr(module, "is_vision_capable", lambda *_args: True)
     gateway = _Gateway()
     host = _build_with(gateway)
     library = _StalledLibrary()
@@ -247,10 +333,17 @@ async def test_card_cancel_returns_the_message_with_its_staged_attachment(
                 lambda: console.query_one(_CARD_ACTIONS["Cancel send"], Button).display
             )
             console.query_one(_CARD_ACTIONS["Cancel send"], Button).press()
-            await until(lambda: composer.draft_text() == FIRST)
-            await pilot.pause()
-            restored = store.pending_attachments(session_id)
-            assert [item.display_name for item in restored] == ["diagram.png"]
+            # The text never left the composer, so the image is what to wait for.
+            await until(
+                lambda: (
+                    [
+                        item.display_name
+                        for item in store.pending_attachments(session_id)
+                    ]
+                    == ["diagram.png"]
+                )
+            )
+            assert composer.draft_text() == FIRST
             assert console._console_runtime().recoveries_for_session(session_id) == ()
             await until(lambda: not _shelf_offers_unsent_turn(console))
             assert gateway.stream_calls == 0
@@ -285,6 +378,7 @@ async def test_a_card_retry_cancelled_by_a_center_swap_leaves_a_recoverable_paus
                 lambda: console.query_one(_CARD_ACTIONS["Cancel send"], Button).display
             )
             await until(lambda: "Library search stopped" in _screen_text(host))
+            await until(lambda: composer.draft_text() == FIRST)  # back, unsent
             console.query_one("#console-prompt-queue-pause", Button).press()
             await until(lambda: not _shelf_offers_unsent_turn(console))
 
@@ -353,6 +447,8 @@ async def test_a_card_action_interrupted_after_its_send_went_out_fails_that_repl
             ] == [FIRST]
             assert rows[-1].role is ConsoleMessageRole.ASSISTANT
             assert REPLY not in rows[-1].content
+            # The message went out: it never comes back to be sent again.
+            assert composer.draft_text() == store.session_draft(session_id) == ""
 
             gateway.release.set()
             composer.load_draft(SECOND)
@@ -444,6 +540,7 @@ async def test_a_card_action_whose_first_repaint_fails_gives_the_turn_back():
             assert _shelf_offers_unsent_turn(console)
             assert _paused_retrieval(controller)
             assert library.calls == 1  # the retry itself never ran
+            await until(lambda: composer.draft_text() == FIRST)  # as it was
 
             console.query_one("#console-prompt-queue-pause", Button).press()
             await until(lambda: not _shelf_offers_unsent_turn(console))
@@ -585,18 +682,22 @@ async def test_a_card_retry_whose_failed_commit_pauses_and_cancel_send_frees_the
             console.query_one(_CARD_ACTIONS["Retry Library search"], Button).press()
             await until(lambda: bool(refused))
             await until(
-                lambda: _shelf_offers_unsent_turn(console)
-                or _paused(controller, ConsolePreparationPauseKind.PERSISTENCE)
+                lambda: (
+                    _shelf_offers_unsent_turn(console)
+                    or _paused(controller, ConsolePreparationPauseKind.PERSISTENCE)
+                )
             )
-            assert _paused(
-                controller, ConsolePreparationPauseKind.PERSISTENCE
-            ), getattr(store.preparation_for_session(session_id), "state", None)
+            assert _paused(controller, ConsolePreparationPauseKind.PERSISTENCE), (
+                getattr(store.preparation_for_session(session_id), "state", None)
+            )
             assert gateway.stream_calls == 0
             cancel = console.query_one(_CARD_ACTIONS["Cancel send"], Button)
             await until(
-                lambda: cancel.display
-                and not cancel.disabled
-                and "Send could not be saved" in _screen_text(host)
+                lambda: (
+                    cancel.display
+                    and not cancel.disabled
+                    and "Send could not be saved" in _screen_text(host)
+                )
             )
             assert not _shelf_offers_unsent_turn(console)
 
