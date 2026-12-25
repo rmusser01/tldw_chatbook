@@ -188,21 +188,22 @@ def test_retried_write_repairs_the_index_and_clearing_finds_it(
         def write():
             return credentials.verify_rollback_credential(record, plan, apply=True)
 
-    set_password = backend.set_password
+    set_password, written = backend.set_password, []
 
     def index_refused(service, username, value):
         if username.startswith("__credential_refs__"):
             raise RuntimeError("keyring is read-only")
+        written.append(username)
         set_password(service, username, value)
 
     with monkeypatch.context() as patch:
         patch.setattr(backend, "set_password", index_refused)
         with pytest.raises(ValueError):
             write()
-    assert "captured" in [
-        value for (_, name), value in backend.values.items() if plan["purpose"] in name
-    ]
+        # The value is complete, so a second refusal of the index stops nothing.
+        assert write()["purpose"] == plan["purpose"]
     assert write()["purpose"] == plan["purpose"]
+    assert len(written) == 1
     store.clear_all()
     assert not [name for _, name in backend.values if plan["purpose"] in name]
 

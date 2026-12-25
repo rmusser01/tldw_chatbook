@@ -25,6 +25,8 @@ When an interrupted Replace is rolled back after a saved password changed, the p
 - [x] #4 No keyring entry is written before a journal row names it, and Finish leaves that row in place.
 - [x] #5 Finish stays refused from the moment the rollback is recorded as started.
 - [x] #6 The guide says what the app shows after a refused write and what each way out does.
+- [x] #7 The journal refuses to record a rollback as started while a planned password was not written, and a Finish that waited for another recovery follows what that recovery recorded.
+- [x] #8 Trying again after a refused index write adds the missing index entry when the keyring allows it, and does not stop when it still refuses.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,7 +49,7 @@ When an interrupted Replace is rolled back after a saved password changed, the p
 
 **From the Opus review.** Three weak spots around this flow, all older than this task:
 - The journal refuses `rollback_started` while a planned password has no receipt. Until now only the order of the calls ensured that.
-- A server password is stored before its index entry. If the index was refused, a retry accepted the value and never added the entry, so clearing the server missed it. `set_recovery_secret_if_absent` now adds it, for rollback and for the restore itself.
+- A server password is stored before its index entry. If the index was refused, a retry accepted the value and never added the entry, so clearing the server missed it. `set_recovery_secret_if_absent` now adds it, for rollback and for the restore itself. If the index is refused again, the retry goes on as before.
 - `recover_replacement` reads the journal again once it has its turn, so a rollback that started meanwhile closes Finish.
 
 **Changed on purpose.** `test_interrupted_plan_rejects_changed_value_or_candidate` expected Finish to be refused after a plan. It now expects Finish to complete.
@@ -59,5 +61,5 @@ When an interrupted Replace is rolled back after a saved password changed, the p
 - Finish leaves an entry that the abandoned rollback wrote, and rollback's private copy of the previous file.
 - The screen and the command line still show only the general recovery message, as for every failed recovery. The guide says so.
 
-**Files.** `Backup_Recovery/journal.py`, `replacement.py`, `recovery_service.py`, `credentials.py`, comments in `rollback_credentials.py`, `runtime_policy/server_credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `test_credential_profile_scopes.py`, `Docs/Backup-and-Recovery.md`, `Docs/Architecture/protocol-invariants.md`, ADR-435.
+**Files.** `Backup_Recovery/journal.py`, `replacement.py`, `recovery_service.py`, `credentials.py`, comments in `rollback_credentials.py`, `runtime_policy/server_credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `test_credential_profile_scopes.py`, `test_replacement.py` (its count of password writes now counts real writes), `Docs/Backup-and-Recovery.md`, `Docs/Architecture/protocol-invariants.md`, ADR-435.
 <!-- SECTION:NOTES:END -->

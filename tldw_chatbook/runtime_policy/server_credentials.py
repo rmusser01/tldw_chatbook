@@ -691,15 +691,26 @@ class KeyringServerCredentialStore:
         """Create an operation-unique scope; never replace an existing value.
 
         A retry also adds the index entry that an earlier refused write left out,
-        so that clearing the server still finds the value.
+        so that clearing the server still finds the value. The value itself is
+        complete by then, so an index that is refused again stops nothing.
         """
         with _RECOVERY_SCOPE_LOCK:
             stored = self.get_scoped_secret(scope)
             if stored is not None:
                 if stored != secret:
                     raise ValueError("credential_scope_changed")
-                if _normalize_scope(scope) in self._load_index():
-                    return
+                try:
+                    indexed = self._load_index()
+                    if _normalize_scope(scope) not in indexed:
+                        self._save_index([*indexed, _normalize_scope(scope)])
+                except Exception as error:  # noqa: BLE001 - backend errors may hold secrets
+                    logger.warning(
+                        "Credential index repair failed (exception_category={}).",
+                        type(error).__name__,
+                    )
+                finally:
+                    self._drop_cached_reads()
+                return
             self.set_scoped_secret(scope, secret)
 
     def get_scoped_secret(self, scope: ServerCredentialScope) -> str | None:

@@ -1543,16 +1543,15 @@ def test_partial_credential_write_leaves_both_ways_out(
         }
         assert len(written) == 1
         assert targets.read_bytes() == published
-        if stop != "second":
-            # The journal itself refuses to select a rollback with a password missing.
-            journal = Journal(tmp_path / "control", operation)
-            with (
-                journal._locked(exclusive=True) as parent,
-                pytest.raises(
-                    ValueError, match="^rollback_credential_application_incomplete$"
-                ),
-            ):
-                journal._append(parent, "rollback_started", {})
+        # The journal itself refuses to select a rollback with a password missing.
+        journal = Journal(tmp_path / "control", operation)
+        with (
+            journal._locked(exclusive=True) as parent,
+            pytest.raises(
+                ValueError, match="^rollback_credential_application_incomplete$"
+            ),
+        ):
+            journal._append(parent, "rollback_started", {})
         assert _offered(tmp_path, operation) == ("finish", "rollback")
         if way_out == "rollback":
             assert _recover(tmp_path, operation) == "rolled_back"

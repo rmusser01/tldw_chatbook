@@ -60,8 +60,8 @@ refuses `rollback_started` while a planned credential has no receipt.
 - An older version refuses a journal in which forward rows follow a credential plan
   (`journal_transition_invalid`). Such a journal exists only after Finish was chosen
   behind a stopped rollback, also when that Finish failed and rolled back.
-  - While the operation is pending, the older version offers no recovery action and
-    lists no recovery copies.
+  - While the operation is pending, the older version offers no recovery action, and
+    its recovery screen lists no recovery copies.
   - After it has ended, the older version does not start with that profile at all. It
     reads the journal for the installation identity when it loads its configuration.
   - Nothing is changed, and this version still opens the profile. The guide warns
