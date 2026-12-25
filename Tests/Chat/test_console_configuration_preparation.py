@@ -570,6 +570,106 @@ def test_published_plugin_read_preserves_exact_app_or_local_facade(
     assert published._thread is None
 
 
+def _cold_plugin_stack(case, tmp_path, monkeypatch):
+    """The app's own skills stack before anything has read ``plugin_service``."""
+    from tldw_chatbook.Plugins.service import PluginService
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+
+    def service(name):
+        return PluginService(tmp_path / name, workspace_lookup=lambda *_: None)
+
+    def factory():
+        if case.app._plugin_service is None:
+            case.app._plugin_service = service("app-plugins")
+        return case.app._plugin_service
+
+    monkeypatch.setattr(case.app, "_plugin_service", None, raising=False)
+    monkeypatch.setattr(
+        case.app, "_local_skills_callbacks", (None, factory, None), raising=False
+    )
+    local = LocalSkillsService(
+        store_dir=tmp_path / "cold-plugin", plugin_service_factory=factory
+    )
+    monkeypatch.setattr(case.app, "local_skills_service", local, raising=False)
+    return local, service
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["first_build", "replaced", "foreign"])
+@pytest.mark.parametrize("route", ["capture", "received"])
+async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
+    runtime_case, tmp_path, monkeypatch, route, change
+):
+    """TASK-49240: the first read of ``plugin_service`` refused a running send.
+
+    Opening the Inspector's Tools section builds the service. During a send's
+    capture that changed the recorded source from ``None`` to an object, so the
+    send was refused as "Chat or settings changed". Another service in place of a recorded one, or one the app did
+    not build, still refuses.
+    """
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.Chat.console_configuration_preparation import (
+        capture_console_received_configuration_preparation,
+        capture_console_turn_configuration_owned,
+        require_received_configuration_preparation,
+    )
+
+    case = runtime_case
+    local, service = _cold_plugin_stack(case, tmp_path, monkeypatch)
+    if change == "replaced":
+        assert local.plugin_service is not None
+    changed = []
+
+    def change_the_service():
+        changed.append(True)
+        if change == "first_build":
+            assert local.plugin_service is case.app._plugin_service is not None
+        elif change == "replaced":
+            local._plugin_service = case.app._plugin_service = service("replacement")
+        else:
+            local._plugin_service = service("foreign")
+
+    async def capture():
+        if route == "received":
+            owners = (case.app, case.store, case.controller)
+            preparation = capture_console_received_configuration_preparation(
+                *owners, session_id=case.session.id
+            )
+            assert preparation is not None
+            change_the_service()
+            require_received_configuration_preparation(
+                preparation, *owners, session_id=case.session.id
+            )
+            return None
+        checks = []
+
+        def require_current():
+            checks.append(True)
+            if len(checks) == 3:  # the first native read has been issued
+                change_the_service()
+
+        return await capture_console_turn_configuration_owned(
+            case.app,
+            case.store,
+            case.session.id,
+            selection=_selection(case),
+            creator=case.controller,
+            reads=case.controller._preparation_reads,
+            observers=(case.runtime._preparation_reads,),
+            require_current=require_current,
+        )
+
+    if change == "first_build":
+        captured = await capture()
+        # As a send captured just before the build: no plugin input is read.
+        if captured is not None:
+            assert "_plugin_requirement_ceiling" not in captured.skill_context_maximum
+    else:
+        with pytest.raises(RecoveryRequired, match="console_snapshot_owner_changed"):
+            await capture()
+    assert changed == [True]
+
+
 @pytest.mark.parametrize("replacement", ["factory", "getter"])
 def test_sync_custom_plugin_source_keeps_original_getter_and_loop_affinity(
     runtime_case,
