@@ -48,11 +48,17 @@ Both files got the `bootstrap_profile` marker (the TASK-45911 class). The six fa
 
 **The height race.** The override held when the test was written (6bfaa204b9) and still holds if the rail's last sizing pass runs before it. One forced `request_allocation_reconcile()` after it turns 2 into 7. Nothing in the app sets that height from outside, so this is not an app bug.
 
-**The app bug.** `ConsoleWorkspaceTree._update_tooltip` dropped the hover whenever the tooltip on show belonged to another row. That is always so when the pointer moves between rows that have tooltips. fe73f5abaa added the check for truncated labels; d6e2a46384 then gave every chat row a tooltip. Seen with real pointer moves in the mounted Console: with the cursor on chat 0, no other row could be hovered, and over chat 2 the tooltip still read "Alpha conversation 0". With the cursor on a workspace row, moving from one chat to the next lost the first move.
+**The app bug.** `ConsoleWorkspaceTree._update_tooltip` dropped the hover whenever the tooltip on show belonged to another row. That is always so when the pointer moves between rows that have tooltips. 868ac3ef97 added the check for truncated labels; d6e2a46384 then gave every chat row a tooltip. Seen with real pointer moves in the mounted Console: with the cursor on chat 0, no other row could be hovered, and over chat 2 the tooltip still read "Alpha conversation 0". With the cursor on a workspace row, moving from one chat to the next lost the first move.
 
 The check is deleted. It was meant for rows that change under a still pointer. `sync_projection`, expand and collapse, local scrolling and the rail's reflow check each clear the hover for that themselves. The existing tests for projection changes, collapse, scrolling and reflow pass without the check.
 
-**Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The new pointer test fails on the old code with `hover_line` -1.
+**Two more faults in the same lines, found by the review and fixed here.**
+- After rows moved, Textual unmarked the row now at the old line, so the moved row stayed highlighted next to the one under the pointer. The deleted check had hidden this while the cursor was on a chat.
+- `_update_tooltip` read the cursor line before the pending row rebuild that can move it. After most reorders the tooltip described another chat until the next cursor or hover move.
 
-**Changed files:** `Widgets/Console/console_workspace_tree.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (new pointer test), and the tree's hover line in the User Guide.
+**Not done.** The two repaired files are still in no PR lane (`scripts/ui_pr_gate_census.txt`), so they can go stale again. Adding them costs every PR about 24 mounted Console tests, and the cursor-layout file is in the same position, so that is one decision for all three. `test_console_workspace_tree_performance.py::test_old_projection_baseline_is_reproducible` fails with and without this change (fixture digest).
+
+**Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The pointer test fails on the old code with `hover_line` -1, and each of the two later fixes has its own reorder test that fails without it.
+
+**Changed files:** `Widgets/Console/console_workspace_tree.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (three new tests), and the tree's hover line in the User Guide.
 <!-- SECTION:NOTES:END -->

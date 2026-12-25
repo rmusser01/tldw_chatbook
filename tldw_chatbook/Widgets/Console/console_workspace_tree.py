@@ -296,6 +296,10 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
     # fresh immutable tuple, never mutated, so the shared default is safe.
     _tooltip_memo_key: tuple[str | None, str, str, bool, int] | None = None
 
+    # TASK-48992: the row Textual last marked as hovered (class-level default for
+    # the same reason as above).
+    _hovered_node: TreeNode[WorkspaceTreeNodeData] | None = None
+
     # TASK-22202: last completed ``sync_projection`` inputs — (projection,
     # expanded ids, search flag). A value-equal push (the 5 Hz run-tick path
     # while nothing changed) returns before any per-row work. Class-level
@@ -1327,6 +1331,12 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
 
     def watch_hover_line(self, old_value: int, new_value: int) -> None:
         super().watch_hover_line(old_value, new_value)
+        # TASK-48992: Textual unmarks whatever row is at the old line now. If rows
+        # moved, that is another row, and the one hovered before stays highlighted.
+        node = self.get_node_at_line(new_value) if new_value >= 0 else None
+        if self._hovered_node is not None and self._hovered_node is not node:
+            self._hovered_node._hover = False
+        self._hovered_node = node
         self._update_tooltip()
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
@@ -1360,8 +1370,10 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         the ``cell_len`` measurement and the tooltip write.
         """
 
+        # TASK-48992: build pending rows first; the build can move the cursor line.
+        _ = self._tree_lines
         line = self.hover_line if self.hover_line >= 0 else self.cursor_line
-        node = self.get_node_at_line(line)
+        node = self.get_node_at_line(line) if line >= 0 else None
         data = node.data if node is not None else None
         label = node.label if node is not None else ""
         memo_key = (
