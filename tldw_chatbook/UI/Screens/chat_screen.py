@@ -10146,13 +10146,34 @@ class ChatScreen(BaseAppScreen):
         )
 
         backends: tuple[str, ...] = ()
+        backend_labels: dict[str, str] = {}
         styles: dict[str, str] = {}
         try:
-            from ..Settings_Modules.settings_image_gen_defaults import BACKEND_IDS
+            from ..Settings_Modules.settings_image_gen_defaults import (
+                BACKEND_IDS,
+                BACKEND_LABELS,
+            )
 
             backends = tuple(BACKEND_IDS)
+            backend_labels = dict(BACKEND_LABELS)
         except Exception:
             logger.opt(exception=True).debug("Image modal: backend list failed.")
+        try:
+            from ...Image_Generation.listing import list_image_models_for_catalog
+
+            catalog = await asyncio.to_thread(list_image_models_for_catalog)
+            configured_map = {
+                str(entry.get("name", "")): bool(entry.get("is_configured"))
+                for entry in catalog
+            }
+            for backend_id in backends:
+                base_label = backend_labels.get(backend_id, backend_id)
+                if configured_map.get(backend_id):
+                    backend_labels[backend_id] = f"{base_label} · ready"
+                else:
+                    backend_labels[backend_id] = f"{base_label} · not configured"
+        except Exception:
+            logger.opt(exception=True).debug("Image modal: backend readiness failed.")
         try:
             from ...Media_Creation.generation_templates import get_all_templates
 
@@ -10163,7 +10184,9 @@ class ChatScreen(BaseAppScreen):
         except Exception:
             logger.opt(exception=True).debug("Image modal: style list failed.")
         self.app.push_screen(
-            ConsoleGenerateImageModal(backends=backends, styles=styles),
+            ConsoleGenerateImageModal(
+                backends=backends, styles=styles, backend_labels=backend_labels
+            ),
             callback=self._paste_console_generate_image_command,
         )
 

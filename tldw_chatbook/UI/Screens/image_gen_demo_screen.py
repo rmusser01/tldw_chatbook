@@ -17,11 +17,14 @@ from typing import TYPE_CHECKING
 from loguru import logger
 from textual import work
 from textual.app import ComposeResult
-from textual.containers import Vertical
+from textual.binding import Binding
+from textual.containers import VerticalScroll
+from textual.css.query import QueryError
 from textual.widgets import Button, Input, Label, Select, Static, TextArea
 from textual.worker import Worker, get_current_worker
 
 from ..Navigation.base_app_screen import BaseAppScreen
+from ...Image_Generation.exceptions import friendly_image_generation_error
 from ...Image_Generation.worker import build_request, run_generation
 from ...Image_Generation.listing import list_image_models_for_catalog
 from tldw_chatbook.Widgets.status_line import set_status_line
@@ -33,12 +36,69 @@ if TYPE_CHECKING:
 class ImageGenDemoScreen(BaseAppScreen):
     """Throwaway proof-of-life panel for the image-generation backends."""
 
+    BUNDLED_SCREEN_CSS = """
+    ImageGenDemoScreen #imagegen-demo {
+        width: 100%;
+        height: 1fr;
+        padding: 0 1;
+    }
+
+    ImageGenDemoScreen .imagegen-demo-label {
+        color: $text-muted;
+    }
+
+    ImageGenDemoScreen #imagegen-prompt {
+        height: 3;
+        min-height: 3;
+    }
+
+    ImageGenDemoScreen #imagegen-negative {
+        height: 2;
+        min-height: 2;
+    }
+
+    ImageGenDemoScreen #imagegen-status {
+        height: auto;
+        margin-top: 1;
+    }
+
+    ImageGenDemoScreen #imagegen-image {
+        height: auto;
+        min-height: 12;
+        margin-top: 1;
+    }
+
+    ImageGenDemoScreen #imagegen-meta {
+        height: auto;
+        color: $text-muted;
+        margin-top: 1;
+    }
+    """
+
+    BINDINGS = [
+        *BaseAppScreen.BINDINGS,
+        Binding("escape", "pop_screen", "Close", show=False),
+    ]
+
+    _DEMO_SHORTCUTS: tuple[tuple[str, str], ...] = (
+        ("Esc", "close"),
+    )
+
+    _PANE_FOCUS_ORDER: tuple[str, ...] = (
+        "#imagegen-backend",
+        "#imagegen-prompt",
+        "#imagegen-negative",
+        "#imagegen-seed",
+        "#imagegen-generate",
+    )
+
     def __init__(self, app_instance: "TldwCli", **kwargs):
         super().__init__(app_instance, "imagegen_demo", **kwargs)
 
     def compose_content(self) -> ComposeResult:
-        with Vertical(id="imagegen-demo"):
-            yield Label("Image Gen (dev) — throwaway Phase-1 panel")
+        with VerticalScroll(id="imagegen-demo"):
+            yield Label("Image Gen (dev) — quick generation test panel")
+            yield Label("Backend", classes="imagegen-demo-label")
             opts = [
                 (
                     f"{entry['name']}{'' if entry.get('is_configured') else '  (not configured)'}",
@@ -55,6 +115,7 @@ class ImageGenDemoScreen(BaseAppScreen):
                     id="imagegen-backend",
                     value=opts[0][1],
                     allow_blank=False,
+                    compact=True,
                 )
             else:
                 # No enabled backends: a placeholder with a sentinel value.
@@ -66,14 +127,52 @@ class ImageGenDemoScreen(BaseAppScreen):
                     id="imagegen-backend",
                     value="none",
                     allow_blank=False,
+                    compact=True,
                 )
-            yield TextArea(id="imagegen-prompt")
-            yield TextArea(id="imagegen-negative")
+            yield Label("Prompt", classes="imagegen-demo-label")
+            yield TextArea(
+                id="imagegen-prompt",
+                placeholder="Describe the image to generate…",
+            )
+            yield Label("Negative prompt (optional)", classes="imagegen-demo-label")
+            yield TextArea(
+                id="imagegen-negative",
+                placeholder="Elements to exclude (optional)…",
+            )
+            yield Label("Seed", classes="imagegen-demo-label")
             yield Input(placeholder="seed (blank = -1)", id="imagegen-seed")
             yield Button("Generate", id="imagegen-generate", variant="primary")
             yield Static(id="imagegen-status")
             yield Static(id="imagegen-image")
             yield Static(id="imagegen-meta")
+
+    def on_mount(self) -> None:
+        self.register_footer_shortcuts(
+            source="imagegen_demo", shortcuts=self._DEMO_SHORTCUTS
+        )
+        try:
+            self.query_one("#imagegen-prompt", TextArea).focus()
+        except QueryError:
+            pass
+
+    def action_pop_screen(self) -> None:
+        """Close the demo panel and return to the previous screen."""
+        if len(self.app.screen_stack) > 1:
+            self.app.pop_screen()
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 focus across the demo screen's primary controls."""
+        focused_id = f"#{self.focused.id}" if getattr(self.focused, "id", None) else None
+        order = self._PANE_FOCUS_ORDER
+        start = (order.index(focused_id) + 1) % len(order) if focused_id in order else 0
+        for offset in range(len(order)):
+            selector = order[(start + offset) % len(order)]
+            try:
+                target = self.query_one(selector)
+            except QueryError:
+                continue
+            target.focus()
+            return
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id != "imagegen-generate":
@@ -124,10 +223,12 @@ class ImageGenDemoScreen(BaseAppScreen):
             app.call_from_thread(self._publish_generation, worker, pixels, meta)
         except Exception as exc:  # surface any failure (incl. render/decode) as status
             logger.warning("Image Gen (dev) generation failed: {}", exc)
+            friendly = friendly_image_generation_error(str(backend), exc)
+            error_text = friendly if friendly is not None else f"Error: {exc}"
             # Marshal the DOM write onto the UI thread -- query_one() must not
             # run on the worker thread.
             app.call_from_thread(
-                self._publish_generation, worker, error=f"Error: {exc}"
+                self._publish_generation, worker, error=error_text
             )
 
     def _publish_generation(

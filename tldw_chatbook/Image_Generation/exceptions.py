@@ -1,6 +1,88 @@
 """Exceptions for image generation adapters."""
 
-from typing import Literal
+from typing import Any, Literal
+
+
+_CONNECTION_ERROR_CLASS_NAMES = frozenset(
+    {
+        "ConnectError",
+        "ConnectTimeout",
+        "ConnectionRefusedError",
+        "RemoteProtocolError",
+    }
+)
+_CONNECTION_ERROR_MARKERS = (
+    "connection refused",
+    "[errno 61]",
+    "[errno 111]",
+    "all connection attempts failed",
+    "failed to establish a new connection",
+    "name or service not known",
+    "nodename nor servname provided",
+)
+
+
+def _is_connection_error(error: Exception | str) -> bool:
+    """Return True when ``error`` represents a transport/socket reachability failure."""
+    seen: set[int] = set()
+    current: Any = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, (ConnectionRefusedError, ConnectionError)):
+            return True
+        if isinstance(current, BaseException) and (
+            type(current).__name__ in _CONNECTION_ERROR_CLASS_NAMES
+        ):
+            return True
+        text = str(current).lower()
+        if any(marker in text for marker in _CONNECTION_ERROR_MARKERS):
+            return True
+        if isinstance(current, BaseException):
+            current = current.__cause__ or current.__context__
+        else:
+            break
+    return False
+
+
+def _configured_backend_url(backend: str, cfg: Any = None) -> str:
+    """Best-effort lookup of ``backend``'s configured base URL without raising."""
+    try:
+        from tldw_chatbook.Image_Generation.config import (  # noqa: PLC0415
+            _NON_SECRET,
+            get_image_generation_config,
+        )
+
+        flat_field = _NON_SECRET.get((backend, "base_url"))
+        if not flat_field:
+            return ""
+        resolved_cfg = cfg if cfg is not None else get_image_generation_config()
+        value = getattr(resolved_cfg, flat_field, None)
+        return str(value).strip() if value else ""
+    except Exception:
+        return ""
+
+
+def friendly_image_generation_error(
+    backend: str, error: Exception | str, *, cfg: Any = None
+) -> str | None:
+    """Translate raw socket/connection errors into actionable Settings guidance.
+
+    Returns ``None`` when ``error`` is not a connectivity failure so callers
+    keep their existing error message verbatim.
+    """
+    if not _is_connection_error(error):
+        return None
+    backend_name = (backend or "the image backend").strip()
+    url = _configured_backend_url(backend_name, cfg=cfg)
+    if url:
+        return (
+            f"Could not reach {backend_name} at {url}. Start the local server "
+            "or pick another backend in Settings ▸ Image Generation (F4)."
+        )
+    return (
+        f"Could not reach {backend_name}. Start the local server "
+        "or pick another backend in Settings ▸ Image Generation (F4)."
+    )
 
 
 ComfyUIImageEditPhase = Literal[
