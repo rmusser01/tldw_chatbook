@@ -12798,7 +12798,7 @@ class ChatScreen(BaseAppScreen):
             # and repaint at the rail's real width.
             self._character.invalidate_refresh_scope()
             if self._pending_character_return_focus_id is not None:
-                self._workspace.restore_character_navigation_focus()
+                self._workspace.restore_character_navigation_focus(by_hand=True)
 
     def _sync_console_workspace_context(self) -> None:
         try:
@@ -23025,11 +23025,13 @@ class ChatScreen(BaseAppScreen):
         if (controller := self._console_chat_controller) is not None:
             controller.on_console_view_visibility_changed(True)
             wiring.review_view_resumed(controller)
-        replay = self._console_attach_resume_in_progress  # not a new return (TASK-48790)
-        if self._pending_character_return_focus_id is not None and not replay:
+        if self._pending_character_return_focus_id is not None:
             self.call_after_refresh(self._workspace.restore_character_navigation_focus)
         logger.debug("Chat screen resuming")
-        if not self._console_attach_reconciled and not replay:
+        if (
+            not self._console_attach_reconciled
+            and not self._console_attach_resume_in_progress
+        ):
             self._console_resume_after_reconcile = True
             self.call_after_refresh(self._start_console_attach_reconciliation)
             if self._console_attach_reconcile_retry_exhausted:

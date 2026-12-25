@@ -720,6 +720,9 @@ class ConsoleWorkspaceController:
     services; Textual event binding, focus, and rendering remain on the screen.
     """
 
+    #: The pending character return already put focus in the composer (TASK-48790).
+    _character_return_placed: bool = False
+
     def __init__(
         self,
         screen: "ChatScreen",
@@ -6457,12 +6460,22 @@ class ConsoleWorkspaceController:
             r"[A-Za-z][A-Za-z0-9_-]{0,127}", focus_id
         ):
             screen._pending_character_return_focus_id = focus_id
+            self._character_return_placed = False
 
-    def restore_character_navigation_focus(self) -> None:
-        """Consume the return anchor only when its mounted destination owns focus."""
+    def restore_character_navigation_focus(self, *, by_hand: bool = False) -> None:
+        """Consume the return anchor only when its mounted destination owns focus.
+
+        Too narrow for the rail, focus goes to the composer once. The anchor then
+        waits for the user to open the Character section.
+
+        Args:
+            by_hand: The user opened it; later resumes and timers did not.
+        """
         screen = self._screen
         focus_id = screen._pending_character_return_focus_id
         if focus_id is None or screen.app.screen is not screen:
+            return
+        if self._character_return_placed and not by_hand:
             return
         if focus_id == "console-context-character":
             screen._character_context.return_reveal = True
@@ -6470,6 +6483,7 @@ class ConsoleWorkspaceController:
             screen._sync_console_rail_visibility_if_changed(rail_state)
             if not rail_state.left_open:
                 self._focus_composer_if_needed_fn(force=True)
+                self._character_return_placed = True
                 return
             # Rail reveal restores saved child display flags. Apply the
             # transient disclosure afterwards, without persisting a gesture.
