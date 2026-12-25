@@ -2208,6 +2208,9 @@ class ConsoleWorkspaceContextTray(
                 placeholder="Search workspaces",
                 id="console-workspace-search",
                 classes="console-workspace-search",
+                # TASK-38010: results landing replace and refocus this input;
+                # selected text would let the next key replace the query.
+                select_on_focus=False,
             )
         )
         if self.state.workspace_loading:

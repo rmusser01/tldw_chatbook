@@ -184,7 +184,7 @@ class WorkspaceTreeContextChanged(Message):
 
 
 class WorkspaceTreeFocusRecoveryRequested(Message):
-    """The Tree became empty and focus must return to its owning section."""
+    """A focused Tree lost its row and focus must return to its owning section."""
 
 
 class WorkspaceTreeMenuRequested(Message):
@@ -659,7 +659,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         ):
             self._pressed_node_key = None
             self._last_pointer_click_key = None
-            self.post_message(WorkspaceTreeFocusRecoveryRequested())
+            self._request_focus_recovery()
         if hovered_key is not None:
             current_hovered_node = self.get_node_at_line(self.hover_line)
             current_hovered_data = (
@@ -885,10 +885,19 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
                             reversed(top_level[:owner_index])
                         )
             if target is None:
-                self.post_message(WorkspaceTreeFocusRecoveryRequested())
+                self._request_focus_recovery()
             else:
                 self.move_cursor(target)
         node.remove()
+
+    def _request_focus_recovery(self) -> None:
+        """Ask the rail to rehome focus, but only focus this tree holds.
+
+        TASK-49220: a search empties the tree while the user types in the box.
+        Checked here because focus can move before the rail handles the message.
+        """
+        if self.is_attached and self.screen.focused is self:
+            self.post_message(WorkspaceTreeFocusRecoveryRequested())
 
     def _node_for_stable_key(
         self, key: str | None
@@ -1089,7 +1098,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
             if node is None:
                 self._last_pointer_click_key = None
                 if pressed_key is not None:
-                    self.post_message(WorkspaceTreeFocusRecoveryRequested())
+                    self._request_focus_recovery()
                 return
             data = node.data
             if data is None or not data.selectable:

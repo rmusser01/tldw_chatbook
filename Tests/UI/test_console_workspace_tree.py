@@ -1397,6 +1397,7 @@ async def test_removing_final_selectable_node_requests_owning_section_recovery()
         await pilot.pause()
         tree.move_cursor(tree.workspace_nodes["w1"])
         tree.focus()
+        await pilot.pause()
 
         tree.sync_projection((), expanded_workspace_ids=set())
         await pilot.pause()
@@ -1415,6 +1416,8 @@ async def test_disappearing_pressed_key_requests_keyed_focus_recovery() -> None:
     async with app.run_test(size=(60, 20)) as pilot:
         await pilot.pause()
         tree.move_cursor(tree.workspace_nodes["w1"])
+        tree.focus()
+        await pilot.pause()
         tree._pressed_node_key = "workspace:w2"
         tree._last_pointer_click_key = "workspace:w2"
 
