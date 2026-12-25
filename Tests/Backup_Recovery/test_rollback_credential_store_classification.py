@@ -11,6 +11,8 @@ keychain.
 """
 
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -347,11 +349,14 @@ def test_review_rows_name_codes_that_carry_no_record():
     assert "MCP server" in credential_row_cause("credential_scope_unsupported")
 
 
-def test_review_names_each_calendar_account(tmp_path):
+@pytest.mark.parametrize("readable", [True, False])
+def test_review_names_each_calendar_account(tmp_path, null_keyring, readable):
     """Two calendar passwords are told apart by account, with no URL secret.
 
     Before: both rows read "Credential (Calendar)". The record holds only an
-    opaque keychain reference, so the name comes from the staged database.
+    opaque keychain reference, so the name comes from the pass that lists it,
+    and stays out of the credential material the safety copy would keep. A name
+    that cannot be read costs its rows the name only.
     """
     from tldw_chatbook.Backup_Recovery.credential_review import (
         _label,
@@ -366,24 +371,47 @@ def test_review_names_each_calendar_account(tmp_path):
         ("Two\nlines\x1b[31m\u2028end", "https://cal.example.net/", "eve\r\n"),
     )
     stage = tmp_path / "stage"
-    stage.mkdir(mode=0o700)
-    database = LocalCalendarDB(stage / "calendar")
-    records = []
+    (stage / "payload").mkdir(mode=0o700, parents=True)
+    stage.chmod(0o700)
+    path = stage / "payload" / "calendar"
+    database = LocalCalendarDB(path)
     for index, (name, url, username) in enumerate(accounts):
-        reference = f"caldav:{index:032x}"
         database.create_external_account(
             provider="caldav",
             display_name=name,
             server_url=url,
             username=username,
-            secret_ref=reference,
+            secret_ref=f"caldav:{index:032x}",
         )
-        records.append({"kind": "caldav", "file": "calendar", "username": reference})
     database.close()
+    if not readable:
+        with closing(sqlite3.connect(path)) as raw, raw:
+            raw.execute(
+                "UPDATE external_calendar_accounts SET display_name=CAST(x'ff' AS TEXT)"
+            )
+    for suffix in ("-wal", "-shm"):
+        Path(f"{path}{suffix}").unlink(missing_ok=True)
+    item = StorageItem("calendar.local", "profile:p:calendar", path, "included", ())
+    found = []
 
-    _name_calendar_accounts(stage, records)
+    issues = process_credentials(
+        stage,
+        Inventory((item,), True, "scope", ()),
+        mode="rollback",
+        encrypted=True,
+        calendar_accounts=found,
+    )
 
-    assert [_label(row, {"calendar": "calendar.local"}) for row in records] == [
+    material = (stage / "credential-recovery.json").read_text()
+    records = sorted(json.loads(material)["records"], key=lambda row: row["username"])
+    assert len(issues) == len(records) == 4
+    assert "example" not in material and "url-secret" not in material
+    _name_calendar_accounts(found, records)
+    labels = [_label(row, {"payload/calendar": "calendar.local"}) for row in records]
+    if not readable:
+        assert set(labels) == {"Calendar password for an account (Calendar)"}
+        return
+    assert labels == [
         "Calendar password for Work, alice at cal.example.com (Calendar)",
         "Calendar password for Home, home.example.org (Calendar)",
         "Calendar password for Broken, bob at an unnamed server (Calendar)",
@@ -445,23 +473,6 @@ def test_a_later_rollback_leaves_a_kept_value_in_the_archive(monkeypatch, kind):
     plans = credentials.plan_credential_scopes(Path("unused"), fresh=True)
 
     assert json.loads(plans[record["id"]])["action"] == "retain"
-
-
-def test_an_unreadable_calendar_name_keeps_the_rows_review_found(tmp_path):
-    """Naming an account is cosmetic: failing at it must not void Review."""
-    from tldw_chatbook.Backup_Recovery.credential_review import (
-        _label,
-        _name_calendar_accounts,
-    )
-
-    (tmp_path / "calendar").write_bytes(b"not a database")
-    record = {"kind": "caldav", "file": "calendar", "username": "caldav:" + "0" * 32}
-
-    _name_calendar_accounts(tmp_path, [record])
-
-    assert _label(record, {"calendar": "calendar.local"}) == (
-        "Calendar password for an account (Calendar)"
-    )
 
 
 @pytest.mark.parametrize("found", ["missing", "folder", "nothing"])

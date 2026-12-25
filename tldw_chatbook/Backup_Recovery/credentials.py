@@ -928,12 +928,28 @@ def _capture_profile_key(source, account, file, material, issues):
     )
 
 
-def _capture_caldav_records(source, file, material, issues):
-    """Capture active local CalDAV keyring references without touching revoked rows."""
+def _capture_caldav_records(source, file, material, issues, accounts=None):
+    """Capture active local CalDAV keyring references without touching revoked rows.
+
+    ``accounts`` receives ``(file, reference, name, username, URL)`` for Review's
+    labels only: none of it goes into the credential material.
+    """
     from tldw_chatbook.Calendar_Interop.caldav_credentials import (
         CALDAV_SECRET_REF_PATTERN,
     )
 
+    if accounts is not None:
+        try:
+            accounts.extend(
+                (file, *row)
+                for row in source.execute(
+                    "SELECT secret_ref, display_name, username, server_url "
+                    "FROM external_calendar_accounts "
+                    "WHERE deleted_at IS NULL AND revoked_at IS NULL"
+                )
+            )
+        except sqlite3.Error:
+            pass  # Such as undecodable text: those rows say "an account".
     for (secret_ref,) in source.execute(
         "SELECT DISTINCT secret_ref FROM external_calendar_accounts "
         "WHERE deleted_at IS NULL AND revoked_at IS NULL "
@@ -1186,7 +1202,7 @@ def validate_citation_coverage(staging, payloads, records, *, _mobile_partition=
                     raise ValueError("credential_material_missing")
 
 
-def _rewrite_database(staging, path, owner_id, *, export=None):
+def _rewrite_database(staging, path, owner_id, *, export=None, accounts=None):
     from tldw_chatbook.DB.private_sqlite import (
         connect_private_sqlite,
         open_recovery_validation,
@@ -1238,6 +1254,7 @@ def _rewrite_database(staging, path, owner_id, *, export=None):
                             path.relative_to(staging).as_posix(),
                             material,
                             coverage,
+                            accounts,
                         )
                         continue
                     if kind == "citation":
@@ -1536,8 +1553,12 @@ def process_credentials(
     mode: Literal["exclude", "include", "rollback"],
     encrypted: bool,
     profile_scopes: Mapping[str, str | None] | None = None,
+    calendar_accounts: list[tuple] | None = None,
 ) -> tuple[str, ...]:
-    """Process a rebound staging inventory; report unsupported coverage honestly."""
+    """Process a rebound staging inventory; report unsupported coverage honestly.
+
+    ``calendar_accounts`` collects the calendar account rows for Review's labels.
+    """
     if mode in {"include", "rollback"} and not encrypted:
         raise ValueError("credentials_require_encryption")
     if mode not in {"include", "rollback", "exclude"}:
@@ -1612,7 +1633,11 @@ def process_credentials(
                     _rewrite_database(staging, path, item.owner)
                 else:
                     _rewrite_database(
-                        staging, path, item.owner, export=(material, issues)
+                        staging,
+                        path,
+                        item.owner,
+                        export=(material, issues),
+                        accounts=calendar_accounts,
                     )
                 continue
             try:

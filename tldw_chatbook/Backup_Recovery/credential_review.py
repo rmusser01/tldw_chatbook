@@ -166,42 +166,28 @@ def _label(record: dict, owners: dict[str, str]) -> str:
     return f"Credential ({source})"
 
 
-def _name_calendar_accounts(stage: Path, records) -> None:
-    """Add each calendar record's account name, which only its database holds."""
-    from tldw_chatbook.DB.private_sqlite import open_recovery_validation
-
-    from .credential_policies import CALENDAR_CALDAV_OWNER
-
-    calendars = [row for row in records if row["kind"] == "caldav"]
-    for file in {row["file"] for row in calendars}:
-        try:
-            with open_recovery_validation(
-                CALENDAR_CALDAV_OWNER, stage / file, writable=False
-            ) as source:
-                accounts = source.execute(
-                    "SELECT secret_ref, display_name, username, server_url "
-                    "FROM external_calendar_accounts "
-                    "WHERE deleted_at IS NULL AND revoked_at IS NULL"
-                ).fetchall()
-        except Exception:  # noqa: BLE001 - a name must not cost Review its rows
-            continue  # These rows say "an account".
-        for row in calendars:
-            names = []
-            for reference, name, username, url in accounts:
-                if row["file"] == file and row["username"] == reference:
-                    # The host only: a URL can carry a password itself.
-                    try:
-                        server = urlsplit(url).hostname or "an unnamed server"
-                    except ValueError:
-                        server = "an unnamed server"
-                    names.append(
-                        f"{name}, " + (f"{username} at " if username else "") + server
-                    )
-            if names:
-                # On one line: a line break would cut the row's label off.
-                text = "; ".join(names)
-                text = "".join(ch if ch.isprintable() else " " for ch in text)
-                row["account"] = " ".join(text.split()).replace(" ,", ",")
+def _name_calendar_accounts(accounts, records) -> None:
+    """Add each calendar record's account name, from the pass's account rows."""
+    for row in records:
+        names = []
+        for file, reference, name, username, url in accounts:
+            if row["kind"] == "caldav" and (row["file"], row["username"]) == (
+                file,
+                reference,
+            ):
+                # The host only: a URL can carry a password itself.
+                try:
+                    server = urlsplit(str(url)).hostname or "an unnamed server"
+                except ValueError:
+                    server = "an unnamed server"
+                names.append(
+                    f"{name}, " + (f"{username} at " if username else "") + server
+                )
+        if names:
+            # On one line: a line break would cut the row's label off.
+            text = "; ".join(names)
+            text = "".join(ch if ch.isprintable() else " " for ch in text)
+            row["account"] = " ".join(text.split()).replace(" ,", ",")
 
 
 def _cause(code: str) -> str:
@@ -450,19 +436,21 @@ def review_rollback_credentials(
                 # Replace has enrolled the profile, the stage is outside its
                 # scope, so a pass after the session was refused every time
                 # (storage_scope_not_enrolled) and Review found nothing.
+                calendar_accounts = []
                 issues = process_credentials(
                     stage,
                     rebound,
                     mode="rollback",
                     encrypted=True,
                     profile_scopes=profile_credential_scopes(plan.target),
+                    calendar_accounts=calendar_accounts,
                 )
                 material = stage / "credential-recovery.json"
                 if material.is_file():
                     for record in json.loads(material.read_text())["records"]:
                         record.pop("value", None)
                         records[record["id"]] = record
-                    _name_calendar_accounts(stage, records.values())
+                    _name_calendar_accounts(calendar_accounts, records.values())
         staged_owners = {
             staged_paths[item.logical_id].relative_to(stage).as_posix(): item.owner
             for item in included
