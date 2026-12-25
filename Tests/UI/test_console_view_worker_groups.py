@@ -35,6 +35,7 @@ pytestmark = pytest.mark.bootstrap_profile
         "console-manual-unread-load",
         "console-readiness-publication",
         "console-fleet-seed",  # TASK-44744
+        "run-log-page",  # TASK-49264: the log viewer's own worker
     ],
 )
 async def test_host_drain_retains_finite_presentation_worker(group):
@@ -178,3 +179,76 @@ async def test_console_harness_fences_sync_retry_before_native_worker_retirement
         console._console_sync_requested = True
 
     assert observed and all(observed), "A sync retry could re-arm behind the drain"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["probe", "viewer"])
+async def test_quit_waits_for_a_running_run_log_read_and_starts_no_other(read):
+    """A run-log read holds an AgentRuns handle on a thread (TASK-49264).
+
+    Quit retires that database next, so the drain may not return while the
+    thread still reads, and no later tick may start another read.
+    """
+    from Tests.UI.test_console_agent_rail import _RailBridge, _select_test_log_run
+    from Tests.UI.test_console_run_log_paging import settled
+    from Tests.UI.test_destination_shells import _wait_for_selector
+    from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
+        ConsoleHarness,
+        _build_test_app,
+    )
+
+    entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+    reads = []
+
+    class Bridge(_RailBridge):
+        def _read(self, run_id):
+            reads.append(run_id)
+            entered.set()
+            try:
+                assert release.wait(20)
+            finally:
+                returned.set()
+
+        def run_log_available(self, run_id, *, cancelled=None):
+            self._read(run_id)
+            return False
+
+        def load_run_log_page(self, run_id, *, cursor=None):
+            self._read(run_id)
+
+    host = ConsoleHarness(_build_test_app())
+    async with host.run_test(size=(180, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-rail-section-header-agent")
+        controller = console._agent
+        controller._console_agent_bridge = Bridge()
+        _select_test_log_run(controller, lambda: "A")
+        start = {
+            "probe": controller._console_agent_full_log_available,
+            "viewer": controller._open_console_agent_run_log_viewer,
+        }[read]
+        drain = None
+        try:
+            start()
+            await settled(pilot, entered.is_set)
+            # The order quit uses: close the view, then drain its workers.
+            console._console_chat_tearing_down = True
+            drain = asyncio.create_task(
+                drain_console_view_workers(capture_console_view_workers(host))
+            )
+            await asyncio.wait({drain}, timeout=0.3)
+            returned_early = drain.done()
+            assert not returned.is_set()
+        finally:
+            release.set()
+            if drain is not None:
+                await drain
+        assert not returned_early, "Quit's drain returned with the read still running"
+        assert returned.is_set()
+
+        started = len(reads)
+        controller._console_agent_full_log_retry_at = 0.0
+        controller._console_agent_full_log_available()
+        controller._open_console_agent_run_log_viewer()
+        await pilot.pause(0.2)
+        assert len(reads) == started, "A closing Console started a run-log read"

@@ -41,6 +41,10 @@ _GROUPS = frozenset(
         "console-recovered-images",
         "console-flat-conversation-search",
         "console-fleet-seed",  # TASK-44744: its AgentRuns read ends before quit retires it
+        # TASK-49264: the run-log reads, started through ``run_log_read_to_end``.
+        "run-log-availability",
+        "run-log-viewer",
+        "run-log-page",
     }
 )
 
@@ -66,6 +70,19 @@ async def owned_display_read(database: Any, operation: Any, /, *args: Any) -> An
     from ...DB.base_db import run_owned_db_call_to_end
 
     return await run_owned_db_call_to_end(database, operation, *args)
+
+
+async def run_log_read_to_end(read: Any, /, *args: Any) -> None:
+    """Run one finite run-log read on a thread, joined before cancellation.
+
+    A ``thread=True`` worker ends when it is cancelled, with its thread still
+    reading. Quit then found AgentRuns in use and could not retire it
+    (TASK-49264). No database is passed: the read marshals its result to the UI,
+    and no counted database operation may span that wait.
+    """
+    from ...DB.base_db import run_owned_db_call_to_end
+
+    await run_owned_db_call_to_end(None, read, *args)
 
 
 _CANCEL, _WAIT = Worker.cancel, Worker.wait

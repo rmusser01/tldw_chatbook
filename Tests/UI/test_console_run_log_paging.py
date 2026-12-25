@@ -7,6 +7,7 @@ from typing import ClassVar
 
 import pytest
 from textual.widgets import Button, Static, TextArea
+from textual.worker import WorkerCancelled
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Agents.run_log_format import RunLogRecord
@@ -96,7 +97,9 @@ async def test_gated_navigation_single_admission_and_close_ignores_late_result()
         await pilot.click("#console-run-log-close")
         await pilot.pause()
         gate.set()
-        await host.workers.wait_for_complete()
+        # Closing cancelled the page read's worker, which ends once its read has.
+        with pytest.raises(WorkerCancelled):
+            await host.workers.wait_for_complete()
         assert modal not in host.screen_stack
         assert modal._page.slices[0].record.content == "FIRST"
 
