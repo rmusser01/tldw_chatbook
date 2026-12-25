@@ -30,6 +30,7 @@ def test_restart_exec_uses_fixed_fresh_interpreter_and_filtered_environment(
     from tldw_chatbook.Backup_Recovery.recovery_restart import RecoveryRestart, restart
 
     request = RecoveryRestart(tmp_path / "archive.zip", tmp_path / "config.toml")
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "fixture.Keyring")
     monkeypatch.setenv("TEST_PROVIDER_API_KEY", "private-fixture-key")
     calls = []
     monkeypatch.setattr(
@@ -46,7 +47,8 @@ def test_restart_exec_uses_fixed_fresh_interpreter_and_filtered_environment(
     assert argv[1:3] == ["-P", "-c"]
     assert argv[-3:] == [str(request.archive), str(request.target_config), "inspect"]
     assert "TEST_PROVIDER_API_KEY" not in environment
-    assert environment["PYTHON_KEYRING_BACKEND"] == "keyring.backends.null.Keyring"
+    # Recovery mode uses the keyring the app uses (ADR-126, 2026-12-23).
+    assert environment["PYTHON_KEYRING_BACKEND"] == "fixture.Keyring"
     assert "private-fixture-key" not in repr(calls)
 
 

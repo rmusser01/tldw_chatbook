@@ -215,7 +215,7 @@ def test_unused_classification_refuses_uncertain_native_evidence(
 def test_restore_judges_an_omitted_key_without_this_computers_keyring(
     tmp_path, monkeypatch, history
 ):
-    """Recovery mode runs without a keyring; the captured rows alone decide."""
+    """Recovery mode may have no keyring; the captured rows alone decide."""
     from contextlib import nullcontext
 
     from tldw_chatbook.Backup_Recovery import credentials

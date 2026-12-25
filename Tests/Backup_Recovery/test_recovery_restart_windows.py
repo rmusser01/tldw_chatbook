@@ -20,6 +20,7 @@ def test_windows_restart_spawns_with_filtered_environment_before_exit(
     )
     events = []
     failure = OSError("synthetic spawn failure")
+    monkeypatch.setenv("PYTHON_KEYRING_BACKEND", "fixture.Keyring")
     monkeypatch.setenv("TEST_PROVIDER_API_KEY", "synthetic-secret")
 
     def spawn(argv, **kwargs):
@@ -61,4 +62,5 @@ def test_windows_restart_spawns_with_filtered_environment_before_exit(
     assert (options["stdin"], options["stdout"], options["stderr"]) == (0, 1, 2)
     assert options["close_fds"] is True
     assert "TEST_PROVIDER_API_KEY" not in options["env"]
-    assert options["env"]["PYTHON_KEYRING_BACKEND"] == "keyring.backends.null.Keyring"
+    # Recovery mode uses the keyring the app uses (ADR-126, 2026-12-23).
+    assert options["env"]["PYTHON_KEYRING_BACKEND"] == "fixture.Keyring"

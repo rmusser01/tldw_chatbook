@@ -42,7 +42,7 @@ _ENTRY = (
 
 def restart(request: RecoveryRestart) -> None:
     """Replace the successfully stopped normal app with a clean interpreter."""
-    from .isolated_restore import _launch_environment
+    from .isolated_restore import _recovery_launch_environment
 
     if type(request) is not RecoveryRestart:
         raise ValueError("invalid_recovery_restart")
@@ -56,7 +56,7 @@ def restart(request: RecoveryRestart) -> None:
         str(request.target_config),
         "copies" if request.recovery_copies else "inspect",
     ]
-    environment = _launch_environment()
+    environment = _recovery_launch_environment()
     if os.name == "nt":
         # CreateProcess supplies argv quoting without UCRT execve's environment
         # construction. Forward only standard handles, then release this
