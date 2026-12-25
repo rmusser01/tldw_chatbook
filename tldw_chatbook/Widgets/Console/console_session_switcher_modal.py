@@ -567,7 +567,10 @@ class ConsoleSessionSwitcherModal(
             if self._mode is SwitcherMode.CHARACTER_CHATS
             else self._operational_query
         )
-        await self._refresh_results(initial_query)
+        if self._mode is SwitcherMode.CHARACTER_CHATS:
+            self._run_character_search(partial(self._refresh_results, initial_query))
+        else:
+            await self._refresh_results(initial_query)
         if self._active_projection_loader is not None:
             self._active_projection_timer = self.set_interval(
                 ACTIVE_PROJECTION_POLL_SECONDS,
@@ -1540,9 +1543,30 @@ class ConsoleSessionSwitcherModal(
         if query is None:
             return
         if query != self._rendered_query or self._query_pending:
-            committed = await self._refresh_results(query, reset_page=True)
-            if not committed:
-                return
+            submitted = partial(self._refresh_then_choose, query)
+            if self._mode is SwitcherMode.CHARACTER_CHATS:
+                self._run_character_search(submitted)
+            else:
+                await submitted()
+            return
+        self._choose_submitted(query)
+
+    def _run_character_search(self, search: Callable[[], Awaitable[Any]]) -> None:
+        """Keep the dialog usable while a search waits for the index build.
+
+        TASK-49281: awaited in a message handler, the wait would also hold
+        Escape, Cancel and typing until the build ended.
+        """
+        self.run_worker(
+            search, exclusive=True, group="console-session-switcher-search"
+        )
+
+    async def _refresh_then_choose(self, query: str) -> None:
+        if await self._refresh_results(query, reset_page=True):
+            self._choose_submitted(query)
+
+    def _choose_submitted(self, query: str) -> None:
+        """Apply the candidate of the committed ``query``."""
         if not self._entries:
             return
         index = self._candidate_index

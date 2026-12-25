@@ -126,6 +126,11 @@ that is interrupted before it finishes, or whose chat or data profile changes
 while it reads, clears "Refreshing local character chats…", and the next check
 loads the list again. An interrupted search shows "Could not search local
 character chats" with **Retry** for the same query.
+The first search in a profile builds a local search index. Results for the
+last text you typed appear when that build finishes; until then the section
+shows "Searching local character chats…". If Roleplay or another running copy
+of the app is building the index, the section shows "Character chat search is
+rebuilding" instead; press **Retry** once that build has finished.
 When a Context search is active, **Continue search in Character chats** opens
 that same validated query in Ctrl+K's complete local Character-chat results.
 Enter or double-click opens an exact saved conversation in its Console tab;
@@ -212,6 +217,11 @@ the complete switcher within 35 terminal rows and retain four two-line results a
 Character Keyword queries accept up to 200 characters without control characters;
 Active and History retain their separate 512-character limit. Context hands off
 only a query accepted by the Character Keyword boundary.
+The first Character chats search in a profile builds the local search index. The
+switcher shows "Searching local chats…" until that build finishes, and you can keep
+typing or press **Esc** meanwhile. "Keyword search rebuilding" means that Roleplay or
+another running copy of the app is building the index; press **Refresh results** once
+that build has finished.
 
 In Active with a blank query, **Enter** opens the most recently used *other* tab, making
 Ctrl+K then Enter a fast two-tab toggle. Once you type a query or use ↑/↓,
