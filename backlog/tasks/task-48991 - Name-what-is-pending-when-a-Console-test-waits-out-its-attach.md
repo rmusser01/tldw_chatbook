@@ -49,13 +49,15 @@ Tried on the old code, on a loaded Mac:
 | The test alone; the test after the lane's preceding file | passes |
 | 28 mounts under a one-thread pool, delayed thread jobs, contended config or storage locks, a stalled loop, or a mix | all attached, in 4.9 s or less |
 | Config rebuild lock held for 12 s | attaches within the 30 s limit |
-| Resume step raising for 1 s | recovers |
+| Resume step raising for 1 s | recovers (2.2 s; the loaded Mac spread the retries past 1 s) |
 | Resume step raising for 8 s | fails with CI's message |
 
-- The last row is the one route found with CI's exact shape. The reconcile swallows an exception, retries three times (0.05, 0.1 and 0.2 s apart), then gives up until the next screen resume. Nothing re-arms it on a Console that stays visible, even after the cause clears. The exception was injected: no unforced one was seen, so this does not explain the CI failure.
+Both resume rows raise from `on_screen_resume` inside the reconcile, after the first full sync completed; the time runs from the first such call.
+
+- The last row is the one route found with CI's exact shape. The reconcile swallows an exception, retries three times (0.05, 0.1 and 0.2 s apart), then gives up until the next screen resume. Once the first full sync has completed, nothing re-arms it on a Console that stays visible, even after the cause clears. (If the first sync itself raised, a later full sync that completes re-arms it.) The limit is deliberate: `test_persistent_attach_sync_failure_has_bounded_backoff_and_resume_retry` pins it. The exception was injected: no unforced one was seen, so this does not explain the CI failure.
 - Two more mounts failed before attaching, with `ConsoleExecutionBusy`: the probe had delayed the previous app's clean-up, which still held the execution lock. That kills the app with `WorkerFailed`, which CI did not show.
 - PR 4402 (TASK-48721) shortens the retry wait after a busy lock. It does not touch this route and is not shown to fix the failure.
-- If the wait runs out again, `exhausted=True` points at that route, a high `refusals` at the config read, and neither (with the reconcile not running) at a dropped reconcile.
+- If the wait runs out again, read `first sync complete` first. True with `exhausted=True` points at that route; True with neither `exhausted` nor a running reconcile points at a dropped reconcile. False means no full sync has completed: any non-zero `refusals` points at the config read (the count restarts at 1, so it need not be high), and zero at a sync that was held, paused or stuck.
 
 Changed: `Tests/UI/test_console_send_acknowledgement.py`.
 <!-- SECTION:NOTES:END -->

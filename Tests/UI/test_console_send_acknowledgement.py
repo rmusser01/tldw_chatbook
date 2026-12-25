@@ -306,10 +306,11 @@ def eager_tasks():
 def attach_pending(console) -> str:
     """What a Console that has not finished attaching still owes (TASK-48991).
 
-    One CI run stalled here for 30 s and its log could not say why. Retries
-    exhausted means an exception ended the attach for this visit; refusals
-    mean the full sync keeps meeting a busy or changing config; neither, with
-    the reconcile not running, means it was dropped.
+    One CI run stalled here for 30 s and its log could not say why. With the
+    first sync complete, ``exhausted`` means an exception ended the attach
+    until the next screen resume. With it incomplete, the attach is waiting for
+    a full sync to complete, and any non-zero ``refusals`` means those syncs
+    are meeting a busy or changing config (the count restarts at 1).
     """
     return (
         f"{console.console_pending_startup_work()}, "
@@ -362,15 +363,23 @@ async def test_a_stalled_attach_wait_names_what_is_pending(monkeypatch):
         real_until = until
 
         async def until_now(predicate, *, timeout, pending):
+            await real_until(predicate, timeout=timeout)  # Never quit mid-attach.
             console._console_attach_reconciled = False
             console._console_attach_reconcile_retry_exhausted = True
-            await real_until(lambda: False, timeout=0, pending=pending)
+            await real_until(lambda: False, timeout=-1, pending=pending)
 
         monkeypatch.setitem(globals(), "until", until_now)
         with pytest.raises(AssertionError) as stalled:
             await ready_console(host, pilot, gateway)
-    assert "attach not reconciled" in str(stalled.value)
-    assert "exhausted=True" in str(stalled.value)
+    for detail in (
+        "attach not reconciled",
+        "reconcile running=",
+        "first sync complete=",
+        "retries=",
+        "exhausted=True",
+        "refusals=",
+    ):
+        assert detail in str(stalled.value)
 
 
 @pytest.mark.asyncio
