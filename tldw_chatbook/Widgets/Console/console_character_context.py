@@ -13,6 +13,7 @@ from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
+from textual.compose import compose
 from textual.containers import Vertical
 from textual.css.query import NoMatches, QueryError
 from textual.events import Click, DescendantBlur, DescendantFocus, Key
@@ -35,6 +36,7 @@ from ...UI.Console_Modules.character_context import (
 )
 from ...Utils.input_validation import CONSOLE_SWITCHER_QUERY_MAX_LENGTH
 from ...Workspaces.conversation_browser_state import format_console_relative_age
+from .console_bounded_section import ConsoleBoundedSection
 
 CONSOLE_CHARACTER_CONTEXT_ID = "console-character-context"
 CONSOLE_CHARACTER_SEARCH_ID = "console-character-search"
@@ -100,6 +102,9 @@ class ConsoleCharacterContext(Vertical):
         self._controller_task: asyncio.Task[Any] | None = None
         self._browse_focus: ConsoleCharacterFocusIdentity | None = None
         self._search_text = ""  # as typed: the controller's query is trimmed
+        # Escape on an open search returns focus to the browse position; every
+        # other render leaves it in the box, where the user may still type.
+        self._leaving_search = False
         self._recompose_generation = 0
         self._focus_intent_generation = 0
         self._pending_focus_restore: ConsoleCharacterFocusIdentity | None = None
@@ -207,6 +212,7 @@ class ConsoleCharacterContext(Vertical):
             self._controller.cancel_activation()
             return
         if self._state.query or self._search_text:
+            self._leaving_search = bool(self._state.query)
             try:
                 self.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).value = ""
             except (NoMatches, QueryError):
@@ -317,7 +323,12 @@ class ConsoleCharacterContext(Vertical):
         if not self.is_attached or not self.app.screen_stack:
             return
         focused = self.app.focused
-        if focused is not None and self in focused.ancestors:
+        if (
+            focused is not None
+            and self in focused.ancestors
+            # The render keeps the search box: its keys must keep arriving.
+            and focused is not self._mounted_search()
+        ):
             if focus is None:
                 # Focus entered the browser after this render was scheduled
                 # (a Roleplay/Library return focuses search as it opens the
@@ -327,14 +338,71 @@ class ConsoleCharacterContext(Vertical):
             # old node. A real subsequent external focus still advances intent.
             self.screen.set_focus(None)
         await self.recompose()
+        self._remeasure_section()
         if (
             self.is_attached
             and bool(self.app.screen_stack)
             and generation == self._recompose_generation
             and focus_intent_generation == self._focus_intent_generation
         ):
+            search = self._mounted_search()
+            in_box = search is not None and search is self.app.focused
+            if in_box and not self._leaving_search:
+                focus = None  # The user is in the box: leave them there.
+            if not self._state.query:
+                self._leaving_search = False
             self._restore_browse_position(focus, scroll_offset)
             self._pending_focus_restore = None
+
+    def _remeasure_section(self) -> None:
+        """Have the rail section holding this browser measure the new rows.
+
+        Its own passes can run before those rows are laid out, and a kept
+        search box moves no focus, which used to cause a later one.
+        """
+        for ancestor in self.ancestors:
+            if isinstance(ancestor, ConsoleBoundedSection):
+                ancestor.request_reconcile()
+                return
+
+    def _mounted_search(self) -> Input | None:
+        """The mounted search box, which a render keeps."""
+        for child in self.children:
+            if isinstance(child, Input) and not child._pruning:
+                return child  # The section's only direct Input child.
+        return None
+
+    async def recompose(self) -> None:
+        """Rebuild what is below the search box; the box itself stays mounted.
+
+        TASK-49342: every typed letter publishes at least twice. Replacing the
+        box each time lost the letters typed until the new one had focus.
+        """
+        search = self._mounted_search()
+        if search is None:
+            await super().recompose()
+            return
+        async with self.batch():
+            await self.remove_children(
+                [
+                    child
+                    for child in self.children
+                    if child is not search and not child.has_class("-textual-system")
+                ]
+            )
+            if not self.is_attached or self._pruning:
+                return
+            text = self._search_box_text()
+            # A focused box can be a key ahead of the state: never write to it.
+            if search is not self.app.focused and search.value != text:
+                with search.prevent(Input.Changed):
+                    search.value = text
+            await self.mount_all(compose(self, self._compose_below_search()))
+
+    def _search_box_text(self) -> str:
+        """The query as typed, or the state's own when they differ."""
+        typed = self._search_text
+        return typed if typed.strip() == self._state.query else self._state.query
 
     def _outer_scroll(self) -> Any | None:
         try:
@@ -583,23 +651,25 @@ class ConsoleCharacterContext(Vertical):
             yield button
 
     def compose(self) -> ComposeResult:
-        self._render_deferred = False  # This renders the newest snapshot.
-        self._sync_identity_line()
-
-        typed = self._search_text
         search = Input(
-            value=typed if typed.strip() == self._state.query else self._state.query,
+            value=self._search_box_text(),
             placeholder="Search chats",
             name="Global Keyword search over local character chats",
             id=CONSOLE_CHARACTER_SEARCH_ID,
             max_length=CONSOLE_SWITCHER_QUERY_MAX_LENGTH,
-            # Every render rebuilds and refocuses this box: a selected query
-            # would be replaced by the next key typed after a refresh.
+            # A programmatic refocus must not select the query: the next key
+            # typed would replace it.
             select_on_focus=False,
         )
         search.character_focus_identity = ConsoleCharacterFocusIdentity("search")
         search.tooltip = "Global Keyword search over local character chats"
         yield search
+        yield from self._compose_below_search()
+
+    def _compose_below_search(self) -> ComposeResult:
+        """Everything a render rebuilds, from the newest snapshot."""
+        self._render_deferred = False
+        self._sync_identity_line()
 
         if self._state.phase is ConsoleCharacterOperationPhase.REFRESHING:
             yield Static(
@@ -660,6 +730,8 @@ class ConsoleCharacterContext(Vertical):
             )
             return
         self._search_text = event.value
+        if query:
+            self._leaving_search = False
         if query == self._state.query:
             return
         if query and not self._state.query:
@@ -759,14 +831,6 @@ class ConsoleCharacterContext(Vertical):
                 if identity is not None:
                     self.call_after_refresh(self._restore_focus, identity)
             return
-        if event.key == "escape":
-            if self._state.phase is ConsoleCharacterOperationPhase.OPENING:
-                event.stop()
-                self._controller.cancel_activation()
-                return
-            if self._state.query or self._search_text:
-                event.stop()
-                try:
-                    self.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).value = ""
-                except (NoMatches, QueryError):
-                    self._start(self._controller.search(""))
+        if event.key == "escape" and self.check_action("clear_search", ()):
+            event.stop()
+            self.action_clear_search()

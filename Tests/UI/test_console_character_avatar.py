@@ -1866,6 +1866,7 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
     console_screen_with_db_and_pilot,
     source_size,
     mode,
+    monkeypatch,
 ):
     """Production CSS contains representative art and all Character controls."""
 
@@ -1931,8 +1932,17 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
 
     from Tests.UI.test_console_character_context import _resolved
     from tldw_chatbook.UI.Console_Modules.character_context import (
+        ConsoleCharacterContextController,
         ConsoleCharacterContextState,
     )
+
+    # The rows are measured now (TASK-49342), so the portrait refits below:
+    # keep the background check from replacing this pushed state meanwhile.
+    async def held_check(*_args, **_kwargs) -> bool:
+        return False
+
+    for check in ("refresh_if_scope_changed", "refresh_presentation_if_scope_changed"):
+        monkeypatch.setattr(ConsoleCharacterContextController, check, held_check)
 
     screen._character_context._publish(
         ConsoleCharacterContextState(

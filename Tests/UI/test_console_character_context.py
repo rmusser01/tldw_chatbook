@@ -60,6 +60,9 @@ from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
 )
 from tldw_chatbook.UI.Screens import chat_screen as chat_screen_module
 from tldw_chatbook.Utils.input_validation import CONSOLE_SWITCHER_QUERY_MAX_LENGTH
+from tldw_chatbook.Widgets.Console.console_bounded_section import (
+    ConsoleBoundedSection,
+)
 from tldw_chatbook.Widgets.Console.console_character_context import (
     CONSOLE_CHARACTER_SEARCH_ID,
     ConsoleCharacterContext,
@@ -2092,13 +2095,182 @@ async def test_a_vanished_result_returns_focus_and_escape_clears_spaces() -> Non
         assert app.screen.query_one("#console-character-search", Input).value == ""
 
 
+class _ShortcutCharacterApp(_CharacterIdentityApp):
+    BINDINGS: ClassVar[list] = [("a", "shortcut", "A"), ("n", "shortcut", "N")]
+    shortcuts = 0
+
+    def action_shortcut(self) -> None:
+        self.shortcuts += 1
+
+
+def _hold_next_render(widget, monkeypatch) -> tuple[asyncio.Event, asyncio.Event]:
+    """Stop the next redraw after it removed the old rows, before the new ones."""
+    held, release = asyncio.Event(), asyncio.Event()
+    mount_all = widget.mount_all
+
+    async def held_mount_all(*args, **kwargs):
+        held.set()
+        await release.wait()
+        await mount_all(*args, **kwargs)
+
+    monkeypatch.setattr(widget, "mount_all", held_mount_all)
+    return held, release
+
+
+async def _rendered(pilot, widget) -> None:
+    for _ in range(100):
+        await pilot.pause(0.02)
+        if (
+            not widget._render_tasks
+            and widget.state.phase is ConsoleCharacterOperationPhase.IDLE
+        ):
+            return
+    raise AssertionError("the browser did not finish rendering")
+
+
+@pytest.mark.asyncio
+async def test_letters_typed_while_the_section_redraws_stay_in_the_search_box(
+    monkeypatch,
+) -> None:
+    """TASK-49342: each redraw replaced the box, so they reached no input."""
+    controller = _controller()
+    app = _ShortcutCharacterApp(controller)
+    async with app.run_test(size=(80, 45)) as pilot:
+        widget = app.screen.query_one(ConsoleCharacterContext)
+        await _rendered(pilot, widget)
+        widget.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).focus()
+        await pilot.pause()
+
+        held, release = _hold_next_render(widget, monkeypatch)
+        await pilot.press("l")
+        await asyncio.wait_for(held.wait(), 5)
+        await pilot.press("a", "n")
+        release.set()
+        await _rendered(pilot, widget)
+
+        box = widget.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input)
+        assert (box.value, box.cursor_position, app.shortcuts) == ("lan", 3, 0)
+        assert app.focused is box
+        assert controller.state.query == "lan"
+        assert len(widget.query(".console-character-search-row")) == 8
+
+
+@pytest.mark.asyncio
+async def test_a_redraw_leaves_focus_in_the_search_box_entered_meanwhile(
+    monkeypatch,
+) -> None:
+    controller = _controller()
+    app = _ShortcutCharacterApp(controller)
+    async with app.run_test(size=(80, 45)) as pilot:
+        widget = app.screen.query_one(ConsoleCharacterContext)
+        await _rendered(pilot, widget)
+        widget.query_one(f"#{widget.group_dom_id(_groups()[1].key)}").focus()
+        await pilot.pause()
+
+        held, release = _hold_next_render(widget, monkeypatch)
+        controller.toggle_group(_groups()[1].key)
+        await asyncio.wait_for(held.wait(), 5)
+        widget.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).focus()
+        release.set()
+        await _rendered(pilot, widget)
+        await pilot.press("a")
+        await _rendered(pilot, widget)
+
+        box = widget.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input)
+        assert box.value == "a"
+        assert app.focused is box
+        assert app.shortcuts == 0
+
+
+@pytest.mark.asyncio
+async def test_only_escape_leaves_the_search_box_for_the_browse_position() -> None:
+    """Deleting back to empty is still typing: the next letter belongs here."""
+    controller = _controller()
+    app = _ShortcutCharacterApp(controller)
+    async with app.run_test(size=(80, 45)) as pilot:
+        widget = app.screen.query_one(ConsoleCharacterContext)
+        await _rendered(pilot, widget)
+        group_id = widget.group_dom_id(_groups()[1].key)
+        widget.query_one(f"#{group_id}").focus()
+        await pilot.pause()
+        box = widget.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input)
+        box.focus()
+
+        for key in ("n", "backspace", "a"):
+            await pilot.press(key)
+            await _rendered(pilot, widget)
+        assert (box.value, app.shortcuts) == ("a", 0)
+        assert app.focused is box
+
+        await pilot.press("escape")
+        await _rendered(pilot, widget)
+        assert box.value == ""
+        assert getattr(app.focused, "id", None) == group_id
+
+        # Back in the box, a background refresh does not send focus away again.
+        box.focus()
+        await pilot.pause()
+        await controller.refresh()
+        await _rendered(pilot, widget)
+        assert app.focused is box
+
+
+class _BoundedCharacterApp(App):
+    # The bundled stylesheet's rule: the section measures natural heights.
+    CSS = "#console-character-context { height: auto; }"
+
+    def __init__(self, controller):
+        super().__init__()
+        self.controller = controller
+
+    def compose(self) -> ComposeResult:
+        widget = ConsoleCharacterContext(self.controller)
+        self.controller._state_changed = widget.sync_state
+        yield ConsoleBoundedSection(
+            widget, section_id="character", max_content_lines=60
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_section_is_measured_again_after_a_redraw_under_a_focused_search() -> (
+    None
+):
+    """The kept box fires no focus event, and that event used to do it."""
+    app = _BoundedCharacterApp(_controller())
+    async with app.run_test(size=(80, 70)) as pilot:
+        widget = app.screen.query_one(ConsoleCharacterContext)
+        section = app.screen.query_one(ConsoleBoundedSection)
+        await _rendered(pilot, widget)
+        widget.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).focus()
+
+        for key, selector, rows in (
+            ("n", ".console-character-search-row", 8),
+            ("backspace", ".console-character-group", 4),
+        ):
+            await pilot.press(key)
+            shown = needed = -1
+            for _ in range(100):
+                await pilot.pause(0.02)
+                shown = section.viewport.content_region.height
+                needed = section._measure_content_lines(section.viewport)
+                if (
+                    len(widget.query(selector)) == rows
+                    and shown == needed == widget.virtual_region_with_margin.bottom
+                ):
+                    break
+            assert len(widget.query(selector)) == rows
+            assert shown == needed
+
+
 @pytest.mark.asyncio
 async def test_a_search_refreshed_while_hidden_shows_its_results_on_opening() -> None:
     controller, revision = _revisioned_controller()
     app = _CharacterIdentityApp(controller)
     async with app.run_test(size=(80, 45)) as pilot:
         widget = app.screen.query_one(ConsoleCharacterContext)
-        await controller.search("needle")
+        widget.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).value = "needle"
+        await _rendered(pilot, widget)
+        assert len(widget.query(".console-character-search-row")) == 8
         widget.display = False
         revision[0] = 8
         assert await controller.refresh_if_scope_changed()

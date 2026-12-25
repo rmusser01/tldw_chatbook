@@ -119,7 +119,9 @@ is collapsed, those checks still run but the hidden list is not redrawn;
 expanding the section shows the latest result straight away. An open search
 stays open through these checks, and through opening one of its results: the
 text you typed is kept and the results are updated to match the saved chats.
-Clear the box or press Escape to return to the list. **Retry** reloads
+Letters you type while the results are being redrawn are kept too. Clear the
+box to see the list again and go on typing, or press Escape to clear it and
+move focus back to where you were in the list. **Retry** reloads
 directly and shows "Refreshing local character chats…" while it works, or
 "Searching local character chats…" when a Context search is active. A reload
 that is interrupted before it finishes, or whose chat or data profile changes
