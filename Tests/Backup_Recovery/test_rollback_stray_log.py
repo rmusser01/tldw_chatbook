@@ -17,6 +17,7 @@ from Tests.Backup_Recovery.test_rollback_credentials import (
 )
 from tldw_chatbook.Backup_Recovery import bootstrap, publication
 from tldw_chatbook.Backup_Recovery.journal import Journal
+from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
 
 _REFUSED = "^rollback_sqlite_sidecar_present$"
 _TEXT = {
@@ -285,6 +286,102 @@ def test_wal_of_an_original_that_never_moved_is_its_own(
     assert _shown(paths["calendar"], "calendar") == "newer"
 
 
+def test_log_written_while_finish_moves_another_database_stays_with_its_own(
+    tmp_path, case, monkeypatch
+):
+    """The check before each move, not only the one before the first."""
+    paths, _backend, _replace, stop_at = case
+    operation = stop_at("publish_candidate")
+    retire, left = publication._retire, []
+
+    def disturbed(item):
+        retire(item)
+        if not left:
+            assert item.target != str(paths["calendar"])
+            _write_in_dying_process(paths["calendar"], "calendar", "newer")
+            left.append(item.target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication, "_retire", disturbed)
+        with pytest.raises(ValueError, match="^publication_sqlite_sidecar_present$"):
+            _recover(tmp_path, operation, "finish")
+    assert left
+    assert _recover(tmp_path, operation) == "rolled_back"
+    assert _shown(paths["calendar"], "calendar") == "newer"
+
+
+def test_log_that_appears_before_an_unmoved_calendar_is_remapped(
+    tmp_path, case, monkeypatch
+):
+    """The remap moves this original aside, away from a log that is its own."""
+    paths, backend, _replace, stop_at = case
+    operation = stop_at("publish_candidate")
+    backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+    append, left = Journal._append, []
+
+    def disturbed(self, parent, event, evidence):
+        append(self, parent, event, evidence)
+        if event == "rollback_started":
+            _leave_hot_journal(paths["calendar"], "calendar", tmp_path)
+            left.append(event)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Journal, "_append", disturbed)
+        with pytest.raises(ValueError, match="^publication_sqlite_sidecar_present$"):
+            _recover(tmp_path, operation)
+    assert left
+    Path(f"{paths['calendar']}-journal").unlink()
+    assert _recover(tmp_path, operation) == "rolled_back"
+    assert _shown(paths["calendar"], "calendar") == "Work"
+
+
+@pytest.mark.parametrize(
+    ("leave", "refusal"),
+    [
+        (_leave_wal, "credential_sidecar_unprocessed"),
+        (_leave_hot_journal, "publication_sqlite_sidecar_present"),
+    ],
+)
+def test_log_beside_an_unmoved_calendar_refuses_before_its_new_password(
+    tmp_path, case, leave, refusal
+):
+    """The remap would move this original aside, so it must refuse before it writes."""
+    paths, backend, _replace, stop_at = case
+    operation = stop_at("publish_candidate")
+    backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+    leave(paths["calendar"], "calendar", tmp_path)
+    files, values = _files(tmp_path / "live"), dict(backend.values)
+    events = [row.event for row in _records(tmp_path, operation)]
+    with pytest.raises(ValueError, match=f"^{refusal}$"):
+        _recover(tmp_path, operation)
+    assert backend.values == values
+    assert [row.event for row in _records(tmp_path, operation)] == events
+    assert _files(tmp_path / "live") == files
+
+
+@pytest.mark.parametrize("prefix", ["rollback", "publication"])
+def test_refusal_reaches_the_user_with_its_cause(tmp_path, case, prefix):
+    """Through the service, which hides most errors while recovery is pending."""
+    paths, backend, _replace, stop_at = case
+    if prefix == "publication":
+        operation = stop_at("publish_candidate")
+        backend.values[_CALDAV_KEY] = "someone-elses-new-secret"
+    else:
+        operation = stop_at("finalize_candidate")
+    _leave_hot_journal(paths["calendar"], "calendar", tmp_path)
+    service = RecoveryService(tmp_path / "control")
+    try:
+        started = service.start_recovery(
+            operation, action="rollback", rollback_password=b"rollback"
+        )
+        status = service.wait(started)
+    finally:
+        service.close()
+    assert status["state"] == "recovery_required"
+    assert status["issues"] == (f"{prefix}_sqlite_sidecar_present",)
+    assert "-wal or -journal" in service.issue_message(status["issues"][0])
+
+
 def test_name_too_long_for_a_log_is_not_an_error(tmp_path):
     """Every replaced file is looked at, and SQLite could not create this log."""
     from types import SimpleNamespace
@@ -319,6 +416,9 @@ def test_restored_file_named_like_a_log_is_known(tmp_path):
             )
         )
     prepared = SimpleNamespace(artifacts=artifacts)
+    publication._refuse_stray_sqlite_logs(prepared)
+    (tmp_path / "travel-wal").mkdir()
+    (tmp_path / "travel-wal" / "note.txt").write_text("a folder is no log")
     publication._refuse_stray_sqlite_logs(prepared)
     (tmp_path / "travel-journal").write_text("someone else's")
     with pytest.raises(ValueError, match=_REFUSED):

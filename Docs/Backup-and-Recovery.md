@@ -296,7 +296,8 @@ Close every other program that uses Chatbook's databases before you choose eithe
 Both refuse when a non-empty `-wal` or `-journal` file lies beside a restored database and
 Chatbook did not record it with your previous data, for example because another program
 opened that database while recovery was pending. SQLite would apply the file to your
-previous database and change it. **Finish recovery** also refuses when such a file lies
+previous database and change it. The app then says that it found a SQLite log it did not
+record. **Finish recovery** also refuses when such a file lies
 beside a previous database that has not been replaced yet, because it can hold your newest
 changes; **Roll back interrupted replacement** normally keeps both. After a refusal your
 previous data is still there, and so is the **Pending recovery** entry. If neither action

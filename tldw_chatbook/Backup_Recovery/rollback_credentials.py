@@ -558,6 +558,8 @@ def _clearing_move(item, records):
 
 def _verify_reversible(prepared, records, remapped, current):
     """Refuse a rollback that cannot finish while it has still written nothing."""
+    from .publication import _refuse_stray_sqlite_logs
+
     for item in prepared.artifacts:
         key = item.logical_id
         if key in remapped:
@@ -566,7 +568,9 @@ def _verify_reversible(prepared, records, remapped, current):
             if key not in current or not _matches(
                 current[key].metadata, item.target, metadata=True
             ):
-                _clearing_move(item, records)
+                move = _clearing_move(item, records)
+                if move and move[0] == "credential_retire":
+                    _refuse_stray_sqlite_logs(prepared, logical_id=key, retiring=True)
         elif _states(prepared, logical_id=key)[key] == "uncertain":
             raise ValueError("rollback_originals_unverified")
 

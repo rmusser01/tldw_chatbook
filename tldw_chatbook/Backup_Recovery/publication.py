@@ -2058,7 +2058,7 @@ def _refuse_stray_sqlite_logs(prepared, *, logical_id=None, retiring=False):
         for suffix in ("-wal", "-journal"):
             log = item.target + suffix
             try:
-                size = os.stat(log, follow_symlinks=False).st_size
+                found = os.stat(log, follow_symlinks=False)
             except OSError as error:
                 # SQLite cannot create a log with a name too long to look up.
                 if error.errno in {errno.ENOENT, errno.ENAMETOOLONG}:
@@ -2066,8 +2066,10 @@ def _refuse_stray_sqlite_logs(prepared, *, logical_id=None, retiring=False):
                 raise
             known = artifacts.get(log)
             # The restore may publish a file of this name itself; it moves on its own.
+            # SQLite cannot use a folder as a log.
             if (
-                not size
+                not found.st_size
+                or stat.S_ISDIR(found.st_mode)
                 or known
                 and (
                     _in_place(known)

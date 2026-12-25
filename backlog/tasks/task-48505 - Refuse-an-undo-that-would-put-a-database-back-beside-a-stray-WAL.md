@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-24 09:30
-updated_date: 2026-12-24 16:10
+updated_date: 2026-12-25 08:35
 labels:
 - backup
 priority: high
@@ -49,13 +49,17 @@ Reason: One more precondition on an existing step; no change to storage, records
 
 **Finish.** The first version could trap a user. Finish could move an original away from a log written since the interruption, and the new check then blocked both directions over a log holding that user's own newest rows. `publish_candidate` now refuses first (`publication_sqlite_sidecar_present`), and Roll back keeps both files.
 
-**Accepted.** Recorded originals, a file of such a name that the restore itself published, logs beside an original in place, empty logs, and a `-shm`. A name too long for the file system counts as absent.
+**Accepted.** Folders, recorded originals, a file of such a name that the restore itself published, logs beside an original in place, empty logs, and a `-shm`. A name too long for the file system counts as absent.
+
+**With TASK-48617.** Its early check now covers the log as well. Without that, a hot `-journal` beside a calendar that had not moved was refused only after a new password had been written to the keyring.
+
+**Message.** While recovery is pending, the service replaces every error with the general `recovery_required`. It now lets these two codes through, so the app names the cause and the recovery command line prints the code. The text is short enough for the status box at 80x24.
 
 **Later rollback.** No gap of its own: it runs `replace()`, which records and moves away the current database's logs.
 
-**Limits, older than this change.** A program that keeps the restored database open can still write to its log after the undo; the guide says to close other programs. An unexpected file that appears in the short time between recording a move and making it can block recovery for good (`move_parent_changed`). A leftover empty log beside a database whose own logs were recorded refuses with `rollback_originals_unverified`.
+**Limits, older than this change.** A program that keeps the restored database open can still write to its log after the undo; the guide says to close other programs. An unexpected file that appears in the short time between recording a move and making it can block recovery for good (`move_parent_changed`). TASK-49120 covers two rare cases with a remapped calendar whose own log is refused. A leftover empty log beside a database whose own logs were recorded refuses with `rollback_originals_unverified`.
 
 **Evidence.** Without the fix, 8 of the 13 tests written first failed. With it, the 19 new tests and the other recovery suites that reach this code pass locally (macOS, scratch profile, longer child-process limits). Five tests failed there and fail the same way on plain `dev`: three run into a fixed 65 s limit on a loaded Mac, one is TASK-46500, one needs `umask 022`. Two of the three, the full command-line Replace cases, pass with longer limits. Finish and Roll back were also refused through the real recovery command line, with the log left alone; Roll back completed once it was removed.
 
-**Files.** `tldw_chatbook/Backup_Recovery/publication.py`, `replacement.py`, `rollback_credentials.py`, `Docs/Backup-and-Recovery.md` (also wording left over from the PR 4338 review), `Tests/Backup_Recovery/test_rollback_stray_log.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`.
+**Files.** `tldw_chatbook/Backup_Recovery/publication.py`, `replacement.py`, `rollback_credentials.py`, `recovery_service.py`, `Docs/Backup-and-Recovery.md` (also wording left over from the PR 4338 review), `Tests/Backup_Recovery/test_rollback_stray_log.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Tests/UI/test_backup_pause_refusal_status_fits.py`.
 <!-- SECTION:NOTES:END -->
