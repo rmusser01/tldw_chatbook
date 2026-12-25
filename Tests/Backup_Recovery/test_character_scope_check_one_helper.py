@@ -262,7 +262,11 @@ async def test_failed_search_rerun_in_the_batch_keeps_the_groups_it_loaded(tmp_p
         assert state.groups[0].total == 2
         assert state.query == "lantern" and state.search_rows == ()
         assert state.error == "Could not search local character chats · Retry"
-        assert await _display(controller, screen) is False  # not retried each check
+        # The new scope is published, so the failure is not retried every check.
+        assert (
+            state.scope_fingerprint.data_revision
+            == database.get_character_conversation_search_revision()
+        )
     finally:
         database.close()
 
