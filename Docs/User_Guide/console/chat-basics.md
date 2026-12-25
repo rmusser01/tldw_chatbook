@@ -1098,8 +1098,13 @@ return leg of Library ▸ Notes' **Use in Console**.
 1. Select the assistant reply, click **More…**, then choose **Save as…**.
 2. Choose **Note** — toast: "Saved message as Note." It appears in
    Library ▸ Notes. This route titles the note after the CONVERSATION
-   ("Console message — \<chat\> (date)") and tags it `console` only; for a
-   note that records the exact message, use **Capture as note** above.
+   ("Console message — \<chat\> (date)"); for a note titled by what the
+   reply says, use **Capture as note** above.
+
+Every note saved from Console carries the `conversation:<id>` keyword of its
+saved chat. Notes made from one message, or from the chat up to a message,
+also carry `message:<id>` once that message is saved; notes made from selected
+text or a side answer record the chat only.
 
 ### Fork a chat from a message
 1. Select a stable User or Assistant message and press **f**, or click

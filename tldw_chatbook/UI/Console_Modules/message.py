@@ -371,8 +371,8 @@ class ConsoleMessageController:
                 native_console_session`, same seam, used only by
                 `_console_save_source_title`.
             current_console_conversation_id: `ConsoleSessionController.
-                _current_console_conversation_id`, same seam, used only by
-                `_save_console_message_as_chatbook`.
+                _current_console_conversation_id`, same seam, used by
+                every note save and `_save_console_message_as_chatbook`.
             active_console_provider_model_display: `ChatScreen._active_
                 console_provider_model_display`, a general screen helper
                 (10 call sites across clusters) used only by
@@ -2337,12 +2337,15 @@ class ConsoleMessageController:
                 f"Saved {len(written)} {kind} to {escape_markup(str(save_location))}"
             )
 
-    async def save_console_selection_note(self, title: str, content: str) -> str | None:
+    async def save_console_selection_note(
+        self, title: str, content: str, conversation_id: str | None = None
+    ) -> str | None:
         """Save selected text through local Notes authority on a finite worker.
 
         Args:
             title: Derived note title.
             content: Full selected text with captured source provenance.
+            conversation_id: Saved conversation the text came from, if any.
 
         Returns:
             The exact created note ID, or None when Notes is unavailable.
@@ -2387,7 +2390,9 @@ class ConsoleMessageController:
                         title=title,
                         content=content,
                         user_id=user_id,
-                        keywords=["console"],
+                        keywords=console_note_provenance_keywords(
+                            conversation_id=conversation_id, message_id=None
+                        ),
                     )
                     return (
                         asyncio.run(result) if inspect.isawaitable(result) else result
@@ -2507,7 +2512,7 @@ class ConsoleMessageController:
             content=content,
             keywords=console_note_provenance_keywords(
                 conversation_id=self._current_console_conversation_id(),
-                message_id=message_id,
+                message_id=message.persisted_message_id,
             ),
             action_id="capture-note",
             saved_copy="Saved answer as Note.",
@@ -2604,7 +2609,10 @@ class ConsoleMessageController:
                 # Never a visibility problem; see _console_notes_owner_id.
                 user_id=self._console_notes_owner_id(),
                 workspace_id=None,
-                keywords=["console"],
+                keywords=console_note_provenance_keywords(
+                    conversation_id=self._current_console_conversation_id(),
+                    message_id=message.persisted_message_id,
+                ),
             )
             if inspect.isawaitable(result):
                 result = await result
@@ -2696,19 +2704,41 @@ class ConsoleMessageController:
         note_id = result.get("id") if isinstance(result, Mapping) else None
         return note_id if isinstance(note_id, str) and note_id else None
 
+    def _console_span_note_keywords(self, message_id: str) -> list[str]:
+        """Return provenance keywords for a note about the span up to a message.
+
+        Call before the first ``await`` of a save: the user may switch chats
+        while a summary is generated. A missing message only drops its own
+        part; the controller reports it.
+        """
+        try:
+            message = self._ensure_console_chat_store().get_message(message_id)
+        except KeyError:
+            message = None
+        return console_note_provenance_keywords(
+            conversation_id=self._current_console_conversation_id(),
+            message_id=message.persisted_message_id if message else None,
+        )
+
     def _save_console_note_draft(
-        self, draft: "ConsoleNoteDraft", *, action_id: str, saved_copy: str
+        self,
+        draft: "ConsoleNoteDraft",
+        *,
+        action_id: str,
+        saved_copy: str,
+        keywords: list[str],
     ) -> None:
         """Persist a controller-built note draft on the note worker group.
 
         Shared entry of the TASK-31759 More-menu note actions: the draft
-        already carries title/content (and its provenance header).
+        already carries title/content (and its provenance header);
+        ``keywords`` record the source chat captured when the action began.
         """
         self.run_worker(
             self._write_console_note(
                 title=draft.title,
                 content=draft.content,
-                keywords=["console"],
+                keywords=keywords,
                 action_id=action_id,
                 saved_copy=saved_copy,
             ),
@@ -2730,6 +2760,7 @@ class ConsoleMessageController:
                 severity="warning",
             )
             return
+        keywords = self._console_span_note_keywords(message_id)
         draft = await controller.summarize_span_as_note(message_id)
         if isinstance(draft, ConsoleSubmitResult):
             self.app_instance.notify(
@@ -2740,6 +2771,7 @@ class ConsoleMessageController:
             draft,
             action_id="summarize-note",
             saved_copy="Saved summary as Note.",
+            keywords=keywords,
         )
 
     async def _save_console_transcript_as_note(self, message_id: str) -> None:
@@ -2762,6 +2794,7 @@ class ConsoleMessageController:
             draft,
             action_id="save-transcript-note",
             saved_copy="Saved transcript as Note.",
+            keywords=self._console_span_note_keywords(message_id),
         )
 
     async def _save_console_message_as_media(self, message_id: str) -> None:
@@ -2933,7 +2966,7 @@ class ConsoleMessageController:
             message_text=content,
             message_role=self._console_message_role_label(message),
             conversation_id=self._current_console_conversation_id(),
-            message_id=message_id,
+            message_id=message.persisted_message_id,
             provider=provider,
             model=model,
         )

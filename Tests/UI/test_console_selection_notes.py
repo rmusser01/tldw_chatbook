@@ -36,7 +36,7 @@ async def test_both_note_actions_preserve_complete_text(length, open_note):
     selected = prefix + "x" * (length - len(prefix) - len(suffix)) + suffix
     writes, opened = [], []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append((title, content))
         return "note-123"
 
@@ -60,7 +60,7 @@ async def test_note_double_activation_and_cancel_do_not_repeat_issued_write():
     entered, release = asyncio.Event(), asyncio.Event()
     writes = []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append(content)
         entered.set()
         await release.wait()
@@ -81,7 +81,7 @@ async def test_note_double_activation_and_cancel_do_not_repeat_issued_write():
 async def test_failed_save_never_opens_and_temporary_chat_never_writes():
     opened, writes = [], []
 
-    async def fail(title, content):
+    async def fail(title, content, _conversation_id):
         writes.append(content)
         raise RuntimeError("failed write")
 
@@ -104,7 +104,7 @@ async def test_failed_save_never_opens_and_temporary_chat_never_writes():
 async def test_saved_note_handoff_failure_offers_open_without_creating_again():
     writes, receipts = [], []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append(content)
         return "saved-note"
 
@@ -126,7 +126,7 @@ async def test_saved_note_handoff_failure_offers_open_without_creating_again():
 
 @pytest.mark.asyncio
 async def test_failed_handoff_receipt_does_not_report_failed_creation():
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         return "saved-note"
 
     async def fail_receipt(note_id):
@@ -307,7 +307,7 @@ async def test_tab_switch_during_save_keeps_source_provenance_and_does_not_navig
     entered, release = asyncio.Event(), asyncio.Event()
     opened, writes = [], []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append(content)
         entered.set()
         await release.wait()
@@ -337,7 +337,7 @@ async def test_leaving_console_during_save_does_not_navigate_away_from_new_scree
     current_context = [True]
     opened = []
 
-    async def save(_title, _content):
+    async def save(_title, _content, _conversation_id):
         entered.set()
         await release.wait()
         return "saved-note"
@@ -463,7 +463,7 @@ async def test_note_buttons_save_full_message_selected_in_menu(go):
                 lambda note_id: self.opened.append(note_id) or True
             )
 
-        async def save(self, title, content):
+        async def save(self, title, content, _conversation_id):
             self.writes.append(content)
             return "exact-created-note"
 

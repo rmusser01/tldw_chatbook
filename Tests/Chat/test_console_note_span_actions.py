@@ -538,6 +538,7 @@ async def test_capture_note_records_the_conversation_and_message_it_came_from(re
         role=ConsoleMessageRole.ASSISTANT,
         content="Use a worker for slow work.\n\nThen stream the result.",
     )
+    store._message_or_raise(completed.id).persisted_message_id = "saved-9"
 
     offered: list[str] = []
 
@@ -558,7 +559,7 @@ async def test_capture_note_records_the_conversation_and_message_it_came_from(re
     assert call["keywords"] == [
         "console",
         "conversation:conv-7",
-        f"message:{completed.id}",
+        "message:saved-9",
     ]
     assert call["user_id"] == "notes-owner-1"
     assert offered == ["note-42"]

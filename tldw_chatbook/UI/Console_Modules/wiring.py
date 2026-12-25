@@ -3386,8 +3386,7 @@ def build_console_controllers(
         ),
         selection_note_context_active=lambda: screen.is_mounted
         and screen.app.screen is screen,
-        save_selection_note=lambda title,
-        content: screen._message.save_console_selection_note(title, content),
+        save_selection_note=lambda *a: screen._message.save_console_selection_note(*a),
         open_selection_note=lambda note_id: screen._message.open_console_selection_note(
             note_id
         ),

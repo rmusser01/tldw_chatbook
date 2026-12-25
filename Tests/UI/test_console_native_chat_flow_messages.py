@@ -1637,6 +1637,7 @@ async def test_capture_note_action_saves_the_answer_and_its_receipt_opens_it():
             role=ConsoleMessageRole.ASSISTANT,
             content="Run workers for slow work.\n\nThen stream the result.",
         )
+        store._message_or_raise(message.id).persisted_message_id = "saved-9"
         await console._sync_native_console_chat_ui()
 
         transcript = console.query_one("#console-native-transcript", ConsoleTranscript)
@@ -1658,7 +1659,7 @@ async def test_capture_note_action_saves_the_answer_and_its_receipt_opens_it():
         assert call["keywords"] == [
             "console",
             "conversation:conv-7",
-            f"message:{message.id}",
+            "message:saved-9",
         ]
         assert call["user_id"] == "notes-owner-1"
 
@@ -2054,7 +2055,9 @@ async def test_console_selected_message_save_as_chatbook_registers_console_artif
     assert metadata["artifact_source"] == "console"
     assert metadata["artifact_kind"] == "assistant-response"
     assert metadata["content"] == "answer"
-    assert metadata["message_id"] == message.id
+    # The in-memory id changes on reload, so an unsaved reply records none.
+    assert message.persisted_message_id is None
+    assert "message_id" not in metadata
     assert kwargs["provenance_owner_request"] is owner_request
     app.citation_artifact_ownership_coordinator.reconcile_pending.assert_called_once_with(
         limit=1
