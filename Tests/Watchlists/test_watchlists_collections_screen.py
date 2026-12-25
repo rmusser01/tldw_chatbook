@@ -54,6 +54,7 @@ from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region
 from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
     TreeScope,
     TreeScopeChanged,
+    TreeViewChanged,
     WatchlistTree,
 )
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
@@ -4046,6 +4047,100 @@ async def test_a_recovery_rail_stays_blank_but_the_unheard_change_is_kept():
 
         assert during.expanded == frozenset()
         assert after.expanded == frozenset({1})
+
+
+@pytest.mark.asyncio
+async def test_opening_a_root_on_the_recovery_rail_keeps_what_was_open_before():
+    """The recovery tree shows nothing open, but the user closed nothing."""
+    app = _build_test_app()
+    app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        screen = host.screen_stack[-1]
+        workbench = screen.query_one(WatchlistsWorkbench)
+        assert screen.active_section == "items"
+        tree = screen.query_one("#wl-tree", WatchlistTree)
+        tree.expanded = frozenset({1})
+        tree.expanded_root_kinds = frozenset({"all", "unassigned"})
+        assert await _wait_until(
+            pilot, lambda: screen._tree_expanded_watchlist_ids == {1}
+        )
+
+        screen._read_recovery_active = True
+        await workbench.refresh_region_content(Region.LEFT_RAIL)
+        blank = screen.query_one("#wl-tree", WatchlistTree)
+        assert blank.expanded == frozenset()
+        assert blank.expanded_root_kinds == frozenset()
+        blank.expanded_root_kinds = frozenset({"unread", "unassigned"})
+        blank.expanded_root_kinds = frozenset({"unread"})  # closes that one again
+        assert await _wait_until(
+            pilot, lambda: "unread" in screen._tree_expanded_root_kinds
+        )
+
+        screen._read_recovery_active = False
+        await workbench.refresh_region_content(Region.LEFT_RAIL)
+        rebuilt = screen.query_one("#wl-tree", WatchlistTree)
+
+        assert rebuilt.expanded == frozenset({1})
+        assert rebuilt.expanded_root_kinds == frozenset({"all", "unread"})
+
+
+@pytest.mark.asyncio
+async def test_late_messages_from_a_replaced_tree_never_bring_back_an_older_view():
+    """A replaced tree's messages land after its replacement is on screen.
+
+    The first replacement is changed by the user, so its view must win. The
+    second is untouched: the first of two late messages must not show the screen
+    the view from between them.
+    """
+    app = _build_test_app()
+    app.watchlist_bundle_service.create("Morning AI Brief", tags=["ai"])
+    host = DestinationHarness(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        screen = host.screen_stack[-1]
+        workbench = screen.query_one(WatchlistsWorkbench)
+        seen: list[frozenset[int]] = []
+        keep = screen._keep_rail_changes
+
+        def keep_and_record(*heard) -> None:
+            keep(*heard)
+            if heard:
+                seen.append(screen._tree_expanded_watchlist_ids)
+
+        screen._keep_rail_changes = keep_and_record
+
+        replaced = screen.query_one("#wl-tree", WatchlistTree)
+        replaced.expanded = frozenset({1})
+        replaced.active_tag = "ai"
+        assert await _wait_until(pilot, lambda: len(seen) == 2)
+        await workbench.refresh_region_content(Region.LEFT_RAIL)
+        shown = screen.query_one("#wl-tree", WatchlistTree)
+        assert shown is not replaced
+        shown.expanded = frozenset()
+        shown.active_tag = None
+        assert await _wait_until(pilot, lambda: len(seen) == 4)
+
+        screen.handle_tree_view_changed(TreeViewChanged(replaced.user_view))
+
+        assert screen._tree_expanded_watchlist_ids == frozenset()
+        assert screen._tree_active_tag is None
+
+        seen.clear()
+
+        async def open_and_close_then_rebuild() -> None:
+            shown.expanded = frozenset({1})
+            shown.expanded = frozenset()
+            await workbench.refresh_region_content(Region.LEFT_RAIL)
+
+        screen.call_next(open_and_close_then_rebuild)
+        assert await _wait_until(pilot, lambda: len(seen) == 2)
+
+        assert screen.query_one("#wl-tree", WatchlistTree).user_view["expanded"] == {}
+        assert seen == [frozenset()] * 2
 
 
 @pytest.mark.asyncio

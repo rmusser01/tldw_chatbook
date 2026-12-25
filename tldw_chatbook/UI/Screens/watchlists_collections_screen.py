@@ -278,13 +278,13 @@ from ..Watchlists_Modules.watchlist_tree import (
     DeleteWatchlistRequested,
     RemoveSourceFromWatchlistRequested,
     RenameWatchlistRequested,
-    TreeExpansionChanged,
     TreeScope,
     TreeScopeChanged,
     OpenWatchlistBriefing,
+    TreeViewChanged,
     read_rail_watchlists,
-    TreeTagFilterChanged,
     WatchlistTree,
+    with_toggles,
 )
 from ..Watchlists_Modules.watchlists_backend_controller import (
     WatchlistsBackendController,
@@ -2220,22 +2220,25 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             return True, "Stage local Watchlists context once local sources exist."
         return False, "Stage local Watchlists context in Console."
 
-    def _build_tree_pane(self) -> WatchlistTree:
-        """Build a new watchlist tree for the left rail, seeded from the screen.
+    def _keep_rail_changes(self, *heard: Mapping[str, Any]) -> None:
+        """Apply what the user changed on a tree, the mounted tree's last.
 
-        A factory: a widget can be mounted only once. The mounted tree's own
-        changes are read first, as their messages may still be on the way here;
+        Its messages may still be on the way, or a replaced tree's may be late;
         an unchanged tree may be older than the screen's copy (TASK-48460).
         """
-        for shown in self.query("#wl-tree").results(WatchlistTree):
-            changed = shown.user_view
+        shown = self.query("#wl-tree").results(WatchlistTree)
+        for changed in (*heard, *(tree.user_view for tree in shown)):
             self._tree_active_tag = changed.get("active_tag", self._tree_active_tag)
-            self._tree_expanded_watchlist_ids = changed.get(
-                "expanded", self._tree_expanded_watchlist_ids
+            self._tree_expanded_watchlist_ids = with_toggles(
+                self._tree_expanded_watchlist_ids, changed["expanded"]
             )
-            self._tree_expanded_root_kinds = changed.get(
-                "expanded_root_kinds", self._tree_expanded_root_kinds
+            self._tree_expanded_root_kinds = with_toggles(
+                self._tree_expanded_root_kinds, changed["expanded_root_kinds"]
             )
+
+    def _build_tree_pane(self) -> WatchlistTree:
+        """Build a new left-rail tree from the screen; a widget mounts only once."""
+        self._keep_rail_changes()
         inputs = self._rail_inputs()
         recovering = inputs[0]
         view = dict(zip(self._RAIL_VIEW, self._rail_view(recovering), strict=True))
@@ -4171,23 +4174,15 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             except NoMatches:
                 continue
 
-    @on(TreeExpansionChanged)
-    def handle_tree_expansion_changed(self, event: TreeExpansionChanged) -> None:
-        """Mirror the rail's expansion onto the screen (Finding 2).
+    @on(TreeViewChanged)
+    def handle_tree_view_changed(self, event: TreeViewChanged) -> None:
+        """Mirror the rail's expansion and tag filter onto the screen (Finding 2).
 
-        See the two `_tree_expanded_*` fields in `__init__` for why this
-        cannot live on the tree widget, and `_build_tree_pane` for where both
-        independent sets are seeded back.
+        See the `_tree_expanded_*` fields in `__init__` for why the tree cannot
+        own this, and `_build_tree_pane` for where it is seeded back.
         """
         event.stop()
-        self._tree_expanded_root_kinds = event.expanded_root_kinds
-        self._tree_expanded_watchlist_ids = event.expanded_watchlist_ids
-
-    @on(TreeTagFilterChanged)
-    def handle_tree_tag_filter_changed(self, event: TreeTagFilterChanged) -> None:
-        """Mirror the rail's tag filter onto the screen (Finding 2)."""
-        event.stop()
-        self._tree_active_tag = event.tag
+        self._keep_rail_changes(event.user_view)
 
     @on(TreeScopeChanged)
     def _on_tree_scope_changed(self, event: TreeScopeChanged) -> None:

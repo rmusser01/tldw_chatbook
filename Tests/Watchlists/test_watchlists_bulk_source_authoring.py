@@ -1334,7 +1334,7 @@ async def test_expanding_in_a_fresh_rail_before_its_layout_message_builds_it_onc
 
     from tldw_chatbook.UI.Watchlists_Modules.region_layout import Region
     from tldw_chatbook.UI.Watchlists_Modules.watchlist_tree import (
-        TreeExpansionChanged,
+        TreeViewChanged,
         WatchlistTree,
     )
 
@@ -1356,9 +1356,7 @@ async def test_expanding_in_a_fresh_rail_before_its_layout_message_builds_it_onc
             screen = self.screen
             tree = screen.query_one("#wl-tree", WatchlistTree)
             tree.expanded = frozenset({watchlist["id"]})  # the user, in the fresh rail
-            screen.handle_tree_expansion_changed(
-                TreeExpansionChanged(tree.expanded_root_kinds, tree.expanded)
-            )
+            screen.handle_tree_view_changed(TreeViewChanged(tree.user_view))
             expanded.append(True)
             return result
 

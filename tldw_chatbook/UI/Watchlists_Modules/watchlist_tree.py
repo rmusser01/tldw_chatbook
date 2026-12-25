@@ -116,42 +116,36 @@ class TreeScopeChanged(Message):
         super().__init__()
 
 
-class TreeExpansionChanged(Message):
-    """Posted when the user expands or collapses a watchlist node.
+class TreeViewChanged(Message):
+    """Posted when the user opens or closes a node, or changes the tag filter.
 
     The owning screen mirrors this, for the same reason `SourcesPane` posts
     `CreateFormDraftChanged`: this widget is built by a factory the screen
     calls on every full recompose (a section switch, a tree-data reload, a
     local-snapshot apply), so a brand new `WatchlistTree` is constructed and
-    pane-local expansion would silently collapse under the user.
+    pane-local view state would silently reset under the user.
 
     Args:
-        expanded_root_kinds: Independently expanded aggregate roots.
-        expanded_watchlist_ids: Independently expanded watchlist nodes.
+        user_view: The sending tree's own `WatchlistTree.user_view`, not a copy:
+            a message that lands late then still tells its latest state.
     """
 
-    def __init__(
-        self,
-        expanded_root_kinds: frozenset[AggregateRootKind],
-        expanded_watchlist_ids: frozenset[int],
-    ) -> None:
-        self.expanded_root_kinds = expanded_root_kinds
-        self.expanded_watchlist_ids = expanded_watchlist_ids
-        # Compatibility name for the existing screen mirror while its state
-        # is migrated in the next TDD slice.
-        self.expanded = expanded_watchlist_ids
+    def __init__(self, user_view: Mapping[str, Any]) -> None:
+        self.user_view = user_view
         super().__init__()
 
 
-class TreeTagFilterChanged(Message):
-    """Posted when the user sets or clears the rail's tag filter.
+def with_toggles(open_keys: frozenset[Any], toggles: Mapping[Any, bool]) -> frozenset:
+    """Apply what the user opened or closed to a set of open nodes.
 
-    Screen-mirrored for the identical reason as `TreeExpansionChanged`.
+    Args:
+        open_keys: The nodes that are open now.
+        toggles: ``True`` for each node the user opened, ``False`` for closed.
+
+    Returns:
+        A frozenset of the nodes that are open afterwards.
     """
-
-    def __init__(self, tag: str | None) -> None:
-        self.tag = tag
-        super().__init__()
+    return frozenset(k for k in {*open_keys, *toggles} if toggles.get(k, True))
 
 
 class CreateWatchlistRequested(Message):
@@ -375,11 +369,14 @@ class WatchlistTree(Vertical):
         self._unassigned_source_rows = self._sorted_source_rows(unassigned_source_rows)
         self._unread_pin_source_id = unread_pin_source_id
         self._source_cache: dict[int, list[Mapping[str, Any]]] = {}
-        # What the user changed on THIS tree, by reactive name. A rebuild reads
-        # it because the change messages reach the screen later (TASK-48460).
-        # Never cleared, so it outranks the screen's copy while this tree is
-        # mounted: a reset on the screen side must also reach the tree.
-        self.user_view: dict[str, Any] = {}
+        # What the user changed on THIS tree, by reactive name: opened (True) or
+        # closed (False) nodes, and the tag filter once it was touched. Not whole
+        # sets, as a recovery rail hides what is open (TASK-48491). The screen
+        # reads it on each change message and on a rebuild, which can run before
+        # the message lands (TASK-48460). Never cleared, so it outranks the
+        # screen's copy while this tree is mounted: a reset on the screen side
+        # must also reach the tree.
+        self.user_view: dict[str, Any] = {"expanded": {}, "expanded_root_kinds": {}}
         # `set_reactive`, not plain assignment: both reactives are
         # `recompose=True`, so assigning here would queue a recompose of a
         # widget that has not composed once yet -- rebuilding identical
@@ -853,27 +850,31 @@ class WatchlistTree(Vertical):
 
     # --- interaction ---
 
-    def watch_expanded(self, expanded: frozenset[int]) -> None:
+    def _note_toggles(self, name: str, old: frozenset, new: frozenset) -> None:
+        """Record and report which nodes the user opened or closed."""
+        if self.is_mounted:
+            self.user_view[name].update({key: key in new for key in old ^ new})
+            self.post_message(TreeViewChanged(self.user_view))
+
+    def watch_expanded(self, old: frozenset[int], new: frozenset[int]) -> None:
         """Tell the owning screen what is open, so it survives a recompose.
 
         Args:
-            expanded: Expanded watchlist ids.
+            old: Watchlist ids that were expanded.
+            new: Watchlist ids that are expanded now.
         """
-        if self.is_mounted:
-            self.user_view["expanded"] = expanded
-            self.post_message(TreeExpansionChanged(self.expanded_root_kinds, expanded))
+        self._note_toggles("expanded", old, new)
 
     def watch_expanded_root_kinds(
-        self, expanded_root_kinds: frozenset[AggregateRootKind]
+        self, old: frozenset[AggregateRootKind], new: frozenset[AggregateRootKind]
     ) -> None:
         """Mirror independently expanded aggregate parents to the screen.
 
         Args:
-            expanded_root_kinds: Expanded aggregate root kinds.
+            old: Aggregate root kinds that were expanded.
+            new: Aggregate root kinds that are expanded now.
         """
-        if self.is_mounted:
-            self.user_view["expanded_root_kinds"] = expanded_root_kinds
-            self.post_message(TreeExpansionChanged(expanded_root_kinds, self.expanded))
+        self._note_toggles("expanded_root_kinds", old, new)
 
     def watch_active_tag(self, tag: str | None) -> None:
         """Tell the owning screen the tag filter, for the same reason.
@@ -883,7 +884,7 @@ class WatchlistTree(Vertical):
         """
         if self.is_mounted:
             self.user_view["active_tag"] = tag
-            self.post_message(TreeTagFilterChanged(tag))
+            self.post_message(TreeViewChanged(self.user_view))
 
     def watch_active_scope(self, scope: TreeScope | None) -> None:
         """Move the active marker in place so scope commits retain focus.
