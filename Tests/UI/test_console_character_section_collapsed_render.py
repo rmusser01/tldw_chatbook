@@ -526,6 +526,70 @@ async def test_return_from_roleplay_keeps_focus_on_search_over_a_deferred_render
         assert focused.is_attached and browser in focused.ancestors
 
 
+async def test_widening_after_a_narrow_return_keeps_focus_in_the_composer(
+    monkeypatch,
+) -> None:
+    """TASK-48790: the resume replay must not repeat the return's focus move.
+
+    Too narrow for the rail, a return from Library puts focus in the composer
+    and keeps its anchor. Reconciliation then replays the resume. When the
+    terminal had widened in between, the replay moved focus to the search.
+    """
+    from contextlib import asynccontextmanager
+
+    from Tests.UI.test_console_composer_run_controls import _wait_for
+    from Tests.UI.test_console_left_rail import make_console_pilot
+
+    async with make_console_pilot(size=(52, 20)) as pilot:
+        app = pilot.app
+        screen = app.screen
+        composer = screen.query_one("#console-native-composer")
+        await _wait_for(
+            pilot, lambda: screen._console_attach_reconciled, "Console never settled"
+        )
+
+        reached, release = asyncio.Event(), asyncio.Event()
+
+        @asynccontextmanager
+        async def held_reconciliation():
+            reached.set()
+            await release.wait()
+            yield
+
+        monkeypatch.setattr(
+            screen._workspace,
+            "prepare_console_workspace_reconciliation",
+            held_reconciliation,
+        )
+        await app.push_screen(Screen())
+        await pilot.pause()
+        screen._pending_character_return_focus_id = "console-context-character"
+        await app.pop_screen()
+        await asyncio.wait_for(reached.wait(), 30)
+        await _wait_for(
+            pilot,
+            lambda: screen._character_context.return_reveal,
+            "the return never placed focus",
+        )
+        assert composer in (app.focused, *app.focused.ancestors)
+
+        await pilot.resize_terminal(80, 24)
+        release.set()
+        await _wait_for(
+            pilot, lambda: screen._console_attach_reconciled, "the replay never ran"
+        )
+        await pilot.pause(0.3)
+        assert composer in (app.focused, *app.focused.ancestors), (
+            f"focus after widening: {app.focused!r}"
+        )
+        assert screen._pending_character_return_focus_id == "console-context-character"
+
+        # Opening the section by hand still uses the return.
+        screen._toggle_console_rail_section("character", next_open=True)
+        assert screen._pending_character_return_focus_id is None
+        assert getattr(app.focused, "id", None) == "console-character-search"
+
+
 async def test_a_reopen_before_the_first_render_settles_holds_passes_for_both(
     monkeypatch,
 ) -> None:
