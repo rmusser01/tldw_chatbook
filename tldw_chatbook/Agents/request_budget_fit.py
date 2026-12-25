@@ -82,7 +82,8 @@ def request_budget_refusal(
         return ContextBudgetExceeded(
             "request tokens could not be counted", cause="count_failed"
         )
-    available, window_tokens = limit - reserve, limit
+    available = limit - reserve
+    window_tokens: int | None = limit
     if input_budget_tokens is not None and input_budget_tokens < available:
         available, window_tokens = input_budget_tokens, None
     if used <= available:
