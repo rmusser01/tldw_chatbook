@@ -421,9 +421,12 @@ from ...Video_Generation.config import (
 from .settings_library_rag_defaults import (
     CONSOLE_DIRECT_LIBRARY_TOOLS_COPY,
     DEFAULT_RERANKER_PROVIDER,
+    DIRECT_LIBRARY_TOOLS_CHECKBOX_LABEL,
     RERANKER_ATTEMPTS_PER_CANDIDATE,
     SettingsLibraryRagDefaults,
     build_library_rag_save_sections,
+    build_rag_embedding_readiness_line,
+    build_rag_readiness_card,
     console_rag_defaults_copy,
     library_rag_reranker_provider_options,
     normalise_library_rag_chunking_method,
@@ -20547,37 +20550,15 @@ class SettingsScreen(BaseAppScreen):
     def _apply_library_rag_backfill_progress(
         self, update: Mapping[str, object]
     ) -> None:
-        """Imperatively update the index-status Static with a live per-batch
-        backfill progress line -- called off-thread (via ``call_from_thread``)
-        from ``_rag_backfill_worker``'s ``progress_callback``.
-
-        Same active-category guard as ``_apply_library_rag_index_status``: a
-        backfill started before the user navigated away must not write to a
-        Static that now belongs to a different category.
-        """
+        """Update the index-status Statics with live per-batch backfill counts."""
         if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
             return
-        self._set_static_text(
-            "#settings-library-rag-index-status",
-            self._library_rag_backfill_progress_line(update),
-        )
+        line = self._library_rag_backfill_progress_line(update)
+        self._set_static_text("#settings-library-rag-index-status", line)
+        self._set_static_text("#settings-library-rag-readiness-index", line)
 
     def _apply_library_rag_index_status(self, status: Mapping[str, object]) -> None:
-        """Imperatively update the index-status Static from a freshly fetched
-        status dict -- called from off-thread worker callbacks, never during
-        compose (see ``_library_rag_index_status_text`` init comment).
-
-        Also refreshes ``_library_rag_index_status_cache`` (Task 2, 541 v2
-        UX) -- every caller of this method already has a fresh status in
-        hand, so this is the one place that needs to remember it for the
-        Save-path re-index confirm gate to read later.
-        """
-        # task-566: a `settings-rag-index-status` worker (category show /
-        # 't' test / Save-path reindex confirm) that was already running
-        # when the user navigated away still completes and still calls
-        # back -- `_select_category`'s `cancel_group` is best-effort, not a
-        # guarantee. Skip entirely rather than write a status Static / cache
-        # entry that belongs to a category no longer on screen.
+        """Update the index-status Statics and cache from a freshly fetched status."""
         if self._active_category_id() is not SettingsCategoryId.LIBRARY_RAG:
             return
         self._library_rag_index_status_cache = status
@@ -20587,24 +20568,10 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-library-rag-index-status", self._library_rag_index_status_text
         )
-        # Task 5 (541 v2 UX AC5): every trigger that lands a fresh index
-        # status (category show / 't' test / backfill completion /
-        # set-active) is exactly the set of moments the first-run starter
-        # panel's predicate could have flipped -- funnel through here rather
-        # than duplicating a second fetch-and-toggle path.
+        self._set_static_text(
+            "#settings-library-rag-readiness-index", self._library_rag_index_status_text
+        )
         self._refresh_rag_first_run_panel_state()
-        # task-629: these SAME moments are also exactly when the active
-        # profile identity itself could have silently changed underneath
-        # this screen -- Backfill's get_shared_rag_service() call, on its
-        # first-ever invocation in the process, imports-and-activates the
-        # "Imported settings" profile as a side effect
-        # (ensure_imported_profile). Without this, the "Active: .../
-        # Editing: ..." rows and the editor card's border_title kept
-        # showing whatever was active at mount (e.g. "Hybrid Basic") until
-        # some UNRELATED direct profile action (Clone/Set active) next
-        # happened to resync them -- surfacing a profile name ("Imported
-        # settings") the user had never seen introduced, apparently out of
-        # nowhere.
         self._refresh_library_rag_active_profile_identity_text()
 
     def _library_rag_cached_index_state(self) -> str:
@@ -21083,6 +21050,12 @@ class SettingsScreen(BaseAppScreen):
         self._set_static_text(
             "#settings-library-rag-active-profile", f"Active: {active_label}"
         )
+        self._set_static_text(
+            "#settings-library-rag-readiness-embedding",
+            build_rag_embedding_readiness_line(
+                str(self._library_rag_setting_values().get("embedding_model", ""))
+            ),
+        )
         try:
             description_row = self.query_one(
                 "#settings-library-rag-active-profile-description", Static
@@ -21251,6 +21224,10 @@ class SettingsScreen(BaseAppScreen):
 
         yield Static("RAG", classes="destination-section settings-column-title")
         with Vertical(id="settings-library-rag-card", classes="settings-focus-card"):
+            yield build_rag_readiness_card(
+                str(values["embedding_model"]),
+                self._library_rag_index_status_text,
+            )
             console_defaults_card = Vertical(
                 id="settings-library-rag-console-defaults-card",
                 classes="settings-secondary-card",
@@ -21297,7 +21274,7 @@ class SettingsScreen(BaseAppScreen):
             provider_mode_card.border_title = "Allowed Library access"
             with provider_mode_card:
                 yield StateCheckbox(
-                    "Use direct Library tools instead of Library RAG",
+                    DIRECT_LIBRARY_TOOLS_CHECKBOX_LABEL,
                     value=bool(values["direct_library_tools"]),
                     id="settings-library-rag-direct-library-tools",
                 )

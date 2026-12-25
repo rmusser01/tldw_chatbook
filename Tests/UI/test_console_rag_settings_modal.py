@@ -613,7 +613,7 @@ def test_status_copy_is_honest_about_manual_search_scope():
     assert "Manual search" in copy
     assert "this send only" in copy
     assert "Automatic retrieval" in copy
-    assert "assistant Library access" in copy
+    assert "Agent Library access" in copy
 
 
 @pytest.mark.unit

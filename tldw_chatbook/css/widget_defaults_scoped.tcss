@@ -2307,23 +2307,24 @@ ConsoleHeldToolSlotsModal .console-held-tool-slot {
 ConsoleLibraryAccessModal #console-library-access {
     width: 76;
     max-width: 96%;
-    height: 34;
+    height: auto;
     max-height: 96%;
     border: tall $border;
     background: $surface;
-    padding: 1 2;
+    padding: 0 2;
 }
 
 ConsoleLibraryAccessModal #console-library-access-body {
-    height: 1fr;
+    height: auto;
     min-height: 0;
-    max-height: 24;
+    max-height: 16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
 ConsoleLibraryAccessModal .console-library-access-axis {
     height: auto;
-    margin: 1 0;
+    margin: 0;
 }
 
 ConsoleLibraryAccessModal .console-library-access-local,
@@ -2333,7 +2334,7 @@ ConsoleLibraryAccessModal .console-library-access-axis-copy {
 }
 
 ConsoleLibraryAccessModal .console-library-access-local {
-    margin-bottom: 1;
+    margin-bottom: 0;
 }
 
 ConsoleLibraryAccessModal .console-library-access-axis-title {

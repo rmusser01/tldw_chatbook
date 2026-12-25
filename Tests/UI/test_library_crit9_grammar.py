@@ -79,17 +79,18 @@ def test_one_meaning_per_library_glyph() -> None:
         LIBRARY_GLYPH_UNSELECTED,
         LIBRARY_GLYPH_OUTCOME_SKIPPED,
     }
-    def _option(selected: bool) -> LibraryRagSourceOption:
+    def _option(selected: bool, *, count: int = 1, status: str = "ready") -> LibraryRagSourceOption:
         return LibraryRagSourceOption(
             source_type="media",
             label="Media",
-            count=0,
+            count=count,
             selected=selected,
-            status="empty",
+            status=status,
         )
 
-    assert scope_toggle_label(_option(False)) == "☐ Media (0)"
-    assert scope_toggle_label(_option(True)) == "☑ Media (0)"
+    assert scope_toggle_label(_option(False)) == "☐ Media (1)"
+    assert scope_toggle_label(_option(True)) == "☑ Media (1)"
+    assert scope_toggle_label(_option(False, count=0, status="empty")) == "— Media (0)"
 
 
 def test_import_type_toggle_and_queue_row_read_from_the_legend() -> None:

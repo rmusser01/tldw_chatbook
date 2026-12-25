@@ -612,6 +612,7 @@ class LibraryIngestJobRegistry:
         # queue state, not a job (the import is DONE when indexing starts),
         # and never persisted.
         self._index_preparation: str = ""
+        self._index_status_notice: str = ""
         self._notifying_preparation_only = False
 
     # -- id allocation -----------------------------------------------------
@@ -751,6 +752,11 @@ class LibraryIngestJobRegistry:
         return self._index_preparation
 
     @property
+    def index_status_notice(self) -> str:
+        """Latest post-ingest semantic indexing status/failure notice (WF3-01)."""
+        return self._index_status_notice
+
+    @property
     def notifying_preparation_only(self) -> bool:
         """True while listeners run for a preparation-line change alone.
 
@@ -769,6 +775,18 @@ class LibraryIngestJobRegistry:
         if value == self._index_preparation:
             return
         self._index_preparation = value
+        self._notifying_preparation_only = True
+        try:
+            self._notify_listeners()
+        finally:
+            self._notifying_preparation_only = False
+
+    def set_index_status_notice(self, line: str | None) -> None:
+        """Record (or clear) a post-ingest semantic indexing status/failure notice."""
+        value = (line or "").strip()
+        if value == self._index_status_notice:
+            return
+        self._index_status_notice = value
         self._notifying_preparation_only = True
         try:
             self._notify_listeners()

@@ -1449,8 +1449,8 @@ ConsoleLibrarySearchModal {
 ConsoleLibrarySearchModal #console-rag-settings {
     width: 64;
     max-width: 96%;
-    height: 20;
-    max-height: 96%;
+    height: auto;
+    max-height: 92%;
 }
 
 /* ===== WIDGET: ConsoleMessageMoreMenu (Widgets/Console/console_message_more_menu.py) ===== */

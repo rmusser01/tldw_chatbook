@@ -1,0 +1,413 @@
+"""Focused regression and UX verification tests for WF3 (Ingest & RAG)."""
+
+from __future__ import annotations
+
+import pytest
+from textual.containers import Vertical
+from textual.geometry import Region
+from textual.widgets import Button, Checkbox, Input, RadioSet, Select, Static
+
+from Tests.UI.consolidated_css import ConsolidatedCSSApp
+from tldw_chatbook.Chat.console_display_state import ConsoleLibraryPolicyDisplayState
+from tldw_chatbook.Chat.console_library_policy import (
+    ConsoleAssistantLibraryAccess,
+    ConsoleAutoRetrieve,
+    ConsoleLibraryPolicySnapshot,
+)
+from tldw_chatbook.Library.library_ingest_jobs import (
+    IngestJobState,
+    LibraryIngestJob,
+    LibraryIngestJobRegistry,
+)
+from tldw_chatbook.Library.library_ingest_state import (
+    LibraryIngestFormState,
+    build_library_ingest_state,
+)
+from tldw_chatbook.Library.library_rag_state import (
+    LibraryRagPanelState,
+    LibraryRagSourceOption,
+)
+from tldw_chatbook.Library.library_shell_state import LIBRARY_ROW_INGEST_MEDIA
+from tldw_chatbook.UI.Library_Modules.screen_constants import (
+    LIBRARY_NAV_MODE_TO_ROW_ID,
+)
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.UI.Screens.settings_library_rag_defaults import (
+    DIRECT_LIBRARY_TOOLS_CHECKBOX_LABEL,
+    build_rag_embedding_readiness_line,
+)
+from tldw_chatbook.Widgets.Console.console_library_access_modal import (
+    ConsoleLibraryAccessModal,
+)
+from tldw_chatbook.Widgets.Console.console_library_search_modal import (
+    ConsoleLibrarySearchModal,
+)
+from tldw_chatbook.Widgets.Library.library_ingest_canvas import LibraryIngestCanvas
+from tldw_chatbook.Widgets.Library.library_search_rag_panel import (
+    LibrarySearchRagPanel,
+    library_rag_retrieval_notice_text,
+    library_rag_retrieval_shows_settings_action,
+    scope_toggle_label,
+)
+from tldw_chatbook.state.settings_config_models import SettingsCategoryId
+
+pytestmark = [pytest.mark.bootstrap_profile]
+
+
+def _assert_inside(widget, container_region: Region) -> None:
+    visible = widget.region.intersection(container_region)
+    assert widget.region.width > 0 and widget.region.height > 0, (
+        f"{widget!r} has empty region {widget.region!r}"
+    )
+    assert visible == widget.region, (
+        f"{widget!r} clipped: {widget.region!r} outside {container_region!r}"
+    )
+
+
+# --- WF3-01: RAG retrieval recovery & post-ingest indexing status -----------
+
+
+def test_retrieval_notice_surfaces_diagnostic_reason_and_keyword_fallback() -> None:
+    """WF3-01: failed RAG retrieval keeps diagnostic Why and notes Search works."""
+    recovery_copy = (
+        "Retrieval failed: Library Search/RAG retrieval\n"
+        "Why: Embedding model unavailable in local store\n"
+        "Next: Check Settings > Library & RAG\n"
+    )
+    state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 2},
+        query="architecture notes",
+        mode="rag",
+        provider_name="openai",
+        provider_model="gpt-4.1-mini",
+        retrieval_status="failed",
+        recovery_copy=recovery_copy,
+    )
+    notice = library_rag_retrieval_notice_text(state)
+    assert "Embedding model unavailable in local store" in notice
+    assert "keyword Search still works" in notice
+    assert library_rag_retrieval_shows_settings_action(state) is True
+
+
+def test_retrieval_notice_generic_rag_failure_keeps_retry_and_settings_guidance() -> None:
+    """Generic RAG retrieval failure keeps retry copy and points to settings."""
+    state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="tides",
+        mode="rag",
+        provider_name="openai",
+        retrieval_status="failed",
+    )
+    notice = library_rag_retrieval_notice_text(state)
+    assert "Retrieval failed. Run again to retry." in notice
+    assert "keyword Search still works" in notice
+    assert library_rag_retrieval_shows_settings_action(state) is True
+
+
+@pytest.mark.asyncio
+async def test_search_rag_panel_open_rag_settings_button_navigates() -> None:
+    """Clicking RAG & Embeddings settings posts NavigateToScreen to LIBRARY_RAG."""
+    nav_events: list[NavigateToScreen] = []
+    state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="tides",
+        mode="rag",
+        provider_name="openai",
+        retrieval_status="failed",
+    )
+
+    class _Host(ConsolidatedCSSApp):
+        def compose(self):
+            yield LibrarySearchRagPanel(state, id="library-search-rag-panel")
+
+        def on_navigate_to_screen(self, event: NavigateToScreen) -> None:
+            nav_events.append(event)
+
+    async with _Host().run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        btn = pilot.app.query_one("#library-rag-open-rag-settings", Button)
+        assert btn.display is True
+        assert str(btn.label) == "RAG & Embeddings settings"
+        btn.press()
+        await pilot.pause()
+        assert len(nav_events) == 1
+        assert nav_events[0].screen_name == "settings"
+        assert nav_events[0].screen_context == {"category": SettingsCategoryId.LIBRARY_RAG}
+
+
+def test_ingest_registry_index_status_notice_and_state_receipt() -> None:
+    """WF3-01 & WF3-07: post-import receipt and indexing status notice build cleanly."""
+    registry = LibraryIngestJobRegistry()
+    events: list[bool] = []
+    registry.add_listener(lambda: events.append(registry.notifying_preparation_only))
+
+    registry.set_index_status_notice(
+        "Semantic indexing failed — keyword search is ready."
+    )
+    assert registry.index_status_notice == (
+        "Semantic indexing failed — keyword search is ready."
+    )
+    assert events == [True]
+
+    done_job = LibraryIngestJob(
+        job_id="ingest-job-1",
+        source_path="/tmp/architecture_notes.md",
+        state=IngestJobState.DONE,
+        submitted_at=100.0,
+    )
+    state = build_library_ingest_state(
+        (done_job,),
+        form=LibraryIngestFormState(),
+        index_status_notice=registry.index_status_notice,
+    )
+    assert "architecture_notes.md" in state.post_import_receipt_line
+    assert "keyword search" in state.post_import_receipt_line
+    assert state.index_status_notice == (
+        "Semantic indexing failed — keyword search is ready."
+    )
+
+    unavailable_state = build_library_ingest_state(
+        (done_job,),
+        form=LibraryIngestFormState(),
+        semantic_indexing_available=False,
+    )
+    assert "semantic indexing is unavailable" in unavailable_state.index_status_notice.lower()
+
+
+@pytest.mark.asyncio
+async def test_ingest_canvas_shows_receipt_and_rag_settings_link_at_80x24() -> None:
+    """WF3-01 & WF3-07: receipt and RAG settings action are visible above fold at 80x24."""
+    nav_events: list[NavigateToScreen] = []
+    done_job = LibraryIngestJob(
+        job_id="ingest-job-1",
+        source_path="/tmp/design_doc.md",
+        state=IngestJobState.DONE,
+        submitted_at=100.0,
+    )
+    state = build_library_ingest_state(
+        (done_job,),
+        form=LibraryIngestFormState(),
+        index_status_notice=(
+            "Saved for keyword search — no embedding model configured."
+        ),
+    )
+
+    class _Host(ConsolidatedCSSApp):
+        def compose(self):
+            yield LibraryIngestCanvas(state, id="library-ingest-canvas")
+
+        def on_navigate_to_screen(self, event: NavigateToScreen) -> None:
+            nav_events.append(event)
+
+    async with _Host().run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        canvas = pilot.app.query_one("#library-ingest-canvas", LibraryIngestCanvas)
+        receipt = canvas.query_one("#library-ingest-post-import-receipt", Static)
+        assert receipt.display is True
+        assert "design_doc.md" in str(receipt.content)
+        _assert_inside(receipt, canvas.region)
+
+        btn = canvas.query_one("#library-ingest-open-rag-settings", Button)
+        assert btn.display is True
+        assert str(btn.label) == "RAG & Embeddings settings"
+        btn.press()
+        await pilot.pause()
+        assert len(nav_events) == 1
+        assert nav_events[0].screen_name == "settings"
+        assert nav_events[0].screen_context == {"category": SettingsCategoryId.LIBRARY_RAG}
+
+
+# --- WF3-02: Settings ▸ Library & RAG readiness & 80x24 Select fit ----------
+
+
+def test_rag_embedding_readiness_line_formats_provider_model_and_extras() -> None:
+    """WF3-02: at-a-glance Embedding readiness line names provider, model, and extras."""
+    ready = build_rag_embedding_readiness_line(
+        "mxbai-embed-large-v1",
+        embedding_provider="local",
+        extras_installed=True,
+    )
+    assert ready == "Embedding: local · mxbai-embed-large-v1"
+
+    missing = build_rag_embedding_readiness_line(
+        "text-embedding-3-small",
+        embedding_provider="openai",
+        extras_installed=False,
+    )
+    assert "openai · text-embedding-3-small" in missing
+    assert "RAG extras not installed" in missing
+
+
+@pytest.mark.asyncio
+async def test_settings_rag_readiness_above_fold_and_select_unclipped_at_80x24(
+    monkeypatch, tmp_path
+) -> None:
+    """WF3-02: Readiness card sits at top; Select renders 'Never' unclipped at 80x24."""
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_destination_shells import (
+        DestinationHarness,
+        _active_destination_screen,
+    )
+    from Tests.UI.test_settings_configuration_hub import (
+        _open_settings_category,
+        _wire_rag_profile_adapter,
+    )
+
+    _wire_rag_profile_adapter(monkeypatch, tmp_path)
+    app = _build_test_app()
+    host = DestinationHarness(app, "settings")
+
+    async with host.run_test(size=(80, 24)) as pilot:
+        await _open_settings_category(pilot, "#settings-category-library-rag")
+        screen = _active_destination_screen(host)
+        await pilot.pause()
+
+        readiness = screen.query_one("#settings-library-rag-readiness-card", Vertical)
+        defaults = screen.query_one("#settings-library-rag-console-defaults-card", Vertical)
+        assert readiness.border_title == "Embedding & Index Readiness"
+        assert readiness.region.y < defaults.region.y
+
+        checkbox = screen.query_one(
+            "#settings-library-rag-direct-library-tools", Checkbox
+        )
+        assert str(checkbox.label) == DIRECT_LIBRARY_TOOLS_CHECKBOX_LABEL
+
+        auto_select = screen.query_one(
+            "#settings-library-rag-auto-retrieve-default", Select
+        )
+        # Stacked vertically under compact workbench, Select has room for "Never"
+        assert auto_select.region.width >= 16, (
+            f"Automatic retrieval Select crushed to {auto_select.region.width} cols"
+        )
+
+
+# --- WF3-03: ConsoleLibraryAccessModal classes, copy, & 80x24 fit -----------
+
+
+@pytest.mark.asyncio
+async def test_console_library_access_modal_classes_copy_and_80x24_fit() -> None:
+    """WF3-03: CSS hierarchy classes attached, plain readouts, fits at 80x24."""
+    snap = ConsoleLibraryPolicySnapshot(
+        auto_retrieve=ConsoleAutoRetrieve.NEVER,
+        assistant_access=ConsoleAssistantLibraryAccess.BLOCKED,
+        policy_revision=1,
+        source="durable",
+    )
+    state = ConsoleLibraryPolicyDisplayState.from_snapshot(snap)
+    assert "Agent search method:" in state.provider_intent_label
+    assert "Last external destination:" in state.resolved_destination_label
+
+    async def _noop(*_args, **_kwargs):
+        return snap
+
+    modal = ConsoleLibraryAccessModal(
+        snapshot=snap,
+        state=state,
+        save_policy=_noop,
+        reload_policy=_noop,
+    )
+
+    class _Host(ConsolidatedCSSApp):
+        def on_mount(self) -> None:
+            self.push_screen(modal)
+
+    async with _Host().run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        assert len(modal.query(".console-library-access-local")) == 1
+        assert len(modal.query(".console-library-access-axis-title")) == 2
+        assert len(modal.query(".console-library-access-axis-copy")) >= 2
+
+        box = modal.query_one("#console-library-access")
+        for selector in (
+            "#library-auto-policy",
+            "#library-agent-policy",
+            "#library-access-provider",
+            "#library-access-destination",
+            "#library-access-save",
+            "#library-access-cancel",
+        ):
+            _assert_inside(modal.query_one(selector), box.region)
+
+
+# --- WF3-04: ConsoleLibrarySearchModal auto-focus & 4 toggles above fold ----
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(120, 40), (80, 24)])
+async def test_console_library_search_modal_focuses_query_and_fits_toggles(
+    size: tuple[int, int],
+) -> None:
+    """WF3-04: query Input focused on mount and all 4 source toggles fit above fold."""
+    modal = ConsoleLibrarySearchModal(item_scope_summary="Scope: everything")
+
+    class _Host(ConsolidatedCSSApp):
+        def on_mount(self) -> None:
+            self.push_screen(modal)
+
+    async with _Host().run_test(size=size) as pilot:
+        await pilot.pause()
+        await pilot.pause()
+        query_input = modal.query_one("#console-rag-settings-query", Input)
+        assert pilot.app.focused is query_input
+
+        box = modal.query_one("#console-rag-settings")
+        for selector in (
+            "#console-rag-settings-query",
+            "#console-rag-settings-source-notes",
+            "#console-rag-settings-source-media",
+            "#console-rag-settings-source-conversations",
+            "#console-rag-settings-source-prompts",
+            "#console-rag-settings-run",
+            "#console-rag-settings-cancel",
+        ):
+            _assert_inside(modal.query_one(selector), box.region)
+
+
+# --- WF3-05 & WF3-08: Direct Use in Console, empty source glyphs, routes ----
+
+
+@pytest.mark.asyncio
+async def test_search_rag_result_row_exposes_direct_use_in_console_button() -> None:
+    """WF3-05: result rows expose immediate Use in Console without pre-selecting."""
+    state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="architecture",
+        mode="search",
+        results=[
+            {
+                "document_title": "Architecture Spec",
+                "source_id": "note-1",
+                "source_type": "notes",
+                "snippet": "Modular architecture notes.",
+            }
+        ],
+    )
+    assert state.selected_result_id == ""
+
+    class _Host(ConsolidatedCSSApp):
+        def compose(self):
+            yield LibrarySearchRagPanel(state, id="library-search-rag-panel")
+
+    async with _Host().run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        direct_btn = pilot.app.query_one("#library-rag-use-result-0", Button)
+        assert str(direct_btn.label) == "Use in Console"
+        assert not pilot.app.query("#library-rag-use-selected-in-console")
+
+
+def test_empty_source_toggle_omits_checkbox_and_ingest_route_is_mapped() -> None:
+    """WF3-05 & WF3-08: 0-item sources use em-dash; 'ingest' maps to import row."""
+    empty_opt = LibraryRagSourceOption(
+        source_type="notes", label="Notes", count=0, selected=False, status="empty"
+    )
+    excluded_opt = LibraryRagSourceOption(
+        source_type="notes", label="Notes", count=3, selected=False, status="ready"
+    )
+    selected_opt = LibraryRagSourceOption(
+        source_type="notes", label="Notes", count=3, selected=True, status="ready"
+    )
+    assert scope_toggle_label(empty_opt) == "— Notes (0)"
+    assert scope_toggle_label(excluded_opt) == "☐ Notes (3)"
+    assert scope_toggle_label(selected_opt) == "☑ Notes (3)"
+    assert LIBRARY_NAV_MODE_TO_ROW_ID["ingest"] == LIBRARY_ROW_INGEST_MEDIA

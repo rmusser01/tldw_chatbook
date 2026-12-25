@@ -1917,6 +1917,12 @@ class LibraryIngestCanvasState:
     #: download: <model> from <source>…" while a first import's indexing
     #: downloads the embedding model; ``""`` otherwise.
     index_preparation_line: str = ""
+    #: WF3-07: compact 1-line post-import confirmation shown directly under
+    #: the path controls so completion stays visible above the fold at 80x24.
+    post_import_receipt_line: str = ""
+    #: WF3-01: post-ingest semantic indexing failure or unavailability notice
+    #: paired with a direct link to Settings ▸ Library & RAG.
+    index_status_notice: str = ""
 
 
 def _basename(source_path: str) -> str:
@@ -3127,6 +3133,8 @@ def build_library_ingest_state(
     analysis_action_ready: bool = False,
     analyze_running: bool = False,
     index_preparation_line: str = "",
+    index_status_notice: str = "",
+    semantic_indexing_available: bool = True,
 ) -> LibraryIngestCanvasState:
     """Build the ingest canvas's full display state.
 
@@ -3742,6 +3750,23 @@ def build_library_ingest_state(
             QUEUE_EMPTY_AFTER_ACTIVITY_COPY if recent_jobs else QUEUE_EMPTY_COPY
         )
 
+    post_import_receipt_line = _build_post_import_receipt_line(jobs, queue_groups)
+    cleaned_index_notice = (
+        index_status_notice.strip() if isinstance(index_status_notice, str) else ""
+    )
+    if (
+        not cleaned_index_notice
+        and not semantic_indexing_available
+        and ingest_backend == "local"
+        and any(
+            job.state is IngestJobState.DONE and job.origin == "local"
+            for job in jobs
+        )
+    ):
+        cleaned_index_notice = (
+            "Saved for keyword search — semantic indexing is unavailable "
+            "until embeddings are configured."
+        )
     return LibraryIngestCanvasState(
         header=INGEST_HEADER_COPY,
         server_quiet_line=server_quiet_line,
@@ -3802,7 +3827,57 @@ def build_library_ingest_state(
         index_preparation_line=(
             index_preparation_line if isinstance(index_preparation_line, str) else ""
         ),
+        post_import_receipt_line=post_import_receipt_line,
+        index_status_notice=cleaned_index_notice,
     )
+
+
+def library_semantic_indexing_available() -> bool:
+    """Cheap probe for whether local post-ingest semantic indexing is available."""
+    try:
+        from tldw_chatbook.RAG_Search.ingestion_indexing import (
+            semantic_indexing_available,
+        )
+
+        return bool(semantic_indexing_available())
+    except Exception:
+        return False
+
+
+def _build_post_import_receipt_line(
+    jobs: Sequence[LibraryIngestJob],
+    queue_groups: Sequence[IngestQueueGroup],
+) -> str:
+    """Build a 1-line post-import confirmation for the latest submission (WF3-07)."""
+    if not jobs or not queue_groups:
+        return ""
+    by_id = {job.job_id: job for job in jobs}
+    latest = max(
+        queue_groups,
+        key=lambda g: max(
+            (by_id[jid].submitted_at for jid in g.job_ids if jid in by_id),
+            default=0.0,
+        ),
+    )
+    members = [by_id[jid] for jid in latest.job_ids if jid in by_id]
+    if not members:
+        return ""
+    if len(members) == 1:
+        job = members[0]
+        name = _basename(job.source_path)
+        if job.state is IngestJobState.DONE:
+            return f"✓ Imported {name} — ready for keyword search"
+        if job.state is IngestJobState.FAILED:
+            return f"✕ Import failed: {name} — see queue below"
+        if job.state is IngestJobState.SKIPPED:
+            return f"– Skipped: {name} — see queue below"
+        if job.state is IngestJobState.CANCELLED:
+            return f"– Cancelled: {name}"
+        return f"Importing {name}…"
+    parts = _batch_outcome_parts(members)
+    if not parts:
+        return ""
+    return f"Latest import ({len(members)} files): {' · '.join(parts)}"
 
 
 def parse_keywords(raw: str) -> tuple[str, ...]:

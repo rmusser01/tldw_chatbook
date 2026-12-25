@@ -78,6 +78,10 @@
     scrollbar-color-active: $ds-action-focus;
 }
 
+#library-rail-handle {
+    margin-right: $ds-space-1;
+}
+
 #library-canvas {
     border: solid $ds-column-line;
     background: $ds-surface-panel;

@@ -2546,6 +2546,24 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     text-style: bold;
 }
 
+LibraryIngestCanvas #library-ingest-post-import-receipt {
+    dock: top;
+    width: $ds-width-full;
+    height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    background: $ds-surface-raised;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    color: $ds-status-ready-readable;
+    text-style: bold;
+}
+
+LibraryIngestCanvas #library-ingest-index-status-box {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
+
 PersonalCollectionsEditor {
     align: center middle;
 }
