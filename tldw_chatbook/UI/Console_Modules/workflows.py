@@ -175,6 +175,12 @@ def workflow_view_error(context: str, error: BaseException) -> str:
         )
     if error.args == ("recovery_audit_required",):
         return f"{operation} unavailable · Restart Chatbook to audit interrupted work, then review it."
+    if (
+        len(error.args) == 1
+        and type(error.args[0]) is str
+        and error.args[0] in _VIEW_REASONS
+    ):
+        return f"{operation} unavailable · {error.args[0]}"
     return f"{operation} unavailable · {reason}"
 
 

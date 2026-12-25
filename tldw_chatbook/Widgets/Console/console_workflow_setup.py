@@ -58,6 +58,12 @@ class ConsoleWorkflowSetup(SafeModalDismissMixin, ModalScreen):
     def compose(self) -> ComposeResult:
         with Vertical(classes="workflow-dialog"):
             yield Static("New workflow", classes="workflow-title")
+            yield Static(
+                "Chat-bound phased plan (local folder; SSH ineligible) · Recipes: Ctrl+8 Workflows",
+                id="workflow-scope-subtitle",
+                classes="workflow-copy",
+                markup=False,
+            )
             with VerticalScroll(id="workflow-setup-scroll", classes="workflow-scroll"):
                 yield Label("Goal")
                 yield TextArea(id="workflow-objective", classes="workflow-editor")
