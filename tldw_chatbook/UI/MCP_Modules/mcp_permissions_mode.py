@@ -23,7 +23,7 @@ from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical, VerticalScroll
-from textual.events import DescendantFocus, Resize
+from textual.events import DescendantFocus, Key, Resize
 from textual.message import Message
 from textual.widgets import Button, DataTable, Input, Select, Static
 
@@ -864,6 +864,8 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         self._profile_context: PermissionProfileContext | None = None
         self._profile_select_sync = False
         self._tool_column_width: int | None = None
+        self._initial_scroll_reset_done: bool = False
+        self._keep_top_on_initial_focus: bool = False
 
     def compose(self) -> ComposeResult:
         # task-35154: the mode opens with the one-line gate-vs-permission
@@ -969,9 +971,15 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         """Reveal the focused descendant after its layout settles.
 
         Args:
-            event: Descendant focus notification, allowed to propagate.
+            event: Textual notification that a descendant received focus.
         """
+        if getattr(event.widget, "id", None) != "mcp-perm-table":
+            self._keep_top_on_initial_focus = False
         self.call_after_refresh(self.reveal_focused_control)
+
+    def on_key(self, event: Key) -> None:
+        """Release initial top-pin once the user actively navigates inside."""
+        self._keep_top_on_initial_focus = False
 
     def on_resize(self, event: Resize) -> None:
         """Refit the table and reveal focus after the new viewport is laid out.
@@ -979,6 +987,7 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         Args:
             event: Canvas resize notification, allowed to propagate.
         """
+        self._keep_top_on_initial_focus = False
         self.call_after_refresh(self._reflow_table)
         self.call_after_refresh(self.reveal_focused_control)
 
@@ -1026,6 +1035,14 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
             self._render_rows(self._visible_rows)
             self.call_after_refresh(self.reveal_focused_control)
 
+    def focus_matrix_keeping_top(self) -> None:
+        """Focus `#mcp-perm-table` while keeping the top controls visible at y=0."""
+        self._keep_top_on_initial_focus = True
+        table = self.query_one("#mcp-perm-table", DataTable)
+        self.screen.set_focus(table, scroll_visible=False)
+        self.scroll_home(animate=False, immediate=True)
+        self.call_after_refresh(self.scroll_home, animate=False, immediate=True)
+
     def reveal_focused_control(self) -> None:
         """Reveal the current child after layout without overriding newer focus."""
         if (
@@ -1033,6 +1050,9 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
             or not self.display
             or self.app.screen is not self.screen
         ):
+            return
+        if self._keep_top_on_initial_focus:
+            self.scroll_home(animate=False, immediate=True)
             return
         focused = self.app.focused
         if focused is not None and self in focused.ancestors:
@@ -1173,6 +1193,10 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
             if extra_line:
                 legend_text = f"{legend_text}\n{extra_line}"
         self.query_one("#mcp-perm-legend", Static).update(legend_text)
+        if not self._initial_scroll_reset_done:
+            self._initial_scroll_reset_done = True
+            self.scroll_home(animate=False)
+            self.call_after_refresh(self.scroll_home, animate=False)
 
     def set_profile_hint(self, text: str | None) -> None:
         """Wave C (F8): render (or clear) the non-default-profile hint line

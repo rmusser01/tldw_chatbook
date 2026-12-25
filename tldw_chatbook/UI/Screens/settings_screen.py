@@ -1016,6 +1016,11 @@ SETTINGS_INSPECTOR_ENTRY_MIN_WIDTH = 42 + SETTINGS_DETAIL_HOLD_WIDTH + 21
 # category under 30 content cells (it is the width minus 41: 19 at 60, 0 at
 # 40), so Settings shows one pane at a time, like Library below 64.
 SETTINGS_SINGLE_PANE_MAX_WIDTH = 70
+# WF5 (F1): Tools & MCP embeds its own 3-pane MCPWorkbench; switching to
+# single-pane mode at <=84 cols gives it the full 80-col width at 80x24
+# while keeping the 70-col contract unchanged for every other category.
+SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH = 84
+SETTINGS_COMPACT_HEIGHT_MAX = 28
 # TASK-33003.7: from this width the Scope Inspector keeps 36 columns
 # (.settings-inspector-floor); the floor and the held detail width hand over
 # at this one column (TASK-39134).
@@ -3849,6 +3854,7 @@ class SettingsScreen(BaseAppScreen):
         self._tool_profile_operation_revision = 0
         self._tool_profile_completion_revision = 0
         self._tools_hub_initial_view_state: dict[str, object] | None = None
+        self._tools_hub_focus_pending = False
 
         # Registered panels' staged edits (Settings_Modules/category_panels.py),
         # keyed by category and shaped by the panel; save_state keeps them.
@@ -4671,6 +4677,17 @@ class SettingsScreen(BaseAppScreen):
         self._tool_profile_review_intent = None
         self._register_footer_shortcuts()
         self._sync_category_chrome()
+        if getattr(self, "is_mounted", False):
+            try:
+                self.query_one("#settings-shell").set_class(
+                    self.active_category == SettingsCategoryId.TOOLS.value,
+                    "settings-tools-active",
+                )
+                self.query_one("#settings-detail-pane").set_class(
+                    self._detail_holds_now(), "settings-detail-holds"
+                )
+            except QueryError:
+                pass
         # `is_running`, not `is_mounted`: a bare `SettingsScreen(app)` built in
         # a unit test reports mounted but has no active app, and `run_worker`
         # goes through `self.app` (this is the same guard `BaseAppScreen.
@@ -4851,6 +4868,7 @@ class SettingsScreen(BaseAppScreen):
         self._pending_detail_rebuilt = False
         if not keep_theme_list:
             self._theme_list_focus_pending = False
+            self._tools_hub_focus_pending = False
 
     @staticmethod
     def _in_category_panes(
@@ -5178,6 +5196,8 @@ class SettingsScreen(BaseAppScreen):
             self.call_after_refresh(self._request_tool_profiles_listing)
         if self._provider_return_outcome is not None:
             self.call_after_refresh(self._focus_provider_return_continuation)
+        if self._tools_hub_focus_pending:
+            self.call_after_refresh(self._focus_tools_hub_pane)
 
     def on_unmount(self) -> None:
         """Fence late credential and Model Library results before replacement."""
@@ -5315,6 +5335,8 @@ class SettingsScreen(BaseAppScreen):
         return self.size.width < SETTINGS_INSPECTOR_ENTRY_MIN_WIDTH
 
     def _detail_holds_now(self) -> bool:
+        if self.active_category == SettingsCategoryId.TOOLS.value:
+            return False
         width = self.size.width
         return (
             SETTINGS_COMPACT_WORKBENCH_MAX_WIDTH
@@ -5325,7 +5347,16 @@ class SettingsScreen(BaseAppScreen):
     def _single_pane_now(self) -> bool:
         # A detached screen has no app to size it (a bare "/" on_key test).
         width = self.size.width if self.is_attached else 0
-        return 0 < width <= SETTINGS_SINGLE_PANE_MAX_WIDTH
+        threshold = (
+            SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH
+            if self.active_category == SettingsCategoryId.TOOLS.value
+            else SETTINGS_SINGLE_PANE_MAX_WIDTH
+        )
+        return 0 < width <= threshold
+
+    def _compact_height_now(self) -> bool:
+        height = self.size.height if self.is_attached else 0
+        return 0 < height <= SETTINGS_COMPACT_HEIGHT_MAX
 
     def _sync_single_pane(self, *, list_open: bool | None = None) -> None:
         """Show one pane at a time when narrow (TASK-38953).
@@ -5367,7 +5398,9 @@ class SettingsScreen(BaseAppScreen):
     def _inspector_floor_now(self) -> bool:
         return self.size.width >= SETTINGS_INSPECTOR_FLOOR_MIN_WIDTH
 
-    def _sync_responsive_workbench(self) -> None:
+    def _sync_responsive_workbench(
+        self, *, single_pane_list_open: bool | None = None
+    ) -> None:
         """Toggle compact workbench classes to match the terminal width.
 
         task-1342: follows the personas-workbench-compact precedent. Classes
@@ -5376,6 +5409,12 @@ class SettingsScreen(BaseAppScreen):
         live resizes between recomposes.
         """
         try:
+            shell = self.query_one("#settings-shell")
+            shell.set_class(self._compact_height_now(), "settings-compact-height")
+            shell.set_class(
+                self.active_category == SettingsCategoryId.TOOLS.value,
+                "settings-tools-active",
+            )
             self.query_one("#settings-impact-pane").set_class(
                 self._inspector_floor_now(), "settings-inspector-floor"
             )
@@ -5384,7 +5423,7 @@ class SettingsScreen(BaseAppScreen):
             )
         except QueryError:
             pass
-        self._sync_single_pane()
+        self._sync_single_pane(list_open=single_pane_list_open)
         compact = self._workbench_compact_now()
         if self._workbench_compact == compact:
             return
@@ -24049,7 +24088,12 @@ class SettingsScreen(BaseAppScreen):
         if workbench_compact:
             workbench_classes += " settings-workbench-compact"
             pane_class_suffix = " settings-workbench-compact-pane"
-        with Vertical(id="settings-shell"):
+        shell_classes = []
+        if self._compact_height_now():
+            shell_classes.append("settings-compact-height")
+        if self.active_category == SettingsCategoryId.TOOLS.value:
+            shell_classes.append("settings-tools-active")
+        with Vertical(id="settings-shell", classes=" ".join(shell_classes)):
             yield Static(
                 "Settings | Global preferences, appearance, storage, and app behavior | Local",
                 id="settings-title",
@@ -24392,10 +24436,13 @@ class SettingsScreen(BaseAppScreen):
             if view_state is None:
                 return
             self._tools_hub_initial_view_state = view_state or None
+            self._tools_hub_focus_pending = True
             self._clear_navigation_provider_context()
             self._select_category(category_value, restore_focus=True)
             if (pane := self._tools_hub_pane()) is not None:
                 pane.set_initial_view_state(self._tools_hub_initial_view_state)
+            if getattr(self, "is_mounted", False):
+                self._after_category_panes(self._focus_tools_hub_pane)
             return
         if (
             registered := CATEGORY_PANELS.get(category_value)
@@ -25773,7 +25820,7 @@ class SettingsScreen(BaseAppScreen):
             self._refresh_theme_modified_widgets()
         category_changed = category_value != self.active_category
         self.active_category = category_value
-        self._sync_single_pane(list_open=False)  # TASK-38953: show it
+        self._sync_responsive_workbench(single_pane_list_open=False)  # TASK-38953 + WF5
 
         # task-1565: keep the selection visible -- the rail does not follow
         # the active category on its own, so deep categories (Schedules,
@@ -26359,6 +26406,26 @@ class SettingsScreen(BaseAppScreen):
             return
         if pane.current == "settings-theme-picker":
             pane.query_one(ThemePicker).focus_list()
+
+    def _focus_tools_hub_pane(self) -> None:
+        """Move focus into ToolsHubPanel after deep-linking to Tools & MCP.
+
+        Leaves focus untouched if the user or a mode-specific handoff (such as
+        Permissions mode focusing its matrix) already placed focus inside the
+        Tools & MCP pane.
+        """
+        if not self._tools_hub_focus_pending:
+            return
+        self._tools_hub_focus_pending = False
+        if self.active_category != SettingsCategoryId.TOOLS.value:
+            return
+        pane = self._tools_hub_pane()
+        if pane is None:
+            return
+        focused = self.focused
+        if focused is not None and pane in getattr(focused, "ancestors_with_self", ()):
+            return
+        pane.focus_active_mode_chip()
 
     def _highlight_theme_launch_default(self) -> None:
         from ...css.Themes.theme_catalog import current_launch_default
@@ -33706,6 +33773,16 @@ class SettingsScreen(BaseAppScreen):
             return
         self._trigger_library_rag_profile_set_active()
 
+    def action_settings_tools_mode(self, mode: str) -> None:
+        """Forward 1-4 mode keys to ToolsHubPanel when Tools & MCP is active."""
+        if self._settings_text_entry_has_focus():
+            return
+        if self.active_category != SettingsCategoryId.TOOLS.value:
+            return
+        pane = self._tools_hub_pane()
+        if pane is not None:
+            pane.activate_mode(mode)
+
     async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
         """Forward runtime-backend changes to the Tools & MCP pane (ADR-240)."""
         if (pane := self._tools_hub_pane()) is not None:
@@ -34896,6 +34973,22 @@ class SettingsScreen(BaseAppScreen):
                 event.stop()
                 event.prevent_default()
             return
+        if (
+            self.active_category == SettingsCategoryId.TOOLS.value
+            and not self._settings_text_entry_has_focus()
+        ):
+            tools_mode_by_key = {
+                "1": "servers",
+                "2": "tools",
+                "3": "permissions",
+                "4": "audit",
+            }
+            target_mode = tools_mode_by_key.get(event.key)
+            if target_mode is not None:
+                self.action_settings_tools_mode(target_mode)
+                event.stop()
+                event.prevent_default()
+                return
         if event.key in {"down", "j"} and (
             self._focused_category_value() is not None
             or (event.key == "j" and not self._jk_category_navigation_blocked())

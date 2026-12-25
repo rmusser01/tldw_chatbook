@@ -39,6 +39,11 @@ logger = logging.getLogger(__name__)
 
 _MODE_BY_BUTTON_ID = {spec["button_id"]: mode for mode, spec in MCP_HUB_MODES.items()}
 
+TOOLS_HUB_PURPOSE_TEXT = (
+    "Connect MCP servers, choose what asks first, and enable Full agent tools."
+)
+_COMPACT_HEIGHT_MAX = 28
+
 # TASK-35155: plain-language pass under the TASK-35018/35019 copy rules.
 # Each tooltip answers the question that mode exists for; the chip names
 # stay the surface's own concrete nouns (rows ARE servers, the list IS
@@ -374,7 +379,9 @@ class ToolsHubPanel(Vertical):
     def compose(self) -> ComposeResult:
         # TASK-35155: the purpose line answers the three questions users
         # actually bring here (what can agents use, what asks first,
-        # what did they do) and surfaces the live Full agent tools gate.
+        # what did they do) and surfaces the live Full agent tools gate;
+        # hidden on compact heights (<=28 rows) so the workbench canvas
+        # gets usable vertical space.
         purpose = Static(
             self._purpose_text(),
             id="tools-hub-purpose",
@@ -406,6 +413,29 @@ class ToolsHubPanel(Vertical):
     @property
     def active_mode(self) -> str:
         return self.workbench.active_mode if self.workbench else "servers"
+
+    def on_mount(self) -> None:
+        self._sync_compact_height()
+
+    def on_resize(self) -> None:
+        self._sync_compact_height()
+
+    def _sync_compact_height(self) -> None:
+        if not self.is_attached:
+            return
+        screen_height = self.screen.size.height
+        compact = 0 < screen_height <= _COMPACT_HEIGHT_MAX
+        for purpose in self.query("#tools-hub-purpose"):
+            purpose.display = not compact
+
+    def focus_active_mode_chip(self) -> bool:
+        """Focus the active mode chip inside ToolsHubPanel."""
+        spec = MCP_HUB_MODES.get(self.active_mode) or MCP_HUB_MODES["servers"]
+        chips = list(self.query(f"#{spec['button_id']}"))
+        if not chips:
+            return False
+        chips[0].focus()
+        return True
 
     def get_view_state(self) -> dict[str, Any] | None:
         return self.workbench.get_view_state() if self.workbench else None

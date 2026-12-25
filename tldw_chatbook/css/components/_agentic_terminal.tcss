@@ -1497,9 +1497,34 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   min-height: $ds-size-0;
 }
 
-/* Audit filters share a full-width column. Explicit app-tier widths keep
-   widget-default Input/Select widths from restoring the old narrow fixed
-   slots. */
+/* WF5 (F8): compact audit filter bar keeps the decision/initiator Selects
+   side-by-side when wide enough and stacks cleanly on narrow canvases. */
+#mcp-audit-filter-selects {
+  layout: horizontal;
+  width: $ds-width-full;
+  height: auto;
+  min-height: $ds-size-0;
+}
+
+#mcp-audit-filter-selects.mcp-audit-filters-stacked {
+  layout: vertical;
+}
+
+#mcp-audit-filter-decision-slot {
+  width: $ds-fr-3;
+  height: auto;
+}
+
+#mcp-audit-filter-initiator-slot {
+  width: $ds-fr-2;
+  height: auto;
+}
+
+#mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-decision-slot,
+#mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-initiator-slot {
+  width: $ds-width-full;
+}
+
 #mcp-audit-filter-text,
 #mcp-audit-filter-decision,
 #mcp-audit-filter-initiator {

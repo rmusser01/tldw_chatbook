@@ -3537,6 +3537,32 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   min-height: $ds-size-0;
 }
 
+#mcp-audit-filter-selects {
+  layout: horizontal;
+  width: $ds-width-full;
+  height: auto;
+  min-height: $ds-size-0;
+}
+
+#mcp-audit-filter-selects.mcp-audit-filters-stacked {
+  layout: vertical;
+}
+
+#mcp-audit-filter-decision-slot {
+  width: $ds-fr-3;
+  height: auto;
+}
+
+#mcp-audit-filter-initiator-slot {
+  width: $ds-fr-2;
+  height: auto;
+}
+
+#mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-decision-slot,
+#mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-initiator-slot {
+  width: $ds-width-full;
+}
+
 #mcp-audit-filter-text,
 #mcp-audit-filter-decision,
 #mcp-audit-filter-initiator {
@@ -11100,6 +11126,10 @@ RecoveryPassphraseDialog {
     background: $ds-surface-raised;
     color: $ds-text-primary;
     text-style: bold;
+}
+
+#settings-shell.settings-tools-active.settings-compact-height #tools-hub-purpose {
+    display: none;
 }
 
 .settings-workbench-compact #settings-appearance-card > .settings-input-row > .settings-input-label,

@@ -35,7 +35,7 @@ class MCPProfileForm(Vertical):
 
     DEFAULT_CSS = """
     MCPProfileForm { height: auto; min-height: 0; }
-    #mcp-form-args, #mcp-form-env { height: 4; min-height: 2; }
+    #mcp-form-args, #mcp-form-env { height: 3; min-height: 2; }
     """
 
     class SubmitRequested(Message, namespace="mcp_profile_form"):
@@ -111,6 +111,14 @@ class MCPProfileForm(Vertical):
             return
         title = "Edit server" if self.is_edit else "Add local server (stdio)"
         yield Static(title, classes="destination-section", markup=False)
+        if not self.is_edit:
+            yield Static(
+                "Local profiles run stdio commands. For remote HTTP/SSE servers, "
+                "switch Source to Server or use a stdio bridge.",
+                id="mcp-form-transport-note",
+                classes="ds-field-row",
+                markup=False,
+            )
         profile = self._profile or {}
         yield Static("Name", classes="form-label")
         id_input = Input(

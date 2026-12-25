@@ -353,16 +353,33 @@ class MCPAuditMode(DataTableClickSelectMixin, Vertical):
         height: auto;
         min-height: $ds-size-0;
     }
-    #mcp-audit-filter-text,
-    #mcp-audit-filter-decision-slot,
-    #mcp-audit-filter-initiator-slot,
+    #mcp-audit-filter-selects {
+        layout: horizontal;
+        width: $ds-width-full;
+        height: auto;
+        min-height: $ds-size-0;
+    }
+    #mcp-audit-filter-selects.mcp-audit-filters-stacked {
+        layout: vertical;
+    }
+    #mcp-audit-filter-text {
+        width: $ds-width-full;
+    }
+    #mcp-audit-filter-decision-slot {
+        width: 3fr;
+        height: auto;
+    }
+    #mcp-audit-filter-initiator-slot {
+        width: 2fr;
+        height: auto;
+    }
+    #mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-decision-slot,
+    #mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-initiator-slot {
+        width: $ds-width-full;
+    }
     #mcp-audit-filter-decision,
     #mcp-audit-filter-initiator {
         width: $ds-width-full;
-    }
-    #mcp-audit-filter-decision-slot,
-    #mcp-audit-filter-initiator-slot {
-        height: auto;
     }
     #mcp-audit-executions-view {
         overflow-y: auto;
@@ -507,22 +524,27 @@ class MCPAuditMode(DataTableClickSelectMixin, Vertical):
         with Vertical(id="mcp-audit-executions-view"):
             with Horizontal(id="mcp-audit-filter-bar", classes="ds-toolbar"):
                 yield Input(
-                    placeholder="Filter tool or server…", id="mcp-audit-filter-text"
+                    placeholder="Filter tool or server…",
+                    id="mcp-audit-filter-text",
+                    compact=True,
                 )
-                with Vertical(id="mcp-audit-filter-decision-slot"):
-                    yield Select(
-                        _DECISION_OPTIONS,
-                        id="mcp-audit-filter-decision",
-                        prompt="All decisions",
-                        value=Select.NULL,
-                    )
-                with Vertical(id="mcp-audit-filter-initiator-slot"):
-                    yield Select(
-                        _INITIATOR_OPTIONS,
-                        id="mcp-audit-filter-initiator",
-                        prompt="All initiators",
-                        value=Select.NULL,
-                    )
+                with Horizontal(id="mcp-audit-filter-selects"):
+                    with Vertical(id="mcp-audit-filter-decision-slot"):
+                        yield Select(
+                            _DECISION_OPTIONS,
+                            id="mcp-audit-filter-decision",
+                            prompt="All decisions",
+                            value=Select.NULL,
+                            compact=True,
+                        )
+                    with Vertical(id="mcp-audit-filter-initiator-slot"):
+                        yield Select(
+                            _INITIATOR_OPTIONS,
+                            id="mcp-audit-filter-initiator",
+                            prompt="All initiators",
+                            value=Select.NULL,
+                            compact=True,
+                        )
             table = DataTable(id="mcp-audit-table")
             table.cursor_type = "row"
             yield table
@@ -543,6 +565,16 @@ class MCPAuditMode(DataTableClickSelectMixin, Vertical):
         findings_table.add_columns(*_FINDINGS_TABLE_COLUMNS)
         self._render_findings()
         self._apply_subview_display()
+        self._sync_filter_selects_layout()
+
+    def _sync_filter_selects_layout(self) -> None:
+        """Place decision/initiator Selects side-by-side when wide enough."""
+        if not self.is_attached:
+            return
+        width = self.content_size.width
+        stacked = 0 < width < 52
+        for row in self.query("#mcp-audit-filter-selects"):
+            row.set_class(stacked, "mcp-audit-filters-stacked")
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:
         """Reveal the current control after focus scrolling and layout settle.
@@ -558,6 +590,7 @@ class MCPAuditMode(DataTableClickSelectMixin, Vertical):
         Args:
             event: Textual notification that this pane's size changed.
         """
+        self._sync_filter_selects_layout()
         self.call_after_refresh(self._reveal_focused_control)
 
     def _reveal_focused_control(self) -> None:
