@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Research_Interop/academic_providers.py
 - tldw_chatbook/Research_Interop/radar.py
@@ -48,7 +48,7 @@ Overlap is fixed at one day. Adapters filter on submission or publication date. 
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Exercise dated requests, configurable overlap, profile edits and older revisions. Show the provider basis in preview and expose check, discovery and provider dates in receipts.
@@ -59,7 +59,7 @@ Exercise dated requests, configurable overlap, profile edits and older revisions
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Added a 0–30 day overlap with a one-day default in RadarProfile and radar_dialog.py. Crossref uses member update dates and replays old publication offsets. arXiv and OpenAlex label their date limits. radar_collection.py separates check, first-seen and provider dates. radar_trends.py preserves the historical scope for unchanged defaults. Adapter and clock tests cover late revisions and edits.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

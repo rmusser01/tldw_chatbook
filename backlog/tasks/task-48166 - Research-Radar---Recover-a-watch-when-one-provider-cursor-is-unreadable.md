@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_trends.py
 assignee:
@@ -39,7 +39,7 @@ Read recommends Check now for an invalid cursor. With one well-formed JSON objec
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Corrupt one persisted provider receipt and retry across restart. Isolate unreadable progress, stage a bounded page-one replay under the existing source claim and expose the gap in Runs, Read, Reports and trends. Check healthy bounds, authority and idempotence.
@@ -50,7 +50,7 @@ Corrupt one persisted provider receipt and retry across restart. Isolate unreada
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 radar_collection.py isolates unreadable or contradictory receipts, preserves healthy progress and stages the confirmed lookback for authorized page-one recovery. radar_trends.py keeps the backfill flag. test_radar_closure_recovery.py verifies Runs, Read, both briefing paths, restart, denied execution and replay without duplicate intake. The Watchlists guide explains the limit on older dates.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md#recovery-and-analysis-verification).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-21-research-radar-closure-audit.md#recovery-and-analysis-verification).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

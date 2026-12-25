@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Research_Interop/academic_providers.py
 - tldw_chatbook/DB/research_radar.py
 dependencies:
@@ -45,7 +45,7 @@ The arXiv DOI helper returned 10.48550/arxiv.hep-th for both hep-th/9901001v1 an
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Check the server discovery gateway contract. Test full arXiv identifiers and explicit DOI links. Expose historical collisions through existing review storage without rewriting evidence.
@@ -56,7 +56,7 @@ Check the server discovery gateway contract. Test full arXiv identifiers and exp
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Aligned academic_providers with the tldw_server discovery gateway arXiv ID grammar. Retained the local preprint DOI and linked explicit journal DOIs through radar_history. RadarStore exposes old collisions without moving decisions. Verified two separate legacy items, versions, replay and both server gateway XML fixtures offline.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

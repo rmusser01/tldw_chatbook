@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Research_Interop/radar.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 assignee:
@@ -39,7 +39,7 @@ A frozen two-result window accepted v1 and v2 of one arXiv identifier on consecu
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Test modern and legacy page overlap and saved offsets. Compare base work identities within each window, preserving versioned observations and retry bounds.
@@ -50,7 +50,7 @@ Test modern and legacy page overlap and saved offsets. Compare base work identit
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Separated the arXiv paging key from versioned receipts in Research_Interop/radar.py and Subscriptions/radar_collection.py. Ambiguous old cursors and repeated base IDs preserve the last complete date and replay the frozen search. The recovery and contract tests cover legacy and modern IDs, distinct works and later revisions.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

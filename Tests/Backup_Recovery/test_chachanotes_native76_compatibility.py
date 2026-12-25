@@ -266,7 +266,7 @@ def test_subscription_native_catalog_retains_exact_embedded_stamps(
     # v3, which restamps it and recreates its timestamp trigger with the same
     # text, so only the trigger's dump position moves. ADR-407 then adds the v4
     # Watchlist clock columns in place (TASK-47812), so the watchlists DDL
-    # becomes the admitted clock DDL. ADR-418 adds only radar_* tables and
+    # becomes the admitted clock DDL. ADR-433 adds only radar_* tables and
     # indexes, and the stamp ends at 11. The embedded ChaChaNotes
     # stamp and every other line are unchanged, in order.
     trigger = next(

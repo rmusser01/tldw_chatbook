@@ -1,4 +1,4 @@
-"""A bounded academic check under the Watchlists source claim (ADR-418)."""
+"""A bounded academic check under the Watchlists source claim (ADR-433)."""
 
 from __future__ import annotations
 

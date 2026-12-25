@@ -11,7 +11,7 @@ labels:
 priority: high
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies: []
 updated_date: 2026-12-20 18:23
 ---
@@ -35,14 +35,14 @@ Prevent repeated alerts while preserving provider evidence.
 Test alias bridges and conflicts. Persist observations and item links transactionally. Exercise replay and cleanup.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Provider and data ownership follow ADR-418.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Provider and data ownership follow ADR-433.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented DOI and provider alias resolution in DB/research_radar.py and the shared v5 migration under ADR-418. Replay preserves source-local review links, late DOI bridges retain evidence and inconsistent claims remain separate. Verified SQLite rollback, source deletion and shared publication survival in Tests/DB/test_radar.py.
+Implemented DOI and provider alias resolution in DB/research_radar.py and the shared v5 migration under ADR-433. Replay preserves source-local review links, late DOI bridges retain evidence and inconsistent claims remain separate. Verified SQLite rollback, source deletion and shared publication survival in Tests/DB/test_radar.py.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

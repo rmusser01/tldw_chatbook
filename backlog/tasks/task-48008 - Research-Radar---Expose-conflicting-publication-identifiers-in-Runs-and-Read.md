@@ -12,7 +12,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/DB/research_radar.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 dependencies:
@@ -45,7 +45,7 @@ Two providers changed DOI for stable record IDs. The database recorded two confl
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Reproduce conflicts and replay. Project stored and incoming claims into Runs and propagate unresolved coverage through Read, briefings and trends. Test restart and alert behavior.
@@ -56,7 +56,7 @@ Reproduce conflicts and replay. Project stored and incoming claims into Runs and
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 RadarStore projects original and incoming claims from existing evidence. radar_collection and radar_details expose unresolved counts and paged read-only review under Runs → Radar analysis. Read, radar_briefing and radar_trends report gaps. Real SQLite, Textual and alert tests cover restart, unaffected items and idempotent replay.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -9,7 +9,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47577
 assignee:
@@ -36,14 +36,14 @@ Turn changes in the selected corpus into a useful ongoing review.
 Draft cited additions and hypotheses by question from explicitly reviewed papers. Present selectable additions against a chosen workspace note. Recheck membership, source digests and expected note version before explicit append. Verify discard, replay, missing evidence, corrections and conflicts.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Extend ADR-418 with workspace authority, review storage and explicit note acceptance.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Extend ADR-433 with workspace authority, review storage and explicit note acceptance.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Under ADR-418, radar_synthesis.py builds an in-memory diff by question with citations, hypotheses and correction warnings. The review dialog appends only chosen additions through the canonical versioned Notes adapter. Stable reference markers prevent replay. SQLite and keyboard checks cover discard, scientific notation, provenance, conflicts, correction, missing sources and selective acceptance. Updated the user guide and design spec.
+Under ADR-433, radar_synthesis.py builds an in-memory diff by question with citations, hypotheses and correction warnings. The review dialog appends only chosen additions through the canonical versioned Notes adapter. Stable reference markers prevent replay. SQLite and keyboard checks cover discard, scientific notation, provenance, conflicts, correction, missing sources and selective acceptance. Updated the user guide and design spec.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

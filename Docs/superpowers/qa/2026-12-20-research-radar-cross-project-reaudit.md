@@ -26,7 +26,7 @@
 The local design intentionally retains shared subscriptions, source-level choices, a separate briefing clock per list, first-discovery periods, private Library comparison and an explicit versioned local note save. The server compares two publication periods across active topic monitors. Chatbook compares three discovery periods in one source. Reuse cases for date coverage, immutable provenance and stale review rejection across projects. Do not copy the server database, Studio prototype, daily delivery machinery or provider credentials. DOAJ, a remote client and a systematic review engine remain outside this spec.
 
 ADR required: no
-ADR path: [ADR-418](../../../backlog/decisions/418-research-radar-source-ownership.md), [ADR-419](../../../backlog/decisions/419-radar-evidence-revisions.md), [ADR-420](../../../backlog/decisions/420-radar-reviewed-evidence.md)
+ADR path: [ADR-433](../../../backlog/decisions/433-research-radar-source-ownership.md), [ADR-419](../../../backlog/decisions/419-radar-evidence-revisions.md), [ADR-420](../../../backlog/decisions/420-radar-reviewed-evidence.md)
 Reason: This audit records observed differences under existing decisions. Each implementation needs its own ADR assessment before changing any contract.
 
 ## Findings

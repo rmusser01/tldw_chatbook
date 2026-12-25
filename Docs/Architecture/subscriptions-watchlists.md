@@ -19,11 +19,11 @@ This document describes how sources are polled, how items and briefings are prod
 
 ## Local Research Radar
 
-[ADR-418](../../backlog/decisions/418-research-radar-source-ownership.md) covers TASK-47559 and TASK-47562 through TASK-47579. See the [user workflow](../User_Guide/watchlists.md#follow-papers-with-research-radar).
+[ADR-433](../../backlog/decisions/433-research-radar-source-ownership.md) covers TASK-47559 and TASK-47562 through TASK-47579. See the [user workflow](../User_Guide/watchlists.md#follow-papers-with-research-radar).
 
 The [integration audit](../superpowers/qa/2026-12-21-research-radar-integration-audit.md) records the six resolved findings and the comparison with the dedicated server implementation.
 
-The [audit](../superpowers/qa/2026-12-20-research-radar-audit.md) captured pre-fix behavior. TASK-48006 through TASK-48020 keep ADR-418's private subscription and execution boundaries.
+The [audit](../superpowers/qa/2026-12-20-research-radar-audit.md) captured pre-fix behavior. TASK-48006 through TASK-48020 keep ADR-433's private subscription and execution boundaries.
 
 - `WatchlistBundleService` revokes collection and analysis on final removal, including bulk edits and list deletion. The profile revision fences detached work. Live membership, owner and policy checks guard collection and dispatch. Only a definitely unsent job releases its reservation.
 - `Research_Interop/academic_providers.py` follows the `tldw_server` Research discovery gateway's complete arXiv identifier grammar. The existing local derived DOI remains the preprint key. Explicit Atom journal DOIs use the publication history relation. The server adapter and its network policy stay server-owned. Compatibility fixtures live in the server checkout under `tldw_Server_API/tests/fixtures/research_discovery_gateway_adapters/arxiv_{success,empty}.xml`.
@@ -273,7 +273,7 @@ pre-upgrade backup for rollback to an older app. There is no down migration.
 #### Pre-landing review
 
 - TASK-48216 adds v11 indexes (`subscriptions_v10_to_v11_radar_indexes.sql`) on every Radar foreign key that a reader item or work deletion probes. `radar_collection.collect` reads up to `PAGES_PER_CHECK` pages per provider and `Window.narrow` halves a window whose total keeps moving. `mark_attempted` closes a due interval even when a check makes no request.
-- TASK-48426 carries `Window.skip_invalid` into the next window after a skipped record, and `_EXISTING_ITEM` fixes the join order so a collected record reads its work's aliases instead of the watch's whole history. `authorize` turns the runtime policy's `PolicyDeniedError` into the `PermissionError` that `execute_run` handles as a denied check.
+- TASK-48960 carries `Window.skip_invalid` into the next window after a skipped record, and `_EXISTING_ITEM` fixes the join order so a collected record reads its work's aliases instead of the watch's whole history. `authorize` turns the runtime policy's `PolicyDeniedError` into the `PermissionError` that `execute_run` handles as a denied check.
 - `radar_analysis` disables transport retries inside one charged attempt, gives reasoning models a larger reserved reply and stops a source after `UNUSABLE_LIMIT` malformed replies in a row. `radar_history.notices_for` matches notices by paper across watches. `radar_briefing.with_warning` applies current warnings to kept, cast and tool copies.
 - The Radar steps make an old Subscriptions backup cross up to nine migrations. Recovery validation (`Backup_Recovery/sqlite_validation.py::_check`) scans all rows of the source and of the result (once more after an embedded ChaChaNotes merge), not of each step between, and gives each scan its own step budget. The steps between still get their catalog, stamp and domain checks.
 

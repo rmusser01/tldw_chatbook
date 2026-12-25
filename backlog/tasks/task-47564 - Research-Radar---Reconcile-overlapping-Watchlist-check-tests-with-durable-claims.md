@@ -11,7 +11,7 @@ labels:
 priority: high
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies: []
 updated_date: 2026-12-20 18:22
 ---
@@ -35,14 +35,14 @@ Restore reliable verification of the shared collection path in Tests/Subscriptio
 Reproduce bootstrap and double execution failures. Gate overlap on receipt admission and verify cancellation recovery. Run all four audit suites.
 
 ADR required: no
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
 Reason: Test-only verification of existing claims.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Updated academic, scheduler and feed guard test profiles under ADR-418. The real scheduler now owns the gated fetch and the manual entrant joins its receipt. Distinct-source and cancellation tests synchronize on events. All four audit files passed under normal pytest (70 tests). Replaced two obsolete skipped-run tests with cancellation and consolidated overlap coverage.
+Updated academic, scheduler and feed guard test profiles under ADR-433. The real scheduler now owns the gated fetch and the manual entrant joins its receipt. Distinct-source and cancellation tests synchronize on events. All four audit files passed under normal pytest (70 tests). Replaced two obsolete skipped-run tests with cancellation and consolidated overlap coverage.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

@@ -12,7 +12,7 @@ priority: low
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Research_Interop/radar.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 assignee:
@@ -39,7 +39,7 @@ A single accepted OpenAlex row is converted to a validated publication three tim
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Instrument the real dated adapter path. Reuse frozen validated publications for the current page and bounds, keeping independent checks for untrusted input and commit authority.
@@ -50,7 +50,7 @@ Instrument the real dated adapter path. Reuse frozen validated publications for 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Bound frozen dated rows and validated publications in Research_Interop/radar.py. radar_collection.py reuses them after page, continuation and authorization checks. radar_history.py accepts the immutable date-part sequences. A real adapter with recorded transport went from three publication constructions to one per accepted row. Replaced input, malformed DOI or link and profile changes remain blocked.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48129-through-48133).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-cross-project-reaudit.md#verification-for-tasks-48129-through-48133).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

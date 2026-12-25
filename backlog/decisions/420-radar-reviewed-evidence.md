@@ -1,6 +1,6 @@
 # ADR-420 · Reviewed evidence in local Radar outputs
 
-Accepted 2026-12-20. Extends [ADR-418](418-research-radar-source-ownership.md) and [ADR-419](419-radar-evidence-revisions.md).
+Accepted 2026-12-20. Extends [ADR-433](433-research-radar-source-ownership.md) and [ADR-419](419-radar-evidence-revisions.md).
 
 ## Context
 

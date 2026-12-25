@@ -111,7 +111,7 @@ No Chatbook application references to `watchlists/academic`, `academic_monitor_i
 
 ADR required: no
 
-ADR path: [ADR-418](../../../backlog/decisions/418-research-radar-source-ownership.md), [ADR-419](../../../backlog/decisions/419-radar-evidence-revisions.md), [ADR-420](../../../backlog/decisions/420-radar-reviewed-evidence.md)
+ADR path: [ADR-433](../../../backlog/decisions/433-research-radar-source-ownership.md), [ADR-419](../../../backlog/decisions/419-radar-evidence-revisions.md), [ADR-420](../../../backlog/decisions/420-radar-reviewed-evidence.md)
 
 Reason: The fixes implement the existing decisions without changing storage, remote services or authorization boundaries.
 

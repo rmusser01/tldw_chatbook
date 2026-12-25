@@ -5,9 +5,9 @@ Phases 1–3 · 2026-12-20 · Audit of working tree at 9eaa21f958
 A researcher should be able to ask “What has changed in long-term agent memory since I last checked?” and inspect both the papers and the limits of the search. The first release ends with a reliable reading list and optional cited digest. Later releases compare evidence against a library selected by the researcher. This is ongoing discovery, not a claim of systematic review completeness.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
 Reason: durable identity, provider contracts, privacy, local storage and cross-module ownership.
-[Decision and alternatives](../../../backlog/decisions/418-research-radar-source-ownership.md). TASK-47559 and TASK-47562 through TASK-47564 cover local preview, persistence, identity and claim tests. TASK-47565 through TASK-47568 add confirmed local watches, scheduled collection, coverage recovery and briefing evidence. See the [operating guide](../../User_Guide/watchlists.md#follow-papers-with-research-radar) for current controls and limitations. TASK-47569 through TASK-47572 add OpenAlex identity filters, Crossref, publication history and opt-in paper analysis. TASK-47573 through TASK-47576 add passage-backed cards, local ranking and feedback, and coverage-aware discovery trends. TASK-47577 through TASK-47579 add [local evidence review](../../User_Guide/watchlists.md#review-papers-with-library), human judgments and selective note updates.
+[Decision and alternatives](../../../backlog/decisions/433-research-radar-source-ownership.md). TASK-47559 and TASK-47562 through TASK-47564 cover local preview, persistence, identity and claim tests. TASK-47565 through TASK-47568 add confirmed local watches, scheduled collection, coverage recovery and briefing evidence. See the [operating guide](../../User_Guide/watchlists.md#follow-papers-with-research-radar) for current controls and limitations. TASK-47569 through TASK-47572 add OpenAlex identity filters, Crossref, publication history and opt-in paper analysis. TASK-47573 through TASK-47576 add passage-backed cards, local ranking and feedback, and coverage-aware discovery trends. TASK-47577 through TASK-47579 add [local evidence review](../../User_Guide/watchlists.md#review-papers-with-library), human judgments and selective note updates.
 
 ## Audit and reuse boundary
 
@@ -60,7 +60,7 @@ Research_Interop should expose a bounded provider page with records, effective f
 
 ## Phase 2 implementation
 
-[ADR-418](../../../backlog/decisions/418-research-radar-source-ownership.md) extends the same local source boundary. Database v6 preserves v5 profiles, observations and cursors. Provider choices, limits and controls are described in the [Watchlists guide](../../User_Guide/watchlists.md#follow-papers-with-research-radar). The automatic check only sees evidence returned inside the search window. Analysis uses one background slot, daily token and estimated-cost caps, and fenced results. The remaining design below includes later work.
+[ADR-433](../../../backlog/decisions/433-research-radar-source-ownership.md) extends the same local source boundary. Database v6 preserves v5 profiles, observations and cursors. Provider choices, limits and controls are described in the [Watchlists guide](../../User_Guide/watchlists.md#follow-papers-with-research-radar). The automatic check only sees evidence returned inside the search window. Analysis uses one background slot, daily token and estimated-cost caps, and fenced results. The remaining design below includes later work.
 
 ## Later increments
 
@@ -121,7 +121,7 @@ can add a warning without silently rewriting an earlier conclusion.
 
 ## Release evidence and backlog
 
-The first eight tasks form the initial release. The remaining tasks are separately deliverable. Follow ADR-418 for local execution and review each new provider contract. Each implementation task needs its own plan when started. Use recorded provider fixtures, real SQLite, controlled clocks and gated concurrency. Exercise cold restart, normal nonacademic lists and denied egress. Measure retrieval on a frozen labeled corpus with precision at ten and known-paper recall. Report unsupported claims, duplicate alerts, time to first useful item and per-run model cost. Require zero duplicate events on replay, zero unauthorized sends and resolvable references for every displayed evidence claim in fixtures. Document coverage limits and reproduce the first-use journey in the user guide.
+The first eight tasks form the initial release. The remaining tasks are separately deliverable. Follow ADR-433 for local execution and review each new provider contract. Each implementation task needs its own plan when started. Use recorded provider fixtures, real SQLite, controlled clocks and gated concurrency. Exercise cold restart, normal nonacademic lists and denied egress. Measure retrieval on a frozen labeled corpus with precision at ten and known-paper recall. Report unsupported claims, duplicate alerts, time to first useful item and per-run model cost. Require zero duplicate events on replay, zero unauthorized sends and resolvable references for every displayed evidence claim in fixtures. Document coverage limits and reproduce the first-use journey in the user guide.
 
 | Task | Deliverable | Depends on |
 | --- | --- | --- |

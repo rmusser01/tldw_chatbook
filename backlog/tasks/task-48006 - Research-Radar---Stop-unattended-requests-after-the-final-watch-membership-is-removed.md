@@ -13,7 +13,7 @@ priority: high
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_analysis.py
 dependencies:
@@ -27,7 +27,7 @@ updated_date: 2026-12-20 21:48
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-After removing the sole membership, a manual run called both scripted providers and wrote a reader item. An enabled queue dispatched one fake chat call after detachment. ADR-418 requires a live membership before requests.
+After removing the sole membership, a manual run called both scripted providers and wrote a reader item. An enabled queue dispatched one fake chat call after detachment. ADR-433 requires a live membership before requests.
 
 [Phase 1 audit finding](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#task-48006) · Reproduced
 
@@ -46,7 +46,7 @@ After removing the sole membership, a manual run called both scripted providers 
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Exercise shared membership, restart and mid-flight revocation. Fence collection and paid jobs against the current local owner, policy and membership. Verify explicit reactivation and accounting.
@@ -57,7 +57,7 @@ Exercise shared membership, restart and mid-flight revocation. Fence collection 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Final removal now pauses collection and disables analysis in WatchlistBundleService, including bulk removal, list deletion and reattachment of older orphans. RadarStore, local_watchlists_service, radar_collection, radar_analysis and app wiring enforce live membership, owner and policy checks. Definitely unsent jobs release reservations. Existing deliveries and historical evidence stay intact. SQLite, migration and scheduler tests cover revocation, reauthorization, replay and billing. Bundle tests use the admitted bootstrap profile for subscription defaults.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. Updated Docs/Architecture/subscriptions-watchlists.md and Docs/User_Guide/watchlists.md. Verification included Tests/Subscriptions/test_radar_audit.py, 275 passing targeted tests, Ruff lint and formatting, and git diff --check.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

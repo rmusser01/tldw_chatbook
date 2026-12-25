@@ -93,7 +93,7 @@ The [release record](2026-12-20-research-radar-release.md) gives the fixture com
 
 ## Scope and evidence
 
-The baseline is the [design requirements](../specs/2026-12-20-research-radar-design.md#first-release), [later increments](../specs/2026-12-20-research-radar-design.md#later-increments), [release criteria](../specs/2026-12-20-research-radar-design.md#release-evidence-and-backlog) and [ADR-418](../../../backlog/decisions/418-research-radar-source-ownership.md). The original audit table describes the pre-implementation state. Later implementation notes explain design choices without closing unmet requirements. Line numbers refer to the audited working tree, which includes uncommitted files.
+The baseline is the [design requirements](../specs/2026-12-20-research-radar-design.md#first-release), [later increments](../specs/2026-12-20-research-radar-design.md#later-increments), [release criteria](../specs/2026-12-20-research-radar-design.md#release-evidence-and-backlog) and [ADR-433](../../../backlog/decisions/433-research-radar-source-ownership.md). The original audit table describes the pre-implementation state. Later implementation notes explain design choices without closing unmet requirements. Line numbers refer to the audited working tree, which includes uncommitted files.
 
 - **11 reproduced findings** came from controlled local examples. Twelve diagnostic cases exercised real SQLite storage, scripted provider results, a recording chat dispatcher, local workspace owners and a controlled clock. Some cases exercise multiple findings. The observations below describe what happened. The diagnostic cases were temporary and are separate from the regression count.
 - **Six design or code gaps** are visible in the implementation. Three more findings need verification. In particular, a missing restore test does not establish that restoration caused a request.
@@ -165,7 +165,7 @@ Each finding links to the new task and the inspected source. The task contains t
 
 [Stop unattended requests after the final watch membership is removed](../../../backlog/tasks/task-48006%20-%20Research-Radar---Stop-unattended-requests-after-the-final-watch-membership-is-removed.md) · **High** · Reproduced
 
-After removing the sole membership, a manual run called both scripted providers and wrote a reader item. An enabled queue dispatched one fake chat call after detachment. ADR-418 requires a live membership before requests.
+After removing the sole membership, a manual run called both scripted providers and wrote a reader item. An enabled queue dispatched one fake chat call after detachment. ADR-433 requires a live membership before requests.
 
 [radar_collection.py lines 94–114,251–264,315–353](../../../tldw_chatbook/Subscriptions/radar_collection.py#L94) · [radar_analysis.py lines 151–160,192–206,293–329](../../../tldw_chatbook/Subscriptions/radar_analysis.py#L151)
 
@@ -245,7 +245,7 @@ After both providers were rate limited, Read showed incomplete but the briefing 
 
 [Verify restored Radar profiles require fresh execution authority](../../../backlog/tasks/task-48023%20-%20Research-Radar---Verify-restored-Radar-profiles-require-fresh-execution-authority.md) · **High** · Verification gap
 
-ADR-418 says restoration alone grants no permission to send a query. Recovery fixtures preserve enabled settings. The audit found no end-to-end proof that a restored live profile cannot resume requests solely from restored flags. No post-restore egress was observed or attempted.
+ADR-433 says restoration alone grants no permission to send a query. Recovery fixtures preserve enabled settings. The audit found no end-to-end proof that a restored live profile cannot resume requests solely from restored flags. No post-restore egress was observed or attempted.
 
 [recovery_operations.py lines 1075–1095,1886–1925](../../../tldw_chatbook/DB/recovery_operations.py#L1075) · [radar_collection.py lines 83–114](../../../tldw_chatbook/Subscriptions/radar_collection.py#L83) · [radar_analysis.py lines 177–207](../../../tldw_chatbook/Subscriptions/radar_analysis.py#L177) · [app_service_wiring.py lines 3564–3576](../../../tldw_chatbook/app_service_wiring.py#L3564)
 

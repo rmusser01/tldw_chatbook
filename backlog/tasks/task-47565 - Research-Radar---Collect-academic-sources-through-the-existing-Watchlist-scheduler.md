@@ -11,7 +11,7 @@ labels:
 priority: high
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47559
 - TASK-47562
@@ -39,14 +39,14 @@ Deliver new papers in Read through both Check Now and automatic checks.
 Exercise manual and scheduled checks against one durable claim. Add policy-gated dated pages and atomic observation, item and cursor writes. Verify replay, edits and restarts.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Implement the provider and storage boundaries in ADR-418 with existing scheduling and briefing clocks under ADR-407.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Implement the provider and storage boundaries in ADR-433 with existing scheduling and briefing clocks under ADR-407.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 in radar_collection, the academic adapters, LocalWatchlistsService and app wiring. Scheduled and manual checks share the same policy and source claim. Real SQLite tests cover version-aware deduplication, replay, partial failure, restart, date filters, stale edits and rollback with scripted providers. Updated the Watchlists architecture guide.
+Implemented ADR-433 in radar_collection, the academic adapters, LocalWatchlistsService and app wiring. Scheduled and manual checks share the same policy and source claim. Real SQLite tests cover version-aware deduplication, replay, partial failure, restart, date filters, stale edits and rollback with scripted providers. Updated the Watchlists architecture guide.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

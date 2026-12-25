@@ -11,7 +11,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47574
 updated_date: 2026-12-20 20:41
@@ -35,14 +35,14 @@ Personalize future ordering with explicit user control.
 Persist separate source-local seed and feedback rows. Apply explained reversible score adjustments. Verify reset, undo, restart, isolation and reader state in SQLite.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Extend the existing local evidence, privacy and storage contract under ADR-418.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Extend the existing local evidence, privacy and storage contract under ADR-433.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 source-local judgments and seeds in SubscriptionsDB v7, radar_ranking.py and radar_explore.py. Explicit choices adjust scores while all eligible papers remain accessible. Tests cover restart, shared-term effects, undo, scoped reset, other watches and unchanged reader status. Documented controls in the Watchlists guide.
+Implemented ADR-433 source-local judgments and seeds in SubscriptionsDB v7, radar_ranking.py and radar_explore.py. Explicit choices adjust scores while all eligible papers remain accessible. Tests cover restart, shared-term effects, undo, scoped reset, other watches and unchanged reader status. Documented controls in the Watchlists guide.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

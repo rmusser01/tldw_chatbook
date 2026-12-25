@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Research_Interop/radar.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Subscriptions/radar_cards.py
@@ -41,7 +41,7 @@ The dedicated server Radar branch implements monitoring, evidence and delivery b
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing source, recovery and evidence rules without changing ownership or schema.
 
 Pin server owners and routes in the audit. Add versioned offline contract examples and an opt-in checkout comparator. Run local and server checks and record differences.
@@ -52,7 +52,7 @@ Pin server owners and routes in the audit. Add versioned offline contract exampl
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Added research_radar_contract_v1.json, test_radar_contract.py and scripts/compare_research_radar_contract.py. Documented owners, gated routes and intentional differences in the final audit. Compared all 19 cases against tldw_server 58c5dfc6344b371fec84745339685b35d8676d5a with six expected differences and zero mismatches. No server runtime or credentials were added.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
+[ADR-433](../decisions/433-research-radar-source-ownership.md) and [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-final-audit.md#verification-after-the-remaining-seven-fixes).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

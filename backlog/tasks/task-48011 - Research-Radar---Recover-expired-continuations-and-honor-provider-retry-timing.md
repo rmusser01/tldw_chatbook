@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/Subscriptions/radar_collection.py
 - tldw_chatbook/Research_Interop/academic_providers.py
 dependencies:
@@ -45,7 +45,7 @@ An errored window at page 1001 remained at page 1001 ten days later. A fixed 15-
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Reuse the local retry limits and server gateway conventions. Test provider hints, transient backoff, expired offsets and hard limits across restart with a controlled clock and alert counters.
@@ -56,7 +56,7 @@ Reuse the local retry limits and server gateway conventions. Test provider hints
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Collection now replays an expired continuation once on the same dates and stops at a hard page limit with guidance in Runs. academic_providers.py, radar.py and radar_collection.py use the local Watchlists delay bound and the two retry formats accepted by the sibling tldw_server discovery gateway. Restart tests cover retry timing, independent progress and a single alert.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

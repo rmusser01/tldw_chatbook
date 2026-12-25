@@ -11,7 +11,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47565
 updated_date: 2026-12-20 20:15
@@ -35,14 +35,14 @@ Expose remaining existing academic adapters only where their coverage is honest.
 Add a capability matrix, dated Crossref pages and visible exclusions. Test exact requests, bounds, malformed responses and credential handling.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
 Reason: Extend the existing local Radar provider, privacy and persistence contract for Phase 2.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Added dated Crossref monitoring and an explicit capability matrix in Research_Interop and the Radar dialog under ADR-418. Seven adapters remain interactive with visible limitations. Request fixtures exercise date and offset bounds, provider isolation and absence of inherited credentials. Updated the operating guide.
+Added dated Crossref monitoring and an explicit capability matrix in Research_Interop and the Radar dialog under ADR-433. Seven adapters remain interactive with visible limitations. Request fixtures exercise date and offset bounds, provider isolation and absence of inherited credentials. Updated the operating guide.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

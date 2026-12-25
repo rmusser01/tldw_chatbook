@@ -11,7 +11,7 @@ labels:
 priority: medium
 references:
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 dependencies:
 - TASK-47566
 updated_date: 2026-12-20 20:40
@@ -36,14 +36,14 @@ Help users triage beyond literal keywords.
 Rank stored candidates with explained terms, selected seeds and opt-in local semantic similarity. Add an exploration view with citation and query previews. Measure a frozen labeled corpus against keyword ordering.
 
 ADR required: yes
-ADR path: backlog/decisions/418-research-radar-source-ownership.md
-Reason: Extend the existing local evidence, privacy and storage contract under ADR-418.
+ADR path: backlog/decisions/433-research-radar-source-ownership.md
+Reason: Extend the existing local evidence, privacy and storage contract under ADR-433.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-Implemented ADR-418 local ordering in radar_ranking.py and radar_explore.py with term and seed explanations, optional local latent semantic indexing, exclusion checks and offline fallback. Collection retains bounded OpenAlex references for preview. On 20 held-out titles the top ten included 6 of 12 relevant papers for keywords and 7 with a seed in both modes. Recorded the fixture and limitations in the design spec. Verified the Runs launcher and keyboard flow.
+Implemented ADR-433 local ordering in radar_ranking.py and radar_explore.py with term and seed explanations, optional local latent semantic indexing, exclusion checks and offline fallback. Collection retains bounded OpenAlex references for preview. On 20 held-out titles the top ten included 6 of 12 relevant papers for keywords and 7 with a seed in both modes. Recorded the fixture and limitations in the design spec. Verified the Runs launcher and keyboard flow.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

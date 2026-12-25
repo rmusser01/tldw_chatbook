@@ -12,7 +12,7 @@ priority: medium
 references:
 - Docs/superpowers/qa/2026-12-20-research-radar-audit.md
 - Docs/superpowers/specs/2026-12-20-research-radar-design.md
-- backlog/decisions/418-research-radar-source-ownership.md
+- backlog/decisions/433-research-radar-source-ownership.md
 - tldw_chatbook/UI/Watchlists_Modules/radar_dialog.py
 - tldw_chatbook/Subscriptions/radar_collection.py
 dependencies:
@@ -44,7 +44,7 @@ The editor warns that changes affect every linked list but offers only save, pau
 
 <!-- SECTION:PLAN:BEGIN -->
 ADR required: no
-ADR path: [ADR-418](../decisions/418-research-radar-source-ownership.md)
+ADR path: [ADR-433](../decisions/433-research-radar-source-ownership.md)
 Reason: Implements the existing local source, identity and coverage rules within the current storage and provider boundaries.
 
 Offer a destination-bound copy in the shared source editor. Reuse atomic source creation and check the reviewed revision and memberships. Test cancellation, staleness, rollback and keyboard edits.
@@ -55,7 +55,7 @@ Offer a destination-bound copy in the shared source editor. Reuse atomic source 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 Added the independent copy option in radar_dialog.py. radar_collection.save_watch rechecks the original revision and linked lists inside the normal atomic create operation. Only the destination gains the new source. Keyboard and database tests cover cancellation, stale previews, rollback, private state, clocks and later edits.
 
-[ADR-418](../decisions/418-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
+[ADR-433](../decisions/433-research-radar-source-ownership.md) applies. See the [verification record](../../Docs/superpowers/qa/2026-12-20-research-radar-audit.md#verification-after-task-48011-through-task-48015) and Tests/Subscriptions/test_radar_windows.py. Targeted tests passed, formatting passed and no new lint or security findings appeared.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 
