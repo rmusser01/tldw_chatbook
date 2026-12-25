@@ -652,7 +652,7 @@ async def test_warned_target_renders_ready_plus_a_recovery_callout(
     evals_app, bench_with_mixed_readiness
 ):
     task_id, target_ids = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -689,7 +689,7 @@ async def test_blocked_target_renders_owner_problem_and_next_action(
     evals_app, bench_with_mixed_readiness
 ):
     task_id, target_ids = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -986,7 +986,7 @@ async def test_estimate_shows_call_count_and_time_and_no_cost_for_local_targets(
     evals_app, bench_with_mixed_readiness
 ):
     task_id, _ = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -1181,7 +1181,7 @@ async def test_estimate_cost_is_unknown_when_all_targets_are_unresolvable(
     empty, so the estimate fell through to `else: "local · no cost"` -- a
     wrong claim about money for a provider that was never actually
     resolved as local."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=bench_with_all_targets_deleted)
         await pilot.pause()
@@ -1415,7 +1415,7 @@ async def test_bench_with_duplicate_target_id_composes_without_raising(
         bench_with_duplicate_target_id: The `task_id` of the legacy bench
             fixture above, carrying a genuine duplicate `target_id`.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=bench_with_duplicate_target_id)
         await pilot.pause()

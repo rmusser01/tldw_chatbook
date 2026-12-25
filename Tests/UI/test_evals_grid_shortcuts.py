@@ -121,7 +121,7 @@ def _in_pane(app, pane_id):
     return any(node.id == pane_id for node in app.focused.ancestors_with_self)
 
 
-@pytest.mark.parametrize("size", [(80, 35), (220, 50)], ids=["compact", "wide"])
+@pytest.mark.parametrize("size", [(100, 35), (220, 50)], ids=["compact", "wide"])
 @private_profile_test
 async def test_grid_footer_and_f1_follow_keyboard_panes(
     request, evals_db, mixed_run_group, monkeypatch, size

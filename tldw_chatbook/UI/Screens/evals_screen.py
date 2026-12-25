@@ -31,6 +31,7 @@ removes only the children it put there (see ``_replace_region``).
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional
 
@@ -111,8 +112,13 @@ from ..Evals.skill_eval_launch import (
 from ..Evals.skill_eval_panel import SkillEvalPanel
 from ..Evals.snippet_editor import DatasetRenamed, SnippetEditor
 from ..Workbench.workbench_state import WorkbenchHeaderState
-from ..Lab_Modules.lab_rail_layout import LabRailLayout
-from .lab_frame import LabScreen
+from ..Lab_Modules.lab_rail_layout import (
+    LAB_RAIL_INSPECTOR,
+    LAB_RAIL_LEFT,
+    LabRailLayout,
+)
+from ..Lab_Modules.lab_workbench import LabWorkbench
+from .lab_frame import LabScreen, LabStatusChip
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
@@ -122,6 +128,15 @@ if TYPE_CHECKING:
 #: `#lab-rail` and `#lab-inspector` (see `lab_workbench._region_collapse_header`).
 #: Frame-owned chrome, not mode content -- a region swap must step around it.
 _FRAME_REGION_HEADER_CLASS = "console-rail-header"
+
+#: Narrow-terminal threshold below which Inspector auto-collapses ephemerally
+#: so the Detail pane keeps generous usable width (`>= 45` cols at `80x24`).
+_EVALS_NARROW_WIDTH_THRESHOLD = 100
+
+
+def _hf_datasets_available() -> bool:
+    """Whether the optional HuggingFace ``datasets`` package is installed."""
+    return importlib.util.find_spec("datasets") is not None
 
 
 def _extract_chat_reply_text(response: Any) -> str:
@@ -451,6 +466,13 @@ class EvalsScreen(LabScreen):
         #: worker start and settled-path refresh -- one rail rebuild per
         #: run, not one per cell.
         self._rail_shows_active_run: bool = False
+        #: Ephemeral narrow-viewport layout state (`width < 100`). Never
+        #: persisted to `lab_rail_store` so resizing back to a wide terminal
+        #: restores the user's real `self.rail_layout`.
+        self._is_narrow: bool = False
+        self._narrow_user_expanded: set[str] = set()
+        self._narrow_user_collapsed: set[str] = set()
+        self._initial_focus_done: bool = False
 
     def _current_app_config(self) -> dict[str, Any]:
         """The app's loaded settings, read fresh on every recompose (not
@@ -887,10 +909,138 @@ class EvalsScreen(LabScreen):
             self.register_footer_shortcuts(source="evals-grid", shortcuts=shortcuts)
         else:
             self.clear_footer_shortcuts(source="evals-grid")
+            source, lab_shortcuts = self._lab_footer_registration()
+            registration = (source, tuple(lab_shortcuts))
+            if getattr(self, "_footer_shortcut_registration", None) != registration:
+                self.register_footer_shortcuts(source=source, shortcuts=lab_shortcuts)
+
+    def _effective_rail_layout(self) -> LabRailLayout:
+        """Compute the displayed rail layout without mutating persisted prefs.
+
+        When the viewport is narrow (`width < _EVALS_NARROW_WIDTH_THRESHOLD`),
+        the Inspector auto-collapses ephemerally so the Detail pane retains
+        usable width (`>= 45` cols at `80x24`). Explicit rail toggles while
+        narrow apply ephemerally without persisting to `lab_rail_store`.
+        """
+        if not self._is_narrow:
+            return self.rail_layout
+        collapsed = set(self.rail_layout.collapsed)
+        if LAB_RAIL_INSPECTOR not in self._narrow_user_expanded:
+            collapsed.add(LAB_RAIL_INSPECTOR)
+        collapsed.update(self._narrow_user_collapsed)
+        collapsed.difference_update(self._narrow_user_expanded)
+        return LabRailLayout(collapsed=frozenset(collapsed))
+
+    def _sync_narrow_layout(self) -> None:
+        """Apply ephemeral narrow-width rail layout and CSS class on mount/resize."""
+        if not self.is_mounted:
+            return
+        width = self.size.width
+        if width <= 0:
+            return
+        narrow = width < _EVALS_NARROW_WIDTH_THRESHOLD
+        if narrow != self._is_narrow:
+            self._is_narrow = narrow
+            if not narrow:
+                self._narrow_user_expanded.clear()
+                self._narrow_user_collapsed.clear()
+        if self.has_class("evals-narrow") != self._is_narrow:
+            self.set_class(self._is_narrow, "evals-narrow")
+        try:
+            workbench = self.query_one(LabWorkbench)
+        except QueryError:
+            return
+        effective = self._effective_rail_layout()
+        if workbench.rail_layout != effective:
+            workbench.apply_rail_layout(effective)
+
+    def toggle_lab_rail(self, rail: str) -> None:
+        """Collapse or expand a Lab rail.
+
+        At wide viewports this delegates to `LabScreen.toggle_lab_rail` and
+        persists the user's preference. At narrow viewports (`width < 100`)
+        toggles are ephemeral and keep at most one side rail open at a time so
+        Detail is never crushed to ~18 columns.
+        """
+        if not self._is_narrow:
+            super().toggle_lab_rail(rail)
+            return
+        currently_collapsed = self._effective_rail_layout().is_collapsed(rail)
+        other = LAB_RAIL_LEFT if rail == LAB_RAIL_INSPECTOR else LAB_RAIL_INSPECTOR
+        if currently_collapsed:
+            self._narrow_user_expanded.add(rail)
+            self._narrow_user_collapsed.discard(rail)
+            self._narrow_user_expanded.discard(other)
+            self._narrow_user_collapsed.add(other)
+        else:
+            self._narrow_user_expanded.discard(rail)
+            self._narrow_user_collapsed.add(rail)
+        try:
+            self.query_one(LabWorkbench).apply_rail_layout(
+                self._effective_rail_layout()
+            )
+        except QueryError:
+            pass
+
+    def on_resize(self) -> None:
+        """Re-evaluate ephemeral narrow-width rail collapse on terminal resize."""
+        self._sync_narrow_layout()
+
+    def _focus_initial_control(self) -> None:
+        """Move initial focus off `#nav-home` onto `#lab-rail` / primary control."""
+        if not self.is_mounted or self._selection.kind != "none":
+            return
+        focused = self.app.focused if self.is_running else None
+        focused_id = getattr(focused, "id", None)
+        if focused is not None and focused_id != "nav-home":
+            # Respect any deliberate focus already placed inside the screen.
+            in_nav = any(
+                getattr(node, "id", None) == "main-nav-bar"
+                for node in focused.ancestors_with_self
+            )
+            if not in_nav:
+                return
+        effective = self._effective_rail_layout()
+        if not effective.is_collapsed(LAB_RAIL_LEFT):
+            for candidate_id in (
+                "#evals-rail-row-benches-0",
+                "#evals-create-sample-bench",
+                "#evals-rail-new-skill-eval",
+                "#evals-rail-open-settings",
+                "#evals-rail-toggle-benches",
+            ):
+                try:
+                    widget = self.query_one(candidate_id)
+                except QueryError:
+                    continue
+                if widget.display and not widget.disabled:
+                    widget.focus()
+                    return
+            try:
+                rail = self.query_one("#lab-rail")
+                for child in rail.query("Button"):
+                    if child.display and not child.disabled:
+                        child.focus()
+                        return
+            except QueryError:
+                pass
+        else:
+            try:
+                self.query_one("#lab-rail-open").focus()
+            except QueryError:
+                pass
 
     def on_lab_body_ready(self) -> None:
         """Refresh support after the selected detail has finished mounting."""
         self._register_grid_shortcuts()
+        if not self._initial_focus_done:
+            self._initial_focus_done = True
+            self.call_after_refresh(self._focus_initial_control)
+
+    def on_screen_resume(self) -> None:
+        """Re-sync narrow layout and initial focus when returning to Evals."""
+        self._sync_narrow_layout()
+        self.call_after_refresh(self._focus_initial_control)
 
     def action_focus_next_workbench_pane(self) -> None:
         """Cycle available Evals panes through the existing global F6 delegate."""
@@ -1325,6 +1475,18 @@ class EvalsScreen(LabScreen):
             group="evals-sample-bench",
         )
 
+    def _run_group_all_cells_failed(self, run_group_id: str) -> tuple[bool, int]:
+        """Return ``(all_failed, total_cells)`` for ``run_group_id``."""
+        db = self._view_model.db
+        if db is None or not run_group_id:
+            return False, 0
+        try:
+            counts = db.run_group_cell_failure_counts()
+        except Exception:
+            return False, 0
+        total_cells, errored_cells = counts.get(run_group_id, (0, 0))
+        return (total_cells > 0 and errored_cells == total_cells), total_cells
+
     async def _create_sample_bench_worker(self) -> None:
         """Creates and runs the one-click sample bench (see
         ``sample_bench.create_and_run_sample_bench``).
@@ -1398,14 +1560,29 @@ class EvalsScreen(LabScreen):
         # group), so the token is the only cancellation signal here.
         was_cancelled = cancel_token.is_cancelled
         if result is not None:
+            all_failed, total_cells = (
+                (False, 0)
+                if was_cancelled
+                else self._run_group_all_cells_failed(result.run_group_id)
+            )
             if self._selection_unmoved_since_launch(
                 self._sample_bench_launch_selection, result.task_id
             ):
+                if was_cancelled:
+                    message = "Sample bench created; run cancelled."
+                    severity = "information"
+                elif all_failed:
+                    message = (
+                        f"Sample bench created, but all {total_cells} cells "
+                        "failed (server unreachable)."
+                    )
+                    severity = "warning"
+                else:
+                    message = "Sample bench created and run."
+                    severity = "information"
                 self.app_instance.notify(
-                    "Sample bench created; run cancelled."
-                    if was_cancelled
-                    else "Sample bench created and run.",
-                    severity="information",
+                    message,
+                    severity=severity,
                     markup=False,
                 )
                 self.select(kind="run_group", id=result.run_group_id)
@@ -1414,9 +1591,18 @@ class EvalsScreen(LabScreen):
                 # -- see `_selection_unmoved_since_launch`'s own docstring.
                 # The bench and run group both still exist; only the
                 # auto-navigate is skipped.
+                if all_failed:
+                    message = (
+                        f"Sample bench created, but all {total_cells} cells "
+                        "failed (server unreachable) — see the Runs section."
+                    )
+                    severity = "warning"
+                else:
+                    message = "Sample bench created and run — see the Runs section."
+                    severity = "information"
                 self.app_instance.notify(
-                    "Sample bench created and run — see the Runs section.",
-                    severity="information",
+                    message,
+                    severity=severity,
                     markup=False,
                 )
                 self._refresh_rail_for_settled_run()
@@ -1706,15 +1892,32 @@ class EvalsScreen(LabScreen):
         # token is the only signal distinguishing that from completion.
         was_cancelled = cancel_token.is_cancelled
         if result is not None:
+            all_failed, total_cells = (
+                (False, 0)
+                if was_cancelled
+                else self._run_group_all_cells_failed(result.run_group_id)
+            )
             launch_selection = EvalsSelection(kind="bench", id=task_id)
             if self._selection_unmoved_since_launch(launch_selection, task_id):
                 # markup=False for uniformity with the error toast above --
                 # this string is static today, but pinning it keeps the
                 # pair consistent if it ever starts interpolating the
                 # bench name.
+                if was_cancelled:
+                    message = "Bench run cancelled."
+                    severity = "information"
+                elif all_failed:
+                    message = (
+                        f"Bench run finished, but all {total_cells} cells "
+                        "failed (server unreachable)."
+                    )
+                    severity = "warning"
+                else:
+                    message = "Bench run finished."
+                    severity = "information"
                 self.app_instance.notify(
-                    "Bench run cancelled." if was_cancelled else "Bench run finished.",
-                    severity="information",
+                    message,
+                    severity=severity,
                     markup=False,
                 )
                 self.select(kind="run_group", id=result.run_group_id)
@@ -1723,9 +1926,18 @@ class EvalsScreen(LabScreen):
                 # -- see `_selection_unmoved_since_launch`'s own docstring.
                 # The run group still exists; only the auto-navigate is
                 # skipped.
+                if all_failed:
+                    message = (
+                        f"Bench run finished, but all {total_cells} cells "
+                        "failed (server unreachable) — see the Runs section."
+                    )
+                    severity = "warning"
+                else:
+                    message = "Bench run finished — see the Runs section."
+                    severity = "information"
                 self.app_instance.notify(
-                    "Bench run finished — see the Runs section.",
-                    severity="information",
+                    message,
+                    severity=severity,
                     markup=False,
                 )
                 self._refresh_rail_for_settled_run()
@@ -2412,6 +2624,8 @@ class EvalsScreen(LabScreen):
                         picker.value = saved
                     except Exception:
                         pass
+            if not self._skill_eval_run_running:
+                panel.refresh_run_readiness()
 
         # Both an immediate call and a call_after_refresh scheduled from
         # this swap worker were observed never applying (the refresh
@@ -2497,6 +2711,15 @@ class EvalsScreen(LabScreen):
                 "Results grid commands act on loaded word-bench results. "
                 "Use F6 to reach the detail pane; text fields and open "
                 "selectors keep printable keys for typing or search.",
+                *(
+                    (
+                        "HuggingFace datasets support requires the optional "
+                        "'datasets' package (pip install datasets); local "
+                        "CSV/JSON/text datasets work without it.",
+                    )
+                    if not _hf_datasets_available()
+                    else ()
+                ),
             ),
             shortcuts=(
                 ("←/→ [ ]", "Move mode focus (Enter goes)"),
@@ -2523,6 +2746,17 @@ class EvalsScreen(LabScreen):
         self.bindings_updated_signal.subscribe(
             self, lambda _screen: self._register_grid_shortcuts()
         )
+        self._sync_narrow_layout()
+        if not _hf_datasets_available():
+            try:
+                chip = self.query_one("#lab-status-chip-datasets", Static)
+                chip.tooltip = (
+                    "Optional 'datasets' package not installed "
+                    "(pip install datasets). Local CSV/JSON/text datasets "
+                    "work normally."
+                )
+            except QueryError:
+                pass
         self.run_worker(
             self._probe_store_skills_presence(),
             exclusive=False,
@@ -2619,6 +2853,10 @@ class EvalsScreen(LabScreen):
             stop = None
         if stop is not None:
             stop.disabled = True
+        try:
+            self.query_one("#evals-skill-eval-panel", SkillEvalPanel).refresh_run_readiness()
+        except QueryError:
+            pass
         try:
             again = self.query_one("#skill-eval-run-again", Button)
         except QueryError:
@@ -3348,6 +3586,17 @@ class EvalsScreen(LabScreen):
             title="Evals",
             subtitle="Run and review evaluation jobs.",
             status="ready",
+        )
+
+    def lab_status_chips(self) -> tuple[LabStatusChip, ...]:
+        """Surface missing optional ``datasets`` package honestly without noise."""
+        if _hf_datasets_available():
+            return ()
+        return (
+            LabStatusChip(
+                chip_id="datasets",
+                text="HF datasets: not installed",
+            ),
         )
 
     def compose_lab_rail(self) -> ComposeResult:

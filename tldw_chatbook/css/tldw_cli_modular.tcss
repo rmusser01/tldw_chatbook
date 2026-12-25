@@ -13908,6 +13908,29 @@ Button:disabled {
     text-style: bold;
 }
 
+.evals-narrow .lab-mode-evals #lab-rail {
+    min-width: $ds-size-22;
+    max-width: $ds-size-24;
+}
+
+.evals-narrow #evals-bench-create-target-form,
+#evals-bench-editor.-narrow #evals-bench-create-target-form {
+    layout: vertical;
+    height: auto;
+}
+
+.evals-narrow #evals-bench-create-target-form > Input,
+#evals-bench-editor.-narrow #evals-bench-create-target-form > Input {
+    width: $ds-width-full;
+    margin-right: $ds-space-0;
+    margin-bottom: $ds-space-1;
+}
+
+#skill-eval-panel-scroll {
+    height: $ds-height-full;
+    min-height: $ds-size-0;
+}
+
 #evals-inspector-bench .ds-recovery-callout {
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
 }
