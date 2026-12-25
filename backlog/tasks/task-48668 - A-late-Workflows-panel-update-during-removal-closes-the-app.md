@@ -1,11 +1,11 @@
 ---
 id: TASK-48668
 title: A late Workflows panel update during removal closes the app
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-24 21:50'
-updated_date: '2026-12-24 21:50'
+updated_date: '2026-12-25 03:10'
 labels:
   - ui
   - workflows
@@ -28,10 +28,10 @@ It also makes `test_overlapping_navigate_requests_complete_in_fifo_order`, which
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A Console-region update that lands while the region, its screen or the app is going away is dropped without raising
-- [ ] #2 The other Workflows panels with the same gap drop late updates too
-- [ ] #3 A quick test covers all three ways of leaving and fails without the fix
-- [ ] #4 The two TASK-41501 removal tests and the overlapping-requests test pass
+- [x] #1 A Console-region update that lands while the region, its screen or the app is going away is dropped without raising
+- [x] #2 The other Workflows panels with the same gap drop late updates too
+- [x] #3 A quick test covers all three ways of leaving and fails without the fix
+- [x] #4 The two TASK-41501 removal tests and the overlapping-requests test pass
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,3 +42,21 @@ It also makes `test_overlapping_navigate_requests_complete_in_fifo_order`, which
 3. Check every other thread or deferred update in `Workflows_Modules`; fix only those with the same cause.
 4. Run the navigation and Workflows tests, then preflight.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Textual removes a widget's children before the widget's own Unmount, and `is_mounted` never turns False again, so checking `is_mounted` alone lets a late update query controls that are gone. `App._prune` marks the whole subtree `_pruning` at the start of an app exit, a screen switch or a `remove()`, so the check TASK-41501 added to `WorkflowsScreen` covers all three.
+
+- That check is now `controls_live()` in `Workflows_Modules/library.py`. `WorkflowsScreen._controls_live()` calls it, with the same behaviour as before.
+- `WorkflowConsoleContext.apply_context` uses it. This is the reported crash.
+- Two more updates had the same gap and use it too: `WorkflowRunPanel.refresh_view` (deferred at mount and called by the run session) and the callback `WorkflowEditor.restore_view` defers. Textual runs deferred callbacks on whichever screen is current, so both could run after the user left the tab.
+- Left alone: the paged chooser's worker looks up its controls before it waits, and the source picker's callback runs on the setup dialog's own message loop, which stops before its controls go.
+
+**Tests.** `Tests/UI/test_workflows_updates_during_removal.py` sends an update on every event-loop step through each way of leaving, for each of the three panels, and checks that an update did land after the controls were gone. On dev e8c95f5b4e all nine cases failed with `NoMatches`; with the fix all nine pass. The file is on the UI pull-request lane (floor 3391 to 3392).
+
+**Runs** (2026-12-24, macOS, load 50-90):
+- The overlapping-requests, exit-fence and tab-storm tests pass. The two TASK-41501 removal tests timed out during set-up in one run and passed on a rerun.
+- Nine Workflows test files, branch against dev dec03fe2b7: 11 of 162 failed on the branch, 12 on dev. Five failed only on the branch. `test_raw_edits_reconcile_values_schema_and_summaries_without_synthetic_edits` fails on dev too when repeated: it reads the form one poll too early. The other four passed 3 of 3 repeats on both sides.
+- Both size-limit files, the UI lane census tests and `preflight.sh` pass.
+<!-- SECTION:NOTES:END -->
