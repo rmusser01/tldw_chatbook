@@ -393,17 +393,17 @@ _ISSUE_MESSAGES = {
 _CREDENTIAL_ROW_CAUSES = MappingProxyType(
     {
         "credential_keychain_unavailable": (
-            "No secure system keychain is available here: recovery mode runs without "
-            "one, as does a null or plaintext keyring backend. So the safety copy "
-            "cannot read or keep this value. The restore does not change the keychain "
-            "entry itself; only a later rollback could not bring this value back."
+            "No secure system keychain is available here, as is always so in a profile "
+            "that was restored separately. So the safety copy cannot read or keep "
+            "this value. The restore does not change the keychain entry itself; only "
+            "a later rollback could not bring this value back."
         ),
         "credential_missing": (
             "Nothing is stored for it in the keychain, so there is nothing to keep."
         ),
-        # Review r1: Replace reviews in recovery mode, which opens no secure
-        # keychain and cannot unlock settings encryption, so neither cause below
-        # promises a fix the user cannot make there.
+        # Review r1: recovery mode cannot unlock settings encryption, and Review
+        # reuses its findings while the plan is unchanged, so unlocking a keychain
+        # does not shorten the list. Neither cause below promises a fix there.
         "credential_unreadable": (
             "It could not be read: the keychain refused it, or what is stored is not "
             "in the expected form or no longer matches the setting that refers to "

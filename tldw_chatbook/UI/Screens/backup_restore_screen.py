@@ -2230,8 +2230,9 @@ class BackupRestoreScreen(Screen):
         area.display = True
         widgets = [
             Static(
-                # Review r1: Replace reviews in recovery mode, where none of
-                # these causes can be fixed, so the only way on is to check.
+                # Review r1: none of these causes can be fixed on this screen
+                # (Review does not read a keychain unlocked now), so the only way
+                # on here is to check.
                 "Before replacing anything, the safety copy was checked: it cannot "
                 "keep these credentials, and nothing has been changed yet. The "
                 "replacement goes ahead only once each one is checked: check each "

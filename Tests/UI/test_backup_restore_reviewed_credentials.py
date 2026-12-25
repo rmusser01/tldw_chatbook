@@ -131,8 +131,8 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             # credentials it applies to; no value.
             assert unavailable + " (credential_keychain_unavailable)" in texts
             assert missing + " (credential_missing)" in texts
-            # Review r1: Replace reviews in recovery mode, where no listed
-            # cause can be fixed, so nothing offers to fix one.
+            # Review r1: no listed cause can be fixed on this screen, so nothing
+            # offers to fix one.
             for text in (texts[0], issue_message("rollback_credential_review_required")):
                 assert "fix its cause" not in text and "goes ahead only once" in text
             plan_view = screen.query_one("#backup-restore-preview", Static)

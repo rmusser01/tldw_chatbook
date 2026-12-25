@@ -983,20 +983,25 @@ machine's own default profile.
   copies of the files that hold credentials, and the plan area shows
   "Checking which credentials the safety copy can keep…" while it does. The
   first Review can take a while on a large chat database (later Reviews of
-  the same plan reuse the result), and editing the form stops it. Replace
-  runs in recovery mode,
-  which never opens a secure system keychain, so keychain-held credentials
+  the same plan reuse the result), and editing the form stops it. Recovery
+  mode uses the same system keychain as normal Chatbook. If it has none it can
+  use, as in a profile that was restored separately, keychain-held credentials
   are listed under "No secure system keychain is available here…
   (credential_keychain_unavailable)": the safety copy cannot keep them, but
   the restore does not change the keychain entries themselves, so only a
-  later rollback could not bring those values back. None of the listed
-  causes can be fixed from recovery mode, so **Confirm reviewed restore**
+  later rollback could not bring those values back. A locked keychain shows
+  "It could not be read…" (`credential_unreadable`) instead. In both cases,
+  to keep the values, close Chatbook, set up or unlock the keychain, and start
+  the restore again. Do not unlock it between Review and Confirm: Review of the
+  same plan keeps its first result, but the safety copy reads the keychain
+  again and can then stop at `recovery_required`. None of the listed causes can
+  be fixed on this screen, so **Confirm reviewed restore**
   stays disabled until you tick each one ("Replace without: …") and choose
   **Review restore** again. A cause with several rows has **Check all N
-  listed under this cause**, which ticks them all; a fresh profile lists
-  about twenty under the keychain cause. If the list changes between two
-  reviews, ticks for credentials still listed are kept. When new rows
-  appear, Review shows `rollback_credential_review_required` until you tick
+  listed under this cause**, which ticks them all; without a keychain, a
+  fresh profile lists about twenty under the keychain cause. If the list
+  changes between two reviews, ticks for credentials still listed are kept.
+  When new rows appear, Review shows `rollback_credential_review_required` until you tick
   them and choose **Review restore** again. When rows only dropped out,
   Review shows `rollback_credential_review_changed`, and choosing **Review
   restore** again settles it. If Review says
