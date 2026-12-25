@@ -3356,7 +3356,7 @@ async def test_a_background_snapshot_lands_in_place_without_rebuilding_the_pane(
             (),
             0,
             True,
-            "Source summary unavailable.",
+            "Watchlists services unavailable; retry Watchlists later.",
             None,
         )
         for _ in range(200):

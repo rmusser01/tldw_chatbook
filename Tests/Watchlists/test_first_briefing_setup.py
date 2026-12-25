@@ -265,6 +265,7 @@ async def test_add_and_check_updates_a_guide_that_was_still_loading(monkeypatch)
     db = app.watchlist_bundle_service.db
     read_state = briefing_reader.read_watchlist_briefing_state
     hold, reading, release = (threading.Event() for _ in range(3))
+    before_refresh = []
 
     def slow_read(*args, **kwargs):
         state = read_state(*args, **kwargs)
@@ -289,6 +290,8 @@ async def test_add_and_check_updates_a_guide_that_was_still_loading(monkeypatch)
                     datetime.now(timezone.utc).isoformat(),
                 ),
             )
+        # The refresh after the check may publish before the test looks again.
+        before_refresh.append(screen._briefing_inputs)
         return {"status": "completed", "found_count": 1, "processed_count": 1}
 
     monkeypatch.setattr(briefing_reader, "read_watchlist_briefing_state", slow_read)
@@ -316,7 +319,7 @@ async def test_add_and_check_updates_a_guide_that_was_still_loading(monkeypatch)
                 lambda: reading.is_set() and not screen._checks_in_flight,
                 "check finished during the read",
             )
-            assert screen._briefing_inputs is None
+            assert before_refresh == [None]
             release.set()
             await _wait(
                 pilot,
