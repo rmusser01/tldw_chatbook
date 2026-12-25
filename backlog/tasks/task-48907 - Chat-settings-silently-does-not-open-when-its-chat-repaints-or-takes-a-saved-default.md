@@ -62,7 +62,7 @@ A product bug, fixed in the Console. The test was right and is unchanged.
 So a busy lock was not the cause: the five tries added on 2026-12-23 already cover it. With either of the first two forced, the original test now passes to its end.
 
 **Fix.**
-- `prepare_console_settings_context` compares the chat without its display revision and without the config source, and adds the message path, because a rolled-back message leaves the path with no payload change. If the same chat moved, it reads again, within the existing five tries. It does not start over once 15 s have passed, because one policy read may itself wait 30 s for a slow provider. A switched, closed or rebound chat is still refused.
+- `prepare_console_settings_context` compares the chat without its display revision and without the config source, and adds the message path, because a rolled-back message leaves the path with no payload change. If the same chat moved, it reads again, within the existing five tries. Once 15 s have passed it keeps the thinking policy it has instead of reading it again, because one such read may itself wait 30 s for a slow provider. A switched, closed or rebound chat is still refused.
 - `_open_console_settings` prepares first and reads the chat's settings afterwards, so a default taken meanwhile is what the dialog shows. A draft handed over from Switch model is still refused when the chat's settings move during the open; its opener already tells the user.
 - The context read may be kept when only a repaint happened under it, for this explicit open alone. The passive display memo keeps its exact rule.
 - The dialog gets the inputs that were read. Looking them up again failed during a stream, because the estimate folds the pending text and moves the display revision once more. The first version of this fix opened a dialog stuck on "Loading context…"; the live check found it, and the tests now cover it.
@@ -75,7 +75,7 @@ So a busy lock was not the cause: the five tries added on 2026-12-23 already cov
 
 **Known limits.**
 - A message added to the chat, a reply finishing, or a settings change while the model list loads is still refused without a message, as an existing test requires. So is an open whose chat keeps moving through all five tries.
-- The dialog's thinking policy can be one step old. If a reply's first continuation checkpoint is saved just after the policy read, the dialog shows "Auto" where the next open shows "Required". It is display only, and a dialog already open goes stale the same way.
+- The dialog's thinking policy can be one step old. If a reply's first continuation checkpoint is saved just after the policy read, or the chat changes during a policy read that runs past 15 s, the dialog can show "Auto" where the next open shows "Required". It is display only, and a dialog already open goes stale the same way.
 - A config save during the open can likewise leave the policy or the inherited context values on the old config until the next open.
 - Switch model's draft does not carry the settings revision it was made on, so a change between closing Switch model and the open starting is not noticed. That was already so.
 

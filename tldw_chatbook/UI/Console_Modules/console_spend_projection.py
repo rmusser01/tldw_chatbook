@@ -209,9 +209,9 @@ RETRY_MAX_DELAY = 5.0
 #: Reads one explicit Settings open may ask for before it gives up, whether the
 #: last one was refused or its chat changed under it.
 SETTINGS_WARM_TRIES = 5
-#: Seconds after which it no longer starts over for a changed chat. One policy
-#: read alone may wait 30 s for a slow provider, so five would keep the user's
-#: key press unanswered for minutes.
+#: Seconds after which it keeps the thinking policy it has, which is only shown,
+#: instead of reading it again for a changed chat. One read alone may wait 30 s
+#: for a slow provider, so five would leave the key press unanswered for minutes.
 SETTINGS_REREAD_SECONDS = 15.0
 #: TASK-38703: tokenizer preparations one projection keeps, one per (model,
 #: provider config key). The cost chip asks for the selected model and the
@@ -1927,7 +1927,7 @@ async def prepare_console_settings_context(
     )
     active = store.active_session_id
     held = key = policy = None
-    give_up = time.monotonic() + SETTINGS_REREAD_SECONDS
+    reread_until = time.monotonic() + SETTINGS_REREAD_SECONDS
 
     def chat_key() -> tuple | None:
         """The chat without repaints or config, neither of which is a new owner."""
@@ -1965,20 +1965,21 @@ async def prepare_console_settings_context(
     # own read) must not drop the open either while the same chat owns it.
     for _ in range(SETTINGS_WARM_TRIES):
         if policy is None or not current():
-            if key is not None and time.monotonic() > give_up:
-                return None
             key = chat_key()
             if not current():
                 return None
-            try:
-                policy = await controller.effective_thinking_history_policy_for_session(
-                    session_id
-                )
-            except KeyError:
-                if current():
-                    raise
-            if not current():
-                continue
+            if policy is None or time.monotonic() < reread_until:
+                try:
+                    policy = (
+                        await controller.effective_thinking_history_policy_for_session(
+                            session_id
+                        )
+                    )
+                except KeyError:
+                    if current():
+                        raise
+                if not current():
+                    continue
         ready = (
             reader is None
             or await (
