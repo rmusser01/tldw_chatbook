@@ -1362,32 +1362,6 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
 
         line = self.hover_line if self.hover_line >= 0 else self.cursor_line
         node = self.get_node_at_line(line)
-        tooltip_plain = getattr(self.tooltip, "plain", self.tooltip)
-        if (
-            self.hover_line >= 0
-            and self.tooltip is not None
-            and (
-                node is None
-                or node.data is None
-                or (
-                    " · ".join(
-                        part
-                        for part in (
-                            node.data.raw_label,
-                            node.data.action_summary,
-                            "m: conversation actions",
-                        )
-                        if part
-                    )
-                    if node.data.kind == "conversation"
-                    else node.data.raw_label
-                )
-                != tooltip_plain
-            )
-        ):
-            self.hover_line = -1
-            line = self.cursor_line
-            node = self.get_node_at_line(line)
         data = node.data if node is not None else None
         label = node.label if node is not None else ""
         memo_key = (

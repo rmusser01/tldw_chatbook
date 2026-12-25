@@ -1,0 +1,58 @@
+---
+id: TASK-48992
+title: Fix workspace tree hover and the stale Console menu and hover tests
+status: In Progress
+assignee:
+  - '@claude'
+created_date: '2026-12-24 22:20'
+labels:
+  - tests
+  - console
+dependencies: []
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+`Tests/UI/test_console_workspace_action_menu.py` and `Tests/UI/test_console_rail_reflow_hover_budget.py` cannot run on dev: their Console tests fail in setup. Once they run, six tests fail. No PR or dev lane names either file, so nobody saw it. One of the causes is a real bug: hovering a row in the Workspaces tree does nothing while the cursor is on a chat.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 Both files pass on dev with a scratch profile
+- [x] #2 Each of the six failures is traced to a cause and to the change behind it
+- [x] #3 With the cursor on a chat, moving the pointer over another tree row highlights that row, and the tooltip never describes a different row
+- [x] #4 No assertion is dropped without a reason, no sleep is added and no limit is raised
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add the `bootstrap_profile` marker and reproduce the six failures.
+2. Trace each to its cause, with a probe where reading is not enough.
+3. Update stale expectations; fix the app where it is wrong, with a real-pointer regression test.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Both files got the `bootstrap_profile` marker (the TASK-45911 class). The six failures had four causes.
+
+| Failing test | Cause | Fix |
+|---|---|---|
+| `test_tree_rows_paint_distinct_right_edge_affordances` | Stale. d6e2a46384 (PR #2725) replaced the chat row's `*` with a state icon in a four-cell slot | Expect `(edge - 4, edge)` and 💬, as `test_console_workspace_tree.py` already does |
+| `test_tree_chat_row_opens_the_shared_conversation_menu` | Stale. The same commit added "Mark as unread" as the second item | Pin the first three items |
+| `test_escape_focus_restore_keeps_two_row_workspace_tree_visible` | Test race. It set `tree.styles.height = 2`, but the rail sizes the tree from its rows | Give the tree two real rows. `*` became 💬 here too |
+| The three hover tests | The section has started collapsed since 7cfe6b21c2, and then the app bug below | Open the section first; fix the app |
+
+**The height race.** The override held when the test was written (6bfaa204b9) and still holds if the rail's last sizing pass runs before it. One forced `request_allocation_reconcile()` after it turns 2 into 7. Nothing in the app sets that height from outside, so this is not an app bug.
+
+**The app bug.** `ConsoleWorkspaceTree._update_tooltip` dropped the hover whenever the tooltip on show belonged to another row. That is always so when the pointer moves between rows that have tooltips. fe73f5abaa added the check for truncated labels; d6e2a46384 then gave every chat row a tooltip. Seen with real pointer moves in the mounted Console: with the cursor on chat 0, no other row could be hovered, and over chat 2 the tooltip still read "Alpha conversation 0". With the cursor on a workspace row, moving from one chat to the next lost the first move.
+
+The check is deleted. It was meant for rows that change under a still pointer. `sync_projection`, expand and collapse, local scrolling and the rail's reflow check each clear the hover for that themselves, and the existing tests for the first four still pass without it.
+
+**Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The new pointer test fails on the old code with `hover_line` -1.
+
+**Changed files:** `Widgets/Console/console_workspace_tree.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (new pointer test), and the tree's hover line in the User Guide.
+<!-- SECTION:NOTES:END -->
