@@ -2221,22 +2221,21 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         return False, "Stage local Watchlists context in Console."
 
     def _build_tree_pane(self) -> WatchlistTree:
-        """Build the LEFT_RAIL-region content: the watchlist tree.
+        """Build a new watchlist tree for the left rail, seeded from the screen.
 
-        A factory, not an instance: collapsing or expanding the left rail
-        swaps its widget for a freshly built one, and a widget instance can
-        only be mounted once (see the factory note on
-        `WatchlistsWorkbench.__init__`).
-
-        Seeds `expanded`/`active_tag` from screen state (whole-branch review,
-        Finding 2) the same way `_build_detail_pane` seeds the panes' rows
-        and `_build_inspector_pane` seeds scope and breadcrumbs -- otherwise
-        the rail collapses on every section switch. Seeds `active_scope`
-        from `tree_scope` for the same reason (task-876): a section switch
-        or rail toggle rebuilds a brand new `WatchlistTree`, and without
-        this the selection highlight would reset to nothing every time,
-        even though the scope itself survived on the screen.
+        A factory: a widget can be mounted only once. The mounted tree's own
+        changes are read first, as their messages may still be on the way here;
+        an unchanged tree may be older than the screen's copy (TASK-48460).
         """
+        for shown in self.query("#wl-tree").results(WatchlistTree):
+            changed = shown.user_view
+            self._tree_active_tag = changed.get("active_tag", self._tree_active_tag)
+            self._tree_expanded_watchlist_ids = changed.get(
+                "expanded", self._tree_expanded_watchlist_ids
+            )
+            self._tree_expanded_root_kinds = changed.get(
+                "expanded_root_kinds", self._tree_expanded_root_kinds
+            )
         inputs = self._rail_inputs()
         recovering = inputs[0]
         view = dict(zip(self._RAIL_VIEW, self._rail_view(recovering), strict=True))
