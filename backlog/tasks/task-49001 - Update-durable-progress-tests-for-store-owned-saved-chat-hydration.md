@@ -1,7 +1,7 @@
 ---
 id: TASK-49001
 title: Update durable progress tests for store-owned saved chat hydration
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25 15:45'
@@ -23,7 +23,7 @@ Two cases of `test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_
 - [x] #1 For each of the two cases it is shown whether the test or the app was wrong
 - [x] #2 The cancelled hydration case checks that disposing the runtime waits for the physical read, and fails when that wait is removed
 - [x] #3 The rollback case checks that the rollback by the restore's creator succeeds
-- [ ] #4 Every case in `Tests/UI/test_console_durable_progress.py` passes, with no sleep added and no limit raised
+- [x] #4 Every case in `Tests/UI/test_console_durable_progress.py` passes, with no sleep added and no limit raised
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,10 +42,11 @@ Both tests were out of date; the app is right. Only `Tests/UI/test_console_durab
 
 - **`cancelled_hydration_dispose`**: the test expected a cancelled `hydrate_console_session` to stay alive until its physical read ended. A caller now only observes a task the store owns, so cancelling it ends its wait at once. Returning early is safe because `ConsoleRuntime.dispose` awaits `close_saved_session_operations` before its deadline starts, then shuts the store's executor down with `wait=True`, and app quit awaits the runtime before it retires database handles. The old assertion is replaced by three: the caller is cancelled, the store's task is still running, and the read has not finished.
 - **`restore_rollback_dispose`**: the test rolled back a restore it had no right to. A restore without a `cleanup_owner` is published at once, and only the creator of an unpublished one may roll it back. The test now passes the owner, checks the result, and checks that the same call without the owner is refused. Every rollback call in the app passes its owner or operation.
-- All three hydration cases now check that the read and the store's task are done when the drain returns, and that the half-loaded chat is gone. The sample is taken at the drain because later disposal steps wait for the same read and would hide a missing drain.
+- All three hydration cases now check that the read and the store's task are done when the drain returns, that the half-loaded chat is gone, and that disposal raised nothing; the saved case used to ignore an error from disposal. The sample is taken at the drain because later disposal steps wait for the same read and would hide a missing drain.
 
 Evidence:
 - The two failures were read from CI job 160023892236, whose test file and saved-chat, store and runtime sources are identical to this branch's base.
-- Negative controls, run on the throwaway copy below: with the drain disabled the check reads `[(False, False)]` (cancelled and saved hydration cases), and with the call removed it reads `[]` (cancelled case).
-- Local runs used a throwaway copy with longer time windows, because the Mac was too loaded (load average about 95) for the test's 1.2 s writer window. The unchanged windows are checked by CI on the PR.
+- Negative controls, run on the throwaway copy below: with the drain disabled the check reads `[(False, False)]` (cancelled and saved hydration cases), and with the call removed it reads `[]` (cancelled case). With disposal made to raise, the saved case fails.
+- Local runs used a throwaway copy with longer time windows, because the Mac was too loaded (load average about 95) for the test's 1.2 s writer window. All 23 cases passed there.
+- CI ran the real file with its original time limits in job 160185308083 (`758fcd7483` merged into `b1fa51f79b`): 23 passed in 199.79 s. The check for errors from disposal in the saved case was added after that run; the three hydration cases passed with it on the throwaway copy.
 <!-- SECTION:NOTES:END -->

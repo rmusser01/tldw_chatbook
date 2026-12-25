@@ -706,6 +706,7 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                     else:
                         result = await closing
                         if close_while_waiting in hydration_modes:
+                            assert result[1] is None
                             assert drained_at_dispose == [(True, True)]
                             assert all(
                                 loaded.persisted_conversation_id != target_saved
@@ -716,7 +717,6 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                             "physical_cancelled_hydration_dispose",
                         }:
                             assert isinstance(result[0], asyncio.CancelledError)
-                            assert result[1] is None
                         if close_while_waiting == "replacement_dispose":
                             assert isinstance(result[0], MessageError)
                             assert result[0].code == "unavailable"
