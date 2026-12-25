@@ -298,6 +298,17 @@ def _run_child(
         TLDW_TEST_MODE="1",
         TLDW_DISABLE_CONFIG_WATCH="1",
     )
+    # A worktree borrows the main checkout's venv, which finds that checkout's
+    # core package. The child must import this checkout's (TASK-49052).
+    environment["PYTHONPATH"] = os.pathsep.join(
+        filter(
+            None,
+            (
+                str(test_root / "packages/tldw_profile_core/src"),
+                environment.get("PYTHONPATH"),
+            ),
+        )
+    )
     cwd = test_root
     if installed_package is not None:
         installed = Path(installed_package).resolve()
