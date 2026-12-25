@@ -256,6 +256,7 @@ class AgentsSettingsPanel(Vertical):
         self._endpoint_prober = endpoint_prober
         self._syncing_prereqs = False
         self._quick_last_autofill_model = ""
+        self._pending_delete_id: str | None = None
         from tldw_chatbook.Agents.code_review_models import ReviewTeam
 
         self._review_team = self._saved_review_team = ReviewTeam()
@@ -297,11 +298,24 @@ class AgentsSettingsPanel(Vertical):
             )
             return
         yield Static(
-            "Named sub-agents (agent_runs.db) & routing (config.toml [agents]). "
-            "Plain chat spawns them only with Full agent tools on (below or "
-            "Tool gates), or for one turn that names a skill.",
+            "Named sub-agents & local worker routing. Plain chat spawns them "
+            "only with Full agent tools on (toggle below or Tool gates), or "
+            "for one turn that names a skill.",
             classes="settings-detail-row",
+            markup=False,
         )
+        yield Static(
+            "",
+            id="agents-readiness-banner",
+            classes="settings-detail-row",
+            markup=False,
+        )
+        with Horizontal(id="agents-section-nav", classes="settings-input-row"):
+            yield Button("Routing", id="agents-jump-routing-button", compact=True)
+            yield Button("Presets", id="agents-jump-presets-button", compact=True)
+            yield Button(
+                "Review Team", id="agents-jump-review-button", compact=True
+            )
         yield ListView(id="agents-definition-list")
         with VerticalScroll(id="agents-form"):
             with Horizontal(classes="settings-input-row"):
@@ -377,91 +391,17 @@ class AgentsSettingsPanel(Vertical):
                     classes="settings-detail-row",
                     markup=False,
                 )
-            with Horizontal(classes="settings-input-row agents-field-row"):
-                yield Static("Name", classes="settings-input-label")
-                yield Input(
-                    placeholder="researcher (lowercase slug)",
-                    id="agents-name-input",
-                    classes="settings-compact-input",
-                )
-            with Horizontal(classes="settings-input-row agents-field-row"):
-                yield Static("Description", classes="settings-input-label")
-                yield Input(
-                    placeholder="One line the supervisor reads (max 200 chars)",
-                    id="agents-description-input",
-                    classes="settings-compact-input",
-                )
             yield Static(
-                "Instructions (appended to the sub-agent prompt)",
-                classes="settings-input-label",
+                "Sub-agent routing",
+                id="agents-routing-heading",
+                classes="form-section-title",
+                markup=False,
             )
-            yield TextArea(id="agents-instructions-area", classes="agents-area")
-            with Horizontal(classes="settings-input-row agents-field-row"):
-                yield Static("Model override", classes="settings-input-label")
-                yield Input(
-                    placeholder="empty = provider's configured model (or parent)",
-                    id="agents-model-input",
-                    classes="settings-compact-input",
-                )
-            with Horizontal(classes="settings-input-row settings-select-row"):
-                yield Static("Provider", classes="settings-input-label")
-                yield Select(
-                    self._provider_select_options(),
-                    value=Select.NULL,
-                    prompt=INHERIT_PARENT_PROMPT,
-                    allow_blank=True,
-                    compact=True,
-                    id="agents-provider-select",
-                    classes="settings-compact-select",
-                )
             yield Static(
-                "Params (one key = value per line; empty = inherit the resolved stack)",
-                classes="settings-input-label",
-            )
-            yield TextArea(id="agents-params-area")
-            yield Static(
-                "Fallback models (one provider/model per line, at most 8; empty = off). "
-                "Used only before any proposed tool activity; continued children keep their active target.",
-                classes="settings-input-label",
-            )
-            yield TextArea(id="agents-fallback-models-area", classes="agents-area")
-            with Horizontal(classes="settings-input-row agents-field-row"):
-                yield Static("Child time cap (seconds)", classes="settings-input-label")
-                yield Input(
-                    placeholder="empty = existing child limit",
-                    id="agents-wall-seconds-input",
-                    classes="settings-compact-input",
-                )
-            with Horizontal(classes="settings-input-row agents-field-row"):
-                yield Static(
-                    "Tools (comma-separated; empty = inherit all; names "
-                    "only narrow, never grant)",
-                    classes="settings-input-label",
-                )
-                yield Input(id="agents-tools-input", classes="settings-compact-input")
-            with Horizontal(classes="settings-input-row agents-enabled-row"):
-                yield Static("Enabled", classes="settings-input-label")
-                yield Switch(value=True, id="agents-enabled-switch")
-            with Horizontal(
-                classes="settings-input-row settings-select-row agents-preset-row"
-            ):
-                yield Static("Preset", classes="settings-input-label")
-                yield Select(
-                    [(preset.name, preset.name) for preset in AGENT_PRESETS],
-                    value=AGENT_PRESETS[0].name,
-                    allow_blank=False,
-                    id="agents-preset-select",
-                    classes="settings-compact-select",
-                )
-                yield Button("Load preset", id="agents-load-preset-button")
-            with Horizontal(classes="settings-input-row"):
-                yield Button("New", id="agents-new-button")
-                yield Button("Save", variant="primary", id="agents-save-button")
-                yield Button("Delete", variant="error", id="agents-delete-button")
-            yield Static(
-                "Routing — sub-agent defaults and spawn-override policy "
-                "(stored in config.toml [agents], applied at spawn)",
+                "Default provider/model and ad-hoc override policy applied when "
+                "the orchestrator spawns a sub-agent.",
                 classes="settings-detail-row",
+                markup=False,
             )
             with Horizontal(classes="settings-input-row settings-select-row"):
                 yield Static("Default provider", classes="settings-input-label")
@@ -487,12 +427,16 @@ class AgentsSettingsPanel(Vertical):
                 )
                 yield StateCheckbox(value=False, id="agents-override-enabled-checkbox")
             yield Static(
-                "Override allowlist (one per line: provider or provider/model-glob)",
+                "Override allowlist (one per line: provider or provider/model-glob, e.g. ollama/qwen3*)",
                 classes="settings-input-label",
+                markup=False,
             )
             yield TextArea(id="agents-override-allowlist-area")
             yield Static(
-                "", id="agents-allowlist-warning", classes="settings-detail-row"
+                "",
+                id="agents-allowlist-warning",
+                classes="settings-detail-row",
+                markup=False,
             )
             with Horizontal(classes="settings-input-row agents-field-row"):
                 yield Static(
@@ -522,8 +466,109 @@ class AgentsSettingsPanel(Vertical):
                 yield Button(
                     "Check live endpoints", id="agents-probe-routing-button"
                 )
-            yield Static("", id="agents-routing-report", classes="settings-detail-row")
-            yield Static("Code review team", classes="form-section-title")
+            yield Static(
+                "",
+                id="agents-routing-report",
+                classes="settings-detail-row",
+                markup=False,
+            )
+            yield Static(
+                "Named sub-agent presets",
+                id="agents-presets-heading",
+                classes="form-section-title",
+                markup=False,
+            )
+            with Horizontal(classes="settings-input-row agents-field-row"):
+                yield Static("Name", classes="settings-input-label")
+                yield Input(
+                    placeholder="researcher (lowercase slug)",
+                    id="agents-name-input",
+                    classes="settings-compact-input",
+                )
+            with Horizontal(classes="settings-input-row agents-field-row"):
+                yield Static("Description", classes="settings-input-label")
+                yield Input(
+                    placeholder="One line the supervisor reads (max 200 chars)",
+                    id="agents-description-input",
+                    classes="settings-compact-input",
+                )
+            yield Static(
+                "Instructions (appended to the sub-agent prompt)",
+                classes="settings-input-label",
+            )
+            yield TextArea(id="agents-instructions-area", classes="agents-area")
+            with Horizontal(classes="settings-input-row settings-select-row"):
+                yield Static("Provider", classes="settings-input-label")
+                yield Select(
+                    self._provider_select_options(),
+                    value=Select.NULL,
+                    prompt=INHERIT_PARENT_PROMPT,
+                    allow_blank=True,
+                    compact=True,
+                    id="agents-provider-select",
+                    classes="settings-compact-select",
+                )
+            with Horizontal(classes="settings-input-row agents-field-row"):
+                yield Static("Model override", classes="settings-input-label")
+                yield Input(
+                    placeholder="empty = provider's configured model (or parent)",
+                    id="agents-model-input",
+                    classes="settings-compact-input",
+                )
+            yield Static(
+                "Params (one key = value per line; empty = inherit the resolved stack)",
+                classes="settings-input-label",
+            )
+            yield TextArea(id="agents-params-area")
+            yield Static(
+                "Fallback models (one provider/model per line, at most 8; empty = off). "
+                "Used only before any proposed tool activity; continued children keep their active target.",
+                classes="settings-input-label",
+            )
+            yield TextArea(id="agents-fallback-models-area", classes="agents-area")
+            with Horizontal(classes="settings-input-row agents-field-row"):
+                yield Static("Child time cap (seconds)", classes="settings-input-label")
+                yield Input(
+                    placeholder="empty = existing child limit",
+                    id="agents-wall-seconds-input",
+                    classes="settings-compact-input",
+                )
+            with Horizontal(classes="settings-input-row agents-field-row"):
+                yield Static(
+                    "Tools (comma-separated; empty = inherit all; names "
+                    "only narrow, never grant)",
+                    classes="settings-input-label",
+                )
+                yield Input(
+                    placeholder="empty = inherit all (e.g. fs_read, fs_write, fs_edit, fs_glob, fs_grep)",
+                    id="agents-tools-input",
+                    classes="settings-compact-input",
+                )
+            with Horizontal(classes="settings-input-row agents-enabled-row"):
+                yield Static("Enabled", classes="settings-input-label")
+                yield Switch(value=True, id="agents-enabled-switch")
+            with Horizontal(
+                classes="settings-input-row settings-select-row agents-preset-row"
+            ):
+                yield Static("Preset", classes="settings-input-label")
+                yield Select(
+                    [(preset.name, preset.name) for preset in AGENT_PRESETS],
+                    value=AGENT_PRESETS[0].name,
+                    allow_blank=False,
+                    id="agents-preset-select",
+                    classes="settings-compact-select",
+                )
+                yield Button("Load preset", id="agents-load-preset-button")
+            with Horizontal(classes="settings-input-row"):
+                yield Button("New", id="agents-new-button")
+                yield Button("Save", variant="primary", id="agents-save-button")
+                yield Button("Delete", variant="error", id="agents-delete-button")
+            yield Static(
+                "Code review team",
+                id="agents-review-team-heading",
+                classes="form-section-title",
+                markup=False,
+            )
             yield Static(
                 "Ordered reviewers and optional focuses; destinations belong to presets. "
                 "Save team applies on the next review. Run-only overrides never change these defaults.",
@@ -595,13 +640,36 @@ class AgentsSettingsPanel(Vertical):
         config = getattr(self._app_instance, "app_config", None)
         return config if isinstance(config, Mapping) else {}
 
+    def _provider_is_configured(self, provider: str) -> bool:
+        """Return whether ``provider`` has a saved key, custom endpoint, or explicit model."""
+        app_config = self._app_config()
+        if not app_config:
+            return False
+        if split_custom_endpoint_id(provider):
+            return entry_for(app_config, provider) is not None
+        api_settings = app_config.get("api_settings")
+        if not isinstance(api_settings, Mapping):
+            return False
+        key = provider_config_key(provider)
+        section = api_settings.get(key) or api_settings.get(provider)
+        if not isinstance(section, Mapping):
+            return False
+        if str(section.get("api_key") or "").strip():
+            return True
+        record = RECORDS_BY_KEY.get(provider) or RECORDS_BY_KEY.get(key)
+        if record is not None and record.classification == "local":
+            return bool(str(section.get("model") or "").strip())
+        return False
+
     def _provider_select_options(self) -> list[tuple[str, str]]:
-        """Build provider Select options with friendly grouped labels while
-        preserving every exact provider id value (ADR-343/147)."""
+        """Build provider Select options with configured/local targets prioritized
+        first while preserving every exact provider id value (ADR-343/147)."""
         raw_options = build_console_provider_options(
             {}, app_config=self._app_config()
         )
         custom_entries: list[tuple[str, str]] = []
+        configured_local_entries: list[tuple[str, str]] = []
+        configured_cloud_entries: list[tuple[str, str]] = []
         local_entries: list[tuple[str, str]] = []
         cloud_entries: list[tuple[str, str]] = []
         legacy_entries: list[tuple[str, str]] = []
@@ -619,13 +687,27 @@ class AgentsSettingsPanel(Vertical):
                 if display and display.lower() != value.lower()
                 else (display or value)
             )
+            is_configured = self._provider_is_configured(value)
             if value in _LEGACY_LOCAL_ALIAS_KEYS:
                 legacy_entries.append((f"{display} ({value}, alias)", value))
             elif record is not None and record.classification == "local":
-                local_entries.append((label, value))
+                if is_configured:
+                    configured_local_entries.append((label, value))
+                else:
+                    local_entries.append((label, value))
             else:
-                cloud_entries.append((label, value))
-        return [*custom_entries, *local_entries, *cloud_entries, *legacy_entries]
+                if is_configured:
+                    configured_cloud_entries.append((label, value))
+                else:
+                    cloud_entries.append((label, value))
+        return [
+            *custom_entries,
+            *configured_local_entries,
+            *configured_cloud_entries,
+            *local_entries,
+            *cloud_entries,
+            *legacy_entries,
+        ]
 
     def _quick_local_provider_options(self) -> list[tuple[str, str]]:
         """Local and custom-endpoint options ordered for the quick-setup picker."""
@@ -698,10 +780,77 @@ class AgentsSettingsPanel(Vertical):
         gate_copy = (
             "Full agent tools: On (sub-agents offered in Console)"
             if full_tools
-            else "Full agent tools: Off — sub-agents are NOT offered in Console until enabled below"
+            else "Full agent tools: Off — sub-agents are NOT offered in Console until enabled"
         )
         self.query_one("#agents-prerequisites-summary", Static).update(
-            f"{gate_copy} · Helpers/run: {helpers_per_run} · Concurrent: {max_live}"
+            f"{gate_copy} · Per turn: {helpers_per_run} · Concurrent: {max_live}"
+        )
+        self._refresh_readiness_banner(full_tools)
+
+    def _refresh_readiness_banner(self, full_tools: bool | None = None) -> None:
+        """Render a 3-point Orchestrator / Workers / Workspace readiness strip."""
+        if not self.is_attached or self._pruning:
+            return
+        try:
+            banner = self.query_one("#agents-readiness-banner", Static)
+        except Exception:
+            return
+        app_config = self._app_config()
+        if full_tools is None:
+            full_tools = self._read_full_agent_tools()
+
+        # 1. Orchestrator (active chat default)
+        chat_defaults = app_config.get("chat_defaults")
+        orch_provider = (
+            str(chat_defaults.get("provider") or "").strip()
+            if isinstance(chat_defaults, Mapping)
+            else ""
+        ) or str(app_config.get("default_api_endpoint") or "").strip()
+        orch_model = (
+            str(chat_defaults.get("model") or "").strip()
+            if isinstance(chat_defaults, Mapping)
+            else ""
+        )
+        if orch_provider and orch_model:
+            orch_text = f"{orch_provider}/{orch_model}"
+        elif orch_provider:
+            orch_text = orch_provider
+        else:
+            orch_text = "active Console model"
+
+        # 2. Local / sub-agent worker default
+        agents_cfg = app_config.get("agents")
+        agents_map = agents_cfg if isinstance(agents_cfg, Mapping) else {}
+        def_provider = str(agents_map.get("subagent_default_provider") or "").strip()
+        def_model = str(agents_map.get("subagent_default_model") or "").strip()
+        if not full_tools:
+            workers_text = "Off (enable Full agent tools)"
+        elif def_provider and def_model:
+            workers_text = f"{def_provider}/{def_model}"
+        elif def_provider:
+            workers_text = f"{def_provider} (default model)"
+        else:
+            workers_text = "inherit orchestrator"
+
+        # 3. Workspace write authority hint
+        ws_name = ""
+        ws_folders = 0
+        ws_mgr = getattr(self._app_instance, "workspace_manager", None)
+        if ws_mgr is not None:
+            active_ws = getattr(ws_mgr, "active_workspace", None)
+            if active_ws is not None:
+                ws_name = str(getattr(active_ws, "name", "") or "").strip()
+                bindings = getattr(active_ws, "folder_bindings", None) or ()
+                ws_folders = len(bindings)
+        if ws_name and ws_folders > 0:
+            ws_text = f"{ws_name} ({ws_folders} folder{'s' if ws_folders != 1 else ''})"
+        elif ws_name:
+            ws_text = f"{ws_name} (scratch only — bind a folder for repo edits)"
+        else:
+            ws_text = "Default (temporary scratch — bind a workspace folder for repo edits)"
+
+        banner.update(
+            f"Readiness · Orchestrator: {orch_text} · Workers: {workers_text} · Workspace: {ws_text}"
         )
 
     def _persist_full_agent_tools(self, enabled: bool) -> bool:
@@ -798,6 +947,7 @@ class AgentsSettingsPanel(Vertical):
         row = next((r for r in self._rows if r["id"] == definition_id), None)
         if row is None:
             return
+        self._reset_delete_confirm()
         self._selected_id = definition_id
         self.query_one("#agents-name-input", Input).value = row["name"]
         self.query_one("#agents-description-input", Input).value = row["description"]
@@ -880,6 +1030,21 @@ class AgentsSettingsPanel(Vertical):
             model_input.placeholder = f"enter model id for {provider}"
 
     async def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "agents-jump-routing-button":
+            self.query_one("#agents-routing-heading").scroll_visible(
+                top=True, animate=False
+            )
+            return
+        if event.button.id == "agents-jump-presets-button":
+            self.query_one("#agents-presets-heading").scroll_visible(
+                top=True, animate=False
+            )
+            return
+        if event.button.id == "agents-jump-review-button":
+            self.query_one("#agents-review-team-heading").scroll_visible(
+                top=True, animate=False
+            )
+            return
         if event.button.id == "agents-new-button":
             self._clear_form()
         elif event.button.id == "agents-load-preset-button":
@@ -912,7 +1077,15 @@ class AgentsSettingsPanel(Vertical):
         elif event.button.id and event.button.id.startswith("agents-review-"):
             await self._edit_review_team(event.button.id.removeprefix("agents-review-"))
 
+    def _reset_delete_confirm(self) -> None:
+        self._pending_delete_id = None
+        try:
+            self.query_one("#agents-delete-button", Button).label = "Delete"
+        except Exception:
+            pass
+
     def _clear_form(self) -> None:
+        self._reset_delete_confirm()
         self._selected_id = None
         self.query_one("#agents-name-input", Input).value = ""
         self.query_one("#agents-description-input", Input).value = ""
@@ -928,6 +1101,7 @@ class AgentsSettingsPanel(Vertical):
         self._set_status("")
 
     def _load_preset(self, preset: AgentDefinition) -> None:
+        self._reset_delete_confirm()
         self._selected_id = None
         name_input = self.query_one("#agents-name-input", Input)
         name_input.value = preset.name
@@ -1012,6 +1186,7 @@ class AgentsSettingsPanel(Vertical):
                 self._runs_db.create_agent_definition(defn)
             else:
                 self._runs_db.update_agent_definition(self._selected_id, defn)
+            self._reset_delete_confirm()
         except (ValueError, sqlite3.Error) as exc:
             # A locked/corrupt agent_runs.db must surface as a status-line
             # message, not an uncaught exception that would crash the
@@ -1348,7 +1523,9 @@ class AgentsSettingsPanel(Vertical):
                 if parsed_live < 1:
                     raise ValueError
             except ValueError:
-                return "Max concurrent sub-agents must be an integer >= 1."
+                msg = "Max concurrent sub-agents must be an integer >= 1."
+                warning.update(msg)
+                return msg
             values["max_live_subagents"] = parsed_live
         raw_child_wall = self.query_one(
             "#agents-child-wall-seconds-input", Input
@@ -1359,7 +1536,9 @@ class AgentsSettingsPanel(Vertical):
                 if not (parsed_wall > 0.0 and parsed_wall < float("inf")):
                     raise ValueError
             except ValueError:
-                return "Sub-agent wall-clock cap (s) must be a positive number."
+                msg = "Sub-agent wall-clock cap (s) must be a positive number."
+                warning.update(msg)
+                return msg
             values["child_max_wall_seconds"] = parsed_wall
         if not problems:
             values["spawn_override_allowlist"] = entries
@@ -1488,7 +1667,18 @@ class AgentsSettingsPanel(Vertical):
             "in Console (Alt+M) and bind a writable workspace folder for repo edits."
         )
         quick_status.update(summary)
-        self._set_status(summary)
+        self._set_status(
+            f"Quick setup applied: {provider} / {model} (Full agent tools On{preset_note})."
+        )
+        if self._endpoint_prober is not None or isinstance(
+            self._app_config().get("general"), Mapping
+        ):
+            self.run_worker(
+                self._probe_live_endpoints(),
+                name="agents-routing-probe",
+                group="agents-routing-probe",
+                exclusive=True,
+            )
 
     # -- "Test routing" dry-run --------------------------------------------
     def _test_routing(self) -> None:
@@ -1535,7 +1725,7 @@ class AgentsSettingsPanel(Vertical):
             return f"{label} -> [{exc.code}] ({exc.level}) {exc}"
         if target.source == "inherit" and not target.provider:
             return f"{label} -> (inherit) parent's endpoint is resolved at spawn"
-        return f"{label} -> {target.provider} / {target.model} — ready"
+        return f"{label} -> {target.provider} / {target.model} — configured (unverified)"
 
     @staticmethod
     async def _default_probe_endpoint(provider: str, base_url: str) -> tuple[bool, str]:
@@ -1641,9 +1831,24 @@ class AgentsSettingsPanel(Vertical):
         if self._selected_id is None:
             self._set_status("Select a definition to delete.")
             return
+        if self._pending_delete_id != self._selected_id:
+            self._pending_delete_id = self._selected_id
+            row = next((r for r in self._rows if r["id"] == self._selected_id), None)
+            name = row["name"] if row is not None else "selected preset"
+            try:
+                btn = self.query_one("#agents-delete-button", Button)
+                btn.label = "Confirm delete"
+                btn.scroll_visible(animate=False)
+            except Exception:
+                pass
+            self._set_status(
+                f"Click 'Confirm delete' again to remove '{name}', or click New to cancel."
+            )
+            return
         try:
             self._runs_db.soft_delete_agent_definition(self._selected_id)
         except (ValueError, sqlite3.Error) as exc:
+            self._reset_delete_confirm()
             self._set_status(str(exc))
             return
         self._clear_form()

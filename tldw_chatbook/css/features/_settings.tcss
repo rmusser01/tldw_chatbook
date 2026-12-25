@@ -808,6 +808,11 @@ Button.settings-category-group-toggle:focus {
 
 /* Keep the preset list bounded on short terminals (80x24) so the scrollable
    routing & preset form retains usable rows. */
+#agents-section-nav {
+    height: auto;
+    margin: $ds-space-0;
+}
+
 #agents-definition-list {
     height: auto;
     max-height: $ds-size-4;

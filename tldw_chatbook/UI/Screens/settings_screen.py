@@ -6619,6 +6619,7 @@ class SettingsScreen(BaseAppScreen):
                 (
                     SettingsCategoryId.OVERVIEW,
                     SettingsCategoryId.PROVIDERS_MODELS,
+                    SettingsCategoryId.AGENTS,
                     SettingsCategoryId.WEB_SEARCH,
                     SettingsCategoryId.SPEECH_TTS,
                 ),
@@ -6639,7 +6640,6 @@ class SettingsScreen(BaseAppScreen):
                     SettingsCategoryId.WORKSPACES,
                     SettingsCategoryId.TOOL_PROFILES,
                     SettingsCategoryId.TOOLS,
-                    SettingsCategoryId.AGENTS,
                     SettingsCategoryId.PRIVACY_SECURITY,
                     SettingsCategoryId.NETWORK,
                     SettingsCategoryId.PERSONAL_CONTEXT,

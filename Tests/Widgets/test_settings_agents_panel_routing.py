@@ -232,7 +232,7 @@ async def test_test_routing_reports_readiness(runs_db, isolated_config):
         report = _static_text(panel.query_one("#agents-routing-report", Static))
     lines = report.splitlines()
     alpha_line = next(line for line in lines if line.startswith("alpha"))
-    assert alpha_line == "alpha -> custom-ep:qwen-local / qwen3.8-27b — ready"
+    assert alpha_line == "alpha -> custom-ep:qwen-local / qwen3.8-27b — configured (unverified)"
     beta_line = next(line for line in lines if line.startswith("beta"))
     assert "[unknown_endpoint_slug] (preset)" in beta_line
     # The configured default is always reported too (nothing configured here).
@@ -383,7 +383,7 @@ async def test_quick_local_worker_setup_wires_routing_tools_and_implementer_pres
         assert "llama_cpp / llama-3-8b" in quick_status
         assert "Full agent tools On" in quick_status
         report = _static_text(panel.query_one("#agents-routing-report", Static))
-        assert "implementer -> llama_cpp / llama-3-8b — ready" in report
+        assert "implementer -> llama_cpp / llama-3-8b — configured (unverified)" in report
     raw = tomllib.loads(isolated_config.read_text())
     assert raw["agents"]["subagent_default_provider"] == "llama_cpp"
     assert raw["agents"]["subagent_default_model"] == "llama-3-8b"
@@ -512,3 +512,74 @@ async def test_agents_form_remains_usable_at_80x24(runs_db, isolated_config):
         await pilot.pause()
         form = panel.query_one("#agents-form")
         assert form.region.height >= 5
+
+
+@pytest.mark.asyncio
+async def test_nng_ux_layout_readiness_banner_field_order_and_inline_validation(
+    runs_db, isolated_config
+):
+    """Verify NN/g UX upgrades: readiness banner, Routing above Presets, Provider above Model,
+    example tools placeholder, inline routing validation, and two-step delete safeguard."""
+    seeded_id = runs_db.create_agent_definition(
+        AgentDefinition(name="helper", instructions="Help.")
+    )
+    app_cfg = {
+        **APP_CONFIG,
+        "chat_defaults": {"provider": "anthropic", "model": "claude-opus-5-5"},
+        "api_settings": {
+            **APP_CONFIG["api_settings"],
+            "anthropic": {"api_key": "sk-ant-test-123456"},
+        },
+        "tools": {"full_agent_tools_enabled": False},
+    }
+    panel = _make_panel(runs_db, app_config=app_cfg, routing_readiness=READY)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        # 1. Readiness banner shows orchestrator, workers, and workspace status.
+        banner = _static_text(panel.query_one("#agents-readiness-banner", Static))
+        assert "anthropic/claude-opus-5-5" in banner
+        assert "Workspace:" in banner
+
+        # 2. Routing sits ABOVE Presets, and Provider sits ABOVE Model override.
+        routing_h = panel.query_one("#agents-routing-heading")
+        presets_h = panel.query_one("#agents-presets-heading")
+        provider_sel = panel.query_one("#agents-provider-select", Select)
+        model_inp = panel.query_one("#agents-model-input", Input)
+        assert routing_h.region.y < presets_h.region.y
+        assert provider_sel.region.y < model_inp.region.y
+
+        # 3. Tools input has actionable example placeholder (Recognition over Recall).
+        tools_inp = panel.query_one("#agents-tools-input", Input)
+        assert "fs_read" in tools_inp.placeholder
+
+        # 4. Inline routing validation error renders beside Routing buttons.
+        panel.query_one("#agents-max-live-input", Input).value = "0"
+        save_routing = panel.query_one("#agents-save-routing-button", Button)
+        save_routing.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-save-routing-button")
+        await pilot.pause()
+        inline_warn = _static_text(panel.query_one("#agents-allowlist-warning", Static))
+        assert "integer >= 1" in inline_warn
+
+        # 5. Two-step delete confirmation prevents accidental preset loss.
+        lv = panel.query_one("#agents-definition-list")
+        lv.index = 0
+        lv.action_select_cursor()
+        await pilot.pause()
+        assert panel._selected_id == seeded_id
+        del_btn = panel.query_one("#agents-delete-button", Button)
+        del_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-delete-button")
+        await pilot.pause()
+        assert str(del_btn.label) == "Confirm delete"
+        assert len(runs_db.list_agent_definitions()) == 1
+        # Deliberate second click completes deletion and resets label.
+        await pilot.pause(0.35)
+        del_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-delete-button")
+        await pilot.pause()
+        assert str(del_btn.label) == "Delete"
+        assert runs_db.list_agent_definitions() == []

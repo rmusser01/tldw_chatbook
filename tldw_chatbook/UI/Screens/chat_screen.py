@@ -20125,6 +20125,19 @@ class ChatScreen(BaseAppScreen):
         event.stop()
         self._open_change_review()
 
+    @on(Button.Pressed, "#console-inspector-configure-subagents")
+    def handle_console_inspector_configure_subagents(
+        self, event: Button.Pressed
+    ) -> None:
+        """Jump directly to Settings ▸ Agents from the Console Run Inspector."""
+        event.stop()
+        self.post_message(
+            NavigateToScreen(
+                TAB_SETTINGS,
+                screen_context={"category": SettingsCategoryId.AGENTS.value},
+            )
+        )
+
     @on(ConsoleTurnFileCard.ReviewRequested)
     @guard_transcript_action
     def handle_console_turn_file_card_review_requested(
