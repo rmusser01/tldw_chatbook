@@ -65,5 +65,7 @@ Quit now waits for the Console's run-log reads before it closes the agent run da
 
 **Tests.** `test_quit_waits_for_a_running_run_log_read_and_starts_no_other` fails on dev for both reads. Two existing tests needed new set-up, with their assertions kept: the paging test now expects the closed viewer's worker to be listed as cancelled until its read ends, and the agent rail test drops a worker it never starts.
 
-**Not changed.** The trace viewer's build (`trajectory-launch`, `review_selection.py`) also reads AgentRuns in a `thread=True` worker outside the drain. `test_console_agent_controller.py` fails 5 of 7 on dev and here when run as one process (`console_execution_busy`).
+**Local review (Opus).** Added after it: a read cancelled while still queued now reads nothing, and the paging test waits for the cancellation it asserts.
+
+**Not changed.** The trace viewer's reads have the same fault: `trajectory-launch` (`review_selection.py`) and `trajectory-live` (`trajectory_screen.py`, two places). Filed as TASK-49265. `test_console_agent_controller.py` fails 5 of 7 with `console_execution_busy`, with the same five failing on dev. They also fail one at a time (all five tried here, one on dev), so it is not this change.
 <!-- SECTION:NOTES:END -->

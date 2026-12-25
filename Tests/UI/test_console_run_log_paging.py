@@ -90,14 +90,15 @@ async def test_gated_navigation_single_admission_and_close_ignores_late_result()
         await host.push_screen(modal)
         await pilot.click("#console-run-log-next")
         await settled(pilot, entered.is_set)
+        (worker,) = host.workers
         modal.query_one("#console-run-log-next", Button).press()
         await pilot.pause()
         assert len(calls) == 1
         assert not modal.query_one("#console-run-log-close", Button).disabled
         await pilot.click("#console-run-log-close")
-        await pilot.pause()
+        # Closing cancels the page read's worker, which ends once its read has.
+        await settled(pilot, lambda: worker.is_cancelled)
         gate.set()
-        # Closing cancelled the page read's worker, which ends once its read has.
         with pytest.raises(WorkerCancelled):
             await host.workers.wait_for_complete()
         assert modal not in host.screen_stack
