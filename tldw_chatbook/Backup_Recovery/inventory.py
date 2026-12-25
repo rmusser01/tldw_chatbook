@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import stat
 import tomllib
 from dataclasses import replace
@@ -482,6 +483,38 @@ def _source_item(
     return StorageItem(owner, logical_id, path, status, dependencies)
 
 
+# The temporary name Utils/atomic_file_ops.py gives a file it is about to replace
+# (``tempfile.mkstemp``: eight random characters). Discovery may not import that
+# module, so tests take the name from the real helper to catch drift.
+_ATOMIC_TEMPORARY = re.compile(r"\.(.+)\.[a-z0-9_]{8}\.tmp", re.DOTALL)
+
+
+def _is_atomic_temporary(child: Path, known: set[Path]) -> bool:
+    """Whether an entry is a declared file's unfinished atomic write (TASK-49280).
+
+    Such a file lives for the instant of a save, or stays behind after a crash.
+    Either way the declared file is the data, so the entry is no new content and
+    no change of the reviewed scope. A folder, a link or a name with no declared
+    file behind it stays unknown.
+    """
+    match = _ATOMIC_TEMPORARY.fullmatch(child.name)
+    if match is None:
+        return False
+    declared = child.with_name(match[1])
+    if declared not in known:
+        return False
+    for path in (child, declared):
+        try:
+            mode = os.stat(path, follow_symlinks=False).st_mode
+        except FileNotFoundError:
+            continue  # Already renamed into place, or the file's first save.
+        except OSError:
+            return False
+        if not stat.S_ISREG(mode):
+            return False
+    return True
+
+
 def _unknown_children(
     root: Path, known: set[Path], prefix: str
 ) -> tuple[StorageItem, ...]:
@@ -505,7 +538,7 @@ def _unknown_children(
             return tuple(
                 _source_item("unknown", prefix + ":unknown:" + child.name, child)
                 for child in children
-                if child not in known
+                if child not in known and not _is_atomic_temporary(child, known)
             )
         if any(path.is_symlink() for path in (root, *root.parents)):
             return (
@@ -517,7 +550,7 @@ def _unknown_children(
         return tuple(
             _source_item("unknown", prefix + ":unknown:" + child.name, child)
             for child in sorted(root.iterdir())
-            if child not in known
+            if child not in known and not _is_atomic_temporary(child, known)
         )
     except FileNotFoundError:
         return ()

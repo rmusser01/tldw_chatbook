@@ -458,6 +458,102 @@ def test_local_sqlite_wal_lifecycle_does_not_void_a_reviewed_scope(
     assert result.manifest_bytes
 
 
+def _reviewable_default_profile(tmp_path, monkeypatch):
+    """Return the config, options and data folder of a populated default profile."""
+    from tldw_chatbook.Backup_Recovery import capture_service
+
+    home = tmp_path / "home"
+    source = home / ".config" / "tldw_cli" / "config.toml"
+    source.parent.mkdir(parents=True, mode=0o700)
+    data = home / ".local" / "share" / "tldw_cli"
+    source.write_text(
+        f'[general]\nusers_name="default_user"\n[paths]\ndata_dir="{data}"\n'
+    )
+    source.chmod(0o600)
+    root = source.parent / "recovery-bootstrap"
+    monkeypatch.setattr(bootstrap, "default_bootstrap_root", lambda: root)
+    monkeypatch.setattr(owner_registry, "_adapters", {})
+    monkeypatch.setattr(capture_service, "effective_config_path", lambda: source)
+    monkeypatch.setattr(capture_service, "default_config_path", lambda: source)
+    options = {"allow_partial": True, "staging_parent": tmp_path}
+    _populate_required_dependencies(preview_capture((source,), options=options))
+    return source, options, data / "default_user"
+
+
+def _interrupted_heartbeat_write(heartbeat):
+    """Leave the real temporary file of a heartbeat write that never finished."""
+    from datetime import datetime, timezone
+
+    from tldw_chatbook.Scheduling import scheduler_heartbeat
+    from tldw_chatbook.Utils import atomic_file_ops
+
+    before = set(heartbeat.parent.iterdir())
+    with pytest.MonkeyPatch.context() as patch:
+
+        def interrupted(*_args):
+            raise KeyboardInterrupt
+
+        patch.setattr(atomic_file_ops.os, "replace", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            scheduler_heartbeat.write_heartbeat(
+                heartbeat,
+                scheduler_heartbeat.SchedulerHeartbeat(datetime.now(timezone.utc)),
+            )
+    (temporary,) = set(heartbeat.parent.iterdir()) - before
+    return temporary
+
+
+@pytest.mark.parametrize("heartbeat_exists", [True, False])
+def test_heartbeat_write_does_not_void_a_reviewed_scope(
+    tmp_path, monkeypatch, heartbeat_exists
+):
+    """TASK-49280: a heartbeat save between Review and Create is not a new file.
+
+    The scheduler saves its heartbeat every 30 s through a temporary file in
+    the data folder. Discovery listed that file as unknown, so Create ended in
+    ``scope_changed``. A file left by a crash must not void a review either.
+    """
+    source, options, data = _reviewable_default_profile(tmp_path, monkeypatch)
+    heartbeat = data / "scheduler_heartbeat.json"
+    if heartbeat_exists:
+        heartbeat.write_text("{}")
+    reviewed = preview_capture((source,), options=options)
+
+    temporary = _interrupted_heartbeat_write(heartbeat)
+
+    result = capture(
+        (source,),
+        reviewed.scope_digest,
+        tmp_path / "during-heartbeat.tldw-backup.zip",
+        options=options,
+        cancel=Event(),
+    )
+    assert temporary.name.encode() not in result.manifest_bytes
+    during = preview_capture((source,), options=options)
+    assert temporary.exists()
+    assert not any(item.path == temporary for item in during.items)
+
+
+def test_unrelated_unknown_file_still_voids_a_reviewed_scope(tmp_path, monkeypatch):
+    """TASK-49280: only the temporary file of a declared file is skipped."""
+    source, options, data = _reviewable_default_profile(tmp_path, monkeypatch)
+    reviewed = preview_capture((source,), options=options)
+    unknown = data / ".my_notes.json.abcd1234.tmp"
+    unknown.write_text("no declared file has this name")
+
+    during = preview_capture((source,), options=options)
+    assert [item.owner for item in during.items if item.path == unknown] == ["unknown"]
+    with pytest.raises(ValueError, match="capture_review_required") as refused:
+        capture(
+            (source,),
+            reviewed.scope_digest,
+            tmp_path / "refused.tldw-backup.zip",
+            options=options,
+            cancel=Event(),
+        )
+    assert refused.value.issues == ("scope_changed",)
+
+
 def test_console_tokenizer_lookup_leaves_no_tokenizers_root_to_restore(
     tmp_path, monkeypatch
 ):
