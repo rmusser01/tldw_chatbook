@@ -1439,11 +1439,9 @@ async def test_untracked_agent_writable_root_is_disclosed(monkeypatch, tmp_path)
 async def test_untracked_cwd_is_disclosed_when_workspace_root_is_unset(
     monkeypatch, tmp_path
 ):
-    """Qodo #3 (PR #1941): with `[console] workspace_root` UNSET the agent's
-    file tools fall back to `os.getcwd()` — which is precisely the case the
-    first version of this banner returned early on, omitting the disclosure
-    exactly where it was needed. The PR text described that fallback while
-    the code skipped it.
+    """ADR-082 / WF2-02: with `[console] workspace_root` unset, Console chats
+    never inherit write authority from `os.getcwd()`, so Change Review must
+    not emit a false untracked-writable warning for the process CWD.
     """
     _patch_git_actions(monkeypatch, True)
     loose = tmp_path / "process_cwd"
@@ -1468,8 +1466,8 @@ async def test_untracked_cwd_is_disclosed_when_workspace_root_is_unset(
         await _wait_for_detection(pilot, screen)
         text = str(screen.query_one("#change-review-banner", Static).renderable)
 
-    assert "process_cwd" in text, (
-        f"an untracked CWD an agent can write to must be disclosed: {text!r}"
+    assert "process_cwd" not in text, (
+        f"process CWD must not trigger a false untracked-writable warning: {text!r}"
     )
 
 

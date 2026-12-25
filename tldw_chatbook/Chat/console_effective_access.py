@@ -275,6 +275,36 @@ def _local_enabled() -> bool:
     )
 
 
+def _full_agent_tools_enabled() -> bool:
+    from ..Agents.plain_chat_tool_surface import full_agent_tools_enabled
+
+    return full_agent_tools_enabled()
+
+
+def _profile_display_label(
+    profile: str | None,
+    payload: Mapping[str, Any] | None,
+    workspace_id: str | None = None,
+) -> str:
+    """Resolve a human-readable profile label without leaking auto-provisioned slugs."""
+    if not profile:
+        return UNKNOWN
+    if isinstance(payload, Mapping):
+        profiles = payload.get("profiles")
+        if isinstance(profiles, Mapping):
+            entry = profiles.get(profile)
+            if isinstance(entry, Mapping):
+                for key in ("display_name", "label", "name"):
+                    raw = entry.get(key)
+                    if isinstance(raw, str) and raw.strip():
+                        return _name(raw)
+    if (workspace_id and profile == f"ws-{workspace_id}") or profile.startswith(
+        "ws-workspace-"
+    ):
+        return "workspace policy"
+    return _name(profile)
+
+
 class AccessPolicyReader:
     """Reuse one immutable strict snapshot for display only, never for dispatch."""
 
@@ -397,7 +427,9 @@ def _comparison(pairs) -> str:
     return f"Current run\n{compare(1)}\n\nNext run\n{compare(2)}"
 
 
-def _grants(service, runtime, profile, request) -> list[str]:
+def _grants(
+    service, runtime, profile, request, *, profile_label: str | None = None
+) -> list[str]:
     details = ["Temporary grants"]
     grants = (
         _read(lambda: service.list_session_approvals(profile_id=profile))
@@ -407,8 +439,9 @@ def _grants(service, runtime, profile, request) -> list[str]:
     if grants is None:
         details.append("Profile grants unavailable")
     elif grants:
+        shown_profile = profile_label or _name(profile)
         details.append(
-            f"All chats using profile {_name(profile)} · until revoked or Chatbook exits"
+            f"All chats using profile {shown_profile} · until revoked or Chatbook exits"
         )
         details.extend(f"• {_name(server)} / {_name(tool)}" for server, tool in grants)
         details.append(
@@ -455,6 +488,7 @@ def read_access(
     armed = _read(lambda: runtime.armed)
     permitted = armed and _read(lambda: runtime.permitted)
     local_setting = request.agent_enabled and _read(_local_enabled)
+    full_agent_tools = _read(_full_agent_tools_enabled)
     enabled = False if killed else None if killed is None else local_setting
     if request.agent_enabled is False:
         upcoming = ()
@@ -481,7 +515,11 @@ def read_access(
         if run and killed is False
         else next_shell
     )
-    summary = ["Access", _name(profile or UNKNOWN), _file_summary(folders)]
+    profile_label = _profile_display_label(profile, payload, request.workspace_id)
+    upcoming_profile_label = _profile_display_label(
+        upcoming_profile, payload, request.workspace_id
+    )
+    summary = ["Access", profile_label, _file_summary(folders)]
     if armed:
         summary.append("Host shell armed")
     if killed:
@@ -492,24 +530,30 @@ def read_access(
     if payload and profile and profile not in payload["profiles"]:
         source = "workspace profile missing, using default policy"
         summary[1] = "default"
+    full_tools_line = (
+        "Full agent tools · off (plain chat mode — workspace file/git tools locked)"
+        if full_agent_tools is False
+        else f"Full agent tools · {_on(full_agent_tools)}"
+    )
     details = [
-        f"Permission profile · {_name(profile)} ({source})"
+        f"Permission profile · {profile_label} ({source})"
         if profile
         else "Permission profile unavailable",
         "Private scratch · temporary, separate for this chat",
         _folder_details(folders),
         f"Local tools · {_on(local)}",
+        full_tools_line,
         f"Virtual CLI · {_on(virtual)} · structured, read only",
         f"Host shell · {UNKNOWN if armed is None else 'armed' if armed else 'disarmed'} · model access {_on(shell)}",
         "Raw CLI commands can reach beyond workspace folders with your OS permissions. Individual tool rules still apply.",
         f"Model-tool kill switch · {_on(killed)}",
-        *_grants(service, runtime, profile, request),
+        *_grants(service, runtime, profile, request, profile_label=profile_label),
         *_request_tools(request, killed),
     ]
     changes = (
         _comparison(
             [
-                ("Profile", profile, upcoming_profile),
+                ("Profile", profile_label if profile else None, upcoming_profile_label if upcoming_profile else None),
                 ("Folders", folders, upcoming),
                 ("Local tools", local, enabled),
                 ("Virtual CLI", virtual, next_virtual),

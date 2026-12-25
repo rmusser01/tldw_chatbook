@@ -139,7 +139,11 @@ class WorkspacePersonaPicker(Vertical):
             yield Static(
                 "Persona list unavailable. None is still available.", markup=False
             )
-        yield Static("Persona memory", markup=False)
+        yield Static(
+            "Persona memory",
+            id="workspace-default-memory-label",
+            markup=False,
+        )
         yield Select(
             [("Read only", "read_only"), ("Read and write", "read_write")],
             value=self._selection.memory_mode,
@@ -193,14 +197,21 @@ class WorkspacePersonaPicker(Vertical):
 
     def _sync_memory_controls(self) -> None:
         selected = self.query_one("#workspace-default-persona", Select).value
-        self.query_one("#workspace-default-memory", Select).disabled = selected in {
+        memory_inapplicable = selected in {
             WorkspacePersonaChoice.AUTO,
             WorkspacePersonaChoice.NONE,
         }
-        self.query_one("#workspace-default-memory-confirm", Checkbox).disabled = (
-            selected in {WorkspacePersonaChoice.AUTO, WorkspacePersonaChoice.NONE}
-            or self.query_one("#workspace-default-memory", Select).value != "read_write"
+        memory_select = self.query_one("#workspace-default-memory", Select)
+        memory_select.disabled = memory_inapplicable
+        memory_select.display = not memory_inapplicable
+        for label in self.query("#workspace-default-memory-label"):
+            label.display = not memory_inapplicable
+        confirm_inapplicable = (
+            memory_inapplicable or memory_select.value != "read_write"
         )
+        memory_confirm = self.query_one("#workspace-default-memory-confirm", Checkbox)
+        memory_confirm.disabled = confirm_inapplicable
+        memory_confirm.display = not confirm_inapplicable
 
     def selection(self) -> WorkspacePersonaSelection:
         """Capture uncommitted values before any parent recomposition."""

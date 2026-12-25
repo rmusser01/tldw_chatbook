@@ -2625,6 +2625,7 @@ App.-wide-viewport #console-access-dialog {
 }
 
 Button#access-compare,
+Button#access-workspaces,
 Button#access-tools,
 Button#access-tool-profiles,
 Button#access-privacy-security,

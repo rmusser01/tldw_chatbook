@@ -21841,6 +21841,12 @@ class SettingsScreen(BaseAppScreen):
         show_archived = bool(self._settings_show_archived_workspaces)
         active = registry.get_active_workspace()
         active_id = active.workspace_id if active is not None else None
+        if (
+            self._settings_selected_workspace_id is None
+            and active_id is not None
+            and active_id != DEFAULT_WORKSPACE_ID
+        ):
+            self._settings_selected_workspace_id = active_id
         yield Button("Create workspace…", id="settings-workspace-create", compact=True)
         yield Button(
             "Retry removed-folder cache cleanup",
@@ -21865,8 +21871,9 @@ class SettingsScreen(BaseAppScreen):
                     if record.workspace_id != DEFAULT_WORKSPACE_ID
                     else 0
                 )
+                folder_noun = "folder" if folders == 1 else "folders"
                 yield Button(
-                    Text(f"{archived_prefix}{record.name}{marker} - {folders} folders"),
+                    Text(f"{archived_prefix}{record.name}{marker} - {folders} {folder_noun}"),
                     id=f"settings-workspace-row-{record.workspace_id}",
                     classes="settings-workspace-row",
                     compact=True,
