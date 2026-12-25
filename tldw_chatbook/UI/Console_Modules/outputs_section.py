@@ -44,12 +44,16 @@ class _Reads:
         key: The chat the newest read is for (see ``_current``), ``None`` before
             the first, or the session alone when the result was not shown.
         runs_seen: How much of the session's run history that read covers.
+        publications: The change-record revision when that read started.
+        running: Whether that read has not landed yet.
         shown: Whether the session's rows are on screen.
     """
 
     count: int = 0
     key: tuple[Any, ...] | None = None
     runs_seen: int = 0
+    publications: int = 0
+    running: bool = False
     shown: bool = False
 
 
@@ -108,12 +112,22 @@ def _run_history(
     return running, controller.run_state_history_for(session_id)
 
 
+def _publications(screen: Any) -> int:
+    """Return how often changed files were recorded, for any chat.
+
+    They are written on another thread after the reply has ended. The Console
+    keeps syncing until they are.
+    """
+    coordinator = screen._console_runtime().change_review_coordinator
+    return coordinator.publication_signal.snapshot().revision if coordinator else 0
+
+
 def sync(screen: Any) -> None:
-    """Read again if the chat, branch or workspace changed or a reply finished.
+    """Read again if the chat changed, a reply finished or its files were recorded.
 
     Runs on every Console sync, so it compares a few values and reads nothing
     itself. While a reply runs, a change waits for its end unless the section has
-    nothing to show yet.
+    nothing to show yet. Newly recorded files wait for a read in progress.
 
     Args:
         screen: The Console screen.
@@ -134,19 +148,25 @@ def sync(screen: Any) -> None:
         elif key == reads.key and FEEDBACK_ACTIVE_RUN_STATUSES.isdisjoint(
             history[reads.runs_seen :]
         ):
-            return
+            if reads.running or reads.publications == _publications(screen):
+                return
     _read(screen, section)
 
 
 def request_refresh(screen: Any) -> None:
     """Read again now, if the section is open.
 
+    Never raises: the save it follows has already succeeded.
+
     Args:
         screen: The Console screen.
     """
-    section = _open_section(screen)
-    if section is not None:
-        _read(screen, section)
+    try:
+        section = _open_section(screen)
+        if section is not None:
+            _read(screen, section)
+    except Exception as exc:  # noqa: BLE001 -- see above
+        _failed(exc)
 
 
 def handle_toggled(screen: Any, *, open: bool) -> None:
@@ -191,7 +211,7 @@ def _forget(section: ConsoleInspectorSection) -> None:
     if reads.key is None:
         return
     reads.count += 1
-    reads.key, reads.shown = None, False
+    reads.key, reads.running, reads.shown = None, False, False
     section.set_view_all_busy(False)
     section.sync_state(_CLOSED)
 
@@ -207,22 +227,23 @@ def _read(screen: Any, section: ConsoleInspectorSection) -> None:
         reads.shown = False
         section.sync_state(outputs_section_state(None, now=_now()))
     running, history = _run_history(screen, session.id)
+    # Before the capture, so files recorded during this read cause another.
+    reads.publications = _publications(screen)
     reads.count += 1
-    reads.key = key
+    reads.key, reads.running = key, True
     # A running reply's own status stays unseen, so its end is noticed.
     reads.runs_seen = len(history) - running
     section.set_view_all_busy(True)
     try:
         request, sources = _request(store, session), _sources(screen, store)
+        screen.run_worker(
+            _read_and_show(screen, section, reads.count, key, request, sources),
+            group="console-outputs",
+            exclusive=True,
+            exit_on_error=False,
+        )
     except Exception as exc:  # noqa: BLE001 -- one odd chat must not stop the Console
         _show(screen, section, reads.count, key, _failed(exc))
-        return
-    screen.run_worker(
-        _read_and_show(screen, section, reads.count, key, request, sources),
-        group="console-outputs",
-        exclusive=True,
-        exit_on_error=False,
-    )
 
 
 async def _read_and_show(
@@ -256,6 +277,7 @@ def _show(
     reads = _reads(section)
     if number != reads.count or not section.is_attached:
         return
+    reads.running = False
     section.set_view_all_busy(False)
     current = _current(screen)
     if current is None or current[2] != key:
@@ -263,6 +285,8 @@ def _show(
         return
     reads.shown = True
     section.sync_state(outputs_section_state(snapshot, now=_now()))
+    if reads.publications != _publications(screen):
+        section.call_later(sync, screen)  # The Console may not sync again.
 
 
 def _failed(exc: Exception) -> OutputsSnapshot:
@@ -276,13 +300,19 @@ def _now() -> datetime:
 
 
 def _request(store: ConsoleChatStore, session: ConsoleChatSession) -> OutputsRequest:
-    """Capture the chat's branch and media; this walks its messages."""
+    """Capture the chat's branch and media; this walks the branch's messages.
+
+    A temporary chat's other branches are walked too: only its messages say
+    which replies it still has.
+    """
     from ...Chat.console_outputs_reader import OutputsRequest
 
-    messages = {
-        _storage_id(message): message
-        for message in store.all_messages_for_session(session.id)
-    }
+    walk = (
+        store.all_messages_for_session
+        if session.ephemeral
+        else store.messages_for_session
+    )
+    messages = {_storage_id(message): message for message in walk(session.id)}
     branch = store.canvas_active_path_message_ids(session.id)
     replies = [
         (reply_id, messages[reply_id])

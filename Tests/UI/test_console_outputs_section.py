@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
+from loguru import logger
 from textual.widgets import Button, Static
 
 from Tests.Chat.test_console_outputs_reader import WORKSPACE, Chat
@@ -28,6 +29,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunStatus,
     GenerationVariantMeta,
 )
+from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_outputs import (
     MediaFact,
     OutputEntry,
@@ -43,6 +45,11 @@ from tldw_chatbook.Widgets.Console.console_inspector_section import (
     VIEW_ALL_BUSY_LABEL,
     ConsoleInspectorSection,
 )
+from tldw_chatbook.Workspaces.change_review_finalization import (
+    ChangeReviewFinalizationCoordinator,
+    ChangeReviewPublicationSignal,
+)
+from tldw_chatbook.Workspaces.change_turn_tracker import ChangeTurnTracker
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
 
@@ -498,7 +505,9 @@ async def test_branch_switch_finished_reply_console_save_and_refresh_each_read_o
         notes.close_all_user_connections()
 
 
-async def test_streaming_a_reply_triggers_no_read_until_it_finishes(tmp_path, reader):
+async def test_streaming_a_reply_triggers_no_read_until_it_finishes(
+    tmp_path, reader, monkeypatch
+):
     async with _console(tmp_path) as console:
         section = await _open_section(console)
         await _reads(console, reader, section, 1)
@@ -509,10 +518,12 @@ async def test_streaming_a_reply_triggers_no_read_until_it_finishes(tmp_path, re
         reply = console.store.append_message(
             console.session.id, role=ConsoleMessageRole.ASSISTANT, content=""
         )
-        walks = []
-        walk = console.store.all_messages_for_session
-        console.store.all_messages_for_session = lambda sid: (
-            walks.append(sid) or walk(sid)
+        captures = []
+        capture = outputs_section._request
+        monkeypatch.setattr(
+            outputs_section,
+            "_request",
+            lambda *args: captures.append(args) or capture(*args),
         )
         for _ in range(5):
             console.store.append_stream_chunk(reply.id, "word ")
@@ -522,8 +533,177 @@ async def test_streaming_a_reply_triggers_no_read_until_it_finishes(tmp_path, re
         _run(console, ConsoleRunStatus.COMPLETED)
         await _sync(console, 1)
         await _reads(console, reader, section, 2)
-        assert len(walks) == 1
+        assert len(captures) == 1
         assert reader.requests[1].unsaved_ids == {reply.id}
+
+
+async def test_files_recorded_after_the_reply_ended_appear_by_themselves(
+    tmp_path, monkeypatch
+):
+    """The real coordinator, tracker and run poll; nothing here asks for a sync."""
+    tracker = ChangeTurnTracker()
+    if not tracker.available:
+        pytest.skip("git is not installed")
+    (tmp_path / "owners").mkdir()
+    chat = Chat(tmp_path / "owners")
+    release = threading.Event()
+
+    def publish(item):
+        assert release.wait(30)
+        chat.runs.record_change_snapshots_batch(
+            run_id=item.run_id,
+            records=[record.__dict__ for record in item.records],
+            kind=item.kind,
+        )
+
+    coordinator = ChangeReviewFinalizationCoordinator(tracker=tracker, publish=publish)
+    reads = []
+    read = console_outputs_reader.read_outputs
+    monkeypatch.setattr(
+        console_outputs_reader,
+        "read_outputs",
+        lambda *args: reads.append(args) or read(*args),
+    )
+    try:
+        async with _console(tmp_path) as console:
+            notes = _wire_real_owners(console, chat, monkeypatch)
+            console.screen._console_runtime()._change_review_coordinator = coordinator
+            folder = chat.add_folder()
+            section = await _open_section(console)
+            await _landed(console, section)
+
+            _run(console, ConsoleRunStatus.STREAMING)
+            console.screen._start_console_transcript_sync_timer()
+            reservation = coordinator.register([folder])
+            await asyncio.to_thread(coordinator.await_baseline, reservation)
+            (folder / "made.txt").write_text("made")
+            _add(console, ConsoleMessageRole.USER, "make a file")
+            reply = _add(console, ConsoleMessageRole.ASSISTANT, "made it")
+            before = len(reads)
+            _run(console, ConsoleRunStatus.COMPLETED)
+            coordinator.finalize(
+                reservation,
+                run_id=chat.runs.create_run(
+                    conversation_id=chat.conversation,
+                    agent_kind="primary",
+                    assistant_message_id=reply.persisted_message_id,
+                ),
+                kind="turn",
+            )
+            await _until(console.pilot, lambda: len(reads) > before, "the end read")
+            await _landed(console, section)
+            assert (section.rows, len(reads)) == ((), before + 1)
+
+            release.set()
+            await _until(console.pilot, lambda: section.rows, "the changed files")
+            await _until(
+                console.pilot,
+                lambda: console.screen._console_transcript_sync_timer is None,
+                "the run poll stopped",
+            )
+            await _landed(console, section)
+            assert _titles(section) == ["1 changed, project"]
+            assert len(reads) == before + 2
+            notes.close_all_user_connections()
+    finally:
+        release.set()
+        coordinator.shutdown()
+        chat.close()
+
+
+async def test_a_publication_reads_once_and_waits_for_a_reply_or_a_read(
+    tmp_path, reader
+):
+    async with _console(tmp_path) as console:
+        signal = ChangeReviewPublicationSignal()
+        console.screen._console_runtime()._change_review_coordinator = SimpleNamespace(
+            publication_signal=signal
+        )
+        section = await _open_section(console)
+        await _reads(console, reader, section, 1)
+
+        _run(console, ConsoleRunStatus.STREAMING)
+        signal.window_published()
+        await _sync(console)
+        assert len(reader.requests) == 1
+        _run(console, ConsoleRunStatus.COMPLETED)
+        await _sync(console, 1)
+        await _reads(console, reader, section, 2)
+
+        gate = reader.hold(2)
+        last = reader.hold(3)
+        signal.window_published()
+        await _sync(console, 1)
+        await _until(console.pilot, lambda: len(reader.requests) == 3, "its read")
+        signal.window_published()
+        await _sync(console)
+        assert len(reader.requests) == 3
+        # The read in progress is shown, then followed with no further sync.
+        gate.set()
+        await _until(console.pilot, lambda: len(reader.requests) == 4, "one more")
+        assert _titles(section) == ["read 2"]
+        last.set()
+        await _reads(console, reader, section, 4)
+        assert _titles(section) == ["read 3"]
+
+
+@pytest.mark.parametrize("broken", ["history", "worker"])
+async def test_a_refresh_that_fails_leaves_the_save_a_success(
+    tmp_path, reader, monkeypatch, broken
+):
+    async with _console(tmp_path) as console:
+        app = console.screen.app_instance
+        notes = NotesInteropService(tmp_path, "sec-test", global_db_to_use=console.db)
+        app.notes_scope_service = NotesScopeService(notes, None)
+        reply = _add(console, ConsoleMessageRole.ASSISTANT, "answer")
+        section = await _open_section(console)
+        await _reads(console, reader, section, 1)
+        said = []
+        monkeypatch.setattr(app, "notify", lambda text, **kwargs: said.append(text))
+
+        def fail(*_args, **_kwargs):
+            raise RuntimeError("/private/secret title")
+
+        logged = []
+        sink = logger.add(logged.append, level="DEBUG")
+        try:
+            with monkeypatch.context() as patch:
+                if broken == "history":
+                    patch.setattr(outputs_section, "_run_history", fail)
+                else:
+                    patch.setattr(console.screen, "run_worker", fail)
+                message = console.screen._message
+                await message._save_console_message_as_note(reply.id)
+                note_id = await message.save_console_selection_note("Part", "answer")
+        finally:
+            logger.remove(sink)
+
+        assert said == ["Saved message as Note."]
+        assert note_id and len(notes.list_notes("sec-test")) == 2
+        assert not section._view_all_busy
+        assert not any("secret" in line for line in logged)
+        notes.close_all_user_connections()
+
+
+@pytest.mark.parametrize("temporary", [False, True])
+async def test_only_a_temporary_chat_walks_its_other_branches(temporary):
+    store = ConsoleChatStore()
+    session = store.create_session(title="Chat", ephemeral=temporary)
+    first = store.append_message(session.id, role=ConsoleMessageRole.USER, content="q")
+    other = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="other branch"
+    )
+    store.set_active_leaf(session.id, first.id)
+    reply = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="this branch"
+    )
+    if not temporary:
+        store.all_messages_for_session = None
+
+    request = outputs_section._request(store, session)
+    assert request.branch_ids == (first.id, reply.id)
+    assert request.reply_ids == (reply.id,)
+    assert request.known_ids == ({first.id, other.id, reply.id} if temporary else set())
 
 
 async def test_opening_or_switching_during_a_reply_reads_at_once_and_at_the_end(
