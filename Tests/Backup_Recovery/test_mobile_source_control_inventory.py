@@ -213,6 +213,9 @@ def test_ordinary_shared_owner_change_still_changes_discovery_scope(tmp_path):
     assert compare_scope(before, after) == ("scope_changed",)
 
 
+# Rebuilds every reference schema per probe: 168 s on a normal CI runner, so the
+# lane's 180 s limit fails it on a slow one.
+@pytest.mark.timeout(300)
 @pytest.mark.parametrize("probe_kind", ("producer", "payload", "physical"))
 def test_native_alias_members_require_every_producer_payload_and_physical_proof(
     tmp_path, monkeypatch, probe_kind
