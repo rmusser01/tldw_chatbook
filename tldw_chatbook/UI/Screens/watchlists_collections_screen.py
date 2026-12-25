@@ -5107,7 +5107,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         at the wrong pane and persist an unintended layout change.
         """
         try:
-            self.query_one(f"#wl-tab-{self.active_section}", Button).focus()
+            # Now, not `.focus()`: that runs later and can undo a pane's own focus.
+            self.set_focus(self.query_one(f"#wl-tab-{self.active_section}", Button))
         except NoMatches:
             # No tab for this section (nothing in `SECTIONS` matches), or the
             # header could not be rebuilt. Leaving focus where Textual put it

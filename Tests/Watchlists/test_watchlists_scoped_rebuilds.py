@@ -753,6 +753,29 @@ async def test_a_section_switch_driven_from_elsewhere_does_not_steal_focus():
         )
 
 
+async def test_a_pane_that_takes_focus_right_after_the_swap_keeps_it():
+    """The tab's own focus must not land late and undo a pane's.
+
+    The briefing guide focuses its next step as it redraws. A deferred
+    `.focus()` on the tab ran after that on a slow machine and took the
+    keyboard away from "Add feed".
+    """
+    app = _build_test_app()
+    watchlist_id = _seed(app)
+    async with _open(app, watchlist_id, section="sources") as (screen, pilot, host):
+        own = next(
+            button
+            for button in screen.query("#wl-region-items Button").results(Button)
+            if button.focusable
+        )
+        screen._restore_focus_after_swap()
+        assert screen.focused is screen.query_one("#wl-tab-sources")
+        screen.set_focus(own)
+        await _settle(pilot, host)
+
+        assert screen.focused is own, f"the tab took focus back: {screen.focused!r}"
+
+
 # --------------------------------------------------------------------------
 # AC#2 -- one update per affected pane
 # --------------------------------------------------------------------------
