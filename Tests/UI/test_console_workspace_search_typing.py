@@ -9,6 +9,7 @@ though the tree never had it.
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 
 import pytest
@@ -152,7 +153,7 @@ async def test_focus_returning_to_the_box_does_not_select_the_query() -> None:
 @pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("moved_to", [None, "#console-native-composer"])
 async def test_a_search_that_empties_the_tree_leaves_focus_with_the_user(
-    moved_to: str | None,
+    moved_to: str | None, monkeypatch
 ) -> None:
     """The tree has a cursor row but not focus, so there is none to recover."""
     host = _console_host()
@@ -161,18 +162,31 @@ async def test_a_search_that_empties_the_tree_leaves_focus_with_the_user(
         tree.move_cursor(tree.workspace_nodes["w1"])
         await pilot.pause()
 
-        await pilot.press("z", "q")
+        # Hold the search, so the user has always moved before the tree empties.
+        # One key: a second could leave a held search for the first one behind.
+        moved = asyncio.Event()
+        search = console._workspace.refresh_workspace_tree_search
+
+        async def held_search(query: str) -> None:
+            await moved.wait()
+            await search(query)
+
+        monkeypatch.setattr(
+            console._workspace, "refresh_workspace_tree_search", held_search
+        )
+        await pilot.press("z")
         if moved_to is not None:
             await _focus(pilot, console, moved_to)
-            assert tree.workspace_nodes, "the results landed before the move"
-        await _wait_for_results(pilot, console, "zq")
+        assert tree.workspace_nodes
+        moved.set()
+        await _wait_for_results(pilot, console, "z")
         assert not tree.workspace_nodes
 
         if moved_to is not None:
             assert console.focused is console.query_one(moved_to)
             return
         await pilot.press("x")
-        _assert_typing_in(console, "zqx")
+        _assert_typing_in(console, "zx")
 
 
 @pytest.mark.asyncio

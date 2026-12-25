@@ -51,9 +51,9 @@ A key pressed while a search rebuilds the section is lost as well: the box is re
 
 **Space.** With no cursor row, Textual toggled `_tree_lines[-1]`, the last workspace. The tree now ignores it.
 
-**Tests.** `Tests/UI/test_console_workspace_search_typing.py`, and a Space test in `test_console_workspace_tree.py`. Two tests there now focus the tree first, as a real mouse press does. Each fix was removed in turn and its tests failed. The test for the order and height of the rows around the box, and the one for a tree blurred before the rail answers, are guards that also pass without the fixes.
+**Tests.** `Tests/UI/test_console_workspace_search_typing.py`, and a Space test in `test_console_workspace_tree.py`. Two tests there now focus the tree first, as a real mouse press does. Each fix was removed in turn and its tests failed. The test for a tree blurred before the rail answers is a guard that also passes without them, as do the order and height checks for the rows around the box.
 
-**Not changed by this work.** On the merge base 4588596edd (2026-12-25) these fail the same way in a local run: two tooltip tests in `test_console_workspace_tree_cursor_layout.py`, three in `test_console_rail_reflow_hover_budget.py`, `test_old_projection_baseline_is_reproducible`, two archive tests (`test_console_workspace_tray_shutdown_rebuild.py`, `test_console_workspace_lifecycle.py`) and `test_switcher_modal_is_keyboard_operable`.
+**Not changed by this work.** On the merge base 4588596edd (2026-12-25) these fail the same way in a local run: two tooltip tests in `test_console_workspace_tree_cursor_layout.py`, three in `test_console_rail_reflow_hover_budget.py`, `test_old_projection_baseline_is_reproducible`, two archive tests (`test_console_workspace_tray_shutdown_rebuild.py`, `test_console_workspace_lifecycle.py`) and `test_switcher_modal_is_keyboard_operable`. `test_content_and_allocation_changes_clamp_and_reconcile_state` (`test_console_bounded_section.py`, code this work does not touch) failed twice in grouped runs on the loaded machine and passes alone on both sides.
 
 The User Guide does not describe any of the changed behaviour, so it is unchanged.
 <!-- SECTION:NOTES:END -->
