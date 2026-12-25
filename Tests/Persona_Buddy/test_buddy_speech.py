@@ -215,15 +215,54 @@ async def test_restart_repeats_only_what_was_not_finished():
 
 
 @pytest.mark.asyncio
-async def test_a_source_that_ends_during_playback_is_not_an_error():
+@pytest.mark.parametrize("raises", [False, True])
+@pytest.mark.parametrize("ends", [False, True])
+async def test_only_a_failure_of_a_live_source_is_an_error(raises, ends):
     valid = [True]
 
-    async def play(_entry, current):
-        valid[0] = False  # e.g. the user answers while it is being prepared
-        return current()
+    async def play(_entry, _current):
+        valid[0] = not ends  # e.g. the user answers while it is being prepared
+        if raises:
+            raise ValueError("private provider detail")
+        return False
 
     queue = BuddySpeechQueue(play)
-    queue.enqueue(item("answered", current=lambda: valid[0]))
+    queue.enqueue(item("update", current=lambda: valid[0]))
     await queue.wait_idle()
-    assert queue.state.error == ""
+    assert queue.state.error == ("" if ends else "Speech could not finish.")
+    await queue.aclose()
+
+
+@pytest.mark.asyncio
+async def test_muting_finishes_the_update_being_spoken():
+    entered = asyncio.Event()
+
+    async def play(_entry, _current):
+        entered.set()
+        await asyncio.Event().wait()
+
+    queue = BuddySpeechQueue(play)
+    queue.enqueue(item("speaking"))
+    await entered.wait()
+    queue.mute()
+    await queue.wait_idle()
+    queue.unmute()
+    queue.reset(keep_finished=True)
+    assert not queue.enqueue(item("speaking"))
+    await queue.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_waiting_update_whose_snapshot_went_stale_can_be_queued_again():
+    async def play(_entry, _current):
+        return True
+
+    queue = BuddySpeechQueue(play)
+    queue.pause()
+    valid = [True]
+    queue.enqueue(item("reply", current=lambda: valid[0]))
+    valid[0] = False
+    queue.revalidate()
+    assert queue.state.queued == 0
+    assert queue.enqueue(item("reply")), "a fresh snapshot of the same reply"
     await queue.aclose()

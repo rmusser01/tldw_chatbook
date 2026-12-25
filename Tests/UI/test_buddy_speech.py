@@ -204,6 +204,93 @@ async def test_hiding_and_showing_the_buddy_does_not_repeat_a_reply():
 
 
 @pytest.mark.asyncio
+async def test_a_reply_cut_off_by_a_rename_is_spoken_when_shown_again():
+    app, store, owner, _, _, handler = setup()
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+    binding = BuddyBinding.for_session(owner)
+    speaking = asyncio.Event()
+
+    async def endless(text, **_kwargs):
+        handler.spoken.append(text)
+        speaking.set()
+        await asyncio.Event().wait()
+
+    speak, handler.speak_guarded_utterance = handler.speak_guarded_utterance, endless
+    speech = BuddySpeechCoordinator(app)
+    speech.configure(binding, True)
+    try:
+        await speech.refresh()
+        await speaking.wait()
+        owner.title = "Renamed"
+        await speech.refresh()  # drops the snapshot that has the old title
+        await speech.queue.wait_idle()
+        handler.speak_guarded_utterance = speak
+        speech.configure(binding, False)
+        speech.configure(binding, True)
+        await speech.refresh()
+        await speech.queue.wait_idle()
+        assert handler.spoken == [
+            "Research. Owned response",
+            "Renamed. Owned response",
+        ]
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_changed_profile_starts_clean():
+    app, store, owner, _, _, handler = setup()
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+    binding = BuddyBinding.for_session(owner)
+    speech = BuddySpeechCoordinator(app)
+    try:
+        for database in (None, object()):
+            app.chachanotes_db = database
+            speech.configure(binding, True)
+            await speech.refresh()
+            await speech.queue.wait_idle()
+        assert len(handler.spoken) == 2
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
+async def test_confirming_a_destination_speaks_only_what_was_refused():
+    app, store, owner, _, _, handler = setup()
+    app.call_from_thread = lambda callback, *args: callback(*args)
+    app.push_screen = lambda _modal, decided: decided(True)
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+
+    async def speak(text, **_kwargs):
+        handler.spoken.append(text)
+        return True
+
+    handler.speak_guarded_utterance = speak
+    speech = BuddySpeechCoordinator(app)
+    speech.configure(BuddyBinding.for_session(owner), True)
+    settle = None
+    try:
+        await speech.refresh()
+        await speech.queue.wait_idle()
+        assert handler.spoken == ["Research. Owned response"]
+        handler.destination.fingerprint = "sha256:" + "c" * 64
+        settle = await ROUNDS["skill_install"][0](app, owner.id)
+        await speech.refresh()
+        await speech.queue.wait_idle()
+        assert speech.needs_consent and len(handler.spoken) == 1
+        speech.request_consent()
+        await speech._consent_task
+        await speech.queue.wait_idle()
+        assert not speech.needs_consent
+        assert len(handler.spoken) == 2
+        assert handler.spoken[1].startswith("Research. Approval is needed.")
+    finally:
+        if settle is not None:
+            await settle()
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
 async def test_showing_the_buddy_again_still_asks_for_a_missing_consent():
     app, _store, owner, *_ = setup()
     binding = BuddyBinding.for_session(owner)

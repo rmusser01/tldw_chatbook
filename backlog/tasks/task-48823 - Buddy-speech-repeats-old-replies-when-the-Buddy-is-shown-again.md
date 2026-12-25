@@ -48,6 +48,8 @@ Both are older behaviours that became noticeable once TASK-48591 made Buddy spee
 - Simply keeping `_seen` would have lost replies that were queued but never heard, and the consent request that hiding the Buddy discards.
 - `_drain` sets the error only if the item is still current. The error still survives a later success, which `test_stale_items_and_playback_failures_do_not_stall_queue` requires.
 - A pending decision that was already announced is not announced again on reopen; its badge and card are unaffected.
+- Code review (Opus) found that `revalidate()` finished an item through `skip()`, so a reply cut off by renaming its conversation never came back. Only skip and mute finish an item now. An exception from a source that ended is no longer an error either, and a waiting item dropped as stale can be queued again with a fresh snapshot.
+- Starting other audio while the Buddy speaks counts as a skip: the TTS handler reports a displaced utterance the same way as a finished one.
 - User Guide (`Docs/User_Guide/buddies.md`): one sentence on what showing the Buddy again repeats.
 - The TTS handler is a fake in the tests; no audio was played and the app was not run.
 <!-- SECTION:NOTES:END -->
