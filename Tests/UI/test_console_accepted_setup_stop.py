@@ -23,7 +23,7 @@ from Tests.UI.test_console_temporary_capture_flow import _temporary_tab
 from tldw_chatbook import config as config_module
 from tldw_chatbook.Agents.hooks_v2.lifecycle import HookSessionLifecycle
 from tldw_chatbook.Agents.project_instruction_resolver import ProjectInstructionResolver
-from tldw_chatbook.Chat import console_agent_reply
+from tldw_chatbook.Chat import console_ordinary_tree
 from tldw_chatbook.Chat.console_chat_controller import list_project_instruction_bindings
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleDispatchRecoveryKind,
@@ -162,7 +162,7 @@ async def test_accepted_setup_stop_retires_exact_owner(monkeypatch, tmp_path, wi
                     working_folder_locator_fingerprint=selection.locator_fingerprint,
                 ),
             )
-            original_prepare = console_agent_reply.prepare
+            original_prepare = console_ordinary_tree.run_ordinary_preparation
 
             async def hold_startup(owner, callback, **kwargs):
                 bound = getattr(callback, "func", None)
@@ -175,7 +175,9 @@ async def test_accepted_setup_stop_retires_exact_owner(monkeypatch, tmp_path, wi
                     await hold()
                 return await original_prepare(owner, callback, **kwargs)
 
-            monkeypatch.setattr(console_agent_reply, "prepare", hold_startup)
+            monkeypatch.setattr(
+                console_ordinary_tree, "run_ordinary_preparation", hold_startup
+            )
 
         async def hook():
             if (

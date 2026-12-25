@@ -3137,7 +3137,7 @@ def test_image_budget_excludes_failed_send_blocked_echo(monkeypatch):
     assert decoded == b"real"
 
 
-def test_is_empty_transcript_row_tolerates_a_metadata_object_without_the_attribute():
+def test_is_kept_from_model_tolerates_a_metadata_object_without_the_attribute():
     """Qodo Q5 (task-2391 review): the docstring promised duck-typed safety
     via `getattr` on `.metadata`, but the INNER `.transcript_status` read
     was a plain attribute access -- a metadata object that duck-types some
