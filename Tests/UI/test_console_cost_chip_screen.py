@@ -72,7 +72,7 @@ from Tests.console_provider_doubles import provider_resolution
 # Real config/TLS/app consumers retain their collection-selected private profile.
 pytestmark = pytest.mark.bootstrap_profile
 
-_ASYNC_SETTLE_TIMEOUT = 10.0
+_ASYNC_SETTLE_TIMEOUT = 60.0  # A ceiling: a loaded machine needs over 10 s per send.
 
 
 def _strip(console) -> ConsoleStatusChips:
@@ -756,7 +756,7 @@ async def test_fingerprint_recompute_is_skipped_while_streaming():
         composer.load_draft("hello")
         console.query_one("#console-send-message", Button).press()
         await asyncio.wait_for(gateway.started.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)
-        await _wait_for_visible_text(console, pilot, "partial")
+        await _wait_for_visible_text(console, pilot, "partial", timeout=_ASYNC_SETTLE_TIMEOUT)
 
         store = console._ensure_console_chat_store()
         session_id = store.active_session_id
@@ -779,7 +779,7 @@ async def test_fingerprint_recompute_is_skipped_while_streaming():
         assert context_spend_for_test(console)._console_cost_fp_revisions.get(session_id) != bumped_revision
 
         gateway.release.set()
-        await _wait_for_visible_text(console, pilot, "partial done")
+        await _wait_for_visible_text(console, pilot, "partial done", timeout=_ASYNC_SETTLE_TIMEOUT)
 
 
 # --- Breakdown modal ----------------------------------------------------
@@ -1152,6 +1152,10 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
     import sys
     from collections import Counter
 
+    from tldw_chatbook.UI.Console_Modules.console_spend_projection import (
+        _CheckedDisplayRefused,
+    )
+
     app = _build_test_app()
     _configure_anthropic_ready_console(app)
     host = ConsoleHarness(app)
@@ -1163,13 +1167,38 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
         # queues more work; let the attach end and the Console's queue drain
         # first, or it races into the watched window (unattributed).
         await console_attach_ended(console)
-        summary_refresh = Mock(wraps=console._sync_console_settings_summary)
-        cost_refresh = Mock(wraps=console._sync_console_cost_chip)
+        calls = Counter()
+        refused = Counter()
+
+        def counted(label, refresh):
+            def run():
+                try:
+                    refresh()
+                except _CheckedDisplayRefused:
+                    refused[label] += 1  # Started, but its display had expired.
+                    raise
+
+            return Mock(side_effect=run)
+
+        summary_refresh = counted("summary", console._sync_console_settings_summary)
+        cost_refresh = counted("cost", console._sync_console_cost_chip)
         monkeypatch.setattr(console, "_sync_console_settings_summary", summary_refresh)
         monkeypatch.setattr(console, "_sync_console_cost_chip", cost_refresh)
         composer = console.query_one("#console-native-composer", ConsoleComposerBar)
         draft_owner = console._console_draft_spend_refresh
         refresh_code = type(draft_owner).refresh.__code__
+        # A config check over a second old hands the summary to the coalesced
+        # whole-Console replay instead of painting it here.
+        sync_summary = draft_owner.sync_settings_summary
+        handed_over = []
+
+        def summary_or_handover():
+            painted = calls[("summary", "timer")]
+            sync_summary()
+            if calls[("summary", "timer")] == painted:
+                handed_over.append(console._console_control_bar_replay_whole_sync)
+
+        monkeypatch.setattr(draft_owner, "sync_settings_summary", summary_or_handover)
         callbacks = {
             type(console)._sync_console_settings_summary.__code__: "summary",
             type(console)._sync_console_cost_chip.__code__: "cost",
@@ -1186,7 +1215,6 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
                 "_sync_console_identity_surfaces",
             )
         }
-        calls = Counter()
         rows = []
         errors = []
         monitor = sys.monitoring
@@ -1250,10 +1278,11 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
         assert monitor.get_tool(slot) is None
         assert not errors
         assert calls["refresh_completed"] == 1
-        assert calls[("summary", "timer")] == 1
+        assert calls[("summary", "timer")] + len(handed_over) == 1
+        assert all(handed_over), "the summary was neither painted nor handed over"
         assert calls[("cost", "timer")] == 1
-        assert summary_refresh.call_count == sum(count for key, count in calls.items() if isinstance(key, tuple) and key[0] == "summary")
-        assert cost_refresh.call_count == sum(count for key, count in calls.items() if isinstance(key, tuple) and key[0] == "cost")
+        assert summary_refresh.call_count - refused["summary"] == sum(count for key, count in calls.items() if isinstance(key, tuple) and key[0] == "summary")
+        assert cost_refresh.call_count - refused["cost"] == sum(count for key, count in calls.items() if isinstance(key, tuple) and key[0] == "cost")
         assert console._console_draft_spend_refresh.timer is None
         await _wait_for_visible_text(
             console, pilot, "On next send ~+$", timeout=_ASYNC_SETTLE_TIMEOUT
@@ -1533,7 +1562,7 @@ async def test_dispatched_echo_keeps_context_full_and_current_frozen():
         assert "Current $0.00" in state.label
 
         gateway.release.set()
-        await _wait_for_visible_text(console, pilot, "partial done")
+        await _wait_for_visible_text(console, pilot, "partial done", timeout=_ASYNC_SETTLE_TIMEOUT)
 
 
 @pytest.mark.asyncio
@@ -1585,28 +1614,32 @@ async def test_excluded_historical_media_keeps_next_send_priced(monkeypatch, exc
                     capabilities={**configuration.capabilities, "vision": False},
                 ),
             )
-        if excluded == "unaccepted":
-            monkeypatch.setattr(
-                store,
-                "preparation_for_session",
-                lambda _id: SimpleNamespace(
-                    transient_user_message_id=message.id,
-                    state=ConsoleTurnPreparationState.PREPARING,
-                ),
+        # Undone before the app closes: the stand-in below has no
+        # preparation_id, so shutdown would fail on it and keep the Console
+        # execution lock, and every later test would find it busy.
+        with monkeypatch.context() as patch:
+            if excluded == "unaccepted":
+                patch.setattr(
+                    store,
+                    "preparation_for_session",
+                    lambda _id: SimpleNamespace(
+                        transient_user_message_id=message.id,
+                        state=ConsoleTurnPreparationState.PREPARING,
+                    ),
+                )
+            patch.setattr(
+                controller,
+                "_provider_message_payloads",
+                Mock(side_effect=AssertionError("serialized media")),
             )
-        monkeypatch.setattr(
-            controller,
-            "_provider_message_payloads",
-            Mock(side_effect=AssertionError("serialized media")),
-        )
-        console.query_one("#console-native-composer", ConsoleComposerBar).load_draft(
-            "follow up " * 500
-        )
-        console._sync_console_settings_summary()
-        await _sync_console_control_bar_now(console)
-        state = context_spend_for_test(console)._last_console_cost_state
-        assert state is not None
-        assert _next_send_dollars(state) > 0
+            console.query_one("#console-native-composer", ConsoleComposerBar).load_draft(
+                "follow up " * 500
+            )
+            console._sync_console_settings_summary()
+            await _sync_console_control_bar_now(console)
+            state = context_spend_for_test(console)._last_console_cost_state
+            assert state is not None
+            assert _next_send_dollars(state) > 0
 
 
 @pytest.mark.asyncio

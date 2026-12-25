@@ -386,4 +386,6 @@ async def test_suspended_original_refresh_keeps_dirty_work_for_resume(monkeypatc
             assert store.active_session_id == session_id
         finally:
             release.set()
-            await pending
+            if not entered.is_set():
+                pending.cancel()  # It asks forever until a sync is admitted.
+            await asyncio.gather(pending, return_exceptions=True)

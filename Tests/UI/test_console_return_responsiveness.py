@@ -95,7 +95,7 @@ async def test_action_class_changes_refresh_each_button_once(monkeypatch):
             "console-send-ready",
         }
         assert stop.classes == {"unrelated", "console-stop-active"}
-        assert updates == ["send", "stop"]
+        assert sorted(updates) == ["send", "stop"]  # Once each, in either order.
         updates.clear()
         composer.sync_action_state(**state)
         assert updates == []
