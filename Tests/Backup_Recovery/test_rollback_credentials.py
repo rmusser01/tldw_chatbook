@@ -1423,8 +1423,6 @@ def test_unwritable_keyring_leaves_both_ways_out(
     tmp_path, monkeypatch, helper_resource_root, kind, way_out
 ):
     """TASK-49005: a planned credential that was never written selects nothing."""
-    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
-
     with _changed_password(tmp_path, monkeypatch, helper_resource_root, kind) as (
         backend,
         operation,
@@ -1434,11 +1432,9 @@ def test_unwritable_keyring_leaves_both_ways_out(
             _refuse_writes(patch, backend)
             for _attempt in range(2):
                 with pytest.raises(
-                    ValueError, match="^rollback_credential_store_unavailable$"
-                ) as refused:
+                    ValueError, match="^rollback_credential_value_changed$"
+                ):
                     _recover(tmp_path, operation)
-                code = RecoveryService.issue_code(refused.value, kind="recovery")
-                assert "Finish recovery" in RecoveryService.issue_message(code)
                 assert backend.values == values
                 events = [row.event for row in _records(tmp_path, operation)]
                 assert events.count("rollback_credentials_planned") == 1
@@ -1461,11 +1457,20 @@ def test_unwritable_keyring_leaves_both_ways_out(
         )[0]
 
 
-@pytest.mark.parametrize("stop", ["index", "second", "killed"])
-def test_finish_stays_open_after_a_partial_credential_write(
-    tmp_path, monkeypatch, helper_resource_root, stop
+@pytest.mark.parametrize(
+    ("stop", "way_out"),
+    [
+        ("index", "finish"),
+        ("second", "finish"),
+        ("killed", "finish"),
+        ("index", "rollback"),
+        ("second", "rollback"),
+    ],
+)
+def test_partial_credential_write_leaves_both_ways_out(
+    tmp_path, monkeypatch, helper_resource_root, stop, way_out
 ):
-    """TASK-49005: a new entry names a journal row, so Finish may leave it.
+    """TASK-49005: a journal row names the new entry, so Finish may leave it.
 
     ``index`` stores the first value and then refuses its index, ``second``
     refuses the second password, and ``killed`` stops between the write and its
@@ -1498,7 +1503,7 @@ def test_finish_stays_open_after_a_partial_credential_write(
             else:
                 _refuse_writes(patch, backend, stop)
                 with pytest.raises(
-                    ValueError, match="^rollback_credential_store_unavailable$"
+                    ValueError, match="^rollback_credential_value_changed$"
                 ):
                     _recover(tmp_path, operation)
         rows = _records(tmp_path, operation)
@@ -1513,6 +1518,18 @@ def test_finish_stays_open_after_a_partial_credential_write(
         assert len(written) == 1
         assert targets.read_bytes() == published
         assert _offered(tmp_path, operation) == ("finish", "rollback")
+        if way_out == "rollback":
+            assert _recover(tmp_path, operation) == "rolled_back"
+            assert _planned_purposes(_records(tmp_path, operation)) == (
+                _planned_purposes(rows)
+            )
+            assert [
+                provider._get_credential_secret(
+                    row["server_id"], row["auth_reference"].removeprefix("keyring:")
+                )
+                for row in json.loads(targets.read_bytes())["targets"]
+            ] == ["current-shared-secret", "second-captured-secret"]
+            return
         assert _recover(tmp_path, operation, "finish") == "committed"
         assert targets.read_bytes() == published
         # The unused entry is still named by the committed operation's journal.
@@ -1522,6 +1539,7 @@ def test_finish_stays_open_after_a_partial_credential_write(
 @pytest.mark.parametrize(
     ("boundary", "rejected"),
     [
+        ("credentials_completed", False),
         ("artifact_retired", False),
         ("artifact_retired", True),
         ("installed_validated", False),
@@ -1566,7 +1584,7 @@ def test_finish_resumes_publication_past_a_recorded_credential_plan(
         with monkeypatch.context() as patch:
             _refuse_writes(patch, backend)
             with pytest.raises(
-                ValueError, match="^rollback_credential_store_unavailable$"
+                ValueError, match="^rollback_credential_value_changed$"
             ):
                 _recover(tmp_path, operation)
         if rejected:

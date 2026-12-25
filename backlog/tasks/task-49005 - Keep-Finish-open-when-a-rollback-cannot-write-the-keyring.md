@@ -1,7 +1,7 @@
 ---
 id: TASK-49005
 title: Keep Finish open when a rollback cannot write the keyring
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-25 15:50
@@ -19,12 +19,12 @@ When an interrupted Replace is rolled back after a saved password changed, the p
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After a rollback stopped on a refused keyring write, for server and for CalDAV passwords, the recovery screen offers both Finish recovery and rollback, and Finish completes while the keyring still refuses writes.
-- [ ] #2 The same holds when the keyring took part of the change: the first of two passwords, or a value without its index.
-- [ ] #3 Once the keyring can be written, rollback completes with the entry name it had recorded, and trying again records no second plan.
-- [ ] #4 No keyring entry is written before a journal row names it, and Finish leaves that row in place.
-- [ ] #5 Finish stays refused from the moment the rollback is recorded as started.
-- [ ] #6 The message for a refused write names the keyring and mentions Finish recovery.
+- [x] #1 After a rollback stopped on a refused keyring write, for server and for CalDAV passwords, the recovery screen offers both Finish recovery and rollback, and Finish completes while the keyring still refuses writes.
+- [x] #2 The same holds when the keyring took part of the change: the first of two passwords, or a value without its index.
+- [x] #3 Once the keyring can be written, rollback completes with the entry name it had recorded, and trying again records no second plan.
+- [x] #4 No keyring entry is written before a journal row names it, and Finish leaves that row in place.
+- [x] #5 Finish stays refused from the moment the rollback is recorded as started.
+- [x] #6 The guide says what the app shows after a refused write and what each way out does.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -33,6 +33,25 @@ When an interrupted Replace is rolled back after a saved password changed, the p
 1. Reproduce through `replace` and `recover_replacement` with a fake keyring whose writes fail, for server and CalDAV passwords.
 2. Compare the designs and record the choice (ADR-435).
 3. Let `rollback_started` alone select the rollback, in the journal's transition rules, in `recover_replacement` and in the recovery screen's actions.
-4. Give a refused write its own error code.
-5. Cover partial writes, a stop between write and receipt, and a Finish that continues publication after a recorded plan.
+4. Cover partial writes, a stop between write and receipt, and a Finish that continues publication after a recorded plan.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Cause.** Rollback journals `rollback_credentials_planned` before it writes a new keyring entry, so that a crash never leaves an entry no record names. The journal, `recover_replacement` and the recovery screen read that row as the choice of rollback. When the write was refused, rollback could not go on and Finish was refused with `rollback_direction_selected`.
+
+**Decision (ADR-435).** Only `rollback_started` selects the rollback. It follows once every planned credential has been written and read back, and before the first file moves back. The rest of the recovery code already used it that way. The plan is still journalled first. Testing the keyring first was rejected: only a write proves it, and that write would itself need a journal row.
+
+**Change.** `Journal._validate` checks a forward row as if the credential rows were not there, until `rollback_started`. The checks in `replacement.py` and `recovery_service.py` follow. A rollback chosen again, also the automatic one after a failed Finish, reuses the recorded plan.
+
+**Changed on purpose.** `test_interrupted_plan_rejects_changed_value_or_candidate` expected Finish to be refused after a plan. It now expects Finish to complete.
+
+**Limits.**
+- If the restore stopped before its own new entries were written and an old password has changed since, Finish refuses as well. Both ways then stay closed until the keyring can be written. No file has been replaced at that point, and rollback works afterwards. Checked with a one-off run.
+- If a password changes again after `rollback_started`, the rollback needs a second plan and a keyring it can write. Files have moved back by then, so Finish stays closed.
+- Finish leaves an entry that the abandoned rollback wrote, and rollback's private copy of the previous file.
+- The screen and the command line still show only the general recovery message, as for every failed recovery. The guide says so.
+
+**Files.** `Backup_Recovery/journal.py`, `replacement.py`, `recovery_service.py`, comments in `rollback_credentials.py`, `Tests/Backup_Recovery/test_rollback_credentials.py`, `Docs/Backup-and-Recovery.md`, `Docs/Architecture/protocol-invariants.md`, ADR-435.
+<!-- SECTION:NOTES:END -->

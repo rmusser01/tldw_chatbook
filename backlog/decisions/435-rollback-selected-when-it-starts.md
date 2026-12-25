@@ -45,12 +45,16 @@ keep Finish open, whether or not part of the credentials was written.
 
 ## Consequences
 
-- Finish can leave an unused, recorded entry with a previous password.
+- Finish can leave an unused, recorded entry with a previous password, and the
+  private copy that rollback prepared (`credential-candidate-*` beside the kept
+  original). Nothing removes either of them.
 - When the password changes again after `rollback_started`, the rollback needs a
   second plan and a writable keyring. Files have already moved back by then, so
   Finish stays closed.
 - When the restore stopped before its own new entries were written, Finish needs a
-  writable keyring too.
+  writable keyring too, and refuses an old entry that has changed since. With a
+  keyring that cannot be written, both ways then stay closed. No file has been
+  replaced at that point, and rollback works once the keyring can be written.
 - An older version refuses a journal in which forward rows follow a credential plan
   (`journal_transition_invalid`). Such a journal exists only after Finish was
   chosen behind a stopped rollback.
