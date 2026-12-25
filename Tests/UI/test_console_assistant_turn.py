@@ -631,31 +631,46 @@ async def test_activity_status_compositor_contrast(
 
 
 @pytest.mark.asyncio
-async def test_success_status_rest_contrast_in_every_shipped_theme() -> None:
-    """Success remains readable against every shipped theme's resolved tokens."""
+@pytest.mark.bootstrap_profile
+# Every switch re-parses the whole bundle: about a minute of CPU for all themes,
+# and ten times that on a loaded host.
+@pytest.mark.timeout(1200)
+async def test_status_rest_contrast_in_every_shipped_theme() -> None:
+    """Success and stopped stay readable against every theme's resolved tokens."""
+    from dataclasses import replace
+
     app = AllThemesStyledTranscriptHarness()
 
     async with app.run_test(size=(48, 12)) as pilot:
         assistant, activity = _styled_turn_messages()
-        app.transcript.set_messages([assistant, activity])
+        stopped = replace(
+            activity,
+            id="stopped-tool",
+            activity_presentation=ConsoleActivityPresentation(
+                "tool", "fs_list", "stopped"
+            ),
+        )
+        app.transcript.set_messages([assistant, activity, stopped])
         await app.transcript.refresh_messages()
         await pilot.pause(0.2)
-        status_widget = app.query_one("#console-activity-status-styled-tool", Static)
-        results: dict[str, float] = {}
+        status_widgets = {
+            "success": app.query_one("#console-activity-status-styled-tool", Static),
+            "stopped": app.query_one("#console-activity-status-stopped-tool", Static),
+        }
+        results: dict[tuple[str, str], float] = {}
         for theme in ALL_THEMES:
             app.theme = theme.name
             await pilot.pause()
-            foreground, background = _painted_foreground_and_background(
-                app, status_widget
-            )
-            results[theme.name] = _contrast(foreground, background)
+            for status, status_widget in status_widgets.items():
+                assert status_widget.has_class(f"console-activity-status-{status}")
+                foreground, background = _painted_foreground_and_background(
+                    app, status_widget
+                )
+                results[theme.name, status] = _contrast(foreground, background)
 
-        theme_name, ratio = min(results.items(), key=lambda item: item[1])
-        assert len(results) == len(ALL_THEMES)
-        assert ratio >= 4.5, (
-            f"success status contrast is {ratio:.3f}:1 under {theme_name}; "
-            f"all results={results}"
-        )
+        assert len(results) == len(ALL_THEMES) * len(status_widgets)
+        unreadable = {key: ratio for key, ratio in results.items() if ratio < 4.5}
+        assert not unreadable
 
 
 @pytest.mark.asyncio

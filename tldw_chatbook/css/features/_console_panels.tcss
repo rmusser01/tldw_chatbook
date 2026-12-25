@@ -1603,9 +1603,11 @@ Button.console-inspector-action:disabled {
     text-style: bold;
 }
 
+/* Full-strength ink: at $text's 87% these two tints fall under 4.5:1 on
+   paradise_virtua and earthy_nature. */
 .console-activity-status-success {
     background: $ds-status-ready 10%;
-    color: $ds-text-primary;
+    color: auto 100%;
 }
 
 .console-activity-status-blocked {
@@ -1652,7 +1654,7 @@ Button.console-inspector-action:disabled {
 .console-activity-status-stopped,
 .console-activity-status-unavailable {
     background: $ds-status-warning 12%;
-    color: $ds-text-primary;
+    color: auto 100%;
 }
 
 /* The proprietary-thinking state is the only status longer than the
