@@ -868,6 +868,12 @@ async def test_empty_models_recovery_routes_hold_at_80_columns(
         assert "download-models" not in keys
         assert not screen.query("#lab-models-row-download-models")
         rail = screen.query_one("#lab-rail")
+        # WF6-02: at 80 columns, the catalog rail starts ephemerally collapsed;
+        # wait for narrow collapse to settle, then open it via the handle and
+        # verify every row still paints inside bounds.
+        assert await _wait_for(lambda: rail.display is False, pilot)
+        screen.query_one("#lab-rail-open", Button).press()
+        assert await _wait_for(lambda: rail.display is True, pilot)
         for row in rows:
             _assert_painted_inside(app, row, rail)
 
@@ -1291,8 +1297,16 @@ async def test_remote_memory_scenarios_survive_recompose_at_80_columns():
 
             rail = screen.query_one("#lab-rail")
             rail_handle = screen.query_one("#lab-rail-handle")
-            assert rail.display is True
-            assert rail_handle.display is False
+            # WF6-02: at 80x24 the left rail starts ephemerally collapsed;
+            # open it via the handle so both expanded and collapsed widths
+            # are measured below.
+            assert rail.display is False
+            assert rail_handle.display is True
+            screen.query_one("#lab-rail-open", Button).press()
+            assert await _wait_for(
+                lambda: rail.display is True and rail_handle.display is False,
+                pilot,
+            )
             assert await _wait_for(
                 lambda: (
                     0 < remote.content_region.width < 72

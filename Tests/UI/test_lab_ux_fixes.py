@@ -46,5 +46,6 @@ def test_server_process_attrs_match_app_conventions() -> None:
         "ollama_server_process",
         "vllm_server_process",
         "onnx_server_process",
+        "transformers_server_process",
         "mlx_server_process",
     }

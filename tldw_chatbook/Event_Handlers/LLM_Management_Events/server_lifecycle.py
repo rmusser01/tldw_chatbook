@@ -39,6 +39,7 @@ SERVER_PROCESS_ATTRS = {
     "llamafile": "llamafile_server_process",
     "vllm": "vllm_server_process",
     "onnx": "onnx_server_process",
+    "transformers": "transformers_server_process",
     "mlx": "mlx_server_process",
     "ollama": "ollama_server_process",
 }

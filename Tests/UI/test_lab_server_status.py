@@ -35,13 +35,13 @@ class _FakeApp:
             setattr(self, attribute, proc)
 
 
-def test_all_six_servers_are_reported_even_when_none_run():
+def test_all_seven_servers_are_reported_even_when_none_run():
     rows = read_server_rows(_FakeApp())
-    # The literal 6 is the point of this assertion: comparing len(rows) to
+    # The literal 7 is the point of this assertion: comparing len(rows) to
     # len(LAB_SERVER_SOURCES) alone is satisfied by any tuple of any size,
     # including one a bad edit silently shortened. Pinning the number means
     # dropping a provider fails here, and adding one is a deliberate edit.
-    assert len(rows) == len(LAB_SERVER_SOURCES) == 6
+    assert len(rows) == len(LAB_SERVER_SOURCES) == 7
     assert all(row.running is False for row in rows)
 
 

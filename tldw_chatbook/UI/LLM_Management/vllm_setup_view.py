@@ -25,6 +25,7 @@ from .vllm_profiles import (
     VllmProfileDocumentV1,
     VllmProfileValidationError,
     default_vllm_profile,
+    default_vllm_python_environment,
 )
 from .vllm_setup import (
     VllmIssue,
@@ -307,7 +308,7 @@ class VllmSetupView(VerticalScroll):
         super().__init__(**kwargs)
         self._draft = VllmLaunchDraft(
             mode=VllmMode.LOCAL,
-            python_environment="python",
+            python_environment=default_vllm_python_environment(),
             model_source=VllmModelSource.HUGGING_FACE,
             model_value="",
         )
@@ -1483,11 +1484,18 @@ class VllmSetupView(VerticalScroll):
             model = "○ Model · choose one returned model"
             network = "✓ Network · API reachable"
         elif current_preflight:
-            model = (
-                "✕ Model · choose or repair the model"
-                if "model_value" in issue_fields or "model" in issue_fields
-                else "✓ Model · selected"
-            )
+            if "model_value" in issue_fields or "model" in issue_fields:
+                model = "✕ Model · choose or repair the model"
+            elif self._preflight.repair_only:
+                model = (
+                    "○ Model · choose a model"
+                    if local and not self._draft.model_value.strip()
+                    else "○ Model · preset (not checked)"
+                )
+            elif issues:
+                model = "○ Model · preset (not verified)"
+            else:
+                model = "✓ Model · preset ready (unverified until Start)"
             if self._preflight.repair_only:
                 network = "○ Network · not checked"
             elif "bind_address" in issue_fields or "port" in issue_fields:
@@ -1500,7 +1508,11 @@ class VllmSetupView(VerticalScroll):
             model = (
                 "○ Model · choose a model"
                 if local and not self._draft.model_value.strip()
-                else "○ Model · not checked"
+                else (
+                    "○ Model · preset (not checked)"
+                    if local
+                    else "○ Model · not checked"
+                )
             )
             network = (
                 "! Network · draft reaches beyond this computer"
