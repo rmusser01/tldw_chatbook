@@ -747,6 +747,36 @@ async def test_tooltip_follows_the_cursor_row_when_a_reorder_moves_it() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["down", "home"])
+async def test_a_key_pressed_while_a_search_loads_does_not_strand_the_cursor(
+    key: str,
+) -> None:
+    """TASK-48992: a search empties the tree, then fills it again under focus."""
+
+    projection = (_workspace("ws", "Work", ("a", "Chat A")),)
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection, expanded_workspace_ids={"ws"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.focus()
+        await pilot.pause()
+
+        # With no row selected, the emptied tree keeps the focus.
+        tree.sync_projection((), expanded_workspace_ids={"ws"})
+        await pilot.press(key)
+        await pilot.pause()
+        assert tree.has_focus
+        tree.sync_projection(projection, expanded_workspace_ids={"ws"})
+        await pilot.pause()
+
+        assert tree.cursor_line == -1
+        await pilot.press("down")
+        await pilot.pause()
+        assert tree.cursor_node is tree.workspace_nodes["ws"]
+
+
+@pytest.mark.asyncio
 async def test_hover_clears_when_same_label_line_gets_a_different_stable_key() -> None:
     raw = "Same " + "界🙂" * 20
     tree = ConsoleWorkspaceTree()
