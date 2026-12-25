@@ -2063,3 +2063,6 @@ async def test_log_probe_cancelled_before_entry_retries_on_existing_tick(monkeyp
         assert calls == ["A"]
         assert len(dispatched) == 2
         assert controller._console_agent_full_log_probe_pending is None
+        # Textual forgets a worker when its task ends; this one never got a task,
+        # and quit's drain refuses a listed worker without one.
+        host.workers._remove_worker(dispatched[0])

@@ -1743,9 +1743,19 @@ class ConsoleAgentController:
         return f"{running} other agents running, {pending} waiting for approval."
 
     def _attached_run_log_bridge(self) -> Any:
-        """Read only this screen's attached runtime; never initialize or reattach."""
+        """Read only this screen's attached runtime; never initialize or reattach.
+
+        None once the Console is closing, so quit's drain is not followed by a
+        fresh run-log read (`_agent_runs_reads_closed`'s fence, TASK-49264).
+        """
         runtime = getattr(self._screen, "_console_runtime_ref", None)
-        return runtime.agent_bridge if runtime is not None else None
+        if (
+            runtime is None
+            or getattr(self._screen, "_console_chat_tearing_down", False) is True
+            or getattr(runtime, "_disposed", False) is True
+        ):
+            return None
+        return runtime.agent_bridge
 
     def _capture_run_log_selection(self, bridge: Any) -> tuple:
         """Snapshot UI selection and process-local turn identity without I/O."""
@@ -1793,14 +1803,16 @@ class ConsoleAgentController:
             self._console_agent_full_log_probe_pending = (
                 self._console_agent_full_log_probe_generation
             )
+            from .view_workers import run_log_read_to_end
+
             self._console_agent_full_log_probe_worker = self.run_worker(
                 partial(
+                    run_log_read_to_end,
                     self._probe_console_agent_run_log,
                     bridge,
                     selection,
                     self._console_agent_full_log_probe_generation,
                 ),
-                thread=True,
                 exclusive=True,
                 group="run-log-availability",
             )
@@ -1879,10 +1891,13 @@ class ConsoleAgentController:
         selection = self._capture_run_log_selection(bridge)
         if not selection[0]:
             return
+        from .view_workers import run_log_read_to_end
+
         self.run_worker(
-            partial(self._load_console_agent_run_log, bridge, selection),
-            thread=True,
-            group="default",
+            partial(
+                run_log_read_to_end, self._load_console_agent_run_log, bridge, selection
+            ),
+            group="run-log-viewer",
             name="_load_console_agent_run_log",
         )
 
