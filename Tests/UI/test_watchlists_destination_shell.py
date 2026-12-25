@@ -2048,6 +2048,30 @@ async def _open_runs_tab(pilot, screen) -> None:
     await pilot.pause()
 
 
+@pytest.mark.asyncio
+async def test_a_followed_run_that_was_deleted_leaves_the_runs_tab():
+    """Otherwise it reads "running" and is asked about for as long as it stays."""
+    host = DestinationHarness(_build_test_app(), "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        await pilot.pause(0.1)
+        screen = host.screen_stack[-1]
+        await _open_runs_tab(pilot, screen)
+        runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
+        screen._controller.get_run = AsyncMock(side_effect=KeyError("run-1"))
+        screen._controller.list_runs = AsyncMock(return_value=[])
+        runs_pane.runs = [_running_run_row()]
+        await pilot.pause()
+        runs_pane.select_run_by_id("run-1")
+
+        # The pane's own poll does the asking, about a second later.
+        await until(
+            pilot,
+            lambda: runs_pane.selected_run is None and screen.selected_run is None,
+            "the deleted run to leave the pane",
+        )
+        assert runs_pane.runs == []
+
+
 def _retryable_failed_run_row() -> dict[str, Any]:
     """The one kind of run that offers Re-run: failed, for a retryable reason."""
     return {
@@ -2059,7 +2083,7 @@ def _retryable_failed_run_row() -> dict[str, Any]:
 
 @pytest.mark.asyncio
 async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
-    """`RunsPane.run_poll` ticks once a second for 60 ticks.
+    """`RunsPane.run_poll` ticks for as long as the run is running.
 
     If a tree move clears only the screen's `selected_run` mirror and leaves
     the pane's own copy standing, the very next poll tick re-announces the
