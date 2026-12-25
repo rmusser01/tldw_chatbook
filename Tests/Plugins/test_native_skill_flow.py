@@ -852,7 +852,6 @@ async def test_a_plugin_checked_send_answers_a_call_it_never_offered(
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
     from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
-    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
     from tldw_chatbook.Utils.token_counter import ContextWindowResolution
 
     rig = native_console
@@ -878,7 +877,7 @@ async def test_a_plugin_checked_send_answers_a_call_it_never_offered(
         yield {"choices": [{"delta": {"tool_calls": [call]}}]}
 
     gateway = ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
-    db = AgentRunsDB(tmp_path / "unoffered.sqlite", client_id="plugins")
+    db = owned_agent_runs_db(tmp_path / "unoffered.sqlite", client_id="plugins")
     assistant = rig.store.append_message(
         rig.session.id, role=ConsoleMessageRole.ASSISTANT, content=""
     )
