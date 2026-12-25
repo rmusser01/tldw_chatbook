@@ -80,6 +80,14 @@ async def test_setup_modal_offers_ready_provider_switch_and_alt_m_when_another_p
         )
         assert "Anthropic" in str(switch_btn.label)
         assert "Alt+M" in str(switch_btn.label)
+        # NN/g UX polish: Switch button sits visually above Set up provider,
+        # and Step 1 + subtitle name the ready provider inline.
+        setup_btn = modal.query_one("#console-setup-modal-action", Button)
+        assert switch_btn.region.y < setup_btn.region.y
+        step_one = _static_text(modal.query_one("#console-setup-step-1", Static))
+        subtitle = _static_text(modal.query_one("#console-setup-modal-subtitle", Static))
+        assert "Ready now: Anthropic" in step_one
+        assert "Ready now: Anthropic" in subtitle
 
         # Pressing Alt+M directly from the blocking setup card opens Switch model.
         await pilot.press("alt+m")

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from tldw_chatbook.Chat.console_display_state import (
+    CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID,
     CONSOLE_INSPECTOR_REVIEW_APPROVAL_ID,
     CONSOLE_INSPECTOR_REVIEW_CHANGES_ID,
     CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID,
@@ -145,6 +146,7 @@ ROW_GROUPS = (
 )
 
 ACTION_GROUPS = {
+    "Tools": (CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID,),
     "Artifacts": (CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID,),
     "Approvals": (CONSOLE_INSPECTOR_REVIEW_APPROVAL_ID,),
     "Changes": (CONSOLE_INSPECTOR_REVIEW_CHANGES_ID,),

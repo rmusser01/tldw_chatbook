@@ -76,6 +76,7 @@ EXPECTED_ROW_OWNERS = {
 }
 
 EXPECTED_ACTION_OWNERS = {
+    "console-inspector-configure-subagents": "Tools",
     "console-inspector-save-chatbook": "Artifacts",
     "console-inspector-review-approval": "Approvals",
     "console-inspector-review-changes": "Changes",
@@ -1576,3 +1577,17 @@ async def test_console_run_inspector_renders_subagent_routing_row_under_tools():
         row = inspector.query_one("#console-inspector-subagents", Static)
         assert "Sub-agents: → llama_cpp · qwen3-32b · ad-hoc" in str(row.renderable)
         assert row.has_class("console-inspector-row-ready")
+        assert not list(inspector.query("#console-inspector-configure-subagents"))
+
+    blocked_state = ConsoleInspectorState.from_values(
+        provider_label="Anthropic",
+        model_label="claude-opus-5-5",
+        subagent_routing_summary="off (enable Full agent tools)",
+        subagent_routing_status="blocked",
+    )
+    async with InspectorHarness(blocked_state).run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        inspector = pilot.app.query_one("#inspector", ConsoleRunInspector)
+        btn = inspector.query_one("#console-inspector-configure-subagents", Button)
+        assert "Configure sub-agents" in str(btn.label)
+        assert btn.disabled is False

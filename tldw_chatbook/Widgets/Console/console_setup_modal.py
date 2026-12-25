@@ -196,6 +196,14 @@ class ConsoleSetupModal(Vertical):
                 )
                 step_row.display = blocking
                 yield step_row
+            switch_ready = Button(
+                self._ready_provider_action_label(),
+                id=CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID,
+                classes="console-setup-modal-action console-setup-modal-detected-action",
+            )
+            switch_ready.tooltip = self._ready_provider_action_tooltip()
+            switch_ready.display = blocking and self._ready_provider_action is not None
+            yield switch_ready
             # task-32555 AC#1: real button chrome. ``compact=True`` used to
             # render these as bare text lines (Textual's compact class forces
             # ``border: none !important``, so no sheet could give them an
@@ -209,14 +217,6 @@ class ConsoleSetupModal(Vertical):
             action.tooltip = self._action_tooltip
             action.display = blocking
             yield action
-            switch_ready = Button(
-                self._ready_provider_action_label(),
-                id=CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID,
-                classes="console-setup-modal-action console-setup-modal-detected-action",
-            )
-            switch_ready.tooltip = self._ready_provider_action_tooltip()
-            switch_ready.display = blocking and self._ready_provider_action is not None
-            yield switch_ready
             # task-32140: needs no provider -- shown whenever the card is
             # blocking, unlike the detected-server action which depends on
             # discovery finding something.
@@ -531,6 +531,50 @@ class ConsoleSetupModal(Vertical):
         new_display = self.is_blocking and self._ready_provider_action is not None
         if button.display != new_display:
             button.display = new_display
+        self._sync_ready_provider_copy()
+
+    def _ready_provider_names_brief(self) -> str:
+        """Return a concise comma-separated list of ready provider display names."""
+        if self._ready_provider_action is None:
+            return ""
+        providers = self._ready_provider_action.providers
+        if not providers:
+            return ""
+        shown = ", ".join(choice.display_name for choice in providers[:3])
+        extra = len(providers) - 3
+        return f"{shown} (+{extra} more)" if extra > 0 else shown
+
+    def _sync_ready_provider_copy(self) -> None:
+        """Keep Step 1 detail and subtitle honest when another provider is already ready."""
+        if not self.is_mounted:
+            return
+        names = self._ready_provider_names_brief() if self.is_blocking else ""
+        try:
+            subtitle = self.query_one("#console-setup-modal-subtitle", Static)
+        except Exception:
+            subtitle = None
+        if subtitle is not None:
+            desired_subtitle = (
+                f"Ready now: {names}. Press Enter or Alt+M to switch, "
+                "or choose Set up provider to add another."
+                if names
+                else CONSOLE_SETUP_CARD_SUBTITLE
+            )
+            if subtitle.content != desired_subtitle:
+                subtitle.update(desired_subtitle)
+        try:
+            step_one = self.query_one("#console-setup-step-1", Static)
+        except Exception:
+            return
+        step = self._step_at(1)
+        base_text = self._step_text(1, step)
+        desired_step = (
+            f"{base_text} · Ready now: {names}"
+            if names and step.state == "active" and base_text
+            else base_text
+        )
+        if step_one.content != desired_step:
+            step_one.update(desired_step)
 
     def _ready_provider_action_label(self) -> str:
         """Return the escaped label for the switch-to-ready-provider button."""

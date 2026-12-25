@@ -56,6 +56,8 @@ CONSOLE_INSPECTOR_REVIEW_TOOL_CALL_ID = "console-inspector-review-tool-call"
 CONSOLE_INSPECTOR_REVIEW_TOOL_CALL_LABEL = "Review tool call"
 CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID = "console-inspector-save-chatbook"
 CONSOLE_INSPECTOR_SAVE_CHATBOOK_LABEL = "Save as Chatbook"
+CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID = "console-inspector-configure-subagents"
+CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_LABEL = "Configure sub-agents"
 CONSOLE_INSPECTOR_NO_APPROVAL_REASON = "No approval is pending."
 CONSOLE_INSPECTOR_NO_TOOL_CALLS_REASON = "No tool calls are ready for review."
 CONSOLE_INSPECTOR_NO_CHATBOOK_ARTIFACT_REASON = "No Chatbook artifact is available."
@@ -2201,6 +2203,14 @@ class ConsoleInspectorState:
                 ),
             ),
         ]
+        if subagent_summary and _clean(subagent_routing_status, "ready") != "ready":
+            actions.append(
+                ConsoleInspectorAction(
+                    widget_id=CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID,
+                    label=CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_LABEL,
+                    enabled=True,
+                )
+            )
         return cls(
             rows=tuple(rows),
             actions=tuple(actions),
