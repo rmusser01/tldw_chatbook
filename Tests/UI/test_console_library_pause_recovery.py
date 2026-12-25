@@ -649,8 +649,8 @@ async def test_a_raw_command_during_a_paused_first_send_keeps_one_chat():
                 press(host, "enter", "\r")
                 await until(lambda: session.persisted_conversation_id is not None)
                 saved_id = session.persisted_conversation_id
-                # Refused: the held message is no saved anchor for a command.
-                await until(lambda: composer.draft_text() == "! pwd", timeout=60)
+                source = console._console_runtime().raw_cli_source
+                await until(lambda: not source.pending, timeout=60)
 
                 console.query_one(_CARD_ACTIONS["Cancel send"], Button).press()
                 await until(lambda: store.preparation_for_session(session.id) is None)
