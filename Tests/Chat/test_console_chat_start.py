@@ -1387,7 +1387,11 @@ async def test_handoff_writer_coalesces_edits_and_consumption_preserves_new_comp
     release.set()
     assert await store.drain_agent_handoff(target.id)
     assert len(writes) == 2
-    assert _restore_handoff(store, conversation).draft == "latest 99"
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    # `store` still has the chat open, so only a new store reads the saved draft.
+    reopened = ConsoleChatStore(persistence=store.persistence)
+    assert _restore_handoff(reopened, conversation).draft == "latest 99"
     accepted_revision = target.agent_handoff_revision
     # A newer composer value arriving after the receipt does not belong to its draft.
     store.set_session_draft(target.id, "new human input")
@@ -1449,6 +1453,7 @@ async def test_visible_pending_handoff_persists_every_composer_edit(
 ):
     from types import SimpleNamespace
     from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
     store, db = handoff_store
@@ -1470,7 +1475,9 @@ async def test_visible_pending_handoff_persists_every_composer_edit(
     )
     ChatScreen._on_console_composer_draft_changed(screen, SimpleNamespace(value=text))
     assert await store.drain_agent_handoff(target.id)
-    assert _restore_handoff(store, conversation).draft == text
+    # `store` still has the chat open, so only a new store reads the saved draft.
+    reopened = ConsoleChatStore(persistence=store.persistence)
+    assert _restore_handoff(reopened, conversation).draft == text
 
 
 def test_configured_creation_snapshot_survives_changed_reopen_defaults(
