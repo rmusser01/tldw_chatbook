@@ -119,6 +119,8 @@ async def test_repair_continuation_reaches_every_candidate_and_restarts_after_mu
         CharacterConversationNavigationService,
     )
 
+    from Tests.UI.removal_window import until
+
     db = CharactersRAGDB(tmp_path / "repair-pages.sqlite", client_id="repair-pages")
     try:
         ids = {db.add_character_card({"name": f"Candidate {i:02d}"}) for i in range(45)}
@@ -160,19 +162,39 @@ async def test_repair_continuation_reaches_every_candidate_and_restarts_after_mu
         app = App()
         async with app.run_test(size=size) as pilot:
             dialog = LibraryCharacterRepairDialog(controller, context)
-            await app.push_screen(dialog)
-            await pilot.pause()
-            # TASK-42073: candidates load in an async worker that awaits
-            # `asyncio.to_thread`; one pause can return while it is still
-            # RUNNING (`assert 0 == 20`).
-            await app.workers.wait_for_complete()
+
+            async def loads_page(action) -> None:
+                """Do ``action``, then wait for its page to be shown and laid out.
+
+                TASK-48721: ``pause(); workers.wait_for_complete()`` left two
+                gaps. A pause can end before the press is handled, when there
+                is no worker to wait for yet. And a loaded page wraps the
+                status text on the small screen, which moves the buttons down
+                a row: ``click`` aims at a button's top row before that layout
+                is applied, so it hit the row above (``42 == 47``).
+                Each load publishes a new tuple, then clears the token. Once
+                no widget still owes a layout request, all of them are queued
+                on the screen, and one pause handles and applies them.
+                """
+                shown = controller.candidates
+                assert await action is not False, "the click landed elsewhere"
+                await until(
+                    lambda: (
+                        controller.candidates is not shown
+                        and dialog._operation_token is None
+                        and not any(node._layout_required for node in dialog.query("*"))
+                    ),
+                    "the page of characters never loaded",
+                    timeout=30,
+                )
+                await pilot.pause()
+
+            await loads_page(app.push_screen(dialog))
             assert len(controller.candidates) == 20
             seen = {item.key.character_id for item in controller.candidates}
             next_button = dialog.query_one("#library-character-repair-next", Button)
             assert not next_button.disabled
-            await pilot.click(next_button)
-            await pilot.pause()
-            await app.workers.wait_for_complete()
+            await loads_page(pilot.click(next_button))
             seen.update(item.key.character_id for item in controller.candidates)
             assert len(seen) == 40
             assert (
@@ -180,19 +202,14 @@ async def test_repair_continuation_reaches_every_candidate_and_restarts_after_mu
                 is Select.NULL
             )
             next_button.press()
-            await pilot.pause()
-            await app.workers.wait_for_complete()
+            await loads_page(pilot.pause())
             seen.update(item.key.character_id for item in controller.candidates)
             assert seen == ids
             assert next_button.disabled
 
-            await pilot.click("#library-character-repair-refresh")
-            await pilot.pause()
-            await app.workers.wait_for_complete()
+            await loads_page(pilot.click("#library-character-repair-refresh"))
             new_id = db.add_character_card({"name": "AAAA inserted"})
-            await pilot.click(next_button)
-            await pilot.pause()
-            await app.workers.wait_for_complete()
+            await loads_page(pilot.click(next_button))
             assert controller.candidates[0].key.character_id == new_id
             assert len(controller.candidates) == 20
             assert (

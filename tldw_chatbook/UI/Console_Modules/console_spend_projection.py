@@ -253,6 +253,8 @@ class ConsoleReadinessConfigProjection:
         self.key = self.value = None
         self.at = 0.0
         self.pending = False
+        #: The current FULL's display met a lock another thread held (TASK-48721).
+        self.contended = False
         self.context_policy = None
         self.pricing = None
         self.model_token_caps = None
@@ -743,7 +745,7 @@ class ConsoleReadinessConfigProjection:
                 )
             except _DisplayConfigBusy as error:
                 if attempt is not None and error.attempt is attempt:
-                    attempt.busy = True
+                    attempt.busy = self.contended = True
                 return
             read_at = time.monotonic()
             for slot_key, slot in tokenizers:
@@ -1065,6 +1067,7 @@ def _checked_display_status(projection: Any) -> bool | None:
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 
     if not storage._lock.acquire(blocking=False):
+        projection.contended = True
         return False
     try:
         try:

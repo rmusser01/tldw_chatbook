@@ -416,17 +416,23 @@ async def test_move_note_picker_offers_nested_folders_on_a_fresh_visit_and_narro
                 button.styles.offset = previous_offset
         else:
             await _open_picker(host, pilot, "#library-notes-placement-move")
+        # Nested under COLLAPSED parents the tree never loaded.
+        nested = ("Projects / Thesis", "Projects / App launch", "Study / Japanese")
         await _wait(
             pilot,
-            lambda: _picker_rows(host) == ALL_FOLDERS and "5 folders" in _painted(host),
+            # TASK-48721: the total repaints in place, while the rows mounted
+            # before it still wait for their layout, so wait for their paint too.
+            lambda: (
+                _picker_rows(host) == ALL_FOLDERS
+                and all(text in _painted(host) for text in ("5 folders", *nested))
+            ),
             lambda: (
                 f"every folder with its total: {_picker_rows(host)} {_painted(host)}"
             ),
         )
         painted = _painted(host)
         assert 'Move "Ideas inbox" to…' in painted, painted
-        # Nested under COLLAPSED parents the tree never loaded.
-        for path in ("Projects / Thesis", "Projects / App launch", "Study / Japanese"):
+        for path in nested:
             assert path in painted, f"{path!r} is not painted: {painted}"
         assert not screen._notes_state.tree_expanded_ids
 
@@ -532,17 +538,20 @@ async def test_moving_a_folder_into_a_collapsed_folder_shows_the_destinations_no
         # One choice, one mutation: nothing else was asked for.
         assert len(outcomes) == 1, outcomes
 
-        def destination_lists_its_notes() -> bool:
-            painted = _painted_list(host, screen)
-            return "▾ Study" in painted and all(
-                title in painted for title in STUDY_NOTES
+        def destination_lists_its_contents() -> bool:
+            # TASK-48721: after the move, Study's folders and its notes reload in
+            # two workers, and either can paint first ("Loading folders…" holds
+            # the other's place), so wait for both.
+            _, study, below = _painted_list(host, screen).partition("▾ Study")
+            return bool(study) and all(
+                row in below for row in ("Projects", *STUDY_NOTES)
             )
 
         await _wait(
             pilot,
-            destination_lists_its_notes,
+            destination_lists_its_contents,
             lambda: (
-                "Study's own notes under ▾ Study after the move: "
+                "Projects and Study's own notes under ▾ Study after the move: "
                 f"{_painted_list(host, screen)}"
             ),
         )

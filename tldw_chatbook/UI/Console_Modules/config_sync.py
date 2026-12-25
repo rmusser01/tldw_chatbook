@@ -84,6 +84,8 @@ def run_console_config_sync(
             # thread cannot win between the nonblocking probe and entry.
             for lock in (config._settings_rebuild_lock(), config._config_file_lock()):
                 if not lock.acquire(blocking=False):
+                    if checked_projection is not None:
+                        checked_projection.contended = True
                     defer()
                     return False
                 acquired.callback(lock.release)
@@ -320,6 +322,7 @@ async def prepare_console_presentation_sync(screen: Any) -> bool:
             and projection in _standard_readiness_projections
         ):
             key = projection._key()
+            projection.contended = False  # Only this FULL's own refusal counts.
             handoffs = _begin_console_config_handoffs(screen, projection)
             try:
                 warmed = await projection.warm()
@@ -343,12 +346,17 @@ async def prepare_console_presentation_sync(screen: Any) -> bool:
 def _note_full_presentation_refusal(screen: Any, key: tuple | None) -> None:
     from .console_spend_projection import _same_readiness_key
 
-    # A switched chat or model starts its own replay schedule.
+    # A switched chat or model starts its own replay schedule. So does a lock
+    # another thread held at that instant (TASK-48721): a send's own threads
+    # refused a few FULLs in a row, and the doubled waits left "Waiting for
+    # reply" on screen for seconds while the reply streamed.
+    projection = getattr(screen, "_console_readiness_config_projection", None)
+    contended = getattr(projection, "contended", False)
     previous = getattr(screen, "_console_warm_refused_key", None)
     refusals = getattr(screen, "_console_warm_refusals", 0)
     screen._console_warm_refused_key = key
     screen._console_warm_refusals = (
-        refusals + 1 if _same_readiness_key(key, previous) else 1
+        refusals + 1 if not contended and _same_readiness_key(key, previous) else 1
     )
 
 
