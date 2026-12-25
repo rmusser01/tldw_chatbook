@@ -3299,7 +3299,7 @@ class LocalToolProvider:
                     verdict="allow",
                     approval_consumed=decision == "approve_once",
                     approval_decision=approval_stamp(
-                        decision, unanswered=approval_key_unanswered(decisions, name)
+                        decision, unanswered=approval_key_unanswered(decisions or {}, name)
                     ).approval_decision,
                 )
             from .approval_provenance import append_denial_reason
@@ -3331,6 +3331,8 @@ class LocalToolProvider:
     def _invoke_approval_callback(
         self, gate: MCPPendingCall
     ) -> tuple[dict[str, str] | None, bool]:
+        if self._approval_callback is None:
+            return None, True
         try:
             return self._approval_callback([gate]), False
         except Exception:  # noqa: BLE001 — fail closed on a callback failure
