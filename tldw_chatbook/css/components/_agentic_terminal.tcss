@@ -1914,8 +1914,10 @@ LibraryIngestCanvas:focus-within {
 .notes-sync-comparison-diff {
   width: $ds-width-full;
   min-width: $ds-size-0;
-  height: $ds-size-8;
-  min-height: $ds-size-4;
+  height: $ds-height-auto;
+  min-height: $ds-size-6;
+  max-height: $ds-size-12;
+  border: none;
   overflow-x: auto;
   overflow-y: auto;
 }

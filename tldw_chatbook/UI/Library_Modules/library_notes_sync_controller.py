@@ -689,7 +689,7 @@ class LibraryNotesSyncController:
         """Return the first eligible conflict and the page containing it."""
 
         managed = {effect.binding_id for effect in plan.managed_placement_effects}
-        for index, attention in enumerate(plan.attention, start=len(plan.safe_actions)):
+        for index, attention in enumerate(plan.attention):
             binding_id = attention.binding_id
             if (
                 attention.kind is ReconciliationAttentionKind.CONFLICT
@@ -1136,7 +1136,7 @@ class LibraryNotesSyncController:
         self._state = replace(
             self._state,
             phase="configure",
-            status_line="Configure a local lasting sync root.",
+            status_line="Configure a local lasting sync folder.",
         )
         self._publish()
         return "configure"
@@ -1305,7 +1305,7 @@ class LibraryNotesSyncController:
             phase="review",
             status_line=(
                 self._review_status_line(
-                    "Review setup effects before activating this root."
+                    "Review setup effects before activating this sync folder."
                 )
                 if installed
                 else "Conflict details are unavailable. Check the folder again."
@@ -2040,6 +2040,7 @@ class LibraryNotesSyncController:
             return
         if not self._lifecycle_is_current(root_id, epoch):
             return
+        self._notes_changed()
         local_receipts = self._remove_local_receipt(operation_id)
         generation = self._start_receipt_request(root_id)
         unavailable = False
@@ -2134,6 +2135,7 @@ class LibraryNotesSyncController:
             )
             self._publish()
             return
+        self._notes_changed()
         local_receipts = self._remove_local_receipt(operation_id)
         generation = self._start_receipt_request(root_id)
         unavailable = False
@@ -2412,7 +2414,7 @@ class LibraryNotesSyncController:
             self._state = replace(
                 self._state,
                 phase="activating",
-                status_line="Activating the reviewed sync root…",
+                status_line="Activating the reviewed sync folder…",
             )
             self._publish()
             try:
@@ -2452,9 +2454,9 @@ class LibraryNotesSyncController:
                 self._state,
                 phase="receipt" if accepted else "roots" if recovery else "review",
                 status_line=(
-                    "Sync root activated."
+                    "Sync folder activated."
                     if accepted
-                    else "Activation needs attention. Open root recovery."
+                    else "Activation needs attention. Open sync folder recovery."
                     if recovery
                     else "Activation needs attention. Review settings, then check again."
                 ),

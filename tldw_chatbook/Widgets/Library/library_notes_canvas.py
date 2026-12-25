@@ -2411,6 +2411,13 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             self.preserve_same_id_focus_after_recompose()
             self.refresh(recompose=True)
 
+    def clear_filter_draft(self) -> None:
+        """Clear any unsubmitted filter draft and sync the mounted input value."""
+        self._filter_draft = None
+        for box in self.query("#library-notes-filter").results(Input):
+            box.value = self.filter_value
+            box._library_applied_filter = self.filter_value
+
     def sync_state(
         self,
         *,
@@ -2561,9 +2568,37 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 )
             except NoMatches:
                 pass
-            lasting_canvases.first(LibraryNotesAddFromFilesCanvas).sync_state(
-                lasting_sync_snapshot
-            )
+            child = lasting_canvases.first(LibraryNotesAddFromFilesCanvas)
+            callback = self._post_recompose_callback
+            self._post_recompose_callback = None
+            child.sync_state(lasting_sync_snapshot)
+            if callback is not None:
+                if getattr(child, "_recompose_required", False):
+                    child.queue_default_after_recompose(callback)
+                else:
+                    self.call_after_refresh(callback)
+            return
+        roots_canvases = self.query("#library-notes-lasting-roots-canvas")
+        if (
+            previous_mode == mode == "lasting_roots"
+            and lasting_sync_snapshot is not None
+            and roots_canvases
+        ):
+            try:
+                self.query_one(f"#{self.authority_id}", Static).update(
+                    self._authority_copy()
+                )
+            except NoMatches:
+                pass
+            child = roots_canvases.first(LibraryNotesSyncRootsCanvas)
+            callback = self._post_recompose_callback
+            self._post_recompose_callback = None
+            child.sync_state(lasting_sync_snapshot)
+            if callback is not None:
+                if getattr(child, "_recompose_required", False):
+                    child.queue_default_after_recompose(callback)
+                else:
+                    self.call_after_refresh(callback)
             return
         if previous_mode == mode and self.editor_has_focus():
             # task-32062: a Notes refresh (a save landing, the first note
@@ -2985,6 +3020,12 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                     if self.import_snapshot is not None
                     else ""
                 )
+                export_empty = (
+                    rendered_count == 0
+                    and list_state.total_count == 0
+                    and not self.filter_value
+                    and not self._tree_rows_loading()
+                )
                 transfer_actions = (Vertical if stacked else Horizontal)(
                     id="library-notes-transfer-actions", classes="ds-toolbar"
                 )
@@ -2998,7 +3039,19 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                             button_id == "library-notes-add-from-files"
                             and bool(import_label)
                         )
-                        disabled = list_state.operation_running and not view_import
+                        is_empty_export = (
+                            button_id == "library-notes-export" and export_empty
+                        )
+                        disabled = (
+                            list_state.operation_running and not view_import
+                        ) or is_empty_export
+                        tooltip = (
+                            running_tooltip
+                            if list_state.operation_running and not view_import
+                            else "No notes to export yet."
+                            if is_empty_export
+                            else None
+                        )
                         yield Button(
                             library_disabled_action_label(
                                 import_label if view_import else label, disabled
@@ -3007,7 +3060,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                             classes="library-canvas-action",
                             compact=True,
                             disabled=disabled,
-                            tooltip=running_tooltip if disabled else None,
+                            tooltip=tooltip,
                         )
                     if self.lasting_sync_snapshot is not None and (
                         self.lasting_sync_snapshot.roots
@@ -3028,6 +3081,15 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                             compact=True,
                             disabled=list_state.operation_running,
                         )
+                if export_empty and not list_state.operation_running and not self.compact:
+                    yield Static(
+                        library_disabled_reason_line(
+                            "Export", "create or import a note first"
+                        ),
+                        id="library-notes-export-disabled-reason",
+                        classes="library-disabled-reason",
+                        markup=False,
+                    )
             if self.tree_projection is not None:
                 yield from self._compose_tree_actions(
                     operation_running=list_state.operation_running
@@ -4464,6 +4526,8 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             # Children are mounted; establish the action before the first frame
             # instead of leaving Textual's default focus on the scroll body.
             self._focus_initial_lasting_sync_control()
+        elif self.mode == "lasting_roots":
+            self._focus_initial_lasting_sync_roots_control()
 
     def _focus_initial_lasting_sync_control(self) -> None:
         """Focus the safe first control once, after the wrapper initially mounts."""
@@ -4471,6 +4535,13 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         canvases = self.query("#library-notes-lasting-add-canvas")
         if canvases:
             canvases.first(LibraryNotesAddFromFilesCanvas).focus_first_safe_control()
+
+    def _focus_initial_lasting_sync_roots_control(self) -> None:
+        """Focus the primary roots action once, after the wrapper initially mounts."""
+
+        canvases = self.query("#library-notes-lasting-roots-canvas")
+        if canvases:
+            canvases.first(LibraryNotesSyncRootsCanvas).focus_first_safe_control()
 
     def _apply_post_compose_state(self) -> None:
         """Post-compose wiring shared by ``on_mount`` and ``_after_recompose``.

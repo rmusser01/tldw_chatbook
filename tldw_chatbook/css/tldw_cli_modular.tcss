@@ -4001,8 +4001,10 @@ LibraryIngestCanvas:focus-within {
 .notes-sync-comparison-diff {
   width: $ds-width-full;
   min-width: $ds-size-0;
-  height: $ds-size-8;
-  min-height: $ds-size-4;
+  height: $ds-height-auto;
+  min-height: $ds-size-6;
+  max-height: $ds-size-12;
+  border: none;
   overflow-x: auto;
   overflow-y: auto;
 }
@@ -10974,6 +10976,33 @@ PersonalCollectionsEditor #pc-description {
     max-height: $ds-size-2;
     text-wrap: wrap;
     text-overflow: clip;
+}
+
+.library-notes-lasting-sync-canvas.has-comparison #notes-sync-review-summary,
+.library-notes-lasting-sync-canvas.has-comparison #notes-sync-review-scope,
+.library-notes-lasting-sync-canvas.has-comparison .notes-sync-review-group-heading,
+.library-notes-lasting-sync-canvas.has-comparison .library-notes-sync-review-row,
+.library-notes-lasting-sync-canvas.has-comparison .notes-sync-run {
+    display: none;
+}
+
+.library-notes-lasting-sync-canvas.has-comparison .library-notes-sync-review-row.has-open-comparison {
+    display: block;
+    margin: $ds-space-0;
+}
+
+.library-notes-lasting-sync-canvas.has-comparison .library-notes-sync-review-row.has-open-comparison > .notes-sync-review-line,
+.library-notes-lasting-sync-canvas.has-comparison .library-notes-sync-review-row.has-open-comparison > .notes-sync-conflict-title {
+    display: none;
+}
+
+.library-notes-lasting-sync-canvas.has-comparison .library-notes-sync-comparison {
+    margin: $ds-space-0;
+}
+
+#library-shell-grid.library-notes-compact .library-notes-lasting-sync-canvas.has-comparison .notes-sync-comparison-diff {
+    min-height: $ds-size-6;
+    max-height: $ds-size-9;
 }
 
 .notes-sync-conflict-view,

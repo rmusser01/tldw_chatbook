@@ -15,12 +15,16 @@ from tldw_chatbook.Library.library_notes_lasting_sync_state import (
     LastingSyncRootRow,
     LibraryNotesLastingSyncSnapshot,
 )
+from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
+    LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
+)
+from tldw_chatbook.Widgets.Library.library_canvas_sync import PostRecomposeCallback
 from tldw_chatbook.Widgets.Library.library_note_import_canvas import (
     _disabled_action_label,
 )
 
 
-class LibraryNotesSyncRootsCanvas(Vertical):
+class LibraryNotesSyncRootsCanvas(PostRecomposeCallback, Vertical):
     """Render path-free roots with explicit, contextual next actions."""
 
     class RootActionRequested(Message):
@@ -296,9 +300,75 @@ class LibraryNotesSyncRootsCanvas(Vertical):
         )
         return button
 
+    def focus_first_safe_control(self) -> None:
+        """Focus the primary actionable control on Manage sync folders."""
+        if not self.is_attached:
+            return
+        try:
+            screen = self.screen
+        except Exception:
+            return
+        for selector in (
+            ".console-action-primary",
+            "#notes-sync-root-check-0",
+            "#notes-sync-roots-body Button",
+            "#notes-sync-roots-back",
+        ):
+            for widget in self.query(selector):
+                if widget.is_mounted and widget.display and not widget.disabled:
+                    screen.set_focus(widget)
+                    return
+
     def sync_state(self, snapshot: LibraryNotesLastingSyncSnapshot) -> None:
+        focused = None
+        if self.is_attached:
+            try:
+                focused = self.screen.focused
+            except Exception:
+                focused = None
+        focused_id = (
+            focused.id
+            if focused is not None
+            and focused.id
+            and (focused is self or self in focused.ancestors)
+            else None
+        )
+        should_restore = (
+            focused is None
+            or not focused.is_attached
+            or focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            or focused is self
+            or self in focused.ancestors
+        )
         self.snapshot = snapshot
         self.refresh(recompose=True)
+        if should_restore and self.is_attached:
+            self.queue_default_after_recompose(
+                lambda: self._restore_focus_after_sync(focused_id)
+            )
+
+    def _restore_focus_after_sync(self, preferred_id: str | None) -> None:
+        """Restore focus onto the roots canvas if recompose stranded it."""
+        if not self.is_attached or not self.is_mounted:
+            return
+        try:
+            screen = self.screen
+        except Exception:
+            return
+        focused = screen.focused
+        if (
+            focused is not None
+            and focused.is_attached
+            and not focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            and not (self in focused.ancestors and focused.disabled)
+        ):
+            return
+        if preferred_id:
+            for widget in self.query(f"#{preferred_id}"):
+                if widget.is_mounted and widget.display and not widget.disabled:
+                    screen.set_focus(widget)
+                    return
+        self.focus_first_safe_control()
 
     @on(Button.Pressed)
     def _button_pressed(self, event: Button.Pressed) -> None:

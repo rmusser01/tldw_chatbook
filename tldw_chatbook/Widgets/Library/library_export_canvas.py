@@ -263,3 +263,10 @@ class LibraryExportCanvas(PostRecomposeCallback, VerticalScroll):
         )
         cancel_button.display = bool(state.running)
         yield cancel_button
+        if state.back_label:
+            yield Button(
+                state.back_label,
+                id="library-export-back",
+                classes="library-canvas-action",
+                compact=True,
+            )
