@@ -1104,7 +1104,9 @@ return leg of Library ▸ Notes' **Use in Console**.
 Every note saved from Console carries the `conversation:<id>` keyword of its
 saved chat. Notes made from one message, or from the chat up to a message,
 also carry `message:<id>` once that message is saved; notes made from selected
-text or a side answer record the chat only.
+text or a side answer record the chat only. The Inspector's
+[Outputs](context-and-rag.md#outputs-what-this-chat-produced) section uses these
+keywords to list the notes a chat produced.
 
 ### Fork a chat from a message
 1. Select a stable User or Assistant message and press **f**, or click

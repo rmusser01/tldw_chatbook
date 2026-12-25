@@ -38,6 +38,7 @@ including when source capture had PII redaction off.
 | Transcript grouping | `Chat/console_turn_grouping.py` | `group_console_transcript_messages()`, `ConsoleAssistantTurn` |
 | Compaction | `Chat/console_context_compaction.py`, `console_context_policy.py`, `console_context_repository.py` | `CompactionPlan`, `ResolvedConsoleContextPolicy`, memory records |
 | Session tool overrides & Inspector | `Chat/console_chat_models.py`, `Chat/console_tool_overrides.py`, `console_tool_override_store.py`, `console_tool_override_persistence.py`, `console_tool_inventory.py`, `DB/console_tool_overrides.py`, `UI/Console_Modules/tools_inspector.py`, `tools_inspector_wiring.py`, `Widgets/Console/console_tools_inspector_section.py`, `console_tool_details_modal.py` | `ConsoleSessionToolOverrides`, `ConsoleToolInventorySnapshot`, `ConsoleToolsInspectorController`, `ConsoleToolsInspectorSection`, `ConsoleToolDetailsModal` |
+| Conversation Outputs | `Chat/console_outputs.py`, `Chat/console_outputs_reader.py`, `DB/conversation_output_queries.py`, `UI/Console_Modules/outputs_section.py` | `OutputEntry`, `outputs_section_state()`, `OutputsRequest`, `OutputsSources`, `read_outputs()`, `sync()`, `request_refresh()` |
 
 Supporting modules: `console_chat_fork.py` (fork/branch), `console_prompt_queue_coordinator.py` (bounded prompt queue, ADR-098), `console_fleet_wake.py`, `console_interrupt_rounds.py`, `console_dispatch_checkpoint.py` (crash recovery).
 
@@ -1035,6 +1036,28 @@ Per-conversation tool overrides use a strictly narrow-only sparse disable set (`
 At Send intake, `ConsoleSessionInputSnapshot` (`Chat/console_received_intent.py`) freezes `(tool_overrides, revision)` synchronously; `Chat/console_configuration_capture.py`, `Chat/console_chat_controller.py`, and `Chat/console_chat_fork.py` validate and propagate the frozen overrides through `ConsoleAgentBridge.run_reply`, `Chat/console_tool_override_enforcement.py`, and child/workflow/goal runs (see [tool-catalog.md](./tool-catalog.md#session-tool-override-narrowing-adr-375)). `Chat/console_tool_surface_preview.py` (`build_surface_capture_callback`, `remember_tool_surface_from_plan`) keeps the pre-override `ToolSurfaceMemory` catalog so toggling overrides updates context-meter estimates immediately without re-composing tools.
 
 In the UI, `UI/Console_Modules/right_rail.py` lazily mounts `Widgets/Console/console_tools_inspector_section.py::ConsoleToolsInspectorSection` (`#console-tools-section`) below `Agents`, defaulting collapsed (`tools_open = False` in `Chat/console_rail_state.py::CONSOLE_TOOLS_DISCLOSURE_ID`) inside `ConsoleBoundedSection(section_id="tools", max_content_lines=14)` with roving single-Tab rows, per-group toggles, quick filter, and `Widgets/Console/console_tool_details_modal.py::ConsoleToolDetailsModal` (16 KiB bounded schema JSON, orthogonal `session_disabled` vs `lock_reason`, and `Settings → Tools & MCP` handoff). `UI/Console_Modules/tools_inspector.py::ConsoleToolsInspectorController` (zero Textual imports) coordinates lazy, event-driven off-loop projection and coalesced CAS saves through `UI/Console_Modules/tools_inspector_wiring.py` and `Chat/console_tool_inventory.py` (`gather_console_tool_inventory`, `apply_overrides_to_snapshot`, `estimate_tool_schema_tokens`), executing every DB/MCP/permission/skill read off-loop via `run_preparation_read`, `service._producer_lifetime.operation()`, and `operation_owned_connection`. Display projections never act as execution authority (ADR-230).
+
+### Inspector Outputs section (ADR-436)
+
+The section lists what the current conversation produced. It is a projection built at read time from six owners. It stores no rows, copies no content, and makes no retention promise.
+
+| Kind | Owner read | Tied to the conversation by |
+| --- | --- | --- |
+| Image, Video | the branch's messages and their generation metadata; `VideoStore.resolve_state` for a video's file | the message being on the active branch |
+| Canvas | `ConsoleCanvasController.list_session_canvases` | the Canvas service, for the active branch; one entry at its current revision |
+| Files | `AgentRunsDB.change_snapshots_for_conversation`, one entry per run and root | the run's conversation, and its `assistant_message_id` on the branch |
+| Note | `linked_notes()` | the exact keyword `conversation:<id>` |
+| Chatbook | `artifact_read_snapshot().records_for_conversation()` | `metadata.conversation_id` |
+
+- **Rows.** `Chat/console_outputs.py` is pure: records in, `OutputEntry` values out, then one `ConsoleInspectorSectionState` of at most 50 rows. An entry whose reply is known to be on another branch is dropped; one whose reply cannot be found stays, labelled "source reply unknown". Titles lose control characters and are never parsed as markup.
+- **Reading.** `read_outputs()` runs on a worker thread, with read-only operation-owned connections. Each owner fails on its own, and the section names it. If the conversation's messages cannot be read, no entry can be placed on a branch, so every source is reported as failed. Failures log the exception type only.
+- **When.** `UI/Console_Modules/outputs_section.py` reads only while the rail and the section are open. `sync()` runs on every Console sync and compares four values (session, persisted conversation, active leaf, workspace), the run history, and the change-review publication revision. Streaming chunks therefore cause no reads. That revision matters because change records are published after the run has ended. `request_refresh()` follows a successful note or Chatbook save.
+- **Stale results.** A result is shown only if it is the newest read and the four values are unchanged. Rows are cleared at once when the session changes.
+- **Not noticed.** Undoing file changes, adding a variant to an image, linking or removing a folder, and edits made in Library change none of those values. They appear on the next read.
+- **Links written on save.** Every Console note save uses `console_note_provenance_keywords`, and note and Chatbook saves record the persisted message ID. The conversation is the one that owns the message, not the active chat. The sync-owned `notes.conversation_id` and `message_id` columns are not written.
+
+`right_rail.py` mounts the section (`#console-outputs-section`, a plain `ConsoleInspectorSection`) lazily below Tools. Its open state is `outputs_open` in `Chat/console_rail_state.py`, off by default.
+
 ## Physical execution owner (ADR-244)
 
 `Chat/console_execution_owner.py` holds a nonblocking OS lease for the secured

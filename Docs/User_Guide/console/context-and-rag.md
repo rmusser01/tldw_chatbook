@@ -37,7 +37,8 @@ Where this page's controls live:
   **Environment** and **Tasks** sections (see [The Environment
   panel](#the-environment-panel-environment-tasks-agents) below), the
   "Sources — next send" tray, the Library search controls, the
-  retrieval-scope row, the **Agents** section, the "Prefill" rows when one
+  retrieval-scope row, the **Agents**, **Tools** and
+  [**Outputs**](#outputs-what-this-chat-produced) sections, the "Prefill" rows when one
   is armed, the run/readiness groups, the "Selected turn" block, "Chat settings", the
   "Live work sources" card, and the "Chat Dictionaries" / "World Books"
   blocks at the bottom. Press **Alt+I**
@@ -397,7 +398,8 @@ own ceiling:
 | Details | 15 rows |
 | Character | 35 rows |
 
-Inspector sections retain a 20-row ceiling. A shorter body hugs its content;
+Inspector sections retain a 20-row ceiling, except **Outputs**: it shows up to
+50 entries and scrolls with the rail. A shorter body hugs its content;
 a longer body stops at its ceiling and scrolls locally. Context does not shrink
 one open section to make a later section fit in the initial viewport. Instead,
 the rail keeps each complete body and scrolls as a whole when their combined
@@ -546,6 +548,75 @@ them open, saved alongside the rail's other layout preferences under
 whichever [layout scope](sessions-tabs-workspaces.md) is selected — one
 shared layout by default, or per workspace when you choose that scope. Both
 sections start open.
+
+### Outputs: what this chat produced
+
+The **Outputs** section of the Inspector, below **Tools**, lists what the
+current chat has made: which reply made it, and whether it is still there. It
+starts collapsed. Click its arrow, or press Enter on the arrow, to open it;
+Console remembers your choice, also after a restart.
+
+```
+Outputs                                5 ▾
+  Canvas  Budget planner, rev 3
+  saved · reply at 14:02
+  Files   5 changed, my-project
+  on disk · reply at 13:58
+  Image   Red dragon, 3 versions
+  saved · reply at 13:40
+  Video   Dragon in flight
+  missing · reply at 13:31
+  Note    Tax checklist
+  saved · source reply unknown
+```
+
+| Row | One row for each | Status |
+| --- | --- | --- |
+| **Image** | reply with generated images; images you attached are not listed | **saved**; **temporary** in a temporary chat; **missing** when the image data is gone, or for example **1 of 3 versions missing** |
+| **Video** | reply with a generated video | **temporary** while its file is still kept; **saved** for a recovered copy; **missing** once the file has expired |
+| **Canvas** | Canvas, at the revision this branch of the chat has | **saved**; **temporary** in a temporary chat |
+| **Files** | reply and linked folder, with the number of files changed | **on disk**; **undone**, or for example **2 of 5 undone**; **folder missing**; **folder no longer linked**; **tracking failed** |
+| **Note** | note saved from this chat | **saved** |
+| **Chatbook** | reply saved as a Chatbook | **saved** |
+
+**On disk** means the folder is still there. Single files are not checked. Work
+that sub-agents did after the reply ended is counted apart, as in **3 changed,
+then 2 by sub-agents**.
+
+- **Order.** Newest reply first, at most 50 rows. The number in the header counts
+  everything, and a line under the list says how many are not shown.
+- **Source reply.** The time is when the reply began, with the date if it was not
+  today. A temporary chat shows the reply's number instead, such as **reply 2**.
+  **Source reply unknown** means the item's link to a reply was not recorded, or
+  that reply is gone.
+- **Branches.** Only items from the branch you are on are listed. Switch to
+  another version of a reply and its items replace the others. Items whose reply
+  is unknown stay on every branch.
+- **File changes** are listed only where
+  [Change Review](agent-runs-and-tools.md#change-review--reviewing-a-turns-file-changes)
+  recorded them. Where it is off, the section says **File changes aren't tracked
+  here**. Change Review deletes its records after 30 days unless you change that,
+  and their rows go with them.
+- **A source that fails** is named, for example **Notes couldn't be read**, and
+  the other rows still appear.
+
+**When it updates.** The list is read when you open it, when you change chat,
+branch or workspace, when a reply finishes, and after you save a note or a
+Chatbook from Console. A **Files** row follows a few seconds after its reply,
+once the changes are recorded. Other changes show after you press **Refresh**:
+undoing file changes, adding a version to an image, unlinking or deleting a
+folder, or deleting a note in Library.
+
+**What it does not do.** Rows cannot be opened, exported or changed from here,
+and the list keeps no copy of anything. Deleted items disappear from it. Replies
+saved to Media or Prompts are not listed.
+
+**Saved with an older version.** Notes are found by the `conversation:<id>`
+keyword that every note saved from a saved chat now carries. Before that, only
+**Capture as note** added it. Those notes, and older Chatbooks, are listed but
+usually show **source reply unknown**. Notes saved in other ways, such as **Save
+as… ▸ Note**, are not listed. Removing the keyword from a note takes it off the
+list.
 
 ### Workspaces and conversation ownership
 
