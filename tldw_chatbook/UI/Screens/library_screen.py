@@ -343,6 +343,7 @@ from ...Library.library_shell_state import (
     LIBRARY_ROW_INGEST_MEDIA,
     LibraryShellInput,
     LibraryShellState,
+    back_cue_label,
     build_library_shell_state,
 )
 from ...Local_Ingestion.parakeet_v2_artifact import (
@@ -19109,9 +19110,30 @@ class LibraryScreen(BaseAppScreen):
             lambda: LibraryExportCanvas(
                 self._build_library_export_state(),
                 id="library-export-canvas",
-            )
+            ),
+            then=self._focus_library_export_initial_control,
         )
         self._start_library_export_counts_worker()
+
+    def _focus_library_export_initial_control(self) -> None:
+        """Focus the export form's primary field when landing on Export."""
+        if (
+            not self.is_mounted
+            or self._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT
+        ):
+            return
+        canvases = self.query("#library-export-canvas")
+        if not canvases:
+            return
+        canvas = canvases.first()
+        focused = self.focused
+        if focused is not None and (focused is canvas or canvas in focused.ancestors):
+            return
+        for selector in ("#library-export-name", "#library-export-destination", "#library-export-back"):
+            for widget in canvas.query(selector):
+                if widget.is_mounted and widget.display and not widget.disabled:
+                    self.set_focus(widget)
+                    return
 
     def _resolve_library_export_chachanotes_db(self) -> Any:
         return self._export_controller._resolve_library_export_chachanotes_db()
@@ -19415,7 +19437,18 @@ class LibraryScreen(BaseAppScreen):
             titles=self._export_state.preview.titles,
             approx_bytes=self._export_state.preview.approx_bytes,
             item_count=self._export_state.preview.item_count,
+            back_label=(
+                back_cue_label("Notes")
+                if self._export_state.origin_row_id == LIBRARY_ROW_BROWSE_NOTES
+                else ""
+            ),
         )
+
+    @on(Button.Pressed, "#library-export-back")
+    async def handle_library_export_back(self, event: Button.Pressed) -> None:
+        """Return from the Export canvas to its origin section (e.g. Notes)."""
+        event.stop()
+        await self.action_library_export_back()
 
     # ----- Export canvas: execution (Task 3) ------------------------------
 
@@ -20848,6 +20881,32 @@ class LibraryScreen(BaseAppScreen):
     def _refresh_library_onboarding_evidence(self) -> Worker | None:
         return refresh_library_onboarding_evidence(self)
 
+    def _refresh_notes_rail_count_immediately(self) -> None:
+        """Update the Library rail's Notes (N) count synchronously after a local write."""
+        if not self.is_mounted or self._runtime_active_source() != "local":
+            return
+        chachanotes_db = self._resolve_library_export_chachanotes_db()
+        count_fn = getattr(chachanotes_db, "count_notes", None)
+        if not callable(count_fn):
+            return
+        try:
+            new_count = int(count_fn())
+        except Exception:
+            return
+        if self._local_source_counts.get("notes") == new_count:
+            return
+        self._local_source_counts = {
+            **self._local_source_counts,
+            "notes": new_count,
+        }
+        self._local_source_total_known = {
+            **self._local_source_total_known,
+            "notes": True,
+        }
+        rail = self._active_library_rail()
+        if rail is not None:
+            self._sync_library_rail_state(rail)
+
     def _sync_library_rail_state(
         self, rail: LibraryRail, shell: LibraryShellState | None = None
     ) -> None:
@@ -20867,6 +20926,9 @@ class LibraryScreen(BaseAppScreen):
             lifecycle=self._library_lifecycle,
             onboarding_all_empty=self._library_onboarding_all_empty,
         )
+        if self._library_adaptive_reader_shell_active():
+            self._hide_library_adaptive_reader_rail_collapse()
+            self.call_after_refresh(self._hide_library_adaptive_reader_rail_collapse)
 
     def _sync_library_rail_lifecycle_presentation(self) -> None:
         """Recompose lifecycle owners and safely restore semantic focus."""
@@ -26999,7 +27061,11 @@ class LibraryScreen(BaseAppScreen):
         self._notes_state.lasting_origin = None
         self._notes_state.view = "lasting_roots"
         self._apply_library_notes_footer_context()
-        _sync_library_canvas(self, "notes")
+        _sync_library_canvas(
+            self,
+            "notes",
+            then=self._notes_controller._focus_library_notes_sync_roots_control,
+        )
         # task-32534 AC#3: the Receipts section is the only trace of the
         # writes lasting sync performs on its own, and this is the route the
         # reader takes to it. Opportunistic: a runtime that cannot answer

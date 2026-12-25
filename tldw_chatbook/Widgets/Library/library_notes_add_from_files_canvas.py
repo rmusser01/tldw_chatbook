@@ -44,6 +44,10 @@ from tldw_chatbook.Notes.notes_sync_conflicts import (
 from tldw_chatbook.Notes.notes_sync_models import validate_notes_sync_opaque_id
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Utils.Utils import elide_path_middle
+from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
+    LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
+)
+from tldw_chatbook.Widgets.Library.library_canvas_sync import PostRecomposeCallback
 from tldw_chatbook.Widgets.Library.library_note_import_canvas import (
     bounded_row_name,
     group_heading,
@@ -110,7 +114,7 @@ class ConflictChoiceButton(ReviewActionButton):
     BINDINGS = [*Button.BINDINGS, Binding("space", "press", show=False)]
 
 
-class LibraryNotesAddFromFilesCanvas(Vertical):
+class LibraryNotesAddFromFilesCanvas(PostRecomposeCallback, Vertical):
     """Render one message-only Add from files workflow."""
 
     class RelationshipRequested(Message):
@@ -288,12 +292,54 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             return
         hint.display = body.virtual_size.height > body.container_size.height
 
+    def _authority_heading(self) -> str:
+        """Return the context-accurate top heading for the current sync view."""
+        if self.snapshot.phase == "history":
+            return "Resolution history."
+        if self.snapshot.phase in {"review", "receipt", "checking", "activating"} and (
+            self.snapshot.back_label == LASTING_SYNC_BACK_TO_ROOTS_LABEL
+            or self.snapshot.review.source == "root"
+        ):
+            return "Review sync changes."
+        return "Add files to Library notes."
+
+    @staticmethod
+    def _review_summary_text(review: LastingSyncReview) -> str:
+        """Format honest review counts, keeping unchanged items out of safe."""
+        parts = [
+            f"{review.safe_count} safe",
+            f"{review.attention_count} need attention",
+            f"{review.skip_count} skipped",
+            f"{review.managed_count} folder moves",
+        ]
+        if review.unchanged_count:
+            parts.insert(1, f"{review.unchanged_count} unchanged")
+        return " · ".join(parts)
+
+    def _apply_disabled_reason(self) -> str:
+        """Return the inline explanation when Apply reviewed is disabled."""
+        review = self.snapshot.review
+        if (
+            self.snapshot.phase != "review"
+            or review.activation
+            or review.stale
+            or review.can_apply
+        ):
+            return ""
+        if (
+            review.apply_blocker is LastingSyncApplyBlocker.NOTHING_SELECTED
+            and review.attention_count > 0
+        ):
+            return "Choose how to resolve each conflict before applying."
+        return self._apply_tooltip() or ""
+
     def compose(self) -> ComposeResult:
+        self.set_class(
+            self.snapshot.phase == "review" and self.snapshot.comparison is not None,
+            "has-comparison",
+        )
         yield Static(
-            # task-32063: one sentence. This was a three-fragment run-on
-            # stacked under the work pane's own authority line, its status
-            # line and the phase purpose -- four headers over one idea.
-            "Add files to Library notes.",
+            self._authority_heading(),
             id="notes-sync-authority",
             classes="destination-section",
             markup=False,
@@ -306,6 +352,16 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         )
         with VerticalScroll(id="notes-sync-body"):
             yield from self._compose_phase()
+        if self.snapshot.phase == "review":
+            apply_reason_text = self._apply_disabled_reason()
+            apply_reason_static = Static(
+                apply_reason_text,
+                id="notes-sync-apply-disabled-reason",
+                classes="library-disabled-reason",
+                markup=False,
+            )
+            apply_reason_static.display = bool(apply_reason_text)
+            yield apply_reason_static
         if self.snapshot.phase in {"review", "receipt"} and self._root_id():
             # task-32549: "○ Resolution history" said that history was off
             # and nothing about why -- the reason was on a tooltip, which
@@ -549,8 +605,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             if review.page == 1:
                 yield from self._compose_receipts()
             yield Static(
-                f"{review.safe_count} safe · {review.attention_count} need attention · "
-                f"{review.skip_count} skipped · {review.managed_count} folder moves",
+                self._review_summary_text(review),
                 id="notes-sync-review-summary",
                 markup=False,
             )
@@ -633,7 +688,21 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             (category, effect): total
             for category, effect, total in review.group_totals
         }
-        for (category, effect), members in groups.items():
+        def _group_order(entry: tuple[tuple[str, str], list[tuple[int, LastingSyncReviewRow]]]) -> int:
+            category, effect = entry[0]
+            if category == "attention":
+                return 0
+            if category == "safe" and effect != "No change":
+                return 1
+            if category == "skipped":
+                return 2
+            if category == "managed placement":
+                return 3
+            if category == "safe":
+                return 4
+            return 5
+
+        for (category, effect), members in sorted(groups.items(), key=_group_order):
             # A plan orders its actions by binding id -- a digest -- so a
             # vault's forty-five Archive files arrive shuffled among the other
             # folders and no run is uniform. Path order both collapses them
@@ -705,10 +774,13 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         # class stays in the Library split beside the base row, so its more
         # specific token rule wins without an inline visual assignment.
         plain = not (row.conflict_eligible or row.choices)
+        comparison = self.snapshot.comparison
+        expanded = comparison is not None and comparison.binding_id == row.item_id
         review_row = Vertical(
             id=f"notes-sync-review-row-{index}",
             classes="library-notes-sync-review-row"
-            + (" -plain library-notes-sync-review-plain" if plain else ""),
+            + (" -plain library-notes-sync-review-plain" if plain else "")
+            + (" has-open-comparison" if expanded else ""),
         )
         with review_row:
             yield Static(
@@ -820,40 +892,41 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
                             tooltip=unavailable,
                         )
 
-        comparison_panel = Vertical(
-            id=f"notes-sync-comparison-{index}",
-            classes="library-notes-sync-comparison",
-        )
-        comparison_panel.display = expanded
-        with comparison_panel:
-            yield Static(
-                (
-                    self._comparison_summary(shown_comparison)
-                    if shown_comparison is not None
-                    else "Comparison"
-                ),
-                id=f"notes-sync-comparison-summary-{index}",
-                classes="destination-purpose",
-                markup=False,
+        if row.conflict_eligible:
+            comparison_panel = Vertical(
+                id=f"notes-sync-comparison-{index}",
+                classes="library-notes-sync-comparison",
             )
-            yield TextArea(
-                shown_comparison.diff if shown_comparison is not None else "",
-                language=None,
-                soft_wrap=False,
-                read_only=True,
-                show_cursor=False,
-                id=f"notes-sync-comparison-diff-{index}",
-                classes="notes-sync-comparison-diff",
-            )
-            yield ReviewActionButton(
-                "Return to choices",
-                review_root_id=self.snapshot.review.root_id,
-                review_observation_token=self.snapshot.review.observation_token,
-                name=row.item_id,
-                id=f"notes-sync-comparison-return-{index}",
-                classes="library-canvas-action",
-                compact=True,
-            )
+            comparison_panel.display = expanded
+            with comparison_panel:
+                yield Static(
+                    (
+                        self._comparison_summary(shown_comparison)
+                        if shown_comparison is not None
+                        else "Comparison"
+                    ),
+                    id=f"notes-sync-comparison-summary-{index}",
+                    classes="destination-purpose",
+                    markup=False,
+                )
+                yield TextArea(
+                    shown_comparison.diff if shown_comparison is not None else "",
+                    language=None,
+                    soft_wrap=False,
+                    read_only=True,
+                    show_cursor=False,
+                    id=f"notes-sync-comparison-diff-{index}",
+                    classes="notes-sync-comparison-diff",
+                )
+                yield ReviewActionButton(
+                    "Return to choices",
+                    review_root_id=self.snapshot.review.root_id,
+                    review_observation_token=self.snapshot.review.observation_token,
+                    name=row.item_id,
+                    id=f"notes-sync-comparison-return-{index}",
+                    classes="library-canvas-action",
+                    compact=True,
+                )
 
     @staticmethod
     def _comparison_summary(comparison: ConflictComparison | None) -> str:
@@ -966,7 +1039,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             )
         elif not history.rows:
             yield Static(
-                "No conflict resolutions are recorded for this root.",
+                "No conflict resolutions are recorded for this sync folder.",
                 classes="destination-purpose",
                 markup=False,
             )
@@ -1099,7 +1172,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             else:
                 if self.snapshot.review.activation:
                     yield ReviewActionButton(
-                        "Activate reviewed root",
+                        "Activate sync folder",
                         review_root_id=self.snapshot.review.root_id,
                         review_observation_token=self.snapshot.review.observation_token,
                         id="notes-sync-activate",
@@ -1126,8 +1199,9 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
                         ),
                     )
                 else:
+                    apply_disabled = not self.snapshot.review.can_apply
                     yield ReviewActionButton(
-                        "Apply reviewed",
+                        library_disabled_action_label("Apply reviewed", apply_disabled),
                         review_root_id=self.snapshot.review.root_id,
                         review_observation_token=(
                             self.snapshot.review.observation_token
@@ -1135,7 +1209,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
                         id="notes-sync-apply",
                         classes="library-canvas-action",
                         compact=True,
-                        disabled=not self.snapshot.review.can_apply,
+                        disabled=apply_disabled,
                         tooltip=self._apply_tooltip(),
                     )
             root_id = self._root_id()
@@ -1238,7 +1312,7 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             ),
             LastingSyncApplyBlocker.STALE_REVIEW: "Check again before applying.",
             LastingSyncApplyBlocker.ACTIVATION_REVIEW: (
-                "Use Activate reviewed root for this setup review."
+                "Use Activate sync folder for this setup review."
             ),
             LastingSyncApplyBlocker.DELETION_REVIEW: (
                 "Deletion review is unavailable in this release."
@@ -1259,6 +1333,8 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
 
         previous_phase = self.snapshot.phase
         previous_snapshot = self.snapshot
+        if self.is_mounted and snapshot == previous_snapshot:
+            return
         self.snapshot = snapshot
         if (
             previous_phase == snapshot.phase == "configure"
@@ -1326,29 +1402,136 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         ):
             self._sync_review(snapshot, previous_snapshot)
             return
+        focused_before = None
+        if self.is_attached:
+            try:
+                focused_before = self.screen.focused
+            except Exception:
+                focused_before = None
+        restore_phase_focus = (
+            previous_phase != snapshot.phase
+            or focused_before is self
+            or (focused_before is not None and self in focused_before.ancestors)
+            or (
+                focused_before is not None
+                and focused_before.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            )
+        ) and self._focus_owned_by_canvas_or_stranded(focused_before)
+        self.set_class(
+            snapshot.phase == "review" and snapshot.comparison is not None,
+            "has-comparison",
+        )
         self.refresh(recompose=True)
         self._schedule_conflict_focus_request()
+        if (
+            restore_phase_focus
+            and self.is_attached
+            and self._current_conflict_focus_request() is None
+        ):
+            target_phase = snapshot.phase
+            self.queue_default_after_recompose(
+                lambda: self._focus_after_phase_transition(target_phase)
+            )
+
+    def _focus_owned_by_canvas_or_stranded(
+        self, focused: Widget | None, *, include_hidden_choices: Widget | None = None
+    ) -> bool:
+        """Whether focus belongs to this canvas or is stranded on None/a grip."""
+        if focused is None or not focused.is_attached:
+            return True
+        if focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS):
+            return True
+        if focused is self or self in focused.ancestors:
+            return True
+        if include_hidden_choices is not None and (
+            focused is include_hidden_choices
+            or include_hidden_choices in focused.ancestors
+        ):
+            return True
+        return False
+
+    def _focus_after_phase_transition(self, expected_phase: str) -> None:
+        """Focus the new phase's primary control without stealing external focus."""
+        if not self.is_attached or not self.is_mounted or self.snapshot.phase != expected_phase:
+            return
+        if self._current_conflict_focus_request() is not None:
+            return
+        try:
+            focused = self.screen.focused
+        except Exception:
+            return
+        if (
+            focused is not None
+            and focused.is_attached
+            and not focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            and not (self in focused.ancestors and focused.disabled)
+        ):
+            return
+        self.focus_first_safe_control()
+
+    def _focus_comparison_return(self, binding_id: str, index: int) -> None:
+        """Focus the comparison return control when View did not already own focus."""
+        if not self.is_attached or not self.is_mounted:
+            return
+        comparison = self.snapshot.comparison
+        if comparison is None or comparison.binding_id != binding_id:
+            return
+        try:
+            screen = self.screen
+        except Exception:
+            return
+        focused = screen.focused
+        focused_hidden = focused is not None and any(
+            not node.display
+            for node in (focused, *focused.ancestors)
+            if node is self or self in node.ancestors
+        )
+        if (
+            focused is not None
+            and focused.is_attached
+            and not focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            and not focused_hidden
+        ):
+            return
+        try:
+            returned = self.query_one(
+                f"#notes-sync-comparison-return-{index}", Button
+            )
+        except NoMatches:
+            return
+        if returned.display and not returned.disabled:
+            screen.set_focus(returned)
 
     def _sync_review(
         self,
         snapshot: LibraryNotesLastingSyncSnapshot,
         previous_snapshot: LibraryNotesLastingSyncSnapshot,
     ) -> None:
+        self.set_class(snapshot.comparison is not None, "has-comparison")
+        authority = self.query("#notes-sync-authority")
+        if authority:
+            authority.first(Static).update(self._authority_heading())
         status = self.query("#notes-sync-status")
         if status:
             status.first(Static).update(snapshot.status_line)
         summary = self.query("#notes-sync-review-summary")
         if summary:
-            review = snapshot.review
-            summary.first(Static).update(
-                f"{review.safe_count} safe · {review.attention_count} need attention · "
-                f"{review.skip_count} skipped · {review.managed_count} folder moves"
-            )
+            summary.first(Static).update(self._review_summary_text(snapshot.review))
         apply = self.query("#notes-sync-apply")
         if apply:
             apply_button = apply.first(Button)
-            apply_button.disabled = not snapshot.review.can_apply
+            apply_disabled = not snapshot.review.can_apply
+            apply_button.disabled = apply_disabled
+            apply_button.label = library_disabled_action_label(
+                "Apply reviewed", apply_disabled
+            )
             apply_button.tooltip = self._apply_tooltip()
+        apply_reason_line = self.query("#notes-sync-apply-disabled-reason")
+        if apply_reason_line:
+            apply_reason_widget = apply_reason_line.first(Static)
+            new_apply_reason = self._apply_disabled_reason()
+            apply_reason_widget.update(new_apply_reason)
+            apply_reason_widget.display = bool(new_apply_reason)
         history = self.query("#notes-sync-history-open")
         if history:
             history_button = history.first(Button)
@@ -1394,10 +1577,17 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             selected.update(row.selected_label or "No choice selected.")
 
             expanded = comparison is not None and comparison.binding_id == row.item_id
+            was_expanded = (
+                previous_snapshot.comparison is not None
+                and previous_snapshot.comparison.binding_id == row.item_id
+            )
             view = self.query_one(f"#notes-sync-conflict-view-{index}", Button)
             move_focus = expanded and self.screen.focused is view
             choices = self.query_one(f"#notes-sync-conflict-choices-{index}")
             comparison_panel = self.query_one(f"#notes-sync-comparison-{index}")
+            review_row = self.query(f"#notes-sync-review-row-{index}")
+            if review_row:
+                review_row.first().set_class(expanded, "has-open-comparison")
             choices.display = not expanded
             comparison_panel.display = expanded
             if comparison is not None and expanded:
@@ -1412,6 +1602,14 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
                         row.item_id,
                         view,
                         diff,
+                    )
+                elif not was_expanded and self._focus_owned_by_canvas_or_stranded(
+                    self.screen.focused, include_hidden_choices=choices
+                ):
+                    self.call_after_refresh(
+                        self._focus_comparison_return,
+                        row.item_id,
+                        index,
                     )
         self._schedule_conflict_focus_request()
 
@@ -1536,30 +1734,73 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         self._handled_conflict_focus_request = request
 
     def focus_first_safe_control(self) -> None:
-        """Focus the first non-destructive control for the current phase."""
-
+        """Focus the primary actionable control for the current phase."""
+        if not self.is_attached:
+            return
+        try:
+            screen = self.screen
+        except Exception:
+            return
+        phase = self.snapshot.phase
+        if phase == "review":
+            if self.snapshot.review.stale:
+                target = self._first_focusable("#notes-sync-check-again")
+            elif self.snapshot.comparison is not None:
+                target = self._first_comparison_return_button()
+            else:
+                target = self._first_focusable(".notes-sync-conflict-choice")
+                if target is None and self.snapshot.review.activation:
+                    target = self._first_focusable("#notes-sync-activate")
+                if target is None and not self.snapshot.review.activation:
+                    target = self._first_focusable("#notes-sync-apply")
+            if target is None:
+                target = self._first_focusable("#notes-sync-back")
+            if target is not None:
+                screen.set_focus(target)
+            return
+        if phase == "receipt":
+            target = (
+                self._first_focusable("#notes-sync-manage-roots")
+                or self._first_focusable("#notes-sync-back")
+            )
+            if target is not None:
+                screen.set_focus(target)
+            return
         selectors = {
             "choose": "#notes-add-import-once",
             "configure": "#notes-sync-display-name",
-            "review": "#notes-sync-check-again"
-            if self.snapshot.review.stale
-            else "#notes-sync-back",
-            "receipt": "#notes-sync-back",
             # TASK-34000.17 AC#3: ``roots`` renders the chooser, so it focuses
-            # what the chooser focuses; history lands on its own Return. Before,
-            # neither had an entry and nothing was focused -- which is why the
-            # footer fell back to the rail tier with no Esc on a stranded page.
+            # what the chooser focuses; history lands on its own Return.
             "roots": "#notes-add-import-once",
             "history": "#notes-sync-history-return",
         }
-        selector = selectors.get(self.snapshot.phase)
+        selector = selectors.get(phase)
         if selector is None:
             return
-        controls = self.query(selector)
-        if controls:
+        target = self._first_focusable(selector)
+        if target is not None:
             # Callers already run after mount/recompose. Complete that focus
             # handoff now rather than queueing it behind another app refresh.
-            self.screen.set_focus(controls.first())
+            screen.set_focus(target)
+
+    def _first_focusable(self, selector: str) -> Widget | None:
+        """Return the first mounted, visible, enabled widget for ``selector``."""
+        for widget in self.query(selector):
+            if widget.is_mounted and widget.display and not widget.disabled:
+                return widget
+        return None
+
+    def _first_comparison_return_button(self) -> Widget | None:
+        """Return the Return-to-choices button for the expanded comparison."""
+        comparison = self.snapshot.comparison
+        if comparison is None:
+            return None
+        for index, row in enumerate(self.snapshot.review.rows):
+            if row.conflict_eligible and row.item_id == comparison.binding_id:
+                return self._first_focusable(
+                    f"#notes-sync-comparison-return-{index}"
+                )
+        return None
 
     @on(Input.Changed)
     def _setup_changed(self, event: Input.Changed) -> None:
@@ -1682,11 +1923,16 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
             index = int(button_id.rsplit("-", 1)[1])
             choices = self.query_one(f"#notes-sync-conflict-choices-{index}")
             comparison = self.query_one(f"#notes-sync-comparison-{index}")
+            review_row = self.query(f"#notes-sync-review-row-{index}")
+            if review_row:
+                review_row.first().remove_class("has-open-comparison")
+            self.remove_class("has-comparison")
             choices.display = True
             comparison.display = False
             self.screen.set_focus(
                 self.query_one(f"#notes-sync-conflict-view-{index}", Button)
             )
+            self.call_after_refresh(self.sync_fold_hint)
         elif button_id.startswith("notes-sync-receipt-undo-"):
             if not isinstance(event.button, ReviewActionButton):
                 return

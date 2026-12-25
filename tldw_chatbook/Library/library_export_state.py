@@ -263,6 +263,7 @@ class LibraryExportFormState:
     # refused, rendered on the destination line itself. "" once a usable
     # destination is chosen.
     destination_error: str = ""
+    back_label: str = ""
 
     @property
     def submit_blocked_reason(self) -> str:
@@ -295,6 +296,7 @@ def build_library_export_form_state(
     titles: tuple[str, ...] = (),
     approx_bytes: int | None = None,
     item_count: int | None = None,
+    back_label: str = "",
 ) -> LibraryExportFormState:
     """Build the export canvas's full display state.
 
@@ -429,6 +431,7 @@ def build_library_export_form_state(
         consequence_line=consequence_line,
         contents_lines=contents_lines,
         destination_error=destination_error,
+        back_label=str(back_label or "").strip(),
     )
 
 
