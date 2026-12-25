@@ -1,5 +1,7 @@
 """TASK-48853: saving view state is no change of source for running work."""
 
+import threading
+
 import pytest
 
 from Tests.Backup_Recovery.config_test_support import select_config_source
@@ -171,3 +173,70 @@ def test_a_failed_publish_leaves_it(saved_config, monkeypatch):
     monkeypatch.setattr(config_module, "load_settings", fail)
     config_module.save_setting_to_cli_config("tools", "calculator_enabled", False)
     assert config_module.config_source_identity() == before
+
+
+def _still_current(stamp, action=lambda: True):
+    return config_module.run_if_config_source_current(stamp, action)
+
+
+def test_the_source_guard_runs_its_action_after_view_state_only(saved_config):
+    stamp = config_module.config_source_stamp()
+    _save("console.rail_state", "k", {"right_open": True})()
+    assert _still_current(stamp)
+    assert not _still_current(stamp, lambda: False)
+    _save("tools", "calculator_enabled", False)()
+    assert not _still_current(stamp, lambda: pytest.fail("ran on a changed source"))
+
+
+def test_the_source_guard_compares_the_settings_once_for_each_save(
+    saved_config, monkeypatch
+):
+    # A live voice session checks for every preview update, on the UI loop.
+    stamp = config_module.config_source_stamp()
+    _save("console.rail_state", "k", {"right_open": True})()
+    assert _still_current(stamp)
+    with monkeypatch.context() as patched:
+        patched.setattr(
+            config_module, "_without_view_state", lambda *_: pytest.fail("again")
+        )
+        assert _still_current(stamp)
+    _save("console.rail_state", "k", {"right_open": False})()
+    assert _still_current(stamp)
+    _save("tools", "calculator_enabled", False)()
+    assert not _still_current(stamp)
+    _save("tools", "calculator_enabled", True)()
+    assert not _still_current(stamp)
+
+
+def test_the_source_guard_accepts_a_stamp_taken_during_a_rail_save(saved_config):
+    # The save empties the cached mapping before it installs the new one.
+    stamps = []
+    result = config_module.apply_settings_mutation_to_cli_config(
+        {"console.rail_state": {"k": {"right_open": True}}},
+        after_replace=lambda: stamps.append(config_module.config_source_stamp()),
+    )
+    assert result.caches_reloaded
+    assert stamps[0][2] is None
+    assert _still_current(stamps[0])
+    _save("tools", "calculator_enabled", False)()
+    assert not _still_current(stamps[0])
+
+
+def test_the_source_guard_holds_off_a_save_while_its_action_runs(saved_config):
+    stamp = config_module.config_source_stamp()
+    saved = threading.Event()
+
+    def save():
+        _save("tools", "calculator_enabled", False)()
+        saved.set()
+
+    writer = threading.Thread(target=save)
+
+    def action():
+        writer.start()
+        return not saved.wait(0.3)
+
+    assert _still_current(stamp, action)
+    writer.join(timeout=10)
+    assert saved.is_set()
+    assert not _still_current(stamp)

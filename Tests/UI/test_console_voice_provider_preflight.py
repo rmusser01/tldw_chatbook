@@ -211,6 +211,69 @@ async def test_pending_readiness_cannot_enter_or_notify_after_owner_changes(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("point", ["validation", "factory"])
+async def test_hands_free_starts_when_a_rail_is_toggled_meanwhile(monkeypatch, point):
+    """TASK-49190: the rail's save is no change of what the start reads."""
+    from tldw_chatbook import config
+
+    monkeypatch.setattr(hands_free_module, "speculative_voice_qualified", lambda: True)
+    app, host = _ready_host()
+    engine, notices = _QualifiedSession(), []
+    reached, release = threading.Event(), threading.Event()
+
+    def load():
+        reached.set()
+        assert release.wait(10)
+        return lambda **kw: engine
+
+    if point == "factory":
+        monkeypatch.delattr(
+            app, "console_speculative_voice_session_factory", raising=False
+        )
+        monkeypatch.setattr(
+            hands_free_module, "_load_default_speculative_voice_factory", load
+        )
+    else:
+        app.console_speculative_voice_session_factory = lambda **kw: engine
+    try:
+        async with host.run_test(size=(140, 42)) as pilot:
+            console = await _mounted_console(host, pilot)
+            controller = console._ensure_console_chat_controller()
+
+            async def resolve(selection):
+                if point == "validation":
+                    reached.set()
+                    assert await asyncio.to_thread(release.wait, 10)
+                return SimpleNamespace(ready=True)
+
+            monkeypatch.setattr(
+                controller.provider_gateway, "resolve_for_send", resolve
+            )
+            app.notify = lambda message, **kw: notices.append(message)
+            await pilot.click("#console-hands-free-switch")
+            await accept_hands_free_consent(host, pilot)
+            assert await asyncio.to_thread(reached.wait, 5)
+            before = config.current_config_identity()
+            await console.action_toggle_console_inspector_rail()
+            async with asyncio.timeout(10):
+                while config.current_config_identity() == before:
+                    await pilot.pause(0.02)
+            notices.clear()
+            release.set()
+            async with asyncio.timeout(10):
+                while (
+                    console._hands_free._qualified_voice_startup_generation is not None
+                ):
+                    await pilot.pause(0.02)
+            assert notices == []
+            assert engine.entered_with == [False]
+            assert console.query_one("#console-hands-free-switch", Switch).value
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("changes_during_load", [False, True])
 async def test_default_factory_and_voice_worker_wait_for_current_readiness(
     monkeypatch, changes_during_load

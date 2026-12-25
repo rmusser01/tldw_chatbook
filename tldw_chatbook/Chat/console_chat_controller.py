@@ -9248,20 +9248,17 @@ class ConsoleChatController:
         )
         if session is None:
             raise VoicePreparationError("session_unavailable")
-        config_generation = config.get_runtime_config_generation()
+        config_source = config.config_source_stamp()
         stamp = VoiceEntryStamp(
             session,
             self.store.active_session_epoch(),
             session.generation_settings_revision,
             self._provider_selection_for_session(session.id),
-            config_generation,
+            config_source,
         )
         try:
-            snapshot = await asyncio.to_thread(config.get_runtime_config_snapshot)
-            if (
-                snapshot.generation != stamp.config_generation
-                or not self.is_speculative_voice_entry_current(stamp)
-            ):
+            await asyncio.to_thread(config.get_runtime_config_snapshot)
+            if not self.is_speculative_voice_entry_current(stamp):
                 raise VoicePreparationError("stale")
             resolution = await self._resolve_for_send_bounded(stamp.selection)
         except asyncio.CancelledError:
@@ -9295,11 +9292,7 @@ class ConsoleChatController:
         # config publication fence (whose action must remain nonblocking).
         if self._provider_selection_for_session(stamp.session.id) != stamp.selection:
             return False
-        if stamp.config_generation is None:
-            return current()
-        return config.run_if_runtime_config_generation_current(
-            stamp.config_generation, current
-        )
+        return config.run_if_config_source_current(stamp.config_source, current)
 
     async def prepare_speculative_voice_attempt(
         self,

@@ -731,6 +731,14 @@ WHY: Every config write raised the generation, so opening a side rail while a su
 
 COST: a second counter beside the generation, a list to keep current, and one comparison of two config mappings per view-state save. ADR required: no new ADR; this narrows a check under ADR-285.
 
+### Ruling: view state is no source of a hands-free voice session (TASK-49190)
+
+WHAT: Voice entry stamps `config.config_source_stamp()` and makes its checks through `config.run_if_config_source_current()`, which holds off config publication while the check runs, as `run_if_runtime_config_generation_current()` does. A running session makes the same check for its previews and its draft recovery. A session stays current only when the source identity has not moved and, after any save, the settings in force equal the stamped ones apart from view state. Any other setting, also one that is changed back, another config file, and an outside edit followed by a view-state save are refused.
+
+WHY: A rail toggled while hands-free started refused the start as stale, although nothing it reads had changed. The contents are compared because the start itself reads the config: that read can take up an outside edit without a new generation, and the rail save that follows moves no source identity. The plain generation refused that case and it stays refused. An outside edit with no save after it raises no generation and is not noticed, before this ruling or after it.
+
+COST: one comparison of two config mappings per save that lands while a session starts or runs; the stamp then moves on to the settings that passed. ADR required: no new ADR; this extends the ruling above.
+
 
 ### Concurrent phase-wave capture (Task8D2; approved before behavior)
 

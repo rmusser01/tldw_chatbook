@@ -101,33 +101,6 @@ async def test_real_controller_preparation_uses_trusted_failure_category(failure
 
 
 @pytest.mark.asyncio
-async def test_readiness_rejects_config_change_during_resolution(monkeypatch):
-    from tldw_chatbook import config
-
-    generation = [config.get_runtime_config_snapshot().generation]
-    monkeypatch.setattr(
-        config,
-        "get_runtime_config_snapshot",
-        lambda: SimpleNamespace(generation=generation[0]),
-    )
-    monkeypatch.setattr(
-        config,
-        "run_if_runtime_config_generation_current",
-        lambda expected, action: expected == generation[0] and action(),
-    )
-
-    async def resolve(selection):
-        generation[0] += 1
-        return SimpleNamespace(ready=True)
-
-    controller = controller_for(SimpleNamespace(resolve_for_send=resolve))
-    assert callable(getattr(controller, "validate_speculative_voice_entry", None))
-    with pytest.raises(Exception) as caught:
-        await controller.validate_speculative_voice_entry()
-    assert getattr(caught.value, "category", None) == "stale"
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("publications", [0, 1, 2])
 async def test_readiness_retains_generation_before_initial_snapshot_wait(
     monkeypatch, publications
@@ -171,6 +144,80 @@ async def test_readiness_retains_generation_before_initial_snapshot_wait(
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+def _change_config(change, monkeypatch, tmp_path):
+    """Make one change of the config, as a save or another program would."""
+    from tldw_chatbook import config
+
+    def save_rail(is_open=True):
+        return config.save_setting_to_cli_config(
+            "console.rail_state", "inspector_open", is_open
+        )
+
+    if change == "rail":
+        assert save_rail() and save_rail(False)
+    elif change == "setting":
+        assert config.save_setting_to_cli_config("tools", "calculator_enabled", False)
+    elif change == "other-file":
+        monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "other.toml"))
+    else:
+        # Under the save's own locks, so only the read below takes the edit up first.
+        with config._settings_rebuild_lock(), config._config_file_lock():
+            path = config._get_effective_config_path()
+            path.write_text(path.read_text() + "\n[outside_edit]\nseen = true\n")
+            if change == "outside-edit-read":
+                generation = config.get_runtime_config_generation()
+                config.load_cli_config_and_ensure_existence(force_reload=True)
+                assert config.get_runtime_config_generation() == generation
+            assert save_rail()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("point", ["snapshot", "resolution", "after"])
+@pytest.mark.parametrize(
+    "change", ["rail", "setting", "other-file", "outside-edit", "outside-edit-read"]
+)
+async def test_only_a_rail_save_leaves_a_starting_voice_entry_current(
+    monkeypatch, tmp_path, change, point
+):
+    """TASK-49190: an opened rail is no source of the start; all else still is."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Chat.console_voice_preflight import VoicePreparationError
+
+    # The file exists and is installed before the start, as in a running app.
+    assert config.save_setting_to_cli_config("tools", "calculator_enabled", True)
+
+    def change_config():
+        _change_config(change, monkeypatch, tmp_path)
+
+    async def resolve(selection):
+        if point == "resolution":
+            await asyncio.to_thread(change_config)
+        return SimpleNamespace(ready=True)
+
+    controller = controller_for(SimpleNamespace(resolve_for_send=resolve))
+    if point == "snapshot":
+        read_snapshot = config.get_runtime_config_snapshot
+
+        def changed_before_read():
+            change_config()
+            return read_snapshot()
+
+        monkeypatch.setattr(config, "get_runtime_config_snapshot", changed_before_read)
+
+    if point == "after":
+        stamp = await controller.validate_speculative_voice_entry()
+        change_config()
+        assert controller.is_speculative_voice_entry_current(stamp) is (
+            change == "rail"
+        )
+    elif change == "rail":
+        stamp = await controller.validate_speculative_voice_entry()
+        assert controller.is_speculative_voice_entry_current(stamp)
+    else:
+        with pytest.raises(VoicePreparationError, match="stale"):
+            await controller.validate_speculative_voice_entry()
 
 
 @pytest.mark.asyncio
