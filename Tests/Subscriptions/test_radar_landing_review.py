@@ -84,6 +84,44 @@ async def report(db, wid, reply):
 # --- paid analysis -----------------------------------------------------------
 
 
+@pytest.mark.parametrize("stopped_at", ["before the claim", "before the charge"])
+async def test_the_emergency_stop_holds_paid_analysis(setup, stopped_at):
+    from tldw_chatbook import emergency_stop
+
+    db, _, sid, _, clock = setup
+    add(db, sid, "Paper", 1)
+    q = worker(db, clock, "{}")
+    q.enable(sid, "local", "m", tokens=30000, usd=1)
+    path = emergency_stop.default_emergency_stop_path()
+
+    def stop():
+        emergency_stop.set_emergency_stop(path, reason="spending")
+
+    if stopped_at == "before the claim":
+        stop()
+    else:
+        claim = q.claim
+
+        def claim_then_stop():
+            job = claim()
+            assert job
+            stop()
+            return job
+
+        q.claim = claim_then_stop
+    await q.step()
+
+    q.chat.assert_not_called()
+    assert statuses(db) in ([], [("pending", 0)])
+    assert not db.conn.execute("SELECT 1 FROM radar_usage WHERE tokens>0").fetchone()
+    assert "blocked by emergency stop" in q.summary(sid)
+
+    emergency_stop.clear_emergency_stop(path)
+    q.__dict__.pop("claim", None)
+    await q.step()
+    q.chat.assert_called_once()
+
+
 async def test_failed_jobs_survive_disable_and_retry(setup):
     db, _, sid, _, clock = setup
     add(db, sid, "Paper", 1)

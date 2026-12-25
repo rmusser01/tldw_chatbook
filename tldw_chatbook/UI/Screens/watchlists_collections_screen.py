@@ -8350,10 +8350,11 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 )
             try:
                 # Textual coroutine workers share the UI loop. Keep SQLite off it.
+                from ...Subscriptions.db_offload import run_db_off_loop
                 from ...Subscriptions.radar_briefing import reports_with_warnings
 
                 rows = await asyncio.to_thread(db.list_briefings, watchlist_id)
-                rows = await asyncio.to_thread(reports_with_warnings, db, rows)
+                rows = await run_db_off_loop(db, reports_with_warnings, db, rows)
                 if (
                     watchlist_id != self._briefing_watchlist_id()
                     or db is not self._briefings_db()

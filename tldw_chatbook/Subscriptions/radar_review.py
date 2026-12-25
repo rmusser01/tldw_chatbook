@@ -10,6 +10,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass
 
+from ..Backup_Recovery.runtime_producer_lifetime import call_research_local
 from ..Research_Workspace import (
     LocalResearchWorkspaceAdapter,
     QualifiedWorkspaceRef,
@@ -297,7 +298,8 @@ class ReviewSession:
                         break
             return tuple(rows)
 
-        result = await asyncio.to_thread(load)
+        # A bare pool thread would keep its WorkspaceDB lease and block backups.
+        result = await call_research_local(load)
         self.check()
         return result
 

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
 
+from Tests.Backup_Recovery.test_participant_lifetimes import local_root as local_root
 from Tests.Subscriptions.test_radar_collection import setup as radar_setup
 from Tests.Subscriptions.test_radar_insights import add
+from tldw_chatbook.Backup_Recovery import storage_admission
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
@@ -21,6 +24,7 @@ from tldw_chatbook.Research_Workspace import (
 )
 from tldw_chatbook.Research_Workspace.quick_notes import ResearchNoteSaveRequest
 from tldw_chatbook.Subscriptions import radar_analysis as analysis
+from tldw_chatbook.Subscriptions.radar_review import ReviewSession
 from tldw_chatbook.Workspaces.registry_service import LocalWorkspaceRegistryService
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.asyncio]
@@ -542,3 +546,27 @@ async def test_draft_uses_selected_excerpts_and_only_current_confirmations(
     correction(db, sid, b, 2)
     assert "Human-confirmed" not in (await draft([a, b])).diff
     assert await port.get_note(REF, note.note_id) == note
+
+
+async def test_the_library_catalog_leaves_no_workspace_lease(tmp_path, local_root):
+    """A lease kept by a pool thread blocks every later Create backup."""
+    db = WorkspaceDB(tmp_path / "workspaces.db")
+    registry = LocalWorkspaceRegistryService(db)
+    registry.create_workspace(workspace_id="lab", name="lab")
+    app = SimpleNamespace(
+        workspace_registry_service=registry,
+        notes_scope_service=object(),
+        media_reading_scope_service=object(),
+        notes_user_id="research-user",
+        service_policy_enforcer=Mock(),
+    )
+    await ReviewSession(app, None, 1, lambda: True).catalog(REF)
+
+    with storage_admission._lock:
+        kept = [
+            lease
+            for lease in storage_admission._live_leases
+            if lease.resource_path == db.db_path
+            and lease.resource_thread is not threading.current_thread()
+        ]
+    assert kept == []

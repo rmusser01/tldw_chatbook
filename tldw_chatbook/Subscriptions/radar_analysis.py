@@ -54,6 +54,13 @@ def _reply(endpoint: str, model: str) -> tuple[int, dict]:
     return (REASONING_OUTPUT if plan.thinks_anyway else OUTPUT), controls
 
 
+def _stopped() -> bool:
+    """Whether the emergency stop holds paid work. An unreadable state holds."""
+    from ..emergency_stop import current_emergency_stop
+
+    return current_emergency_stop().active
+
+
 def default_route():
     from .briefing_service import inspect_briefing_provider
 
@@ -369,7 +376,7 @@ class AnalysisQueue:
         now = self.now()
         if not self.db.conn.execute(
             "SELECT 1 FROM radar_analysis_settings WHERE enabled=1"
-        ).fetchone() or not active(self.db):
+        ).fetchone() or not active(self.db) or _stopped():
             return None
         route = self.route()
         price = self.pricing(route.endpoint, route.model) if route.ready else None
@@ -544,6 +551,8 @@ class AnalysisQueue:
 
     def _begin(self, db, policy, job):
         """Recheck evidence and the current daily ceilings atomically with billing."""
+        if _stopped():
+            return False
         route = self.route()
         if not route.ready or (route.endpoint, route.model) != (
             job["endpoint"],
@@ -675,6 +684,8 @@ class AnalysisQueue:
         )
         if not active:
             blockers.append("inactive watch")
+        if _stopped():
+            blockers.append("emergency stop")
         remaining = len(pending) + unadmitted
         net = completed - arrivals
         observed = any(r["created"] <= now - 3600 for r in rows)
