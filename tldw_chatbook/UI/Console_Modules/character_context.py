@@ -2070,7 +2070,7 @@ class ConsoleCharacterContextController:
                 replace(
                     self.state,
                     unavailable_details=details,
-                    scope_fingerprint=snapshot.fingerprint,
+                    # Groups not reloaded: they keep the scope they were read at.
                 )
             )
             return
@@ -2665,7 +2665,8 @@ class ConsoleCharacterContextController:
                     operation_row_key="",
                     error="",
                     unavailable_details=updated,
-                    scope_fingerprint=fingerprint,
+                    # Groups not reloaded: a moved scope keeps its old
+                    # fingerprint, so the return's check still reloads them.
                 )
             )
             self.open_repair(context)
@@ -2723,7 +2724,8 @@ class ConsoleCharacterContextController:
                     phase=ConsoleCharacterOperationPhase.IDLE,
                     operation_row_key="",
                     error="",
-                    scope_fingerprint=snapshot.fingerprint,
+                    # Groups not reloaded: a moved scope keeps its old
+                    # fingerprint, so the return's check still reloads them.
                 )
             )
             from ..Navigation.character_conversation_navigation import (
