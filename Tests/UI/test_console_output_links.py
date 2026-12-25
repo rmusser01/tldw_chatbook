@@ -1,7 +1,7 @@
 """Console saves record the conversation and saved reply they came from (TASK-38935).
 
-Real screen, chat store, ChaChaNotes database, Notes service and Chatbook
-registry; only the summary model call and the note receipt dialog are replaced.
+Real screen, chat store and controller, ChaChaNotes database, Notes service and
+Chatbook registry; only the provider and the note receipt dialog are replaced.
 """
 
 import asyncio
@@ -9,9 +9,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from Tests.Chat.test_console_note_span_actions import NoteSummaryGateway
 from Tests.UI.app_factory import _build_test_app
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
-from tldw_chatbook.Chat.console_chat_controller import ConsoleNoteDraft
+from tldw_chatbook.Chat.console_chat_controller import (
+    ConsoleChatController,
+    ConsoleNoteDraft,
+)
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import CONSOLE_GLOBAL_WORKSPACE_ID
 from tldw_chatbook.Chatbooks.local_chatbook_service import LocalChatbookService
@@ -60,11 +64,13 @@ def console(tmp_path):
 
     screen._message._offer_captured_note_handoff = skip_receipt
 
-    async def summarize(_message_id):
-        return ConsoleNoteDraft(title="Summary: question", content="SUMMARY")
-
-    screen._ensure_console_chat_controller().summarize_span_as_note = summarize
-    yield SimpleNamespace(app=app, screen=screen, store=store, db=db, jobs=jobs)
+    gateway = NoteSummaryGateway()
+    controller = ConsoleChatController(store=store, provider_gateway=gateway)
+    # Not through the runtime: that would need the services of a running app.
+    screen._message._current_chat_controller_accessor = lambda: controller
+    yield SimpleNamespace(
+        app=app, screen=screen, store=store, db=db, jobs=jobs, gateway=gateway
+    )
     notes.close_all_user_connections()
     db.close_connection()
 
@@ -169,18 +175,21 @@ async def test_summary_note_keeps_its_chat_when_the_user_switches_during_the_mod
     other, _ = _saved_chat(console, "Other")
     source, reply = _saved_chat(console, "Source")
 
-    async def summarize_while_user_switches(_message_id):
+    complete = console.gateway.complete_auxiliary
+
+    async def complete_while_user_switches(request):
         console.store.switch_session(other.id)
         await asyncio.sleep(0)
-        return ConsoleNoteDraft(title="Summary: question", content="SUMMARY")
+        return await complete(request)
 
-    controller = console.screen._ensure_console_chat_controller()
-    controller.summarize_span_as_note = summarize_while_user_switches
+    console.gateway.complete_auxiliary = complete_while_user_switches
 
     await _save_note(console, "summarize-note", reply.id)
 
+    assert console.gateway.calls == 1
     assert console.store.active_session_id == other.id
-    _, keywords = _only_note(console)
+    note, keywords = _only_note(console)
+    assert f"> Conversation: {source.persisted_conversation_id}" in note["content"]
     assert keywords == {
         "console",
         f"conversation:{source.persisted_conversation_id}",
@@ -217,3 +226,62 @@ async def test_chatbook_save_records_the_saved_message_id(console, saved_reply):
         assert metadata["message_id"] == reply.persisted_message_id
     else:
         assert "message_id" not in metadata
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action_id", MESSAGE_NOTE_ACTIONS)
+async def test_note_links_the_chat_that_owns_the_message_not_the_active_one(
+    console, action_id
+):
+    source, reply = _saved_chat(console, "Source")
+    other, _ = _saved_chat(console, "Other")
+    assert console.store.active_session_id == other.id
+    # The real controller refuses to draft for a chat that is not active (see
+    # below); a canned draft shows the link itself never reads the active chat.
+    draft = ConsoleNoteDraft(title="Draft", content="DRAFT")
+
+    async def summarize(_message_id):
+        return draft
+
+    controller = console.screen._message._console_chat_controller
+    controller.summarize_span_as_note = summarize
+    controller.build_transcript_note = lambda _message_id: draft
+
+    await _save_note(console, action_id, reply.id)
+
+    _, keywords = _only_note(console)
+    assert keywords == {
+        "console",
+        f"conversation:{source.persisted_conversation_id}",
+        f"message:{reply.persisted_message_id}",
+    }
+
+
+@pytest.mark.asyncio
+async def test_chatbook_links_the_chat_that_owns_the_message_not_the_active_one(
+    console,
+):
+    source, reply = _saved_chat(console, "Source")
+    other, _ = _saved_chat(console, "Other")
+    assert console.store.active_session_id == other.id
+
+    await console.screen._message._save_console_message_as_chatbook(reply.id)
+
+    (record,) = await console.app.local_chatbook_service.list_chatbooks()
+    assert record["metadata"]["conversation_id"] == source.persisted_conversation_id
+    assert record["metadata"]["message_id"] == reply.persisted_message_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action_id", ["summarize-note", "save-transcript-note"])
+async def test_span_note_never_mixes_one_chats_text_with_another_chats_link(
+    console, action_id
+):
+    """The text comes from the active chat, so another chat's message is refused."""
+    _, reply = _saved_chat(console, "Source")
+    _saved_chat(console, "Other")
+
+    await _save_note(console, action_id, reply.id)
+
+    assert console.db.list_notes(limit=10) == []
+    assert console.gateway.calls == 0
