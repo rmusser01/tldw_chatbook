@@ -50,7 +50,7 @@ Both files got the `bootstrap_profile` marker (the TASK-45911 class). The six fa
 
 **The app bug.** `ConsoleWorkspaceTree._update_tooltip` dropped the hover whenever the tooltip on show belonged to another row. That is always so when the pointer moves between rows that have tooltips. fe73f5abaa added the check for truncated labels; d6e2a46384 then gave every chat row a tooltip. Seen with real pointer moves in the mounted Console: with the cursor on chat 0, no other row could be hovered, and over chat 2 the tooltip still read "Alpha conversation 0". With the cursor on a workspace row, moving from one chat to the next lost the first move.
 
-The check is deleted. It was meant for rows that change under a still pointer. `sync_projection`, expand and collapse, local scrolling and the rail's reflow check each clear the hover for that themselves, and the existing tests for the first four still pass without it.
+The check is deleted. It was meant for rows that change under a still pointer. `sync_projection`, expand and collapse, local scrolling and the rail's reflow check each clear the hover for that themselves. The existing tests for projection changes, collapse, scrolling and reflow pass without the check.
 
 **Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The new pointer test fails on the old code with `hover_line` -1.
 
