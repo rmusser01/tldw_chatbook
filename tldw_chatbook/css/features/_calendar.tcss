@@ -161,6 +161,22 @@
     padding: $ds-space-1 $ds-space-2;
 }
 
+#calendar-item-modal {
+    height: $ds-percent-90;
+    max-height: $ds-size-40;
+}
+
+#calendar-item-fields {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+    scrollbar-gutter: stable;
+}
+
+#calendar-item-actions {
+    height: $ds-height-auto;
+    margin-top: $ds-space-stack;
+}
+
 .calendar-modal-error {
     height: auto;
     color: $ds-status-error-readable;
@@ -216,7 +232,7 @@
     width: $ds-width-fill;
     min-height: $ds-size-3;
     height: $ds-height-auto;
-    padding: $ds-space-0 $ds-space-inset;
+    padding: $ds-space-0;
     background: $ds-surface-panel;
     border: solid $ds-grid-line;
     color: $ds-text-primary;

@@ -40,6 +40,52 @@ class LogsScreen(BaseAppScreen):
     def action_copy_visible(self) -> None:
         self.logs_window.action_copy_visible()
 
+    def action_next_error(self) -> None:
+        if self.logs_window is not None:
+            self.logs_window.action_next_error()
+
+    def action_prev_error(self) -> None:
+        if self.logs_window is not None:
+            self.logs_window.action_prev_error()
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across Logs panes: filter -> log view -> copy action bar."""
+        pane_specs: tuple[tuple[str, str], ...] = (
+            ("#logs-filter-bar", "#logs-filter-text"),
+            ("#app-log-display", "#app-log-display"),
+            ("#logs-action-bar", "#copy-visible-logs-button"),
+        )
+        focus_set = set(self.focus_chain)
+        resolved: list[tuple[object, object]] = []
+        for container_sel, target_sel in pane_specs:
+            try:
+                container = self.query_one(container_sel)
+                target = self.query_one(target_sel)
+            except Exception:  # noqa: BLE001
+                continue
+            if (
+                container.display
+                and target.display
+                and target in focus_set
+            ):
+                resolved.append((container, target))
+        if not resolved:
+            return
+        focused = self.focused
+        current_index = -1
+        if focused is not None:
+            ancestors = getattr(focused, "ancestors", ())
+            for idx, (container, target) in enumerate(resolved):
+                if (
+                    focused is target
+                    or focused is container
+                    or container in ancestors
+                ):
+                    current_index = idx
+                    break
+        next_target = resolved[(current_index + 1) % len(resolved)][1]
+        self.set_focus(next_target)
+
     def compose_content(self) -> ComposeResult:
         """Compose the logs window content with its destination header."""
         yield DestinationHeader(

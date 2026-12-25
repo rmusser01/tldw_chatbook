@@ -499,9 +499,6 @@ class LogsWindow(Container):
             self._level_counts[self._records[0].level] -= 1
         self._records.append(record)
         self._level_counts[record.level] += 1
-        if was_empty:
-            # Leaving the empty state: restore the log widget and re-render.
-            self._render_view()
         # The header chip must track errors even while the view is paused.
         if record.level in ("ERROR", "CRITICAL"):
             self._update_header_chip()
@@ -510,9 +507,18 @@ class LogsWindow(Container):
             self._update_status_line()
             self._update_filter_chips()
             return
+        if was_empty:
+            # Leaving the empty state: restore the log widget and re-render
+            # once so the first record is never written twice.
+            self._render_view()
+            return
         if self._passes(record):
             self.query_one("#app-log-display", RichLog).write(_styled_line(record))
-            self._rendered_count += 1
+            self._visible_total += 1
+            self._last_rendered.append(record)
+            if len(self._last_rendered) > MAX_RENDERED_LINES:
+                del self._last_rendered[:-MAX_RENDERED_LINES]
+            self._rendered_count = len(self._last_rendered)
         self._update_status_line()
         self._update_filter_chips()
 

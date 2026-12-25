@@ -41,6 +41,8 @@ if TYPE_CHECKING:
 SnapshotLoader = Callable[[], Awaitable["CalendarSnapshot"]]
 
 _NARROW_FILTER_COLLAPSE_WIDTH = 110
+_GRID_VIEW_INSPECTOR_COLLAPSE_WIDTH = 130
+_GRID_VIEW_MODES: frozenset[str] = frozenset({"month", "week"})
 _AGENDA_WINDOW_DAYS = 14
 _ROUTE_DISABLED_RECOVERY_MESSAGE = (
     "Server Calendar API is disabled (/api/v1/calendar returned 404). "
@@ -163,6 +165,8 @@ class CalendarScreen(BaseAppScreen):
         self._filter_state = CalendarFilterState()
         self._filter_rail_open = True
         self._inspector_open = True
+        self._inspector_user_toggled = False
+        self._inspector_auto_collapsed_for_grid = False
         self._last_width = 0
         self._source_mode_override: str | None = None
         self._runtime_identity_key: tuple[str, str | None] | None = None
@@ -208,6 +212,7 @@ class CalendarScreen(BaseAppScreen):
     @inspector_open.setter
     def inspector_open(self, value: bool) -> None:
         self._inspector_open = bool(value)
+        self._inspector_auto_collapsed_for_grid = False
         if self.is_mounted:
             self._sync_pane_visibility()
 
@@ -410,6 +415,7 @@ class CalendarScreen(BaseAppScreen):
         self._sync_footer_shortcuts()
 
     def action_toggle_inspector(self) -> None:
+        self._inspector_user_toggled = True
         self.inspector_open = not self._inspector_open
         self._sync_footer_shortcuts()
 
@@ -418,6 +424,68 @@ class CalendarScreen(BaseAppScreen):
 
     def action_focus_main_pane(self) -> None:
         _view().focus_main_pane(self)
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across visible Calendar panes: filter rail -> main pane -> inspector."""
+        focus_chain = tuple(self.focus_chain)
+        focus_set = set(focus_chain)
+
+        def _pane_entry(
+            container_sel: str, preferred_sel: str | None = None
+        ) -> tuple[Any, Any] | None:
+            try:
+                container = self.query_one(container_sel)
+            except Exception:  # noqa: BLE001
+                return None
+            if not container.display or container.styles.display == "none":
+                return None
+            if preferred_sel is not None:
+                try:
+                    preferred = self.query_one(preferred_sel)
+                except Exception:  # noqa: BLE001
+                    preferred = None
+                if preferred is not None and preferred in focus_set:
+                    return (container, preferred)
+            if container in focus_set:
+                return (container, container)
+            for widget in focus_chain:
+                if container in getattr(widget, "ancestors", ()):
+                    return (container, widget)
+            return None
+
+        resolved: list[tuple[Any, Any]] = []
+        if self._filter_rail_open and self._view_mode != "sync":
+            entry = _pane_entry("#calendar-filter-rail", "#calendar-filter-query")
+            if entry is not None:
+                resolved.append(entry)
+        main_entry = _pane_entry("#calendar-main-pane", "#calendar-main-pane")
+        if main_entry is not None:
+            resolved.append(main_entry)
+        if self._inspector_open and self._view_mode != "sync":
+            entry = _pane_entry("#calendar-inspector", "#calendar-inspector")
+            if entry is not None:
+                resolved.append(entry)
+        if len(resolved) < 2:
+            header_entry = _pane_entry("#calendar-header", "#calendar-btn-agenda")
+            if header_entry is not None:
+                resolved.insert(0, header_entry)
+        if not resolved:
+            return
+        focused = self._safe_focused()
+        current_index = -1
+        if focused is not None:
+            ancestors = getattr(focused, "ancestors", ())
+            for idx, (container, target) in enumerate(resolved):
+                if (
+                    focused is target
+                    or focused is container
+                    or container in ancestors
+                ):
+                    current_index = idx
+                    break
+        next_target = resolved[(current_index + 1) % len(resolved)][1]
+        self.set_focus(next_target, scroll_visible=False)
+        self._sync_footer_shortcuts()
 
     def action_refresh_calendar(self) -> None:
         self.refresh_calendar()

@@ -436,6 +436,77 @@ class HomeScreen(BaseAppScreen):
         """Keep the main region's horizontal/stacked layout synced to width."""
         self._sync_home_responsive_layout()
 
+    def _first_focusable_in_pane(
+        self,
+        container_selector: str,
+        preferred_selectors: Sequence[str] = (),
+        *,
+        focus_chain: Sequence[Any] = (),
+        focus_set: set[Any] | None = None,
+    ) -> tuple[Any, Any] | None:
+        """Return ``(container, focus_target)`` for a visible Home pane."""
+        try:
+            container = self.query_one(container_selector)
+        except Exception:
+            return None
+        if not container.display or container.styles.display == "none":
+            return None
+        allowed = focus_set if focus_set is not None else set(focus_chain)
+        for selector in preferred_selectors:
+            for candidate in container.query(selector):
+                if candidate in allowed:
+                    return (container, candidate)
+        for widget in focus_chain:
+            if widget is container or container in getattr(widget, "ancestors", ()):
+                return (container, widget)
+        return None
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across Home panes: rail -> canvas -> kanban -> calendar."""
+        focus_chain = tuple(self.focus_chain)
+        focus_set = set(focus_chain)
+        pane_specs: tuple[tuple[str, tuple[str, ...]], ...] = (
+            ("#home-rail", ("Button.home-rail-row-selected", "Button.home-rail-row")),
+            (
+                "#home-canvas",
+                (f"#{HOME_PRIMARY_ACTION_ID}", "Button.home-canvas-action"),
+            ),
+            (
+                "#home-kanban-widget",
+                (
+                    "#home-kanban-card-0",
+                    "#home-kanban-open-board",
+                    "#home-kanban-configure",
+                ),
+            ),
+            (
+                "#home-calendar-upcoming",
+                ("#home-calendar-row-0", "#home-calendar-open-btn"),
+            ),
+        )
+        resolved: list[tuple[Any, Any]] = []
+        for container_selector, preferred in pane_specs:
+            pair = self._first_focusable_in_pane(
+                container_selector,
+                preferred,
+                focus_chain=focus_chain,
+                focus_set=focus_set,
+            )
+            if pair is not None:
+                resolved.append(pair)
+        if not resolved:
+            return
+        focused = self.focused
+        current_index = -1
+        if focused is not None:
+            ancestors = getattr(focused, "ancestors", ())
+            for idx, (container, _target) in enumerate(resolved):
+                if focused is container or container in ancestors:
+                    current_index = idx
+                    break
+        next_target = resolved[(current_index + 1) % len(resolved)][1]
+        self.set_focus(next_target)
+
     def _sync_home_responsive_layout(self) -> None:
         """Toggle ``.home-main-stacked`` when viewport width is below 110 cols."""
         width = self.size.width if self.size is not None else 0
