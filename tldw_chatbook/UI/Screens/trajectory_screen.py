@@ -61,6 +61,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import asdict, replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 
 from loguru import logger
@@ -73,6 +74,7 @@ from textual.events import DescendantFocus, MouseScrollDown, MouseScrollUp
 from textual.screen import ModalScreen
 from textual.scrollbar import ScrollDown, ScrollTo, ScrollUp
 from textual.widgets import DataTable, Input, Static
+from textual.worker import get_current_worker
 
 from tldw_chatbook.Chat.trajectory import (
     KIND_TOOL_CALL,
@@ -392,7 +394,7 @@ class TrajectoryScreen(ModalScreen[None]):
         screen_title: str = "",
         conversation_id: str | None = None,
         revision_provider: Callable[[], int] | None = None,
-        snapshot_builder: Callable[[], TrajectorySnapshot] | None = None,
+        snapshot_builder: Callable[[], TrajectorySnapshot | None] | None = None,
         shared_trace: bool = False,
         imported_trace: ImportedTrace | None = None,
         capture_policy_bindings: CapturePolicyBindings | None = None,
@@ -408,7 +410,8 @@ class TrajectoryScreen(ModalScreen[None]):
                 When provided together with ``snapshot_builder`` the screen
                 polls it every 0.5s and rebuilds on change.
             snapshot_builder: Live-mode callable rebuilding the snapshot
-                from current persisted state; run in a worker thread.
+                from current persisted state; run in a worker thread. It
+                returns None, and nothing is shown, once the Console is closing.
             shared_trace: Whether this snapshot came from an imported shared
                 trace and must be visibly presented as read-only.
             imported_trace: Collaboration manifest/integrity/privacy state for
@@ -827,9 +830,14 @@ class TrajectoryScreen(ModalScreen[None]):
         # exclusive: a slow rebuild from an older revision cannot be
         # overtaken and land after a newer one started; the revision guard
         # below additionally drops results built for a stale revision.
+        self._start_live_rebuild(revision)
+
+    def _start_live_rebuild(self, revision: int | None) -> None:
+        """Rebuild on a thread quit can wait for, replacing an older rebuild."""
+        from ..Console_Modules.view_workers import agent_runs_read_to_end
+
         self.run_worker(
-            lambda: self._live_rebuild_worker(revision),
-            thread=True,
+            partial(agent_runs_read_to_end, self._live_rebuild_worker, revision),
             group="trajectory-live",
             exclusive=True,
         )
@@ -843,7 +851,8 @@ class TrajectoryScreen(ModalScreen[None]):
     def _live_rebuild_worker(self, revision: int | None) -> None:
         """Worker-thread half of the live rebuild (video-player pattern)."""
         builder = self._snapshot_builder
-        if builder is None:
+        worker = get_current_worker()
+        if builder is None or worker.is_cancelled:  # Cancelled while still queued.
             return
         try:
             snapshot = builder()
@@ -853,6 +862,8 @@ class TrajectoryScreen(ModalScreen[None]):
                 "error_type={}",
                 type(exc).__name__,
             )
+            if worker.is_cancelled:
+                return
             try:
                 self.app.call_from_thread(
                     self._set_live_failure,
@@ -860,6 +871,8 @@ class TrajectoryScreen(ModalScreen[None]):
                 )
             except Exception:  # noqa: BLE001 - screen may have closed
                 pass
+            return
+        if snapshot is None or worker.is_cancelled:  # The Console is closing.
             return
         try:
             self.app.call_from_thread(self._apply_live_snapshot, snapshot, revision)
@@ -2218,12 +2231,7 @@ class TrajectoryScreen(ModalScreen[None]):
                     revision = self._revision_provider()
                 except Exception:  # noqa: BLE001 - external revision seam
                     revision = None
-            self.run_worker(
-                lambda: self._live_rebuild_worker(revision),
-                thread=True,
-                group="trajectory-live",
-                exclusive=True,
-            )
+            self._start_live_rebuild(revision)
             return
         self._render_generation += 1
         self.run_worker(
