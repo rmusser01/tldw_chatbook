@@ -219,6 +219,22 @@ class ChatbookArtifactSnapshot:
         for record in self._records.values():
             yield deepcopy(record)
 
+    def records_for_conversation(self, conversation_id: str) -> list[dict[str, Any]]:
+        """Return isolated copies of the records saved from one conversation.
+
+        Args:
+            conversation_id: The saved conversation's ID, matched exactly against
+                ``metadata.conversation_id``.
+
+        Returns:
+            Matching records in registry order.
+        """
+        return [
+            deepcopy(record)
+            for record in self._records.values()
+            if (record.get("metadata") or {}).get("conversation_id") == conversation_id
+        ]
+
 
 def usable_chatbook_bundle(raw_path: Any) -> tuple[bool, str]:
     """Check a registered export for read-only share capability presentation.
