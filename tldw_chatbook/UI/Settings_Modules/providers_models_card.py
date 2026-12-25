@@ -2260,10 +2260,22 @@ def compose_custom_endpoints_children(screen: SettingsScreen) -> ComposeResult:
     entries = load_custom_endpoints(config, include_refused=True)  # TASK-40300
     loaded = load_custom_endpoints(config)  # a refused entry offers no Duplicate (M-c)
     rows = custom_endpoint_rows(config)
+    active_default_provider = str(
+        screen._chat_defaults().get("provider", "") or ""
+    ).strip()
+    with Horizontal(classes="settings-action-row"):
+        yield Button(
+            "New custom endpoint…",
+            id="settings-cep-new",
+            variant="primary",
+            tooltip=(
+                "Create a named custom endpoint (OpenAI-compatible, Ollama, "
+                "llama.cpp, vLLM, or Anthropic-compatible) from a starter template."
+            ),
+        )
     if not rows:
         yield Static(
-            "No named endpoints yet. Create one from a template in "
-            "Console's Chat settings (New endpoint…), or "
+            "No named endpoints yet. Choose New custom endpoint… above, or "
             "convert a built-in custom slot below.",
             id="settings-custom-endpoints-empty",
             classes="settings-status-row",
@@ -2274,6 +2286,7 @@ def compose_custom_endpoints_children(screen: SettingsScreen) -> ComposeResult:
         entry = entries.get(slug)
         if entry is None:
             continue
+        is_active_default = active_default_provider == row.key
         yield Static(
             f"{row.label}: {_fold_long_tokens(row.value)}",
             id=f"settings-cep-row-{slug}",
@@ -2281,6 +2294,18 @@ def compose_custom_endpoints_children(screen: SettingsScreen) -> ComposeResult:
             markup=False,
         )
         with Horizontal(classes="settings-action-row"):
+            yield Button(
+                "Active default" if is_active_default else "Use as default",
+                id=f"settings-cep-use-{slug}",
+                variant="default" if is_active_default else "primary",
+                disabled=is_active_default,
+                classes="" if slug in loaded else "settings-gated-profile-hidden",
+                tooltip=(
+                    "Current Console default provider."
+                    if is_active_default
+                    else "Make this custom endpoint the default Console provider."
+                ),
+            )
             yield Button(
                 "Rename",
                 id=f"settings-cep-rename-{slug}",

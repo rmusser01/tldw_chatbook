@@ -4626,7 +4626,7 @@ class ChatScreen(BaseAppScreen):
             open_setup_card_switcher(self, self._console_detected_local_server)
         elif action_id == CONSOLE_SETUP_MODAL_LOOK_AGAIN_WORKBENCH_ACTION:
             self._console_local_discovery_started = False  # TASK-34100.6
-            self._maybe_start_console_local_discovery()
+            self._maybe_start_console_local_discovery(manual=True)
         elif action_id.startswith(CONSOLE_SETUP_ENV_KEY_WORKBENCH_ACTION_PREFIX):
             from ..Console_Modules import setup_card_offers  # AC#12; ADR-097: first use
             await setup_card_offers.apply_env_key_offer(self, action_id)
@@ -14079,26 +14079,36 @@ class ChatScreen(BaseAppScreen):
             if not self._resume_navigation_startup_in_progress:
                 self.call_after_refresh(modal.focus_primary_action)
 
-    def _maybe_start_console_local_discovery(self) -> None:
+    def _maybe_start_console_local_discovery(self, *, manual: bool = False) -> None:
         """Start the local-server discovery worker while blocked.
 
         Discovery runs once per visit to a blocking card with nothing found
         (``on_screen_resume`` re-arms it, as does the card's 'Look again',
         TASK-34100.6), in its own exclusive worker group so it can never
         cancel (or be duplicated alongside) the Console UI sync workers.
-        Results only ever add a secondary card affordance; a quiet network
-        stays quiet.
+        Background mount-time scans stay quiet when nothing answers; explicit
+        user-initiated 'Look again' clicks surface live scanning and empty
+        status feedback.
         """
         if self._console_local_discovery_started:
             return
         self._console_local_discovery_started = True
+        if manual:
+            try:
+                self.query_one(
+                    "#console-setup-modal", ConsoleSetupModal
+                ).set_local_discovery_status(scanning=True)
+            except QueryError:
+                pass
         self.run_worker(
-            self._discover_local_servers_for_setup_card(),
+            self._discover_local_servers_for_setup_card(manual=manual),
             exclusive=True,
             group="console-local-server-discovery",
         )
 
-    async def _discover_local_servers_for_setup_card(self) -> None:
+    async def _discover_local_servers_for_setup_card(
+        self, *, manual: bool = False
+    ) -> None:
         """Probe localhost servers and surface the first hit on the card.
 
         Uses the ``console_local_server_discovery`` app attribute as a test
@@ -14122,9 +14132,36 @@ class ChatScreen(BaseAppScreen):
             )
         except Exception:
             logger.debug("Console local-server discovery failed", exc_info=True)
+            if manual:
+                try:
+                    self.query_one(
+                        "#console-setup-modal", ConsoleSetupModal
+                    ).set_local_discovery_status(scanning=False, checked_none=True)
+                except QueryError:
+                    pass
             return
         if not servers:
+            if manual:
+                try:
+                    self.query_one(
+                        "#console-setup-modal", ConsoleSetupModal
+                    ).set_local_discovery_status(scanning=False, checked_none=True)
+                except QueryError:
+                    pass
+                self.app.notify(
+                    "No local server answered on localhost (Ollama :11434, "
+                    "LM Studio :1234, llama.cpp :8080/:9099, vLLM :8000). "
+                    "Start one or choose Set up provider.",
+                    severity="information",
+                    markup=False,
+                )
             return
+        try:
+            self.query_one(
+                "#console-setup-modal", ConsoleSetupModal
+            ).set_local_discovery_status(scanning=False, checked_none=False)
+        except QueryError:
+            pass
         self._console_detected_local_server = servers[0]
         self._sync_console_transcript_guidance()
 

@@ -712,6 +712,8 @@ def build_field_search_index() -> None:
                 # (ADR-119); '/' opens the closed disclosure it lands in.
                 ("settings-snapshot-enabled", "Enable prompt-cache snapshots"),
                 ("settings-snapshot-keep", "Snapshot keep count"),
+                ("settings-cep-new", "New custom endpoint"),
+                ("settings-cep-new", "Add custom OpenAI-compatible proxy endpoint"),
             ),
             SettingsCategoryId.SPEECH_TTS: (
                 ("settings-speech-default-provider", "Default TTS Provider"),
