@@ -69,6 +69,74 @@ def test_claim_reports_unsafe_storage(profile: Path) -> None:
     assert not any(str(profile) in line for line in logged)
 
 
+def test_claim_logs_the_code_of_a_storage_pause(profile: Path, monkeypatch) -> None:
+    from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+    from tldw_chatbook.UI.Screens.console_unavailable_screen import claim_console
+
+    def paused(_run_store):
+        raise ConsoleExecutionUnavailable("unavailable") from RecoveryRequired(
+            "storage_locally_paused"
+        )
+
+    monkeypatch.setattr(ConsoleExecutionOwner, "acquire", paused)
+    logged: list[str] = []
+    sink = logger.add(logged.append, level="WARNING", format="{message}")
+    try:
+        claim_console(_app(profile / "chat.db"))
+    finally:
+        logger.remove(sink)
+    assert any("storage_locally_paused" in line for line in logged), logged
+
+
+@pytest.mark.parametrize("refused", [True, False])
+def test_new_chat_drops_the_kept_chat_and_reports_only_an_open_console(
+    refused: bool,
+) -> None:
+    from tldw_chatbook.UI.Screens.console_unavailable_screen import (
+        open_console_for_new_chat,
+    )
+
+    asked: list[dict] = []
+    posted: list = []
+    notices: list[str] = []
+    app = SimpleNamespace(
+        post_message=posted.append,
+        notify=lambda message, **_kwargs: notices.append(message),
+        screen=SimpleNamespace(
+            console_unavailable=True, apply_navigation_context=asked.append
+        ),
+    )
+    open_console_for_new_chat(app)
+    assert asked == [{}]
+    assert posted[0].screen_context == {}
+    if not refused:
+        app.screen = SimpleNamespace()
+    posted[0].report_completion(True)
+    assert len(notices) == (0 if refused else 1)
+
+
+def test_a_second_queued_retry_press_does_nothing() -> None:
+    from tldw_chatbook.UI.Screens.console_unavailable_screen import (
+        ConsoleUnavailableScreen,
+    )
+
+    event = SimpleNamespace(stop=lambda: None, button=SimpleNamespace(disabled=True))
+    # The stub has neither an app nor post_message: going further would raise.
+    ConsoleUnavailableScreen._retry(SimpleNamespace(), event)
+
+
+def test_a_navigation_dropped_while_paused_reports_it() -> None:
+    from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    results: list[bool] = []
+    TldwCli._dispatch_screen_navigation(
+        SimpleNamespace(_screen_navigation_paused=True),
+        NavigateToScreen("chat", on_completion=results.append),
+    )
+    assert results == [False]
+
+
 @pytest.mark.parametrize("db_path", [None, ":memory:"])
 def test_claim_needs_no_lease_without_a_durable_profile(db_path: object) -> None:
     from tldw_chatbook.UI.Screens.console_unavailable_screen import claim_console
@@ -89,7 +157,7 @@ def test_agent_settings_say_another_window_has_console(profile: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_buddy_leaves_its_chat_for_the_retry(monkeypatch) -> None:
+async def test_buddy_replaces_the_chat_kept_for_the_retry(monkeypatch) -> None:
     from tldw_chatbook.Persona_Buddy.interaction import BuddyBinding
     from tldw_chatbook.UI.Navigation.buddy_conversation import (
         BuddyConversationCoordinator,
@@ -98,7 +166,8 @@ async def test_buddy_leaves_its_chat_for_the_retry(monkeypatch) -> None:
     asked: list[dict] = []
     posted: list = []
     app = SimpleNamespace(
-        post_message=posted.append,
+        # The kept chat must be gone before the navigation could carry it on.
+        post_message=lambda message: posted.append((message, list(asked))),
         screen=SimpleNamespace(
             console_unavailable=True, apply_navigation_context=asked.append
         ),
@@ -112,8 +181,10 @@ async def test_buddy_leaves_its_chat_for_the_retry(monkeypatch) -> None:
     await coordinator._open_bound(
         BuddyBinding("conversation", "native", conversation_id="saved-chat")
     )
-    posted[0]._on_completion(True)
-    assert asked == [{"resume_local_conversation_id": "saved-chat"}]
+    message, asked_before_navigating = posted[0]
+    assert asked_before_navigating == [{}]
+    message.report_completion(True)
+    assert asked == [{}, {"resume_local_conversation_id": "saved-chat"}]
 
 
 @pytest.mark.asyncio
@@ -229,9 +300,11 @@ async def test_second_window_stays_usable_and_retry_opens_the_requested_chat() -
             # Roleplay refuses with its own result, not as stale search results.
             request = object.__new__(CharacterConversationActivationRequest)
             object.__setattr__(request, "target", SimpleNamespace())
+            shown = len(app._notifications)
             result = await app.activate_character_conversation_from_roleplay(
                 request, asyncio.Event(), lambda _phase: None
             )
+            assert len(app._notifications) == shown  # Roleplay itself says why.
             assert result.kind is ConsoleActivationResultKind.CONSOLE_UNAVAILABLE
 
             await app.handle_screen_navigation(NavigateToScreen("home"))

@@ -2963,6 +2963,7 @@ class TldwCli(
         if getattr(self, "_screen_navigation_paused", False) or getattr(
             self, "_shutting_down", False
         ):
+            message.report_completion(False)
             return
         worker = self.run_worker(
             self._run_admitted_screen_navigation(message),
@@ -3770,8 +3771,8 @@ class TldwCli(
             detail = f" (pid {status.holder_pid})"
         self.notify(
             "Another copy of tldw is already using this profile"
-            f"{detail}. Only one window at a time can use Console and "
-            "Settings ▸ Agents; the rest works in both. The last instance to "
+            f"{detail}. Only one window at a time can use Console, Settings ▸ "
+            "Agents, and chats from Roleplay or Buddy. The last instance to "
             "change settings or permissions wins, and a restart sweep may mark "
             "the other instance's running jobs as interrupted.",
             title="Profile already open",

@@ -684,6 +684,9 @@ class BuddyConversationCoordinator:
             CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
         )
         from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+        from tldw_chatbook.UI.Screens.console_unavailable_screen import (
+            forget_requested_chat,
+        )
 
         def navigated(success: bool) -> None:
             if not success:
@@ -708,6 +711,8 @@ class BuddyConversationCoordinator:
                     exclusive=False,
                 )
 
+        # The chat the stand-in kept must not open beside this one.
+        forget_requested_chat(self.app)
         self.app.post_message(NavigateToScreen("chat", on_completion=navigated))
 
     async def _activate_bound(self, binding: BuddyBinding, workspace: Any) -> None:

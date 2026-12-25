@@ -824,10 +824,11 @@ a second, ungated way to run a tool.
 ## Running more than one copy of the app
 
 You can launch a second copy of the app against the same profile, but only
-one copy at a time can use **Console** and **Settings ▸ Agents**. While the first
-has them, the second shows **Console is open in another window** on the Console
-tab, and everything else keeps working there. Close the first copy, then choose **Retry** to use Console in
-the second. The second instance also gets a one-time warning toast,
+one copy at a time can use **Console**, which **Settings ▸ Agents** and chats
+opened from Roleplay or Buddy need too. While the first has it, the second shows
+**Console is open in another window** on the Console tab, and the rest keeps
+working there. Close the first copy, then choose **Retry** to use Console in the
+second. The second instance also gets a one-time warning toast,
 "Profile already open": whichever instance last changes a
 setting or a permission wins, and a restart sweep may mark the other
 instance's still-running jobs as interrupted. Detection is an advisory

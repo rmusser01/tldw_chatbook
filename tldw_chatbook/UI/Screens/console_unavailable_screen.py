@@ -16,6 +16,7 @@ from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Button, Static
 
+from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 from tldw_chatbook.Constants import TAB_CHAT
 from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionBusy
 
@@ -28,14 +29,15 @@ if TYPE_CHECKING:
 BUSY_COPY = (
     "Console is open in another window",
     "Only one window at a time can use Console for a profile. Close the other "
-    "window, then choose Retry. Everything else works here except Settings ▸ "
-    "Agents.",
+    "window, then choose Retry. Settings ▸ Agents and chats opened from Roleplay "
+    "or Buddy need Console too; the rest works here.",
 )
 UNAVAILABLE_COPY = (
     "Console could not open its storage",
-    "Console needs a private profile folder that only you can change. Everything "
-    "else works here except Settings ▸ Agents. The log names the reason. Choose "
-    "Retry to try again; if that keeps failing, restart the app.",
+    "The log names the reason; a profile folder that other users can change is "
+    "one. Settings ▸ Agents and chats opened from Roleplay or Buddy need Console "
+    "too; the rest works here. Choose Retry to try again; if that keeps failing, "
+    "restart the app.",
 )
 
 
@@ -44,6 +46,8 @@ def _reason_code(refusal: RuntimeError) -> str:
     cause = refusal.__cause__
     if cause is None:
         return str(refusal)
+    if isinstance(cause, RecoveryRequired):
+        return str(cause)  # A bounded code, never a path.
     rule = getattr(getattr(cause, "result", None), "reason", None)
     return str(rule or f"{type(cause).__name__} errno={getattr(cause, 'errno', None)}")
 
@@ -85,13 +89,38 @@ def create_console_screen(app: TldwCli, screen_class: type) -> Any:
     return ConsoleUnavailableScreen(app, refusal)
 
 
+def forget_requested_chat(app: Any) -> None:
+    """Drop what the stand-in kept for Retry, because the user asked for another chat.
+
+    Args:
+        app: The application.
+    """
+    if getattr(app.screen, "console_unavailable", False) is True:
+        app.screen.apply_navigation_context({})
+
+
+def open_console_for_new_chat(app: Any) -> None:
+    """Open Console for a new chat, and say so only if Console did open.
+
+    Args:
+        app: The application.
+    """
+
+    def opened(success: bool) -> None:
+        if success and getattr(app.screen, "console_unavailable", False) is not True:
+            app.notify("Opened Console for a new conversation", severity="information")
+
+    forget_requested_chat(app)
+    app.post_message(NavigateToScreen(TAB_CHAT, on_completion=opened))
+
+
 class ConsoleUnavailableScreen(BaseAppScreen):
     """Says why Console cannot open here and offers a retry."""
 
     #: Read by navigation: never keep this screen as the reusable Console.
     console_unavailable: ClassVar[bool] = True
 
-    DEFAULT_CSS = """
+    BUNDLED_CSS = """
     ConsoleUnavailableScreen #console-unavailable {
         height: 1fr;
         align: center middle;
@@ -146,6 +175,8 @@ class ConsoleUnavailableScreen(BaseAppScreen):
     @on(Button.Pressed, "#console-unavailable-retry")
     def _retry(self, event: Button.Pressed) -> None:
         event.stop()
+        if event.button.disabled:
+            return  # A second press, queued before the first one was handled.
         refusal = claim_console(self.app_instance)
         if refusal is None:
             retry = event.button
