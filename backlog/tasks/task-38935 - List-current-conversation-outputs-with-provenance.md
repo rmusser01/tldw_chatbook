@@ -1,9 +1,9 @@
 ---
 id: TASK-38935
 title: List current conversation outputs with provenance
-status: To Do
+status: In Progress
 created_date: 2026-11-05 16:08
-updated_date: 2026-11-22 15:55
+updated_date: 2026-12-25 18:01
 labels:
 - console
 - artifacts
@@ -43,3 +43,14 @@ This task is the read-only list. Acting on an entry (open, revise, export, locat
 - [ ] #2 Automated tests (unit + integration) cover any new logic, the linter and formatter pass, and `./scripts/preflight.sh` passes, per CLAUDE.md's Definition of Done.
 - [ ] #3 Relevant user guidance and living Architecture documentation describe the delivered behavior and its limits.
 <!-- DOD:END -->
+
+## Implementation Plan
+
+Plan: Docs/superpowers/plans/2026-12-25-conversation-outputs.md
+Design: Docs/superpowers/specs/2026-12-22-conversation-outputs-design.md (approved by the owner 2026-12-25)
+ADR required: yes. ADR path: backlog/decisions/436-console-conversation-outputs-read-projection.md (accepted). Reason: a new read projection over six owners, and a new link recorded on save.
+1. Record the conversation and saved reply on every Console save
+2. Entry types and row wording
+3. Read the six owners
+4. The panel section
+5. Guides, live run and final checks

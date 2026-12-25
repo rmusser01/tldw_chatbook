@@ -1,9 +1,9 @@
 # Conversation Outputs section: design
 
-Status: Proposed, awaiting owner approval
+Status: Approved by the owner, 2026-12-25
 Date: 2026-12-22
 Task: TASK-38935 (read-only list). Actions on entries are TASK-42311.
-Decision: [ADR-431](../../../backlog/decisions/431-console-conversation-outputs-read-projection.md)
+Decision: [ADR-436](../../../backlog/decisions/436-console-conversation-outputs-read-projection.md)
 
 ## Intent
 
@@ -123,3 +123,7 @@ the keyword list, as "capture answer as note" already does.
 
 Exact wording that fits the panel width, row colours from the existing status
 styles, and the split into commits.
+
+Details the code check settled later (reply labels in temporary chats, partly undone
+files, work by sub-agents after a turn) are in the
+[plan](../plans/2026-12-25-conversation-outputs.md#settled-while-planning).

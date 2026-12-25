@@ -1,6 +1,6 @@
-# ADR-431: Console conversation Outputs is a read projection over existing owners
+# ADR-436: Console conversation Outputs is a read projection over existing owners
 
-Status: Proposed
+Status: Accepted (owner approved the design 2026-12-25)
 Date: 2026-12-22
 Task: TASK-38935
 Spec: [Conversation Outputs design](../../Docs/superpowers/specs/2026-12-22-conversation-outputs-design.md)
