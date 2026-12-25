@@ -3553,7 +3553,9 @@ class ConsoleRuntime:
         # is accepted, so a refused one's Restore finds exactly that: no merge.
         live_draft = store.session_draft(entry.session_id)
         if live_draft and live_draft != entry.draft:
-            raise RuntimeError("Recovery live draft changed; refusing ambiguous merge.")
+            from .console_unsent_turn import ConsoleRestoreNeedsComposerError
+
+            raise ConsoleRestoreNeedsComposerError
         self._release_retrieval_pause(entry)
         store.restore_transferred_pending_attachments(
             entry.session_id, entry.attachments

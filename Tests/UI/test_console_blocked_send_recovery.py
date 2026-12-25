@@ -498,6 +498,7 @@ async def test_enter_behind_a_blocked_send_shelves_the_message_until_it_is_resol
             or notify(message, *a, **k),
         )
         composer = h.console._console_composer_or_none()
+        assert composer.draft_text() == ""  # the blocked message is saved
         summary = h.console.query_one("#console-prompt-queue-summary", Static)
 
         async def press_enter(text: str) -> None:
@@ -530,9 +531,20 @@ async def test_enter_behind_a_blocked_send_shelves_the_message_until_it_is_resol
         callout = h.console.query_one(TraceCallRecoveryCallout)
         await _until(h.pilot, lambda: not callout.display, timeout=30.0)
         await _settle_workers(h)
-        composer.load_draft("")  # Cancel gave the first message back.
+        # Cancel gave the first message back: Restore says what to do about it.
+        assert composer.draft_text() == "Hello"
+        restore = h.console.query_one("#console-prompt-queue-manage", Button)
+        restore.press()
+        await _until(
+            h.pilot,
+            lambda: notices[-1]
+            == "Send or clear the text in the composer first, then press Restore.",
+            timeout=30.0,
+        )
+        assert composer.draft_text() == "Hello"
+        composer.load_draft("")
         await h.pilot.pause(0.3)
-        h.console.query_one("#console-prompt-queue-manage", Button).press()
+        restore.press()
         await _until(
             h.pilot, lambda: composer.draft_text() == "Second", timeout=30.0
         )

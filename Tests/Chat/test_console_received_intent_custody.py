@@ -213,7 +213,7 @@ async def test_received_early_failure_releases_exact_native_user_proof(
     assert id(proof) not in recovery._accepted_proofs
 
 
-def _pause(case, kind):
+def _pause(case, kind, *, input_draft_revision=None):
     """Leave a paused send holding the conversation's admission slot."""
     _runtime, store, session, _request = case
     paused = _preparation(
@@ -221,6 +221,7 @@ def _pause(case, kind):
         state=ConsoleTurnPreparationState.PAUSED,
         pause_kind=kind,
     )
+    paused = replace(paused, input_draft_revision=input_draft_revision)
     store._preparations_by_session[session.id] = paused
     store._preparations_by_id[paused.preparation_id] = paused
 
@@ -257,6 +258,10 @@ async def test_a_send_behind_a_trace_card_moves_to_the_shelf_once(intent_case, k
     assert runtime.recoveries_for_session(session.id) == (entry,)
     assert store.session_draft(session.id) == "a third message"
 
+    with pytest.raises(RuntimeError, match="Send or clear the text"):
+        runtime.restore_turn_recovery(entry.turn_id)
+    assert runtime.recoveries_for_session(session.id) == (entry,)
+
     store.set_session_draft(session.id, "")
     runtime.restore_turn_recovery(entry.turn_id)
     assert store.session_draft(session.id) == request.draft
@@ -291,6 +296,46 @@ async def test_a_send_behind_any_other_pause_stays_in_the_composer(intent_case, 
     assert store.session_draft(session.id) == request.draft
 
 
+async def test_a_blocked_sends_own_retained_text_is_never_shelved(intent_case):
+    """Review: a Stop during the save leaves the message in the composer behind
+    the trace card. Shelved, it was offered again after the card sent it."""
+    from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
+
+    runtime, store, session, request = intent_case
+    _pause(
+        intent_case,
+        ConsolePreparationPauseKind.TRACE_PROVENANCE,
+        input_draft_revision=store.session_input_snapshot(session.id).draft_revision,
+    )
+
+    with pytest.raises(ConsoleLastSendBlockedError):
+        runtime.accept_received_intent(_intent(intent_case))
+
+    assert runtime.recoveries_for_session(session.id) == ()
+    assert store.session_draft(session.id) == request.draft
+
+
+async def test_an_image_only_send_is_shelved_and_discard_keeps_the_card(intent_case):
+    """TASK-33621.56: Discard drops the message, never the send the card holds."""
+    from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
+
+    runtime, store, session, _request = intent_case
+    store.set_session_draft(session.id, "")
+    attachment = _attachment("image-only")
+    assert store.add_pending_attachment(session.id, attachment)
+    _pause(intent_case, ConsolePreparationPauseKind.TRACE_PROVENANCE)
+    paused = store.preparation_for_session(session.id)
+
+    with pytest.raises(ConsoleLastSendBlockedError):
+        runtime.accept_received_intent(_intent(intent_case))
+
+    (entry,) = runtime.recoveries_for_session(session.id)
+    assert (entry.draft, entry.attachments) == ("", (attachment,))
+    assert runtime.discard_turn_recovery(entry.turn_id)
+    assert runtime.recoveries_for_session(session.id) == ()
+    assert store.preparation_for_session(session.id) is paused
+
+
 async def test_a_draft_edited_since_the_press_is_not_shelved(intent_case):
     """TASK-33621.56: nothing typed after the press may be lost or split."""
     from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
@@ -298,6 +343,7 @@ async def test_a_draft_edited_since_the_press_is_not_shelved(intent_case):
     runtime, store, session, _request = intent_case
     attachment = _attachment("still-staged")
     assert store.add_pending_attachment(session.id, attachment)
+    staged = store.session_input_snapshot(session.id).attachment_revision
     _pause(intent_case, ConsolePreparationPauseKind.TRACE_PROVENANCE)
     intent = _intent(intent_case)
     intent = replace(intent, _pressed_inputs=intent.inputs)
@@ -309,6 +355,7 @@ async def test_a_draft_edited_since_the_press_is_not_shelved(intent_case):
     assert runtime.recoveries_for_session(session.id) == ()
     assert store.session_draft(session.id) == "edited after the press"
     assert store.pending_attachments(session.id) == [attachment]
+    assert store.session_input_snapshot(session.id).attachment_revision == staged
 
 
 async def test_the_ordinary_route_says_the_last_send_is_blocked_too(intent_case):

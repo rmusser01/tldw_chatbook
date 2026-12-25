@@ -67,6 +67,15 @@ class ConsoleLastSendBlockedError(RuntimeError):
         super().__init__(f"{LAST_SEND_BLOCKED_REASON} Use the buttons on its card.")
 
 
+class ConsoleRestoreNeedsComposerError(RuntimeError):
+    """Restore refused: the composer holds other text it must not replace."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "Send or clear the text in the composer first, then press Restore."
+        )
+
+
 def slot_refusal(store: Any, session_id: str, fallback: str) -> RuntimeError:
     """Say why a conversation's admission slot could not be claimed.
 
@@ -88,10 +97,12 @@ def slot_refusal(store: Any, session_id: str, fallback: str) -> RuntimeError:
 def shelve_send_behind_trace_card(runtime: Any, store: Any, intent: Any) -> bool:
     """Move a composer send refused behind a trace card onto the shelf.
 
-    Only a trace card's own message is known to have left the composer (its
-    turn is saved), so only there is this one certainly another message. The
-    shelf shows its oldest entry, so a message that would sit unseen behind
-    one stays in the composer, as does a draft edited since the press.
+    A trace card's own message has normally left the composer (its turn is
+    saved); other pauses leave it there. A Stop during that save keeps it even
+    behind a trace card, so a draft untouched since the paused send captured it
+    is that send's own and stays put: shelved, it would be offered again after
+    the card sent it. The shelf shows its oldest entry, so a message that would
+    sit unseen behind one stays too, as does a draft edited since the press.
 
     Args:
         runtime: The Console runtime owning the unsent-turn shelf.
@@ -107,7 +118,10 @@ def shelve_send_behind_trace_card(runtime: Any, store: Any, intent: Any) -> bool
         inputs.input_origin != "composer"
         or getattr(current, "state", None) is not ConsoleTurnPreparationState.PAUSED
         or current.pause_kind not in TRACE_CARD_PAUSES
+        or current.input_draft_revision == inputs.draft_revision
         or runtime.recoveries_for_session(session_id)
+        or not store.session_inputs_are_current(inputs)
+        or not store.commit_session_input_draft(inputs)
     ):
         return False
     from .console_runtime import _ConsoleTurnCustodyInputs, _ConsoleTurnCustodyRecord
@@ -116,9 +130,6 @@ def shelve_send_behind_trace_card(runtime: Any, store: Any, intent: Any) -> bool
     attachments = store.transfer_pending_attachments_to_turn(
         session_id, intent.turn_id, inputs._attachment_ids
     )
-    if not store.commit_session_input_draft(inputs):
-        store.restore_transferred_pending_attachments(session_id, attachments)
-        return False
     record = _ConsoleTurnCustodyRecord(
         turn_id=intent.turn_id,
         session_id=session_id,
