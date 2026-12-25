@@ -41,16 +41,21 @@ async def test_project_callback_real_owner_loop_worker_and_exception():
         assert route(thread_id) == app._thread_id
         assert await asyncio.to_thread(route, thread_id) == app._thread_id
         error = RuntimeError("native callback exception")
+        failed_on = []
 
         def failed():
+            failed_on.append(thread_id())
             raise error
 
         with pytest.raises(RuntimeError) as raised:
             route(failed)
         assert raised.value is error
+        # The router's own no-loop handler must not catch this and run it again.
+        assert failed_on == [app._thread_id]
         with pytest.raises(RuntimeError) as raised:
             await asyncio.to_thread(route, failed)
         assert raised.value is error
+        assert failed_on == [app._thread_id] * 2
 
         # A run owned by another thread's loop stays there while on that loop.
         async def on_worker_loop():
