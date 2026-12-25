@@ -40,6 +40,14 @@ async def test_project_callback_real_owner_loop_worker_and_exception():
 
         assert route(thread_id) == app._thread_id
         assert await asyncio.to_thread(route, thread_id) == app._thread_id
+
+        # A worker running its own loop is still not on the owning loop.
+        async def on_another_loop():
+            return route(thread_id)
+
+        assert (
+            await asyncio.to_thread(asyncio.run, on_another_loop()) == app._thread_id
+        )
         error = RuntimeError("native callback exception")
 
         def failed():

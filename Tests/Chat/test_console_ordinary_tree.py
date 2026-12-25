@@ -3074,7 +3074,7 @@ async def test_rag_only_no_index_native_library_provider_binds_and_guards_mutati
         tree.check_library_call(provider, RAG_TOOL_NAME)
 
     # A provider with a live service must still fail closed on a non-opaque tree.
-    with pytest.raises(RuntimeError, match="ordinary Library source outside bounded maximum"):
+    with pytest.raises(RuntimeError, match="ordinary Library RAG backend changed"):
         tree.bind_library_provider(LibraryRagToolProvider(object()), (RAG_TOOL_NAME,))
 
 
