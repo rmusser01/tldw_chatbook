@@ -17,11 +17,13 @@ from textual.events import Click, MouseDown, MouseScrollDown, MouseScrollUp, Mou
 from textual.widget import Widget
 from textual.widgets import Button, Static
 
+from Tests.UI.console_rail_section_helpers import _wait_for_console_quiet
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.test_console_native_chat_flow import (
     _configure_native_ready_console,
     _sync_console_control_bar_now,
 )
+from Tests.UI.test_console_workspace_context_rail import _hold_workspace_state
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -519,6 +521,17 @@ async def _wait_for_rail_condition(
     pytest.fail("Context rail condition did not stabilize within the refresh bound")
 
 
+async def _wait_for_idle_context_rail(pilot, console, rail: ConsoleLeftRail) -> None:
+    """Wait out the Console's own syncs, then the rail reconcile they request.
+
+    TASK-48909: a sync still in flight requests a reconcile when it lands, which
+    a check that an idle pause runs none would count.
+    """
+
+    await _wait_for_console_quiet(pilot, console)
+    await _wait_for_rail_condition(pilot, rail, lambda: True)
+
+
 @pytest.mark.parametrize("terminal_height", [45, 18], ids=["tall", "short"])
 @pytest.mark.asyncio
 async def test_all_open_context_sections_keep_their_own_complete_ceiling_and_outer_reachability(
@@ -958,13 +971,18 @@ async def test_production_workspace_pointer_keeps_pressed_key_across_outer_reflo
     async with host.run_test(size=(120, 30)) as pilot:
         rail = await _open_all_production_context_sections(host, pilot)
         console = host.screen_stack[-1]
-        rail.sync_workspace_context(
+        # TASK-48909: a Console sync landing after this push replaced the eight
+        # workspaces with the profile's own empty tree, so the screen's builder
+        # must publish the test's state too.
+        state = _hold_workspace_state(
+            console,
             replace(
                 _workspace_state(),
                 workspace_tree=workspaces,
                 workspace_marks_available=True,
-            )
+            ),
         )
+        rail.sync_workspace_context(state)
         await _settle(pilot, passes=8)
         tree = rail.query_one(ConsoleWorkspaceTree)
         bounded = rail.query_one(
@@ -1158,6 +1176,7 @@ async def test_production_workspace_pointer_keeps_pressed_key_across_outer_reflo
             ),
             next_cursor=None,
         )
+        _hold_workspace_state(console, replace(state, workspace_tree=(replacement,)))
         tree.sync_projection(
             (replacement,),
             expanded_workspace_ids={"replacement"},
@@ -1202,7 +1221,8 @@ async def test_empty_workspace_tree_press_does_not_request_early_reveal(
 
     async with host.run_test(size=(120, 30)) as pilot:
         rail = await _open_all_production_context_sections(host, pilot)
-        rail.sync_workspace_context(
+        state = _hold_workspace_state(
+            host.screen_stack[-1],
             replace(
                 _workspace_state(),
                 workspace_tree=(
@@ -1213,10 +1233,12 @@ async def test_empty_workspace_tree_press_does_not_request_early_reveal(
                         next_cursor=None,
                     ),
                 ),
-            )
+            ),
         )
+        rail.sync_workspace_context(state)
         await _settle(pilot, passes=4)
         tree = rail.query_one(ConsoleWorkspaceTree)
+        assert tuple(tree.workspace_nodes) == ("workspace-1",)
         calls: list[tuple[str, dict[str, object]]] = []
 
         def record_activation(section_id: str, **kwargs: object) -> None:
@@ -1863,6 +1885,7 @@ async def test_mounted_context_activation_never_persists_but_toggle_writes_once(
             ).renderable
         )
         assert reconcile_runs >= 1
+        await _wait_for_idle_context_rail(pilot, console, rail)
         stable_runs = reconcile_runs
         await pilot.pause()
         assert reconcile_runs == stable_runs
@@ -1895,6 +1918,7 @@ async def test_mounted_context_activation_never_persists_but_toggle_writes_once(
             lambda: rail._active_section_id == "model",
         )
         assert len(persisted) == 1
+        await _wait_for_idle_context_rail(pilot, console, rail)
         stable_runs = reconcile_runs
         await pilot.pause()
         assert reconcile_runs == stable_runs
