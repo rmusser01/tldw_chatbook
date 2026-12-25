@@ -320,6 +320,7 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
             runtime.set_chat_controller(native_controller)
         target_session = None
         target_owner = None
+        restore_owner = object()
         fleet = None
         child_cancel = threading.Event()
         if close_while_waiting in {
@@ -340,6 +341,10 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                         workspace_id=None,
                         persisted_conversation_id=target_saved,
                         all_nodes=[],
+                        # Only an unpublished restore's creator may roll it back.
+                        cleanup_owner=restore_owner
+                        if close_while_waiting == "restore_rollback_dispose"
+                        else None,
                     )
             if target_session is not None:
                 target_owner = native.progress_owner_id(target_session.id)
@@ -366,11 +371,34 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                 bridge._fleet_services[saved_id] = service
         observations = []
         prepared_finished = threading.Event()
+        drained_at_dispose = []
+        if close_while_waiting in hydration_modes:
+            original_prepare = native.prepare_progress_inbox
+
+            def observed_prepare(target, **kwargs):
+                try:
+                    return original_prepare(target, **kwargs)
+                finally:
+                    if target != session.id:
+                        prepared_finished.set()
+
+            monkeypatch.setattr(native, "prepare_progress_inbox", observed_prepare)
+            original_drain = native.close_saved_session_operations
+
+            async def observed_drain():
+                # Sampled here because later disposal steps also wait for the read.
+                await original_drain()
+                drained_at_dispose.append(
+                    (prepared_finished.is_set(), hydration_task.done())
+                )
+
+            monkeypatch.setattr(
+                native, "close_saved_session_operations", observed_drain
+            )
         if close_while_waiting == "physical_cancelled_hydration_dispose":
             receipts = []
             original_submit = native._stream_persistence_executor.submit
             original_wrap = asyncio.wrap_future
-            original_prepare = native.prepare_progress_inbox
 
             def observed_submit(callback, *args, **kwargs):
                 receipt = original_submit(callback, *args, **kwargs)
@@ -383,18 +411,10 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                     observations.append(observation)
                 return observation
 
-            def observed_prepare(target, **kwargs):
-                try:
-                    return original_prepare(target, **kwargs)
-                finally:
-                    if target != session.id:
-                        prepared_finished.set()
-
             monkeypatch.setattr(
                 native._stream_persistence_executor, "submit", observed_submit
             )
             monkeypatch.setattr(asyncio, "wrap_future", observed_wrap)
-            monkeypatch.setattr(native, "prepare_progress_inbox", observed_prepare)
         opening = threading.Event()
         original_open = messages.open_inbox
 
@@ -509,10 +529,16 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                     }
                     replacement = None
                     if close_while_waiting == "restore_rollback_dispose":
-                        native.rollback_restored_session(
+                        assert not native.rollback_restored_session(
                             target_session.id,
                             expected_session=target_session,
                             prior_active_session_id=session.id,
+                        )
+                        assert native.rollback_restored_session(
+                            target_session.id,
+                            expected_session=target_session,
+                            prior_active_session_id=session.id,
+                            cleanup_owner=restore_owner,
                         )
                         assert not released.is_set(), (
                             "Restore rollback blocked the UI behind SQL"
@@ -548,6 +574,10 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                         assert not released.is_set(), (
                             "Saved hydration blocked the UI behind SQL"
                         )
+                        # The store's task owns the read; `hydrating` observes it.
+                        hydration_task = native._saved_session_operations[
+                            target_saved
+                        ].task
                         if (
                             close_while_waiting
                             == "physical_cancelled_hydration_dispose"
@@ -560,7 +590,10 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                         if close_while_waiting == "cancelled_hydration_dispose":
                             hydrating.cancel()
                             await pilot.pause(0.05)
-                            assert not hydrating.done()
+                            # Cancelling an observer ends only its wait (ADR-244).
+                            assert hydrating.cancelled()
+                            assert not hydration_task.done()
+                            assert not prepared_finished.is_set()
                         runtime.begin_dispose()
                         closing = asyncio.gather(
                             hydrating,
@@ -672,12 +705,18 @@ async def test_durable_discard_contention_keeps_mounted_reads_and_heartbeat_resp
                             await closing
                     else:
                         result = await closing
+                        if close_while_waiting in hydration_modes:
+                            assert result[1] is None
+                            assert drained_at_dispose == [(True, True)]
+                            assert all(
+                                loaded.persisted_conversation_id != target_saved
+                                for loaded in native.sessions()
+                            )
                         if close_while_waiting in {
                             "cancelled_hydration_dispose",
                             "physical_cancelled_hydration_dispose",
                         }:
                             assert isinstance(result[0], asyncio.CancelledError)
-                            assert result[1] is None
                         if close_while_waiting == "replacement_dispose":
                             assert isinstance(result[0], MessageError)
                             assert result[0].code == "unavailable"
