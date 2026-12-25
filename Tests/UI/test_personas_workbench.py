@@ -13826,7 +13826,7 @@ class TestActorPackActivationRefresh:
             await pilot.pause()
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
-            assert notifications[-1] == ("Actor Pack activated.", "information")
+            assert notifications[-1] == ("Actor Pack imported.", "information")
             # The toast follows the redraw, as a character pack's does.
             assert rows_at_toast == [("persona:p-1", "persona:local-persona-imported")]
 
