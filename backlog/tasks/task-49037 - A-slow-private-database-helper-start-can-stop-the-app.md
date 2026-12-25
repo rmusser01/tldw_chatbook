@@ -1,7 +1,7 @@
 ---
 id: TASK-49037
 title: A slow private database helper start can stop the app
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-25 17:45'
 labels:
