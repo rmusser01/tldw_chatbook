@@ -1973,6 +1973,43 @@ async def test_clearing_a_search_over_moved_data_keeps_the_groups_own_revision()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["inspect", "repair", "details"])
+async def test_an_unavailable_chat_read_over_moved_data_still_reloads_the_groups(
+    operation,
+) -> None:
+    """These read a fresh scope but no groups, and published it as the groups' own."""
+
+    class CandidateService(_Service):
+        def repair_candidates(self, _key, *, limit=20):
+            candidate = CharacterRepairCandidate(
+                ResolvedLocalCharacterKey("authority", 7), "Replacement", 1
+            )
+            return CharacterRepairPage((candidate,), 1, None)
+
+    controller, revision = _revisioned_controller(service_factory=CandidateService)
+    await controller.refresh()
+    revision[0] = 8  # a chat is saved before the next check
+    key = UnresolvedConversationKey("authority", "lost")
+    if operation == "inspect":
+        assert await controller.open_unavailable(key, row_key="lost-row")
+    elif operation == "repair":
+        assert await controller.repair_unavailable(key, row_key="lost-row")
+    else:
+        await controller.refresh_unavailable_details(controller.state.groups)
+
+    await controller.search("needle")
+    await controller.search("")
+    # The groups were read at 7; activation must not admit them as 8.
+    assert controller.state.data_revision == 7
+
+    _Service.recent_calls.clear()
+    assert await controller.refresh_if_scope_changed()
+    assert len(_Service.recent_calls) == 1
+    assert controller.state.data_revision == 8
+    assert not await controller.refresh_if_scope_changed()  # settled: no reload loop
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("query", ["", "other"])
 async def test_a_query_changed_during_the_rerun_discards_the_reload(query) -> None:
     entered, release = threading.Event(), threading.Event()
