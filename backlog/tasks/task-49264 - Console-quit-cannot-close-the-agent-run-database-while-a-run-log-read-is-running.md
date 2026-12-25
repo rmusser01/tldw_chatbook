@@ -1,7 +1,7 @@
 ---
 id: TASK-49264
 title: Console quit cannot close the agent run database while a run-log read is running
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25 18:20'
