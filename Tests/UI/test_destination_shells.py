@@ -2559,7 +2559,10 @@ async def test_workflows_existing_approval_is_followed_in_console_without_run_co
 
     async with host.run_test(size=(180, 45)) as pilot:
         screen = _active_destination_screen(host)
+        # Loading rebuilds the page once, which replaces and moves the button.
+        await _wait_for_selector(screen, pilot, "#workflow-panes", timeout=10.0)
         await _wait_for_visible_text(screen, pilot, "Publish newsletter")
+        await pilot.pause()
         visible_text = _visible_text(screen)
         launch_button = screen.query_one("#workflows-launch-in-console", Button)
         assert screen.query_one("#workflow-run", Button).disabled
