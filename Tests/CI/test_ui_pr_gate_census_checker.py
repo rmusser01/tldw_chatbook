@@ -501,8 +501,8 @@ def test_dead_defines_test_is_gone():
 #: case) instead of whole, so no UI Fast Lane shard takes one whole
 #: (TASK-35834, TASK-36512). A test function or case added to one of them
 #: runs in no lane until it is listed too, which the test below catches. It
-#: counts top-level functions only, so it refuses a test class in a split file
-#: rather than let the class's methods go unlisted.
+#: counts top-level functions and the methods of plain test classes; it refuses
+#: a test class that inherits or nests, whose tests it would not see.
 SPLIT_CENSUS_FILES = (
     "Tests/UI/test_evals_character_bench_save_publication.py",
     "Tests/UI/test_research_run_refresh_publication.py",
@@ -520,6 +520,7 @@ SPLIT_CENSUS_FILES = (
     "Tests/UI/test_settings_connect_tab_budget.py",
     "Tests/UI/test_settings_default_model_picker.py",
     "Tests/UI/test_mcp_permissions_handoff.py",
+    "Tests/UI/test_personas_dictionaries.py",
 )
 
 
@@ -547,14 +548,21 @@ def test_a_split_census_file_keeps_every_test_gated_once(path):
     spec.loader.exec_module(checker)
     tree = ast.parse((root / path).read_text(encoding="utf-8"))
     classes = [
-        node.name
+        node
         for node in tree.body
         if isinstance(node, ast.ClassDef) and node.name.startswith("Test")
     ]
-    assert not classes, f"{path} defines test classes {classes}: rename it or write its tests as functions"
+    unseen = [
+        node.name
+        for node in classes
+        if node.bases or any(isinstance(child, ast.ClassDef) for child in node.body)
+    ]
+    assert not unseen, f"{path}: test classes {unseen} inherit or nest, so tests could go unlisted"
     functions = {  # pytest's default python_functions: the "test" prefix
-        node.name: node
-        for node in tree.body
+        prefix + node.name: node
+        for prefix, body in [("", tree.body)]
+        + [(f"{node.name}::", node.body) for node in classes]
+        for node in body
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         and node.name.startswith("test")
         # pytest never collects a fixture, so listing one would refuse the shard

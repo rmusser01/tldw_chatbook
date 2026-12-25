@@ -1,7 +1,7 @@
 ---
 id: TASK-48461
 title: A file picker still mounting when the app exits raises NoMatches
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-23 21:45'

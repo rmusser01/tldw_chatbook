@@ -1,8 +1,9 @@
 ---
 id: TASK-47513
 title: Mark test_personas_dictionaries bootstrap_profile and lane it after PR 4033
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-12-14 17:40'
 labels:
   - ci
@@ -26,6 +27,26 @@ Update 2026-12-23: TASK-48415 added the marker line (same text as PR 4033). The 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Tests/UI/test_personas_dictionaries.py passes whole in CI-like mode (RUN_NO_CONFIG_PATH=1, -n 4)
-- [ ] #2 The file runs in a PR lane through the UI PR gate census, with the floor raised to match
+- [x] #1 Tests/UI/test_personas_dictionaries.py passes whole in CI-like mode (RUN_NO_CONFIG_PATH=1, -n 4)
+- [x] #2 The file runs in a PR lane through the UI PR gate census, with the floor raised to match
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Run the file whole in CI-like mode with four workers and fix what is still red.
+2. List it in the census by test function (it is over 30 s serial) and raise the floor.
+3. Make sure a test added to the file later cannot go unlisted.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**The file is green.** CI-like with four workers (no preset config path, scratch HOME) all 80 tests pass. The run before that failed one, `test_reverting_edit_clears_dirty_flag`: it read the dirty flag after a single `pilot.pause()`, but the flag is set two messages after the edit. That test and its sibling now wait for the flag.
+
+**The lane.** The file takes 122 s whole on a CI runner, so the census lists it by test function (80 entries). The same change lists `test_personas_character_changed.py` (TASK-48441) and `test_destination_header_compact_floor.py` (TASK-48431) whole, and the floor goes from 3391 to 3473.
+
+**Later tests cannot be missed.** The file is in `SPLIT_CENSUS_FILES`, whose check now reads the methods of plain test classes. It fails when a test here is not in the census.
+
+**Landed before PR 4033**, despite the title: TASK-48415 had already added the marker line. PR 4033 and PR 4149 add tests to this file, so whichever lands later has to add those tests to the census.
+<!-- SECTION:NOTES:END -->
