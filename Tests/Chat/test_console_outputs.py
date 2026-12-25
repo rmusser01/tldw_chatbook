@@ -231,13 +231,33 @@ def test_turn_and_later_subagent_window_share_one_row():
     [found] = files(turn, later)
     assert found.key == "files:run:/work/tldw_chatbook"
     assert found.title == "5 changed, then 2 by sub-agents, tldw_chatbook"
-    assert found.status == "3 of 7 undone"
+    assert found.status == "2 of 5, then 1 of 2 undone"
 
     [failed] = files(turn, change(kind="subagent_post_turn", tracking_error="x"))
     assert (failed.title, failed.status) == (
         "5 changed, tldw_chatbook",
         "tracking failed",
     )
+
+
+@pytest.mark.parametrize(
+    ("turn", "later", "status"),
+    [
+        ('["a","b"]', '["a"]', "undone"),
+        ('["a","b"]', "", "2 of 2, then 0 of 1 undone"),
+        ("", '["a"]', "0 of 2, then 1 of 1 undone"),
+        ("", "", "on disk"),
+    ],
+)
+def test_each_window_is_undone_on_its_own(turn, later, status):
+    """The same file may be in both windows, so their counts never add up."""
+    rows = [
+        change(files_changed=2, reverted=turn),
+        change(files_changed=1, reverted=later, kind="subagent_post_turn"),
+    ]
+    for order in (rows, rows[::-1]):
+        [found] = files(*order)
+        assert (found.status, found.tone) == (status, "")
 
 
 @pytest.mark.parametrize(
@@ -313,22 +333,28 @@ def test_newest_first_by_reply_then_own_time_then_reply_number():
 
     entries = [
         entry("unknown", reply=None),
-        entry("first", reply=ReplyRef(True, None, 1)),
-        entry("third", reply=ReplyRef(True, None, 3)),
+        entry("not saved yet", reply=ReplyRef(True, None, 4)),
+        entry("not saved yet, later reply", reply=ReplyRef(True, None, 5)),
         entry("old reply, new item", reply=ReplyRef(True, at(30), 1), created_at=NOW),
         entry("own time", reply=None, created_at=at(20)),
         entry("new reply", reply=ReplyRef(True, at(10), 2)),
         entry("same time, later reply", reply=ReplyRef(True, at(10), 3)),
     ]
     assert [row.row_id for row in section(*entries).rows] == [
+        "not saved yet, later reply",
+        "not saved yet",
         "same time, later reply",
         "new reply",
         "own time",
         "old reply, new item",
-        "third",
-        "first",
         "unknown",
     ]
+
+
+def test_temporary_chat_sorts_by_reply_number():
+    replies = [ReplyRef(True, None, 1), None, ReplyRef(True, None, 3)]
+    rows = section(*(entry(str(r and r.ordinal), reply=r) for r in replies)).rows
+    assert [row.row_id for row in rows] == ["3", "1", "None"]
 
 
 @pytest.mark.parametrize(
@@ -383,7 +409,10 @@ def test_empty_failed_and_tracking_off_notices_are_separate_lines():
         "Images couldn't be read",
         "File changes aren't tracked here",
     ]
-    assert section(entry(), failed=("Notes",)).notice == "Notes couldn't be read"
+    assert failed.summary == ""  # "0" would claim there is nothing.
+    assert section().summary == "0"
+    partial = section(entry(), failed=("Notes",))
+    assert (partial.notice, partial.summary) == ("Notes couldn't be read", "1")
 
 
 def test_reading_state_has_no_rows_and_no_count():
@@ -398,6 +427,7 @@ def test_reading_state_has_no_rows_and_no_count():
         ("a\nb\t c\u2028d", "a b c d"),
         ("a\x1b[31mb\x9bc\x00", "a [31mb c"),
         ("a\ud800b", "a b"),
+        ("a\u202eb\u202c \u2066c\u2069", "a b c"),
         ("x" * 500, "x" * 79 + "…"),
         ("👩\u200d💻 日本", "👩\u200d💻 日本"),
         (None, "Untitled"),
@@ -426,6 +456,7 @@ def test_rows_are_never_clickable_or_cancellable():
     assert len(rows) == len(MAKERS)
     for row, found in zip(rows, entries, strict=True):
         assert not row.clickable and not row.cancellable
+        assert row.wrap_secondary  # The reply label is cut off otherwise.
         assert row.row_id == found.key and row.status == found.tone
         assert row.primary_text.split(maxsplit=1) == [found.kind, found.title]
 

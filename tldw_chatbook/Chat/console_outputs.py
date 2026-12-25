@@ -31,12 +31,16 @@ MAX_OUTPUT_ROWS = 50
 
 _MAX_TITLE_CHARS = 80
 #: Textual paints ESC and C1 bytes as they are, so a saved title could drive
-#: the terminal; a lone surrogate cannot be encoded at all.
-_UNPAINTABLE = re.compile(r"[\x00-\x1f\x7f-\x9f\ud800-\udfff]")
+#: the terminal; bidirectional controls would reorder the rest of the line, and
+#: a lone surrogate cannot be encoded at all.
+_UNPAINTABLE = re.compile(
+    r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
+)
 #: ``CHANGE_KIND_SUBAGENT_POST_TURN`` in the (heavy) ``console_agent_bridge``.
 _SUBAGENT_POST_TURN = "subagent_post_turn"
 _RUN_SUPERSEDED = "superseded"
 _EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
+_LATEST = datetime.max.replace(tzinfo=timezone.utc)
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,13 +126,6 @@ def _title(value: Any) -> str:
     if len(text) > _MAX_TITLE_CHARS:
         text = text[: _MAX_TITLE_CHARS - 1].rstrip() + "…"
     return text or "Untitled"
-
-
-def _instant(value: Any) -> datetime | None:
-    try:
-        return as_utc(value)
-    except OverflowError:  # An offset can push year 1 or 9999 out of range.
-        return None
 
 
 def _find_reply(replies: Replies, message_id: Any) -> ReplyRef | None:
@@ -240,7 +237,7 @@ def _changed(rows: Iterable[Mapping[str, Any]]) -> int:
 
 
 def _undone(row: Mapping[str, Any]) -> int:
-    """Count a record's reverted paths; a malformed value counts as none."""
+    """Count a window's reverted paths; a malformed value counts as none."""
     try:
         paths = json.loads(row.get("reverted") or "[]")
     except (TypeError, ValueError):
@@ -249,20 +246,26 @@ def _undone(row: Mapping[str, Any]) -> int:
 
 
 def _file_status(
-    windows: list[Mapping[str, Any]], folder_state: Callable[[str], str]
+    windows: list[Mapping[str, Any]], root: str, folder_state: Callable[[str], str]
 ) -> tuple[str, str]:
-    """Return the status and tone over every window of one run and folder."""
+    """Return the status and tone of one run and folder.
+
+    Undone counts are never added across windows, as the same file may be in both.
+    """
     if any(row.get("tracking_error") for row in windows):
         return "tracking failed", "error"
-    folder = folder_state(str(windows[0].get("root") or ""))
+    folder = folder_state(root)
     if folder == "unlinked":
         return "folder no longer linked", "blocked"
     if folder == "missing":
         return "folder missing", "blocked"
-    undone, total = sum(map(_undone, windows)), _changed(windows)
-    if not undone:
+    counts = [(_undone(row), _changed([row])) for row in windows]
+    if not any(undone for undone, _ in counts):
         return "on disk", ""
-    return ("undone" if undone >= total else f"{undone} of {total} undone"), ""
+    if all(undone >= total for undone, total in counts):
+        return "undone", ""
+    worded = ", then ".join(f"{undone} of {total}" for undone, total in counts)
+    return f"{worded} undone", ""
 
 
 def file_entries(
@@ -297,9 +300,9 @@ def file_entries(
         reply = _find_reply(replies, first.get("assistant_message_id"))
         if reply is not None and not reply.on_branch:
             continue  # Before folder_state, which may look at the disk.
+        own = [row for row in windows if row.get("kind") != _SUBAGENT_POST_TURN]
         later = [row for row in windows if row.get("kind") == _SUBAGENT_POST_TURN]
-        by_subagents = _changed(later)
-        by_turn = _changed(windows) - by_subagents
+        by_turn, by_subagents = _changed(own), _changed(later)
         parts = []
         if by_turn:
             parts.append(f"{by_turn} changed")
@@ -308,7 +311,7 @@ def file_entries(
             noun = "" if by_turn else "changed "
             parts.append(f"{lead}{by_subagents} {noun}by sub-agents")
         parts.append(_title(PurePath(root).name or root))
-        status, tone = _file_status(windows, folder_state)
+        status, tone = _file_status([*own, *later], root, folder_state)
         entries.append(
             OutputEntry(
                 key=f"files:{run_id}:{root}",
@@ -317,7 +320,7 @@ def file_entries(
                 status=status,
                 tone=tone,
                 reply=reply,
-                created_at=_instant(first.get("created_at")),
+                created_at=as_utc(first.get("created_at")),
             )
         )
     return entries
@@ -343,7 +346,7 @@ def note_entries(
             status="saved",
             tone="",
             reply=_find_reply(replies, row.get("message_id")),
-            created_at=_instant(row.get("created_at")),
+            created_at=as_utc(row.get("created_at")),
         )
         for row in rows
     )
@@ -373,16 +376,21 @@ def chatbook_entries(
             status="saved",
             tone="",
             reply=_find_reply(replies, metadata.get("message_id")),
-            created_at=_instant(record.get("created_at")),
+            created_at=as_utc(record.get("created_at")),
         )
 
     return _on_branch(map(entry, records))
 
 
 def _sort_key(entry: OutputEntry) -> tuple[datetime, int]:
-    moment = entry.created_at if entry.reply is None else entry.reply.created_at
-    ordinal = 0 if entry.reply is None else entry.reply.ordinal
-    return moment or _EARLIEST, ordinal or 0
+    """Order by time, then reply number.
+
+    A known reply with no time is not saved yet, so it is the newest. In a
+    temporary chat that is every reply, which leaves their numbers to decide.
+    """
+    if entry.reply is None:
+        return entry.created_at or _EARLIEST, 0
+    return entry.reply.created_at or _LATEST, entry.reply.ordinal or 0
 
 
 def _reply_label(reply: ReplyRef | None, now: datetime) -> str:
@@ -411,7 +419,8 @@ def outputs_section_state(
 
     Returns:
         At most ``MAX_OUTPUT_ROWS`` rows, newest first, with the full count as
-        the summary and one notice line per thing the rows do not say.
+        the summary and one notice line per thing the rows do not say. The
+        summary is empty when nothing is listed because a source failed.
     """
     if snapshot is None:
         return ConsoleInspectorSectionState(
@@ -424,6 +433,8 @@ def outputs_section_state(
             primary_text=f"{entry.kind:<6}  {entry.title}",
             secondary_text=f"{entry.status} · {_reply_label(entry.reply, now)}",
             status=entry.tone,
+            # The narrowest panel would cut the reply label off one line.
+            wrap_secondary=True,
         )
         for entry in entries[:MAX_OUTPUT_ROWS]
     )
@@ -435,6 +446,7 @@ def outputs_section_state(
     notices.extend(f"{source} couldn't be read" for source in snapshot.failed)
     if snapshot.tracking_off:
         notices.append("File changes aren't tracked here")
+    summary = "" if snapshot.failed and not entries else str(len(entries))
     return ConsoleInspectorSectionState(
-        rows=rows, summary=str(len(entries)), notice="\n".join(notices)
+        rows=rows, summary=summary, notice="\n".join(notices)
     )
