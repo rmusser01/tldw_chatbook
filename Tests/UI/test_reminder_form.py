@@ -684,6 +684,8 @@ async def test_one_time_fields_painted_at_80x24():
         run_at = form.query_one("#reminder-run-at", Input)
         run_at.focus()
         await pilot.pause()
+        await pilot.wait_for_animation()
+        await pilot.pause()
         assert _painted_at_own_center(app, run_at)
         assert _painted_at_own_center(app, form.query_one("#reminder-save"))
 
@@ -712,8 +714,12 @@ async def test_footer_survives_wrapped_error_lines_at_45x24():
         ), "wrapped validation lines pushed Save out of the modal"
 
         # And a focused field is still painted above the docked footer.
+        # ReminderForm now opens at scroll_y=0 (Title visible), so focusing
+        # a lower field animates the scroll container down to it.
         run_at = form.query_one("#reminder-run-at", Input)
         run_at.focus()
+        await pilot.pause()
+        await pilot.wait_for_animation()
         await pilot.pause()
         assert _painted_at_own_center(app, run_at)
 

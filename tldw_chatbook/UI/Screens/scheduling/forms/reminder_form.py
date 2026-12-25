@@ -558,7 +558,9 @@ class ReminderForm(ModalScreen):
             self.query_one("#reminder-cron", Input).value = "0 9 * * *"
             self._update_preset_field_visibility("daily")
             self._update_cron_preview()
-            self._update_schedule_field_visibility(ScheduleKind.ONE_TIME.value)
+            self._update_schedule_field_visibility(
+                ScheduleKind.ONE_TIME.value, scroll_into_view=False
+            )
             self.call_after_refresh(self._mark_ready)
             return
 
@@ -587,13 +589,23 @@ class ReminderForm(ModalScreen):
             self.query_one("#reminder-cron", Input).value = "0 9 * * *"
             self._update_preset_field_visibility("daily")
             self._update_cron_preview()
-        self._update_schedule_field_visibility(self._reminder_task.schedule_kind.value)
+        self._update_schedule_field_visibility(
+            self._reminder_task.schedule_kind.value, scroll_into_view=False
+        )
         self.call_after_refresh(self._mark_ready)
 
     def _mark_ready(self) -> None:
         """Enable dirty tracking after mount-time prefill settles."""
         self._dirty = False
         self._ready = True
+        try:
+            title_input = self.query_one("#reminder-title", Input)
+            self.set_focus(title_input, scroll_visible=False)
+            self.query_one("#reminder-form-box", VerticalScroll).scroll_home(
+                animate=False
+            )
+        except Exception:  # noqa: BLE001 - not mounted yet
+            pass
 
     def _set_errors(self, errors: list[str]) -> None:
         """Render (or clear) the validation lines in the docked footer."""
@@ -636,7 +648,9 @@ class ReminderForm(ModalScreen):
         if self._ready:
             self._dirty = True
 
-    def _update_schedule_field_visibility(self, kind: str) -> None:
+    def _update_schedule_field_visibility(
+        self, kind: str, *, scroll_into_view: bool = True
+    ) -> None:
         """Toggle which schedule input groups (and pinned preview) are visible."""
         run_at_group = self.query_one("#reminder-run-at-group", Vertical)
         cron_group = self.query_one("#reminder-cron-group", Vertical)
@@ -649,10 +663,11 @@ class ReminderForm(ModalScreen):
         tz_group.display = not one_time
         run_at_preview.display = one_time
         cron_preview.display = not one_time
-        # Reveal the newly shown group: at short terminal heights it may sit
-        # below the scroll window (task-23100).
-        shown_group = run_at_group if one_time else cron_group
-        self.call_after_refresh(shown_group.scroll_visible)
+        # Reveal the newly shown group when the user switches kind: at short
+        # terminal heights it may sit below the scroll window (task-23100).
+        if scroll_into_view:
+            shown_group = run_at_group if one_time else cron_group
+            self.call_after_refresh(shown_group.scroll_visible)
 
     @staticmethod
     def _schedule_options() -> list[tuple[str, str]]:

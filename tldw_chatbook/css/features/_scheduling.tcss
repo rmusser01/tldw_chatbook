@@ -189,18 +189,18 @@ SchedulesWorkbench.schedules-workbench-compact #scheduling-workbench {
  * the width with the detail pane (which keeps its own min-width) fits the
  * header on one row again and gives the table back its space. */
 SchedulesWorkbench.schedules-workbench-compact #scheduling-list-pane {
-    width: $ds-width-fill;
+    width: $ds-fr-3;
     min-width: $ds-size-28;
 }
 
 SchedulesWorkbench.schedules-workbench-compact #scheduling-detail-pane {
-    width: $ds-width-fill;
+    width: $ds-fr-4;
     min-width: $ds-size-32;
 }
 
 SchedulesWorkbench.schedules-workbench-compact #scheduling-inspector-pane {
-    width: $ds-size-20;
-    min-width: $ds-size-16;
+    width: $ds-size-24;
+    min-width: $ds-size-22;
 }
 
 /* Pane headers */
@@ -261,6 +261,9 @@ SchedulesWorkbench.schedules-workbench-compact #scheduling-inspector-pane {
 }
 
 #scheduling-task-detail-lifecycle Button {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
@@ -280,6 +283,9 @@ SchedulesWorkbench.schedules-workbench-compact #scheduling-inspector-pane {
  * + definition) -- a plain class on each Button, never an
  * ancestor-scoped bare-type rule. */
 .detail-secondary-action-button {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
@@ -312,6 +318,9 @@ SchedulesWorkbench.schedules-workbench-compact #scheduling-inspector-pane {
 }
 
 #scheduling-automation-detail-lifecycle .detail-lifecycle-button {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
@@ -580,4 +589,13 @@ DetailGroup Contents {
  * rule_count_is_a_ratchet`). */
 .workbench-host-body {
     height: $ds-height-fill;
+}
+
+.workbench-host-footer {
+    dock: bottom;
+    height: $ds-size-1;
+    width: $ds-width-full;
+    background: $ds-surface-panel;
+    color: $ds-text-muted;
+    padding: $ds-space-0 $ds-space-1;
 }
