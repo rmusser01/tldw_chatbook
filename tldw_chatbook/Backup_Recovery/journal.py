@@ -2766,16 +2766,17 @@ class Journal:
         # Every record is read and checked on every call. Parsing is a pure
         # function of the ordered members, so only the members from the first
         # one that differs from the last read are parsed again (TASK-40310).
-        # Members compare as JSON text: dict equality would take 1 for 1.0 or
-        # true, which the strict parse refuses. The last read may be another
-        # journal's: see share_parsed_records().
+        # Members compare as unescaped JSON text: dict equality would take 1 for
+        # 1.0 or true, and escaped text an emoji for two lone surrogates, which
+        # the strict parse refuses. The last read may be another journal's: see
+        # share_parsed_records().
         parsed = _shared_parses.get(self._parsed)
         known, events = parsed.get(self.root, ([], []))
         members: list[tuple[str, str]] = []
 
         def read():
             for name, value in members_stream:
-                members.append((name, json.dumps(value)))
+                members.append((name, json.dumps(value, ensure_ascii=False)))
                 yield name, value
 
         stream = read()
