@@ -5,7 +5,7 @@ status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-24 22:51
-updated_date: 2026-12-24 22:51
+updated_date: 2026-12-25 04:57
 labels:
 - backup
 - recovery
@@ -50,7 +50,7 @@ A backup looks for its sources in five passes: one in the review and four while 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
 The review of a backup, and making the backup, now each parse the log of an earlier Replace once.
 
-- `Backup_Recovery/journal.py`: journals opened inside `share_parsed_records()` keep the members they last read, and the events those parsed to, in one dictionary keyed by the journal's folder instead of one per object. The check of TASK-40310 is unchanged: every read opens and checks every record file, compares its JSON text with the last read and parses again from the first one that differs.
+- `Backup_Recovery/journal.py`: journals opened inside `share_parsed_records()` keep the members they last read, and the events those parsed to, in one dictionary keyed by the journal's folder instead of one per object. As in TASK-40310, every read opens and checks every record file, compares its JSON text with the last read and parses again from the first one that differs.
 - `Backup_Recovery/capture_service.py`: `preview_capture` and `capture` run inside it. The shared records are dropped when the call returns.
 - `Docs/Architecture/backup-recovery.md`: how often a backup discovers its sources, and what the passes share.
 
@@ -69,5 +69,14 @@ In the real app (tmux, same scratch profile, load 87 to 97) a backup from the Ba
 
 The app's start reads this log once, not repeatedly: `config.py` asks for the installation's client id, which looks up the last Replace. With this log that is 9.0 s of the start's 18.2 s of CPU. This change leaves it as it is. One parse is slow because `_validate` validates the `prepared` record again for every move record: 1,308 times for this log. In a trial, validating it once took a parse from 7.6 s to 0.7 s of CPU with the same result, which would also help the start.
 
-Tests: `Tests/Backup_Recovery/test_backup_reuses_replace_records.py` counts the parses of a real backup after a real Replace. On dev it finds 7 in the review and 28 while the backup is made. The same file runs TASK-40310's tamper cases with a second journal that starts from shared records; they fail when the comparison is weakened to positions, to file names or to decoded values.
+Tests:
+
+- `test_capture_service.py::test_one_backup_parses_each_replace_record_once` counts the parses of a real backup after a real Replace. On dev it finds 7 in the review and 28 while the backup is made.
+- TASK-40310's tamper test in `test_publication_crashes.py` now runs each case twice: with journals that start from their own records, and with journals that start from shared ones. The shared cases fail when nothing is shared, and when the comparison is weakened to positions, to file names or to decoded values.
+
+Code review (2026-12-24) led to three changes:
+
+- The comparison took an emoji and the same emoji written as two lone surrogates for equal, because escaped JSON text is the same for both. A strict parse refuses the second, so a record changed that way was accepted while a journal or a backup reused its last read. This was so since TASK-40310. The text is now compared unescaped, and the tamper test has a "respelled" case that failed before.
+- The shared cases also passed with sharing switched off. They now check that something was shared.
+- The new tests were in a file that no pull request or nightly job runs. They moved to the two files above, which the nightly backup job runs whole.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
