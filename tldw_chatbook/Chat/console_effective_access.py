@@ -200,6 +200,75 @@ def _folders(request, registry):
     return tuple(current[key] for key in sorted(current)), upcoming
 
 
+def _degraded_ssh_statuses(request, registry) -> tuple[str, ...]:
+    """Read-only degraded SSH binding status words for ``request.workspace_id``.
+
+    Reads the process-wide remote-binding status cache only (never probes) and
+    returns bounded display words (never hostnames, paths, or binding labels)
+    for any ``ssh-filesystem`` binding whose cached state is degraded.
+    """
+    from ..Tools.remote_binding_status import BindingState, cached_status_display
+    from .console_chat_controller import _app_remote_binding_status_cache
+
+    if request.workspace_id in {CONSOLE_GLOBAL_WORKSPACE_ID, DEFAULT_WORKSPACE_ID}:
+        return ()
+    if registry is None or not request.workspace_id:
+        return ()
+    cache = _app_remote_binding_status_cache()
+    if cache is None:
+        return ()
+    bindings = registry.list_runtime_bindings(request.workspace_id)
+    degraded_states = {
+        str(BindingState.BLOCKED),
+        str(BindingState.MISSING),
+        str(BindingState.STALE_IDENTITY),
+    }
+    state_filter = request.project_instruction_state
+    selected_id = (
+        state_filter.working_folder_binding_id
+        if state_filter.project_instructions_enabled
+        and state_filter.working_folder_binding_id
+        else None
+    )
+    statuses: list[str] = []
+    for binding in bindings:
+        kind = getattr(getattr(binding, "binding_kind", None), "value", None) or str(
+            getattr(binding, "binding_kind", "")
+        )
+        if kind != "ssh-filesystem":
+            continue
+        binding_id = str(getattr(binding, "binding_id", "") or "")
+        if not binding_id or (selected_id is not None and binding_id != selected_id):
+            continue
+        cached = cache.status(binding_id)
+        cached_state = (
+            cached
+            if isinstance(cached, str)
+            else str(getattr(cached, "state", "") or BindingState.READY)
+        )
+        if cached_state in degraded_states:
+            statuses.append(cached_status_display(binding_id, cache))
+    return tuple(statuses)
+
+
+def _degraded_ssh_summary(degraded_ssh: tuple[str, ...]) -> str:
+    if not degraded_ssh:
+        return ""
+    if len(degraded_ssh) == 1:
+        return f"SSH {degraded_ssh[0]}"
+    return f"{len(degraded_ssh)} SSH folders degraded"
+
+
+def _degraded_ssh_details(degraded_ssh: tuple[str, ...]) -> str:
+    if not degraded_ssh:
+        return ""
+    noun = "binding" if len(degraded_ssh) == 1 else "bindings"
+    return (
+        f"SSH folders degraded · {len(degraded_ssh)} {noun} "
+        f"({', '.join(degraded_ssh)})"
+    )
+
+
 def _profile(registry, workspace_id):
     if workspace_id in {CONSOLE_GLOBAL_WORKSPACE_ID, DEFAULT_WORKSPACE_ID}:
         return "default"
@@ -480,6 +549,7 @@ def read_access(
     with operation_owned_connection(getattr(registry, "db", None)):
         upcoming_profile = _read(lambda: _profile(registry, request.workspace_id))
         folders, upcoming = _read(lambda: _folders(request, registry)) or (None, None)
+        degraded_ssh = _read(lambda: _degraded_ssh_statuses(request, registry)) or ()
     profile = run.profile if run else upcoming_profile
     killed, payload = _read(lambda: _permissions(service, policy_reader)) or (
         None,
@@ -492,6 +562,7 @@ def read_access(
     enabled = False if killed else None if killed is None else local_setting
     if request.agent_enabled is False:
         upcoming = ()
+        degraded_ssh = ()
         if not run:
             folders = ()
     next_virtual = enabled and (None if upcoming is None else bool(upcoming))
@@ -520,6 +591,8 @@ def read_access(
         upcoming_profile, payload, request.workspace_id
     )
     summary = ["Access", profile_label, _file_summary(folders)]
+    if degraded_ssh:
+        summary.append(_degraded_ssh_summary(degraded_ssh))
     if armed:
         summary.append("Host shell armed")
     if killed:
@@ -541,6 +614,7 @@ def read_access(
         else "Permission profile unavailable",
         "Private scratch · temporary, separate for this chat",
         _folder_details(folders),
+        *([_degraded_ssh_details(degraded_ssh)] if degraded_ssh else ()),
         f"Local tools · {_on(local)}",
         full_tools_line,
         f"Virtual CLI · {_on(virtual)} · structured, read only",
@@ -571,6 +645,12 @@ def read_access(
         short.append(f"{len(folders) - writable} RO {writable} RW")
     else:
         short.append("scratch" if folders == () else UNKNOWN)
+    if degraded_ssh:
+        short.append(
+            "SSH degraded"
+            if len(degraded_ssh) == 1
+            else f"SSH {len(degraded_ssh)} degraded"
+        )
     if armed:
         short.append("Shell armed")
     if killed:

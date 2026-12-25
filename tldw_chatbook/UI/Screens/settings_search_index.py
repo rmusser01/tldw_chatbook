@@ -771,6 +771,13 @@ def build_field_search_index() -> None:
                 (f"settings-storage-{name.replace('_', '-')}", label)
                 for name, label in _labels.items()
             ),
+            SettingsCategoryId.WORKSPACES: (
+                ("settings-workspace-create", "SSH folders"),
+                ("settings-workspace-create", "Remote folder"),
+                ("settings-workspace-create", "SFTP"),
+                ("settings-workspace-create", "ssh-filesystem"),
+                ("settings-workspace-create", "console_ssh"),
+            ),
             SettingsCategoryId.PRIVACY_SECURITY: (
                 # TASK-34100.4: the Encryption card's password-gated actions.
                 ("settings-encryption-enable", "Encrypt API keys"),
