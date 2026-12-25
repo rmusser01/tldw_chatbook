@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import sys
 import threading
 from contextlib import contextmanager
@@ -198,7 +199,7 @@ async def test_changed_display_check_reruns_an_open_search_on_the_same_handle(
         await controller.search("lantern")
         assert [row.title for row in controller.state.search_rows] == ["First chat"]
 
-        # Another store instance writes, as a second app window or worker would.
+        # Another store instance wrote and closed; not a concurrent writer.
         writer = CharactersRAGDB(tmp_path / "search.sqlite", "other-writer")
         try:
             _add_chat(writer, character_id, "Second chat")
@@ -218,6 +219,50 @@ async def test_changed_display_check_reruns_an_open_search_on_the_same_handle(
             state.data_revision
             == database.get_character_conversation_search_revision()
         )
+    finally:
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_search_rerun_in_the_batch_keeps_the_groups_it_loaded(tmp_path):
+    database = CharactersRAGDB(tmp_path / "search-error.sqlite", "one-helper")
+    denied, connections = [], []
+
+    def authorize(action, table, *_names):
+        if (
+            action == sqlite3.SQLITE_READ
+            and table == "character_conversation_search_generations"
+        ):
+            denied.append(table)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def barrier(_frame, name, event, _argument):
+        # Only the rerun, between the groups read and the final scope read.
+        if name == "recent" and event == "return":
+            connections.append(database.get_connection())
+            connections[0].set_authorizer(authorize)
+        elif name == "pairs" and event == "call" and connections:
+            connections[0].set_authorizer(None)
+
+    try:
+        character_id = database.add_character_card({"name": "Ada"})
+        _add_chat(database, character_id, "First chat")
+        controller, screen, _ = await _settled(database, run_active=True)
+        await controller.search("lantern")
+        _add_chat(database, character_id, "Second chat")
+
+        with _original_calls(database, barrier=barrier) as observed:
+            assert await _display(controller, screen) is True
+
+        _retired(database, observed)
+        _assert_one_handle(observed)
+        assert denied, "the rerun never reached the denied read"
+        state = controller.state
+        assert state.groups[0].total == 2
+        assert state.query == "lantern" and state.search_rows == ()
+        assert state.error == "Could not search local character chats · Retry"
+        assert await _display(controller, screen) is False  # not retried each check
     finally:
         database.close()
 

@@ -122,7 +122,8 @@ async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
         "maintain": CharacterConversationNavigationService.maintain_keyword_index,
         "search": CharacterConversationNavigationService.keyword_search,
     }[reader]
-    if reader in {"maintain", "search"}:
+    searching = reader in {"maintain", "search"}
+    if searching:
         await controller.search("lantern")  # the batch reads these for one only
     before = _source_hashes()
 
@@ -131,8 +132,9 @@ async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
         if name == "pairs" and event == "call":
             pair_count += 1
         # TASK-33620.15.6: the one display batch: its first pair is the boundary.
+        # The search rerun has its own checks, so its boundary is the groups read.
         if (
-            name == "pairs"
+            name == ("recent" if searching else "pairs")
             and event == "return"
             and pair_count == 1
             and restore is None
@@ -146,7 +148,7 @@ async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
         assert restore is not None, "original inner pair boundary was not reached"
         assert not body_calls, "a changed original body ran after stock qualification"
         assert observed["callbacks"] == 1 and observed["pairs"] == 1
-        assert observed["recent"] == 0, (
+        assert observed["recent"] == int(searching), (
             "groups were read after reader provenance changed"
         )
         assert controller._presentation_scope_key is None
