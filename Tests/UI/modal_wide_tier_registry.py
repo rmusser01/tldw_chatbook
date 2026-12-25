@@ -106,6 +106,7 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     "ConsoleAppearancePickerModal": "compact theme swatch picker (base width 64)",
     "SessionGitTrustDialog": "no pinned width; default modal geometry",
     "_GlobalSpeechTTSLeaveModal": "tiny leave confirmation",
+    "ReplaceTakeModal": "tiny replace confirm (Speech playground, base cap 76)",
     "_VllmProfileDeleteConfirmationDialog": "tiny delete confirm (LLM screen)",
     "_SettlingGuardedConfirmationDialog": "tiny wizard confirmation",
     # -- wave 2 (2026-09-19): skills_screen left the module skip list when

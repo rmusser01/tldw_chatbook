@@ -276,7 +276,9 @@ async def test_native_profile_save_action_tracks_generation_lifecycle(
         assert button.disabled is False
 
         app.query_one("#tts-text-input").text = "A second synthetic take."
-        pane._generate_tts()
+        # As answered in the unsaved-take dialog.
+        take = pane.current_audio_artifact.operation_id
+        pane._generate_tts(replace_operation=take)
         await pilot.pause()
 
         assert pane._profile_save_suppressed is True
@@ -300,7 +302,7 @@ async def test_native_profile_save_action_tracks_generation_lifecycle(
         assert button.disabled is False
 
         app.query_one("#tts-text-input").text = "A failing synthetic take."
-        pane._generate_tts()
+        pane._generate_tts(replace_operation=operation_id)
         pane._generation_complete(None)
         await pilot.pause()
 

@@ -19,6 +19,9 @@ from tldw_chatbook.UI.Screens.lab_frame import LabScreen, LabStatusChip
 from tldw_chatbook.UI.Workbench.workbench_state import WorkbenchHeaderState
 from Tests.UI.app_factory import _build_test_app
 
+# Lab rail persistence binds its config source at import, as in the mode-key suite.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _disable_splash_race(monkeypatch) -> None:
     """Neutralise the same splash-screen race documented in
@@ -219,7 +222,7 @@ async def test_pressing_the_inspector_handle_expands_it_and_shows_its_content(
     """
     _disable_splash_race(monkeypatch)
     app, screen = _mount(lambda a: _ProbeLabScreen(a))
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(screen)
         await pilot.pause()
         await pilot.pause()
@@ -247,7 +250,7 @@ async def test_pressing_the_inspector_collapse_button_collapses_it_again(
     """
     _disable_splash_race(monkeypatch)
     app, screen = _mount(lambda a: _ProbeLabScreen(a))
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(screen)
         await pilot.pause()
         await pilot.pause()
@@ -271,7 +274,7 @@ async def test_pressing_the_rail_collapse_button_collapses_the_catalog_rail(
     without this -- `#lab-rail-open` is exercised by the toggle test above."""
     _disable_splash_race(monkeypatch)
     app, screen = _mount(lambda a: _ProbeLabScreen(a))
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(screen)
         await pilot.pause()
         await pilot.pause()
@@ -322,7 +325,7 @@ async def test_toggling_a_rail_preserves_the_mounted_mode_content(fake_rail_stor
     layout to the existing workbench in place instead of recomposing.
     """
     app, screen = _mount(lambda a: _ProbeLabScreen(a))
-    async with app.run_test() as pilot:
+    async with app.run_test(size=(120, 40)) as pilot:
         await app.push_screen(screen)
         await pilot.pause()
         await pilot.pause()

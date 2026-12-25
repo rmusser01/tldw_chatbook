@@ -131,7 +131,7 @@ class ExternalModelView(Widget):
         if not records:
             yield Static(
                 "No external Parakeet sources are configured. Choose Use from disk "
-                "on a curated Parakeet model.",
+                "on a Parakeet model in Speech models.",
                 markup=False,
             )
         with VerticalScroll(classes="external-model-list"):

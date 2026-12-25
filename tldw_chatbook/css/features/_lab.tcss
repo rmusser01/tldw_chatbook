@@ -18,7 +18,9 @@
  * background/color) -- keep them in lockstep when either changes.
  */
 
-#lab-mode-strip Button.lab-mode-chip {
+#lab-mode-strip Button.lab-mode-chip,
+#lab-pane-switch Button,
+#lab-model-actions Button {
     width: auto;
     min-width: $ds-size-0;
     height: $ds-size-1;
@@ -39,7 +41,32 @@
     border: none;
     background: $ds-focus-bg;
     color: $ds-focus-fg;
+    text-style: bold underline reverse;
+}
+
+#lab-pane-switch, #lab-model-actions {
+    height: $ds-size-1;
+    background: $ds-surface-panel;
+}
+
+#lab-pane-switch Button.is-active {
     text-style: bold underline;
+}
+
+#lab-pane-switch Button:focus, #lab-model-actions Button:focus {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold reverse;
+}
+
+#lab-workbench.lab-compact #lab-rail,
+#lab-workbench.lab-compact #lab-inspector {
+    width: $ds-width-full;
+    max-width: $ds-width-full;
+}
+
+#lab-workbench.lab-compact .console-rail-header {
+    display: none;
 }
 
 /* A focused non-active chip must not impersonate the active one. The app's
@@ -261,8 +288,10 @@ RemoteView.-narrow #remote-variant-sort {
     padding: $ds-space-0;
 }
 
+/* The min-width keeps the title readable whatever the status chip does. */
 .lab-header-inline .workbench-header-title {
     width: auto;
+    min-width: $ds-size-6;
     height: $ds-size-1;
     min-height: $ds-size-1;
 }
@@ -296,11 +325,6 @@ RemoteView.-narrow #remote-variant-sort {
     padding: $ds-space-0 $ds-space-1;
     color: $ds-text-muted;
     text-overflow: ellipsis;
-}
-
-/* The title must survive whatever the chip does. */
-.lab-header-inline .workbench-header-title {
-    min-width: $ds-size-6;
 }
 
 /* Rail width is per-mode, because label length is per-mode. Speech's rows carry
@@ -411,18 +435,13 @@ RemoteView.-narrow #remote-variant-sort {
    this screen is one row. */
 .speech-input {
     height: $ds-height-fill;
-    min-height: $ds-size-5;
-    margin: $ds-space-1 $ds-space-0;
+    min-height: $ds-size-4;
+    margin: $ds-space-0;
     border: solid $ds-grid-line;
 }
 
 .speech-input:focus {
     border: solid $ds-input-focus-border;
-}
-
-.speech-chip-row {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
 }
 
 /* `width: auto` with a cap, for the reason the Lab status chip carries one:
@@ -506,7 +525,13 @@ RemoteView.-narrow #remote-variant-sort {
     min-height: $ds-size-1;
 }
 
-#audio-cpp-runtime-actions Button.workbench-action {
+/* Textual's Button carries a default min-width, so the shared
+ * `.workbench-action { width: auto }` alone still spread six actions across
+ * the full pane -- "Export" rendered as "Ex" and "Clear" fell off the right
+ * edge entirely. Console packs its action strip left; so does this. */
+#audio-cpp-runtime-actions Button.workbench-action,
+#speech-playground-actions Button.workbench-action,
+#speech-result-actions Button.workbench-action {
     width: auto;
     min-width: $ds-size-0;
     padding: $ds-space-0 $ds-space-1;
@@ -527,19 +552,6 @@ RemoteView.-narrow #remote-variant-sort {
     content-align: left middle;
 }
 
-/* Textual's Button carries a default min-width, so the shared
- * `.workbench-action { width: auto }` alone still spread six actions across
- * the full pane -- "Export" rendered as "Ex" and "Clear" fell off the right
- * edge entirely. Console packs its action strip left; so does this. */
-#speech-playground-actions Button.workbench-action {
-    width: auto;
-    min-width: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0 $ds-space-2 $ds-space-0 $ds-space-0;
-    border: none;
-}
-
-
 /* Reverse-video section head, matching Console's inspector section bars
  * (Sources / Run / Tools) rather than inventing a third heading style. */
 .speech-section-head {
@@ -551,7 +563,6 @@ RemoteView.-narrow #remote-variant-sort {
     color: $ds-text-primary;
     text-style: bold;
 }
-
 
 /* Text | Result, side by side. The pane has width to spend and does not have
  * 34 rows of content to spend vertically -- filling the height with one tall
@@ -582,8 +593,14 @@ RemoteView.-narrow #remote-variant-sort {
 /* Below SPEECH_SPLIT_MIN_WIDTH two columns would be ~20 cells each, so the
  * split stacks. Toggled from `on_resize` because Textual has no media
  * queries -- same approach as the Personas compact workbench. */
+/* The split itself must stop being `1fr` when stacked: at 1fr it resolved to
+ * 3 rows while its two panes needed 17, so it squeezed them and the overflow
+ * happened inside a container that does not scroll. `auto` lets it take its
+ * content height and pushes the scrolling up to `.speech-pane`, which has
+ * `overflow-y: auto`. */
 .speech-split-stacked .speech-split {
     layout: vertical;
+    height: auto;
 }
 
 .speech-split-stacked #speech-result-pane {
@@ -591,36 +608,10 @@ RemoteView.-narrow #remote-variant-sort {
     margin-top: $ds-space-1;
 }
 
-.speech-input {
-    height: $ds-height-fill;
-    min-height: $ds-size-4;
-    margin: $ds-space-0;
-}
-
-.speech-result-state {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    color: $ds-text-muted;
-}
-
-#speech-result-actions {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin-top: $ds-space-1;
-}
-
-#speech-result-actions Button.workbench-action {
-    width: auto;
-    min-width: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-    margin: $ds-space-0 $ds-space-2 $ds-space-0 $ds-space-0;
-    border: none;
-}
-
 /* Result chips stack one per row here, unlike the settings line: they are
    read as a list of facts about one artifact, not scanned across. */
-#speech-result-pane .speech-chip {
+#speech-result-pane .speech-chip,
+.speech-split-stacked .speech-chip {
     width: $ds-width-full;
     max-width: $ds-width-full;
     margin: $ds-space-0;
@@ -636,8 +627,7 @@ RemoteView.-narrow #remote-variant-sort {
  * where rows are the cheaper resource.
  */
 .speech-split-stacked #speech-playground-actions,
-.speech-split-stacked #speech-result-actions,
-.speech-split-stacked #speech-settings-line {
+.speech-split-stacked #speech-result-actions {
     layout: vertical;
     height: auto;
     min-height: $ds-size-1;
@@ -660,12 +650,6 @@ RemoteView.-narrow #remote-variant-sort {
     content-align: left middle;
 }
 
-.speech-split-stacked .speech-chip {
-    width: $ds-width-full;
-    max-width: $ds-width-full;
-    margin: $ds-space-0;
-}
-
 /* With the rows stacked, the pane scrolls rather than clipping. */
 .speech-split-stacked {
     overflow-y: auto;
@@ -684,15 +668,6 @@ RemoteView.-narrow #remote-variant-sort {
 .speech-split-stacked .speech-input {
     height: $ds-size-6;
     min-height: $ds-size-6;
-}
-
-/* The split itself must stop being `1fr` when stacked: at 1fr it resolved to
- * 3 rows while its two panes needed 17, so it squeezed them and the overflow
- * happened inside a container that does not scroll. `auto` lets it take its
- * content height and pushes the scrolling up to `.speech-pane`, which has
- * `overflow-y: auto`. */
-.speech-split-stacked .speech-split {
-    height: auto;
 }
 
 /* An override is stated, not implied. The Playground owns session-scoped
@@ -742,6 +717,13 @@ RemoteView.-narrow #remote-variant-sort {
     grid-size: 1;
 }
 
+/* A full-width 80-column task fits two axes and three actions per row.
+ * Keep the single column only for smaller measured body widths. */
+.speech-action-grid .speech-axis-grid {
+    grid-size: 2;
+    margin-bottom: $ds-space-0;
+}
+
 /* Four player actions do not fit the ~38-cell result pane on one row --
  * "Export" rendered at x=101..111 against a pane ending at 107, clipped by
  * the parent rather than by itself. A 2x2 grid fits, and reflows to one
@@ -752,11 +734,28 @@ RemoteView.-narrow #remote-variant-sort {
     grid-rows: 1;
     grid-gutter: 0 1;
     height: auto;
+    min-height: $ds-size-1;
     margin-top: $ds-space-1;
 }
 
 .speech-split-stacked #speech-result-actions {
     grid-size: 1;
+}
+
+.speech-action-grid #speech-playground-actions,
+.speech-action-grid .speech-input {
+    margin-top: $ds-space-0;
+}
+
+/* At 80 columns one action per row pushed "Save as…" below the fold. */
+.speech-action-grid #speech-playground-actions,
+.speech-action-grid #speech-result-actions {
+    layout: grid;
+    grid-size: 3;
+    grid-rows: $ds-size-1;
+    grid-gutter: $ds-space-0 $ds-space-1;
+    height: $ds-size-2;
+    min-height: $ds-size-2;
 }
 
 /* Axis cells: label then the real control, one row. The label carries the
@@ -823,12 +822,7 @@ Input.speech-axis-control {
     text-style: bold;
 }
 
-.speech-result-lifecycle {
-    height: auto;
-    min-height: $ds-size-1;
-    color: $ds-text-muted;
-}
-
+.speech-result-lifecycle,
 .speech-result-provenance {
     height: auto;
     min-height: $ds-size-1;
@@ -901,14 +895,6 @@ Input.speech-axis-control {
     width: auto;
     min-width: $ds-size-20;
     height: $ds-size-1;
-}
-
-/* Diagnostic, so it stays behind a collapsed disclosure rather than
-   occupying rows nobody reads. */
-#speech-log-group {
-    height: auto;
-    border: none;
-    background: transparent;
 }
 
 .speech-log {
@@ -1073,7 +1059,8 @@ Input.speech-setting-control:focus {
 }
 
 #speech-settings-actions {
-    height: $ds-size-1;
+    height: auto;
+    min-height: $ds-size-1;
     padding: $ds-space-0 $ds-space-1;
     margin-bottom: $ds-space-1;
 }
@@ -1088,11 +1075,6 @@ Input.speech-setting-control:focus {
     min-height: $ds-size-2;
     padding: $ds-space-0 $ds-space-1;
     color: $ds-text-muted;
-}
-
-#speech-settings-actions {
-    height: auto;
-    min-height: $ds-size-1;
 }
 
 #speech-settings-actions Button.workbench-action,
@@ -1110,7 +1092,8 @@ Input.speech-setting-control:focus {
     height: $ds-size-4;
 }
 
-.studio-tts-settings-stacked #speech-settings-actions Button.workbench-action {
+.studio-tts-settings-stacked #speech-settings-actions Button.workbench-action,
+.studio-tts-settings-stacked #studio-tts-voice-destination-actions Button.workbench-action {
     width: $ds-width-full;
     margin-right: $ds-space-0;
 }
@@ -1169,11 +1152,6 @@ Input.speech-setting-control:focus {
 .studio-tts-settings-stacked #studio-tts-voice-destination-actions {
     layout: vertical;
     height: $ds-size-2;
-}
-
-.studio-tts-settings-stacked #studio-tts-voice-destination-actions Button.workbench-action {
-    width: $ds-width-full;
-    margin-right: $ds-space-0;
 }
 
 /* --- Speech: Kokoro Voice Mixer ------------------------------------- */
@@ -1343,7 +1321,6 @@ STTSProfileLibrary #stts-profile-actions #stts-profile-import-btn:disabled {
     height: $ds-size-9;
     min-height: $ds-size-6;
 }
-
 
 /* AudioBook actions live above the scroll region, so they stay on screen
  * whatever is expanded below. Inside it they measured at y=40 in a 26-row

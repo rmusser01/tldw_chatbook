@@ -1519,6 +1519,16 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "ConsoleAgentController",
             "run",
         ),
+        # 2026-12-23, TASK-46173: Lab entry focus re-checks every 100 ms while
+        # a mode's controls mount. It stops after _ENTRY_FOCUS_TRIES (20)
+        # re-arms, once focus is inside the pane, or when the user moves focus.
+        # Checked with census(): no `.update(` is reachable from it.
+        (
+            "rearming-set_timer",
+            "tldw_chatbook/UI/Screens/lab_frame.py",
+            "LabScreen",
+            "_focus_lab_entry",
+        ),
         # 2026-11-23, TASK-42422: the Library list-entry window's close
         # re-arms one 50 ms timer while the Notes filter it would land on is
         # being repainted. It stops after LIBRARY_LIST_ENTRY_FOCUS_EXPIRY_RETRIES
@@ -1595,6 +1605,14 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "set_interval",
             "tldw_chatbook/UI/Screens/llm_screen.py",
             "LLMScreen",
+            "refresh_lab_status",
+        ),
+        # 2026-12-23, TASK-46173: Speech keeps its status row current every 2 s,
+        # as Models does. `lab_frame.refresh_lab_status` writes only on change.
+        (
+            "set_interval",
+            "tldw_chatbook/UI/Screens/stts_screen.py",
+            "STTSScreen",
             "refresh_lab_status",
         ),
         (

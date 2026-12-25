@@ -101,6 +101,7 @@ from tldw_chatbook.UI.stts_playground_catalog import (
     LOADING_SELECT_VALUE,
     SERVER_DEFAULT_VOICE_ID,
 )
+from tldw_chatbook.UI.Speech.speech_playback_mixin import speech_editor_session
 from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
 from tldw_chatbook.UI.Speech import speech_playground_pane as playground_pane_module
 from tldw_chatbook.UI.Speech.speech_clone_setup import SpeechCloneSetup
@@ -1835,7 +1836,7 @@ async def test_server_shutdown_is_distinct_from_playback_stop_and_does_not_resta
         server_shutdown = app.query_one("#audio-cpp-runtime-shutdown", Button)
         playback_stop = app.query_one("#stop-audio-btn", Button)
         assert str(server_shutdown.label) == "Shut down server"
-        assert str(playback_stop.label) == "Stop"
+        assert str(playback_stop.label) == "Stop playback"
 
         server_shutdown.press()
         await _wait_until(pilot, lambda: service.lifecycle_calls == ["shutdown"])
@@ -2320,8 +2321,9 @@ async def test_clone_profile_review_completion_cannot_save_replaced_result(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("typed", [True, False])
 async def test_guided_primary_starts_verifies_and_uses_existing_generation_path(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, typed: bool
 ) -> None:
     service = _RuntimeObservationService(_guided_runtime_observation())
     service.catalogs["audio_cpp"] = _guided_text_catalog()
@@ -2343,7 +2345,13 @@ async def test_guided_primary_starts_verifies_and_uses_existing_generation_path(
             pilot,
             lambda: str(primary.label) == "Start & Generate Sample",
         )
-        app.query_one("#tts-text-input", TextArea).text = "Hello from audio.cpp."
+        editor = app.query_one("#tts-text-input", TextArea)
+        if typed:
+            editor.text = "Hello from audio.cpp."
+        else:
+            editor.text = ""
+            editor.insert("Words the user cleared")
+            editor.clear()
 
         primary.press()
         await _wait_until(pilot, lambda: len(app.generation_events) == 1)
@@ -2351,6 +2359,13 @@ async def test_guided_primary_starts_verifies_and_uses_existing_generation_path(
         request = app.generation_events[0].request
         assert service.lifecycle_calls == ["test"]
         assert request.provider_id == "audio_cpp"
+        if not typed:
+            assert request.text.startswith("Hello from Chatbook.")
+            editor.undo()
+            assert editor.text == ""
+            editor.undo()
+            assert editor.text == "Words the user cleared"
+            return
         assert request.model_id == "model-a"
         assert request.text == "Hello from audio.cpp."
         assert request.response_format == "wav"
@@ -2559,6 +2574,168 @@ async def test_failed_guided_generation_projects_and_executes_retry_sample(
         assert app.generation_events[1].request.model_id == "model-a"
 
 
+def _take(path: Path, operation_id: str = "kept-operation") -> STTSGeneratedAudio:
+    path.write_bytes(b"RIFF")
+    return STTSGeneratedAudio(
+        path=path,
+        provider_id="audio_cpp",
+        model_id="model-a",
+        voice_id=None,
+        source_text="source",
+        operation_id=operation_id,
+        audio_format="wav",
+        content_type="audio/wav",
+    )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_guided_sample_asks_about_an_unsaved_take_before_starting(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The sample once read as failed while its own question was open."""
+    service = _RuntimeObservationService(_guided_runtime_observation())
+    service.catalogs["audio_cpp"] = _guided_text_catalog()
+    service.lifecycle_result_observation = _guided_runtime_observation(
+        process_state="running",
+        process_generation=1,
+        catalog_fresh=True,
+    )
+    monkeypatch.setattr(
+        SpeechPlaygroundPane,
+        "_tts_service_factory",
+        lambda self: _resolved(service),
+    )
+    app = _PaneHost(provider="audio_cpp")
+
+    async with app.run_test(size=(150, 60)) as pilot:
+        primary = app.query_one("#tts-test-connection-btn", Button)
+        await _wait_until(
+            pilot,
+            lambda: str(primary.label) == "Start & Generate Sample",
+        )
+        pane = app.query_one(SpeechPlaygroundPane)
+        pane._store_delivered_artifact(_take(tmp_path / "kept.wav"), announce=False)
+        primary.press()
+        await _wait_until(pilot, lambda: bool(app.screen.query("#take-cancel")))
+        await pilot.press("escape")
+        await pilot.pause()
+        assert service.lifecycle_calls == []
+        assert pane._audio_cpp_sample_state == "not_attempted"
+        assert str(primary.label) == "Start & Generate Sample"
+
+        primary.press()
+        await _wait_until(pilot, lambda: bool(app.screen.query("#take-replace")))
+        app.screen.query_one("#take-replace", Button).press()
+        await _wait_until(pilot, lambda: len(app.generation_events) == 1)
+        assert service.lifecycle_calls == ["test"]
+        assert pane._audio_cpp_sample_state == "generating"
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [(80, 24), (200, 60)])
+async def test_replace_dialog_is_framed_without_the_settings_stylesheet(size) -> None:
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+    from tldw_chatbook.UI.Speech.speech_playback_mixin import ReplaceTakeModal
+
+    # The sheet the app loads at startup; Settings adds its own when opened.
+    app = ConsolidatedCSSApp(css_path=BUNDLED_STYLESHEET)
+    async with app.run_test(size=size) as pilot:
+        await app.push_screen(ReplaceTakeModal())
+        await pilot.pause()
+        box = app.screen.children[0].region
+        assert box.width <= 76 and 0 < box.height < size[1]
+        assert box.x > 0 and box.y > 0
+        for button in app.screen.query(Button):
+            assert box.contains_region(button.region)
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_voice_test_or_preview_asks_before_deleting_an_unsaved_take(
+    tmp_path: Path,
+) -> None:
+    """Voice tests and chapter previews share the one session result."""
+    from tldw_chatbook.UI.Speech.speech_playback_mixin import (
+        PREVIEW_OPERATION_PREFIX,
+        confirm_preview_replaces_take,
+    )
+
+    app = App()
+    kept = _take(tmp_path / "kept.wav")
+    app._stts_handler = SimpleNamespace(_current_playground_artifact=kept)
+    sent: list[str] = []
+
+    def request() -> None:
+        confirm_preview_replaces_take(app, lambda: sent.append("sent"))
+
+    async with app.run_test() as pilot:
+        request()
+        await pilot.pause()
+        assert not app.screen.query("#take-save")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert sent == []
+
+        request()
+        await pilot.pause()
+        # A newer take arrives while the question is open.
+        app._stts_handler._current_playground_artifact = _take(
+            tmp_path / "newer.wav", "newer-operation"
+        )
+        app.screen.query_one("#take-replace", Button).press()
+        await pilot.pause()
+        assert sent == []
+
+        request()
+        await pilot.pause()
+        app.screen.query_one("#take-replace", Button).press()
+        await pilot.pause()
+        assert sent == ["sent"]
+
+        # A saved take and an earlier sample are both safe to replace.
+        speech_editor_session(app).exported_operation = "newer-operation"
+        request()
+        app._stts_handler._current_playground_artifact = _take(
+            tmp_path / "sample.wav", f"{PREVIEW_OPERATION_PREFIX}1"
+        )
+        request()
+        assert sent == ["sent"] * 3
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_only_a_completed_export_marks_the_take_saved(
+    audio_cpp_playground: FakeTTSService,
+    tmp_path: Path,
+) -> None:
+    del audio_cpp_playground
+    app = _PaneHost(provider="audio_cpp")
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        pane = app.query_one(SpeechPlaygroundPane)
+        pane._store_delivered_artifact(_take(tmp_path / "kept.wav"), announce=False)
+        callbacks: list = []
+        pane._capture_audio_for_action = lambda: (
+            pane.current_audio_file,
+            lambda: None,
+        )
+        real_push = app.push_screen
+        app.push_screen = lambda screen, callback=None: callbacks.append(callback)
+        try:
+            for destination in (None, str(tmp_path / "missing" / "copy.wav")):
+                pane._export_audio()
+                callbacks.pop()(destination)
+                assert speech_editor_session(app).exported_operation is None
+            pane._export_audio()
+            callbacks.pop()(str(tmp_path / "copy.wav"))
+        finally:
+            app.push_screen = real_push
+        assert (tmp_path / "copy.wav").read_bytes() == b"RIFF"
+        assert speech_editor_session(app).exported_operation == "kept-operation"
+
+
 @pytest.mark.asyncio
 async def test_mounting_external_audio_cpp_speech_lab_never_starts_managed_child(
     monkeypatch: pytest.MonkeyPatch,
@@ -2717,7 +2894,7 @@ async def test_clone_setup_controls_and_status_remain_scroll_reachable(
             pane.scroll_to_widget(control, animate=False, force=True)
             await _wait_until(
                 pilot,
-                lambda: screen.region.overlaps(control.region),
+                lambda control=control: screen.region.overlaps(control.region),
             )
             assert control.region.width > 0, (terminal_size, selector)
             assert control.region.height > 0, (terminal_size, selector)
@@ -4288,6 +4465,7 @@ async def test_handed_off_playback_ends_its_polling_and_unmount_releases_the_cop
     assert pane._hand_off_releases == {}
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_export_uses_artifact_captured_before_dialog_completes(
     audio_cpp_playground: FakeTTSService,
@@ -4360,6 +4538,7 @@ async def test_export_uses_artifact_captured_before_dialog_completes(
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_export_cancel_releases_captured_artifact(
     audio_cpp_playground: FakeTTSService,
@@ -4441,6 +4620,7 @@ async def test_audio_export_rejects_unsafe_dialog_destination(
     assert "dangerous pattern" in app.notices[-1][0]
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_unmount_cancels_only_widget_owned_worker_groups(
     audio_cpp_playground: FakeTTSService,
@@ -4470,6 +4650,62 @@ async def test_unmount_cancels_only_widget_owned_worker_groups(
     cleanup.assert_not_called()
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_unsaved_take_must_be_confirmed_before_generating_again(
+    audio_cpp_playground: FakeTTSService,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    path = tmp_path / "unsaved.wav"
+    path.write_bytes(b"RIFF")
+    artifact = STTSGeneratedAudio(
+        path=path,
+        provider_id="audio_cpp",
+        model_id="response-model",
+        voice_id=None,
+        source_text="source",
+        operation_id="first-operation",
+        audio_format="wav",
+        content_type="audio/wav",
+    )
+    app = _PaneHost(
+        preset=_profile_preset(model_id="<opaque:model>", voice_id="[voice]")
+    )
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert not app.query_one("#tts-generate-btn", Button).disabled, app.notices
+        pane = app.query_one(SpeechPlaygroundPane)
+        pane._store_delivered_artifact(artifact, announce=False)
+        save = Mock()
+        monkeypatch.setattr(pane, "_export_audio", save)
+        pane.action_generate_tts()
+        await pilot.pause()
+        assert app.focused.id == "take-cancel"
+        await pilot.press("escape")
+        assert not app.generation_events
+        assert pane.current_audio_file == path
+        pane.action_generate_tts()
+        await pilot.pause()
+        app.screen.query_one("#take-save", Button).press()
+        await pilot.pause()
+        save.assert_called_once()
+        assert not app.generation_events
+        pane.action_generate_tts()
+        await pilot.pause()
+        # The view can project the same take as a new object meanwhile.
+        projected = STTSPlaygroundResultProjection.from_artifact(artifact)
+        assert projected is not pane.current_audio_artifact
+        pane.current_audio_artifact = projected
+        app.screen.query_one("#take-replace", Button).press()
+        await pilot.pause()
+        assert len(app.generation_events) == 1
+        assert audio_cpp_playground.synthesize_calls == 0
+
+
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_new_mount_rehydrates_handler_owned_artifact(
     audio_cpp_playground: FakeTTSService,
@@ -4516,6 +4752,7 @@ async def test_new_mount_rehydrates_handler_owned_artifact(
     cleanup.assert_not_called()
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_new_mount_rehydrates_active_generation_without_starting_another(
     audio_cpp_playground: FakeTTSService,
@@ -5505,6 +5742,53 @@ async def test_failed_stop_retains_exact_artifact_and_unmount_preserves_same_pat
         await pane.remove()
         assert lease.is_current() and not other.stops
         assert await app.audio_output.stop(lease)
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("preview", ["voice test", "chapter"])
+async def test_each_preview_button_asks_before_deleting_an_unsaved_take(
+    tmp_path: Path, preview: str
+) -> None:
+    """Both real call sites go through the question and mark their audio."""
+    from tldw_chatbook.UI.Speech.speech_playback_mixin import (
+        PREVIEW_OPERATION_PREFIX,
+        ReplaceTakeModal,
+    )
+    from tldw_chatbook.UI.STTS_Window import AudioBookGenerationWidget
+    from tldw_chatbook.UI.Voice_Cloning_Window import VoiceCloningWindow
+
+    asked: list[tuple[object, Any]] = []
+    sent: list[Any] = []
+    app = Mock(
+        _stts_handler=SimpleNamespace(
+            _current_playground_artifact=_take(tmp_path / "kept.wav")
+        ),
+        push_screen=lambda screen, callback: asked.append((screen, callback)),
+        post_message=sent.append,
+        notify=lambda *args, **kwargs: None,
+    )
+    owner = SimpleNamespace(
+        app=app,
+        is_attached=True,
+        current_backend="chatterbox",
+        post_message=sent.append,
+        notify=lambda *args, **kwargs: None,
+        query_one=lambda *args: SimpleNamespace(
+            value="narrator", text="Hello", write=lambda line: None, disabled=True
+        ),
+        _is_valid_voice=lambda voice: True,
+        _get_model_for_provider=lambda provider: "model",
+    )
+    if preview == "voice test":
+        await VoiceCloningWindow._test_generate_voice(owner)
+    else:
+        AudioBookGenerationWidget._preview_chapter_audio(
+            owner, SimpleNamespace(title="One", content="Hello")
+        )
+    ((screen, answer),) = asked
+    assert isinstance(screen, ReplaceTakeModal) and sent == []
+    answer("take-replace")
+    assert sent[0].request.operation_id.startswith(PREVIEW_OPERATION_PREFIX)
 
 
 @pytest.mark.asyncio

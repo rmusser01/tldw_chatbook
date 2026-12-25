@@ -397,7 +397,9 @@ class SpeechSynthesisMixin:
         """Check if a voice value is valid (not a separator)."""
         return bool(voice) and not str(voice).startswith("_separator")
 
-    def _generate_tts(self, *, clone_action: bool = False) -> None:
+    def _generate_tts(
+        self, *, clone_action: bool = False, replace_operation: str | None = None
+    ) -> None:
         """Generate TTS audio"""
         if self._generation_operation_id is not None:
             self.app.notify(
@@ -448,6 +450,13 @@ class SpeechSynthesisMixin:
         if readiness_error is not None:
             self._sync_generate_enabled()
             self.app.notify(readiness_error, severity="warning")
+            return
+        if not self._confirm_take_replacement(
+            lambda approved: self._generate_tts(
+                clone_action=clone_action, replace_operation=approved
+            ),
+            replace_operation,
+        ):
             return
         if preset is not None and self._profile_effective_availability == "unverified":
             self.app.notify(

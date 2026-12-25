@@ -378,7 +378,7 @@ _BUDGETS: dict[str, int] = {
     # governed there, so governed here.
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 1121 -> 1126 (+5), TASK-38600 imports quoted annotation names under TYPE_CHECKING.
-    "tldw_chatbook/app_command_providers.py": 1098,
+    "tldw_chatbook/app_command_providers.py": 1096,
     # TASK-33011: TldwCli's per-feature glue moved verbatim out of app.py
     # (FeatureGlueMixin); governed there, so governed here.
     # 2026-11-04 (TASK-38462 regression fix): 742 -> 753 (+11) -- the
@@ -2654,7 +2654,7 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-21, PR #3839 rebased onto dev e5e4419746 (same rule): 4,229 measured, +19: 4,248.
     # 2026-12-22, PR #3839 rebased onto dev ea7c6ad61f (same rule): 4,227 measured, +19: 4,246, exact.
     "tldw_chatbook/Chat/chat_persistence_service.py": 4246,
-    "tldw_chatbook/UI/Screens/evals_screen.py": 4211,
+    "tldw_chatbook/UI/Screens/evals_screen.py": 4060,
     # 2026-11-02, TASK-37655 review (owner rule: a fix over a size ratchet
     # raises the row with a dated comment): dev 88af9f9379's 4,304 + 1 = 4,305. The
     # exclusion dedupe/remove import the shared fold_path_part.

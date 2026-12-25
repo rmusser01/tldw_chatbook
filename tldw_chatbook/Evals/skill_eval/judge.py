@@ -55,6 +55,7 @@ class _Caller:
         self.sem = semaphore
         self.cancel = cancel
         self.completed = 0
+        self.skipped = False
 
     async def call(self, *, messages, target, temperature, max_tokens, seed,
                    validate) -> tuple[Optional[dict], str, Optional[str]]:
@@ -67,6 +68,7 @@ class _Caller:
                 # left a whole semaphore-queue of stragglers executing.
                 if self.cancel is not None and self.cancel.is_cancelled:
                     self.completed += 1
+                    self.skipped = True
                     return None, last_raw, "cancelled"
                 try:
                     raw = await asyncio.to_thread(
@@ -267,5 +269,5 @@ async def run_judge_layer(subject: SkillSubject, chat: Any, *,
     return JudgeLayerResult(
         rubrics=rubrics, trigger_f1=f1,
         trigger_precision=precision, trigger_recall=recall,
-        artifacts=tuple(artifacts), failed=tuple(failed),
+        artifacts=tuple(artifacts), failed=tuple(failed), skipped=caller.skipped,
     )

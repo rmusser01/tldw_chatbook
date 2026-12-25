@@ -629,7 +629,7 @@ async def test_ready_target_renders_the_readable_label_ready(
     evals_app, bench_with_mixed_readiness
 ):
     task_id, target_ids = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -652,7 +652,7 @@ async def test_warned_target_renders_ready_plus_a_recovery_callout(
     evals_app, bench_with_mixed_readiness
 ):
     task_id, target_ids = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -689,7 +689,7 @@ async def test_blocked_target_renders_owner_problem_and_next_action(
     evals_app, bench_with_mixed_readiness
 ):
     task_id, target_ids = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -953,7 +953,7 @@ async def test_preflight_is_resolved_once_per_bench_selection_not_twice(
 
     monkeypatch.setattr(EvalsViewModel, "preflight_for_bench", _counting)
 
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -986,7 +986,7 @@ async def test_estimate_shows_call_count_and_time_and_no_cost_for_local_targets(
     evals_app, bench_with_mixed_readiness
 ):
     task_id, _ = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=task_id)
         await pilot.pause()
@@ -1101,7 +1101,7 @@ async def test_estimate_reflects_doubled_calls_when_capture_continuations_is_on_
     token, the same anchoring convention `test_estimate_shows_call_count_
     and_time_and_no_cost_for_local_targets` above uses, so a bug computing
     e.g. 120 could not slip past a bare substring check."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(
             kind="bench", id=bench_with_capture_continuations_on_raw
@@ -1121,7 +1121,7 @@ async def test_estimate_is_unchanged_when_capture_continuations_is_off_in_raw_mo
     """The flag-off sibling of the test above -- task-1710 AC: "with it
     off, request count per cell is unchanged from today." Same 2 x 10
     shape, flag off: 20 calls, not 40."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(
             kind="bench", id=bench_with_capture_continuations_off_raw
@@ -1144,7 +1144,7 @@ async def test_estimate_is_unchanged_when_capture_continuations_is_on_in_chat_mo
     the flag is on (ignoring `prompt_mode` entirely) would still pass the
     raw-mode test above while silently lying to a chat-mode bench author
     about a cost they will never actually pay."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(
             kind="bench", id=bench_with_capture_continuations_on_chat
@@ -1161,7 +1161,7 @@ async def test_estimate_is_unchanged_when_capture_continuations_is_on_in_chat_mo
 async def test_estimate_cost_line_is_not_no_cost_for_a_paid_target(
     evals_app, paid_target_bench
 ):
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=paid_target_bench)
         await pilot.pause()
@@ -1181,7 +1181,7 @@ async def test_estimate_cost_is_unknown_when_all_targets_are_unresolvable(
     empty, so the estimate fell through to `else: "local · no cost"` -- a
     wrong claim about money for a provider that was never actually
     resolved as local."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=bench_with_all_targets_deleted)
         await pilot.pause()
@@ -1205,7 +1205,7 @@ async def test_estimate_cost_is_unknown_when_any_target_is_unresolvable(
     the bar: one resolvable LOCAL target must not make the cost line read
     "local · no cost" while a sibling target's provider is genuinely
     unknown."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(
             kind="bench", id=bench_with_one_deleted_and_one_live_local_target
@@ -1228,7 +1228,7 @@ async def test_estimate_cost_is_unknown_when_any_target_is_unresolvable(
 async def test_classic_task_detail_shows_run_history_and_deferral_sentence(
     evals_app, classic_task_with_runs
 ):
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="classic", id=classic_task_with_runs)
         await pilot.pause()
@@ -1264,7 +1264,7 @@ async def test_classic_task_detail_heading_renders_a_markup_hazard_name_literall
     surfaces at layout, not ``compose()``), and the heading Static's
     parsed plain text must round-trip the raw, unmangled name.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="classic", id=classic_task_with_markup_hazard_name)
         await pilot.pause()
@@ -1287,7 +1287,7 @@ async def test_classic_task_subgroup_is_reachable_by_clicking_its_rail_row(
     ``screen.select(kind="classic", ...)`` directly (see both existing
     classic-task tests above) -- never by a real user action. Driven here
     by an actual rail click instead."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
 
@@ -1312,7 +1312,7 @@ async def test_benches_section_header_counts_word_benches_and_classic_tasks_toge
     2 classic tasks -> "BENCHES (4)") -- the header names how many rows
     are under it, not how many word benches exist."""
     task_id, _ = bench_with_mixed_readiness
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         labels = [
             str(w.renderable)
@@ -1325,7 +1325,7 @@ async def test_benches_section_header_counts_word_benches_and_classic_tasks_toge
 async def test_classic_task_selection_has_no_run_control(
     evals_app, classic_task_with_runs
 ):
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="classic", id=classic_task_with_runs)
         await pilot.pause()
@@ -1415,7 +1415,7 @@ async def test_bench_with_duplicate_target_id_composes_without_raising(
         bench_with_duplicate_target_id: The `task_id` of the legacy bench
             fixture above, carrying a genuine duplicate `target_id`.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
         await pilot.pause()
         evals_app.screen.select(kind="bench", id=bench_with_duplicate_target_id)
         await pilot.pause()
@@ -1632,6 +1632,43 @@ async def test_blank_name_save_failure_renders_the_db_rejection_callout(
         callout = screen.query_one("#evals-bench-form-error")
         assert callout.display
         assert "cannot be empty" in str(callout.renderable)
+
+
+@pytest.mark.asyncio
+async def test_entry_focus_right_after_layout_does_not_move_the_form(
+    evals_app, bench_with_mixed_readiness, monkeypatch
+):
+    """Lab's entry focus can land just after the editor's first layout, before
+    its scrollbar is accounted for. `Widget.focus` then centred the Name field
+    and moved Save by a row, so a click aimed at Save hit nothing."""
+    monkeypatch.setattr(EvalsScreen, "_focus_lab_entry", lambda *_a, **_k: None)
+    task_id, _ = bench_with_mixed_readiness
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
+        await pilot.pause()
+        screen = evals_app.screen
+        screen.select(kind="bench", id=task_id)
+        async with asyncio.timeout(10):
+            while not any(save.region for save in screen.query("#evals-bench-save")):
+                await asyncio.sleep(0)
+        save = screen.query_one("#evals-bench-save")
+        row = save.region.y
+        # A slow machine can finish the second layout first and hide the shift,
+        # so check the request too.
+        scrolls = []
+        focus = Input.focus
+
+        def record_focus(self, scroll_visible=True, **kwargs):
+            scrolls.append(scroll_visible)
+            return focus(self, scroll_visible, **kwargs)
+
+        monkeypatch.setattr(Input, "focus", record_focus)
+
+        screen._focus_lab_pane("lab-body")
+        await pilot.pause(0.5)
+
+        assert screen.focused is screen.query_one("#evals-bench-name")
+        assert save.region.y == row
+        assert scrolls == [False]
 
 
 @pytest.mark.asyncio

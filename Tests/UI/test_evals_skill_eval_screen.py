@@ -1869,3 +1869,49 @@ async def test_unfed_remount_restores_depth_and_running_state(
         screen._reset_skill_eval_running_ui()
 
 
+@pytest.mark.asyncio
+async def test_quick_requires_no_models_clients_or_provider_preflight(
+    evals_app, evals_db, monkeypatch, tmp_path
+):
+    from textual.widgets import Button, Select
+    from tldw_chatbook.UI.Evals import skill_eval_launch as launch
+    from tldw_chatbook.UI.Screens import evals_screen as screen_mod
+
+    monkeypatch.setattr(launch, "get_user_data_dir", lambda: tmp_path)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Quick must never construct a chat client or resolve a target")
+
+    monkeypatch.setattr(screen_mod, "make_skill_eval_chat", forbidden)
+    monkeypatch.setattr(screen_mod.EvalsScreen, "_skill_eval_target", forbidden)
+    bench_id = save_skill_eval_bench(
+        evals_db,
+        SkillEvalConfig(
+            name="Static only",
+            subject_ref=_write_skill_dir(tmp_path),
+            subject_kind="directory",
+            depth=SkillEvalDepth.QUICK,
+            generator_target_id="",
+            judge_target_id="",
+        ),
+    )
+    async with evals_app.run_test(size=_REALISTIC_SIZE) as pilot:
+        screen = pilot.app.screen
+        assert not evals_db.list_models()
+        screen.select(kind="skill_eval_bench", id=bench_id)
+        await _wait_until(
+            pilot,
+            lambda: screen.query_one("#skill-eval-depth", Select).value
+            == SkillEvalDepth.QUICK,
+        )
+        await pilot.pause()
+        assert not screen.query_one("#skill-eval-generator").display
+        assert not screen.query_one("#skill-eval-judge").display
+        screen.query_one("#skill-eval-run", Button).press()
+        await _wait_until(pilot, lambda: bool(evals_db.list_runs(status="completed")))
+        run = evals_db.list_runs()[0]
+        evidence = run["config_overrides"]["skill_eval"]
+        assert evidence["generator"] is evidence["judge"] is None
+        assert evidence["estimate"] == 0
+        assert not screen._view_model.skill_eval_targets()
+        assert load_report(evals_db, run["id"])["confidence"] == "Estimated"

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
-from ...DB.Evals_DB import EvalsDB
+from ...DB.Evals_DB import ConflictError, EvalsDB
 from .models import (
-    EvalTarget, SkillEvalConfig, SkillEvalReport, SkillSubject,
+    EvalTarget,
+    SkillEvalConfig,
+    SkillEvalDepth,
+    SkillEvalReport,
+    SkillSubject,
 )
 
 BENCH_TYPE = "skill_eval"
@@ -87,10 +91,45 @@ def list_skill_eval_benches(db: EvalsDB) -> List[dict]:
             if is_skill_eval_bench(row)]
 
 
-def create_skill_eval_run(db: EvalsDB, bench_id: str, config: SkillEvalConfig,
-                          subject: SkillSubject, generator: EvalTarget,
-                          judge: EvalTarget,
-                          call_estimate: int) -> Tuple[str, str]:
+def _static_engine_id(db: EvalsDB) -> str:
+    """Identify the actual local executor for the required run FK (ADR-403)."""
+    provider = "static-analyzer"
+    engine = "skill-static-v1"
+    marker = {"builtin": engine}
+    # Preserve unrelated imported rows, including name collisions. A
+    # concurrent first launch can create the engine between read and write.
+    for _ in range(3):
+        rows = db.list_models(provider=provider, limit=10000)
+        for row in rows:
+            if row["model_id"] == engine and row["config"] == marker:
+                return row["id"]
+        used = {row["name"] for row in rows}
+        name = "Skill static analysis"
+        suffix = 1
+        while name in used:
+            suffix += 1
+            name = f"Skill static analysis ({suffix})"
+        try:
+            return db.create_model(
+                name=name,
+                provider=provider,
+                model_id=engine,
+                config=marker,
+            )
+        except ConflictError:
+            continue
+    raise SkillEvalStorageError("Cannot register the static skill analyzer")
+
+
+def create_skill_eval_run(
+    db: EvalsDB,
+    bench_id: str,
+    config: SkillEvalConfig,
+    subject: SkillSubject,
+    generator: Optional[EvalTarget],
+    judge: Optional[EvalTarget],
+    call_estimate: int,
+) -> Tuple[str, str]:
     """Open the run: one ``eval_runs`` row snapshotting config and provenance.
 
     The row shares its ``run_group_id`` with its own id (single-run group) so
@@ -108,18 +147,28 @@ def create_skill_eval_run(db: EvalsDB, bench_id: str, config: SkillEvalConfig,
     Returns:
         ``(run_id, run_group_id)``.
     """
+    if config.depth is SkillEvalDepth.QUICK:
+        generator = judge = None
+        engine_id = _static_engine_id(db)
+    elif judge is None or generator is None:
+        raise SkillEvalStorageError("Choose both eval models before running")
+    else:
+        engine_id = judge.id
     run_id = db.create_run(
-        name=config.name, task_id=bench_id, model_id=judge.id,
+        name=config.name,
+        task_id=bench_id,
+        model_id=engine_id,
         config_overrides={
             "bench_type": BENCH_TYPE,
             "skill_eval": {
                 "config": config.to_config_data(),
                 "subject": subject.to_provenance(),
-                "generator": vars(generator),
-                "judge": vars(judge),
+                "generator": vars(generator) if generator else None,
+                "judge": vars(judge) if judge else None,
                 "estimate": call_estimate,
             },
-        })
+        },
+    )
     db.update_run(run_id, {"run_group_id": run_id, "total_samples":
                            max(0, call_estimate)})
     db.update_run(run_id, {"status": "running"})
