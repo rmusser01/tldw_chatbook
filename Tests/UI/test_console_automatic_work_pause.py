@@ -19,6 +19,7 @@ from Tests.Chat.test_console_fleet_wake import (
     _RecordingWakeGateway,
     _survivor,
     _terminal_subagent_run,
+    admit_model_call,
 )
 from Tests.private_profile import private_profile_test
 from Tests.UI.app_factory import _build_test_app
@@ -59,6 +60,7 @@ class _ConcurrentGateway(_RecordingWakeGateway):
 
     async def stream_chat(self, resolution, messages, **kwargs):
         self.payloads.append([dict(message) for message in messages])
+        admit_model_call()
         while self.thread_gate is not None and not self.thread_gate.is_set():
             await asyncio.sleep(0.01)
         yield self.reply
@@ -131,7 +133,8 @@ async def _saved_pause(bridge, controller, session, reason):
         db.automatic_work.pause(
             chain,
             reason,
-            review_required=reason not in {"generation_budget", "compaction_ask"},
+            review_required=reason
+            not in {"generation_budget", "autowake_disabled", "compaction_ask"},
         )
     await controller.fleet_wake.recover()
     assert controller.fleet_wake.pause_reason(cid) == reason
@@ -143,12 +146,22 @@ async def _saved_pause(bridge, controller, session, reason):
     ("reason", "explanation", "next_step"),
     [
         ("generation_budget", "turn limit", "Send a message to continue"),
-        ("model_call_budget", "call limit", "Send a message to continue"),
-        ("output_tokens_budget", "reply limit", "Send a message to continue"),
         ("autowake_disabled", "auto off", "Send a message to continue"),
+        # TASK-48481: these cut off a wake that had begun, so its result is held
+        # and no message would free it.
+        ("model_call_budget", "call limit", "Open View all runs to send or dismiss"),
+        (
+            "output_tokens_budget",
+            "reply limit",
+            "Open View all runs to send or dismiss",
+        ),
         # TASK-33621.80: a wake paused at the Ask compaction trigger.
         ("compaction_ask", "context limit", "Run /compact to continue"),
-        ("interrupted_work", "work may have run", "Review View all runs"),
+        (
+            "interrupted_work",
+            "work may have run",
+            "Open View all runs to send or dismiss",
+        ),
         ("legacy_lineage", "earlier work", "Review View all runs"),
         ("history_unavailable", "history error", "Retry View all runs"),
     ],
@@ -282,6 +295,63 @@ async def test_run_history_and_manual_send_leave_old_paused_chain_unchanged(
             ]
         assert len(chains) == 2
         assert next(row for row in chains if row["id"] != chain)["status"] == "active"
+
+
+@pytest.mark.parametrize("button", ["send", "dismiss"])
+@private_profile_test
+async def test_a_held_result_is_sent_or_dismissed_from_the_run_list(
+    tmp_path, button, request
+):
+    """TASK-48481: the notice names a way on, and pressing it ends the notice."""
+    app = _app(tmp_path)
+    host = _PauseHarness(app)
+    async with host.run_test(size=(180, 48)) as pilot:
+        console, controller, bridge, gateway, store, session = await _rig(host, pilot)
+        cid, _chain, child = await _saved_pause(
+            bridge, controller, session, "reply_not_started"
+        )
+        console._set_console_rail_preference(
+            right_open=True, section_updates={"agent": True}, notify_on_failure=False
+        )
+        console._sync_console_agent_section()
+        await pilot.pause()
+        await _scroll_into_view(
+            pilot, console, "#console-inspector-section-agent-fleet-view-all"
+        )
+        await pilot.click("#console-inspector-section-agent-fleet-view-all")
+        assert await _settle(
+            pilot, lambda: isinstance(host.screen, ConsoleAgentHistoryModal)
+        )
+        modal = host.screen
+        assert await _settle(
+            pilot, lambda: modal.query_one(f"#agent-history-{button}").region.area > 0
+        )
+        assert "done · held" in str(modal.query_one(DataTable).get_row(child)[0])
+        assert gateway.payloads == []
+
+        assert await pilot.click(f"#agent-history-{button}")
+        assert await _settle(
+            pilot,
+            lambda: controller.fleet_wake.pause_reason(cid) is None,
+            seconds=60,  # a whole turn, on a loaded machine
+        ), (
+            controller.fleet_wake.pause_reason(cid),
+            len(gateway.payloads),
+            [(m.role, m.content) for m in store.messages_for_session(session.id)],
+        )
+        assert bridge.runs_db.get_run(child)["wake_delivered_at"] is not None
+        if button == "send":
+            assert await _settle(pilot, lambda: host.screen is console)
+            assert await _settle(pilot, lambda: controller.in_flight_run_count() == 0)
+            assert len(gateway.payloads) == 1
+        else:
+            assert host.screen is modal
+            assert await _settle(
+                pilot, lambda: not modal.query_one("#agent-history-held").display
+            )
+            assert gateway.payloads == []
+        state = console._agent._console_agent_fleet_section_state()
+        assert not state.notice
 
 
 @private_profile_test

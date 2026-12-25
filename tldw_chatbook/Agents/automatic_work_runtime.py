@@ -184,6 +184,9 @@ class AutomaticWorkContext:
     queued_source: QueuedWakeSource | None = field(
         default=None, repr=False, compare=False
     )
+    #: The user sent these held results, so the automatic-wake switch does not
+    #: apply to this turn (TASK-48481). Its limits do.
+    user_sent: bool = False
     _accepted: threading.Event = field(
         default_factory=threading.Event, init=False, repr=False, compare=False
     )
@@ -332,7 +335,7 @@ class AutomaticWorkContext:
             if is_goal
             else "autowake_disabled"
         )
-        if not coerce_autowake_enabled(
+        if not self.user_sent and not coerce_autowake_enabled(
             _setting(setting, not (is_goal or is_workflow))
         ):
             self.ledger.pause(self.chain_id, reason)

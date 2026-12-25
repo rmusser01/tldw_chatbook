@@ -162,6 +162,7 @@ from ...Chat.console_chat_models import (
     console_pending_round_copy_for,
 )
 from ...Chat.console_glyphs import STATUS_GLYPHS
+from ...Chat.console_held_results import held_actions
 from ...Chat.console_queued_wake import REQUEST_MISSING, close_unconfirmed_review
 from ...Widgets.Console.console_agent_steering_bar import (
     STEERING_STATE_HIDDEN,
@@ -299,7 +300,9 @@ class _FleetReveal:
     spends: bool = False
 
 
-def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> str:
+def _automatic_work_pause_notice(
+    reason: str, *, results_saved: bool = True, held: bool = False
+) -> str:
     """Explain body-free pause codes beside the existing history action."""
     limits = {
         "generation_budget": "turn limit",
@@ -326,9 +329,11 @@ def _automatic_work_pause_notice(reason: str, *, results_saved: bool = True) -> 
         explanation, next_step = "context limit", "Run /compact to continue"
     elif reason == REQUEST_MISSING:
         explanation = "Delegated request could not be restored"
-        next_step = "Review View all runs"
+        next_step = "Open View all runs to dismiss" if held else "Review View all runs"
     elif reason == "history_unavailable":
         next_step = "Retry View all runs"
+    elif held:  # TASK-48481: only the user may try these again.
+        next_step = "Open View all runs to send or dismiss"
     elif reason not in limits:
         next_step = "Review View all runs"
     saved_copy = "Results saved. " if results_saved else ""
@@ -2025,7 +2030,8 @@ class ConsoleAgentController:
 
         wake = getattr(self._console_chat_controller, "fleet_wake", None)
         history = ConsoleAgentHistoryModal(
-            load_page=partial(bridge.subagent_history_page, conversation_id)
+            load_page=partial(bridge.subagent_history_page, conversation_id),
+            held=held_actions(wake, conversation_id) if wake is not None else None,
         )
 
         def selected(run_id: str | None) -> None:
@@ -2541,6 +2547,7 @@ class ConsoleAgentController:
                         pause_reason != "history_unavailable"
                         or wake.has_pending(conversation_id)
                     ),
+                    held=wake.holds_results(conversation_id),
                 ),
             )
         if not rows:

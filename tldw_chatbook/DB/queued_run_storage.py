@@ -15,6 +15,8 @@ from .automatic_work import (
     QUEUED_WORK_SUBMISSION_PREFIX,
     AutomaticWorkLimits,
     _identity,
+    sent_chain_ids,
+    sent_run_ids,
 )
 from .store_kernel import SQLiteStoreKernel
 
@@ -331,10 +333,19 @@ class QueuedRunReceipts:
                 except ValueError:
                     sources[run_id] = None
                     continue
-                if not receipt:
+                owners: set[str | None] = set()
+                if receipt:
+                    owners.add(receipt.owner_message_id)
+                elif chain_id and (sent := sent_run_ids(conn, chain_id)):
+                    # The user sent these on: the news goes back where theirs does.
+                    origins = self.queued_wake_sources(conversation_id, sent).values()
+                    if None in origins:
+                        sources[run_id] = None
+                        continue
+                    owners.update(*origins)
+                if not owners:
                     sources[run_id] = frozenset()
                     continue
-                owners: set[str | None] = {receipt.owner_message_id}
                 seen: set[str] = set()
                 while row is not None and row["id"] not in seen:
                     seen.add(row["id"])
@@ -451,7 +462,7 @@ class QueuedRunReceipts:
         Work already in review, and requests this owner may still be writing,
         are left out.
         """
-        owed = []
+        owed: list[OwedQueuedRequest] = []
         for conversation_id in conversation_ids:
             chains = {
                 row["id"]: row["work_chain_id"]
@@ -465,15 +476,33 @@ class QueuedRunReceipts:
                     self.automatic_work.snapshot(chain_id).status == "review_required"
                 ):
                     continue
-                try:
-                    receipt = self.queued_receipt_for_chain(conversation_id, chain_id)
-                except ValueError:
-                    receipt = None
-                if receipt is None or receipt.runtime_owner_id != current_owner_id:
-                    owed.append(
-                        OwedQueuedRequest(conversation_id, chain_id, receipt, messages)
-                    )
+                owed.extend(
+                    OwedQueuedRequest(conversation_id, chain_id, receipt, messages)
+                    for receipt in self._requests_behind(conversation_id, chain_id)
+                    if receipt is None or receipt.runtime_owner_id != current_owner_id
+                )
         return tuple(owed)
+
+    def _requests_behind(
+        self: Any, conversation_id: str, chain_id: str
+    ) -> list[QueuedChildReceipt | None]:
+        """The queued requests a chain began from; None for an unreadable one.
+
+        A user's send of held results began from each of theirs.
+        """
+        try:
+            receipt = self.queued_receipt_for_chain(conversation_id, chain_id)
+        except ValueError:
+            return [None]
+        if receipt is not None:
+            return [receipt]
+        with self.connection() as conn:
+            origins = sent_chain_ids(conn, chain_id)
+        return [
+            found
+            for origin in origins
+            for found in self._requests_behind(conversation_id, origin)
+        ]
 
 
 class OwedQueuedRequest(NamedTuple):

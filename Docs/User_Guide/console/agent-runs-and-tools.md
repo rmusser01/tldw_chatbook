@@ -2016,14 +2016,33 @@ completions are still owed.
 If a wake is stopped before that request (a skill that needs review, a hook
 that failed, a reply that could not be saved), its results are not marked
 delivered. The fleet section reads **Paused: reply was blocked. Results saved.
-Review View all runs.** You can read the result there. That wake is not
-repeated, even once the cause is gone, and this notice stays; results of your
-other requests still arrive.
+Open View all runs to send or dismiss.** That wake is not repeated by itself, even
+once the cause is gone; results of your other requests still arrive.
 
 The same holds if the app closes, or is killed, after a wake turn was accepted
 and before its results were stamped. The next launch does not announce those
 results again, because the wake turn may already have used them. It shows
 **Paused: work may have run**, and the results stay under **View all runs**.
+
+**Sending or dismissing a held result.** **View all runs** marks such a result
+**held** (for example `done · held`) and shows two buttons under the list:
+
+- **Send to Main** starts one new turn with every held result of the branch you
+  are on. If an earlier try may already have reached Main, the line above says so
+  and the button reads **Send again**, because sending it again can repeat work.
+- **Dismiss** ends the notice without sending anything. It covers every held result
+  of the chat, on any branch. The runs and their results stay in the list.
+
+One press sends once. If the turn cannot start, the line says why and nothing
+changes. If it starts but is blocked or cut off again, the result is held again and
+the notice comes back. Nothing is sent without a press, also after a restart.
+If your provider does not report token use, the notice then reads **usage unclear**
+even when Main has answered. Dismiss the result if you see the answer.
+
+A send is your own action: it works with automatic wakes turned off, and it may use
+your last free run slot. It gets a new automatic-work allowance. Results of an
+agent goal or a workflow are not offered here; use that goal's or workflow's own
+controls.
 
 **An agent that was cut off.** If the app closed before the end of an agent you
 sent a queued prompt to was confirmed, the next start shows **Paused: work may

@@ -3,7 +3,7 @@
 - **Date:** 2026-12-24
 - **Task:** TASK-48481
 - **ADR:** amends [ADR-135](../../../backlog/decisions/135-fleet-completion-delivery-and-crash-recovery.md)
-- **Status:** Waiting for approval
+- **Status:** Approved 2026-12-24
 - **Base:** `fix/wake-delivery-gaps` (PR 4374), stacked on `feat/queued-delegation` (PR 4367)
 
 ## Why
@@ -90,7 +90,9 @@ when there are held results.
 
 ## Not covered
 
-- Budget pauses ("turn limit", "Send a message to continue") keep their behaviour.
+- Limits that stop a wake before it starts ("turn limit", "Send a message to
+  continue") keep their behaviour. A limit that cuts off a wake which had begun leaves
+  its result in review, so that result is held like any other.
 - Choosing single results. All held results on the branch go together.
 - Temporary Chats, which show no notice yet (TASK-48480).
 

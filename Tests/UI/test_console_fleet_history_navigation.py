@@ -24,6 +24,9 @@ from Tests.UI.test_console_parallel_runs import _assert_painted_at_own_region
 from Tests.UI.test_destination_shells import _build_test_app
 from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
+    ConsoleAgentHistoryModal,
+)
 from tldw_chatbook.Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
     ConsoleInspectorSectionRow,
@@ -93,8 +96,10 @@ async def _until_painted(pilot, host, console, selector: str, *, scroll=True) ->
 
 
 async def _loaded(pilot, modal):
-    for _ in range(80):
-        if not modal.query_one(DataTable).disabled:
+    # The table starts enabled: only the state line tells "not begun" from "done".
+    for _ in range(600):
+        state = modal.query_one("#agent-history-state", Static)
+        if not str(state.renderable).startswith("Loading"):
             return
         await pilot.pause(0.05)
     raise AssertionError("history page did not finish loading")
@@ -298,6 +303,10 @@ async def test_history_remains_reachable_after_a_childless_primary_run(
             tail = section.query_one("#console-inspector-section-agent-fleet-view-all")
             _assert_painted_at_own_region(host, tail)
             assert await pilot.click(tail)
+            for _ in range(600):
+                if isinstance(host.screen, ConsoleAgentHistoryModal):
+                    break
+                await pilot.pause(0.05)
             await _loaded(pilot, host.screen)
             assert host.screen.query_one(DataTable).row_count == 1
             await pilot.press("enter")
@@ -341,6 +350,65 @@ async def test_the_list_knows_which_runs_it_showed():
 
 
 @pytest.mark.asyncio
+async def test_held_results_warn_before_a_press_and_a_refusal_keeps_the_list_open():
+    """TASK-48481: the risk is on screen first, and a refused send says why."""
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+    from tldw_chatbook.Chat.console_held_results import HeldActions, HeldView
+    from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
+        ConsoleAgentHistoryModal,
+    )
+
+    presses = []
+
+    async def read():
+        return HeldView(frozenset({"run-1"}), ("run-1",), may_have_reached=True)
+
+    async def send(run_ids):
+        presses.append(run_ids)
+        return "Blocked by [b]a hook[/b]."
+
+    async def dismiss(run_ids):
+        raise OSError("private path")
+
+    rows = [
+        {"id": f"run-{n}", "status": "cancelled", "task": "T", "created_at": "2026"}
+        for n in (1, 2)
+    ]
+    host = ConsolidatedCSSApp(css_path=BUNDLED_STYLESHEET)
+    async with host.run_test(size=(100, 30)) as pilot:
+        modal = ConsoleAgentHistoryModal(
+            load_page=lambda **kwargs: rows, held=HeldActions(read, send, dismiss)
+        )
+        await host.push_screen(modal)
+        await _loaded(pilot, modal)
+        held = modal.query_one("#agent-history-held", Static)
+        for _ in range(80):
+            if held.region.area:
+                break
+            await pilot.pause(0.05)
+        assert "may already have reached Main" in _painted_text(host, held)
+        assert str(modal.query_one("#agent-history-send", Button).label) == "Send again"
+        table = modal.query_one(DataTable)
+        assert "cancelled · held" in _painted_text(host, table)
+        assert str(table.get_row("run-2")[0]) == "cancelled"
+        assert modal.shown == {"run-1": "cancelled", "run-2": "cancelled"}
+
+        for button, line in (
+            ("send", "Blocked by [b]a hook[/b]."),
+            ("dismiss", "That did not work. Refresh and try again."),
+        ):
+            assert await pilot.click(f"#agent-history-{button}")
+            for _ in range(80):
+                if line in str(held.renderable):
+                    break
+                await pilot.pause(0.05)
+            assert line in _painted_text(host, held)
+            assert host.screen is modal
+            assert not modal.query_one("#agent-history-send", Button).disabled
+        assert presses == [("run-1",)]
+
+
+@pytest.mark.asyncio
 async def test_empty_history_paints_recovery_controls():
     from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
     from tldw_chatbook.Widgets.Console.console_agent_history_modal import (
@@ -354,6 +422,7 @@ async def test_empty_history_paints_recovery_controls():
         await _loaded(pilot, modal)
         state = modal.query_one("#agent-history-state", Static)
         assert "No saved sub-agent runs" in _painted_text(host, state)
+        assert not modal.query_one("#agent-history-held-actions").display
         assert modal.query_one("#agent-history-previous", Button).disabled
         assert modal.query_one("#agent-history-next", Button).disabled
         assert await pilot.click("#agent-history-close")
