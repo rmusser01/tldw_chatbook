@@ -1212,6 +1212,8 @@ class CharacterConversationSearchRepository:
     def maintain_keyword_index(self) -> CharacterKeywordIndexStatus | None:
         """Apply only changed conversations to a ready corpus, for passive checks.
 
+        Each changed conversation is projected once; every indexed row is also
+        stamped with the new source revision, so the write grows with the corpus.
         Unlike ``ensure_keyword_index`` this never activates, builds or fully
         reconciles, and it opens no write transaction when nothing is dirty.
         ``keyword_search`` validates a retained corpus against live source rows,

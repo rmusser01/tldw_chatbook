@@ -313,6 +313,13 @@ def test_keyword_search_reads_full_text_matches_before_documents(
         for text in searches:
             plan = [row[3] for row in connection.execute("EXPLAIN QUERY PLAN " + text)]
             assert plan[0].startswith("SCAN character_conversation_fts"), plan
+        # Control: left to the planner, the count walks the documents first. (The
+        # page's own order varies with its bound values, so only the count is pinned.)
+        free = connection.execute(
+            "EXPLAIN QUERY PLAN " + searches[0].replace("CROSS JOIN", "JOIN")
+        ).fetchall()
+        assert "COUNT(*)" in searches[0]
+        assert not free[0][3].startswith("SCAN character_conversation_fts")
     finally:
         db.close_connection()
 
