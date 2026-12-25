@@ -19339,6 +19339,9 @@ class SettingsScreen(BaseAppScreen):
             return
         event.stop()
         action = button_id[len("settings-cep-") :]
+        if action == "new":
+            self._custom_endpoint_new_requested()
+            return
         if action == "rename-save":
             self._custom_endpoint_rename_save()
             return
@@ -19354,6 +19357,7 @@ class SettingsScreen(BaseAppScreen):
             self._refresh_custom_endpoints_section()
             return
         for prefix, handler in (
+            ("use-", self._custom_endpoint_use_as_default_requested),
             ("rename-", self._custom_endpoint_open_rename),
             ("edit-", self._custom_endpoint_open_edit),
             ("duplicate-", self._custom_endpoint_duplicate_requested),
@@ -19377,7 +19381,86 @@ class SettingsScreen(BaseAppScreen):
         event.stop()
         entry = entry_for(self._custom_endpoints_view_config(), event.provider_id)
         name = entry.display_name if entry is not None else event.provider_id
-        self._custom_endpoints_report(f"Created endpoint '{name}'.")
+        self._custom_endpoints_report(
+            f"Created endpoint '{name}'. Choose Use as default below to switch Console to it."
+        )
+
+    def _custom_endpoint_use_as_default_requested(self, slug: str) -> None:
+        """Persist a named custom endpoint as ``chat_defaults`` (WF1-1)."""
+        entry = load_custom_endpoints(self._custom_endpoints_view_config()).get(slug)
+        if entry is None:
+            self._custom_endpoints_report(
+                f"Endpoint '{slug}' is no longer available; the list was refreshed."
+            )
+            return
+        provider_id = f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}"
+        default_model = entry.models[0] if entry.models else ""
+        self._custom_endpoints_use_default_worker(
+            provider_id, entry.display_name, default_model
+        )
+
+    @work(exclusive=True, group="settings-custom-endpoints", thread=True)
+    def _custom_endpoints_use_default_worker(
+        self, provider_id: str, display_name: str, default_model: str
+    ) -> None:
+        """Write ``chat_defaults`` for a named custom endpoint off the event loop."""
+        payload = {"chat_defaults": {"provider": provider_id, "model": default_model}}
+        try:
+            saved = save_settings_to_cli_config(payload)
+        except _CONFIG_ACCESS_ERRORS:
+            logger.warning("Failed to set default custom endpoint '%s'.", provider_id)
+            saved = False
+        if saved:
+            self.app.call_from_thread(
+                self._custom_endpoint_default_applied,
+                provider_id,
+                display_name,
+                default_model,
+            )
+        else:
+            self.app.call_from_thread(
+                self._custom_endpoints_status_update,
+                f"Could not set '{display_name}' as the default provider.",
+            )
+
+    def _custom_endpoint_default_applied(
+        self, provider_id: str, display_name: str, default_model: str
+    ) -> None:
+        """Mirror the new default custom endpoint into app config and UI."""
+        app_config = getattr(self.app_instance, "app_config", None)
+        if isinstance(app_config, MutableMapping):
+            existing = app_config.get("chat_defaults")
+            updated = dict(existing) if isinstance(existing, Mapping) else {}
+            updated["provider"] = provider_id
+            updated["model"] = default_model
+            app_config["chat_defaults"] = updated
+        self._custom_endpoints_report(
+            f"Set '{display_name}' as the default Console provider."
+        )
+        if self._provider_return_target is not None:
+            self._provider_return_outcome = (
+                ConversationSettingsReturnOutcome.PROVIDER_SETTINGS_SAVED
+            )
+            self._update_provider_return_widgets()
+
+    def _custom_endpoint_new_requested(self) -> None:
+        """Open the custom endpoint template modal directly from Settings (WF1-1)."""
+        config = self._app_config_mapping()
+        if isinstance(config, MutableMapping):
+            self._poke_custom_endpoints_into_app_config()
+            config = self._app_config_mapping()
+        providers_models = getattr(self.app_instance, "providers_models", None)
+        self.app.push_screen(
+            ConsoleEndpointTemplateModal(
+                app_config=config,
+                providers_models=(
+                    dict(providers_models)
+                    if isinstance(providers_models, Mapping)
+                    else {}
+                ),
+                template_provider=None,
+            )
+        )
 
     def _custom_endpoint_duplicate_requested(self, slug: str) -> None:
         """Open the template modal seeded from this row's entry (H5).

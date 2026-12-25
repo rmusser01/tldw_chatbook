@@ -104,6 +104,8 @@ class ConsoleSetupModal(Vertical):
         self._env_key_actions: tuple[ConsoleEnvKeyAction, ...] = ()
         #: TASK-33008.4: a newly offered detected action takes focus once.
         self._detected_focus_pending = False
+        self._local_discovery_scanning = False
+        self._local_discovery_checked_none = False
         # Task-2852: a receipt line for a pending "Use in Console" handoff
         # (e.g. Library Search/RAG evidence) staged while setup is still
         # incomplete -- see `sync_card_state`'s `staged_evidence_notice`.
@@ -260,6 +262,8 @@ class ConsoleSetupModal(Vertical):
             # FR-09 (TASK-2154.8): block lifted -- re-arm the typing toast for
             # the next blocking episode.
             self._typing_hint_shown = False
+            self._local_discovery_scanning = False
+            self._local_discovery_checked_none = False
         self.display = blocking
         if not self.is_mounted:
             return
@@ -362,6 +366,18 @@ class ConsoleSetupModal(Vertical):
         if action != self._detected_action:
             self._detected_focus_pending = action is not None
         self._detected_action = action
+        if action is not None:
+            self._local_discovery_scanning = False
+            self._local_discovery_checked_none = False
+        if self.is_mounted:
+            self._sync_detected_action_button()
+
+    def set_local_discovery_status(
+        self, *, scanning: bool, checked_none: bool = False
+    ) -> None:
+        """Surface live progress and empty-result feedback for explicit 'Look again' clicks."""
+        self._local_discovery_scanning = bool(scanning)
+        self._local_discovery_checked_none = bool(checked_none) and not scanning
         if self.is_mounted:
             self._sync_detected_action_button()
 
@@ -414,6 +430,22 @@ class ConsoleSetupModal(Vertical):
         except Exception:
             return
         look_again.display = self.is_blocking and self._detected_action is None
+        if self._local_discovery_scanning:
+            look_again.label = "Looking for a local server…"
+            look_again.disabled = True
+            look_again.tooltip = "Scanning localhost for running model servers."
+        elif self._local_discovery_checked_none:
+            look_again.label = "Look again — none found"
+            look_again.disabled = False
+            look_again.tooltip = (
+                "Checked localhost Ollama (:11434), LM Studio (:1234), "
+                "llama.cpp (:8080/:9099), vLLM (:8000). Start a server and try "
+                "again, or choose Set up provider."
+            )
+        else:
+            look_again.label = "Look again for a local server"
+            look_again.disabled = False
+            look_again.tooltip = "Checks this computer for a running model server."
 
     def _detected_action_label(self) -> str:
         """Return the escaped label for the detected-server button."""
