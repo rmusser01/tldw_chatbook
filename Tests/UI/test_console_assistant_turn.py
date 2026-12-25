@@ -452,6 +452,7 @@ def test_refusal_marker_line_names_who_refused(status: str, line: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("terminal_size", [(120, 32), (42, 24)])
+@pytest.mark.bootstrap_profile
 async def test_assistant_turn_geometry_under_production_bundle(
     terminal_size: tuple[int, int],
 ) -> None:
@@ -502,6 +503,7 @@ async def test_assistant_turn_geometry_under_production_bundle(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_narrow_activity_label_ellipsizes_before_fixed_status() -> None:
     """The bounded status never yields its columns to a worst-case literal label."""
     app = StyledTranscriptHarness()
@@ -527,6 +529,7 @@ async def test_narrow_activity_label_ellipsizes_before_fixed_status() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
+@pytest.mark.bootstrap_profile
 async def test_composite_retains_roleplay_and_failed_answer_backgrounds(
     theme: str,
 ) -> None:

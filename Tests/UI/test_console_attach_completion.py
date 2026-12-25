@@ -223,7 +223,9 @@ async def test_mounted_suspend_resume_rearms_after_old_reconcile_retires(monkeyp
         queued = []
         monkeypatch.setattr(screen, "_sync_native_console_chat_ui", held_sync)
         monkeypatch.setattr(
-            screen, "call_after_refresh", lambda callback: queued.append(callback)
+            screen,
+            "call_after_refresh",
+            lambda callback, *_args, **_kwargs: queued.append(callback),
         )
         pending = asyncio.create_task(screen._reconcile_console_after_attach())
         try:

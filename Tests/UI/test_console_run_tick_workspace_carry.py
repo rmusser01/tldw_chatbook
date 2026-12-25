@@ -50,6 +50,11 @@ def _count_builds(monkeypatch, console) -> list[int]:
     monkeypatch.setattr(
         workspace_module, "CONSOLE_TICK_BUILD_CARRY_MAX_AGE_SECONDS", 3600.0
     )
+    # The same for the saved rows' own 10 s: their refresh pushes a build from
+    # outside the ticks, which spends the carried one by design.
+    monkeypatch.setattr(
+        workspace_module, "CONSOLE_PERSISTED_ROWS_CACHE_TTL_SECONDS", 3600.0
+    )
     controller = console._workspace
     original = controller._with_console_conversation_browser_state
 
@@ -104,6 +109,22 @@ async def _completed_poll_tick(console, pilot, attempts: int = 8) -> None:
     raise AssertionError("no poll tick completed")
 
 
+async def _nothing_else_builds(console) -> None:
+    """Wait for a running sync or saved-rows refresh to end.
+
+    Asking during a sync queues another one, which the next try would meet;
+    a refresh would push a build between two syncs under test.
+    """
+
+    def running() -> dict[str, object]:
+        return {
+            "sync": console._console_sync_in_progress,
+            "refresh": console._workspace._console_persisted_rows_refresh_key,
+        }
+
+    assert await until(lambda: not any(running().values()), 30), running()
+
+
 async def _fresh_build_then_poll_tick(console, pilot, builds, between=None) -> int:
     """A completed explicit sync, then at once a completed poll tick.
 
@@ -115,8 +136,7 @@ async def _fresh_build_then_poll_tick(console, pilot, builds, between=None) -> i
     """
     for _ in range(8):
         await pilot.pause()
-        # Asking during a sync queues another one, which the next try would meet.
-        assert await until(lambda: not console._console_sync_in_progress, 30)
+        await _nothing_else_builds(console)
         start = len(builds)
         if (
             await console._sync_native_console_chat_ui() is not True
@@ -392,8 +412,7 @@ async def test_a_send_transitions_full_sync_reuses_its_predecessors_build_once(
         builds = _count_builds(monkeypatch, console)
         for _ in range(8):
             await pilot.pause()
-            # Asking during a sync queues another one, which the next try would meet.
-            assert await until(lambda: not console._console_sync_in_progress, 30)
+            await _nothing_else_builds(console)
             start = len(builds)
             if (
                 await console._sync_native_console_chat_ui() is not True
