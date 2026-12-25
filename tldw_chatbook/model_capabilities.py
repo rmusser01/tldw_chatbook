@@ -61,16 +61,35 @@ DEFAULT_MODEL_PATTERNS = {
             "vision": True,
             "context_window": 200000,
         },  # Claude Sonnet 4 series
+        {
+            "pattern": r"^claude.*(?:opus|sonnet|haiku|fable|mythos)-5",
+            "vision": True,
+            "context_window": 200000,
+        },  # Claude 5 series (Opus 5 / 5.5, Sonnet 5, Haiku 5.5, Fable 5, Mythos 5)
     ],
     "Google": [
         {"pattern": r"gemini.*vision", "vision": True},
         # TASK-34100.2: the rolling aliases the Google catalog now ships.
         {"pattern": r"gemini-(pro|flash|flash-lite)-latest", "vision": True},
         {
+            "pattern": r"gemini-2\.",
+            "vision": True,
+            "context_window": 1048576,
+        },  # Gemini 2.x series (2.0, 2.5, etc.)
+        {
+            "pattern": r"gemini-3(?:\.|-|$)",
+            "vision": True,
+            "context_window": 1048576,
+        },  # Gemini 3+ series
+        {
+            "pattern": r"gemini[-_.]?neon",
+            "vision": True,
+            "context_window": 1048576,
+        },  # Gemini Neon series
+        {
             "pattern": r"gemini-[0-9.]+-(pro|flash)",
             "vision": True,
         },  # Modern Gemini models
-        {"pattern": r"gemini-2\.", "vision": True},  # Gemini 2.x series
     ],
     "OpenRouter": [
         # OpenRouter uses provider/model format
@@ -155,12 +174,14 @@ DEFAULT_MODEL_CAPABILITIES = {
         "max_images": 5,
         "context_window": 200000,
     },
-    "claude-sonnet-5": {"vision": True, "max_images": 5},
+    "claude-sonnet-5": {"vision": True, "max_images": 5, "context_window": 200000},
     # Google
     "gemini-pro-vision": {"vision": True, "max_images": 1, "context_window": 12288},
     "gemini-1.5-pro": {"vision": True, "max_images": 10, "context_window": 2097152},
     "gemini-1.5-flash": {"vision": True, "max_images": 10, "context_window": 1048576},
     "gemini-2.0-flash": {"vision": True, "max_images": 10, "context_window": 1048576},
+    "gemini-2.5-pro": {"vision": True, "max_images": 10, "context_window": 1048576},
+    "gemini-2.5-flash": {"vision": True, "max_images": 10, "context_window": 1048576},
     # Moonshot
     "moonshot-v1-8k-vision-preview": {"vision": True, "max_images": 1},
     "moonshot-v1-32k-vision-preview": {"vision": True, "max_images": 1},

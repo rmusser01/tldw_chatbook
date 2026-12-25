@@ -14,6 +14,7 @@ from tldw_chatbook.provider_registry import ENGINE_RECORDS
 AUTO_REFRESH_PROVIDER_LIST_KEYS: tuple[str, ...] = (
     "OpenAI",
     "Anthropic",
+    "Google",
     "MistralAI",
     "Moonshot",
     "OpenRouter",

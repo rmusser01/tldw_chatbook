@@ -176,6 +176,9 @@ def _configured_model_for(app_config: Mapping[str, Any], provider: str) -> str:
     chain; '' when none. Deliberately narrower than the Console core, which
     reads a registry entry's first model (TASK-33004.2): a sub-agent routed
     to a ``custom-ep:`` id without a model fails ``no_model_resolved``."""
+    from tldw_chatbook.Chat.console_provider_support import (
+        resolve_console_provider_identity,
+    )
     from tldw_chatbook.Chat.console_session_settings import configured_provider_model
     from tldw_chatbook.Chat.custom_endpoint_registry import split_custom_endpoint_id
     from tldw_chatbook.Chat.provider_readiness import provider_config_key
@@ -185,10 +188,18 @@ def _configured_model_for(app_config: Mapping[str, Any], provider: str) -> str:
     api_settings = app_config.get("api_settings")
     if not isinstance(api_settings, Mapping):
         return ""
-    section = api_settings.get(provider_config_key(provider))
-    if not isinstance(section, Mapping):
-        return ""
-    return configured_provider_model(section) or ""
+    for key in dict.fromkeys(
+        (
+            provider_config_key(provider),
+            resolve_console_provider_identity(provider).readiness_key,
+        )
+    ):
+        section = api_settings.get(key)
+        if isinstance(section, Mapping):
+            model = configured_provider_model(section)
+            if model:
+                return model
+    return ""
 
 
 def _default_readiness(app_config: Mapping[str, Any], provider: str) -> str | None:
@@ -288,13 +299,13 @@ def resolve_spawn_target(
 ) -> SpawnTarget:
     """Resolve where a spawned child runs. Raises RoutingError on refusal."""
     from tldw_chatbook.Chat.console_provider_support import (
+        resolve_console_provider_identity,
         supported_console_provider_readiness_keys,
     )
     from tldw_chatbook.Chat.custom_endpoint_registry import (
         entry_for,
         split_custom_endpoint_id,
     )
-    from tldw_chatbook.Chat.provider_readiness import provider_config_key
 
     override_provider = (override_provider or "").strip()
     override_model = (override_model or "").strip()
@@ -339,17 +350,33 @@ def resolve_spawn_target(
                 f"registry has no endpoint '{provider}'",
                 level=source)
         base_url = entry.base_url
-    elif provider != parent_provider and provider_config_key(provider) not in set(
-            supported_console_provider_readiness_keys()):
-        raise RoutingError(
-            "unknown_provider",
-            f"'{provider}' is not a known provider id",
-            level=source)
+    elif provider != parent_provider:
+        identity = resolve_console_provider_identity(provider)
+        if (
+            identity.display_key.startswith("custom-ep:")
+            or identity.readiness_key
+            not in set(supported_console_provider_readiness_keys())
+        ):
+            raise RoutingError(
+                "unknown_provider",
+                f"'{provider}' is not a known provider id",
+                level=source)
 
+    # Apply [agents] subagent_default_model only when the resolved provider
+    # came from the default level, matches subagent_default_provider, or
+    # inherited the parent while no subagent_default_provider is set.
+    use_default_model = (
+        source == "default"
+        or (
+            bool(routing.subagent_default_provider)
+            and provider == routing.subagent_default_provider
+        )
+        or (not routing.subagent_default_provider and source == "inherit")
+    )
     model = (
         override_model
         or (preset.model if preset is not None else "")
-        or routing.subagent_default_model
+        or (routing.subagent_default_model if use_default_model else "")
     )
     if not model and provider == parent_provider:
         model = parent_model
@@ -443,39 +470,42 @@ def freeze_spawn_target(
     base_url = target.base_url or selected_endpoint
     if base_url is None:
         identity = resolve_console_provider_identity(execution)
-        if identity.uses_direct_llama_path:
-            # The Console direct path uses this origin when no selection is set.
-            base_url = DEFAULT_LLAMACPP_BASE_URL
-        else:
-            try:
-                settings = provider_settings_for_key(
-                    app_config.get("api_settings"), identity.readiness_key
+        try:
+            settings = provider_settings_for_key(
+                app_config.get("api_settings"), identity.readiness_key
+            )
+            if identity.uses_direct_llama_path:
+                # Honor configured [api_settings.llama_cpp] endpoint aliases
+                # before falling back to the Console direct-path default.
+                base_url = (
+                    effective_provider_endpoint(identity.readiness_key, None, settings)
+                    or DEFAULT_LLAMACPP_BASE_URL
                 )
-                if execution == "qwencloud":
-                    from tldw_chatbook.LLM_Calls.qwencloud_url import (
-                        normalize_qwencloud_base_url,
-                    )
+            elif execution == "qwencloud":
+                from tldw_chatbook.LLM_Calls.qwencloud_url import (
+                    normalize_qwencloud_base_url,
+                )
 
-                    base_url = normalize_qwencloud_base_url(settings.get("api_base_url"))
-                else:
-                    # TASK-40300 review r14ep-rev5: the endpoint a Console send
-                    # to ``execution`` uses (MLX-LM's host and port, an
-                    # adapter's own table), not only Console's table.
-                    base_url = console_own_table_endpoint(
-                        execution,
-                        app_config,
-                        effective_provider_endpoint(identity.readiness_key, None, settings),
-                        settings,
-                    )
-                    record = RECORDS_BY_KEY.get(execution)
-                    if base_url is None and record is not None:
-                        base_url = record.default_base_url
-            except ValueError as exc:
-                raise RoutingError(
-                    "provider_not_ready",
-                    "fallback endpoint settings are invalid",
-                    level=target.source,
-                ) from exc
+                base_url = normalize_qwencloud_base_url(settings.get("api_base_url"))
+            else:
+                # TASK-40300 review r14ep-rev5: the endpoint a Console send
+                # to ``execution`` uses (MLX-LM's host and port, an
+                # adapter's own table), not only Console's table.
+                base_url = console_own_table_endpoint(
+                    execution,
+                    app_config,
+                    effective_provider_endpoint(identity.readiness_key, None, settings),
+                    settings,
+                )
+                record = RECORDS_BY_KEY.get(execution)
+                if base_url is None and record is not None:
+                    base_url = record.default_base_url
+        except ValueError as exc:
+            raise RoutingError(
+                "provider_not_ready",
+                "fallback endpoint settings are invalid",
+                level=target.source,
+            ) from exc
     if base_url:
         # TASK-40300 review I1: a frozen endpoint the contract refuses would
         # otherwise reach the adapter through the run's dispatch overlay.
@@ -495,6 +525,75 @@ def freeze_spawn_target(
     return SpawnTarget(
         target.provider, target.model, base_url, target.params, target.source, execution
     )
+
+
+def resolve_child_reasoning_replay(
+    app_config: Mapping[str, Any],
+    *,
+    provider: str,
+    model: str,
+    execution_provider: str = "",
+    base_url: str | None = None,
+):
+    """Resolve a local sub-agent's reasoning and native-tool policy from config.
+
+    Mirrors the config-side lookup in
+    ``ConsoleProviderGateway._resolve_reasoning_history`` so cross-provider
+    or different-model local sub-agents honor
+    ``[console].reasoning_native_tool_overrides`` and
+    ``[console].reasoning_history*`` instead of degrading to text-fence
+    tool calling.
+
+    Args:
+        app_config: Loaded application configuration mapping.
+        provider: Target provider id or ``custom-ep:<slug>``.
+        model: Target model identifier.
+        execution_provider: Pre-resolved execution provider key, if known.
+        base_url: Target endpoint URL, if already resolved.
+
+    Returns:
+        A ``ReasoningReplayPolicy`` for supported local reasoning transports,
+        or ``None`` for non-local providers or unparseable endpoints.
+    """
+    from tldw_chatbook.Chat.local_reasoning import (
+        reasoning_mode_setting,
+        reasoning_override_key,
+        resolve_reasoning_policy,
+        supports_local_reasoning,
+    )
+
+    execution = execution_provider or execution_provider_for_target(
+        app_config, provider
+    )
+    if not supports_local_reasoning(execution, model):
+        return None
+    endpoint = base_url
+    if not endpoint:
+        try:
+            endpoint = freeze_spawn_target(
+                app_config,
+                SpawnTarget(provider, model, None, (), "default"),
+            ).base_url
+        except (RoutingError, ValueError):
+            endpoint = None
+    endpoint = endpoint or ""
+    raw_console = app_config.get("console")
+    console = raw_console if isinstance(raw_console, Mapping) else {}
+    try:
+        mode = reasoning_mode_setting(
+            console,
+            provider=execution,
+            endpoint=endpoint,
+            model=model,
+        )
+        key = reasoning_override_key(execution, endpoint, model)
+    except ValueError:
+        return None
+    overrides = console.get("reasoning_native_tool_overrides", {})
+    native_tools = bool(
+        isinstance(overrides, Mapping) and overrides.get(key) is True
+    )
+    return resolve_reasoning_policy(mode, template=None, native_tools=native_tools)
 
 
 def resolve_preset_fallback_targets(

@@ -55,6 +55,7 @@ ROW_IDS = {
     "Sources": "console-inspector-sources",
     "Tools": "console-inspector-tools",
     "MCP": "console-inspector-mcp",
+    "Sub-agents": "console-inspector-subagents",
     "RAG/source": "console-inspector-rag-source",
     "Evidence": "console-inspector-evidence",
     "Authority": "console-inspector-authority",
@@ -101,7 +102,7 @@ ROW_GROUPS = (
         # "Sources" is the pre-TASK-24610 alias for "Retrieval"; see ROW_IDS.
         ("Retrieval", "Sources", "RAG/source", "Evidence", "Authority"),
     ),
-    ("Tools", "console-inspector-tools-heading", ("Tools", "MCP")),
+    ("Tools", "console-inspector-tools-heading", ("Tools", "MCP", "Sub-agents")),
     ("Approvals", "console-inspector-approvals-heading", ("Approvals",)),
     ("Artifacts", "console-inspector-artifacts-heading", ("Artifacts",)),
     (

@@ -806,6 +806,19 @@ Button.settings-category-group-toggle:focus {
     margin: $ds-space-0;
 }
 
+/* Keep the preset list bounded on short terminals (80x24) so the scrollable
+   routing & preset form retains usable rows. */
+#agents-definition-list {
+    height: auto;
+    max-height: $ds-size-4;
+    min-height: $ds-size-1;
+}
+
+#agents-form {
+    height: 1fr;
+    min-height: $ds-size-5;
+}
+
 /* TextArea's border consumes two rows. Keep at least one painted content row
    when the preset row joins this scrollable form. */
 #agents-form .agents-area {

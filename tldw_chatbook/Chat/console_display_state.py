@@ -252,6 +252,107 @@ def _mcp_inspector_row(
     return None
 
 
+def _coerce_config_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        norm = value.strip().lower()
+        if norm in {"true", "1", "yes", "on"}:
+            return True
+        if norm in {"false", "0", "no", "off", ""}:
+            return False
+    return default
+
+
+def subagent_routing_inspector_summary(
+    app_config: Any,
+) -> tuple[str | None, str]:
+    """Derive a concise pre-send Sub-agents row ``(value, status)`` from ``app_config``.
+
+    Pure and import-free so it stays off the Console boot-budget ratchet and
+    performs zero disk or DB I/O. Returns ``(None, "ready")`` on stock chats
+    where neither Full agent tools nor sub-agent routing is configured.
+    """
+    if not isinstance(app_config, Mapping) or not app_config:
+        return None, "ready"
+    tools_cfg = app_config.get("tools")
+    agents_cfg = app_config.get("agents")
+    console_cfg = app_config.get("console")
+    tools_map = tools_cfg if isinstance(tools_cfg, Mapping) else {}
+    agents_map = agents_cfg if isinstance(agents_cfg, Mapping) else {}
+    console_map = console_cfg if isinstance(console_cfg, Mapping) else {}
+
+    full_tools = _coerce_config_bool(
+        tools_map.get("full_agent_tools_enabled"), False
+    )
+    default_provider = str(agents_map.get("subagent_default_provider") or "").strip()
+    default_model = str(agents_map.get("subagent_default_model") or "").strip()
+    override_enabled = _coerce_config_bool(
+        agents_map.get("spawn_override_enabled"), False
+    )
+    raw_max_subagents = console_map.get("agent_max_subagents", 2)
+    try:
+        max_subagents = (
+            int(raw_max_subagents)
+            if not isinstance(raw_max_subagents, bool)
+            else 2
+        )
+    except (TypeError, ValueError):
+        max_subagents = 2
+
+    has_routing = bool(default_provider or default_model or override_enabled)
+    if not has_routing and not full_tools:
+        return None, "ready"
+
+    target = ""
+    if default_provider:
+        provider_label = default_provider
+        resolved_model = default_model
+        if default_provider.startswith("custom-ep:"):
+            slug = default_provider[len("custom-ep:") :]
+            custom_eps = app_config.get("custom_endpoints")
+            entry = (
+                custom_eps.get(slug) if isinstance(custom_eps, Mapping) else None
+            )
+            if isinstance(entry, Mapping):
+                display = str(entry.get("display_name") or "").strip()
+                if display:
+                    provider_label = display
+        elif not resolved_model:
+            api_settings = app_config.get("api_settings")
+            if isinstance(api_settings, Mapping):
+                section = api_settings.get(default_provider)
+                if not isinstance(section, Mapping) and default_provider == "mlx_lm":
+                    section = api_settings.get("local_mlx_lm")
+                if isinstance(section, Mapping):
+                    resolved_model = str(section.get("model") or "").strip()
+        target = (
+            f"{provider_label} · {resolved_model}"
+            if resolved_model
+            else provider_label
+        )
+
+    if not full_tools:
+        suffix = (
+            f" · → {target}"
+            if target
+            else (" · ad-hoc" if override_enabled else "")
+        )
+        return f"Off (enable Full agent tools){suffix}", "blocked"
+
+    if max_subagents <= 0:
+        return "Disabled (0 helpers/run)", "blocked"
+
+    if target:
+        suffix = " · ad-hoc" if override_enabled else ""
+        return f"→ {target}{suffix}", "ready"
+    if override_enabled:
+        return "Inherit chat · ad-hoc on", "ready"
+    if default_model:
+        return f"Inherit provider · {default_model}", "ready"
+    return "Inherit chat model", "ready"
+
+
 #: TASK-33625.1: the send control's queue-state labels (the prompt-queue
 #: presentation's vocabulary). While a run owns the slot the reason strip
 #: names these states instead of blaming provider setup or saying "Send".
@@ -1880,6 +1981,8 @@ class ConsoleInspectorState:
         mcp_tool_count: int | None = None,
         mcp_not_connected_count: int = 0,
         mcp_unavailable_reason: str = "",
+        subagent_routing_summary: Any = None,
+        subagent_routing_status: Any = "ready",
         can_save_chatbook: bool = False,
         scope_item_count: int | None = None,
         run_active: bool = False,
@@ -2046,6 +2149,15 @@ class ConsoleInspectorState:
         )
         if mcp_row is not None:
             rows.append(mcp_row)
+        subagent_summary = _clean(subagent_routing_summary, "")
+        if subagent_summary:
+            rows.append(
+                ConsoleDisplayRow(
+                    "Sub-agents",
+                    subagent_summary,
+                    status=_clean(subagent_routing_status, "ready"),
+                )
+            )
         if _clean(evidence_summary, ""):
             rows.append(
                 ConsoleDisplayRow(

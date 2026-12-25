@@ -74,6 +74,12 @@ class WorkflowsScreen(BaseAppScreen):
                 "Workflows · Local authoring", id="workflows-title", markup=False
             )
             yield Static(
+                "Local procedure authoring — for Console phased workflows "
+                "(cloud planner + local workers), use Ctrl+P → Console: New workflow…",
+                id="workflows-scope-hint",
+                markup=False,
+            )
+            yield Static(
                 "Loading local definitions…"
                 if self.controller
                 else "Not ready · authoring owner unavailable",

@@ -17,7 +17,7 @@ import re
 import threading
 import time
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from concurrent import futures as _futures
 from concurrent.futures import Future as Future
 from datetime import datetime, timezone
@@ -64,8 +64,12 @@ from tldw_chatbook.Chat.custom_endpoint_registry import (
     entry_for,
     split_custom_endpoint_id,
 )
-from tldw_chatbook.Chat.console_provider_support import GENERATION_FIELD_REQUEST_KEYS  # noqa: F401 - lazy request helper compatibility seam
+from tldw_chatbook.Chat.console_provider_support import (
+    GENERATION_FIELD_REQUEST_KEYS,  # noqa: F401 - lazy request helper compatibility seam
+    resolve_console_provider_identity,
+)
 from tldw_chatbook.Chat.provider_readiness import provider_config_key
+from tldw_chatbook.provider_registry import RECORDS_BY_KEY
 from tldw_chatbook.Chat.trajectory import contains_local_path, redact_local_paths
 from tldw_chatbook.Provider_Contract.sampling_params import (
     params_to_dict as params_to_dict,
@@ -152,6 +156,7 @@ from .agent_routing import (
     # Same-package private reuse (precedent: `_setting` from .run_log): the
     # configured-model lookup must NOT grow a third copy here.
     _configured_model_for,
+    allowlist_matches,
     load_agents_routing_config,
     resolve_spawn_target,
 )
@@ -187,7 +192,11 @@ from .run_context import (
     use_tool_call_id,  # noqa: F401 - lazy request helper compatibility seam
 )
 from .run_log import _setting
-from tldw_chatbook.config import coerce_bool_setting, coerce_int_setting
+from tldw_chatbook.config import (
+    SHIPPED_SAMPLE_MODEL_IDS,
+    coerce_bool_setting,
+    coerce_int_setting,
+)
 from .run_log_eviction import (
     DEFAULT_MIN_RECENT_ROUNDS,
     RUN_LOG_EVICT_ENABLED_KEY,
@@ -649,6 +658,103 @@ def append_personal_context(system_content: str, block: str) -> str:
     return f"{system_content}\n\n{block}"
 
 
+MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER = 16
+
+
+def _saved_provider_models_for(
+    app_config: Mapping[str, Any],
+    provider: str,
+) -> tuple[str, ...]:
+    """Return saved model ids for a non-custom-ep provider from ``[providers]``.
+
+    Resolves ``provider`` against ``app_config["providers"]`` using the
+    registry record's canonical ``config_key`` first, then provider/record
+    identities and case-insensitive / normalized key matches, deduplicated
+    in order and excluding shipped placeholder sample ids.
+    """
+    providers_table = app_config.get("providers")
+    if not isinstance(providers_table, Mapping) or not providers_table:
+        return ()
+
+    provider_stripped = provider.strip()
+    if not provider_stripped:
+        return ()
+
+    normalized = provider_config_key(provider_stripped)
+    record = (
+        RECORDS_BY_KEY.get(provider_stripped)
+        or RECORDS_BY_KEY.get(provider_stripped.lower())
+        or RECORDS_BY_KEY.get(normalized)
+    )
+    if record is None:
+        exec_key = resolve_console_provider_identity(provider_stripped).execution_key
+        record = RECORDS_BY_KEY.get(exec_key)
+
+    exact_keys: list[str] = []
+    match_tokens: set[str] = {tok for tok in (provider_stripped.lower(), normalized) if tok}
+    if record is not None:
+        for candidate_key in (
+            record.config_key,
+            provider_stripped,
+            record.key,
+            record.display_name,
+        ):
+            if candidate_key and candidate_key not in exact_keys:
+                exact_keys.append(candidate_key)
+        match_tokens.update(
+            tok
+            for tok in (
+                record.config_key.lower(),
+                record.key.lower(),
+                record.display_name.lower(),
+                provider_config_key(record.config_key),
+                provider_config_key(record.key),
+            )
+            if tok
+        )
+    else:
+        exact_keys.append(provider_stripped)
+
+    matched_table_keys: list[Any] = []
+    seen_table_keys: set[Any] = set()
+    for key in exact_keys:
+        if key in providers_table and key not in seen_table_keys:
+            seen_table_keys.add(key)
+            matched_table_keys.append(key)
+    for table_key in providers_table:
+        if table_key in seen_table_keys or not isinstance(table_key, str):
+            continue
+        table_key_stripped = table_key.strip()
+        if not table_key_stripped:
+            continue
+        if (
+            table_key_stripped.lower() in match_tokens
+            or provider_config_key(table_key_stripped) in match_tokens
+        ):
+            seen_table_keys.add(table_key)
+            matched_table_keys.append(table_key)
+
+    models: list[str] = []
+    seen_models: set[str] = set()
+    for table_key in matched_table_keys:
+        raw_models = providers_table.get(table_key)
+        if not isinstance(raw_models, Sequence) or isinstance(raw_models, (str, bytes)):
+            continue
+        for item in raw_models:
+            if not isinstance(item, str):
+                continue
+            model_name = item.strip()
+            if (
+                not model_name
+                or model_name in SHIPPED_SAMPLE_MODEL_IDS
+                or model_name in seen_models
+            ):
+                continue
+            seen_models.add(model_name)
+            models.append(model_name)
+    return tuple(models)
+
+
 def spawn_override_targets(
     app_config: Mapping[str, Any],
     routing: AgentsRoutingConfig,
@@ -665,8 +771,11 @@ def spawn_override_targets(
     provider listed twice appears once, in first-allowlist order. A
     ``custom-ep:<slug>`` provider contributes its registry entry's
     ``models`` (empty when the slug is unknown); any other provider
-    contributes its single configured model from ``api_settings`` when one
-    is set.
+    contributes its configured model from ``api_settings`` first (when set)
+    followed by any saved models for that provider in ``[providers]``.
+    Candidate models are deduplicated (preserving order), filtered against
+    ``allowlist_matches`` so disallowed models are never advertised, and
+    capped at :data:`MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER`.
 
     Args:
         app_config: The app-config mapping (``AgentService._app_config``).
@@ -677,19 +786,37 @@ def spawn_override_targets(
         allowlist is empty.
     """
     targets: list[tuple[str, tuple[str, ...]]] = []
-    seen: set[str] = set()
+    seen_providers: set[str] = set()
     for allowlist_entry in routing.spawn_override_allowlist:
         provider = allowlist_entry.partition("/")[0]
-        if not provider or provider in seen:
+        if not provider or provider in seen_providers:
             continue
-        seen.add(provider)
+        seen_providers.add(provider)
         if split_custom_endpoint_id(provider):
             registry_entry = entry_for(app_config, provider)
-            models = registry_entry.models if registry_entry is not None else ()
+            candidates: Sequence[str] = (
+                registry_entry.models if registry_entry is not None else ()
+            )
         else:
-            configured = _configured_model_for(app_config, provider)
-            models = (configured,) if configured else ()
-        targets.append((provider, tuple(models)))
+            configured = _configured_model_for(app_config, provider).strip()
+            saved = _saved_provider_models_for(app_config, provider)
+            candidates = (configured, *saved) if configured else saved
+
+        allowed_models: list[str] = []
+        seen_models: set[str] = set()
+        for raw_model in candidates:
+            if not isinstance(raw_model, str):
+                continue
+            model = raw_model.strip()
+            if not model or model in seen_models:
+                continue
+            if not allowlist_matches(routing.spawn_override_allowlist, provider, model):
+                continue
+            seen_models.add(model)
+            allowed_models.append(model)
+            if len(allowed_models) >= MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER:
+                break
+        targets.append((provider, tuple(allowed_models)))
     return tuple(targets)
 
 

@@ -52,6 +52,7 @@ EXPECTED_ROW_OWNERS = {
     "Authority": "Source Readiness",
     "Tools": "Tools",
     "MCP": "Tools",
+    "Sub-agents": "Tools",
     "Approvals": "Approvals",
     "Artifacts": "Artifacts",
     "Selected conversation": "Selected Conversation",
@@ -60,6 +61,7 @@ EXPECTED_ROW_OWNERS = {
     "Resume state": "Selected Conversation",
     "Prefill (next send only)": "Selected Conversation",
     "Prefill (pinned)": "Selected Conversation",
+    "Reasoning prefill": "Selected Conversation",
     "Session provider": "Session Defaults",
     "Session model": "Session Defaults",
     "Session endpoint": "Session Defaults",
@@ -1500,3 +1502,77 @@ async def test_dictionary_and_world_book_rows_normalize_their_status_class():
                 f"{row.id} mounted {attached}, outside the closed vocabulary "
                 f"{INSPECTOR_ROW_STATUS_CLASSES}"
             )
+
+
+def test_subagent_routing_inspector_summary_covers_all_states():
+    from tldw_chatbook.Chat.console_display_state import (
+        subagent_routing_inspector_summary,
+    )
+
+    # Stock chat with neither Full agent tools nor routing: omit row.
+    assert subagent_routing_inspector_summary({}) == (None, "ready")
+    assert subagent_routing_inspector_summary(
+        {"tools": {"full_agent_tools_enabled": False}, "agents": {}}
+    ) == (None, "ready")
+
+    # Routing configured while Full agent tools is still off: blocked warning!
+    summary, status = subagent_routing_inspector_summary(
+        {
+            "tools": {"full_agent_tools_enabled": False},
+            "agents": {
+                "subagent_default_provider": "llama_cpp",
+                "subagent_default_model": "qwen3-32b",
+            },
+        }
+    )
+    assert status == "blocked"
+    assert "Full agent tools" in summary
+    assert "llama_cpp · qwen3-32b" in summary
+
+    # Full agent tools on + local routing + ad-hoc override enabled: ready!
+    summary, status = subagent_routing_inspector_summary(
+        {
+            "tools": {"full_agent_tools_enabled": True},
+            "agents": {
+                "subagent_default_provider": "custom-ep:local-coder",
+                "subagent_default_model": "qwen3-coder-30b",
+                "spawn_override_enabled": True,
+            },
+            "custom_endpoints": {
+                "local-coder": {"display_name": "Local Coder"},
+            },
+        }
+    )
+    assert status == "ready"
+    assert summary == "→ Local Coder · qwen3-coder-30b · ad-hoc"
+
+    # Full agent tools on + agent_max_subagents == 0: blocked!
+    summary, status = subagent_routing_inspector_summary(
+        {
+            "tools": {"full_agent_tools_enabled": True},
+            "console": {"agent_max_subagents": 0},
+        }
+    )
+    assert status == "blocked"
+    assert "0 helpers/run" in summary
+
+    # Full agent tools on + no routing override: inherit chat model.
+    assert subagent_routing_inspector_summary(
+        {"tools": {"full_agent_tools_enabled": True}}
+    ) == ("Inherit chat model", "ready")
+
+
+@pytest.mark.asyncio
+async def test_console_run_inspector_renders_subagent_routing_row_under_tools():
+    state = ConsoleInspectorState.from_values(
+        provider_label="Anthropic",
+        model_label="claude-opus-5-5",
+        subagent_routing_summary="→ llama_cpp · qwen3-32b · ad-hoc",
+        subagent_routing_status="ready",
+    )
+    async with InspectorHarness(state).run_test(size=(100, 40)) as pilot:
+        await pilot.pause()
+        inspector = pilot.app.query_one("#inspector", ConsoleRunInspector)
+        row = inspector.query_one("#console-inspector-subagents", Static)
+        assert "Sub-agents: → llama_cpp · qwen3-32b · ad-hoc" in str(row.renderable)
+        assert row.has_class("console-inspector-row-ready")

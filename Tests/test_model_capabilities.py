@@ -590,6 +590,63 @@ def test_add_model_capability_refreshes_cached_is_vision_capable():
     assert caps.is_vision_capable(provider, model) is True
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        "gemini-2.5-pro",
+        "gemini-2.5-flash",
+        "gemini-2.5-pro-preview-05-06",
+        "gemini-3-pro",
+        "gemini-3.0-flash",
+        "gemini-3",
+        "gemini-neon",
+        "gemini_neon",
+        "gemini.neon",
+        "gemini-neon-preview",
+    ],
+)
+def test_google_modern_gemini_and_neon_vision_and_context_window(model):
+    caps = ModelCapabilities({})
+    assert caps.is_vision_capable("Google", model) is True
+    assert caps.is_vision_capable("google", model) is True
+    assert caps.get_context_window("Google", model) == 1048576
+    assert caps.get_context_window("google", model) == 1048576
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "claude-opus-5-5",
+        "claude-opus-5",
+        "claude-sonnet-5",
+        "claude-sonnet-5-5",
+        "claude-haiku-5-5",
+        "claude-fable-5",
+        "claude-mythos-5",
+    ],
+)
+def test_anthropic_claude_5_series_vision_and_context_window(model):
+    caps = ModelCapabilities({})
+    assert caps.is_vision_capable("Anthropic", model) is True
+    assert caps.is_vision_capable("anthropic", model) is True
+    assert caps.get_context_window("Anthropic", model) == 200000
+    assert caps.get_context_window("anthropic", model) == 200000
+
+
+def test_anthropic_opus_5_5_request_capability_predicates():
+    from tldw_chatbook.model_capabilities import (
+        anthropic_model_rejects_disabled_thinking,
+        anthropic_model_rejects_fixed_thinking_budget,
+        anthropic_model_rejects_sampling_params,
+        anthropic_model_thinks_by_default,
+    )
+
+    assert anthropic_model_rejects_sampling_params("claude-opus-5-5") is True
+    assert anthropic_model_rejects_fixed_thinking_budget("claude-opus-5-5") is True
+    assert anthropic_model_thinks_by_default("claude-opus-5-5") is True
+    assert anthropic_model_rejects_disabled_thinking("claude-opus-5-5") is False
+
+
 #
 # End of test_model_capabilities.py
 #######################################################################################################################
