@@ -159,7 +159,7 @@ def test_actual_bound_config_capture_names_forward_one_budget(
     finally:
         custody.retire()
     assert not custody.fds and native._remaining == 16 * 1024**2
-    assert budget._remaining < 4 * 1024**3 - 512
+    assert budget._remaining < 16 * 1024**3 - 512
 
 
 def test_complete_samira_reuses_registered_names_with_ordinary_budget(

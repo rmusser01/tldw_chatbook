@@ -560,11 +560,34 @@ consolidation accepts only those older versions. Every other database of the
 backup is upgraded as usual. Two current databases of one kind with different
 schema versions still stop a backup.
 
-Two limits remain after a restore. The files of legacy runs are restored for
-review and not to their old folder, so consolidation accepts the restored history
-only while the original run folders still exist, not on another computer. And
-**Review later rollback** refuses a replacement that restored run files or created
-the `mobile` folder; the safety copy itself is kept.
+The files of legacy runs come back in a review folder: `inert` in the restored
+profile, or a folder named `inert-…` in the setup folder of a replacement. The
+legacy databases still name the folders of the original computer, and those names
+are not changed. For a restored profile, preview, backup and consolidation use the
+record of the restore to find the review folders, and ignore the old names even if
+such a folder exists. This works on another computer without the original folders,
+and also after a later replacement of other data or one that was undone. Keep the
+review folders until the history is consolidated. If one of their files is gone, or
+if the backup or the restore did not include every run file, preview reports
+`mobile_missing_file_dependency`. Restore the complete backup again as an isolated
+profile in that case.
+
+An isolated restore never installs the key that protects citation records. Legacy or
+current chats that already have citation records made with that key are therefore
+refused when the consolidation starts. History without citation records is not
+affected.
+
+The same history is imported only once, also after a restore. Each import leaves
+receipts with the original record IDs in the profile databases, and a backup
+includes them. When a selected destination already has a receipt for any legacy
+conversation, note, workspace or run, preview reports
+`mobile_source_already_imported` and nothing is imported. The imported copy is in
+that destination, unless you deleted it there. History that an older version added
+to the legacy folder after the import is not imported either; it stays in the
+legacy folder.
+
+One limit remains: **Review later rollback** refuses a replacement that restored run
+files or created the `mobile` folder; the safety copy itself is kept.
 
 ### Pre-write refusals and imported history quarantine
 
@@ -617,7 +640,7 @@ retains displaced current objects, and leaves legacy source files untouched.
 After committed cutover, restoring a retained canonical copy uses a fresh native
 replacement review and Safety Copy.
 
-Public start and recovery share a fixed 4 GiB cumulative materialization
+Public start and recovery share a fixed 16 GiB cumulative materialization
 allowance coupled to the native 16 MiB proof allowance, and ordinary post-cutover
 checks (`require_mobile_cutover`) use a 64 MiB allowance with live read-only
 SQLite transactions so concurrent `--serve` writes do not block cutover

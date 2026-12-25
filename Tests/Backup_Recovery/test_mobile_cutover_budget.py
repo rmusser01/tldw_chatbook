@@ -15,7 +15,7 @@ def test_cutover_issuer_is_fixed_and_cannot_change_existing_defaults():
     assert type(budget) is accounting._TraceReadBudget
     assert budget._parent is None
     assert budget._remaining == 64 * 1024**2 - 512
-    assert before == (16 * 1024**2, 4 * 1024**3 - 512, 16 * 1024**2)
+    assert before == (16 * 1024**2, 16 * 1024**3 - 512, 16 * 1024**2)
     assert (ordinary._remaining, aggregate._remaining, native._remaining) == before
     assert accounting._mobile_budget_pair(aggregate, native)
     assert not inspect.signature(accounting._mobile_cutover_budget).parameters

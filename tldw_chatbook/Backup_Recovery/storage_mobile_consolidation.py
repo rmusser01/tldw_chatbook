@@ -291,6 +291,7 @@ def _prepare_mobile_consolidation(
             source,
             review_destination=False,
             _read_budget=coordinator,
+            _selector=selectors[0],
         )
     if preview.issues or preview.source_fingerprint != source_fingerprint:
         raise ValueError("mobile_source_changed")

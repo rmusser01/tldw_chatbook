@@ -208,7 +208,7 @@ this boundary; populated and no-data qualification are reported separately.
 
 ## Mobile operation and native proof limits
 
-Current production local mobile start or recovery has one fixed 4 GiB cumulative
+Current production local mobile start or recovery has one fixed 16 GiB cumulative
 representation allowance for the complete operator workflow. Its original native
 retained-history/input/proof work still shares a separate 16 MiB sub-bound; those
 charges also consume the operation allowance. This is neither a per-file limit nor

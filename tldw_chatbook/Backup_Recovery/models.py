@@ -275,7 +275,7 @@ def _mobile_operation_budgets():
     session, path, owner, or captured-input authority.
     """
     aggregate = _TraceReadBudget()
-    aggregate._remaining = 4 * 1024**3
+    aggregate._remaining = 16 * 1024**3
     aggregate.reserve(512)
     native = _TraceReadBudget()
     native._parent = aggregate

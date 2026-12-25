@@ -141,6 +141,10 @@ class _RunLogs(_RawDeclaration):
             raise ValueError("mobile_runs_selector_scope_required")
         if native is not None:
             reserve(4096)
+        if stores is not None and stores["db.agent_runs"].status == "included":
+            restored = self._restored(config, context, stores["db.agent_runs"])
+            if restored is not None:
+                return restored
         script_output = default_script_output_root(config)
         configured = setting(config, "tools", "file_sandbox_root")
         # Reviewed stores name their own folder; a user name cannot rebuild it.
@@ -393,6 +397,57 @@ class _RunLogs(_RawDeclaration):
                     (unused_runs.logical_id,),
                 )
             )
+        return tuple(result)
+
+    def _restored(self, config, context, runs):
+        """Return the legacy run files where a restore put them, else ``None``.
+
+        The database still names the original computer's folders, so for a restored
+        profile none of its paths is followed (ADR-434).
+        """
+        from tldw_chatbook.Backup_Recovery.mobile_preview_budget import table_cost
+        from tldw_chatbook.Backup_Recovery.mobile_restored_run_files import (
+            restored_run_roots,
+        )
+        from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+
+        try:
+            roots = restored_run_roots(context.config_path, runs.path)
+            if roots is None:
+                return None
+            with closing(
+                connect_private_sqlite(
+                    "recovery.operations.agent_logs", runs.path, read_only=True
+                )
+            ) as connection:
+                connection.execute("PRAGMA trusted_schema=OFF")
+                table_cost(connection, "agent_runs", ("id",))
+                known = {
+                    row[0] for row in connection.execute("SELECT id FROM agent_runs")
+                }
+        except _TraceReadLimit:
+            raise
+        except (OSError, ValueError, RuntimeError, sqlite3.Error):
+            return (
+                StorageItem(
+                    self.owner_id,
+                    storage_logical_id(context, self.owner_id, "legacy-restored"),
+                    None,
+                    "unavailable",
+                    (runs.logical_id,),
+                ),
+            )
+        result = []
+        for root in roots:
+            group = self._tree(config, root)
+            # A folder without any of these runs belongs to the current databases.
+            if any(
+                part in known
+                for item in group
+                if item.metadata is not None
+                for part in Path(item.metadata.relative_path).parts[:2]
+            ):
+                result.extend(group)
         return tuple(result)
 
 

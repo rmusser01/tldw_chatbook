@@ -1149,7 +1149,13 @@ def validate_citation_coverage(staging, payloads, records, *, _mobile_partition=
             if _check(source, installed, installed.schema_policy(), restrictions)[0]:
                 raise ValueError("unsupported_credential_schema")
             for key_id in _citation_context_values(source):
-                if key_id == RECOVERY_SETUP_REQUIRED and _mobile_partition is not None:
+                # Every isolated restore excludes this key. Its absence matters only
+                # to history that was fingerprinted with it (ADR-434).
+                if (
+                    key_id == RECOVERY_SETUP_REQUIRED
+                    and _mobile_partition is not None
+                    and not _unused_citation_reference(source, key_id)
+                ):
                     raise ValueError("credential_material_excluded")
                 if (
                     key_id == RECOVERY_SETUP_REQUIRED
