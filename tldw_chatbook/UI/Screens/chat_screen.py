@@ -3029,11 +3029,18 @@ class ChatScreen(BaseAppScreen):
         controller = self._ensure_console_chat_controller()
         store = self._ensure_console_chat_store()
         draft = suspended_draft  # identity checks below keep the original
+        session_id = transfer.origin.session_id if transfer else store.active_session_id
+        if session_id is None:
+            return False
+        origin = transfer.origin if transfer else store.capture_console_settings_origin(session_id)
+        # TASK-48907: first, so what follows reads the chat as preparation left it.
+        prepared_context = await spend.prepare_console_settings_context(
+            self, controller, store, session_id, origin,
+            max_age=CONSOLE_SETTINGS_ESTIMATE_TTL_SECONDS, hold_settings=bool(transfer),
+        )
+        if prepared_context is None:
+            return False
         if transfer is None:
-            session_id = store.active_session_id
-            if session_id is None:
-                return False
-            origin = store.capture_console_settings_origin(session_id)
             settings = (
                 suspended_draft.settings
                 if suspended_draft is not None
@@ -3049,8 +3056,6 @@ class ChatScreen(BaseAppScreen):
                 exposed_fields=FULL_MODEL_DEFAULT_FIELDS,
             )
         else:
-            origin = transfer.origin
-            session_id = origin.session_id
             settings = transfer.draft.settings
             initial_draft = transfer.draft
         try:
@@ -3063,12 +3068,6 @@ class ChatScreen(BaseAppScreen):
             active_model = suspended_draft.provider_model_drafts.get(
                 active_provider, active_model
             )
-        prepared_context = await spend.prepare_console_settings_context(
-            self, controller, store, session_id, origin,
-            max_age=CONSOLE_SETTINGS_ESTIMATE_TTL_SECONDS,
-        )
-        if prepared_context is None:
-            return False
         # TASK-36534: one read of the chat, after preparation, is what a
         # suspended draft's untouched fields follow and its pair is kept with.
         committed = store.session_settings(session_id)
@@ -3091,7 +3090,7 @@ class ChatScreen(BaseAppScreen):
                 )
             # TASK-35190: and the chat's own pair.
             initial_draft = remember_session_pair(initial_draft, committed)
-        effective_thinking_policy, context_owner_current = prepared_context
+        effective_thinking_policy, context_owner_current, inputs = prepared_context
         context_estimate = self._context_spend._console_settings_context_estimate_for_session(
             session_id,
             settings=settings,
@@ -3101,6 +3100,7 @@ class ChatScreen(BaseAppScreen):
             estimate=context_estimate,
             settings=settings,
             thinking_history_effective_policy=effective_thinking_policy,
+            inputs=inputs,
         )
         providers_models = await self._providers_models_for_console_settings(
             active_provider,

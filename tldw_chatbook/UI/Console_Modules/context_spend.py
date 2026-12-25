@@ -721,8 +721,13 @@ class ConsoleContextSpendController:
         estimate: ConsoleSettingsContextEstimate | None = None,
         settings: ConsoleSessionSettings | None = None,
         thinking_history_effective_policy: str | None = None,
+        inputs: tuple | None = None,
     ) -> ConsoleContextControlState:
-        """Build context controls from one captured session binding."""
+        """Build context controls from one captured session binding.
+
+        ``inputs``: context inputs the caller has just read. The estimate folds a
+        stream's pending text, which makes the shared read look stale.
+        """
         store = self._ensure_console_chat_store()
         settings = settings or store.session_settings(session_id)
         if settings is None:
@@ -736,7 +741,7 @@ class ConsoleContextSpendController:
         memory = None
         controller = self._ensure_console_chat_controller()
         try:
-            overrides, global_overrides, memory = self._context_inputs(
+            overrides, global_overrides, memory = inputs or self._context_inputs(
                 controller, session_id
             )
         except (KeyError, ValueError):

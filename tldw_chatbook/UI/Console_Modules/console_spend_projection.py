@@ -1659,6 +1659,7 @@ class ConsoleContextReadSnapshot:
         )
 
     def _key(self, controller: Any, session_id: str) -> tuple | None:
+        """Repaint token first, config last: an explicit open slices them off."""
         if self._closed(controller):
             return None
         try:
@@ -1677,6 +1678,7 @@ class ConsoleContextReadSnapshot:
                 )
             )
             return (
+                store.display_projection_revision(session_id),
                 controller,
                 store,
                 getattr(store, "persistence", None),
@@ -1693,12 +1695,11 @@ class ConsoleContextReadSnapshot:
                 dependency,
                 owner.context_policy_overrides,
                 store.payload_revision(session_id),
-                store.display_projection_revision(session_id),
                 store.conversation_context_epoch(session_id),
                 store.session_settings_revision(session_id),
                 store.session_context_summary(session_id),
-                self.config_projection._key() if self.config_projection else None,
                 _context_presentation_source_key(controller),
+                self.config_projection._key() if self.config_projection else None,
             )
         except (AttributeError, KeyError, StopIteration):
             return None
@@ -1772,10 +1773,17 @@ class ConsoleContextReadSnapshot:
                 value = await read(session_id)
         except Exception:  # noqa: BLE001 - the existing live reader owns error policy.
             return False
-        if key is None or key != self._cache_key(controller, session_id):
+        now = self._cache_key(controller, session_id)
+        if now is None or key[1:] != now[1:]:
             return False
-        self.key, self.value = key, value
-        self.at = time.monotonic()
+        if repainted := key[0] != now[0]:
+            # TASK-48907: a streamed chunk or a sync's refresh repaints the chat
+            # under most reads. The user's own open keeps the read, due again at
+            # once; passive display readers refuse it and ask again.
+            if retry_busy_if_current is None or not retry_busy_if_current():
+                return False
+        self.key, self.value = now, value
+        self.at = float("-inf") if repainted else time.monotonic()
         return True
 
     def inputs(self, controller: Any, session_id: str) -> tuple:
@@ -1883,55 +1891,95 @@ def console_transcript_context_inputs(
 
 async def prepare_console_settings_context(
     screen: Any, controller: Any, store: Any, session_id: str, origin: Any,
-    *, max_age: float,
-) -> tuple[Any, Callable[[], bool]] | None:
-    """Warm explicit settings presentation for the exact captured chat owner."""
+    *, max_age: float, hold_settings: bool = False,
+) -> tuple[Any, Callable[[], bool], tuple | None] | None:
+    """Warm explicit settings presentation for the exact captured chat owner.
+
+    A change to the same chat meanwhile (a saved default it takes, a reply's
+    message) is read again rather than dropping the user's open (TASK-48907).
+
+    Args:
+        screen: The Console screen that opens Chat settings.
+        controller: The chat controller the open started with.
+        store: The chat store the open started with.
+        session_id: The chat whose settings open.
+        origin: That chat's binding when the open started.
+        max_age: Seconds a warmed context read stays usable.
+        hold_settings: Refuse once the chat's own settings change, for a draft
+            that was made on them.
+
+    Returns:
+        The effective thinking policy, a check that the chat is still as it was
+        read, and the context inputs read (``None`` without a reader); or
+        ``None`` when the open must not continue.
+    """
     reader = (
         ConsoleContextReadSnapshot.for_screen(screen, max_age=max_age)
         if callable(getattr(controller, "context_control_presentation_inputs", None))
         else None
     )
-    key = reader._key(controller, session_id) if reader is not None else None
+    active = store.active_session_id
+    held = key = policy = None
 
-    def current() -> bool:
+    def chat_key() -> tuple | None:
+        """The chat without repaints or config, neither of which is a new owner."""
+        if reader is None:
+            return ()
+        chat = reader._key(controller, session_id)
+        # The path too: a rolled-back message leaves it with no payload change.
+        return chat and (*chat[1:-1], *store.active_path_message_ids(session_id))
+
+    def owned() -> bool:
         if (
             getattr(screen, "_closing", False)
             or getattr(controller, "_disposed", False)
             or getattr(_readiness_runtime(screen), "_disposed", False)
             or screen._ensure_console_chat_controller() is not controller
             or screen._ensure_console_chat_store() is not store
-            or (reader is not None and (key is None or reader._key(controller, session_id) != key))
+            or store.active_session_id != active
         ):
             return False
         try:
-            return store.capture_console_settings_origin(session_id) == origin
+            return store.capture_console_settings_origin(session_id) == origin and (
+                held is None or store.session_settings_revision(session_id) == held
+            )
         except KeyError:
             return False
 
-    if not current():
+    def current() -> bool:
+        return owned() and key is not None and chat_key() == key
+
+    if not owned():
         return None
-    try:
-        policy = await controller.effective_thinking_history_policy_for_session(session_id)
-    except KeyError:
-        if not current():
-            return None
-        raise
-    if not current():
-        return None
-    if reader is not None:
-        # A refused read (config busy, expired, or overtaken by a Console sync's
-        # own read) must not drop the user's open while the same chat owns it.
-        for _ in range(SETTINGS_WARM_TRIES):
-            ready = (
-                await reader.warm(controller, session_id, retry_busy_if_current=current)
+    if hold_settings:
+        held = store.session_settings_revision(session_id)
+    # A refused read (config busy, expired, or overtaken by a Console sync's
+    # own read) must not drop the open either while the same chat owns it.
+    for _ in range(SETTINGS_WARM_TRIES):
+        if policy is None or not current():
+            key = chat_key()
+            if not current():
+                return None
+            try:
+                policy = await controller.effective_thinking_history_policy_for_session(
+                    session_id
+                )
+            except KeyError:
+                if current():
+                    raise
+            if not current():
+                continue
+        ready = (
+            reader is None
+            or await (
+                reader.warm(controller, session_id, retry_busy_if_current=current)
                 if type(reader) is ConsoleContextReadSnapshot
-                else await reader.warm(controller, session_id)
+                else reader.warm(controller, session_id)
             )
-            if ready or not current():
-                break
-        if not ready or not current():
-            return None
-    return policy, current
+        )
+        if ready and current():
+            return policy, current, getattr(reader, "value", None)
+    return None
 
 
 def fold_system_prompt(system_prompt: str | None, greeting: str) -> str:
