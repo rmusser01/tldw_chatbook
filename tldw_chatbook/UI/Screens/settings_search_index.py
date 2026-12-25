@@ -320,6 +320,7 @@ def build_field_search_index() -> None:
                 ("settings-hooks-enabled", "Enable Console hooks"),
                 ("settings-hooks-list", "Hook definitions and permissions"),
                 ("settings-hooks-row-enabled", "Enable hook"),
+                ("settings-hooks-name", "Hook display name"),
                 ("settings-hooks-event", "Hook lifecycle event"),
                 ("settings-hooks-command", "Hook command JSON argument array"),
                 ("settings-hooks-matcher", "Hook tool matcher glob"),

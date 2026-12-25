@@ -2032,22 +2032,22 @@ SETTINGS_DOMAIN_CATEGORY_CONTRACTS = (
     SettingsDomainCategoryContract(
         category=SettingsCategoryId.SKILLS,
         title="Skills",
-        owner_destination="Skills",
+        owner_destination="Library ▸ Skills",
         source_of_truth=(
-            "Skills repository",
-            "Skills destination validation and attach paths",
+            "Local skills store (SKILL.md files)",
+            "Library ▸ Skills import, validation, and trust state",
         ),
         rows=(
             (
-                "Skill format",
-                "Skills owns SKILL.md import, validation, and attach behavior",
+                "Skill management",
+                "Create, edit, import, and review skill trust in Library ▸ Skills",
             ),
             (
                 "Settings role",
-                "future defaults can cover trust/display preferences only",
+                "View-only overview here; manage skills directly in Library ▸ Skills",
             ),
         ),
-        follow_up="add Skills defaults after import/attach policy has a persisted source contract.",
+        follow_up="Open Library ▸ Skills to create, edit, import, or review local skills.",
     ),
     SettingsDomainCategoryContract(
         category=SettingsCategoryId.SCHEDULES,
@@ -5625,8 +5625,18 @@ class SettingsScreen(BaseAppScreen):
             return
         try:
             panel = self.query_one(_HOOKS_PANEL_SELECTOR)
+        except QueryError as error:
+            self.app.notify(str(error), severity="error")
+            return
+        try:
             section, legacy_ids = panel.submission()
-        except (QueryError, ValueError) as error:
+        except ValueError as error:
+            message = f"Cannot save: {error}"
+            for status in panel.query("#settings-hooks-status").results(Static):
+                status.update(message)
+            for validation in panel.query("#settings-hooks-validation").results(Static):
+                validation.update(str(error))
+                validation.scroll_visible(animate=False)
             self.app.notify(str(error), severity="error")
             return
         if not panel.draft.is_dirty:
@@ -5670,6 +5680,11 @@ class SettingsScreen(BaseAppScreen):
                     severity="information" if result.caches_reloaded else "warning",
                 )
             except (OSError, ValueError):
+                if panel.is_mounted:
+                    for status in panel.query("#settings-hooks-status").results(Static):
+                        status.update(
+                            "Hooks changed or could not be saved. Revert to reload before retrying."
+                        )
                 self.app.notify(
                     "Hooks changed or could not be saved. Revert to reload before retrying.",
                     severity="error",
@@ -5678,6 +5693,18 @@ class SettingsScreen(BaseAppScreen):
                 self._hooks_saving = False
                 if panel.is_mounted:
                     panel.disabled = False
+                    focused_id = getattr(self.focused, "id", None) or ""
+                    if (
+                        self.focused is None
+                        or focused_id.startswith("nav-")
+                        or panel not in self.focused.ancestors
+                    ):
+                        panel.restore_focus(
+                            "settings-hooks-list",
+                            "settings-hooks-save",
+                            "settings-hooks-add",
+                            "settings-hooks-review",
+                        )
                 self._update_draft_status_widgets(SettingsCategoryId.HOOKS)
 
         self.run_worker(save, group="settings-hooks-save", exclusive=True)
@@ -21905,6 +21932,13 @@ class SettingsScreen(BaseAppScreen):
                 yield from self._render_dreams_controls()
             if category is SettingsCategoryId.GUARDIAN:
                 yield from self._render_guardian_controls()
+            if category is SettingsCategoryId.SKILLS:
+                yield Button(
+                    "Open Library ▸ Skills",
+                    id="settings-open-library-skills",
+                    classes="form-button",
+                    compact=True,
+                )
             yield Static("How this page works", classes="destination-section")
             yield self._detail_row("Owner destination", contract.owner_destination)
             yield self._detail_row(
@@ -24156,6 +24190,11 @@ class SettingsScreen(BaseAppScreen):
     def _open_plugins(self, event: Button.Pressed) -> None:
         event.stop()
         self.post_message(NavigateToScreen("plugins"))
+
+    @on(Button.Pressed, "#settings-open-library-skills")
+    def _open_library_skills(self, event: Button.Pressed) -> None:
+        event.stop()
+        self.post_message(NavigateToScreen("library", {"mode": "skills"}))
 
     def compose_content(self) -> ComposeResult:
         active_summary = self._active_summary()
