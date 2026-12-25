@@ -15,7 +15,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Six tests in `Tests/Backup_Recovery/test_canvas_policy_worker.py` fail in every worktree that uses the main checkout's virtual environment. Their child process imports `tldw_profile_core` from outside the worktree, and the tests' own guard refuses that. CI passes, because it installs from the checkout it tests. The failures look like regressions of whatever branch is being checked, and the other tests that share the runner silently test the wrong copy of the package.
+Six tests in `Tests/Backup_Recovery/test_canvas_policy_worker.py` fail in any checkout whose virtual environment resolves `tldw_profile_core` to a copy elsewhere. That includes every worktree that borrows the main checkout's environment. Their child process imports that other copy, and the tests' own guard refuses that. CI passes, because it installs from the checkout it tests. The failures look like regressions of whatever branch is being checked, and the other tests that share the runner silently test the wrong copy of the package.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -36,9 +36,9 @@ Six tests in `Tests/Backup_Recovery/test_canvas_policy_worker.py` fail in every 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The child process failed on the tests' own guard with `AssertionError: tldw_profile_core`. A worktree borrows the main checkout's virtual environment, which holds its own copy of the core package. Nothing told the child to prefer the worktree's copy.
+The child process failed on the tests' own guard with `AssertionError: tldw_profile_core`. The main checkout's virtual environment, which worktrees borrow, holds its own installed copy of the core package. Nothing told the child to prefer the copy in the checkout.
 
-- `_run_child` in `Tests/Backup_Recovery/test_home_citation_retirement.py` now puts this checkout's `packages/tldw_profile_core/src` first on `PYTHONPATH`. Every test that uses the runner gets it.
+- `_run_child` in `Tests/Backup_Recovery/test_home_citation_retirement.py` now puts this checkout's `packages/tldw_profile_core/src` first on `PYTHONPATH`. Every test that uses the runner gets it. Processes that the product then starts with its own environment (a restart, a profile launch, the `-I` helpers) are not covered.
 - The branch for an installed package still replaces `PYTHONPATH` as a whole, so those runs import the installed copy as before.
 - The guard in `test_canvas_policy_worker.py` is unchanged. No product code changed.
 
