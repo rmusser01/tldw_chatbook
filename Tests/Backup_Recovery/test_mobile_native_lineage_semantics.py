@@ -340,7 +340,7 @@ def _native85_archive_witnesses_canonical_history_and_public_rollback(
         assert report["pairs"] and all(
             p["coupled"]
             and 0 < p["native_remaining"] < 16 * 1024**2
-            and 0 < p["aggregate_remaining"] < 4 * 1024**3
+            and 0 < p["aggregate_remaining"] < 16 * 1024**3
             for p in report["pairs"]
         )
     finally:

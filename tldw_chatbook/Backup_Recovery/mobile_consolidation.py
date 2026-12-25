@@ -34,6 +34,18 @@ LEGACY_STORES = (
 )
 
 
+def legacy_mobile_leaf(logical_id: str, owner_id: str) -> str | None:
+    """Return the fixed legacy file name of this exact declaration, else ``None``.
+
+    Legacy mobile stores share their owner with the profile's current databases,
+    but keep their own location and their own, older schema version.
+    """
+    parts = logical_id.split(":")
+    if parts[:1] + parts[2:] != ["profile", owner_id, "legacy-mobile"]:
+        return None
+    return next((leaf for leaf, owner in LEGACY_STORES if owner == owner_id), None)
+
+
 def require_mobile_cutover(source_dir: Path, stores: CanonicalConsoleStores) -> None:
     """Require observed completed migration to these exact canonical stores.
 
@@ -364,6 +376,9 @@ def _inspect_store(
                 tuple(row)
                 for row in connection.execute("SELECT name FROM agent_definitions")
             )
+        # A supported older destination has no receipts table, so no import either.
+        if not external_references and "mobile_consolidation_batches" in tables:
+            identities.update(_imported_identities(connection, adapter.owner_id))
         # External owner bytes cannot be silently dropped or guessed from locators.
         if external_references and path.name == "chat.db":
             for query in (
@@ -404,6 +419,48 @@ def _inspect_store(
             refs,
             content_digest.hexdigest(),
         )
+
+
+# Import receipts keep the original value of these identities, which two
+# different histories never share. They travel with a backup; the one-time claim
+# beside the source does not (ADR-434).
+_IMPORTED = "imported:"
+_IMPORT_DOMAINS = {
+    "db.chachanotes.primary": (("conversation", "conversations"), ("note", "notes")),
+    "db.workspaces": (("workspace", "workspace_records"),),
+    "db.agent_runs": (("run", "agent_runs"),),
+}
+
+
+def _imported_identities(connection, owner):
+    """Read which original identities this destination has already imported."""
+    from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID
+
+    from .mobile_preview_budget import scalar_cost
+
+    result = {}
+    for domain, table in _IMPORT_DOMAINS[owner]:
+        # SQLite's JSON functions are not allowed on this connection; the fixed
+        # receipt encoding always starts with these characters.
+        beginning = ('{"data":{"domain":"' + domain + '",*',)
+        scalar_cost(connection)
+        count, size = connection.execute(
+            "SELECT count(*),coalesce(sum(length(CAST(mapping_json AS BLOB))),0) "
+            "FROM mobile_consolidation_batches WHERE mapping_json GLOB ?",
+            beginning,
+        ).fetchone()
+        if count > 100_000:
+            raise ValueError("mobile_inventory_limit")
+        reserve(256 + 512 * count + 12 * size)
+        rows = connection.execute(
+            "SELECT mapping_json FROM mobile_consolidation_batches "
+            "WHERE mapping_json GLOB ?",
+            beginning,
+        )
+        result[_IMPORTED + table] = {
+            (json.loads(raw)["data"]["original"],) for (raw,) in rows
+        } - {(DEFAULT_WORKSPACE_ID,)}
+    return result
 
 
 _SOFT_REFERENCES = {
@@ -545,6 +602,7 @@ def _preview(
     _run_names=None,
     _read_budget=None,
     _referenced_out=None,
+    _selector=None,
 ):
     native = _budget_scope()
     if native is not None:
@@ -724,7 +782,7 @@ def _preview(
             )
             if DISCOVERY_CONTEXT_KEY not in file_config:
                 file_config[DISCOVERY_CONTEXT_KEY] = DiscoveryContext(
-                    source_dir.parent / "config.toml",
+                    _selector or source_dir.parent / "config.toml",
                     "mobile-preview",
                     DiscoverySelections(),
                 )
@@ -800,6 +858,9 @@ def _preview(
                     issues.add("mobile_destination_unavailable")
                     continue
                 for table, keys in identities.get(leaf, {}).items():
+                    imported = target_keys.get(_IMPORTED + table, frozenset())
+                    if any(row in imported for row in keys):
+                        issues.add("mobile_source_already_imported")
                     reserve(256 + 64 * (len(keys) + len(target_keys.get(table, ()))))
                     available = set(target_keys.get(table, ()))
                     overlap = tuple(row for row in keys if row in available)
@@ -1009,6 +1070,7 @@ def _preview_selected_mobile(
         source,
         review_destination=review_destination,
         _read_budget=_read_budget,
+        _selector=source_config,
     )
     if _selectors(
         (source_config, target_config),

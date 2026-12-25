@@ -26,7 +26,7 @@ def test_fixed_pair_charges_native_and_aggregate_once():
     aggregate, native = _mobile_operation_budgets()
     assert type(aggregate) is type(native) is _TraceReadBudget
     assert native._remaining == 16 * 1024**2
-    assert 4 * 1024**3 - 1024 <= aggregate._remaining <= 4 * 1024**3
+    assert 16 * 1024**3 - 1024 <= aggregate._remaining <= 16 * 1024**3
     before = aggregate._remaining
     native.reserve(37)
     assert native._remaining == 16 * 1024**2 - 37
@@ -80,7 +80,7 @@ def test_model_issued_pair_retains_legacy_validation_and_atomic_bounds():
     assert legacy._require_mobile_budget_pair((aggregate, native)) is aggregate
     native.reserve(37)
     assert native._remaining == 16 * 1024**2 - 37
-    assert aggregate._remaining == 4 * 1024**3 - 512 - 37
+    assert aggregate._remaining == 16 * 1024**3 - 512 - 37
     forged = models._TraceReadBudget()
     forged._parent = aggregate
     assert not legacy._mobile_budget_pair(aggregate, forged)
@@ -105,7 +105,7 @@ def test_method_patch_at_legacy_class_reaches_model_issued_budget(monkeypatch):
     aggregate, native = models._mobile_operation_budgets()
     native.reserve(11)
     assert calls == [(aggregate, 512), (native, 11)]
-    assert aggregate._remaining == 4 * 1024**3 - 512 - 11
+    assert aggregate._remaining == 16 * 1024**3 - 512 - 11
     assert native._remaining == 16 * 1024**2 - 11
 
 

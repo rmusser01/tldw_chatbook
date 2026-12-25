@@ -4266,6 +4266,7 @@ classification under its actual new implementation path.
 
 | Module | Symbol | Candidate call | Count | Classification | Cohort/disposition |
 | --- | --- | --- | --- | --- | --- |
+| tldw_chatbook/Agents/recovery.py | _RunLogs._restored | connect_private_sqlite | 1 | generic_boundary | read-only run IDs of a restored legacy database (TASK-48951) |
 | tldw_chatbook/Agents/recovery.py | _RunLogs.discover_for_stores | connect_private_sqlite | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/archive_reader.py | _acquire_with_manifest | create_private_file | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |
 | tldw_chatbook/Backup_Recovery/archive_reader.py | _acquire_with_manifest | write | 1 | unsupported | pending source-owner review; discovery candidate (TASK-36769) |

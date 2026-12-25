@@ -1,5 +1,8 @@
 """Actual native source registration keeps accounting separate from authority."""
 
+import os
+from threading import Event
+
 import pytest
 
 from tldw_chatbook.Backup_Recovery.control_records import admission_authority
@@ -156,7 +159,7 @@ def test_actual_bound_config_capture_names_forward_one_budget(
     finally:
         custody.retire()
     assert not custody.fds and native._remaining == 16 * 1024**2
-    assert budget._remaining < 4 * 1024**3 - 512
+    assert budget._remaining < 16 * 1024**3 - 512
 
 
 def test_complete_samira_reuses_registered_names_with_ordinary_budget(
@@ -428,3 +431,119 @@ def test_capture_name_pipeline_keeps_native_resolutions(tmp_path, monkeypatch, c
     finally:
         custody.retire()
     assert not custody.fds
+
+
+def test_absence_scope_prices_registered_rows_like_an_ordinary_capture(tmp_path):
+    """Both modes run one resolve loop, so one more registered root costs the same.
+
+    TASK-48504: the absence mode charged that loop eight times as much, and a
+    mobile rollback of about twenty paths could use up its whole allowance.
+    """
+    from tldw_chatbook.Backup_Recovery.capture_service import _capture_names
+    from tldw_chatbook.Backup_Recovery.models import Inventory, StorageItem
+
+    authority = admission_authority(tmp_path / "bootstrap")
+    sources = []
+    for index in range(8):
+        path = tmp_path / f"source-{index}"
+        path.mkdir(mode=0o700)
+        authority.register(f"existing.source-{index}", (path,))
+        sources.append(path)
+
+    def spent(count, include_absent_sqlite):
+        inventory = Inventory(
+            tuple(
+                StorageItem("fixture.source", str(i), path, "included", ())
+                for i, path in enumerate(sources[:count])
+            ),
+            False,
+            "component",
+            (),
+        )
+        budget = _TraceReadBudget()
+        custody = _CaptureFileDescriptors(None)
+        before = budget._remaining
+        try:
+            _capture_names(
+                authority,
+                inventory,
+                include_absent_sqlite=include_absent_sqlite,
+                _read_budget=budget,
+                _custody=custody,
+            )
+        finally:
+            custody.retire()
+        return before - budget._remaining
+
+    # Per captured path the absence mode may forecast its own path more
+    # generously, but not the walk over every registered root.
+    rows = sum((str(p).count("/") + 2) * (256 + 16 * len(str(p))) for p in sources)
+    ordinary = spent(8, False) - spent(1, False)
+    absence = spent(8, True) - spent(1, True)
+    assert ordinary > 7 * rows
+    assert absence - ordinary < 7 * rows
+
+
+def test_budgeted_seal_hash_costs_the_same_for_any_archive_size(tmp_path):
+    """TASK-48504: one buffer is reused, so a larger archive holds no more memory.
+
+    Each authority reference hashes the whole archive four times. A fee per chunk
+    used up the 16 MiB allowance on one reference to a 500 MB archive.
+    """
+    from tldw_chatbook.Backup_Recovery import archive_reader
+    from tldw_chatbook.Backup_Recovery.models import _TraceReadBudget
+
+    spent = []
+    for chunks in (2, 64):
+        path = tmp_path / f"sealed-{chunks}.zip"
+        path.write_bytes(b"x" * chunks * archive_reader._BUFFER)
+        budget = _TraceReadBudget()
+        before = budget._remaining
+        archive_reader._hash(path, Event(), _read_budget=budget)
+        spent.append(before - budget._remaining)
+    assert spent[0] == spent[1] > archive_reader._BUFFER
+
+
+@pytest.mark.parametrize("failure", ["changed", "growing"])
+def test_budgeted_seal_hash_refuses_a_rewritten_or_growing_file(
+    tmp_path, monkeypatch, failure
+):
+    from contextlib import contextmanager
+
+    from tldw_chatbook.Backup_Recovery import archive_reader
+    from tldw_chatbook.Backup_Recovery.models import _TraceReadBudget
+
+    path = tmp_path / "sealed.zip"
+    path.write_bytes(b"native sealed bytes")
+    original_regular = archive_reader._regular
+    reached = []
+
+    @contextmanager
+    def regular(*args, **kwargs):
+        with original_regular(*args, **kwargs) as stream:
+
+            class Stream:
+                fileno = stream.fileno
+
+                def readinto(self, buffer):
+                    count = stream.readinto(buffer)
+                    if count and (
+                        not reached or failure == "growing" and len(reached) < 50
+                    ):
+                        reached.append(True)
+                        if failure == "changed":
+                            # Same size: only the final identity check sees it.
+                            with path.open("r+b") as output:
+                                output.write(b"changed")
+                            os.utime(path, ns=(0, 0))
+                        else:
+                            with path.open("ab") as output:
+                                output.write(b"changed")
+                    return count
+
+            yield Stream()
+
+    monkeypatch.setattr(archive_reader, "_regular", regular)
+    with pytest.raises(ValueError, match="sealed_changed"):
+        archive_reader._hash(path, Event(), _read_budget=_TraceReadBudget())
+    assert 0 < len(reached) < 5  # A growing file stops at its recorded size.

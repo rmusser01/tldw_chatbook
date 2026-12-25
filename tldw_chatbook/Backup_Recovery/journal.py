@@ -2609,7 +2609,7 @@ class Journal:
 
         _, _custody = read_options(custody=_custody)
 
-        frame = _current(self)
+        frame = _current(self, reading=not exclusive)
         if frame is not None:
             if exclusive:
                 raise ValueError("mobile_nested_journal_write_forbidden")
@@ -2657,7 +2657,7 @@ class Journal:
 
         _budget, _custody = read_options(_budget, _custody)
 
-        frame = _current(self, parent)
+        frame = _current(self, parent, reading=True)
         if frame is not None:
             if _budget is not None and _budget is not frame.budget:
                 raise ValueError("mobile_native_budget_changed")

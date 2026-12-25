@@ -17,9 +17,15 @@ from .storage_admission import MaintenanceSession, _mobile_coordinator_budget
 _local = threading.local()
 
 
-def _current(journal, parent=None):
+def _current(journal, parent=None, *, reading=False):
+    """Return the frame that holds this journal, or ``None`` for an ordinary read.
+
+    Discovery inside a frame reads the finished restore records of the profile.
+    That is another operation with its own lock; writing there, or opening this
+    operation a second time, stays refused.
+    """
     frame = getattr(_local, "frame", None)
-    if frame is None:
+    if frame is None or reading and frame.journal._identity != journal._identity:
         return None
     if frame.journal is not journal or parent is not None and parent != frame.parent:
         raise ValueError("mobile_journal_frame_changed")

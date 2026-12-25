@@ -9,6 +9,12 @@ import pytest
 from Tests.Backup_Recovery.test_mobile_consolidation_admission import prepared
 from tldw_chatbook.Backup_Recovery.mobile_consolidation import preview_selected_mobile
 
+# An excluded citation key matters only to history that was fingerprinted with it.
+_FINGERPRINTED_HISTORY = (
+    "INSERT INTO rag_payload_tombstones VALUES"
+    "('profile','origin','payload','scope','reason','1','2026-10-25','2027-10-25')"
+)
+
 
 def test_selected_preview_preserves_complete_immutable_selector_provenance(
     tmp_path, monkeypatch
@@ -327,6 +333,7 @@ def _capture_fixture(tmp_path, monkeypatch, **options):
                 "UPDATE rag_identity_context SET fingerprint_key_id=? WHERE context_name='default'",
                 (credentials.RECOVERY_SETUP_REQUIRED,),
             )
+            cursor.execute(_FINGERPRINTED_HISTORY)
         owner.close_connection()
     config_values = read_profile_config(config)
     for key, owner_type in (
@@ -1664,6 +1671,7 @@ def test_excluded_citation_with_actual_manual_issues_refuses(
             "UPDATE rag_identity_context SET fingerprint_key_id=? WHERE context_name='default'",
             (credentials.RECOVERY_SETUP_REQUIRED,),
         )
+        cursor.execute(_FINGERPRINTED_HISTORY)
     owner.close_connection()
     with _preview_reads():
         inventory = discover((config,))

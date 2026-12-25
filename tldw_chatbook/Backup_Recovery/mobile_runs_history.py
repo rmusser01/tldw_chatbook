@@ -194,6 +194,12 @@ def _qualify_history_census(reads, runs, identities, *, _read_budget):
                 )
             )
     budget.container(len(members) * 3)
+    # A restore gives a run-log folder an opaque name; its run folders identify it.
+    restored = {
+        member.root_id
+        for member in members
+        if member.sha256 is None and member.relative_path in runs
+    }
     by_path = {}
     manifest_segments = {}
     for member in members:
@@ -231,7 +237,7 @@ def _qualify_history_census(reads, runs, identities, *, _read_budget):
                         pass
                     elif parts and parts[0] in names:
                         parts = parts[1:]
-                    else:
+                    elif member.root_id not in restored:
                         raise ValueError("native_history_owner_unproved")
                     if parts == (".gitignore",):
                         budget.value(member)

@@ -1733,7 +1733,7 @@ def _public_owning_operation(tmp_path, monkeypatch):
         admission = storage_admission._mobile_admission(captured.session)
         pair = admission[4], admission[2]
         assert _mobile_budget_pair(*pair)
-        assert 0 <= pair[0]._remaining < 4 * 1024**3
+        assert 0 <= pair[0]._remaining < 16 * 1024**3
         assert 0 <= pair[1]._remaining <= 16 * 1024**2
         if captured_operations:
             assert captured_operations[0] is captured
@@ -1756,7 +1756,7 @@ def _public_owning_operation(tmp_path, monkeypatch):
     assert len(captured_operations) == len(pairs) == 1
     assert not captured_operations[0].active
     assert _mobile_budget_pair(*pairs[0])
-    assert 0 <= pairs[0][0]._remaining < 4 * 1024**3
+    assert 0 <= pairs[0][0]._remaining < 16 * 1024**3
     assert 0 <= pairs[0][1]._remaining < 16 * 1024**2
     assert mobile_consolidation_fixture.fingerprints(preview.source_dir) == before
     assert not take_violations()
@@ -1946,7 +1946,7 @@ def test_native_publication_failure_resumes_same_objects_before_owner_commits(
         admission = storage_admission._mobile_admission(captured.session)
         pair = admission[4], admission[2]
         assert _mobile_budget_pair(*pair)
-        assert 0 <= pair[0]._remaining < 4 * 1024**3
+        assert 0 <= pair[0]._remaining < 16 * 1024**3
         assert 0 <= pair[1]._remaining <= 16 * 1024**2
         assert captured.journal.operation_id == operation
         assert (
@@ -1975,7 +1975,7 @@ def test_native_publication_failure_resumes_same_objects_before_owner_commits(
     assert len(resumed_pairs) == len(resumed_captures) == 1
     assert resumed_captures[0] is not captured and not resumed_captures[0].active
     assert _mobile_budget_pair(*resumed_pairs[0])
-    assert 0 <= resumed_pairs[0][0]._remaining < 4 * 1024**3
+    assert 0 <= resumed_pairs[0][0]._remaining < 16 * 1024**3
     assert 0 <= resumed_pairs[0][1]._remaining < 16 * 1024**2
     assert mobile_consolidation_fixture.fingerprints(preview.source_dir) == source_before
     with (
