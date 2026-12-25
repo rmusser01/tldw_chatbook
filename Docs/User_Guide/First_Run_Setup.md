@@ -978,7 +978,10 @@ machine's own default profile.
 - **Replace selected stored data** first saves an encrypted safety copy of
   what it replaces, with the keychain values that data uses. **Review
   restore** lists each credential that copy cannot keep, by name, under its
-  cause, and shows "Availability: unavailable
+  cause. It also lists any it keeps but a rollback cannot write back
+  ("Replace, though a rollback cannot write back: …"): the restore leaves those
+  keychain entries as they are, and undoing an interrupted replacement needs
+  them unchanged. Until each is ticked, Review shows "Availability: unavailable
   (rollback_credential_review_required)". To find them, Review reads private
   copies of the files that hold credentials, and the plan area shows
   "Checking which credentials the safety copy can keep…" while it does. The
@@ -992,11 +995,13 @@ machine's own default profile.
   later rollback could not bring those values back. A locked keychain shows
   "It could not be read…" (`credential_unreadable`) instead. In both cases,
   to keep the values, close Chatbook, set up or unlock the keychain, and start
-  the restore again. Do not unlock it between Review and Confirm: Review of the
-  same plan keeps its first result, but the safety copy reads the keychain
-  again and can then stop at `recovery_required`. None of the listed causes can
+  the restore again. Do not lock or unlock it between Review and Confirm: Review of
+  the same plan keeps its first result, but the safety copy reads the keychain
+  again and can then stop at `recovery_required`. If it does, choose **Abort
+  untouched replacement** under **Recovery copies** and review again: that
+  Review reads the keychain afresh. None of the listed causes can
   be fixed on this screen, so **Confirm reviewed restore**
-  stays disabled until you tick each one ("Replace without: …") and choose
+  stays disabled until you tick each one and choose
   **Review restore** again. A cause with several rows has **Check all N
   listed under this cause**, which ticks them all; without a keychain, a
   fresh profile lists about twenty under the keychain cause. If the list

@@ -2233,10 +2233,10 @@ class BackupRestoreScreen(Screen):
                 # Review r1: none of these causes can be fixed on this screen
                 # (Review does not read a keychain unlocked now), so the only way
                 # on here is to check.
-                "Before replacing anything, the safety copy was checked: it cannot "
-                "keep these credentials, and nothing has been changed yet. The "
-                "replacement goes ahead only once each one is checked: check each "
-                "to replace without it (Check all ticks every row under a cause), "
+                "Before replacing anything, the safety copy was checked, and nothing "
+                "has been changed yet. These credentials need your review, each "
+                "under its cause. The replacement goes ahead only once each one is "
+                "checked (Check all ticks every row under a cause): check them, "
                 "then choose Review restore again.",
                 markup=False,
             )
@@ -2258,7 +2258,14 @@ class BackupRestoreScreen(Screen):
                 )
             widgets.extend(
                 Checkbox(
-                    Text("Replace without: " + row.label),
+                    Text(
+                        (
+                            "Replace, though a rollback cannot write back: "
+                            if row.kept
+                            else "Replace without: "
+                        )
+                        + row.label
+                    ),
                     value=row.code in kept,
                     name=row.code,
                     classes="backup-acknowledge-restore-credential",
@@ -2333,9 +2340,9 @@ class BackupRestoreScreen(Screen):
                 "No replacement was published. Accept encrypted retention, enter a new rollback password, "
                 "and review restore again."
                 if retention
-                else "The safety copy could not include these credentials. No replacement was published. "
+                else "The safety copy found credentials that need your review. No replacement was published. "
                 "In Recovery copies, choose Abort untouched replacement. Then return here, "
-                "review each omission, enter a new rollback password, and review restore again.",
+                "review each one, enter a new rollback password, and review restore again.",
                 markup=False,
             ),
             *(
@@ -2350,7 +2357,7 @@ class BackupRestoreScreen(Screen):
                         if installs_keys
                         else "Accept encrypted manual retention"
                         if retention
-                        else "Acknowledge safety-copy omission: " + code
+                        else "Acknowledge: " + code
                     ),
                     name=code,
                     classes="backup-acknowledge-restore-credential",
@@ -2390,7 +2397,7 @@ class BackupRestoreScreen(Screen):
                     "Some credentials need manual recovery and will remain in the encrypted archive. "
                     "No later rollback was published. Accept encrypted retention. "
                     if retention
-                    else "The new safety copy could not include these credentials. No later rollback was published. "
+                    else "The new safety copy found credentials that need your review. No later rollback was published. "
                     "Choose Abort untouched replacement above. "
                     if pending
                     else "Review these unavailable credential scopes. "
@@ -2398,7 +2405,7 @@ class BackupRestoreScreen(Screen):
                 + (
                     "Re-enter the old copy password and review later rollback again."
                     if retention
-                    else "Then select each omission you accept, re-enter the old copy password, and review later rollback again."
+                    else "Then select each one you accept, re-enter the old copy password, and review later rollback again."
                 ),
                 markup=False,
             ),
@@ -2407,7 +2414,7 @@ class BackupRestoreScreen(Screen):
                     Text(
                         "Accept encrypted manual retention"
                         if retention
-                        else "Acknowledge safety-copy omission: " + code
+                        else "Acknowledge: " + code
                     ),
                     name=code,
                     classes="backup-acknowledge-later-credential",
@@ -3113,10 +3120,17 @@ class BackupRestoreScreen(Screen):
         rows.extend(
             f"Additional safety-copy source: {key}" for key in plan.safety_scope
         )
-        named = {row.code: row.label for row in credentials.rows} if credentials else {}
+        listed = credentials.rows if credentials else ()
+        kept = {row.code for row in listed if row.kept}
+        named = {row.code: row.label for row in listed}
         settled = set(credentials.settled) if credentials else set()
         rows.extend(
-            f"Acknowledged safety-copy credential omission: {named.get(issue, issue)}"
+            (
+                "Acknowledged credential a rollback cannot write back: "
+                if issue in kept
+                else "Acknowledged safety-copy credential omission: "
+            )
+            + named.get(issue, issue)
             for issue in plan.acknowledged_credential_issues
             if issue not in settled
         )
@@ -3127,11 +3141,14 @@ class BackupRestoreScreen(Screen):
                 f"Credentials with nothing stored to keep: {len(settled)}"
                 " (acknowledged for you)"
             )
-        if credentials is not None and credentials.rows:
-            rows.append(
-                f"Credentials the safety copy cannot keep: {len(credentials.rows)}"
-                " (listed above the plan)"
+        rows.extend(
+            f"{heading}: {count} (listed above the plan)"
+            for heading, count in (
+                ("Credentials the safety copy cannot keep", len(listed) - len(kept)),
+                ("Credentials a rollback cannot write back", len(kept)),
             )
+            if count
+        )
         if credentials is not None and credentials.unavailable is not None:
             rows.append(
                 self.service.issue_message("rollback_credential_review_unavailable")

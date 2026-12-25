@@ -14,6 +14,7 @@ import pytest
 
 _SERVER = "Server API key for http://127.0.0.1:8000 (Profile settings)"
 _IMAGE = "Image generation key: fal (Profile settings)"
+_KEPT = "Server bearer token for http://127.0.0.1:8000 (Profile settings)"
 
 
 def _plan(acknowledged=()):
@@ -52,6 +53,7 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
 
     unavailable = credential_row_cause("credential_keychain_unavailable")
     missing = credential_row_cause("credential_missing")
+    kept = credential_row_cause("credential_manual_recovery_required")
     rows = (
         CredentialReviewRow("credential_keychain_unavailable:" + "1" * 64, _SERVER, unavailable),
         CredentialReviewRow("credential_keychain_unavailable:" + "2" * 64, _IMAGE, unavailable),
@@ -59,6 +61,9 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             "credential_missing:" + "3" * 64,
             "Citation provenance key (Notes and chats)",
             missing,
+        ),
+        CredentialReviewRow(
+            "credential_manual_recovery_required:" + "4" * 64, _KEPT, kept
         ),
     )
     codes = tuple(row.code for row in rows)
@@ -118,6 +123,11 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
                 "Credentials the safety copy cannot keep: 3 (listed above the plan)"
                 in preview
             )
+            # What the safety copy does keep is not counted among those.
+            assert (
+                "Credentials a rollback cannot write back: 1 (listed above the plan)"
+                in preview
+            )
             assert "rollback_credential_review_required" in preview
             start = screen.query_one("#backup-start-restore", Button)
             assert start.disabled
@@ -135,12 +145,16 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             # offers to fix one.
             for text in (texts[0], issue_message("rollback_credential_review_required")):
                 assert "fix its cause" not in text and "goes ahead only once" in text
+                # Neither speaks for every row: one of these is kept.
+                assert "cannot keep" not in text and "without it" not in text
+            assert kept + " (credential_manual_recovery_required)" in texts
             plan_view = screen.query_one("#backup-restore-preview", Static)
             assert area.virtual_region.y < plan_view.virtual_region.y
             boxes = list(area.query(Checkbox))
             assert [box.name for box in boxes] == list(codes)
             assert [str(box.label) for box in boxes] == [
-                "Replace without: " + row.label for row in rows
+                *("Replace without: " + row.label for row in rows[:-1]),
+                "Replace, though a rollback cannot write back: " + _KEPT,
             ]
             assert not any(box.value for box in boxes)
             assert not any("credential_" in str(box.label) for box in boxes)
@@ -154,7 +168,7 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             assert screen.query_one("#backup-start-restore", Button).disabled
 
             boxes = list(area.query(Checkbox))
-            assert [box.value for box in boxes] == [True, True, False]
+            assert [box.value for box in boxes] == [True, True, True, False]
             boxes[-1].value = True
             await pilot.pause()
             await review(pilot, screen)
@@ -163,6 +177,8 @@ async def test_review_lists_named_omissions_and_holds_start_until_ticked(
             preview = str(screen.query_one("#backup-restore-preview", Static).render())
             # Acknowledged rows are named, not opaque codes.
             assert "Acknowledged safety-copy credential omission: " + _SERVER in preview
+            assert "Acknowledged credential a rollback cannot write back: " + _KEPT in preview
+            assert "credential omission: " + _KEPT not in preview
             assert "credential_keychain_unavailable:" not in preview
             # The ticks survive a Review that finds the same credentials.
             assert all(box.value for box in area.query(Checkbox))

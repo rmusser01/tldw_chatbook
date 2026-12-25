@@ -342,3 +342,54 @@ def test_review_rows_name_codes_that_carry_no_record():
     generic = issue_message("backup_operation_failed")
     assert all(row.cause != generic for row in rows), [row.cause for row in rows]
     assert "MCP server" in credential_row_cause("credential_scope_unsupported")
+
+
+def test_review_names_each_calendar_account(tmp_path):
+    """Two calendar passwords are told apart by account, with no URL secret.
+
+    Before: both rows read "Credential (Calendar)". The record holds only an
+    opaque keychain reference, so the name comes from the staged database.
+    """
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        _label,
+        _name_calendar_accounts,
+    )
+    from tldw_chatbook.Calendar_Interop.local_calendar_db import LocalCalendarDB
+
+    accounts = (
+        ("Work", "https://alice:url-secret@cal.example.com/dav/", "alice"),
+        ("Home", "https://home.example.org/dav/", None),
+        ("Broken", "https://[broken/dav/", "bob"),
+    )
+    stage = tmp_path / "stage"
+    stage.mkdir(mode=0o700)
+    database = LocalCalendarDB(stage / "calendar")
+    records = []
+    for index, (name, url, username) in enumerate(accounts):
+        reference = f"caldav:{index:032x}"
+        database.create_external_account(
+            provider="caldav",
+            display_name=name,
+            server_url=url,
+            username=username,
+            secret_ref=reference,
+        )
+        records.append({"kind": "caldav", "file": "calendar", "username": reference})
+    database.close()
+
+    _name_calendar_accounts(stage, records)
+
+    assert [_label(row, {"calendar": "calendar.local"}) for row in records] == [
+        "Calendar password for Work, alice at cal.example.com (Calendar)",
+        "Calendar password for Home, home.example.org (Calendar)",
+        "Calendar password for Broken, bob at an unnamed server (Calendar)",
+    ]
+
+
+@pytest.mark.parametrize("kind", ["server", "citation", "personal_context"])
+def test_a_rollback_refuses_a_kept_value_whose_keychain_entry_changed(kind):
+    """What the row for ``credential_manual_recovery_required`` tells the user."""
+    record = {"kind": kind, "remappable": False, "status": "captured", "value": "old"}
+
+    with pytest.raises(ValueError, match="rollback_credential_scope_changed"):
+        credentials.plan_rollback_credential(record)

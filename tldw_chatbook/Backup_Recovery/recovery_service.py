@@ -362,23 +362,23 @@ _ISSUE_MESSAGES = {
         "Personal Context's link keys are left out: the device wrapping key, staged "
         "integrity keys and dataset staging keys stay in this device's keyring."
     ),
-    # TASK-34100.16.1.3: what Replace's safety copy cannot keep, told at
+    # TASK-34100.16.1.3: the credentials Replace needs reviewed, told at
     # Review restore before anything is written, one cause per code.
     "rollback_credential_review_required": (
-        "The safety copy cannot keep some credentials, and nothing has been "
-        "changed yet. Each one is listed with its cause above the plan, and the "
-        "replacement goes ahead only once each is checked: check each to replace "
-        "without it, then choose Review restore again."
+        "Some credentials need your review, and nothing has been changed yet. "
+        "Each one is listed with its cause above the plan, and the replacement "
+        "goes ahead only once each is checked: check them, then choose Review "
+        "restore again."
     ),
     "rollback_credential_review_changed": (
-        "What the safety copy cannot keep changed since you checked the list, and "
+        "The credentials to review changed since you checked the list, and "
         "nothing has been changed yet. Check what is listed above the plan now, "
         "then choose Review restore again."
     ),
     "rollback_credential_review_unavailable": (
         "Credentials could not be checked before replacement. The safety copy "
-        "checks them when you confirm, and stops before replacing anything if it "
-        "cannot keep one you have not reviewed."
+        "checks them when you confirm, and stops before replacing anything if one "
+        "needs your review."
     ),
 }
 
@@ -414,8 +414,10 @@ _CREDENTIAL_ROW_CAUSES = MappingProxyType(
             "this recovery session, so the safety copy cannot read it."
         ),
         "credential_manual_recovery_required": (
-            "The safety copy keeps it encrypted, but after a rollback you enter it "
-            "again yourself."
+            "The safety copy keeps it encrypted, and the restore leaves its keychain "
+            "entry as it is. A rollback does not write it back, so it needs that "
+            "entry unchanged: undoing an interrupted replacement stops if the entry "
+            "has changed or is gone."
         ),
         "credential_format_unreadable": (
             "A settings file could not be read for credentials. Its contents are "
@@ -1137,6 +1139,9 @@ class RecoveryService:
             # both windows are milliseconds wide, and in each the safety copy's
             # own credential check (after the journal) is still the backstop.
             key = _reviewed_plan_key(plan)
+            # A keychain change alone does not change the plan either: a stop at
+            # that check drops the findings (start_restore), so the Review after
+            # the abort reads the keychain again.
             with self._lock:
                 review = self._credential_reviews.get(key)
             ran = review is None
@@ -1318,6 +1323,7 @@ class RecoveryService:
                 result = {"profile_id": profile, "restoration_validated": True}
             else:
                 from . import bootstrap
+                from .capture import CaptureReviewRequired
                 from .control_records import UNBOUND_NAMESPACE, admission_authority
                 from .replacement import replace
                 from .staging import stage_restore
@@ -1362,6 +1368,10 @@ class RecoveryService:
                         cancel=cancel,
                     )
                 except Exception as error:
+                    if isinstance(error, CaptureReviewRequired):
+                        # The safety copy found something else than Review did.
+                        with self._lock:
+                            self._credential_reviews.pop(_reviewed_plan_key(plan), None)
                     self._link_pending_candidate(operation, candidate)
                     if getattr(error, "issues", None) == (
                         "credential_isolated_retention_required",

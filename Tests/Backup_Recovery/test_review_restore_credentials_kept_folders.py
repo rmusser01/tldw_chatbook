@@ -152,9 +152,19 @@ try:
 
     plan, again = review(codes)
     assert set(again.codes) == set(codes)
+    # What the safety copy itself finds, recorded as it checks. It accepts a
+    # list with more on it than that, so finishing alone would not prove a match.
+    from tldw_chatbook.Backup_Recovery import replacement
+    captured = []
+    actual = replacement.process_credentials
+    def recorded(*args, **kwargs):
+        issues = actual(*args, **kwargs)
+        captured.append(issues)
+        return issues
+    replacement.process_credentials = recorded
     result = service.wait(service.start_restore(inspection, plan,
                                                  rollback_password=b'review-safety'))
-    # The safety copy refuses any omission that Review did not list.
+    assert [set(issues) for issues in captured] == [set(again.found)], captured
     assert result['state'] == 'succeeded', (dict(result), kinds)
     assert result['result']['restoration_validated'] is True
     assert tomllib.loads(source.read_text())['general']['default_theme'] == 'textual-dark'
@@ -166,7 +176,7 @@ print('retired and reopened')
 
 @pytest.mark.parametrize("folder", ["rag", "skills"])
 def test_review_codes_equal_the_safety_copy_over_a_kept_folder(tmp_path, folder):
-    """Acknowledging what Review lists lets the Replace validate.
+    """Review finds what the safety copy finds, and the Replace validates.
 
     Before (branch 90b5824d51): ``rag`` Review listed
     ``credential_rag_definition_format_unsupported`` for the legacy

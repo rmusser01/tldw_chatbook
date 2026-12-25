@@ -284,3 +284,80 @@ def test_review_names_safety_copy_omissions_and_acknowledged_replace_completes(
         script=_SCENARIO.replace("sys.argv[3] if len(sys.argv) > 3 else 'null'", repr(keychain)),
         timeout=240,
     )
+
+
+# A keychain change between Review and Confirm. The scenario above up to its
+# first check, then its own steps: Review, Confirm (the safety copy finds
+# something else and stops after its journal), abort, Review again.
+_KEYCHAIN_CHANGED = _SCENARIO.split("    # Review r1 (TE-5)")[0] + r"""
+    from tldw_chatbook.Backup_Recovery import replacement
+    from tldw_chatbook.runtime_policy.server_credentials import (
+        CredentialStoreUnavailable, ServerCredentialScope)
+    # The shipped binding's API key, which the config names only implicitly.
+    implicit = ServerCredentialScope(str(source), 'http://127.0.0.1:8000', 'api_key')
+    store.set_scoped_secret(implicit, 'implicit-secret')
+    working = credentials._credential_store
+    def none():
+        raise CredentialStoreUnavailable('synthetic')
+    before, after = (none, working) if DIRECTION == 'gained' else (working, none)
+    kinds = lambda found: {code.split(':', 1)[0] for code in found.codes}
+    manual = 'credential_manual_recovery_required'
+    unavailable = 'credential_keychain_unavailable'
+    expected = [{unavailable}, {manual}]
+    if DIRECTION == 'lost':
+        expected.reverse()
+
+    credentials._credential_store = before
+    _, first = review()
+    assert kinds(first) == expected[0], first
+    plan, _ = review(first.codes)
+    source_before = source.read_bytes()
+    credentials._credential_store = after
+    stopped = service.wait(service.start_restore(inspection, plan,
+                                                 rollback_password=b'review-safety'))
+    assert stopped['state'] == 'recovery_required', dict(stopped)
+    assert expected[1] <= {code.split(':', 1)[0] for code in stopped['review_issues']}, dict(stopped)
+    # Told to abort, the user reviews again in the same session.
+    aborted = succeeded(service, service.start_recovery(
+        stopped['result']['journal_operation_id'], action='abort'))
+    assert aborted['result']['aborted'] and source.read_bytes() == source_before
+    _, second = review()
+    assert kinds(second) == expected[1], second
+
+    # Its list is what the safety copy finds now, so the Replace finishes.
+    plan, _ = review(second.codes)
+    captured = []
+    actual = replacement.process_credentials
+    def recorded(*args, **kwargs):
+        issues = actual(*args, **kwargs)
+        captured.append(issues)
+        return issues
+    replacement.process_credentials = recorded
+    succeeded(service, service.start_restore(inspection, plan,
+                                             rollback_password=b'review-safety'))
+    assert [set(issues) for issues in captured] == [set(second.found)], captured
+    assert store.get_scoped_secret(implicit) == 'implicit-secret'
+finally:
+    service.close()
+print('retired and reopened')
+"""
+
+
+@pytest.mark.parametrize("direction", ["gained", "lost"])
+def test_review_after_an_abort_reads_the_changed_keychain(tmp_path, direction):
+    """Findings the safety copy disproved are dropped, not listed again.
+
+    Before: the plan is unchanged by the aborted Replace, so Review reused the
+    findings from before the keychain changed, and every later Confirm stopped
+    after its journal in the same way until Chatbook was restarted.
+    """
+    _run(
+        tmp_path,
+        "review-keychain-changed",
+        "success",
+        script=_KEYCHAIN_CHANGED.replace(
+            "sys.argv[3] if len(sys.argv) > 3 else 'null'",
+            f"'secure'; DIRECTION = {direction!r}",
+        ),
+        timeout=240,
+    )

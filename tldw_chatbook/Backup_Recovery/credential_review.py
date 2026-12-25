@@ -28,6 +28,7 @@ import shutil
 from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import Event
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from tldw_chatbook.Utils.platform_files import os
@@ -39,11 +40,16 @@ _PLAIN_OWNERS = frozenset({"rag.definitions"})
 
 @dataclass(frozen=True)
 class CredentialReviewRow:
-    """One credential the safety copy cannot keep. Never carries a value."""
+    """One credential for the user to review. Never carries a value."""
 
     code: str
     label: str
     cause: str
+
+    @property
+    def kept(self) -> bool:
+        """The safety copy keeps it; only a rollback cannot write it back."""
+        return self.code.startswith("credential_manual_recovery_required:")
 
 
 @dataclass(frozen=True)
@@ -151,10 +157,45 @@ def _label(record: dict, owners: dict[str, str]) -> str:
         return f"Citation provenance key ({source})"
     if kind == "personal_context":
         return "Personal Context profile key"
+    if kind == "caldav":
+        account = record.get("account", "an account")
+        return f"Calendar password for {account} ({source})"
     if kind == "encrypted_config":
         location = ".".join(str(part) for part in record.get("location", ()))
         return f"Encrypted setting {location} ({source})"
     return f"Credential ({source})"
+
+
+def _name_calendar_accounts(stage: Path, records) -> None:
+    """Add each calendar record's account name, which only its database holds."""
+    from tldw_chatbook.DB.private_sqlite import open_recovery_validation
+
+    from .credential_policies import CALENDAR_CALDAV_OWNER
+
+    calendars = [row for row in records if row["kind"] == "caldav"]
+    for file in {row["file"] for row in calendars}:
+        with open_recovery_validation(
+            CALENDAR_CALDAV_OWNER, stage / file, writable=False
+        ) as source:
+            accounts = source.execute(
+                "SELECT secret_ref, display_name, username, server_url "
+                "FROM external_calendar_accounts "
+                "WHERE deleted_at IS NULL AND revoked_at IS NULL"
+            ).fetchall()
+        for row in calendars:
+            names = []
+            for reference, name, username, url in accounts:
+                if row["file"] == file and row["username"] == reference:
+                    # The host only: a URL can carry a password itself.
+                    try:
+                        server = urlsplit(url).hostname or "an unnamed server"
+                    except ValueError:
+                        server = "an unnamed server"
+                    names.append(
+                        f"{name}, " + (f"{username} at " if username else "") + server
+                    )
+            if names:
+                row["account"] = "; ".join(names)
 
 
 def _cause(code: str) -> str:
@@ -273,7 +314,7 @@ def review_rollback_credentials(
         cancel: Optional cancellation event.
 
     Returns:
-        One row per credential the safety copy cannot keep, in issue order.
+        One row per credential the user has to review, in issue order.
 
     Raises:
         ValueError: The plan is not a Replace plan with a verified target.
@@ -329,83 +370,90 @@ def review_rollback_credentials(
         for item in included
     }
     selected = [item for item in included if item.owner in read]
-    if selected:
-        # Review r2 (cr2-N3): the stage receives a copy of every selected
-        # original, aliases included (the citation owner's whole chat
-        # database among them), so the space is checked first, as the safety
-        # copy's capture does, and nothing is copied when it is short.
-        require_capacity({stage: _stage_bytes(selected)})
+    # With nothing to copy, the pass still reports from metadata alone (a
+    # skills trust file), under the same session.
+    sources = tuple(
+        dict.fromkeys(
+            item.path for item in selected or included if os.path.isfile(item.path)
+        )
+    )
+    if not sources:
+        return CredentialReview(())
+    # Review r2 (cr2-N3): the stage receives a copy of every selected
+    # original, aliases included (the citation owner's whole chat
+    # database among them), so the space is checked first, as the safety
+    # copy's capture does, and nothing is copied when it is short.
+    require_capacity({stage: _stage_bytes(selected)})
+    rebound = Inventory(
+        tuple(replace(item, path=staged_paths[item.logical_id]) for item in included),
+        True,
+        plan.target_fingerprint,
+        (),
+    )
+    records = {}
     try:
         create_private_directory(stage)
         create_private_directory(stage / "payload")
-        if selected:
-            _, selections, limits, budget = _capture_options({})
-            with _preview_reads(limits=limits, byte_budget=budget):
-                inventory = discover(selectors, selections=selections)
-            authority = admission_authority(bootstrap.default_bootstrap_root())
-            bindings = _config_capture_bindings(
-                authority.control_root.parent, selectors
+        _, selections, limits, budget = _capture_options({})
+        with _preview_reads(limits=limits, byte_budget=budget):
+            inventory = discover(selectors, selections=selections)
+        authority = admission_authority(bootstrap.default_bootstrap_root())
+        bindings = _config_capture_bindings(authority.control_root.parent, selectors)
+        names = _capture_names(authority, inventory)
+        with authority.maintenance(names, 60, cancel=cancel) as session:
+            # private_sqlite: a live read would touch -shm/-wal files, and
+            # the reviewed plan's fingerprint is rechecked after this.
+            session._discover_capture_inventory(
+                selectors,
+                selections,
+                inventory.scope_digest,
+                config_bindings=bindings,
+                private_sqlite=True,
             )
-            names = _capture_names(authority, inventory)
-            with authority.maintenance(names, 60, cancel=cancel) as session:
-                # private_sqlite: a live read would touch -shm/-wal files, and
-                # the reviewed plan's fingerprint is rechecked after this.
-                session._discover_capture_inventory(
-                    selectors,
-                    selections,
-                    inventory.scope_digest,
-                    config_bindings=bindings,
-                    private_sqlite=True,
+            physical = {}
+            with session.capture_scope(
+                sources, stage, limits=limits, byte_budget=budget
+            ):
+                for item in selected:
+                    if cancel.is_set():
+                        raise InterruptedError("cancelled")
+                    path = staged_paths[item.logical_id]
+                    info = os.stat(item.path)
+                    key = (info.st_dev, info.st_ino)
+                    if key in physical:
+                        _copy(physical[key], path, cancel)
+                    elif item.owner == "config":
+                        copy_capture_file(
+                            "config",
+                            item.path,
+                            path,
+                            cancel,
+                            max_bytes=16 * 1024**2,
+                        )
+                    else:
+                        owners[item.owner].capture(item, path, cancel)
+                    physical[key] = path
+                # Code review item 5: a Review the screen voided stops between
+                # copies and again here, before the pass reads the stage.
+                if cancel.is_set():
+                    raise InterruptedError("cancelled")
+                # In the capture scope, as the safety copy's pass is. Once a
+                # Replace has enrolled the profile, the stage is outside its
+                # scope, so a pass after the session was refused every time
+                # (storage_scope_not_enrolled) and Review found nothing.
+                issues = process_credentials(
+                    stage,
+                    rebound,
+                    mode="rollback",
+                    encrypted=True,
+                    profile_scopes=profile_credential_scopes(plan.target),
                 )
-                sources = tuple(dict.fromkeys(item.path for item in selected))
-                physical = {}
-                with session.capture_scope(
-                    sources, stage, limits=limits, byte_budget=budget
-                ):
-                    for item in selected:
-                        if cancel.is_set():
-                            raise InterruptedError("cancelled")
-                        path = staged_paths[item.logical_id]
-                        info = os.stat(item.path)
-                        key = (info.st_dev, info.st_ino)
-                        if key in physical:
-                            _copy(physical[key], path, cancel)
-                        elif item.owner == "config":
-                            copy_capture_file(
-                                "config",
-                                item.path,
-                                path,
-                                cancel,
-                                max_bytes=16 * 1024**2,
-                            )
-                        else:
-                            owners[item.owner].capture(item, path, cancel)
-                        physical[key] = path
-        # Code review item 5: a Review the screen voided stops between copies
-        # and again here, before the credential pass reads the stage.
-        if cancel.is_set():
-            raise InterruptedError("cancelled")
-        rebound = Inventory(
-            tuple(
-                replace(item, path=staged_paths[item.logical_id]) for item in included
-            ),
-            True,
-            plan.target_fingerprint,
-            (),
-        )
-        issues = process_credentials(
-            stage,
-            rebound,
-            mode="rollback",
-            encrypted=True,
-            profile_scopes=profile_credential_scopes(plan.target),
-        )
-        records = {}
-        material = stage / "credential-recovery.json"
-        if material.is_file():
-            for record in json.loads(material.read_text())["records"]:
-                record.pop("value", None)
-                records[record["id"]] = record
+                material = stage / "credential-recovery.json"
+                if material.is_file():
+                    for record in json.loads(material.read_text())["records"]:
+                        record.pop("value", None)
+                        records[record["id"]] = record
+                    _name_calendar_accounts(stage, records.values())
         files = {
             staged_paths[item.logical_id].relative_to(stage).as_posix(): item.owner
             for item in included
