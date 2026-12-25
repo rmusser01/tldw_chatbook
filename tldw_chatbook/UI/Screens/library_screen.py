@@ -8161,7 +8161,23 @@ class LibraryScreen(BaseAppScreen):
         return self._library_footer_shortcuts_for_current_state()
 
     def _apply_library_notes_footer_context(self) -> None:
-        return self._notes_controller._apply_library_notes_footer_context()
+        self._notes_controller._apply_library_notes_footer_context()
+        self._sync_library_skill_editor_hints()
+
+    def _sync_library_skill_editor_hints(self) -> None:
+        """Keep the Skill editor's inline shortcut hint in sync with Ctrl+S."""
+        if not self.is_mounted or not self._library_skill_editor_active():
+            return
+        from ...Widgets.Library.library_skills_canvas import (
+            skill_editor_shortcut_hints,
+        )
+
+        expected = skill_editor_shortcut_hints(
+            ctrl_s_available=bool(self._library_ctrl_s_chip("skill"))
+        )
+        for hint in self.query("#library-skill-editor-hints").results(Static):
+            if str(hint.content) != expected:
+                hint.update(expected)
 
     def _rehydrate_library_notes_after_recompose(
         self, restore: _LibraryNotesRecomposeCapture

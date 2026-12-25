@@ -2295,6 +2295,22 @@ SkillTrustBootstrapModal {
     margin-bottom: $ds-space-1;
 }
 
+#skill-trust-bootstrap-show {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+    background: $ds-surface-panel;
+}
+
+#skill-trust-bootstrap-modal #skill-trust-bootstrap-hint {
+    height: auto;
+    min-height: $ds-size-1;
+    color: $ds-text-muted;
+    margin-top: $ds-space-0;
+}
+
 #skill-trust-passphrase-modal #skill-trust-passphrase-error,
 #skill-trust-bootstrap-modal #skill-trust-bootstrap-error {
     height: auto;
@@ -10804,6 +10820,10 @@ ResponseRulesModal .rr-actions Button {
 #library-conversations-canvas > .ds-toolbar > .library-canvas-action {
     width: auto;
     min-width: $ds-size-0;
+}
+
+#library-skill-mode-strip > .library-canvas-action.is-active {
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
 Button.library-canvas-action.is-active {

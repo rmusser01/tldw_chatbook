@@ -539,6 +539,28 @@
     border: none;
 }
 
+/* WF16-01: keep all four Skills mode tabs (Overview, Edit, Trust, Files)
+   visible inside the 48-50 column reader pane at 120x40 and 80x24 by lifting
+   Textual Button's 16-cell min-width floor. */
+#library-skill-mode-strip {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: auto;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
+
+#library-skill-mode-strip > .library-canvas-action {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+}
+
+#library-skill-mode-strip > .library-canvas-action.is-active {
+    padding: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
 /* task-4023 AC#1 (RC-07): Legible Disabled (TASK-1801/DESIGN.md) for the
    Library's action buttons. Measured live before this rule: select-mode
    bulk buttons 1.39:1, the empty-list Select toggle 1.45:1, Collections'
