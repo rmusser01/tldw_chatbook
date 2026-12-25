@@ -482,6 +482,107 @@ async def test_locked_personal_context_ticks_survive_reviews_credential_list(
 
 
 @pytest.mark.parametrize(
+    ("left_over", "kept"),
+    [
+        ("credential_manual_recovery_required:" + "1" * 64, False),
+        ("credential_isolated_retention_required", True),
+        (
+            "credential_personal_context_restore_locked:"
+            "personal_context_keyring_unavailable:profile:p:personal_context",
+            True,
+        ),
+    ],
+    ids=["safety-copy", "retention", "locked"],
+)
+@pytest.mark.asyncio
+async def test_a_review_that_finds_nothing_clears_a_stopped_restores_boxes(
+    tmp_path, monkeypatch, left_over, kept
+):
+    """A box the safety copy's stop left behind does not hold Start for good.
+
+    The safety copy stopped on a credential; the user aborted, ticked the box
+    as told and reviewed again, and by then the keychain answered, so Review
+    found nothing. Only a list Review had built itself was cleared, so the
+    stop's tick was sent every time and refused every time
+    (``rollback_credential_review_changed``). Encrypted retention and locked
+    Personal Context are not Review's findings: those boxes and their ticks
+    stay, and Start goes ahead with them.
+    """
+    from textual.widgets import Button, Checkbox, Select
+
+    from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
+    from tldw_chatbook.Backup_Recovery.credential_review import CredentialReview
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+    from tldw_chatbook.UI.Screens.backup_restore_screen import BackupRestoreScreen
+
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(
+        service,
+        "preview_restore",
+        lambda inspection, **choices: _plan(choices["acknowledged_credential_issues"]),
+    )
+    monkeypatch.setattr(service, "restore_group_requirements", lambda *a, **k: None)
+    monkeypatch.setattr(
+        service, "replacement_capability", lambda plan: (True, "release_capability_available")
+    )
+    monkeypatch.setattr(
+        service,
+        "review_restore_credentials",
+        lambda inspection, plan, **choices: (plan, CredentialReview(())),
+    )
+
+    class Harness(App):
+        def on_mount(self):
+            self.push_screen(BackupRestoreScreen(service))
+
+    async def review(pilot, screen):
+        button = screen.query_one("#backup-review-restore", Button)
+        async with asyncio.timeout(5):
+            while button.has_class("-active"):
+                await asyncio.sleep(0.02)
+        screen._restore_plan = None
+        button.focus()
+        await pilot.press("enter")
+        async with asyncio.timeout(10):
+            while screen._restore_plan is None:
+                await asyncio.sleep(0.02)
+        await pilot.pause()
+
+    app = Harness()
+    try:
+        async with app.run_test(size=(110, 44)) as pilot:
+            screen = app.screen
+            screen._show_mode("inspect")
+            screen._inspection_id = "fixture-inspection"
+            screen._inspection_summary = {"destination_slots": (), "profile_ids": ()}
+            screen.query_one("#backup-restore-form").display = True
+            screen.query_one("#backup-restore-mode", Select).value = "replace"
+            await pilot.pause()
+            area = screen.query_one("#backup-restore-credential-review")
+
+            # The stopped Start's list, as the operation poll delivers it.
+            screen._requested_restore_operation = "fixture-start"
+            screen._restore_review_codes_seen = (left_over,)
+            await screen._show_restore_credential_review("fixture-start", (left_over,))
+            await pilot.pause()
+            [box] = area.query(Checkbox)
+            box.value = True
+            await pilot.pause()
+
+            await review(pilot, screen)
+            assert [b.name for b in area.query(Checkbox)] == ([left_over] if kept else [])
+            assert area.display is kept
+
+            await review(pilot, screen)
+            assert screen._restore_plan.acknowledged_credential_issues == (
+                (left_over,) if kept else ()
+            )
+            assert not screen.query_one("#backup-start-restore", Button).disabled
+    finally:
+        await asyncio.to_thread(service.close)
+
+
+@pytest.mark.parametrize(
     "op_codes",
     [
         (

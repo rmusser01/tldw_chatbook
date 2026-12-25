@@ -174,14 +174,17 @@ def _name_calendar_accounts(stage: Path, records) -> None:
 
     calendars = [row for row in records if row["kind"] == "caldav"]
     for file in {row["file"] for row in calendars}:
-        with open_recovery_validation(
-            CALENDAR_CALDAV_OWNER, stage / file, writable=False
-        ) as source:
-            accounts = source.execute(
-                "SELECT secret_ref, display_name, username, server_url "
-                "FROM external_calendar_accounts "
-                "WHERE deleted_at IS NULL AND revoked_at IS NULL"
-            ).fetchall()
+        try:
+            with open_recovery_validation(
+                CALENDAR_CALDAV_OWNER, stage / file, writable=False
+            ) as source:
+                accounts = source.execute(
+                    "SELECT secret_ref, display_name, username, server_url "
+                    "FROM external_calendar_accounts "
+                    "WHERE deleted_at IS NULL AND revoked_at IS NULL"
+                ).fetchall()
+        except Exception:  # noqa: BLE001 - a name must not cost Review its rows
+            continue  # These rows say "an account".
         for row in calendars:
             names = []
             for reference, name, username, url in accounts:
@@ -195,7 +198,10 @@ def _name_calendar_accounts(stage: Path, records) -> None:
                         f"{name}, " + (f"{username} at " if username else "") + server
                     )
             if names:
-                row["account"] = "; ".join(names)
+                # On one line: a line break would cut the row's label off.
+                text = "; ".join(names)
+                text = "".join(ch if ch.isprintable() else " " for ch in text)
+                row["account"] = " ".join(text.split()).replace(" ,", ",")
 
 
 def _cause(code: str) -> str:
@@ -372,11 +378,14 @@ def review_rollback_credentials(
     selected = [item for item in included if item.owner in read]
     # With nothing to copy, the pass still reports from metadata alone (a
     # skills trust file), under the same session.
-    sources = tuple(
-        dict.fromkeys(
-            item.path for item in selected or included if os.path.isfile(item.path)
+    def files(items):
+        # Not "is a file": one that is missing now must raise below, never read
+        # as nothing found.
+        return tuple(
+            dict.fromkeys(row.path for row in items if not os.path.isdir(row.path))
         )
-    )
+
+    sources = files(selected) or files(included)
     if not sources:
         return CredentialReview(())
     # Review r2 (cr2-N3): the stage receives a copy of every selected
@@ -454,7 +463,7 @@ def review_rollback_credentials(
                         record.pop("value", None)
                         records[record["id"]] = record
                     _name_calendar_accounts(stage, records.values())
-        files = {
+        staged_owners = {
             staged_paths[item.logical_id].relative_to(stage).as_posix(): item.owner
             for item in included
         }
@@ -465,5 +474,5 @@ def review_rollback_credentials(
         # pass as unavailable (review r1, F7).
         if os.path.lexists(stage):
             shutil.rmtree(stage)
-    rows, settled = _rows(issues, records, files, plan.target.items)
+    rows, settled = _rows(issues, records, staged_owners, plan.target.items)
     return CredentialReview(rows, settled=settled)

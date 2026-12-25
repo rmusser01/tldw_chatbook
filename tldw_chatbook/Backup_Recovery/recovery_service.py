@@ -415,9 +415,9 @@ _CREDENTIAL_ROW_CAUSES = MappingProxyType(
         ),
         "credential_manual_recovery_required": (
             "The safety copy keeps it encrypted, and the restore leaves its keychain "
-            "entry as it is. A rollback does not write it back, so it needs that "
-            "entry unchanged: undoing an interrupted replacement stops if the entry "
-            "has changed or is gone."
+            "entry as it is. A rollback does not write it back. Undoing an "
+            "interrupted replacement stops if that entry has changed, is gone or "
+            "cannot be read; a later rollback leaves the value in the archive."
         ),
         "credential_format_unreadable": (
             "A settings file could not be read for credentials. Its contents are "

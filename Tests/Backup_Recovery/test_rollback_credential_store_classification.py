@@ -10,6 +10,9 @@ raise landed in ``_capture_record``'s broad ``except`` and every record read as
 keychain.
 """
 
+import json
+from pathlib import Path
+
 import pytest
 import toml
 
@@ -360,6 +363,7 @@ def test_review_names_each_calendar_account(tmp_path):
         ("Work", "https://alice:url-secret@cal.example.com/dav/", "alice"),
         ("Home", "https://home.example.org/dav/", None),
         ("Broken", "https://[broken/dav/", "bob"),
+        ("Two\nlines\x1b[31m\u2028end", "https://cal.example.net/", "eve\r\n"),
     )
     stage = tmp_path / "stage"
     stage.mkdir(mode=0o700)
@@ -383,13 +387,108 @@ def test_review_names_each_calendar_account(tmp_path):
         "Calendar password for Work, alice at cal.example.com (Calendar)",
         "Calendar password for Home, home.example.org (Calendar)",
         "Calendar password for Broken, bob at an unnamed server (Calendar)",
+        "Calendar password for Two lines [31m end, eve at cal.example.net (Calendar)",
     ]
 
 
+@pytest.mark.parametrize("entry", ["unchanged", "changed", "gone", "unreadable"])
 @pytest.mark.parametrize("kind", ["server", "citation", "personal_context"])
-def test_a_rollback_refuses_a_kept_value_whose_keychain_entry_changed(kind):
+def test_undoing_an_interrupted_replace_needs_a_kept_values_entry_unchanged(
+    monkeypatch, kind, entry
+):
     """What the row for ``credential_manual_recovery_required`` tells the user."""
-    record = {"kind": kind, "remappable": False, "status": "captured", "value": "old"}
+    from types import SimpleNamespace
 
-    with pytest.raises(ValueError, match="rollback_credential_scope_changed"):
-        credentials.plan_rollback_credential(record)
+    from tldw_chatbook.Backup_Recovery.rollback_credentials import prepare_credentials
+
+    record = {
+        "id": "1" * 64,
+        "kind": kind,
+        "remappable": False,
+        "status": "captured",
+        "value": "old",
+    }
+
+    def read_scope(row, store):
+        if entry == "unreadable":
+            raise RuntimeError("locked")
+        return {"unchanged": "old", "changed": "new", "gone": None}[entry]
+
+    monkeypatch.setattr(credentials, "_credential_store", lambda: None)
+    monkeypatch.setattr(credentials, "_read_scope", read_scope)
+    material = SimpleNamespace(records=lambda: [record])
+    journal = SimpleNamespace(_records=lambda parent: [])
+
+    if entry == "unchanged":
+        # Nothing to plan: the entry the original settings name is still right.
+        assert prepare_credentials(material, journal, None, None, None, None) is None
+    else:
+        with pytest.raises(ValueError, match="rollback_credential_scope_changed"):
+            prepare_credentials(material, journal, None, None, None, None)
+
+
+@pytest.mark.parametrize("kind", ["server", "citation", "personal_context"])
+def test_a_later_rollback_leaves_a_kept_value_in_the_archive(monkeypatch, kind):
+    """The other half of that row: no keychain entry is read or needed."""
+    record = {
+        "id": "1" * 64,
+        "kind": kind,
+        "remappable": False,
+        "status": "captured",
+        "value": "old",
+    }
+    monkeypatch.setattr(credentials, "_material", lambda staging: [record])
+    monkeypatch.setattr(
+        credentials, "_credential_store", lambda: pytest.fail("keychain opened")
+    )
+
+    plans = credentials.plan_credential_scopes(Path("unused"), fresh=True)
+
+    assert json.loads(plans[record["id"]])["action"] == "retain"
+
+
+def test_an_unreadable_calendar_name_keeps_the_rows_review_found(tmp_path):
+    """Naming an account is cosmetic: failing at it must not void Review."""
+    from tldw_chatbook.Backup_Recovery.credential_review import (
+        _label,
+        _name_calendar_accounts,
+    )
+
+    (tmp_path / "calendar").write_bytes(b"not a database")
+    record = {"kind": "caldav", "file": "calendar", "username": "caldav:" + "0" * 32}
+
+    _name_calendar_accounts(tmp_path, [record])
+
+    assert _label(record, {"calendar": "calendar.local"}) == (
+        "Calendar password for an account (Calendar)"
+    )
+
+
+@pytest.mark.parametrize("found", ["missing", "folder", "nothing"])
+def test_review_never_reports_a_missing_file_as_nothing_found(
+    tmp_path, monkeypatch, found
+):
+    """A file gone since the plan raises; only folders alone, or nothing, is empty."""
+    from tldw_chatbook.Backup_Recovery import credential_review
+    from tldw_chatbook.Backup_Recovery.restore_plan import RestorePlan
+
+    path = tmp_path / "config.toml"
+    if found == "folder":
+        path.mkdir()
+    item = StorageItem("config", "profile:p:config", path, "included", ())
+    monkeypatch.setattr(
+        credential_review, "_affected", lambda plan: () if found == "nothing" else (item,)
+    )
+    plan = RestorePlan(
+        "a" * 64, "replace", (), (), (), "f", target=Inventory((item,), True, "s", ())
+    )
+
+    if found == "missing":
+        with pytest.raises(FileNotFoundError):
+            credential_review.review_rollback_credentials(plan, staging_parent=tmp_path)
+    else:
+        review = credential_review.review_rollback_credentials(
+            plan, staging_parent=tmp_path
+        )
+        assert review.found == ()
+    assert not list(tmp_path.glob("credential-review-*"))

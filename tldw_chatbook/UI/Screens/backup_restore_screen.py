@@ -2199,10 +2199,14 @@ class BackupRestoreScreen(Screen):
         ):
             return
         if not codes:
-            if (
-                self._reviewed_restore_codes
-                and self._restore_review_codes_seen == self._reviewed_restore_codes
-            ):
+            from tldw_chatbook.Backup_Recovery.credential_review import (
+                safety_copy_acknowledgements,
+            )
+
+            # Whoever listed them, Review or a stopped safety copy: a box left
+            # ticked here is refused on every later Review. Encrypted retention
+            # and locked Personal Context are not Review's findings and stay.
+            if safety_copy_acknowledgements(self._restore_review_codes_seen):
                 await area.remove_children()
                 area.display = False
                 self._restore_review_codes_seen = ()
