@@ -22,6 +22,7 @@
 - **A test that accepts `"succeeds OR refuses with a reason"` passes its own negative control (TASK-40305).** Assert the exact expected outcome per test case; never accept both branches in one test.
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
+- **A test helper must fail on a refusal it can see (TASK-49013).** `_send` ignored a refused Console send, so two CI runs waited 30 s and reported `turn 1 did not reply`. The refusal took 0.4 s and its reason was in neither log, so the cause could not be found afterwards. Fail in the helper, with the refusal's traceback.
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
 
 ## UI, Layout & State Evidence
