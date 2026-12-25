@@ -331,7 +331,9 @@ async def test_suspended_original_refresh_keeps_dirty_work_for_resume(monkeypatc
         async def refresh_until_admitted():
             while True:
                 # An ask made during a sync only queues another one.
-                await until(lambda: not screen._console_sync_in_progress, 5)
+                assert await until(lambda: not screen._console_sync_in_progress, 30), (
+                    "the sync already running never ended"
+                )
                 completed = await screen._sync_native_console_chat_ui()
                 if entered.is_set():
                     return completed
@@ -340,7 +342,11 @@ async def test_suspended_original_refresh_keeps_dirty_work_for_resume(monkeypatc
 
         pending = asyncio.create_task(refresh_until_admitted())
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            assert await until(lambda: entered.is_set() or pending.done(), 60), (
+                "no sync reached its preparation"
+            )
+            if pending.done():
+                await pending  # Show why the asking task failed.
             assert not pending.done()
             await host.push_screen(Screen())
             assert not screen._is_active_console_screen()

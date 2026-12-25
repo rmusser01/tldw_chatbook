@@ -98,11 +98,22 @@ async def _poll_tick(console):
     )
 
 
+def _syncs_owed(console) -> dict[str, bool]:
+    """The sync now running, and the replay a deferred one left on a timer."""
+    return {
+        "sync": console._console_sync_in_progress,
+        "replay": getattr(console, "_console_control_bar_replay_whole_sync", False),
+    }
+
+
 async def _completed_poll_tick(console, pilot, attempts: int = 8) -> None:
     """Run poll ticks until one completes (a cold checked display defers some)."""
     for _ in range(attempts):
-        # As for an explicit ask: a tick that meets a sync queues another one.
-        assert await until(lambda: not console._console_sync_in_progress, 30)
+        # As for an explicit ask: a tick that meets a sync queues another one,
+        # and one that meets an owed replay returns at once and wastes the try.
+        assert await until(lambda: not any(_syncs_owed(console).values()), 30), (
+            _syncs_owed(console)
+        )
         if await _poll_tick(console) is True:
             return
         await pilot.pause()
@@ -110,15 +121,16 @@ async def _completed_poll_tick(console, pilot, attempts: int = 8) -> None:
 
 
 async def _nothing_else_builds(console) -> None:
-    """Wait for a running sync or saved-rows refresh to end.
+    """Wait for a running sync, an owed replay and a saved-rows refresh to end.
 
     Asking during a sync queues another one, which the next try would meet;
+    asking before an owed replay returns at once and wastes the try;
     a refresh would push a build between two syncs under test.
     """
 
     def running() -> dict[str, object]:
         return {
-            "sync": console._console_sync_in_progress,
+            **_syncs_owed(console),
             "refresh": console._workspace._console_persisted_rows_refresh_key,
         }
 
