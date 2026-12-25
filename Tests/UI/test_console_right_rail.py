@@ -1693,7 +1693,7 @@ async def test_project_status_remains_visible_in_real_thirty_column_rail(size):
             "#console-project-instruction-status-button", Button
         )
         assert button.region.width <= 30
-        assert str(button.label).endswith(" · Project")
+        assert str(button.label).startswith("AGENTS.md")
 
 
 # --- TASK-24602 -------------------------------------------------------------

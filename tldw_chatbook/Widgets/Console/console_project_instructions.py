@@ -274,6 +274,48 @@ def sync_project_instruction_status_for_screen(screen: Any) -> None:
     )
 
 
+def format_project_instruction_button_label(state: ConsoleProjectInstructionState) -> str:
+    """Format a concise, clear Console rail label for AGENTS.md status."""
+    raw = str(state.status or "").strip()
+    lower = raw.lower()
+    if lower == "choose folder":
+        return "AGENTS.md: choose folder"
+    if lower == "off":
+        return "AGENTS.md: off"
+    if lower == "warning":
+        return "AGENTS.md: warning"
+    if lower == "none":
+        return "AGENTS.md: none"
+    if lower.endswith(" loaded"):
+        count = raw[: -len(" loaded")].strip()
+        return f"AGENTS.md: {count} active"
+    return f"AGENTS.md: {lower}" if lower else "AGENTS.md"
+
+
+def _format_project_instruction_panel_status(state: ConsoleProjectInstructionState) -> str:
+    """Format non-contradictory panel status copy for Project Instructions."""
+    if not state.enabled or state.status == "Off":
+        return "Status: Off"
+    if not state.binding_label and state.status == "Choose folder":
+        return "Status: Needs folder selection"
+    if state.status == "Warning":
+        return "Status: Warning"
+    if state.status.endswith(" loaded"):
+        count = state.status[: -len(" loaded")].strip()
+        return f"Status: {count} active"
+    if state.status == "None":
+        return "Status: Active · no AGENTS.md found"
+    return f"Status: {state.status}"
+
+
+def _format_project_instruction_locator_status(locator_match: str) -> str:
+    if locator_match == "match":
+        return "verified"
+    if locator_match == "mismatch":
+        return "folder changed"
+    return locator_match or "not checked"
+
+
 class ConsoleProjectInstructionStatusRow(Widget):
     """Compact Inspector authority row that opens the shared Context surface."""
 
@@ -303,7 +345,7 @@ class ConsoleProjectInstructionStatusRow(Widget):
 
     def compose(self) -> ComposeResult:
         yield Button(
-            f"{self._state.status} · Project",
+            format_project_instruction_button_label(self._state),
             id="console-project-instruction-status-button",
             # `console-rail-focus-carrier` keys the focus-edge rule
             # (TASK-31663); see `console_inspector_section.py`'s toggle.
@@ -324,7 +366,7 @@ class ConsoleProjectInstructionStatusRow(Widget):
             )
         except QueryError:
             return
-        button.label = f"{state.status} · Project"
+        button.label = format_project_instruction_button_label(state)
 
     @on(Button.Pressed, "#console-project-instruction-status-button")
     def _open_context(self, event: Button.Pressed) -> None:
@@ -378,12 +420,13 @@ class ConsoleProjectInstructionContextPanel(VerticalScroll):
         state = self._state
         yield Static("Project Instructions", markup=False)
         yield Static(
-            f"State: {state.status} · Enabled: {'yes' if state.enabled else 'no'}",
+            _format_project_instruction_panel_status(state),
             classes="console-project-instruction-meta",
             markup=False,
         )
         yield Static(
-            f"Binding: {state.binding_label or 'not selected'} · Locator: {state.locator_match}",
+            f"Folder: {state.binding_label or 'not selected'} · "
+            f"AGENTS.md: {_format_project_instruction_locator_status(state.locator_match)}",
             classes="console-project-instruction-meta",
             markup=False,
         )

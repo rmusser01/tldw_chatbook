@@ -2926,12 +2926,19 @@ ProjectSkillsImportModal #project-skills-actions {
 
 WorkspaceCreateModal #workspace-create-modal {
     width: 72;
-    height: auto;
-    max-height: 32;
+    max-width: 95%;
+    height: 32;
+    max-height: 92%;
     border: tall $surface-lighten-2;
     background: $surface;
     color: $text;
     padding: 1 2;
+}
+
+WorkspaceCreateModal #workspace-create-body {
+    height: 1fr;
+    min-height: 4;
+    scrollbar-size: 1 1;
 }
 
 WorkspaceCreateModal #workspace-create-explainer {

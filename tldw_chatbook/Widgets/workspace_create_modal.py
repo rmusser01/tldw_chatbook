@@ -61,6 +61,23 @@ class WorkspaceCreateResult:
     offer_profile_interview: bool = False
 
 
+def _elide_folder_locator(path: str, max_len: int = 44) -> str:
+    """Middle-elide long folder locators while keeping the folder basename visible."""
+    if len(path) <= max_len:
+        return path
+    parts = Path(path).parts
+    if len(parts) <= 2:
+        return path
+    tail = parts[-1]
+    if len(tail) + 2 >= max_len:
+        return f"…/{tail}"
+    if len(parts) >= 3:
+        two_tail = f"{parts[-2]}/{tail}"
+        if len(two_tail) + 2 <= max_len:
+            return f"…/{two_tail}"
+    return f"…/{tail}"
+
+
 class _WorkspaceCreateError(Static):
     """Reveal feedback after the error text's actual reflow."""
 
@@ -81,12 +98,19 @@ class WorkspaceCreateModal(
 
     #workspace-create-modal {
         width: 72;
-        height: auto;
-        max-height: 32;
+        max-width: 95%;
+        height: 32;
+        max-height: 92%;
         border: tall $surface-lighten-2;
         background: $surface;
         color: $text;
         padding: 1 2;
+    }
+
+    #workspace-create-body {
+        height: 1fr;
+        min-height: 4;
+        scrollbar-size: 1 1;
     }
 
     #workspace-create-explainer {
@@ -216,75 +240,79 @@ class WorkspaceCreateModal(
             if workspace_created
             else self._offer_profile_interview_value
         )
-        with VerticalScroll(id="workspace-create-modal"):
+        with Vertical(id="workspace-create-modal"):
             yield Static("New Workspace", classes="console-modal-header")
-            yield Static(
-                _WORKSPACE_EXPLAINER, id="workspace-create-explainer", markup=False
-            )
-            yield Input(
-                value=self._name_value,
-                id="workspace-create-name",
-                placeholder="Workspace name",
-                compact=True,
-                disabled=workspace_created,
-            )
-            yield WorkspacePersonaPicker(
-                self._personas,
-                selection=self._persona_selection,
-                allow_auto=True,
-                disabled=workspace_created,
-            )
-            with Horizontal(id="workspace-create-folder-row"):
+            with VerticalScroll(id="workspace-create-body"):
+                yield Static(
+                    _WORKSPACE_EXPLAINER, id="workspace-create-explainer", markup=False
+                )
                 yield Input(
-                    value=self._folder_path_value,
-                    id="workspace-create-folder-path",
-                    placeholder="~/path/to/project (optional)",
+                    value=self._name_value,
+                    id="workspace-create-name",
+                    placeholder="Workspace name",
+                    compact=True,
+                    disabled=workspace_created,
+                )
+                yield WorkspacePersonaPicker(
+                    self._personas,
+                    selection=self._persona_selection,
+                    allow_auto=True,
+                    disabled=workspace_created,
+                )
+                with Horizontal(id="workspace-create-folder-row"):
+                    yield Input(
+                        value=self._folder_path_value,
+                        id="workspace-create-folder-path",
+                        placeholder="~/path/to/project (optional)",
+                        compact=True,
+                    )
+                    yield Button("Browse…", id="workspace-create-browse", compact=True)
+                    yield Button(
+                        "Add folder", id="workspace-create-folder-add", compact=True
+                    )
+                with Vertical(id="workspace-create-folder-list"):
+                    for index, folder in enumerate(self._folders):
+                        shown_folder = _elide_folder_locator(folder)
+                        discovery = self._folder_discoveries.get(folder)
+                        if discovery is not None and discovery.entries:
+                            # TASK-17964: grammatically correct singular/plural
+                            # rather than the literal "1 project skill(s)"
+                            # live-verified during TASK-18705's Step 4.
+                            count = len(discovery.entries)
+                            noun = "project skill" if count == 1 else "project skills"
+                            label = f"{shown_folder} — contains {count} {noun}"
+                        else:
+                            label = shown_folder
+                        with Horizontal(classes="workspace-create-folder-item"):
+                            locator_widget = Static(
+                                label,
+                                classes="workspace-create-folder-locator",
+                                markup=False,
+                            )
+                            locator_widget.tooltip = folder
+                            yield locator_widget
+                            yield Button(
+                                "Remove",
+                                id=f"workspace-create-folder-remove-{index}",
+                                compact=True,
+                            )
+                yield _WorkspaceCreateError(
+                    self._error, id="workspace-create-error", markup=False
+                )
+                yield Checkbox(
+                    "Switch to this workspace",
+                    self._make_active_value,
+                    id="workspace-create-make-active",
+                    compact=True,
+                    disabled=workspace_created,
+                )
+                yield Checkbox(
+                    "Define project context after creating",
+                    offer_profile_interview,
+                    id="workspace-create-profile-interview",
+                    disabled=workspace_created,
                     compact=True,
                 )
-                yield Button("Browse…", id="workspace-create-browse", compact=True)
-                yield Button(
-                    "Add folder", id="workspace-create-folder-add", compact=True
-                )
-            with Vertical(id="workspace-create-folder-list"):
-                for index, folder in enumerate(self._folders):
-                    discovery = self._folder_discoveries.get(folder)
-                    if discovery is not None and discovery.entries:
-                        # TASK-17964: grammatically correct singular/plural
-                        # rather than the literal "1 project skill(s)"
-                        # live-verified during TASK-18705's Step 4.
-                        count = len(discovery.entries)
-                        noun = "project skill" if count == 1 else "project skills"
-                        label = f"{folder} — contains {count} {noun}"
-                    else:
-                        label = folder
-                    with Horizontal(classes="workspace-create-folder-item"):
-                        yield Static(
-                            label,
-                            classes="workspace-create-folder-locator",
-                            markup=False,
-                        )
-                        yield Button(
-                            "Remove",
-                            id=f"workspace-create-folder-remove-{index}",
-                            compact=True,
-                        )
-            yield _WorkspaceCreateError(
-                self._error, id="workspace-create-error", markup=False
-            )
-            yield Checkbox(
-                "Switch to this workspace",
-                self._make_active_value,
-                id="workspace-create-make-active",
-                compact=True,
-                disabled=workspace_created,
-            )
-            yield Checkbox(
-                "Define project context after creating",
-                offer_profile_interview,
-                id="workspace-create-profile-interview",
-                disabled=workspace_created,
-                compact=True,
-            )
             with Horizontal(id="workspace-create-actions"):
                 yield Button(
                     "Keep workspace" if workspace_created else "Cancel",
@@ -396,18 +424,20 @@ class WorkspaceCreateModal(
             or self.app.focused is not origin
         ):
             return
-        content = self.query_one("#workspace-create-modal")
-        anchor = origin
-        while anchor.parent is not content:
-            anchor = anchor.parent
-            if anchor is None or anchor is self:
-                return
+        content = self.query_one("#workspace-create-body")
         error = self.query_one("#workspace-create-error")
-        children = list(content.children)
-        if children.index(error) != children.index(anchor) + 1:
-            content.move_child(error, after=anchor)
-            self.call_after_refresh(self._reveal_error)
-            return
+        anchor = origin
+        while anchor is not None and anchor.parent is not content:
+            anchor = anchor.parent
+            if anchor is self:
+                anchor = None
+                break
+        if anchor is not None:
+            children = list(content.children)
+            if children.index(error) != children.index(anchor) + 1:
+                content.move_child(error, after=anchor)
+                self.call_after_refresh(self._reveal_error)
+                return
         error.scroll_visible(animate=False, immediate=True)
 
     def _stage_folder_input(self) -> tuple[bool, bool]:

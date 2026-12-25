@@ -2046,6 +2046,8 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 .console-workspace-files-file {
     width: $ds-width-full;
     min-width: $ds-size-0;
+    text-align: left;
+    content-align: left middle;
 }
 
 .console-workspace-files-path {
@@ -2114,13 +2116,18 @@ ConsoleWorkspaceFilesModal.-compact #console-workspace-files-actions #console-wo
     min-width: $ds-size-15;
 }
 
+ConsoleWorkspaceFilesModal.-compact #console-workspace-files-actions #console-workspace-files-toggle-exclusion {
+    width: $ds-size-13;
+    min-width: $ds-size-12;
+}
+
 ConsoleWorkspaceFilesModal.-short #console-workspace-files-modal {
     height: $ds-height-full;
     max-height: $ds-height-full;
     padding: $ds-space-0 $ds-space-1;
 }
 
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-fold {
+ConsoleWorkspaceFilesModal.-short.-list-overflow #console-workspace-files-fold {
     display: block;
 }
 

@@ -154,7 +154,7 @@ async def test_raw_same_default_deny_selection_completes_mixed_review():
         card.query_one("#approval-submit", Button).press()
         await pilot.pause()
         assert app.decided == []
-        await pilot.click(card.query_one("#approval-more-options-batch", Button))
+        await pilot.click(card.query_one("#approval-approve-all", Button))
         raw = list(card.query(".approval-row-decision"))[1]
         raw.focus()
         await pilot.press("enter", "enter")
@@ -242,7 +242,7 @@ async def test_bulk_once_cannot_fall_back_to_temporary_scope():
 
         await _wait_for_actionable_card(card, pilot)
         button = card.query_one("#approval-approve-all", Button)
-        assert not button.disabled and str(button.label) == "Review individually"
+        assert not button.disabled and str(button.label) == "Review 3 calls"
         button.press()
         await pilot.pause()
         assert app.decided == []
@@ -593,7 +593,7 @@ async def test_ineligible_bulk_routes_to_individual_review_without_accepting_raw
             card.set_batch(payload["calls"], timeout_seconds=0, round_id="mixed")
         await _wait_for_actionable_card(card, pilot)
         review = card.query_one("#approval-approve-all", Button)
-        assert str(review.label) == "Review individually" and not review.disabled
+        assert str(review.label) == "Review 2 calls" and not review.disabled
         _assert_painted(app, review)
         await pilot.click(review)
         await pilot.pause()

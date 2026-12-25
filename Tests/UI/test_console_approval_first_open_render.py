@@ -108,7 +108,7 @@ def _card_paint_state(app) -> str:
     """One-line summary quoted by every failure message."""
     painted = _painted(app)
     return (
-        f"title_painted={'~~ Approval Required ~~' in painted} "
+        f"title_painted={'Approval Required' in painted} "
         f"tool_painted={'write_file' in painted} "
         f"controls_painted={'Allow once' in painted}"
     )
@@ -157,7 +157,7 @@ async def _assert_card_paints_answerable(app, pilot, chat_screen, box) -> None:
     """The shared verdict: rendered on the frame, then answerable by press."""
     deadline_msg = _card_paint_state(app)
     painted = _painted(app)
-    assert "~~ Approval Required ~~" in painted, (
+    assert "Approval Required" in painted, (
         f"the approval card is not painted at all ({deadline_msg}); the round "
         "is invisible and unanswerable"
     )
@@ -444,7 +444,7 @@ async def test_a_mounted_but_never_synced_surface_paints_nothing():
         await pilot.pause()
         painted = _painted(app)
         assert (
-            "~~ Approval Required ~~" not in painted and "Allow once" not in painted
+            "Approval Required" not in painted and "Allow once" not in painted
         ), f"an empty task surface painted card chrome: {painted!r}"
         assert app.query_one("#approval-batch-body").display is False
 

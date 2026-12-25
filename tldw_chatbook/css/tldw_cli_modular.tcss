@@ -1865,6 +1865,10 @@ FileSystemPickerScreen #listing-progress {
     height: auto;
     text-wrap: nowrap;
 }
+.change-review-diff-body.-empty-copy {
+    width: $ds-width-fill;
+    text-wrap: wrap;
+}
 #change-review-footer {
     height: $ds-size-1;
     color: $ds-text-muted;
@@ -2321,9 +2325,18 @@ Button#skill-trust-bootstrap-submit {
 }
 
 WorkspaceCreateModal #workspace-create-modal {
+    max-width: $ds-percent-95;
+    height: $ds-size-32;
+    max-height: $ds-percent-92;
     background: $ds-surface-raised;
     color: $ds-text-primary;
     border: tall $ds-control-edge;
+}
+
+WorkspaceCreateModal #workspace-create-body {
+    height: $ds-height-fill;
+    min-height: $ds-size-4;
+    scrollbar-size: 1 1;
 }
 
 WorkspaceCreateModal #workspace-create-error {
@@ -3592,6 +3605,10 @@ ChatApprovalCard.ds-approval-card {
   grid-size: $ds-size-3;
   grid-columns: $ds-width-fill $ds-width-fill $ds-width-fill;
 }
+.approval-compact.approval-two-actions #approval-batch-actions {
+  grid-size: $ds-size-2;
+  grid-columns: $ds-width-fill $ds-width-fill;
+}
 .approval-compact .approval-row-decision {
   column-span: $ds-size-2;
   width: $ds-width-fill;
@@ -3661,6 +3678,25 @@ ChatApprovalCard.ds-approval-card {
 #approval-count-scope-summary {
   height: auto;
   width: $ds-width-fill;
+}
+#approval-hidden-calls-hint {
+  height: $ds-size-1;
+  width: $ds-width-fill;
+  color: $ds-status-warning-readable;
+  text-wrap: nowrap;
+  text-overflow: ellipsis;
+}
+.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-14;
+}
+.approval-compact.approval-batch.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-3;
+}
+.approval-compact.approval-batch.approval-options-open.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-2;
+}
+.approval-compact.approval-stacked.approval-batch.approval-options-open.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-1;
 }
 
 .approval-single .approval-row-controls {
@@ -7714,6 +7750,8 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 .console-workspace-files-file {
     width: $ds-width-full;
     min-width: $ds-size-0;
+    text-align: left;
+    content-align: left middle;
 }
 
 .console-workspace-files-path {
@@ -7781,13 +7819,18 @@ ConsoleWorkspaceFilesModal.-compact #console-workspace-files-actions #console-wo
     min-width: $ds-size-15;
 }
 
+ConsoleWorkspaceFilesModal.-compact #console-workspace-files-actions #console-workspace-files-toggle-exclusion {
+    width: $ds-size-13;
+    min-width: $ds-size-12;
+}
+
 ConsoleWorkspaceFilesModal.-short #console-workspace-files-modal {
     height: $ds-height-full;
     max-height: $ds-height-full;
     padding: $ds-space-0 $ds-space-1;
 }
 
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-fold {
+ConsoleWorkspaceFilesModal.-short.-list-overflow #console-workspace-files-fold {
     display: block;
 }
 

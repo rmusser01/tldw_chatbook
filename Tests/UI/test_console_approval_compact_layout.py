@@ -504,11 +504,14 @@ async def test_batch_disclosure_actions_fit_real_compact_console(request):
                 card = console.query_one(ChatApprovalCard)
                 more = card.query_one("#approval-more-options-batch", Button)
                 review = card.query_one("#approval-approve-all", Button)
-                for button in (
-                    more,
-                    review,
-                    card.query_one("#approval-deny-all", Button),
-                ):
+                initial_buttons = (
+                    (more, review, card.query_one("#approval-deny-all", Button))
+                    if eligible
+                    else (review, card.query_one("#approval-deny-all", Button))
+                )
+                if not eligible:
+                    assert not more.display
+                for button in initial_buttons:
                     _assert_painted(host, card, button)
                 await pilot.click(more if eligible else review)
                 await pilot.pause()
@@ -517,11 +520,12 @@ async def test_batch_disclosure_actions_fit_real_compact_console(request):
                 await pilot.press("enter", "down", "enter")
                 await pilot.pause()
                 assert select.value == "approve_session"
-                for name in (
-                    "#approval-more-options-batch",
-                    "#approval-submit",
-                    "#approval-deny-all",
-                ):
+                open_names = (
+                    ("#approval-more-options-batch", "#approval-submit", "#approval-deny-all")
+                    if eligible
+                    else ("#approval-submit", "#approval-deny-all")
+                )
+                for name in open_names:
                     _assert_painted(host, card, card.query_one(name, Button))
                 summary = card.query_one("#approval-count-scope-summary", Static)
                 assert "Allow 2" in str(

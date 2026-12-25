@@ -1791,7 +1791,7 @@ async def test_status_row_sync_uses_short_status_first_copy():
         row.sync_state(warning)
         await pilot.pause()
         button = row.query_one(Button)
-        assert str(button.label) == "Warning · Project"
+        assert str(button.label) == "AGENTS.md: warning"
         assert button.region.width <= 30
 
 

@@ -1309,7 +1309,8 @@ async def test_production_bundle_geometry_keeps_pinned_controls_focusable(
             fold = modal.query_one("#console-workspace-files-fold", Static)
             actions = modal.query_one("#console-workspace-files-actions", Horizontal)
             assert attention.region.width > 0 and attention.region.height > 0
-            assert fold.region.width > 0 and fold.region.height > 0
+            # With zero overflowing entries the fold hint stays hidden.
+            assert fold.region.height == 0
             assert actions.region.width > 0 and actions.region.height > 0
 
 

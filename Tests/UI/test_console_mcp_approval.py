@@ -102,13 +102,12 @@ async def _open_staged_choices(card: ChatApprovalCard, pilot) -> None:
     the path to every scope beyond Allow once / Deny.
     """
     await _until_actionable(card, pilot)
-    more = card.query_one(
-        "#approval-more-options-batch"
-        if card.has_class("approval-batch")
-        else "#approval-single-actions .approval-more-options",
-        Button,
-    )
-    more.press()
+    if card.has_class("approval-batch"):
+        more = card.query_one("#approval-more-options-batch", Button)
+        opener = more if more.display else card.query_one("#approval-approve-all", Button)
+    else:
+        opener = card.query_one("#approval-single-actions .approval-more-options", Button)
+    opener.press()
     await pilot.pause()
     assert card.has_class("approval-options-open")
     assert all(select.display for select in card._batch_selects)
@@ -756,7 +755,7 @@ async def test_bulk_approve_and_deny_all_are_row_aware_and_never_raise():
         # "Approve all" must not raise even though row A cannot legally hold
         # "approve_once" -- it opens individual review instead of committing.
         approve_all = app.query_one("#approval-approve-all", Button)
-        assert str(approve_all.label) == "Review individually"
+        assert str(approve_all.label) == "Review 3 calls"
         approve_all.press()
         await pilot.pause()
         assert (row_a.value, row_b.value, row_c.value) == (
@@ -906,7 +905,7 @@ async def test_review_individually_keeps_raw_shell_row_on_deny_and_requires_its_
         await _until_actionable(card, pilot)
 
         approve_all = app.query_one("#approval-approve-all", Button)
-        assert str(approve_all.label) == "Review individually"
+        assert str(approve_all.label) == "Review 2 calls"
         approve_all.press()
         await pilot.pause()
 

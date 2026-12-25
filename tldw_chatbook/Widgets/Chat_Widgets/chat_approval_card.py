@@ -86,7 +86,7 @@ from tldw_chatbook.Chat.approval_formatting import (  # noqa: F401
     summarize_row_arguments,
 )
 
-_APPROVAL_TITLE = "~~ Approval Required ~~"
+_APPROVAL_TITLE = "Approval Required"
 _APPROVE_ONCE_LABEL = "Allow once"
 _DENY_LABEL = "Deny"
 _RAW_APPROVE_ONCE_LABEL = "Allow once"
@@ -680,6 +680,7 @@ class ChatApprovalCard(Container):
         self._options_open = False
         self._options_opener: ApprovalActionButton | None = None
         self._batch_row_counts: list[int] = []
+        self._batch_row_tool_names: list[str] = []
         self._bulk_count = 0
         self._bulk_once_available = False
         self._batch_generation = 0
@@ -793,6 +794,9 @@ class ChatApprovalCard(Container):
                             )
                             button.display = False
                             yield button
+            hidden_hint = Static("", id="approval-hidden-calls-hint", markup=False)
+            hidden_hint.display = False
+            yield hidden_hint
             yield Horizontal(id="approval-single-actions")
             yield Static("", id="approval-count-scope-summary", markup=False)
             with Horizontal(id="approval-batch-actions"):
@@ -1028,6 +1032,7 @@ class ChatApprovalCard(Container):
                 control.disabled = was_disabled
             self._restore_presentation()
             self._sync_control_layout()
+            self.call_after_refresh(self._sync_hidden_calls_hint)
 
         async def after_mount() -> None:
             for mount in mounts:
@@ -1164,6 +1169,74 @@ class ChatApprovalCard(Container):
         """
         self._sync_control_layout()
 
+    def _sync_hidden_calls_hint(self) -> None:
+        """Surface an explicit sticky cue when additional calls sit below the fold."""
+        try:
+            hint = self.query_one("#approval-hidden-calls-hint", Static)
+        except NoMatches:
+            return
+        if (
+            not self.display
+            or self.has_class("approval-single")
+            or len(self._batch_names) <= 1
+            or self._batch_submitted
+        ):
+            hint.update("")
+            hint.display = False
+            self.set_class(False, "approval-has-hidden-calls")
+            return
+        rows_area = self._rows_area
+        if rows_area is None or not rows_area.is_mounted:
+            hint.update("")
+            hint.display = False
+            self.set_class(False, "approval-has-hidden-calls")
+            return
+        viewport_h = rows_area.content_region.height
+        if viewport_h <= 0:
+            hint.update("")
+            hint.display = False
+            self.set_class(False, "approval-has-hidden-calls")
+            return
+        rows = [
+            child
+            for child in rows_area.children
+            if isinstance(child, Vertical) and child.has_class("approval-row")
+        ]
+        visible_bottom = rows_area.scroll_y + viewport_h
+        hidden_indices: list[int] = []
+        for idx, row in enumerate(rows):
+            if row.virtual_region.y >= visible_bottom or (
+                rows_area.max_scroll_y > rows_area.scroll_y
+                and row.virtual_region.bottom > visible_bottom
+            ):
+                hidden_indices.append(idx)
+        if not hidden_indices:
+            hint.update("")
+            hint.display = False
+            self.set_class(False, "approval-has-hidden-calls")
+            return
+        hidden_call_count = sum(
+            self._batch_row_counts[i] if i < len(self._batch_row_counts) else 1
+            for i in hidden_indices
+        )
+        names = [
+            self._batch_row_tool_names[i]
+            for i in hidden_indices
+            if i < len(self._batch_row_tool_names) and self._batch_row_tool_names[i]
+        ]
+        noun = "call" if hidden_call_count == 1 else "calls"
+        if names:
+            preview = ", ".join(names[:3])
+            if len(names) > 3:
+                preview += f" +{len(names) - 3}"
+            text = f"↓ {hidden_call_count} more {noun} below ({preview}) — scroll to review"
+        else:
+            text = f"↓ {hidden_call_count} more {noun} below — scroll to review"
+        if hint.content != text:
+            hint.update(text)
+        hint.display = True
+        self.set_class(True, "approval-has-hidden-calls")
+
     def _sync_control_layout(self) -> None:
         # A hidden card lays out nothing; flipping its compact class would
         # restyle its whole subtree at every 34/35-row shell crossing (TASK-39132
@@ -1177,15 +1250,20 @@ class ChatApprovalCard(Container):
         width = self.content_size.width
         count_summary = self.query_one("#approval-count-scope-summary", Static)
         fallback = False
+        review_label = (
+            f"Review {self._bulk_count} call"
+            if self._bulk_count == 1
+            else f"Review {self._bulk_count} calls"
+        )
         for button_id, label, short_label in (
             (
                 "approval-approve-all",
                 f"Allow all {self._bulk_count} once"
                 if self._bulk_once_available
-                else "Review individually",
+                else review_label,
                 "Allow all once"
                 if self._bulk_once_available
-                else "Review individually",
+                else "Review calls",
             ),
             ("approval-deny-all", f"Deny all {self._bulk_count}", "Deny all"),
         ):
@@ -1215,7 +1293,7 @@ class ChatApprovalCard(Container):
             (
                 f"Allow once: all {self._bulk_count} calls. Deny all: {self._bulk_count} calls."
                 if self._bulk_once_available
-                else f"Review each call. Deny all: {self._bulk_count} calls."
+                else f"Review each of {self._bulk_count} calls. Deny all: {self._bulk_count} calls."
             )
             if fallback
             else ""
@@ -1232,14 +1310,27 @@ class ChatApprovalCard(Container):
                     )
                     if select.value != "deny"
                 )
-                scopes = " ".join(
-                    dict.fromkeys(
-                        DECISION_SCOPE_COPY.get(str(select.value), "")
-                        for select in self._batch_selects
-                    )
+                choice_labels = {
+                    "approve_once": "Allow once",
+                    "approve_session": "Until Chatbook exits",
+                    "allow_matching": "Remember these inputs",
+                    "always_allow": "Always allow this tool",
+                    "deny": "Deny",
+                }
+                counts: dict[str, int] = {}
+                for count, select in zip(
+                    self._batch_row_counts, self._batch_selects, strict=False
+                ):
+                    val = str(select.value)
+                    counts[val] = counts.get(val, 0) + count
+                scopes = "; ".join(
+                    f"{choice_labels.get(val, val)}: {cnt}"
+                    for val, cnt in counts.items()
                 )
                 decisions = (
-                    f"Allow {allowed} · Deny {self._bulk_count - allowed}. {scopes}"
+                    f"Allow {allowed} · Deny {self._bulk_count - allowed}. {scopes}."
+                    if scopes
+                    else f"Allow {allowed} · Deny {self._bulk_count - allowed}"
                 )
             text = f"{text}\n{decisions}" if text else decisions
         count_summary.update(text)
@@ -1257,7 +1348,9 @@ class ChatApprovalCard(Container):
 
         stacked = width > 0 and width < max(required(buttons), required(row_buttons))
         self.set_class(stacked, "approval-stacked")
+        self.set_class(len(buttons) == 2, "approval-two-actions")
         self._apply_compact(stacked, buttons)
+        self.call_after_refresh(self._sync_hidden_calls_hint)
 
     def _apply_compact(self, stacked: bool, buttons: Iterable[Button]) -> None:
         """Compact when stacked or when the Console shell is ``-console-compact``."""
@@ -1468,6 +1561,10 @@ class ChatApprovalCard(Container):
 
         grouped = _collapse_pending_calls(calls)
         self._batch_row_counts = [int(entry.get("count", 1)) for entry in grouped]
+        self._batch_row_tool_names = [
+            str(entry.get("tool_name", "") or entry.get("llm_name", "") or "")
+            for entry in grouped
+        ]
         captured = (
             {row.verdict_key: row for row in view.rows} if self._batch_view else {}
         )
@@ -1480,8 +1577,6 @@ class ChatApprovalCard(Container):
         self.set_class(single_call, "approval-single")
         self.set_class(not single_call, "approval-batch")
         self.query_one("#approval-submit").display = False
-        self.query_one("#approval-more-options-batch").display = not single_call
-        self.query_one("#approval-approve-all").display = not single_call
         self.query_one("#approval-choices-hint").display = False
         count = view.call_count if self._batch_view else len(calls)
         self._bulk_count = count
@@ -1491,10 +1586,6 @@ class ChatApprovalCard(Container):
 
             self._request_text = f"{count} requests · {batch_actions(self._batch_view)}"
         self.query_one("#approval-request-summary", Static).update(self._request_text)
-        self.query_one("#approval-approve-all", Button).label = Text(
-            f"Allow all {count} once"
-        )
-        self.query_one("#approval-deny-all", Button).label = Text(f"Deny all {count}")
         self._bulk_once_available = (
             view.bulk_once
             if self._batch_view
@@ -1504,6 +1595,18 @@ class ChatApprovalCard(Container):
                 for entry in grouped
             )
         )
+        # When bulk allow-once is unavailable, deduplicate More options + Review
+        # into one clear action ("Review N calls") alongside "Deny all N".
+        self.query_one("#approval-more-options-batch").display = (
+            not single_call and self._bulk_once_available
+        )
+        self.query_one("#approval-approve-all").display = not single_call
+        self.query_one("#approval-approve-all", Button).label = Text(
+            f"Allow all {count} once"
+            if self._bulk_once_available
+            else (f"Review {count} call" if count == 1 else f"Review {count} calls")
+        )
+        self.query_one("#approval-deny-all", Button).label = Text(f"Deny all {count}")
         self.query_one("#approval-approve-all", Button).tooltip = (
             "Immediately allow every captured call once and resume the run."
             if self._bulk_once_available
@@ -2324,6 +2427,9 @@ class ChatApprovalCard(Container):
             withheld_scope.display = opened and bool(withheld_scope.content)
         self.query_one("#approval-submit").display = opened
         if not self.has_class("approval-single"):
+            self.query_one("#approval-more-options-batch").display = (
+                self._bulk_once_available
+            )
             self.query_one("#approval-approve-all").display = not opened
             self.query_one("#approval-choices-hint").display = opened
         self._sync_control_layout()
