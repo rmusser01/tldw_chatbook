@@ -43,6 +43,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_profile_form import MCPImportPanel, MCPPro
 from tldw_chatbook.UI.MCP_Modules.mcp_server_mutations import MCPServerMutationsPanel
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
 from tldw_chatbook.Utils.input_validation import escape_markup
+from tldw_chatbook.Utils.prune_safe_select import is_retired
 
 _MUTATIONS_GATED_TOOLTIP = "Requires team, org, or system-admin scope."
 # I3: Import always writes to the LOCAL profile store (`_apply_import()` in
@@ -494,6 +495,8 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         width changes (terminal resize, compact-mode rebalance). The first
         fit at mount ran pre-layout (width 0 = full set); this is what
         corrects it once the real width is known."""
+        if is_retired(self):
+            return
         table = self.query_one("#mcp-servers-table", DataTable)
         width = table.region.width
         if width > 0 and width != self._table_width:
@@ -584,6 +587,8 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
         yield Vertical(id="mcp-servers-form")
 
     def on_mount(self) -> None:
+        if is_retired(self):
+            return
         table = self.query_one("#mcp-servers-table", DataTable)
         table.add_columns(*_TABLE_COLUMNS)
         self.query_one("#mcp-servers-form").display = False

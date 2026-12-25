@@ -15,6 +15,7 @@ from textual.widgets import Button, Input, Static, TextArea
 
 from tldw_chatbook.MCP.local_store import _looks_like_raw_secret_value
 from tldw_chatbook.MCP.mcp_import import ImportCandidate, parse_mcp_servers_json
+from tldw_chatbook.Utils.prune_safe_select import is_retired
 from tldw_chatbook.Widgets.detach_safe_text_area import DetachSafeTextArea
 
 _ENV_LINE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
@@ -190,6 +191,8 @@ class MCPProfileForm(Vertical):
             )
 
     def on_mount(self) -> None:
+        if is_retired(self):
+            return
         if self.plugin_owner is not None:
             self.call_after_refresh(
                 self.query_one("#mcp-form-manage-plugin", Button).focus
@@ -489,6 +492,8 @@ class MCPImportPanel(Vertical):
     BINDINGS = [Binding("escape", "cancel_import", "Cancel", show=False)]
 
     def on_mount(self) -> None:
+        if is_retired(self):
+            return
         # F-056: opening the panel moves keyboard focus into the paste
         # TextArea -- `call_after_refresh` so this lands after Textual's own
         # mount-time focus settling instead of racing it.
