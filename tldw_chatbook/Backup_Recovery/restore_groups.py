@@ -199,8 +199,9 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
     config_paths.update(
         {row.archive_config_id: row.config_path for row in retained_configs}
     )
+    from .mobile_consolidation import legacy_mobile_leaf
     from .owner_registry import install_adapters
-    from .profile_paths import DATABASE_PATHS, database_path
+    from .profile_paths import DATABASE_PATHS, database_path, legacy_mobile_dir
 
     installed = {owner.owner_id: owner for owner in install_adapters()}
     sqlite_settings = {
@@ -242,13 +243,17 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
     matched = set()
     for item in target.items:
         parts = item.logical_id.split(":", 2)
-        primary_sqlite = (
+        legacy_leaf = legacy_mobile_leaf(item.logical_id, item.owner)
+        located_sqlite = (
             item.metadata is None
             and item.status == "included"
             and item.path is not None
             and len(parts) == 3
-            and parts[2] == item.owner
-            and item.owner in sqlite_settings
+            and (
+                parts[2] == item.owner
+                and item.owner in sqlite_settings
+                or legacy_leaf is not None
+            )
         )
         if (
             len(parts) != 3
@@ -256,9 +261,7 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
             or parts[1] not in profiles
             or item.status not in {"included", "included_directory", "unused"}
             or (
-                item.metadata is None
-                and item.status != "unused"
-                and not primary_sqlite
+                item.metadata is None and item.status != "unused" and not located_sqlite
             )
             or group_for_owner(item.owner) not in scope.effective_groups
             or f"profile:{parts[1]}:config" not in item.dependencies
@@ -284,10 +287,11 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
                 and declaration.status == "unused"
                 and source_prefix + "config" in declaration.dependencies
             ):
-                if primary_sqlite:
-                    # A primary without file metadata has no tree/root authority.
+                if located_sqlite:
+                    # A database without file metadata has no tree/root authority.
                     # Its installed locator must agree with the private selector
-                    # belonging to this exact, independently matched profile.
+                    # belonging to this exact, independently matched profile. A
+                    # legacy mobile database has one fixed place in that profile.
                     if parts[1] not in current_configs:
                         import tomllib
 
@@ -312,9 +316,13 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
                         if _retained_config_observation(config_path) != observation:
                             raise ValueError("retained_config_changed")
                         current_configs[parts[1]] = data
-                    if database_path(
-                        current_configs[parts[1]], sqlite_settings[item.owner]
-                    ) != item.path:
+                    data = current_configs[parts[1]]
+                    expected = (
+                        legacy_mobile_dir(data) / legacy_leaf
+                        if legacy_leaf is not None
+                        else database_path(data, sqlite_settings[item.owner])
+                    )
+                    if expected != item.path:
                         raise ValueError("selected_absence_locator_changed")
                 if item.status != "unused":
                     absent.add(item.logical_id)

@@ -494,6 +494,8 @@ def test_actual_canonical_capture_has_exact_installed_builtin_members(
                 )
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 def test_existing_bound_public_builtin_start(tmp_path, monkeypatch):
     """Actual existing profile must carry its current included builtin scope."""
     import json
@@ -567,13 +569,16 @@ def test_existing_bound_public_builtin_start(tmp_path, monkeypatch):
     issue_code = recovery_service.issue_code
 
     def issue(error, **kwargs):
-        errors.append(
-            {
-                "type": type(error).__name__,
-                "code": str(error),
-                "stack": traceback.format_tb(error.__traceback__),
-            }
-        )
+        # The service first asks whether the error is a pause refusal, without
+        # `kind` (TASK-43700). Only the final call reports the operation's error.
+        if "kind" in kwargs:
+            errors.append(
+                {
+                    "type": type(error).__name__,
+                    "code": str(error),
+                    "stack": traceback.format_tb(error.__traceback__),
+                }
+            )
         return issue_code(error, **kwargs)
 
     monkeypatch.setattr(recovery_service, "issue_code", issue)

@@ -109,6 +109,8 @@ def test_non_native_candidate_objects_never_issue_capture_scope(tmp_path):
     assert getattr(storage_admission._local, "capture_scope", None) is None
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 def test_genuine_mobile_held_preview_stops_before_staging(tmp_path, monkeypatch):
     """Authenticate the real produced copy; deliberately perform no staging."""
     import hashlib

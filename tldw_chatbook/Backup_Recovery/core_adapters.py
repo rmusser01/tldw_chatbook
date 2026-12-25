@@ -402,7 +402,10 @@ class _CoreAdapter:
                         target = targets.get(kind.lower())
                         if target is not None:
                             references.append((*target, identity))
-                elif self.owner_id == "db.chachanotes.primary":
+                elif self.owner_id == "db.chachanotes.primary" and not legacy:
+                    # A legacy mobile store declares no file owners: its note
+                    # locations are history, and the consolidation preview
+                    # refuses the other file references before any capture.
                     # No normal constructor, filesystem probing from DB text, or
                     # invented owner/tombstone authority is involved in this check.
                     for query, owner in (

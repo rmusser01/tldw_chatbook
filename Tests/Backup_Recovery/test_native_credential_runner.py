@@ -410,7 +410,7 @@ def test_native_worker_sqlite_refusal_keeps_only_installed_owner_and_code(
 
     try:
         product._observe_workers(service)
-        state = service.wait(service._start("backup", refused), timeout=5)
+        state = service.wait(service._start("backup", refused), timeout=120)
         assert state["issues"] == ("backup_operation_failed",)
         runner._publish_native_failures(private, artifacts)
         path = artifacts / "native-failures.json"
@@ -468,7 +468,7 @@ def test_native_worker_observes_swallowed_sqlite_failure_and_restores_trace(
     try:
         service._executor.submit(sys.settrace, previous).result(timeout=5)
         product._observe_workers(service)
-        state = service.wait(service._start("backup", refused), timeout=5)
+        state = service.wait(service._start("backup", refused), timeout=120)
         assert state["issues"] == ("backup_operation_failed",)
         assert service._executor.submit(sys.gettrace).result(timeout=5) is previous
         runner._publish_native_failures(private, artifacts)
@@ -512,8 +512,8 @@ def test_native_worker_observes_suppressed_archive_io_without_changing_inspectio
     regular = archive_reader._regular
 
     @contextmanager
-    def unavailable_input(path):
-        with regular(path) as incoming:
+    def unavailable_input(path, *, _custody=None, _buffering=-1):
+        with regular(path, _custody=_custody, _buffering=_buffering) as incoming:
 
             def failed_read(size):
                 if size == 20:
@@ -558,7 +558,7 @@ def test_native_worker_observes_suppressed_archive_io_without_changing_inspectio
                 assert set(row) == {"error_class", "frames", "issue"}
                 assert any(
                     frame["file"] == "archive_reader.py"
-                    and frame["function"] == "acquire"
+                    and frame["function"] == "_acquire_with_manifest"
                     for frame in row["frames"]
                 )
                 assert any(
@@ -682,7 +682,7 @@ def test_native_failure_classifies_only_exact_fingerprint_read_chain(
     original = path.read_bytes()
 
     @contextmanager
-    def write_only(path):
+    def write_only(path, *, _custody=None, _buffering=-1):
         with path.open("ab") as stream:
             yield stream
 

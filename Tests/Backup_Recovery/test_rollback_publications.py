@@ -1,0 +1,156 @@
+"""Which restored folders a later rollback leaves alone or takes apart (TASK-48975).
+
+Pure classification over small stand-ins; the real service runs are in
+``test_rollback_restored_run_files.py``. A folder that stays unchanged in the
+evidence meets the rollback's existing refusals.
+"""
+
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from tldw_chatbook.Backup_Recovery import later_rollback, staging
+from tldw_chatbook.Backup_Recovery.destinations import hashlib_root
+from tldw_chatbook.Backup_Recovery.journal import _Artifact
+from tldw_chatbook.Backup_Recovery.models import StorageItem
+
+_ROOT = "profile:one:agents.history:tree"
+
+
+def _artifact(key, path, info=None):
+    return _Artifact(
+        logical_id=key,
+        candidate={
+            "path": "/staged",
+            "device": info.st_dev if info else 1,
+            "inode": info.st_ino if info else 1,
+            "kind": "directory",
+            "sha256": "0" * 64,
+            "size": 0,
+        },
+        target=str(path),
+        previous=None,
+        retained=None,
+    )
+
+
+def _classify(monkeypatch, artifact, items, *, synthetic=(), current=()):
+    path = Path(artifact.target)
+    monkeypatch.setattr(
+        later_rollback,
+        "_created_manifest",
+        lambda *args: (
+            SimpleNamespace(
+                directories=[
+                    SimpleNamespace(logical_id=key, synthetic=key in synthetic)
+                    for key in (artifact.logical_id,)
+                ]
+            ),
+            "",
+        ),
+    )
+    monkeypatch.setattr(
+        staging, "_items", lambda *args: {item.logical_id: item for item in items}
+    )
+    original = SimpleNamespace(
+        target=SimpleNamespace(items=()),
+        destinations=((artifact.logical_id, path),),
+    )
+    prepared = SimpleNamespace(artifacts=[artifact])
+    prepared.model_copy = lambda update: SimpleNamespace(**update)
+    return later_rollback._rollback_publications(
+        None,
+        original,
+        prepared,
+        [SimpleNamespace(event="committed")],
+        SimpleNamespace(items=tuple(current)),
+    ).artifacts
+
+
+@pytest.mark.parametrize("change", [None, "removed", "name", "owner", "member", "used"])
+def test_only_the_review_folder_of_run_files_is_left_alone(
+    tmp_path, monkeypatch, change
+):
+    path = tmp_path / ("inert-" + hashlib_root("other" if change == "name" else _ROOT))
+    if change != "removed":
+        path.mkdir()
+    owner = "eval.definitions" if change == "owner" else "agents.history"
+    items = [
+        StorageItem(owner, _ROOT, path, "included_directory", ()),
+        StorageItem(
+            "db.agent_runs" if change == "member" else owner,
+            _ROOT + ":log",
+            path / "events.jsonl",
+            "included",
+            (),
+        ),
+    ]
+    current = (
+        [StorageItem("agents.history", "now", path / ".agent-runs", "included", ())]
+        if change == "used"
+        else []
+    )
+    artifact = _artifact(_ROOT, path)
+    kept = _classify(monkeypatch, artifact, items, current=current)
+    assert kept == ([] if change in {None, "removed"} else [artifact])
+
+
+@pytest.mark.parametrize(
+    "change", [None, "removed", "replaced", "link", "file", "identity", "not-synthetic"]
+)
+def test_only_the_published_mobile_folder_is_taken_apart(tmp_path, monkeypatch, change):
+    path = tmp_path / "mobile"
+    path.mkdir()
+    info = os.stat(path)
+    for leaf in ("chat.db", "runs.db"):
+        (path / leaf).touch()
+    if change == "removed":
+        path.rename(tmp_path / "away")
+    elif change == "replaced":
+        path.rename(tmp_path / "away")
+        path.mkdir()
+    elif change == "link":
+        (path / "chat.db").unlink()
+        (path / "chat.db").symlink_to(path / "runs.db")
+    chat, runs = "db.chachanotes.primary", "db.agent_runs"
+    suffix = "" if change == "identity" else ":legacy-mobile"
+    items = [
+        StorageItem(chat, "root:one", path, "included_directory", ()),
+        StorageItem(
+            chat,
+            f"profile:one:{chat}{suffix}",
+            path / ("other.db" if change == "file" else "chat.db"),
+            "included",
+            (),
+        ),
+        StorageItem(
+            runs,
+            f"profile:one:{runs}:legacy-mobile",
+            path / "runs.db",
+            "included",
+            (),
+        ),
+    ]
+    artifact = _artifact("root:one", path, info)
+    synthetic = () if change == "not-synthetic" else ("root:one",)
+    if change in {"replaced", "link"}:
+        with pytest.raises(ValueError, match="local_snapshot_created_root_changed"):
+            _classify(monkeypatch, artifact, items, synthetic=synthetic)
+        return
+    kept = _classify(monkeypatch, artifact, items, synthetic=synthetic)
+    if change in {"file", "identity", "not-synthetic"}:
+        assert kept == [artifact]
+        return
+    assert [(row.logical_id, row.target, row.candidate.kind) for row in kept] == (
+        []
+        if change == "removed"
+        else [
+            (item.logical_id, str(item.path), "file")
+            for item in items
+            if item.path.name.endswith(".db")
+        ]
+    )
+    for row in kept:
+        assert row.candidate.inode == os.stat(row.target).st_ino

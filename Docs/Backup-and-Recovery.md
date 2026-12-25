@@ -319,9 +319,13 @@ Files and databases the restore created where the profile had none are removed
 again by later rollback (a database with its `-wal` and `-shm` files). The review
 refuses instead, and leaves the file, when such a file was replaced after the
 restore or sits beside a configuration file that another profile's configuration
-now shares. Two kinds of created data are not removed yet, so the review refuses
-when a restore created them: a Personal Context database, and Saved chatbook
-archives the restore added to an existing chatbooks folder.
+now shares. The files of agent runs that the restore put into an `inert-…` folder
+under **Files needing setup** stay there: later rollback neither reads nor removes
+that folder, and you may change, move or delete it before or after.
+
+Two kinds of created data are not removed yet, so the review refuses when a restore
+created them: a Personal Context database, and Saved chatbook archives the restore
+added to an existing chatbooks folder.
 
 ## Manage recovered media
 
@@ -564,6 +568,30 @@ recognized legacy stores and qualified referenced artifacts; unknown files,
 unsupported schemas, missing dependencies, or unsafe aliases block capture.
 Historical note file locators remain admitted database metadata without
 capturing external files or activating Notes Sync.
+
+A backup keeps the three legacy databases at their own older schema version, and
+so does the safety copy made before a replacement. A restore puts them back under
+the restored profile's `mobile` folder without upgrading them, because
+consolidation accepts only those older versions. Every other database of the
+backup is upgraded as usual. Two current databases of one kind with different
+schema versions still stop a backup.
+
+**Review later rollback** undoes such a replacement. When the replacement created
+the `mobile` folder, its databases are removed again, with everything written to them
+since, and the empty folder can stay. The undo's own safety copy keeps them. The
+review refuses when that folder was replaced after the restore.
+
+A replacement of selected groups whose backup has no legacy history removes the
+target's legacy databases of those groups, as it does for any other data that the
+backup records as absent. The review lists them, the safety copy keeps them, and
+later rollback brings them back.
+
+One limit remains after a restore. The files of legacy runs are restored for
+review and not to their old folder, so consolidation accepts the restored history
+only while the original run folders still exist, not on another computer. While a
+folder that the restored history names is missing, the profile cannot be saved
+completely, so a new backup and **Review later rollback** refuse as well. For these
+two an empty folder in the same place is enough.
 
 ### Pre-write refusals and imported history quarantine
 

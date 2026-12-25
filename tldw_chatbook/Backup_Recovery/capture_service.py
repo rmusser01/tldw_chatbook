@@ -238,12 +238,10 @@ def _capture_names(
         covered = False
         narrower = False
         for name, entry in registry.items():
-            if _read_budget is not None and not include_absent_sqlite:
+            if _read_budget is not None:
                 # One native parse/strict-resolve/parent pipeline per current row.
                 _price_paths(entry["roots"], _read_budget)
             for raw in entry["roots"]:
-                if _read_budget is not None and include_absent_sqlite:
-                    _read_budget.reserve((raw.count("/") + 2) * (2048 + 128 * len(raw)))
                 lexical = Path(raw)
                 if lexical in omitted:
                     continue
