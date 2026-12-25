@@ -19071,7 +19071,7 @@ LogsWindow {
 #logs-empty-state {
     color: $text-muted;
     padding: $ds-space-2;
-    height: auto;
+    height: $ds-height-fill;
 }
 
 #logs-status-line {

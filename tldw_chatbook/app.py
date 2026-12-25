@@ -5657,6 +5657,10 @@ class TldwCli(
 
     def _show_generic_screen_help(self) -> None:
         """Show a help panel generated from the active screen's BINDINGS."""
+        from .UI.Navigation.shell_destinations import (
+            get_shell_destination,
+            resolve_shell_route,
+        )
         from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
 
         screen = self.screen
@@ -5664,9 +5668,30 @@ class TldwCli(
         if not shortcuts:
             shortcuts = _bindings_to_shortcuts(getattr(type(self), "BINDINGS", ()))
         screen_name = type(screen).__name__
+        explicit_title = getattr(screen, "SCREEN_HELP_TITLE", None)
+        if isinstance(explicit_title, str) and explicit_title.strip():
+            help_title = explicit_title.strip()
+        else:
+            route_hint = str(
+                getattr(screen, "screen_name", "")
+                or getattr(self, "current_tab", "")
+                or ""
+            ).strip()
+            help_label = ""
+            if route_hint:
+                resolved = resolve_shell_route(route_hint)
+                try:
+                    help_label = get_shell_destination(
+                        resolved.destination_id
+                    ).accessible_label
+                except KeyError:
+                    help_label = ""
+            if not help_label:
+                help_label = screen_name.removesuffix("Screen") or screen_name
+            help_title = f"{help_label} Shortcuts"
         state = WorkbenchHelpState(
             route_id=str(getattr(self, "current_tab", "") or screen_name),
-            title=f"{screen_name} Shortcuts",
+            title=help_title,
             shortcuts=shortcuts,
         )
         self.push_screen(WorkbenchHelpPanel(state))
