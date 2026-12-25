@@ -4971,3 +4971,6 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachmentsTab::test_load_
 Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachFlow::test_attach_via_picker_then_detach
 # TASK-48431: the destination header's compact form at 80x24 and below, on no lane before. 19 s whole on CI.
 Tests/UI/test_destination_header_compact_floor.py
+# TASK-45604 (PR #4033): enroll two Roleplay dictionary form ergonomics & Try It tests added to split file test_personas_dictionaries.py.
+Tests/UI/test_personas_dictionaries.py::TestDictionaryFormErgonomicsAndTryItPolish::test_humanized_strategy_labels_and_discard_and_dirty_entry_tracking
+Tests/UI/test_personas_dictionaries.py::TestDictionaryFormErgonomicsAndTryItPolish::test_tryit_scrollable_collapsible_headers_and_unsaved_warning

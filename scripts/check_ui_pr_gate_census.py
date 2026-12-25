@@ -1726,6 +1726,8 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# TASK-45604 (PR #4033): enroll two new TestDictionaryFormErgonomicsAndTryItPolish nodes in test_personas_dictionaries.py; 3473 + 2.
+MINIMUM_FILES = 3475
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
