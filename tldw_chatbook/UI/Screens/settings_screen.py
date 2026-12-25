@@ -22336,23 +22336,28 @@ class SettingsScreen(BaseAppScreen):
 
         Mirrors ``_render_workspace_folder_bindings`` row for row: one
         row per bound remote root as ``locator [ro|rw] <live-status>``
-        with a per-row ro/rw toggle and remove button, then the add form
-        (target, absolute remote path, ro/rw choice, interpreter
-        override). The live status is RENDERED FROM THE STATUS CACHE only
-        (``Tools.remote_binding_status.cached_status_display``) — never
-        probed here; refreshes land via the advisory probe worker and
-        recompose. Toggle/remove buttons stash ``binding_id`` the same way
+        with a pinned-destination trust line, per-row re-probe, ro/rw
+        toggle, and remove buttons, then the labeled add form (target,
+        absolute remote path, interpreter override, dedicated access +
+        submit row). The live status is RENDERED FROM THE STATUS CACHE
+        only (``Tools.remote_binding_status.cached_status_display``) —
+        never probed here; refreshes land via the advisory probe worker
+        and recompose. Action buttons stash ``binding_id`` the same way
         the folder rows do (plain attribute, never parsed from the dom
         id).
         """
         from ...Tools.remote_binding_status import cached_status_display
+        from ...Tools.remote_workspace_executor import ssh_binding_identity
 
         yield Static(
             "SSH folders (remote agent file-tool access)", classes="destination-section"
         )
         yield Static(
-            "Keyword indexing is unavailable for SSH folders.",
+            "SSH folders expose fs_* file tools only (no shell, git, keyword indexing, "
+            "or /workflow planning). Uses ~/.ssh/config & ssh-agent (BatchMode) and "
+            "remote python3 ≥ 3.10.",
             classes="settings-detail-row",
+            markup=False,
         )
         for binding in registry.list_ssh_bindings(workspace_id):
             access = binding.metadata.get("access", "ro")
@@ -22363,7 +22368,37 @@ class SettingsScreen(BaseAppScreen):
                 classes="settings-detail-row",
                 markup=False,
             )
-            with Horizontal(classes="settings-input-row"):
+            expected_fingerprint, host_key = ssh_binding_identity(binding.metadata)
+            if expected_fingerprint:
+                if host_key is not None:
+                    resolved_user, resolved_host, resolved_port = host_key
+                    resolved_prefix = f"{resolved_user}@" if resolved_user else ""
+                    trust_text = (
+                        f"  Pinned host: {resolved_prefix}{resolved_host}:{resolved_port}"
+                        f" · fp {expected_fingerprint[:12]}… ([console_ssh])"
+                    )
+                else:
+                    trust_text = (
+                        f"  Pinned destination fp {expected_fingerprint[:12]}…"
+                        " ([console_ssh])"
+                    )
+            else:
+                trust_text = "  Destination identity unpinned ([console_ssh])"
+            yield Static(
+                trust_text,
+                id=f"settings-workspace-ssh-trust-{binding.binding_id}",
+                classes="settings-detail-row settings-workspace-ssh-meta",
+                markup=False,
+            )
+            with Horizontal(classes="settings-input-row settings-workspace-ssh-row-actions"):
+                reprobe_button = Button(
+                    "Re-probe",
+                    id=f"settings-workspace-ssh-reprobe-{binding.binding_id}",
+                    classes="settings-workspace-ssh-reprobe",
+                    compact=True,
+                )
+                reprobe_button.binding_id = binding.binding_id
+                yield reprobe_button
                 toggle_button = Button(
                     "Allow write" if access != "rw" else "Read-only",
                     id=f"settings-workspace-ssh-toggle-{binding.binding_id}",
@@ -22381,18 +22416,37 @@ class SettingsScreen(BaseAppScreen):
                 remove_button.binding_id = binding.binding_id
                 yield remove_button
             yield self._workspace_ssh_result_widget(workspace_id, binding.binding_id)
-        with Horizontal(classes="settings-input-row"):
+        with Horizontal(classes="settings-input-row settings-workspace-ssh-field-row"):
+            yield Static(
+                "Target",
+                classes="settings-input-label settings-workspace-ssh-label",
+            )
             yield Input(
                 placeholder="user@host[:port] or alias",
                 id="settings-workspace-ssh-target",
                 classes="settings-compact-input",
+            )
+        with Horizontal(classes="settings-input-row settings-workspace-ssh-field-row"):
+            yield Static(
+                "Remote path",
+                classes="settings-input-label settings-workspace-ssh-label",
             )
             yield Input(
                 placeholder="/absolute/remote/path",
                 id="settings-workspace-ssh-path",
                 classes="settings-compact-input",
             )
-        with Horizontal(classes="settings-input-row"):
+        with Horizontal(classes="settings-input-row settings-workspace-ssh-field-row"):
+            yield Static(
+                "Remote Python",
+                classes="settings-input-label settings-workspace-ssh-label",
+            )
+            yield Input(
+                placeholder="python3 (default)",
+                id="settings-workspace-ssh-python",
+                classes="settings-compact-input",
+            )
+        with Horizontal(classes="settings-input-row settings-workspace-ssh-actions"):
             access_button = Button(
                 "Access: read-only"
                 if self._settings_workspace_ssh_access_choice != "rw"
@@ -22401,11 +22455,6 @@ class SettingsScreen(BaseAppScreen):
                 compact=True,
             )
             yield access_button
-            yield Input(
-                placeholder="python3 (default)",
-                id="settings-workspace-ssh-python",
-                classes="settings-compact-input",
-            )
             yield Button(
                 "Add SSH folder", id="settings-workspace-ssh-add", compact=True
             )
@@ -22436,7 +22485,33 @@ class SettingsScreen(BaseAppScreen):
         for result in self.query(".settings-workspace-ssh-result"):
             result.update("")
         suffix = f"-{binding_id}" if binding_id else ""
-        self._set_static_text(f"#settings-workspace-ssh-result{suffix}", text)
+        selector = f"#settings-workspace-ssh-result{suffix}"
+        self._set_static_text(selector, text)
+        if text.strip():
+            try:
+                self.query_one(selector).scroll_visible(animate=False)
+            except QueryError:
+                pass
+            self.call_after_refresh(
+                self._reveal_workspace_ssh_result, self._settings_workspace_ssh_result
+            )
+
+    def _reveal_workspace_ssh_result(
+        self, result: tuple[str, str | None, str]
+    ) -> None:
+        """Reveal the SSH feedback line after layout settles."""
+        if not self.is_attached or self._settings_workspace_ssh_result != result:
+            return
+        workspace_id, binding_id, text = result
+        if self._settings_selected_workspace_id != workspace_id or not text.strip():
+            return
+        suffix = f"-{binding_id}" if binding_id else ""
+        try:
+            self.query_one(f"#settings-workspace-ssh-result{suffix}").scroll_visible(
+                animate=False
+            )
+        except QueryError:
+            pass
 
     def _settings_workspace_ssh_probe_landed(
         self, workspace_id: str, binding_id: str
@@ -22625,6 +22700,12 @@ class SettingsScreen(BaseAppScreen):
                 self.call_after_refresh,
                 self._reveal_workspace_folder_result,
                 self._settings_workspace_folder_result,
+            )
+        if self._settings_workspace_ssh_result is not None:
+            self._after_category_panes(
+                self.call_after_refresh,
+                self._reveal_workspace_ssh_result,
+                self._settings_workspace_ssh_result,
             )
 
     def _speech_tts_cached_runtime_state(
@@ -27513,11 +27594,14 @@ class SettingsScreen(BaseAppScreen):
         """UI-thread tail of the add: re-enable, report, refresh, probe."""
         if not self.is_attached:
             return
-        for button in self.query("#settings-workspace-ssh-add"):
-            button.disabled = False
+        old_add_buttons = list(self.query("#settings-workspace-ssh-add"))
         if self._settings_selected_workspace_id != workspace_id:
+            for button in old_add_buttons:
+                button.disabled = False
             return
         if error is not None or binding is None:
+            for button in old_add_buttons:
+                button.disabled = False
             self._set_workspace_ssh_result(error or "Could not add the SSH folder.")
             return
         access_word = "read-write" if allow_write else "read-only"
@@ -27525,6 +27609,14 @@ class SettingsScreen(BaseAppScreen):
             f"SSH folder added ({access_word}). Probing host…"
         )
         self._refresh_settings_workspaces_pane()
+
+        def _finish_add_reenable(buttons: list[Any]) -> None:
+            for button in buttons:
+                button.disabled = False
+            for button in self.query("#settings-workspace-ssh-add"):
+                button.disabled = False
+
+        self._after_category_panes(_finish_add_reenable, old_add_buttons)
         # Advisory probe: never awaited here; the worker posts its outcome
         # back and the row re-renders from the status cache.
         self._probe_settings_workspace_ssh_binding(
@@ -27533,6 +27625,46 @@ class SettingsScreen(BaseAppScreen):
             str(binding.locator),
             str(binding.metadata.get("python") or "python3"),
             dict(binding.metadata),
+        )
+
+    @on(Button.Pressed, ".settings-workspace-ssh-reprobe")
+    def _settings_workspace_reprobe_ssh(self, event: Button.Pressed) -> None:
+        """Re-probe a bound SSH folder off the UI thread and refresh status."""
+        event.stop()
+        workspace_id = self._settings_selected_workspace_id
+        if not workspace_id:
+            return
+        registry = getattr(self.app_instance, "workspace_registry_service", None)
+        if registry is None:
+            return
+        binding_id = str(getattr(event.button, "binding_id", "") or "")
+        if not binding_id:
+            return
+        from ...Tools.remote_workspace_transport import (
+            SSH_UNAVAILABLE_MESSAGE,
+            ssh_available,
+        )
+
+        if not ssh_available():
+            self._set_workspace_ssh_result(SSH_UNAVAILABLE_MESSAGE, binding_id)
+            return
+        current = next(
+            (
+                binding
+                for binding in registry.list_ssh_bindings(workspace_id)
+                if binding.binding_id == binding_id
+            ),
+            None,
+        )
+        if current is None:
+            return
+        self._set_workspace_ssh_result("Probing host…", binding_id)
+        self._probe_settings_workspace_ssh_binding(
+            workspace_id,
+            str(current.binding_id),
+            str(current.locator),
+            str(current.metadata.get("python") or "python3"),
+            dict(current.metadata),
         )
 
     @on(Button.Pressed, ".settings-workspace-ssh-toggle")

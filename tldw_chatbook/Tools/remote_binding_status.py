@@ -241,9 +241,11 @@ def cached_status_display(
     Console working-folder picker, and the Alt+W switcher cannot drift:
 
     - ``READY`` (including the optimistic cold start) → ``"ready"``
-    - ``BLOCKED`` → ``"unreachable ({reason})"`` — the transport-class
-      bucket; the bounded reason string already names the specific
-      failure ("unreachable or auth failed", "host lacks python3",
+    - ``BLOCKED`` → ``"unreachable ({reason})"`` (or ``"{reason}"`` directly
+      when ``reason`` already begins with ``"unreachable"``, avoiding
+      stutters like ``"unreachable (unreachable or auth failed)"``) — the
+      transport-class bucket; the bounded reason string already names the
+      specific failure ("unreachable or auth failed", "host lacks python3",
       "python ≥ 3.10 required (found 3.8.5)", ...)
     - ``MISSING`` → ``"missing on host"``
     - ``STALE_IDENTITY`` → ``"identity stale"``
@@ -261,12 +263,19 @@ def cached_status_display(
     try:
         active = cache if cache is not None else get_remote_binding_status_cache()
         cached = active.status(binding_id)
-        state = str(getattr(cached, "state", "") or BindingState.READY)
+        if isinstance(cached, str):
+            state = cached or str(BindingState.READY)
+        else:
+            state = str(getattr(cached, "state", "") or BindingState.READY)
     except Exception:  # noqa: BLE001 - display-only, degrade optimistically
         return "ready"
     if state == str(BindingState.BLOCKED):
         reason = str(getattr(cached, "reason", "") or "").strip()
-        return f"unreachable ({reason})" if reason else "unreachable"
+        if not reason:
+            return "unreachable"
+        if reason.lower().startswith("unreachable"):
+            return reason
+        return f"unreachable ({reason})"
     if state == str(BindingState.MISSING):
         return "missing on host"
     if state == str(BindingState.STALE_IDENTITY):

@@ -1451,6 +1451,41 @@ Button.settings-category-group-toggle:focus {
     text-wrap: wrap;
 }
 
+/* SSH folder binding rows and add form: compact fixed label column keeps
+   inputs readable in wide terminals, and compact-mode vertical stacking
+   prevents narrow 80x24 terminals from crushing inputs or clipping buttons. */
+.settings-workspace-ssh-label {
+    width: $ds-size-14;
+    min-width: $ds-size-14;
+}
+
+.settings-workspace-ssh-meta {
+    color: $ds-text-muted;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-field-row {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-2;
+    margin-bottom: $ds-space-stack;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-field-row > .settings-workspace-ssh-label {
+    width: $ds-width-full;
+    height: $ds-control-height-compact;
+    min-height: $ds-control-height-compact;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-field-row > Input {
+    width: $ds-width-full;
+}
+
+.settings-workbench-compact .settings-workspace-ssh-actions {
+    layout: vertical;
+    height: auto;
+    min-height: $ds-size-2;
+}
+
 /* Keep the selected option and its adjacent staging receipt together even
    when the user's Persona/profile catalog is long. */
 #settings-workspace-persona-picker,
