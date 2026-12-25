@@ -5532,12 +5532,25 @@ _VIEW_STATE_PATHS = frozenset(
         ("home", "kanban_widget"),
         ("home", "rail_state"),
         ("lab", "collapsed_rails"),
+        ("library", "artifacts_reader"),
+        ("library", "collections_reader"),
+        ("library", "conversations_reader"),
+        ("library", "ingest", "last_directory"),
+        ("library", "media_reader"),
+        ("library", "notes_import", "last_directory"),
+        ("library", "notes_reader"),
+        ("library", "notes_sync", "last_directory"),
         ("library", "prompt_editor_mode"),
+        ("library", "prompts_reader"),
         ("library", "rail_state"),
+        ("library", "reader"),
         ("library", "search", "history"),
         ("library", "skill_editor_mode"),
+        ("library", "skills_reader"),
         ("logs", "last_filter"),
         ("logs", "last_level_chip"),
+        ("mcp", "hub_state"),
+        ("persona_buddy",),
         ("scheduling", "daily_report_demo_banner_dismissed"),
         ("watchlists", "collapsed_regions"),
         ("watchlists", "content_reader_migrated"),
@@ -5561,10 +5574,11 @@ def _sets_only_view_state(mutation: LiteralSettingsMutation) -> bool:
 
 
 def _without_view_state(value: Any, path: tuple[str, ...] = ()) -> Any:
-    """``value`` less its view state, and less tables that held nothing else."""
-    if path in _VIEW_STATE_PATHS:
+    """``value`` less its view state, and less tables that hold nothing else."""
+    # Every write of an encrypted config makes a new salted verifier.
+    if path in _VIEW_STATE_PATHS or path == ("encryption", "password_verifier"):
         return None
-    if not isinstance(value, dict) or not value:
+    if not isinstance(value, dict):
         return value
     kept = {}
     for key, item in value.items():

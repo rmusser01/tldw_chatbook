@@ -41,7 +41,26 @@ def _save(section, key, value):
         ("lab", "collapsed_rails", ["left"]),
         ("library.rail_state", "lifecycle", "done"),
         ("library.search", "history", ["q"]),
+        ("library.reader", "library_open", False),
+        *(
+            (f"library.{name}_reader", "items_open", False)
+            for name in (
+                "artifacts",
+                "collections",
+                "conversations",
+                "media",
+                "notes",
+                "prompts",
+                "skills",
+            )
+        ),
+        ("library.notes_reader", "files_tree_open", False),
+        ("library.ingest", "last_directory", "/x"),
+        ("library.notes_import", "last_directory", "/x"),
+        ("library.notes_sync", "last_directory", "/x"),
         ("logs", "last_filter", "x"),
+        ("mcp.hub_state", "advanced_open", True),
+        ("persona_buddy", "collapsed", True),
         ("watchlists", "collapsed_regions", ["items"]),
     ],
 )
@@ -57,12 +76,32 @@ def test_view_state_keeps_the_source_identity(saved_config, section, key, value)
         ("console", "agent_runtime", True),
         ("console.onboarding", "first_send_completed", True),
         ("general", "users_name", "someone_else"),
+        ("library.ingest", "backend", "server"),
+        ("mcp", "expose_local_tools", True),
         ("database", "chachanotes_db_path", "/elsewhere/chat.db"),
         ("api_settings.openai", "model", "other"),
     ],
 )
 def test_any_other_setting_moves_the_source_identity(saved_config, section, key, value):
     assert _moved(_save(section, key, value))
+
+
+def test_an_empty_table_is_no_difference(saved_config):
+    saved_config.write_text("[tools]\ncalculator_enabled = true\n[logs]\n")
+    config_module.load_cli_config_and_ensure_existence(force_reload=True)
+    assert not _moved(_save("logs", "last_filter", "x"))
+
+
+def test_the_rule_holds_for_an_encrypted_config(saved_config, monkeypatch):
+    # Every encrypted write makes a new salted password verifier.
+    monkeypatch.setattr(config_module, "_ENCRYPTION_PASSWORD", None)
+    saved_config.write_text('[api_settings.openai]\napi_key = "sk-test-only"\n')
+    config_module.load_cli_config_and_ensure_existence(force_reload=True)
+    assert config_module.enable_config_encryption("private-test-password")
+    assert "sk-test-only" not in saved_config.read_text()
+    assert not _moved(_save("console.rail_state", "k", {"right_open": True}))
+    assert _moved(_save("tools", "calculator_enabled", False))
+    assert _moved(_save("encryption", "password_verifier", "other"))
 
 
 def test_a_write_that_mixes_view_state_with_a_setting_moves_it(saved_config):

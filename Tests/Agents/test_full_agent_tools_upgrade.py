@@ -2008,7 +2008,9 @@ async def test_an_undo_held_for_the_check_captures_after_it_wrote_and_is_not_ref
     task = asyncio.create_task(owner.capture_undo(_undo_provider(runtime)))
     await _until(lambda: len(polls) >= 2)  # the hold is polling the check
     assert not task.done() and baselines == [], "captured while the check could write"
-    monkeypatch.setattr(config, "_CONFIG_GENERATION", config._CONFIG_GENERATION + 1)
+    monkeypatch.setattr(
+        config, "_CONFIG_SOURCE_GENERATION", config._CONFIG_SOURCE_GENERATION + 1
+    )
     gate.complete(_CHECK)  # the check wrote, then its worker ended
     undo = await asyncio.wait_for(task, 30)
     assert baselines == [config.config_source_identity()]
