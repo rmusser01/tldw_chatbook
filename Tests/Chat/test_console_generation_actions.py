@@ -236,7 +236,6 @@ def _bare_generation_screen(store: ConsoleChatStore) -> ChatScreen:
         active_session_is_ephemeral=(
             lambda: screen._session._console_active_session_is_ephemeral()
         ),
-        active_native_console_session=_unreached,
         active_console_provider_model_display=_unreached,
         console_initial_session_title_for_workspace=lambda workspace_id: "",
         console_change_review_run_id=_unreached,

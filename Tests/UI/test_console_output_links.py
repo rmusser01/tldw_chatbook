@@ -33,6 +33,8 @@ MESSAGE_NOTE_ACTIONS = [
     "summarize-note",
     "save-transcript-note",
 ]
+#: Notes about the chat up to a message; their body starts with its origin.
+SPAN_NOTE_ACTIONS = ["summarize-note", "save-transcript-note"]
 
 
 @pytest.fixture
@@ -138,6 +140,9 @@ async def test_each_message_note_save_records_conversation_and_saved_message(
         f"conversation:{session.persisted_conversation_id}",
         f"message:{persisted_id}",
     }
+    if action_id in SPAN_NOTE_ACTIONS:
+        assert f"> Up to message: {persisted_id}\n" in note["content"]
+        assert reply.id not in note["content"]
     # Sync owns these columns; a Console save must leave them alone.
     assert note["conversation_id"] is None and note["message_id"] is None
 
@@ -205,11 +210,13 @@ async def test_unsaved_message_id_is_omitted_rather_than_recorded(console, actio
 
     await _save_note(console, action_id, reply.id)
 
-    _, keywords = _only_note(console)
+    note, keywords = _only_note(console)
     assert keywords == {
         "console",
         f"conversation:{session.persisted_conversation_id}",
     }
+    assert "Up to message" not in note["content"]
+    assert reply.id not in note["content"]
 
 
 @pytest.mark.asyncio
@@ -249,12 +256,14 @@ async def test_note_links_the_chat_that_owns_the_message_not_the_active_one(
 
     await _save_note(console, action_id, reply.id)
 
-    _, keywords = _only_note(console)
+    note, keywords = _only_note(console)
     assert keywords == {
         "console",
         f"conversation:{source.persisted_conversation_id}",
         f"message:{reply.persisted_message_id}",
     }
+    if action_id == "save-as-note":
+        assert note["title"].startswith("Console message — Source (")
 
 
 @pytest.mark.asyncio
@@ -270,10 +279,31 @@ async def test_chatbook_links_the_chat_that_owns_the_message_not_the_active_one(
     (record,) = await console.app.local_chatbook_service.list_chatbooks()
     assert record["metadata"]["conversation_id"] == source.persisted_conversation_id
     assert record["metadata"]["message_id"] == reply.persisted_message_id
+    assert record["name"].startswith("Console message — Source (")
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action_id", ["summarize-note", "save-transcript-note"])
+async def test_media_and_prompt_titles_name_the_chat_that_owns_the_message(console):
+    _, reply = _saved_chat(console, "Source")
+    _saved_chat(console, "Other")
+    media, prompts = [], []
+    console.app.media_db = SimpleNamespace(
+        add_media_with_keywords=lambda **kw: media.append(kw) or (1, "uuid", "added")
+    )
+    console.app.prompts_db = SimpleNamespace(
+        add_prompt=lambda **kw: prompts.append(kw) or (1, "uuid", "added")
+    )
+
+    await console.screen._message._save_console_message_as_media(reply.id)
+    await console.screen._message._save_console_message_as_prompt(reply.id)
+
+    assert media[0]["title"].startswith("Console assistant message — Source (")
+    assert prompts[0]["name"].startswith("Console message — Source (")
+    assert prompts[0]["details"] == "Saved from Console conversation: Source."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action_id", SPAN_NOTE_ACTIONS)
 async def test_span_note_never_mixes_one_chats_text_with_another_chats_link(
     console, action_id
 ):

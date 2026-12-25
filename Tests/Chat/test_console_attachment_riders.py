@@ -250,7 +250,6 @@ class TestSaveImageToastEscaping:
             generation_refusal_copy=_unreached,
             sync_native_console_chat_ui=_unreached,
             active_session_is_ephemeral=_unreached,
-            active_native_console_session=_unreached,
             active_console_provider_model_display=_unreached,
             console_initial_session_title_for_workspace=_unreached,
             console_change_review_run_id=_unreached,

@@ -397,6 +397,7 @@ async def test_note_actions_persist_through_notes_service(
     completed = store.append_message(
         session.id, role=ConsoleMessageRole.ASSISTANT, content="the answer"
     )
+    store._message_or_raise(completed.id).persisted_message_id = "saved-9"
     # The save tail runs through run_worker (it needs a live Textual app
     # context); capture the coroutine instead so the save can be awaited
     # and asserted here.
@@ -438,7 +439,7 @@ async def test_note_actions_persist_through_notes_service(
     assert len(saved) == 1
     call = saved[0]
     assert call["scope"] == "local_note"
-    assert call["keywords"] == ["console"]
+    assert call["keywords"] == ["console", "message:saved-9"]
     assert call["user_id"] == "notes-owner-1"
     assert call["title"].startswith(
         "Summary: " if action_id == "summarize-note" else "Transcript: "
@@ -449,7 +450,7 @@ async def test_note_actions_persist_through_notes_service(
     else:
         assert f"**{speaker}:** the question" in call["content"]
         assert call["content"].startswith("> Generated: ")
-        assert f"> Up to message: {completed.id}" in call["content"]
+        assert "> Up to message: saved-9\n" in call["content"]
         assert "**Assistant:** the answer" in call["content"]
 
 

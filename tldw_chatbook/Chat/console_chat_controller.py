@@ -19576,19 +19576,18 @@ class ConsoleChatController:
             session_id, "The selected conversation range is not ready."
         )
 
-    def _note_provenance_header(self, session_id: str, message_id: str) -> str:
-        """Provenance block prefixed to note content (TASK-31759)."""
-        conversation_id = ""
+    def _note_provenance_header(self, session_id: str, message_id: str | None) -> str:
+        """Provenance block for a note; ``message_id`` is the saved id, if any."""
         owner = next(
             (item for item in self.store.sessions() if item.id == session_id), None
         )
-        if owner is not None and owner.persisted_conversation_id is not None:
-            conversation_id = str(owner.persisted_conversation_id)
+        conversation_id = getattr(owner, "persisted_conversation_id", None)
         generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
         parts = [f"Generated: {generated}"]
         if conversation_id:
             parts.append(f"Conversation: {conversation_id}")
-        parts.append(f"Up to message: {message_id}")
+        if message_id:
+            parts.append(f"Up to message: {message_id}")
         return "\n".join(f"> {part}" for part in parts)
 
     def build_transcript_note(
@@ -19624,7 +19623,7 @@ class ConsoleChatController:
             )
             body_lines.append(f"**{speaker}:** {message.content}")
         content = (
-            self._note_provenance_header(session_id, message_id)
+            self._note_provenance_header(session_id, span[-1].persisted_message_id)
             + "\n\n"
             + "\n\n".join(body_lines)
         )
@@ -19740,9 +19739,8 @@ class ConsoleChatController:
                 session_id, "Summarization returned nothing to save."
             )
         title = "Summary: " + (span[0].content.strip().splitlines() or [""])[0][:48]
-        content = (
-            self._note_provenance_header(session_id, message_id) + "\n\n" + summary
-        )
+        header = self._note_provenance_header(session_id, span[-1].persisted_message_id)
+        content = f"{header}\n\n{summary}"
         return ConsoleNoteDraft(title=title, content=content)
 
     @_maintenance_boundary("impersonate")
