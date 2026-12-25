@@ -177,9 +177,7 @@ TOP_K_ERROR_TEXT = "Top-K must be a whole number of 1 or more."
 #: separate cost sub-line was tried first and pushed the targets
 #: section's own Add/Create controls off the bottom of a 160x45 terminal,
 #: confirmed live, not merely reasoned about.
-CAPTURE_CONTINUATIONS_LABEL = (
-    "Capture a continuation per cell (raw mode: +1 request/cell)"
-)
+CAPTURE_CONTINUATIONS_LABEL = "Capture continuation (+1 request/cell)"
 
 #: Verbatim tooltip, the fuller cost/content explanation for a mouse user
 #: hovering the checkbox -- never the ONLY place this cost is stated (see
@@ -463,6 +461,10 @@ class BenchEditor(Vertical):
         self._pending_target_name: str = ""
         self._pending_target_prefix: str = ""
         self._pending_target_system_prompt: str = ""
+
+    def on_resize(self) -> None:
+        """Stack target creation controls when the editor pane is narrow."""
+        self.set_class(0 < self.size.width < 55, "-narrow")
 
     def is_dirty(self) -> bool:
         """True when the mounted form differs from ``self._loaded_config``
@@ -793,7 +795,7 @@ class BenchEditor(Vertical):
         self._target_removers: dict[Button, int] = {}
         self._target_adders: dict[Button, Select] = {}
         heading = Static(
-            f"Targets ({len(self._staged_target_ids)})",
+            f"Targets ({len(self._staged_target_ids)}) — local llama.cpp",
             id="evals-bench-targets-heading",
             classes="destination-section evals-pane-title",
         )
@@ -822,6 +824,15 @@ class BenchEditor(Vertical):
         if add_control is not None:
             body.append(add_control)
         body.append(self._build_create_target_control())
+        body.append(
+            Static(
+                "Local llama.cpp targets only — configure server/model in "
+                "F2 Lab ▸ Models or F4 Settings ▸ Providers & Models.",
+                id="evals-bench-target-scope-hint",
+                classes="evals-bench-target-scope-hint",
+                markup=False,
+            )
+        )
         return [heading, Vertical(*body, id="evals-bench-targets-body")]
 
     @staticmethod
@@ -1000,7 +1011,7 @@ class BenchEditor(Vertical):
         return Horizontal(
             Input(
                 value=self._pending_target_name,
-                placeholder="steered variant name",
+                placeholder="local llama.cpp variant name",
                 compact=True,
                 id="evals-target-name",
             ),
@@ -1014,6 +1025,11 @@ class BenchEditor(Vertical):
                 "+ New target",
                 id="evals-bench-create-target",
                 classes="console-action-secondary",
+                tooltip=(
+                    "Creates a local llama.cpp target using the server "
+                    "configured in F2 Lab ▸ Models or F4 Settings ▸ "
+                    "Providers & Models."
+                ),
             ),
             id="evals-bench-create-target-form",
         )

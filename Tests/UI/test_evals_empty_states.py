@@ -2091,10 +2091,9 @@ def test_run_group_row_label_glyphs_are_single_cell_width():
         "all_cells_failed": True,
     }
     all_failed_label = _run_group_row_label(all_failed_row)
-    assert all_failed_label.startswith("✓✗ "), all_failed_label
-    assert cell_len("✓") == 1 and cell_len("✗") == 1
-    assert cell_len("✓✗") == 2, (
-        "the combined glyph must be two single-width cells, not one double-width one"
+    assert all_failed_label.startswith("✗ "), all_failed_label
+    assert cell_len("✗") == 1, (
+        "the all-failed glyph must be single-width"
     )
 
 
@@ -2136,16 +2135,15 @@ def test_run_group_row_label_a_run_level_failed_status_uses_the_cross_glyph():
 
 
 def test_run_group_row_label_all_cells_failed_uses_check_and_cross_glyph():
-    """TASK-1480 amendment: a completed group where every captured cell
-    errored renders `✓✗` (finished, but nothing but failures) instead of
-    the plain `✓` a normal or partially-failed completion gets."""
+    """F-16: a completed group where every captured cell errored renders
+    ``✗`` instead of a contradictory ``✓✗`` or plain ``✓``."""
     row = {
         "task_name": "loaded-nouns v1",
         "created_at": "2026-07-30 14:02:00",
         "status": "completed",
         "all_cells_failed": True,
     }
-    assert _run_group_row_label(row) == "✓✗ 14:02 · loaded-nouns v1"
+    assert _run_group_row_label(row) == "✗ 14:02 · loaded-nouns v1"
 
 
 def test_run_group_row_label_partial_failure_still_uses_the_plain_check_glyph():

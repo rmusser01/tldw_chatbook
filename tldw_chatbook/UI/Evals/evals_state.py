@@ -90,17 +90,45 @@ class EvalsViewModel:
         return [task for task in self._all_tasks() if self._is_word_bench(task)]
 
     def classic_tasks(self) -> list[dict[str, Any]]:
-        """Every other ``eval_tasks`` row (pre-word-bench evaluation tasks).
+        """Non-word-bench, non-skill-eval ``eval_tasks`` rows (pre-word-bench
+        classic tasks plus character-probe benches).
 
-        This currently also includes character-probe benches: neither this
-        method nor ``benches()`` special-cases ``bench_type ==
-        "character_probe"`` (see ``character_benches()`` below), so a
-        character bench is simply "not a word bench" by this method's own
-        definition -- the rail marks it with ``CHARACTER_PROBE_MARKER``
-        rather than moving it out of this list (``library_rail.py``'s
-        ``_classic_row_label``).
+        Skill-eval benches (``bench_type == "skill_eval"``) are excluded so
+        they render in their own ``─ skill evals ─`` subgroup rather than
+        being mislabelled under ``─ classic ─``. Character-probe benches
+        remain a subset of this list (see ``character_benches()`` below).
         """
-        return [task for task in self._all_tasks() if not self._is_word_bench(task)]
+        from ...Evals.skill_eval.storage import is_skill_eval_bench
+
+        return [
+            task
+            for task in self._all_tasks()
+            if not self._is_word_bench(task) and not is_skill_eval_bench(task)
+        ]
+
+    def non_word_tasks(
+        self,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Partition non-word-bench tasks into ``(classic_tasks, skill_evals)``
+        in a single ``list_tasks`` read for ``LibraryRail._benches_section``.
+
+        Returns:
+            ``(classic_tasks, skill_eval_benches)``, where ``classic_tasks``
+            matches :meth:`classic_tasks` (including character benches) and
+            ``skill_eval_benches`` matches :meth:`skill_eval_benches`.
+        """
+        from ...Evals.skill_eval.storage import is_skill_eval_bench
+
+        classic: list[dict[str, Any]] = []
+        skill_evals: list[dict[str, Any]] = []
+        for task in self._all_tasks():
+            if self._is_word_bench(task):
+                continue
+            if is_skill_eval_bench(task):
+                skill_evals.append(task)
+            else:
+                classic.append(task)
+        return classic, skill_evals
 
     def character_benches(self) -> list[dict[str, Any]]:
         """Character-probe benches: ``eval_tasks`` rows tagged

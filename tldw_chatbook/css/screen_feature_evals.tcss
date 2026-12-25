@@ -590,6 +590,12 @@ $ds-writing-modal-height: 88%;
     width: $ds-width-full;
 }
 
+#evals-primary-action-status {
+    width: $ds-width-full;
+    height: auto;
+    min-height: $ds-size-1;
+}
+
 /* task-1482 Task 7 fix round 1: `#evals-duplicate-bench`/`#evals-delete-
    bench` carried no width rule of their own, so Textual's `Button`
    DEFAULT_CSS (`min-width: 16`, otherwise auto-width to its label) was
@@ -714,15 +720,23 @@ $ds-writing-modal-height: 88%;
 
 #evals-bench-add-target-row > Select {
     width: $ds-width-fill;
+    min-width: $ds-size-12;
 }
 
 #evals-bench-add-target-row > Button {
     width: auto;
+    min-width: $ds-size-8;
     margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-1;
 }
 
 #evals-bench-create-target {
     width: auto;
+}
+
+.evals-bench-target-scope-hint {
+    color: $ds-text-muted;
+    height: auto;
+    margin-top: $ds-space-1;
 }
 
 /* Task-1611 T2: the "+ New target" mini-form -- ALWAYS rendered now
@@ -757,6 +771,17 @@ $ds-writing-modal-height: 88%;
 
 #evals-bench-create-target-form > #evals-bench-create-target {
     width: auto;
+}
+
+#evals-skill-eval-panel {
+    height: $ds-height-fill;
+    min-height: $ds-size-0;
+}
+
+.evals-skill-eval-readiness-hint {
+    color: $ds-text-muted;
+    height: auto;
+    margin-bottom: $ds-space-1;
 }
 
 .evals-classic-run-row {
