@@ -90,7 +90,7 @@ def safety_copy_acknowledgements(acknowledged) -> tuple[str, ...]:
     A plan also acknowledges two things that are not safety-copy omissions:
     encrypted retention of incoming credentials, and Personal Context
     restored locked (TASK-40136). ``replacement`` drops them before the safety
-    copy's equality check, and Review's check uses the same rule.
+    copy's credential check, and Review's check uses the same rule.
     """
     return tuple(
         issue
@@ -103,11 +103,11 @@ def safety_copy_acknowledgements(acknowledged) -> tuple[str, ...]:
 def acknowledgement_issue(reviewed, acknowledged) -> str | None:
     """Why Review's findings and a plan's acknowledgements disagree, or None.
 
-    The safety copy accepts only an acknowledged set *equal* to the omissions
-    it finds. So an omission Review listed and the plan does not acknowledge,
-    and an acknowledgement Review no longer lists (ticks kept from an earlier
-    Review whose list changed, review r1 F2), would each stop the replacement
-    after its journal. Both are refused before any journal instead.
+    The safety copy refuses an omission that was not acknowledged, but only
+    after its journal, so that is refused before any journal instead. It
+    ignores an acknowledgement it does not need (since TASK-48348); one Review
+    no longer lists (ticks kept from an earlier Review whose list changed,
+    review r1 F2) is refused here, so the user confirms the current list.
 
     Args:
         reviewed: The issue codes Review's credential pass found.

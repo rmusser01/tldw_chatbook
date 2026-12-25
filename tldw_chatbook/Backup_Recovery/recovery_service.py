@@ -1109,7 +1109,7 @@ class RecoveryService:
 
         Review r2 (vr2-N1): credentials a working keychain answered "nothing
         stored" for (``CredentialReview.settled``) are not listed; the
-        returned plan acknowledges them itself, so the safety copy's equality
+        returned plan acknowledges them itself, so the safety copy's credential
         check still holds and later rollback is unchanged.
 
         Returns:
@@ -1135,7 +1135,7 @@ class RecoveryService:
             # re-preview can return a plan whose fingerprint moved without
             # re-caching. In recovery mode nothing else writes the profile, so
             # both windows are milliseconds wide, and in each the safety copy's
-            # own equality check (after the journal) is still the backstop.
+            # own credential check (after the journal) is still the backstop.
             key = _reviewed_plan_key(plan)
             with self._lock:
                 review = self._credential_reviews.get(key)
@@ -1292,8 +1292,8 @@ class RecoveryService:
                 reviewed = self._credential_reviews.get(_reviewed_plan_key(plan))
             # TASK-34100.16.1.3: acknowledgements that differ from what Review
             # found (an omission not acknowledged, or one it no longer lists)
-            # are refused here, before any journal exists, instead of after it
-            # as the safety copy's equality check would.
+            # are refused here, before any journal exists. The safety copy's
+            # own check runs after it and refuses only the first kind.
             if reviewed is not None:
                 from .credential_review import acknowledgement_issue
 

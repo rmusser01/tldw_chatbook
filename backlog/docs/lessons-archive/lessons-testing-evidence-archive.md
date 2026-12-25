@@ -28407,8 +28407,8 @@ plan that changed in anything but its fingerprint. To check, diff
 ## A Review-time copy of a later check drifts on inputs fresh-profile fixtures never have (TASK-34100.16.1.3 review r1, 2026-12-03)
 
 **Incident.** Replace's Review gained a credential pass that predicts the
-codes the safety copy reports after its journal. The safety copy rejects any
-acknowledged set that is not exactly equal, so the two have to agree. Review
+codes the safety copy reports after its journal. The safety copy rejected any
+acknowledged set that was not exactly equal (until TASK-48348, 2026-12-23), so the two have to agree. Review
 rebuilt the safety copy's list of originals from the plan by hand and left
 out one input: the target folders a Replace keeps in place. Files beneath
 those folders lost their folder-relative metadata, and two metadata-dependent

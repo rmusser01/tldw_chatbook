@@ -2889,7 +2889,7 @@ class BackupRestoreScreen(Screen):
                 )
                 availability = self.service.replacement_capability(plan)
                 if availability[0] and credentials.unavailable is None:
-                    # The safety copy's own rule: acknowledgements must equal
+                    # start_restore's own rule: acknowledgements must equal
                     # what Review found, so ticks left from a Review whose
                     # list changed hold Start too (review r1).
                     from tldw_chatbook.Backup_Recovery.credential_review import (

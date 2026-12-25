@@ -210,9 +210,8 @@ try:
         assert journals() == [], journals()
 
     # Review r1 (F2): an acknowledgement Review no longer lists (ticks kept
-    # from an earlier Review whose list changed) is refused here too. The
-    # safety copy accepts only an equal set, so it would stop after its
-    # journal.
+    # from an earlier Review whose list changed) is refused here too, before
+    # any journal, so the user confirms the current list.
     stale, _ = review(codes + (prefix + ':' + '0' * 64,))
     try:
         service.start_restore(inspection, stale, rollback_password=b'review-safety')

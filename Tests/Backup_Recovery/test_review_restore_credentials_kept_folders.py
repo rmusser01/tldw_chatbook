@@ -18,7 +18,7 @@ stopped after its journal in ``recovery_required``, the failure this task
 fixes. The child is the user's condition (null keyring, the production
 credential store builder, the shipped ``[tldw_api]`` binding) on a profile
 that holds such a folder. Acknowledging exactly what Review lists must let the
-replacement validate: the safety copy accepts only an equal set.
+replacement validate: the safety copy refuses any other omission it finds.
 """
 
 import pytest
@@ -152,7 +152,7 @@ try:
     assert set(again.codes) == set(codes)
     result = service.wait(service.start_restore(inspection, plan,
                                                  rollback_password=b'review-safety'))
-    # The safety copy accepts only the set it finds itself: Review's set.
+    # The safety copy refuses any omission that Review did not list.
     assert result['state'] == 'succeeded', (dict(result), kinds)
     assert result['result']['restoration_validated'] is True
     assert tomllib.loads(source.read_text())['general']['default_theme'] == 'textual-dark'

@@ -235,10 +235,10 @@ async def test_review_holds_start_when_the_listed_credentials_changed(
 ):
     """Ticks kept from a Review whose list changed do not enable Start.
 
-    Review round r1 (F2). The safety copy accepts only an acknowledged set
-    equal to what it finds. When a second Review finds fewer credentials, the
+    Review round r1 (F2). When a second Review finds fewer credentials, the
     plan still carries the earlier ticks; Start was enabled, and Confirm
-    stopped after its journal.
+    stopped after its journal, because the safety copy accepted only an equal
+    set until TASK-48348. The user must still confirm the current list.
 
     Review round r2 (vr2-N1): the rebuilt list keeps the ticks of credentials
     it still lists, so after a changed Review only a new row needs a tick and
