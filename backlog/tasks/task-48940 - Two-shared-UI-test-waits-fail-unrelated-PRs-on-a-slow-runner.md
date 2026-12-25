@@ -26,6 +26,7 @@ Two timing faults in shared UI tests failed the UI Fast Lanes of an unrelated PR
 - [x] #3 The app's own worker cancellation limit is unchanged.
 - [x] #4 The Library notes trash test passes when a late Trash re-read rebuilds the screen after the import ends (the CI failure, line 146), and when the focus replay arrives after the busy notice (line 120). It still fails if focus never returns to the row.
 - [x] #5 Both tests pass repeatedly on a loaded machine.
+- [x] #6 The bootstrap-profile restore test reads its child's pytest summary whatever a plugin prints to stderr.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -61,7 +62,9 @@ The cost: work that outlives an app by 3 to 30 s no longer fails a test by itsel
 
 **Repeat runs.** Mac at load 47 to 150, scratch `HOME`, final code: the notes test 6 of 6 in two processes, plus once under each forcing; the Console rail test 11 of 11 in two processes, its whole file 12 of 12. CI's failure rate was never measured, so the forced runs are the evidence, not the counts. With the app fix this test guards undone (`_say_library_notes_trash_busy` owing no row), it still fails, with focus on `restore-0`.
 
+**Found by this PR's CI.** `test_the_config_is_restored_even_when_an_earlier_teardown_step_raises` took the last line of its child's stdout plus stderr as pytest's summary. CI's pytest-asyncio prints a deprecation warning to stderr, so it read that instead. Editing the file's docstring put it in the smoke run. It now reads stdout only; with a line forced onto stderr it fails at CI's line before the change and passes after.
+
 **Not covered.** Attempt 1 also failed `test_console_projection_reads_off_loop.py::test_a_successful_readiness_read_during_a_backoff_renders_at_once`. That is a different fault, outside this task.
 
-Files: `Tests/conftest.py`, `Tests/UI/test_app_factory_cleanup.py`, `Tests/UI/test_library_notes_trash_x_under_import_keeps_its_row.py`, `Tests/test_bootstrap_profile_config_reset.py` (docstring), `backlog/docs/lessons-testing-evidence.md`.
+Files: `Tests/conftest.py`, `Tests/UI/test_app_factory_cleanup.py`, `Tests/UI/test_library_notes_trash_x_under_import_keeps_its_row.py`, `Tests/test_bootstrap_profile_config_reset.py`, `backlog/docs/lessons-testing-evidence.md`.
 <!-- SECTION:NOTES:END -->
