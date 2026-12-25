@@ -600,7 +600,7 @@ def _assert_detached_normalization_source(source: str, module: str) -> None:
         },
         "sqlite_validation": {
             "normalize_detached_candidate": "0958fde34420ac25689ef1b9162c3dc1e3e3401ad71b2b3a4de924c8a0d3093b",
-            "_validate_candidate": "f55e9722dd48335841f6ba5a831a74409f311c3f9c6a302bb10514df6004784a",
+            "_validate_candidate": "5194916101d3cf2f828446c6a73539765f979b55e836ad7698087c8a6923a554",
             "_write_normalized_candidate": "29ee683bec2883fa9d4bb1b962819308b9630efb6c0c5b880373bda3a6bd3ed6",
         },
         "private_sqlite": {
