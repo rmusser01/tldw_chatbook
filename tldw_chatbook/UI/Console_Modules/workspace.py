@@ -6478,9 +6478,12 @@ class ConsoleWorkspaceController:
         if self._character_return_placed and not by_hand:
             return
         if focus_id == "console-context-character":
-            screen._character_context.return_reveal = True
             rail_state = screen._current_console_rail_state()
-            screen._sync_console_rail_visibility_if_changed(rail_state)
+            if not (by_hand and rail_state.left_open):
+                # Revealing the rail closes the Inspector: skip it when open.
+                screen._character_context.return_reveal = True
+                rail_state = screen._current_console_rail_state()
+                screen._sync_console_rail_visibility_if_changed(rail_state)
             if not rail_state.left_open:
                 self._focus_composer_if_needed_fn(force=True)
                 self._character_return_placed = True

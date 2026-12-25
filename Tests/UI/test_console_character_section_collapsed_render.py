@@ -573,12 +573,21 @@ async def test_a_return_moves_focus_once(monkeypatch, size) -> None:
             "prepare_console_workspace_reconciliation",
             held_reconciliation,
         )
-        await app.push_screen(Screen())
-        await pilot.pause()
-        screen._workspace.apply_character_navigation_context(
-            {CHARACTER_NAV_CONTEXT_RETURN_FOCUS: "console-context-character"}
+
+        async def return_to_console() -> None:
+            await app.push_screen(Screen())
+            await pilot.pause()
+            screen._workspace.apply_character_navigation_context(
+                {CHARACTER_NAV_CONTEXT_RETURN_FOCUS: "console-context-character"}
+            )
+            await app.pop_screen()
+
+        # Focus elsewhere first, so that the return itself has to place it.
+        screen.set_focus(
+            next(w for w in screen.focus_chain if composer not in (w, *w.ancestors))
         )
-        await app.pop_screen()
+        assert not in_composer()
+        await return_to_console()
         await asyncio.wait_for(reached.wait(), 30)
         await _wait_for(
             pilot,
@@ -608,12 +617,30 @@ async def test_a_return_moves_focus_once(monkeypatch, size) -> None:
         await app.pop_screen()
         await pilot.pause(0.3)
         assert in_composer(), f"focus after a dialog closed: {app.focused!r}"
+
+        # What the start-up timer calls.
+        screen._workspace.restore_character_navigation_focus()
+        assert in_composer(), f"focus after the timer: {app.focused!r}"
         assert screen._pending_character_return_focus_id == "console-context-character"
 
-        # Opening the section by hand still uses the return.
+        # Opening the section by hand still uses the return, and leaves an open
+        # Inspector alone.
+        await pilot.resize_terminal(180, 45)
+        await pilot.pause(0.3)
+        screen._toggle_console_rail_section("character", next_open=False)
+        screen._set_console_rail_preference(left_open=True, right_open=True)
+        await pilot.pause()
+        assert screen._current_console_rail_state().right_open
         screen._toggle_console_rail_section("character", next_open=True)
         assert screen._pending_character_return_focus_id is None
         assert in_search(), f"focus after opening the section: {app.focused!r}"
+        rail_state = screen._current_console_rail_state()
+        assert rail_state.left_open and rail_state.right_open
+
+        # The next return is a new one.
+        screen.set_focus(composer)
+        await return_to_console()
+        await _wait_for(pilot, in_search, lambda: f"second return: {app.focused!r}")
 
 
 async def test_a_reopen_before_the_first_render_settles_holds_passes_for_both(

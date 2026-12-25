@@ -47,11 +47,11 @@ Back to Console from Library, in a terminal too narrow for the Context rail, put
 
 The same happened without any replay. Textual resumes Console whenever a dialog closes, and the pending return outlived the first placement, so closing the command palette in a widened terminal also moved focus. So did a 0.2 s start-up timer. A first version of this fix skipped only the replay; the code review found the other two.
 
-A return that put focus in the message box is now marked as placed, and automatic restores skip it. Opening the Character section by hand ignores the mark and still uses the return. A new return clears it.
+A return that put focus in the message box is now marked as placed, and automatic restores skip it. Opening the Character section by hand ignores the mark and still uses the return, and no longer closes an open Inspector. A new return clears the mark.
 
-- Changed: `UI/Console_Modules/workspace.py` (the mark), `UI/Screens/chat_screen.py` (the section toggle says it is by hand). The size limit for `workspace.py` goes up by 14 lines.
-- Test: `test_a_return_moves_focus_once` holds reconciliation open, widens the terminal, closes a dialog and opens the section by hand; its wide case checks that a return through the real resume goes to the search.
-- Also checked in the running app on a throwaway profile: Back to Console at 52x20, widen, open and close the command palette. Text typed after each step stayed in the message box.
+- Changed: `UI/Console_Modules/workspace.py` (the mark), `UI/Screens/chat_screen.py` (the section toggle says it is by hand). The size limit for `workspace.py` goes up by 17 lines.
+- Test: `test_a_return_moves_focus_once` holds reconciliation open, widens the terminal, closes a dialog, makes the timer's call, reopens the section by hand with the Inspector open, and returns a second time. Its wide case checks that a return through the real resume goes to the search.
+- Also checked in the running app on a throwaway profile: Back to Console at 52x20, widen, open and close the command palette. Text typed after each step stayed in the message box. At 180x45 with the Inspector open, closing and reopening the Character section sent typing to its search and left the Inspector open.
 
-Not covered: the replay also runs `_restore_console_workbench_focus`. If that lands while the Character list redraws, when nothing has focus, it picks the message box over the search. That was forced on dev and seen once unforced, and has its own cause.
+Not covered: the replay also runs `_restore_console_workbench_focus`. If that lands while the Character list redraws, when nothing has focus, it picks the message box over the search. That was forced on dev and seen once unforced, and has its own cause. A wide return that lands in the same redraw may also find no search box and stay pending; review suspected that, and it has not been seen.
 <!-- SECTION:NOTES:END -->
