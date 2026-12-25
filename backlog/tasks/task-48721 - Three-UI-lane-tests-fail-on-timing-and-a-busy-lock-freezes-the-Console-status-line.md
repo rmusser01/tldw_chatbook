@@ -88,5 +88,7 @@ Two of the three CI failures were test races and are fixed in the tests. The thi
 
 **Review (local, Opus).** No critical finding, one important and four minor, all fixed: the folder picker race above; the busy-lock flag now covers only the current full sync; the native fallback marks a busy lock too, so the sentence in `console.md` is accurate; the new `display_check` test runs on a hand-held clock, so a stalled loop cannot age the display into a different refusal; this file is closed out.
 
+A second round found nothing critical or important. Test 3 and the new backoff test were then run again, old and fixed, on the final code, with the same results. Known limit: a full sync that accepts a still-fresh display just after a read met a busy lock can count one lock as an ordinary refusal, which costs one 0.4 s wait instead of 0.2 s.
+
 **Files.** `tldw_chatbook/UI/Console_Modules/config_sync.py`, `tldw_chatbook/UI/Console_Modules/console_spend_projection.py`, `Docs/Architecture/console.md`, `backlog/docs/lessons-testing-evidence.md`, and the three test files.
 <!-- SECTION:NOTES:END -->
