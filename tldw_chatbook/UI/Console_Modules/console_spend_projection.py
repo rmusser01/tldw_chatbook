@@ -206,8 +206,13 @@ REFRESH_AHEAD_SHARE = 0.5
 #: controls still converge once it clears.
 RETRY_FIRST_DELAY = 0.2
 RETRY_MAX_DELAY = 5.0
-#: Warm-ups one explicit Settings open may ask for before it gives up.
+#: Reads one explicit Settings open may ask for before it gives up, whether the
+#: last one was refused or its chat changed under it.
 SETTINGS_WARM_TRIES = 5
+#: Seconds after which it no longer starts over for a changed chat. One policy
+#: read alone may wait 30 s for a slow provider, so five would keep the user's
+#: key press unanswered for minutes.
+SETTINGS_REREAD_SECONDS = 15.0
 #: TASK-38703: tokenizer preparations one projection keeps, one per (model,
 #: provider config key). The cost chip asks for the selected model and the
 #: context estimates for the session's; with a single slot each ask recaptured
@@ -1897,6 +1902,8 @@ async def prepare_console_settings_context(
 
     A change to the same chat meanwhile (a saved default it takes, a reply's
     message) is read again rather than dropping the user's open (TASK-48907).
+    A config save or a continuation checkpoint is not such a change, so the policy
+    and inputs may predate one; the next open shows it.
 
     Args:
         screen: The Console screen that opens Chat settings.
@@ -1905,8 +1912,8 @@ async def prepare_console_settings_context(
         session_id: The chat whose settings open.
         origin: That chat's binding when the open started.
         max_age: Seconds a warmed context read stays usable.
-        hold_settings: Refuse once the chat's own settings change, for a draft
-            that was made on them.
+        hold_settings: Refuse if the chat's own settings change from here on, for
+            a handed-over draft that must not land on other settings.
 
     Returns:
         The effective thinking policy, a check that the chat is still as it was
@@ -1920,6 +1927,7 @@ async def prepare_console_settings_context(
     )
     active = store.active_session_id
     held = key = policy = None
+    give_up = time.monotonic() + SETTINGS_REREAD_SECONDS
 
     def chat_key() -> tuple | None:
         """The chat without repaints or config, neither of which is a new owner."""
@@ -1957,6 +1965,8 @@ async def prepare_console_settings_context(
     # own read) must not drop the open either while the same chat owns it.
     for _ in range(SETTINGS_WARM_TRIES):
         if policy is None or not current():
+            if key is not None and time.monotonic() > give_up:
+                return None
             key = chat_key()
             if not current():
                 return None

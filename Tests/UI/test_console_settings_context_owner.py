@@ -299,6 +299,7 @@ async def test_settings_open_survives_a_repaint_of_its_own_chat(
     monkeypatch.setattr(
         controller, "effective_thinking_history_policy_for_session", policy
     )
+
     def estimate(*_args, **_kwargs):
         # The real estimate folds a stream's pending text, one more repaint.
         store.messages_for_session("session-1")
@@ -359,6 +360,54 @@ async def test_settings_open_shows_the_default_its_chat_takes_meanwhile(
         if opened:
             assert pushed[0]._settings == new
             assert pushed[0]._draft.settings == new
+    finally:
+        await asyncio.gather(*tasks)
+        database.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "reread_seconds", "opens", "reads"),
+    [
+        ("path-once", None, True, 2),
+        ("message-each-read", None, False, spend.SETTINGS_WARM_TRIES),
+        ("message-each-read", -1.0, False, 1),
+    ],
+)
+async def test_settings_open_reads_a_chat_that_changed_again_within_bounds(
+    tmp_path, monkeypatch, change, reread_seconds, opens, reads
+):
+    """TASK-48907: a message taken back moves only the path, and still counts as
+    a change. A chat that never settles, or a slow provider, ends the open."""
+    database, store, controller, screen, pushed, tasks = _screen(tmp_path, monkeypatch)
+    if reread_seconds is not None:
+        monkeypatch.setattr(spend, "SETTINGS_REREAD_SECONDS", reread_seconds)
+    leaf = store.active_path_message_ids("session-1")[-1]
+    reply = store.append_message(
+        "session-1", role=ConsoleMessageRole.ASSISTANT, content="", persist=False
+    )
+    read_policy = controller.effective_thinking_history_policy_for_session
+    calls = []
+
+    async def policy(session_id):
+        result = await read_policy(session_id)
+        calls.append(session_id)
+        if change == "message-each-read":
+            store.append_message(
+                session_id, role=ConsoleMessageRole.USER, content="more", persist=False
+            )
+        elif len(calls) == 1:
+            payload = store.payload_revision(session_id)
+            store._rollback_unpersisted_terminal_append(session_id, reply.id, leaf)
+            assert store.payload_revision(session_id) == payload
+        return result
+
+    monkeypatch.setattr(
+        controller, "effective_thinking_history_policy_for_session", policy
+    )
+    try:
+        assert await screen._open_console_settings() is opens
+        assert (len(calls), len(pushed)) == (reads, int(opens))
     finally:
         await asyncio.gather(*tasks)
         database.close()

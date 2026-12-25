@@ -29,7 +29,7 @@ The user sees the same thing as a key press that does nothing: Chat settings doe
 - [x] #1 The path that returns False is shown under a forced condition, and the suspected paths that do not are named
 - [x] #2 Chat settings opens while a reply streams into the chat, and when a Console sync refreshes the chat during the open
 - [x] #3 Chat settings opens on the new values when its unused chat takes a newly saved default during the open
-- [x] #4 The open is still refused when the user switches chat, the chat closes or is rebound, or a draft from Switch model no longer matches the chat's settings
+- [x] #4 The open is still refused when the user switches chat, the chat closes or is rebound, or the chat's settings change while a draft from Switch model is being opened
 - [x] #5 The failing test passes unchanged under the forced conditions that made it fail
 <!-- AC:END -->
 
@@ -62,18 +62,22 @@ A product bug, fixed in the Console. The test was right and is unchanged.
 So a busy lock was not the cause: the five tries added on 2026-12-23 already cover it. With either of the first two forced, the original test now passes to its end.
 
 **Fix.**
-- `prepare_console_settings_context` compares the chat without its display revision and without the config source, and adds the message path, because a rolled-back message leaves the path with no payload change. If the same chat moved, it reads again, within the existing five tries. A switched, closed or rebound chat is still refused.
-- `_open_console_settings` prepares first and reads the chat's settings afterwards, so a default taken meanwhile is what the dialog shows. A draft handed over from Switch model is still refused when the chat's settings moved; its opener already tells the user.
+- `prepare_console_settings_context` compares the chat without its display revision and without the config source, and adds the message path, because a rolled-back message leaves the path with no payload change. If the same chat moved, it reads again, within the existing five tries. It does not start over once 15 s have passed, because one policy read may itself wait 30 s for a slow provider. A switched, closed or rebound chat is still refused.
+- `_open_console_settings` prepares first and reads the chat's settings afterwards, so a default taken meanwhile is what the dialog shows. A draft handed over from Switch model is still refused when the chat's settings move during the open; its opener already tells the user.
 - The context read may be kept when only a repaint happened under it, for this explicit open alone. The passive display memo keeps its exact rule.
 - The dialog gets the inputs that were read. Looking them up again failed during a stream, because the estimate folds the pending text and moves the display revision once more. The first version of this fix opened a dialog stuck on "Loading context…"; the live check found it, and the tests now cover it.
 
-**Evidence.** New tests in `test_console_settings_context_owner.py` failed on the old code and pass now. Live, two scratch profiles and a scripted server sending a word every 50 ms: on the old code five presses of Ctrl+O over about 300 words opened nothing; on the fixed code the first press opened the dialog.
+**Evidence.** New tests in `test_console_settings_context_owner.py`: the six repaint cases and the new-default case failed on the old code and pass now. The Switch model case passed there too; it guards behaviour that must not change. Others pin the retry bounds, the path check, and that the passive display still refuses a repainted read. Live, two scratch profiles and a scripted server sending a word every 50 ms: on the old code five presses of Ctrl+O over about 300 words opened nothing; on the fixed code the first press opened the dialog.
 
 **What is inferred.** The CI log does not say which change moved the key. The late sync fits best: the test opens settings as soon as the summary mounts, and the failing run got there quickly.
 
 **Conflict to settle.** Draft PR 4164 (TASK-46217) redesigns the display memo and says the explicit open keeps refusing streamed text; three of its tests pin that. That was existing behaviour it chose to preserve. This task changes it on purpose, so those tests must change when 4164 is rebased.
 
-**Known limits.** A message added to the chat, or a settings change, while the model list loads is still refused without a message, as an existing test requires. So is an open whose chat keeps moving through all five tries.
+**Known limits.**
+- A message added to the chat, a reply finishing, or a settings change while the model list loads is still refused without a message, as an existing test requires. So is an open whose chat keeps moving through all five tries.
+- The dialog's thinking policy can be one step old. If a reply's first continuation checkpoint is saved just after the policy read, the dialog shows "Auto" where the next open shows "Required". It is display only, and a dialog already open goes stale the same way.
+- A config save during the open can likewise leave the policy or the inherited context values on the old config until the next open.
+- Switch model's draft does not carry the settings revision it was made on, so a change between closing Switch model and the open starting is not noticed. That was already so.
 
-**Files.** `UI/Console_Modules/console_spend_projection.py`, `UI/Console_Modules/context_spend.py`, `UI/Screens/chat_screen.py`, `Tests/UI/test_console_settings_context_owner.py`.
+**Files.** `UI/Console_Modules/console_spend_projection.py`, `UI/Console_Modules/context_spend.py`, `UI/Screens/chat_screen.py`, `Tests/UI/test_console_settings_context_owner.py`, `Tests/Chat/test_console_context_presentation_reads.py`.
 <!-- SECTION:NOTES:END -->
