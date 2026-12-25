@@ -2762,9 +2762,13 @@ class ConsoleComposerBar(Horizontal):
         # cheap availability question is asked here now; the rendered tooltip
         # is derived in `_refresh_send_price_for_pointer` when it reaches
         # Send, which is the only moment a tooltip can be seen.
+        slash_command_draft = (
+            self.draft_text().startswith("/") and not self.has_paste_segments()
+        )
         price_available = (
             send_ready
             and not raw_cli_ready
+            and not slash_command_draft
             and self._send_price_tooltip_provider is not None
         )
         if price_available:

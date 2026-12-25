@@ -108,6 +108,8 @@ class ConsoleSendPriceController:
         if validation_error is not None:
             return UNAVAILABLE_PRICE if raw_has_draft else None
         has_draft = bool(validated_draft.strip())
+        if validated_draft.startswith("/"):
+            return None
         if store is None or session_id is None:
             return UNAVAILABLE_PRICE if has_draft else None
         try:
@@ -146,7 +148,19 @@ class ConsoleSendPriceController:
             # presentation_for_draft renders the degraded copy for this, so a
             # tooltip does exist.
             return True
-        return resolved is not None
+        if resolved is None:
+            return False
+        if isinstance(resolved, _DraftPriceContext):
+            try:
+                settings = self._settings_accessor()
+                pricing = self._pricing_catalog_accessor().get_pricing(
+                    settings.provider, settings.model or ""
+                )
+            except Exception:  # noqa: BLE001 -- unknown/broken pricing suppresses "$".
+                return False
+            if pricing is None:
+                return False
+        return True
 
     def presentation_for_draft(self, draft_text: str) -> ConsoleNextSendPrice | None:
         """Return a best-effort next-request estimate for the current draft.

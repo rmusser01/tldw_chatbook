@@ -2603,6 +2603,12 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 /* TASK-33004.5: the value row's one-row controls and Source-word column. */
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
+#console-popover-values.-compact-values .console-popover-source {
+    width: $ds-width-fill;
+    min-width: $ds-size-0;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
 
 /* TASK-659.1: Access details load on first open. */
 .console-access-screen {
