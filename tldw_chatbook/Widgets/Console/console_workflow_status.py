@@ -22,6 +22,7 @@ from tldw_chatbook.UI.Console_Modules.workflows import (
     WORKFLOW_VIEW_ERRORS,
     WorkflowViewReads,
     workflow_view_error,
+    workflows_enabled,
 )
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
@@ -62,6 +63,12 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
     def compose(self) -> ComposeResult:
         with Vertical(id="workflow-history", classes="workflow-dialog"):
             yield Static("Workflow history", classes="workflow-title")
+            yield Static(
+                "Chat plans (local folder; SSH ineligible) · Recipes: Ctrl+8 Workflows",
+                id="workflow-history-subtitle",
+                classes="workflow-copy",
+                markup=False,
+            )
             yield Static("", id="workflow-page", markup=False)
             yield Select([], prompt="Choose a saved workflow", id="workflow-saved")
             with Horizontal(classes="workflow-actions"):
@@ -84,6 +91,7 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
                     classes="workflow-action",
                 )
                 yield Button("Retry", id="workflow-retry", classes="workflow-action")
+            yield Static("", id="workflow-disabled-guidance", markup=False)
             with Horizontal(classes="workflow-actions"):
                 yield Button("Close", id="workflow-close", classes="workflow-action")
                 yield Button(
@@ -94,6 +102,14 @@ class ConsoleWorkflowHistory(SafeModalDismissMixin, ModalScreen[None]):
 
     def on_mount(self):
         self.query_one("#workflow-retry").display = False
+        enabled = workflows_enabled()
+        guidance = self.query_one("#workflow-disabled-guidance", Static)
+        guidance.display = not enabled
+        if not enabled:
+            guidance.update(
+                "Workflow runs are disabled in Settings. Enable them in F4 Settings → Console behavior to start a new phased plan."
+            )
+        self.query_one("#workflow-new", Button).disabled = not enabled
         self.run_worker(self._load)
 
     async def on_unmount(self):

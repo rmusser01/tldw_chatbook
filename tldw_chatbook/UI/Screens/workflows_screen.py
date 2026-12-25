@@ -38,6 +38,85 @@ from tldw_chatbook.Workflows.models import (
     RevisionConflict,
 )
 
+_SESSION_ERROR_MESSAGES: dict[str, str] = {
+    "definition_fields": (
+        "Run blocked: workflow definition is missing a required field "
+        "(such as version: 1) or includes unsupported fields."
+    ),
+    "definition_name": "Run blocked: workflow name must be non-empty text.",
+    "definition_version": "Run blocked: workflow version must be an integer >= 1.",
+    "definition_limit": "Run blocked: workflow definition exceeds the 2 MiB execution size limit.",
+    "definition_invalid": "Run blocked: workflow definition JSON is invalid for local execution.",
+    "metadata_fields": "Run blocked: workflow metadata has missing or unsupported fields.",
+    "revision_identity": "Run blocked: saved revision identity does not match workflow metadata.",
+    "input_schema": "Run blocked: declared input schema is unsupported for local execution.",
+    "input_type": "Run blocked: one or more run inputs do not match the declared input type.",
+    "input_min_length": "Run blocked: a run input is shorter than the declared minimum length.",
+    "input_required": "Run blocked: a required run input is missing.",
+    "input_additional": "Run blocked: run inputs contain an unexpected key.",
+    "requirements": "Run blocked: workflow requirements metadata is unsupported for local execution.",
+    "step_limit": "Run blocked: add at least one step (up to 100) before running.",
+    "step_fields": "Run blocked: a step has missing or unsupported fields.",
+    "step_id": "Run blocked: a step ID is invalid, duplicated, or reserved.",
+    "step_type": "Run blocked: this workflow includes a step type unsupported for local execution.",
+    "retry_unsupported": "Run blocked: step retries must be 0 in local session execution.",
+    "attempt_timeout": "Run blocked: each step needs a positive integer timeout_seconds.",
+    "config_fields": "Run blocked: a step configuration has missing or unsupported fields.",
+    "source_config": "Run blocked: file ingest step needs one source URI and extract_text: true.",
+    "prompt_config": "Run blocked: prompt step requires a text template.",
+    "model_config": "Run blocked: LLM step requires provider, model, and prompt text.",
+    "max_tokens": "Run blocked: LLM step requires a positive integer max_tokens.",
+    "request_timeout": "Run blocked: LLM request timeout must be positive and within step timeout.",
+    "sampling": "Run blocked: LLM sampling parameters are out of range or invalid.",
+    "sampling_binding": "Run blocked: model sampling settings are invalid for local execution.",
+    "review_config": "Run blocked: human review step requires text instructions.",
+    "review_actor": "Run blocked: human review step requires an assigned local user.",
+    "review_timeout": "Run blocked: human review timeout must be a non-negative number.",
+    "review_source": "Run blocked: human review must follow a text-producing step.",
+    "note_action": "Run blocked: Local Note step only supports action 'create'.",
+    "note_title": "Run blocked: Local Note step requires a non-empty title.",
+    "note_content": "Run blocked: Local Note step requires text content.",
+    "reference": "Run blocked: a step references an unknown input or earlier step output.",
+    "keyless_llamacpp_unavailable": (
+        "Run unavailable: configure a keyless llama.cpp provider and endpoint in Settings."
+    ),
+    "services_unavailable": (
+        "Run unavailable: Notes, user, permission, or provider service is missing."
+    ),
+    "session_busy": "Run unavailable: another workflow run is already active in this session.",
+    "session_closing": "Run unavailable: workflow session is closing.",
+    "setup_invalid": "Run setup is invalid. Review inputs, source file, and model selection.",
+    "setup_stale": "Run setup expired before start. Open Run again to confirm destinations.",
+    "run_stale": "Active run state changed. Refresh the session panel.",
+    "source_binding": "Run blocked: selected source file is invalid or inaccessible.",
+    "model_binding": "Run blocked: selected keyless llama.cpp model endpoint is unavailable.",
+    "protected_paths": "Run blocked: source file cannot point to a protected application database.",
+    "capture_failed": "Run blocked: could not capture source, model, or Local Notes destination.",
+    "note_destination_changed": "Saved Note destination changed or is unavailable.",
+    "note_uncertain": "Local Note write outcome is uncertain. Check Local Notes before retrying.",
+    "permission_unavailable": "Run blocked: permission service is unavailable.",
+    "permission_denied": "Run blocked: required effect permission was denied.",
+    "effect_rejected": "Run stopped: effect approval was rejected.",
+    "review_expired": "Run stopped: human review timed out.",
+    "review_rejected": "Run stopped: human review was rejected.",
+    "active_budget": "Run stopped: active execution time limit reached.",
+    "token_budget": "Run stopped: session token budget reached.",
+    "output_budget": "Run stopped: step output size limit reached.",
+}
+
+
+def _format_session_error(error: ValueError) -> str:
+    """Translate payload-free SessionError codes into readable UI guidance."""
+    code = getattr(error, "code", None)
+    if not isinstance(code, str) or type(error).__name__ != "SessionError":
+        return str(error)
+    mapped = _SESSION_ERROR_MESSAGES.get(code)
+    if mapped is not None:
+        return mapped
+    if " " in code:
+        return code
+    return f"Run blocked: {code.replace('_', ' ')}."
+
 
 class WorkflowsScreen(BaseAppScreen):
     """Consume app.workflow_documents and app.workflow_drafts.
@@ -67,6 +146,7 @@ class WorkflowsScreen(BaseAppScreen):
         self._recovery_was_locked = False
         self._refresh_lock = asyncio.Lock()
         self._run_release = None
+        self._initial_focus_applied = False
 
     def compose_content(self):
         with Vertical(id="workflow-authoring"):
@@ -188,6 +268,132 @@ class WorkflowsScreen(BaseAppScreen):
                 "Local authoring could not open. Retry to open the same store."
             )
             self.query_one("#workflow-retry-save", Button).disabled = False
+
+    def on_screen_resume(self):
+        if self._loaded:
+            self.call_after_refresh(self._focus_primary_control)
+
+    def _focus_is_in_nav_bar(self) -> bool:
+        focused = self.app.focused
+        if focused is None or not focused.is_attached or focused.screen is not self:
+            return True
+        from tldw_chatbook.UI.Navigation.main_navigation import MainNavigationBar
+
+        return isinstance(focused, MainNavigationBar) or any(
+            isinstance(ancestor, MainNavigationBar) for ancestor in focused.ancestors
+        )
+
+    def _should_focus_primary_control(self, *, initial: bool = False) -> bool:
+        if self._focus_is_in_nav_bar():
+            return True
+        if not initial:
+            return False
+        focused = self.app.focused
+        return focused is not None and focused.id in {
+            "workflow-import",
+            "workflow-more",
+            "workflow-library-search",
+            "workflow-library-selector",
+            "workflow-step-selector",
+        }
+
+    def _focus_primary_control(self, *, initial: bool = False) -> None:
+        if not self._controls_live() or self.app.screen is not self:
+            return
+        if self.controller is not None and not self._loaded:
+            return
+        if not self._should_focus_primary_control(initial=initial):
+            if initial:
+                self._initial_focus_applied = True
+            return
+        if self.controller is None:
+            for selector in ("#workflow-import", "#workflow-retry-save"):
+                matches = self.query(selector)
+                if matches:
+                    widget = matches.first()
+                    if widget.display and not widget.disabled and widget.focusable:
+                        widget.focus(scroll_visible=False)
+                        return
+            return
+        if self.controller.draft is None:
+            for selector in ("#workflow-empty-new", "#workflow-new", "#workflow-more"):
+                matches = self.query(selector)
+                if matches:
+                    widget = matches.first()
+                    if (
+                        widget.display
+                        and not widget.disabled
+                        and widget.focusable
+                        and all(parent.display for parent in widget.ancestors)
+                    ):
+                        widget.focus(scroll_visible=False)
+                        self._initial_focus_applied = True
+                        return
+            return
+        editor = self.query_one(WorkflowEditor)
+        editor.focus_field()
+        if self._focus_is_in_nav_bar():
+            heading = self.query_one("#workflow-editor-heading")
+            if heading.focusable:
+                heading.focus(scroll_visible=False)
+        self._initial_focus_applied = True
+
+    def _after_render_layout_and_focus(self, focus_primary: bool) -> None:
+        self._layout_panes()
+        if focus_primary:
+            self._focus_primary_control(initial=not self._initial_focus_applied)
+
+    def _execution_readiness(self) -> tuple[bool, bool]:
+        execution_available = callable(
+            getattr(self.app_instance, "ensure_workflow_session", None)
+        )
+        services_available = all(
+            getattr(self.app_instance, name, None) is not None
+            for name in (
+                "notes_scope_service",
+                "unified_mcp_service",
+                "local_llm_provider_catalog_service",
+            )
+        ) and bool(getattr(self.app_instance, "notes_user_id", None))
+        return execution_available, services_available
+
+    def action_show_workbench_help(self) -> None:
+        """Show Workflows keyboard shortcuts and scope guidance via F1."""
+        from tldw_chatbook.UI.Workbench.help import (
+            WorkbenchHelpPanel,
+            WorkbenchHelpState,
+        )
+
+        state = WorkbenchHelpState(
+            route_id="workflows",
+            title="Workflows — Reusable local recipes",
+            notes_heading="Workflows vs Console /workflow",
+            notes=(
+                "Ctrl+8 Workflows authors and runs reusable saved local recipes stored in your local Workflows library.",
+                "Console /workflow runs a chat-bound phased plan over a local workspace folder (SSH folders are ineligible). Start one with /workflow or /workflow new in Console.",
+                "Draft edits autosave locally; Save revision before running or exporting. Session runs stay in memory until quit, while saved Local Notes persist.",
+            ),
+            shortcut_groups=(
+                (
+                    "Navigation",
+                    (
+                        ("Ctrl+8", "Open Workflows (reusable local recipes)"),
+                        ("F6", "Cycle visible panes (Library, Navigator, Editor)"),
+                        ("Tab / Shift+Tab", "Move between controls"),
+                        ("F1", "Open or close this help"),
+                    ),
+                ),
+                (
+                    "Actions & Dialogs",
+                    (
+                        ("Enter / Space", "Activate focused button or select list item"),
+                        ("Esc", "Close active dialog or collapse expanded text editor"),
+                        ("Ctrl+P", "Command palette"),
+                    ),
+                ),
+            ),
+        )
+        self.app.push_screen(WorkbenchHelpPanel(state))
 
     def on_unmount(self):
         if self._release:
@@ -418,20 +624,10 @@ class WorkflowsScreen(BaseAppScreen):
             "workflows-navigator",
             "workflow-more",
             "workflow-library-selector",
-            "workflow-step-selector",
         ):
             self.query_one("#" + identifier).disabled = locked
-        execution_available = callable(
-            getattr(self.app_instance, "ensure_workflow_session", None)
-        )
-        services_available = all(
-            getattr(self.app_instance, name, None) is not None
-            for name in (
-                "notes_scope_service",
-                "unified_mcp_service",
-                "local_llm_provider_catalog_service",
-            )
-        ) and bool(getattr(self.app_instance, "notes_user_id", None))
+        self.query_one("#workflow-step-selector").disabled = locked or not draft
+        execution_available, services_available = self._execution_readiness()
         session = getattr(self.app_instance, "_workflow_session", None)
         view = session.view() if session else None
         running = view is not None and view.state not in {
@@ -462,7 +658,10 @@ class WorkflowsScreen(BaseAppScreen):
                 else "Run unavailable: Notes, user, permission or provider service is missing. Authoring remains available."
             )
         self.query_one("#workflow-add-step", Button).disabled = (
-            locked or bool(self._raw_only_reason) or bool(controller.inspection)
+            locked
+            or not draft
+            or bool(self._raw_only_reason)
+            or bool(controller.inspection)
         )
         self.query_one("#workflow-retry-save", Button).display = (
             not self._loaded or controller.drafts.status.startswith("Not saved")
@@ -523,11 +722,9 @@ class WorkflowsScreen(BaseAppScreen):
                 raw_only_reason=self._raw_only_reason or None,
             )
         elif rebuild:
-            self.query_one("#workflow-editor-heading", Static).update(
-                "No workflows yet · New workflow opens a named draft"
-            )
+            await self.query_one(WorkflowEditor).render_empty()
         self._show_status()
-        self.call_after_refresh(self._layout_panes)
+        self.call_after_refresh(self._after_render_layout_and_focus, not focus)
 
     def on_resize(self):
         self.call_after_refresh(self._layout_panes)
@@ -637,7 +834,7 @@ class WorkflowsScreen(BaseAppScreen):
             try:
                 await operation
             except (ValueError, DraftWriteFailed) as error:
-                self._error = str(error)
+                self._error = _format_session_error(error)
             except Exception:  # noqa: BLE001 -- preserve draft and show a content-free owner failure
                 self._error = (
                     "Workflows operation failed. The current draft is retained."
@@ -1086,16 +1283,14 @@ class WorkflowsScreen(BaseAppScreen):
         )
 
     def _more(self):
-        choices = [
-            ("New workflow", "new"),
-            ("Add step", "add"),
-            ("Inspect saved revision", "versions"),
-            ("Discard draft · return to base", "discard"),
-            ("Next issue", "next-issue"),
-            ("Previous issue", "previous-issue"),
-        ]
-        if self.controller.draft:
+        choices = [("New workflow", "new")]
+        if self.controller.draft is not None:
             choices += [
+                ("Add step", "add"),
+                ("Inspect saved revision", "versions"),
+                ("Discard draft · return to base", "discard"),
+                ("Next issue", "next-issue"),
+                ("Previous issue", "previous-issue"),
                 ("Open local drafts…", "local-drafts"),
                 ("Copy draft onto saved head…", "recover"),
             ]
@@ -1164,12 +1359,17 @@ class WorkflowsScreen(BaseAppScreen):
                 lambda name: self._start(self._create(name)),
             )
         elif action == "add":
-            self._step_chooser()
+            if self.controller.draft is not None:
+                self._step_chooser()
         elif action == "local-drafts":
-            self._start(self._local_drafts())
+            if self.controller.draft is not None:
+                self._start(self._local_drafts())
         elif action == "recover":
-            self._start(self._recovery_dialog())
+            if self.controller.draft is not None:
+                self._start(self._recovery_dialog())
         elif action in ("discard", "pending"):
+            if action == "discard" and self.controller.draft is None:
+                return
 
             async def discard():
                 if action == "discard":
@@ -1224,7 +1424,8 @@ class WorkflowsScreen(BaseAppScreen):
         elif action == "edit-history":
             self._start(self._edit_history())
         elif action in ("next-issue", "previous-issue"):
-            self._start(self._activate_issue(1 if action == "next-issue" else -1))
+            if self.controller.draft is not None:
+                self._start(self._activate_issue(1 if action == "next-issue" else -1))
 
     async def _local_drafts(self):
         await self.controller.drafts.flush()
@@ -1351,9 +1552,26 @@ class WorkflowsScreen(BaseAppScreen):
         issues = self.controller.validate()
         self._notice = ""
         if not issues:
-            self._notice = (
-                "Structure valid locally. Run is unavailable in this authoring release."
-            )
+            execution_available, services_available = self._execution_readiness()
+            if not execution_available:
+                self._notice = (
+                    "Structure valid locally. Run is unavailable in this authoring release."
+                )
+            elif not services_available:
+                self._notice = (
+                    "Structure valid locally. Run unavailable: "
+                    "Notes, user, permission or provider service is missing."
+                )
+            elif self.controller.inspection or (
+                self.controller.head is not None
+                and self.controller.draft is not None
+                and self.controller.draft.raw_text == self.controller.head.raw_json
+            ):
+                self._notice = (
+                    "Structure valid locally — valid saved revision ready to run."
+                )
+            else:
+                self._notice = "Structure valid locally. Save revision to run."
             self._show_status()
             return
         self._issue_index = (self._issue_index + direction) % len(issues)
@@ -1420,7 +1638,7 @@ class WorkflowsScreen(BaseAppScreen):
             self._more()
         elif identifier == "workflow-repair-raw":
             self._repair_raw_dialog()
-        elif identifier == "workflow-new":
+        elif identifier in ("workflow-new", "workflow-empty-new"):
             self._more_selected("new")
         elif identifier in ("workflow-add-step", "workflow-add-first"):
             self._step_chooser()
