@@ -11,6 +11,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.message import Message
 from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Button, Input, Label, OptionList, Static
 from textual.widgets.option_list import Option
 
@@ -22,6 +23,24 @@ class WorkflowButton(Button):
     """Button-local Space activation, never a printable screen shortcut."""
 
     BINDINGS: ClassVar = [("space", "press", "Activate")]
+
+
+def controls_live(widget: Widget) -> bool:
+    """Report whether a late update may still query a widget's controls.
+
+    ``is_mounted`` never turns False again (TASK-41501). A widget being
+    removed reads ``_pruning`` from the start, and every node reads detached
+    once the app's exit fence is set. Its workers run until its own Unmount,
+    after its children are gone, and its ``call_after_refresh`` callbacks run
+    on whichever screen is current.
+
+    Args:
+        widget: The screen or panel whose controls the update would query.
+
+    Returns:
+        True while the widget is mounted, attached and not being removed.
+    """
+    return widget.is_mounted and widget.is_attached and not widget._pruning
 
 
 def compact_button(label: str, identifier: str, **kwargs: Any) -> Button:

@@ -23,7 +23,7 @@ from tldw_chatbook.Workflows.document_service import DocumentService
 from tldw_chatbook.Workflows.models import Draft, FieldEdit, Issue
 
 from .controller import step_label
-from .library import compact_button
+from .library import compact_button, controls_live
 
 
 class WorkflowEditor(Vertical):
@@ -137,6 +137,8 @@ class WorkflowEditor(Vertical):
                 matches.first(Collapsible).collapsed = collapsed
 
         def after_layout():
+            if not controls_live(self):
+                return
             current_focus = self.app.focused
             if (
                 current_focus is not focused_when_queued
