@@ -210,6 +210,7 @@ async def test_rail_opened_while_the_app_exits_does_not_mount_tools(monkeypatch)
                 exiting.setattr(pilot.app, "_exit", True)
                 assert rail.is_mounted and body.is_mounted and not body.is_attached
                 screen._set_console_rail_preference(right_open=True)
+                assert rail.display  # It did open, so the mount was reached.
                 assert not rail.query("#console-tools-section")
 
             # Only the exit held the section back: the next opening mounts it.
