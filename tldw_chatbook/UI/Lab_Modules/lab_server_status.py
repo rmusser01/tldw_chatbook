@@ -41,6 +41,7 @@ LAB_SERVER_SOURCES: tuple[tuple[str, str], ...] = (
     ("ollama_server_process", "Ollama"),
     ("vllm_server_process", "vLLM"),
     ("onnx_server_process", "ONNX"),
+    ("transformers_server_process", "Transformers"),
     ("mlx_server_process", "MLX-LM"),
 )
 

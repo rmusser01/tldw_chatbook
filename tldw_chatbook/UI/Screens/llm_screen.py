@@ -96,6 +96,7 @@ from ..LLM_Management.vllm_profiles import (
     VllmProfileRepository,
     VllmProfileValidationError,
     default_vllm_profile,
+    default_vllm_python_environment,
     draft_from_profile,
     profile_from_draft,
     profile_requires_repair,
@@ -224,6 +225,11 @@ MODELS_RAIL_SECTIONS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
 #: press-triggered read would report "stopped".
 LAB_SERVER_POLL_SECONDS = 2.0
 
+#: Terminal widths at or below this threshold ephemerally collapse the left
+#: Lab catalog rail on Models views so forms stay unclipped at 80×24 without
+#: mutating the user's persisted rail layout (WF6-02).
+LAB_MODELS_NARROW_RAIL_WIDTH = 88
+
 _REMOTE_INSTALL_TERMINAL_FINISH = "finish"
 _REMOTE_INSTALL_TERMINAL_CANCEL = "cancel"
 _REMOTE_INSTALL_TERMINAL_ACTIONS = frozenset(
@@ -307,7 +313,7 @@ class LLMScreen(LabScreen):
         self._vllm_owner = cast(VllmConnectionOwner, owner)
         self._vllm_draft = VllmLaunchDraft(
             mode=VllmMode.LOCAL,
-            python_environment="python",
+            python_environment=default_vllm_python_environment(),
             model_source=VllmModelSource.HUGGING_FACE,
             model_value="",
         )
@@ -4966,6 +4972,47 @@ class LLMScreen(LabScreen):
                 exit_on_error=False,
             )
         self.call_after_refresh(self._apply_vllm_view_state)
+        self.call_after_refresh(self._adapt_narrow_rails)
+
+    @on(lab_messages.LocalProviderHandoffRequested)
+    def _on_local_provider_handoff_requested(
+        self, event: lab_messages.LocalProviderHandoffRequested
+    ) -> None:
+        """Handle Console or Settings default handoff for Ollama / MLX-LM."""
+        event.stop()
+        if not self.is_attached:
+            return
+        provider_label = {
+            "ollama": "Ollama",
+            "mlx_lm": "MLX-LM",
+        }.get(event.provider, event.provider)
+        if event.target == "settings":
+            context: dict[str, object] = {
+                "category": "providers-models",
+                "provider": event.provider,
+            }
+            if event.model:
+                context["model"] = event.model
+            self.post_message(NavigateToScreen(TAB_SETTINGS, context))
+            self.app_instance.notify(
+                f"Opened Settings › Providers & Models for {provider_label}. "
+                "Review and Save to make it your default.",
+                severity="information",
+            )
+            return
+        console_context: dict[str, object] = {
+            "provider": event.provider,
+            "endpoint": event.endpoint,
+        }
+        if event.model:
+            console_context["model"] = event.model
+        self.post_message(NavigateToScreen(TAB_CHAT, console_context))
+        detail = f"{event.endpoint}" + (f" · {event.model}" if event.model else "")
+        self.app_instance.notify(
+            f"Opened Console for {provider_label} ({detail}). "
+            "Use Alt+M or Settings to select this model.",
+            severity="information",
+        )
 
     @on(lab_messages.DeferredViewsMounted)
     def _on_deferred_views_mounted(self) -> None:
@@ -4989,9 +5036,8 @@ class LLMScreen(LabScreen):
         self._replay_remote_runtime_handoff()
         self._replay_pending_installed_reveal()
         self._apply_vllm_view_state(focus=False)
-        window = getattr(self, "llm_window", None)
-        if window is not None and window.active_view == "vllm":
-            self.call_after_refresh(self._adapt_vllm_rails)
+        self.call_after_refresh(self._adapt_narrow_rails)
+        self.call_after_refresh(self._focus_initial_lab_target_if_stranded)
 
     def _hydrate_model_install_progress(self) -> None:
         """Re-apply selected-model context and progress after a recompose.
@@ -5074,28 +5120,46 @@ class LLMScreen(LabScreen):
             )
         self._sync_vllm_inspector_visibility(active_view)
         self.refresh_lab_status()
-        if active_view == "vllm":
-            self.call_after_refresh(self._adapt_vllm_rails)
+        self.call_after_refresh(self._adapt_narrow_rails)
 
     def on_resize(self) -> None:
-        """Re-evaluate vLLM rails after terminal geometry changes."""
+        """Re-evaluate ephemeral narrow rail collapse on terminal resize."""
+        self.call_after_refresh(self._adapt_narrow_rails)
 
+    def _adapt_narrow_rails(self) -> None:
+        """Ephemerally collapse constrained rails without mutating persisted config."""
+        if not self.is_attached:
+            return
+        screen_width = self.size.width
+        if 0 < screen_width <= LAB_MODELS_NARROW_RAIL_WIDTH:
+            self.set_ephemeral_rail_collapsed(LAB_RAIL_LEFT, True)
+        elif screen_width > LAB_MODELS_NARROW_RAIL_WIDTH:
+            self.set_ephemeral_rail_collapsed(LAB_RAIL_LEFT, False)
         if self.llm_window is not None and self.llm_window.active_view == "vllm":
-            self.call_after_refresh(self._adapt_vllm_rails)
+            self._adapt_vllm_rails()
+        else:
+            self.set_ephemeral_rail_collapsed(LAB_RAIL_INSPECTOR, False)
 
     def _adapt_vllm_rails(self) -> None:
-        """Collapse constrained rails through the frame's persisted action."""
-
+        """Ephemerally collapse constrained vLLM rails without saving config."""
         view = self._vllm_view()
         if view is None or not view.is_attached:
             return
         width = view.size.width
-        if width <= 70 and not self.rail_layout.is_collapsed(LAB_RAIL_INSPECTOR):
-            self.toggle_lab_rail(LAB_RAIL_INSPECTOR)
+        if width <= 0:
+            return
+        if width <= 70 and not self._effective_rail_layout().is_collapsed(
+            LAB_RAIL_INSPECTOR
+        ):
+            self.set_ephemeral_rail_collapsed(LAB_RAIL_INSPECTOR, True)
             self.call_after_refresh(self._adapt_vllm_rails)
             return
-        if width <= 55 and not self.rail_layout.is_collapsed(LAB_RAIL_LEFT):
-            self.toggle_lab_rail(LAB_RAIL_LEFT)
+        if width > 70 and LAB_RAIL_INSPECTOR in self._ephemeral_collapsed_rails:
+            self.set_ephemeral_rail_collapsed(LAB_RAIL_INSPECTOR, False)
+        if width <= 55 and not self._effective_rail_layout().is_collapsed(
+            LAB_RAIL_LEFT
+        ):
+            self.set_ephemeral_rail_collapsed(LAB_RAIL_LEFT, True)
 
     @on(Button.Pressed, f".{LAB_RAIL_ROW_CLASS}")
     def _handle_rail_press(self, event: Button.Pressed) -> None:
@@ -5118,5 +5182,7 @@ class LLMScreen(LabScreen):
             self.llm_window.deactivate_llamacpp()
 
     async def on_screen_resume(self) -> None:
-        """Refresh server status when a modal pops back over this screen."""
+        """Refresh server status and reclaim stranded top-nav focus on resume."""
         self.refresh_lab_status()
+        self.call_after_refresh(self._adapt_narrow_rails)
+        self.call_after_refresh(self._focus_initial_lab_target_if_stranded)
