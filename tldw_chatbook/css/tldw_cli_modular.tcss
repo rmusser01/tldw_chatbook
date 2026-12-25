@@ -3013,13 +3013,13 @@ ChatScreen.-focus MainNavigationBar {
 }
 
 #personas-library-pane.personas-workbench-compact-pane {
-  width: $ds-width-fill;
+  width: $ds-fr-2;
   min-width: $ds-size-16;
   padding: $ds-space-0 $ds-space-1;
 }
 
 #personas-work-area.personas-workbench-compact-pane {
-  width: $ds-fr-3;
+  width: $ds-fr-4;
   min-width: $ds-size-34;
   padding: $ds-space-0 $ds-space-1;
 }

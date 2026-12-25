@@ -27,6 +27,11 @@ from textual.widgets.option_list import Option
 from .personas_dictionary_validation import validate_entries
 
 STRATEGIES = ("sorted_evenly", "character_lore_first", "global_lore_first")
+STRATEGY_OPTIONS = (
+    ("Sorted evenly", "sorted_evenly"),
+    ("Character lore first", "character_lore_first"),
+    ("Global lore first", "global_lore_first"),
+)
 
 
 def _prob_pct(value: Any) -> int:
@@ -142,7 +147,8 @@ class PersonasDictionaryDetailWidget(Vertical):
         height: 1fr;
         min-height: 0;
     }
-    PersonasDictionaryDetailWidget #personas-dict-entries-scroll {
+    PersonasDictionaryDetailWidget #personas-dict-entries-scroll,
+    PersonasDictionaryDetailWidget #personas-dict-settings-scroll {
         height: 1fr;
     }
     PersonasDictionaryDetailWidget #personas-dict-entries-table {
@@ -151,6 +157,35 @@ class PersonasDictionaryDetailWidget(Vertical):
     }
     PersonasDictionaryDetailWidget .personas-dict-form-row {
         height: auto;
+        align-vertical: middle;
+    }
+    PersonasDictionaryDetailWidget .personas-dict-form-row Static {
+        width: auto;
+        margin-right: 1;
+    }
+    PersonasDictionaryDetailWidget .personas-dict-form-row Input,
+    PersonasDictionaryDetailWidget .personas-dict-form-row Select {
+        width: 1fr;
+        min-width: 5;
+        margin-right: 1;
+    }
+    PersonasDictionaryDetailWidget .personas-dict-form-row Switch {
+        width: auto;
+        height: 1;
+        border: none;
+        padding: 0;
+        margin-right: 1;
+    }
+    PersonasDictionaryDetailWidget .personas-dict-form-row Button {
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        margin-right: 1;
+    }
+    PersonasDictionaryDetailWidget .personas-dict-field-label {
+        width: auto;
+        height: 1;
+        color: $text-muted;
     }
     PersonasDictionaryDetailWidget #personas-dict-entry-replacement,
     PersonasDictionaryDetailWidget #personas-dict-description {
@@ -210,37 +245,51 @@ class PersonasDictionaryDetailWidget(Vertical):
                         yield Input(
                             placeholder="Pattern", id="personas-dict-entry-pattern"
                         )
-                        yield Switch(
-                            value=False,
-                            id="personas-dict-entry-regex",
-                            tooltip="Regex pattern",
-                        )
+                        yield Input(placeholder="Group", id="personas-dict-entry-group")
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Static("Prob %", markup=False)
                         yield Input(
                             placeholder="Probability %",
                             id="personas-dict-entry-probability",
                             value="100",
                         )
-                        yield Input(placeholder="Group", id="personas-dict-entry-group")
+                        yield Static("Max", markup=False)
                         yield Input(
                             placeholder="Max repl.",
                             id="personas-dict-entry-max-repl",
                             value="1",
                         )
-                        yield Switch(
-                            value=True,
-                            id="personas-dict-entry-enabled",
-                            tooltip="Entry enabled",
-                        )
-                        yield Switch(
-                            value=False,
-                            id="personas-dict-entry-case",
-                            tooltip="Case-sensitive (literal keys)",
-                        )
+                        yield Static("Pri", markup=False)
                         yield Input(
                             placeholder="Priority",
                             id="personas-dict-entry-priority",
                             value="0",
                         )
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Static("Regex", markup=False)
+                        yield Switch(
+                            value=False,
+                            id="personas-dict-entry-regex",
+                            tooltip="Regex pattern",
+                        )
+                        yield Static("Enabled", markup=False)
+                        yield Switch(
+                            value=True,
+                            id="personas-dict-entry-enabled",
+                            tooltip="Entry enabled",
+                        )
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Static("Case-sensitive", markup=False)
+                        yield Switch(
+                            value=False,
+                            id="personas-dict-entry-case",
+                            tooltip="Case-sensitive (literal keys)",
+                        )
+                    yield Static(
+                        "Replacement",
+                        classes="personas-dict-field-label",
+                        markup=False,
+                    )
                     yield TextArea(id="personas-dict-entry-replacement")
                     with Horizontal(classes="personas-dict-form-row"):
                         yield Button(
@@ -270,44 +319,63 @@ class PersonasDictionaryDetailWidget(Vertical):
                         )
                     yield OptionList(id="personas-dict-validation")
             with TabPane("Settings", id="personas-dict-tab-settings"):
-                yield Input(placeholder="Name", id="personas-dict-name")
-                yield TextArea(id="personas-dict-description")
-                yield Select(
-                    ((s, s) for s in STRATEGIES),
-                    id="personas-dict-strategy",
-                    value="sorted_evenly",
-                    allow_blank=False,
-                )
-                yield Input(
-                    placeholder="Token budget",
-                    id="personas-dict-max-tokens",
-                    value="1000",
-                )
-                with Horizontal(classes="personas-dict-form-row"):
-                    yield Static("Enabled", markup=False)
-                    yield Switch(value=True, id="personas-dict-enabled")
-                yield Button(
-                    "Save settings",
-                    id="personas-dict-settings-save",
-                    classes="console-action-secondary",
-                )
-                with Horizontal(classes="personas-dict-form-row"):
+                with VerticalScroll(id="personas-dict-settings-scroll"):
+                    yield Static(
+                        "Name", classes="personas-dict-field-label", markup=False
+                    )
+                    yield Input(placeholder="Name", id="personas-dict-name")
+                    yield Static(
+                        "Description",
+                        classes="personas-dict-field-label",
+                        markup=False,
+                    )
+                    yield TextArea(id="personas-dict-description")
+                    yield Static(
+                        "Injection strategy",
+                        classes="personas-dict-field-label",
+                        markup=False,
+                    )
+                    yield Select(
+                        STRATEGY_OPTIONS,
+                        id="personas-dict-strategy",
+                        value="sorted_evenly",
+                        allow_blank=False,
+                    )
+                    yield Static(
+                        "Token budget",
+                        classes="personas-dict-field-label",
+                        markup=False,
+                    )
+                    yield Input(
+                        placeholder="Token budget",
+                        id="personas-dict-max-tokens",
+                        value="1000",
+                    )
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Static("Enabled", markup=False)
+                        yield Switch(value=True, id="personas-dict-enabled")
                     yield Button(
-                        "Export JSON",
-                        id="personas-dict-export-json",
+                        "Save settings",
+                        id="personas-dict-settings-save",
                         classes="console-action-secondary",
                     )
-                    yield Button(
-                        "Export Markdown",
-                        id="personas-dict-export-md",
-                        classes="console-action-secondary",
+                    with Horizontal(classes="personas-dict-form-row"):
+                        yield Button(
+                            "Export JSON",
+                            id="personas-dict-export-json",
+                            classes="console-action-secondary",
+                        )
+                        yield Button(
+                            "Export Markdown",
+                            id="personas-dict-export-md",
+                            classes="console-action-secondary",
+                        )
+                    yield Static(
+                        "Exports read the last saved state.",
+                        id="personas-dict-export-note",
+                        markup=False,
+                        classes="destination-purpose",
                     )
-                yield Static(
-                    "Exports read the last saved state.",
-                    id="personas-dict-export-note",
-                    markup=False,
-                    classes="destination-purpose",
-                )
             with TabPane("Stats", id="personas-dict-tab-stats"):
                 yield Static("", id="personas-dict-stats-body", markup=False)
             with TabPane("Versions", id="personas-dict-tab-versions"):

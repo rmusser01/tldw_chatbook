@@ -1583,13 +1583,13 @@ PersonasScreen #personas-workbench.personas-workbench-compact {
 }
 
 PersonasScreen #personas-library-pane.personas-workbench-compact-pane {
-    width: 1fr;
+    width: 2fr;
     min-width: 16;
     padding: 0 1;
 }
 
 PersonasScreen #personas-work-area.personas-workbench-compact-pane {
-    width: 3fr;
+    width: 4fr;
     min-width: 34;
     padding: 0 1;
 }

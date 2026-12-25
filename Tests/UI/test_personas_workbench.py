@@ -454,12 +454,12 @@ _LIBRARY_CONTROL_IDS = (
 #: (library 174-186 columns wide); this PR fixes that, and these rows are the
 #: compact split it shows there instead, as at 90 (measured on this branch).
 _WORKBENCH_COLUMNS_BY_WIDTH = {
-    80: ((1, 16), (17, 40), (57, 22)),
-    89: ((1, 16), (17, 49), (66, 22)),
-    90: ((1, 16), (17, 50), (67, 22)),
-    91: ((1, 16), (17, 51), (68, 22)),
-    94: ((1, 17), (18, 53), (71, 22)),
-    97: ((1, 18), (19, 55), (74, 22)),
+    80: ((1, 22), (23, 45), (68, 11)),
+    89: ((1, 25), (26, 51), (77, 11)),
+    90: ((1, 25), (26, 52), (78, 11)),
+    91: ((1, 26), (27, 52), (79, 11)),
+    94: ((1, 27), (28, 54), (82, 11)),
+    97: ((1, 28), (29, 56), (85, 11)),
     98: ((2, 24), (26, 40), (66, 30)),
     99: ((2, 24), (26, 41), (67, 30)),
     120: ((2, 28), (30, 58), (88, 30)),
@@ -468,16 +468,32 @@ _WORKBENCH_COLUMNS_BY_WIDTH = {
 }
 
 
+def _active_workbench_column_ids(screen) -> tuple[str, ...]:
+    """Visible left-to-right workbench columns for the screen's current width.
+
+    In compact width (61..97), the Inspector auto-collapses into its
+    ``DestinationRailHandle`` unless explicitly expanded by the user so the
+    Library and Work area remain legible (WF9-05).
+    """
+    inspector = screen.query_one("#personas-inspector-pane")
+    right_id = (
+        "#personas-inspector-pane"
+        if inspector.display
+        else "#personas-inspector-rail-handle"
+    )
+    return ("#personas-library-pane", "#personas-work-area", right_id)
+
+
 def _workbench_columns(screen) -> tuple[tuple[int, int], ...]:
-    """Painted ``(x, width)`` of the three workbench panes, left to right."""
+    """Painted ``(x, width)`` of the three visible workbench columns, left to right."""
     return tuple(
         (screen.query_one(pane_id).region.x, screen.query_one(pane_id).region.width)
-        for pane_id in _WORKBENCH_PANE_IDS
+        for pane_id in _active_workbench_column_ids(screen)
     )
 
 
 def _assert_workbench_panes_fit(screen) -> None:
-    """The three panes sit side by side inside the workbench and the screen."""
+    """The visible workbench columns sit side by side inside the workbench and screen."""
     width = screen.size.width
     workbench = screen.query_one("#personas-workbench")
     inner = workbench.content_region
@@ -485,7 +501,7 @@ def _assert_workbench_panes_fit(screen) -> None:
         f"the workbench {workbench.region} overflows {width} columns"
     )
     left = inner.x
-    for pane_id in _WORKBENCH_PANE_IDS:
+    for pane_id in _active_workbench_column_ids(screen):
         pane = screen.query_one(pane_id)
         region = pane.region
         assert pane.display and region.width > 0, f"{pane_id} paints nothing"
@@ -557,9 +573,22 @@ class TestWorkbenchShell:
             library = screen.query_one("#personas-library-pane")
             work_area = screen.query_one("#personas-work-area")
             inspector = screen.query_one("#personas-inspector-pane")
+            inspector_handle = screen.query_one("#personas-inspector-rail-handle")
             readiness = screen.query_one("#personas-readiness-console", Static)
 
             assert workbench.has_class("personas-workbench-compact")
+            # WF9-05: Inspector auto-collapses at compact width so Library & Editor stay legible.
+            assert inspector.display is False
+            assert inspector_handle.display is True
+            assert library.region.width >= 20
+            assert library.size.width >= 18
+            assert work_area.size.width >= 40
+            assert _right_edge(inspector_handle) <= _right_edge(workbench)
+
+            # Explicitly expanding the Inspector still fits cleanly within 80 columns.
+            await pilot.click("#personas-inspector-rail-open")
+            await pilot.pause()
+            assert inspector.display is True
             assert library.size.width >= 12
             assert work_area.size.width >= 34
             assert inspector.size.width >= 18
