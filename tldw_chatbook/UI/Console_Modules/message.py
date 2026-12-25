@@ -2375,7 +2375,12 @@ class ConsoleMessageController:
 
         result = await asyncio.to_thread(save_local)
         note_id = result.get("id") if isinstance(result, Mapping) else result
-        return note_id if isinstance(note_id, str) and note_id else None
+        if not isinstance(note_id, str) or not note_id:
+            return None
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
+        return note_id
 
     def open_console_selection_note(
         self, note_id: str, *, destination_current: Callable[[], bool] | None = None
@@ -2599,6 +2604,9 @@ class ConsoleMessageController:
             target_message_id=message_id,
             target_content=content,
         )
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
         # FB-07 (TASK-2154.17): success confirmations read as success.
         self.app_instance.notify("Saved message as Note.", severity="success")
 
@@ -2669,6 +2677,9 @@ class ConsoleMessageController:
             target_message_id=target_message_id,
             target_content=target_content,
         )
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
         self.app_instance.notify(saved_copy, severity="success")
         note_id = result.get("id") if isinstance(result, Mapping) else None
         return note_id if isinstance(note_id, str) and note_id else None
@@ -2997,6 +3008,9 @@ class ConsoleMessageController:
             target_message_id=message_id,
             target_content=content,
         )
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
         self.app_instance.notify(
             "Saved message as a Chatbook artifact. It appears under Artifacts.",
             # FB-07 (TASK-2154) moved every Save-as confirmation to "success";

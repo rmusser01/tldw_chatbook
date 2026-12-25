@@ -400,6 +400,7 @@ async def test_real_notes_service_saves_long_selection_on_worker(tmp_path):
     host = SimpleNamespace(
         app_instance=SimpleNamespace(notes_scope_service=service),
         _console_notes_owner_id=lambda: "notes-test",
+        _screen=None,  # No Outputs section to refresh.
     )
     owner_thread = threading.get_ident()
     threads = []

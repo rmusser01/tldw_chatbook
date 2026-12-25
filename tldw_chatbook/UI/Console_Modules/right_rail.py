@@ -81,7 +81,11 @@ from ...Chat.console_display_state import (
     ConsoleRetrievalScopeState,
     ConsoleStagedContextState,
 )
-from ...Chat.console_rail_state import ENVIRONMENT_SECTION_ID, TASKS_SECTION_ID
+from ...Chat.console_rail_state import (
+    CONSOLE_OUTPUTS_DISCLOSURE_ID,
+    ENVIRONMENT_SECTION_ID,
+    TASKS_SECTION_ID,
+)
 from ...Chat.console_glyphs import GLYPH_COLLAPSE_RIGHT
 from ...Widgets.glyph_fallback import resolve_glyph
 from ...Chat.console_session_settings import ConsoleSettingsSummaryState
@@ -634,6 +638,8 @@ class ConsoleInspectorRail(Vertical):
         self._mount_tools_section = bool(
             mount_tools_section or tools_open or tools_snapshot is not None
         )
+        self._outputs_open = False
+        self._mount_outputs_section = False
         self._reported_unknown_fingerprints: set[tuple[str, ...]] = set()
         self._outer_reconcile_scheduled = False
         self._outer_reconcile_dirty = False
@@ -801,6 +807,84 @@ class ConsoleInspectorRail(Vertical):
         body.mount(tools_section, after=fleet_section)
         self.request_outer_reconcile()
         return tools_section
+
+    def _build_outputs_section(self) -> ConsoleInspectorSection:
+        return ConsoleInspectorSection(
+            title="Outputs",
+            section_id=CONSOLE_OUTPUTS_DISCLOSURE_ID,
+            view_all_label="Refresh",
+            collapsible=True,
+            open=self._outputs_open,
+            id="console-outputs-section",
+        )
+
+    def ensure_outputs_section(
+        self, *, outputs_open: bool | None = None
+    ) -> ConsoleInspectorSection | None:
+        """Lazily mount ``#console-outputs-section`` after Tools when Inspect opens.
+
+        Args:
+            outputs_open: The remembered open state. It is applied only when it
+                differs from the last one, so a sync cannot undo a click whose
+                message is still on its way.
+
+        Returns:
+            The mounted section, or ``None`` when the rail is not composed yet.
+        """
+        self._mount_outputs_section = True
+        changed = outputs_open is not None and outputs_open != self._outputs_open
+        if changed:
+            self._outputs_open = bool(outputs_open)
+        if not self.is_mounted:
+            return None
+        try:
+            section = self.query_one(
+                "#console-outputs-section", ConsoleInspectorSection
+            )
+        except (NoMatches, QueryError):
+            pass
+        else:
+            if changed:
+                section.set_open(self._outputs_open)
+            return section
+        try:
+            body = self.query_one("#console-inspector-rail-body")
+            tools_section = body.query_one("#console-tools-section")
+        except (NoMatches, QueryError):
+            return None
+        section = self._build_outputs_section()
+        body.mount(section, after=tools_section)
+        self.request_outer_reconcile()
+        return section
+
+    @on(ConsoleInspectorSection.CollapseToggled)
+    def _outputs_section_toggled(
+        self, event: ConsoleInspectorSection.CollapseToggled
+    ) -> None:
+        """Handle the Outputs section here; other sections are the screen's."""
+        if event.section_id != CONSOLE_OUTPUTS_DISCLOSURE_ID:
+            return
+        event.stop()
+        from . import outputs_section
+
+        self._outputs_open = event.open
+        outputs_section.handle_toggled(self.screen, open=event.open)
+
+    @on(ConsoleInspectorSection.ViewAllRequested)
+    def _outputs_refresh_requested(
+        self, event: ConsoleInspectorSection.ViewAllRequested
+    ) -> None:
+        """Refresh Outputs; a closed section is opened, as it reads nothing closed."""
+        if event.section_id != CONSOLE_OUTPUTS_DISCLOSURE_ID:
+            return
+        event.stop()
+        from . import outputs_section
+
+        section = self.query_one("#console-outputs-section", ConsoleInspectorSection)
+        if section.open:
+            outputs_section.request_refresh(self.screen)
+        else:
+            section.set_open(True)
 
     def on_console_tools_inspector_section_section_toggled(
         self, event: Message
@@ -2033,6 +2117,8 @@ class ConsoleInspectorRail(Vertical):
                 )
                 tools_section.styles.display = "block"
                 yield tools_section
+            if self._mount_outputs_section:
+                yield self._build_outputs_section()
 
             with Vertical(id="console-run-inspector"):
                 yield ConsoleRunInspector(
