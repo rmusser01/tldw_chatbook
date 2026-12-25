@@ -246,6 +246,12 @@ you get the success toast **and** a separate "Sync completed with
 issues — …" notice naming that one phase — never a blanket "Sync failed"
 that would make a genuinely successful push look lost.
 
+On a very busy computer the schedules database can take too long to open.
+The page still opens: its header reads "Could not read sync status", and
+Schedules tries again up to three times, a few seconds apart, then
+refreshes the list once a try succeeds. If they all fail, a notice asks you
+to reopen Schedules.
+
 ## Scheduler liveness
 
 Below the sync bar, a one-line **scheduler liveness** indicator distinguishes
@@ -258,6 +264,10 @@ interval, so a deliberately long interval is not mistaken for a stall. The
 signal is durable (a small heartbeat file), so a stalled or dead loop is
 distinguishable from an idle one even across a restart. The line refreshes
 every 5 seconds.
+
+If the schedules database opens too slowly for the scheduler, a notice says
+reminders may be late and the scheduler starts itself again every few seconds
+until the database opens.
 
 When the Console's **emergency stop** is active, the line adds "scheduled
 dispatches are held by the emergency stop (/emergency-stop clear in

@@ -308,7 +308,9 @@ _BUDGETS: dict[str, int] = {
     # (+15) -- parse-pool teardown kills workers that outlive the SIGTERM.
     # 2026-11-23, TASK-42470 review: the kill logs a warning with the pids:
     # 5072 -> 5081 (+9).
-    "tldw_chatbook/app_ingest_queue.py": 5081,
+    # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
+    # lines): 5081 -> 5107, measured; the startup research resume tries again after a slow open.
+    "tldw_chatbook/app_ingest_queue.py": 5107,
     # TASK-33011: TldwCli's service composition moved verbatim out of app.py.
     # It was governed there; without its own row, wiring code could regrow in
     # the mixin unchecked.
@@ -356,7 +358,9 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-12, owner decision 2026-10-04 (expand limits): TASK-34100.16.1.5 +4: the media cleanup worker runs
     # through run_finite_local_worker (rebased onto dev).
-    "tldw_chatbook/app_lifecycle.py": 2184,
+    # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
+    # lines): 2184 -> 2196, measured; a worker's slow database open no longer ends the app.
+    "tldw_chatbook/app_lifecycle.py": 2196,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
@@ -2495,7 +2499,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-19, TASK-47840, dev red at 9913858eb3 (measured): 5547 -> 5636 (+89).
     # Grew on #4287 (light tier, which skips this file): markup=False on its notify()
     # calls, the _QueueTable repaint subclass. Expand the limit, not the code.
-    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5636,
+    # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
+    # lines): 5636 -> 5692, measured; the status strip is read off the UI thread and retried.
+    "tldw_chatbook/UI/Screens/scheduling/schedules_workbench.py": 5692,
     # PR #3361, 2026-11-07 (owner size waiver, 2026-11-02 audit TASK-38580..38613):
     # 5167 -> 5189 (+22), TASK-38589 decodes legacy SSE streams as UTF-8 at four sites.
     # 2026-11-18, TASK-41522 (owner rule: raise by the change's own lines): +13,

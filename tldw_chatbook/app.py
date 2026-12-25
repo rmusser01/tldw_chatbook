@@ -148,6 +148,7 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import (
 )
 from tldw_chatbook.config import CLI_APP_CLIENT_ID
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.Chatbooks import LocalChatbookService
 from tldw_chatbook.Home.active_work_adapter import (
     HomeControlAction,
@@ -497,6 +498,7 @@ DEFERRED_DB_SIZE_UPDATE_DELAY_SECONDS = 0.1
 # remaining member of the fleet for the whole session: exactly the failure a
 # stagger policy must not introduce.
 BOOT_WORKER_RECONCILE_INTERVAL_SECONDS = 2.0
+SCHEDULER_RESTART_PAUSE_SECONDS = 5.0
 
 # task-15472: after first paint, warm the lazy screen-module import cache from
 # a background thread so the FIRST click to each tab doesn't pay for a
@@ -4585,8 +4587,25 @@ class TldwCli(
         """Load the scheduler queue after local startup recovery settles."""
         if self._scheduling_local_ready is not None:
             await self._scheduling_local_ready.wait()
-        if not (self._shutting_down or self._exit):
-            await self.scheduler_loop.run()
+        told = False
+        while not (self._shutting_down or self._exit):
+            try:
+                await self.scheduler_loop.run()
+                return
+            except HelperTimeoutError:
+                # TASK-49037: left dead, no reminder would fire until a restart.
+                self.loguru_logger.warning(
+                    "Scheduler stopped: the private database helper timed out; restarting"
+                )
+            if not told:
+                told = True
+                self.notify(
+                    "The schedules database is slow to open. Reminders may be "
+                    "late; trying again.",
+                    severity="warning",
+                    markup=False,
+                )
+            await asyncio.sleep(SCHEDULER_RESTART_PAUSE_SECONDS)
 
     def _active_footer_status(self) -> Optional[AppFooterStatus]:
         """Delegate through the app-owned startup/footer wiring."""

@@ -46,6 +46,7 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import (
 from tldw_chatbook.DB.Client_Media_DB_v2 import (
     MediaDatabase,
 )
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.Library.ingest_analysis import resolve_ingest_analysis_provider
 from tldw_chatbook.Library.ingest_capabilities import (
     field_gate_open,
@@ -414,6 +415,10 @@ _MAX_PERSISTED_INGEST_JOBS = 500
 # error output would silently corrupt an unrelated file.
 _INGEST_POOL_STDERR_FALLBACK = None
 
+#: TASK-49037: seconds before each new try of the startup research resume when
+#: its private database opens too slowly.
+RESEARCH_RESUME_RETRY_PAUSES = (5.0, 15.0, 30.0)
+
 
 @dataclass(frozen=True)
 class _IngestParsePoolResources:
@@ -752,7 +757,7 @@ class LibraryIngestQueueMixin:
         scheduler = getattr(self, "research_source_association_scheduler", None)
         if scheduler is not None:
             self.run_worker(
-                self._run_research_startup(scheduler.resume_startup),
+                self._run_research_startup(self._resume_research_sources),
                 name="resume_startup",
                 group="research_source_association_startup",
             )
@@ -763,6 +768,39 @@ class LibraryIngestQueueMixin:
                 name="_sweep_research_paste_staging",
                 group="research_paste_staging_startup",
             )
+
+    async def _resume_research_sources(self) -> None:
+        """Resume source work, trying again when its database opens too slowly.
+
+        TASK-49037: a timed-out open changed nothing and ``resume_startup`` only
+        picks up work that is still unfinished, so running it again is safe.
+        """
+
+        for attempt, pause in enumerate((*RESEARCH_RESUME_RETRY_PAUSES, None)):
+            try:
+                await self.research_source_association_scheduler.resume_startup()
+                return
+            except HelperTimeoutError:
+                logger.warning(
+                    "Research source startup: the private database helper timed "
+                    "out (retry_in={})",
+                    pause,
+                )
+            if pause is None:
+                self.notify(
+                    "Could not resume unfinished research sources: their database "
+                    "took too long to open. Restart the app to try again.",
+                    severity="error",
+                    markup=False,
+                )
+                return
+            if attempt == 0:
+                self.notify(
+                    "The database for research sources is slow to open. Trying again.",
+                    severity="warning",
+                    markup=False,
+                )
+            await asyncio.sleep(pause)
 
     async def _sweep_research_paste_staging(self) -> None:
         """Run one bounded fail-safe startup sweep away from the UI loop."""

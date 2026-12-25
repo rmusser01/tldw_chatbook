@@ -41,6 +41,7 @@ from tldw_chatbook.config import (
 from tldw_chatbook.Constants import TAB_ARTIFACTS
 from tldw_chatbook.DB.base_db import SqliteRetirementIncomplete
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Navigation.shell_destinations import get_shell_destination
 from tldw_chatbook.Utils.app_shutdown import arm_exit_watchdog, unregister_running_app
@@ -980,6 +981,24 @@ class LifecycleMixin:
         except Exception:
             # Diagnostics must never be the reason a crash handler fails.
             pass
+        # TASK-49037: on a busy machine a private database's helper process can
+        # miss its start limit. Nothing was opened and a later open can succeed,
+        # so one worker's slow open must not end the app. Workers only: they
+        # default to `exit_on_error`, and the rest of the app is still running.
+        if isinstance(underlying, HelperTimeoutError):
+            try:
+                self.notify(
+                    "A private database took too long to open, so a background "
+                    "task stopped. Try again, or restart the app if something "
+                    "looks out of date.",
+                    severity="error",
+                    timeout=12,
+                    markup=False,
+                )
+            except Exception:
+                pass  # The user could not be told: take the exit below.
+            else:
+                return
         # TASK-32533: a widget or screen pump that raises inside its own
         # dispatch reaches here through one of `_PUMP_DISPATCH_FRAMES`;
         # Textual's default then exits the whole app for one panel's bug. Keep
