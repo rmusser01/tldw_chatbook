@@ -253,7 +253,7 @@ class ConsoleReadinessConfigProjection:
         self.key = self.value = None
         self.at = 0.0
         self.pending = False
-        #: The last refusal met a lock another thread held (TASK-48721).
+        #: The current FULL's display met a lock another thread held (TASK-48721).
         self.contended = False
         self.context_policy = None
         self.pricing = None

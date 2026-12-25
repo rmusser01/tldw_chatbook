@@ -416,17 +416,23 @@ async def test_move_note_picker_offers_nested_folders_on_a_fresh_visit_and_narro
                 button.styles.offset = previous_offset
         else:
             await _open_picker(host, pilot, "#library-notes-placement-move")
+        # Nested under COLLAPSED parents the tree never loaded.
+        nested = ("Projects / Thesis", "Projects / App launch", "Study / Japanese")
         await _wait(
             pilot,
-            lambda: _picker_rows(host) == ALL_FOLDERS and "5 folders" in _painted(host),
+            # TASK-48721: the total repaints in place, while the rows mounted
+            # before it still wait for their layout, so wait for their paint too.
+            lambda: (
+                _picker_rows(host) == ALL_FOLDERS
+                and all(text in _painted(host) for text in ("5 folders", *nested))
+            ),
             lambda: (
                 f"every folder with its total: {_picker_rows(host)} {_painted(host)}"
             ),
         )
         painted = _painted(host)
         assert 'Move "Ideas inbox" to…' in painted, painted
-        # Nested under COLLAPSED parents the tree never loaded.
-        for path in ("Projects / Thesis", "Projects / App launch", "Study / Japanese"):
+        for path in nested:
             assert path in painted, f"{path!r} is not painted: {painted}"
         assert not screen._notes_state.tree_expanded_ids
 

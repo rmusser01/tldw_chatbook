@@ -1930,6 +1930,9 @@ async def test_a_busy_lock_never_grows_the_refusal_backoff(request, monkeypatch,
     """
     from tldw_chatbook.Backup_Recovery import storage_admission as storage
 
+    if busy == "display_check":
+        # A stalled loop must not age the display: that refusal is not a lock's.
+        _install_clock(monkeypatch)
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
         with eager_tasks():
