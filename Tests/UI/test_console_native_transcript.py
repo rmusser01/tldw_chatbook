@@ -1,3 +1,4 @@
+import time
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 from types import SimpleNamespace
@@ -3305,14 +3306,19 @@ async def test_mounted_console_sync_replaces_effective_memory_banner_without_sta
         await _wait_for_selector(console, pilot, "#console-native-transcript")
 
         async def sync_console():
-            for _ in range(400):
-                completed = await console._sync_native_console_chat_ui()
-                if completed is True:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                # Asking during a sync makes the Console start another one as
+                # soon as it ends, so polling then can keep it busy for good.
+                if (
+                    not console._console_sync_in_progress
+                    and await console._sync_native_console_chat_ui()
+                ):
                     # The fixture changes presentation without a store revision.
                     await console._sync_native_console_transcript(force=True)
                     return
                 await pilot.pause(0.01)
-            assert completed is True, "Console transcript sync did not complete"
+            pytest.fail("Console transcript sync did not complete")
 
         store = console._ensure_console_chat_store()
         session = store.ensure_session()

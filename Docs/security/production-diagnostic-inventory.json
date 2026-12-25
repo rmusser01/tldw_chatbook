@@ -904,6 +904,13 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
+      "call_count": 1,
+      "diagnostic_digest": "a0b1c277ae484e51f547",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Chat/console_side_chat.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
       "call_count": 9,
       "diagnostic_digest": "b551b6a5f135fe3e0ded",
       "owner": "TASK-492",

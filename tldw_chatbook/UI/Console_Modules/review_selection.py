@@ -410,7 +410,7 @@ def prepare_console_turn_undo(
     turn = provider.turn_for_run(run_id)
     if turn is None or not turn.rows:
         raise ConsoleTurnUndoUnavailableError(
-            "Undo All is unavailable because this turn has no change snapshots."
+            "Undo is unavailable because this turn has no change snapshots."
         )
 
     seen_roots: set[str] = set()
@@ -418,7 +418,7 @@ def prepare_console_turn_undo(
         root = str(row.get("root") or "")
         if not root:
             raise ConsoleTurnUndoUnavailableError(
-                "Undo All is unavailable because a change snapshot has no folder."
+                "Undo is unavailable because a change snapshot has no folder."
             )
         canonical = os.path.normcase(os.path.normpath(root))
         if canonical in seen_roots:
@@ -440,7 +440,7 @@ def prepare_console_turn_undo(
         tracking_error = str(row.get("tracking_error") or "").strip()
         if tracking_error:
             raise ConsoleTurnUndoUnavailableError(
-                f"Undo All is unavailable: {tracking_error}"
+                f"Undo is unavailable: {tracking_error}"
             )
         changes = provider.changed_files(row)
         undone = reverted_paths(row)

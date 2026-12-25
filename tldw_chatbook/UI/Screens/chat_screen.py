@@ -20144,15 +20144,13 @@ class ChatScreen(BaseAppScreen):
         card = event.card
         if self._console_turn_undo_token is not None:
             card.finish_undo_all(success=False)
-            self.app_instance.notify(
-                "Another Undo All is already in progress.", severity="warning"
-            )
+            self.app_instance.notify("An undo is already running.", severity="warning")
             return
         provider = self._review_selection._console_change_review_provider()
         if provider is None:
             card.finish_undo_all(success=False)
             self.app_instance.notify(
-                "Undo All needs git and a saved conversation.", severity="warning"
+                "Undo needs git and a saved conversation.", severity="warning"
             )
             return
 
@@ -20188,7 +20186,7 @@ class ChatScreen(BaseAppScreen):
             return
         except ConsoleTurnUndoUnavailableError as exc:
             self._finish_console_turn_undo(token, card, success=False)
-            self.app_instance.notify(str(exc), severity="warning")
+            self.app_instance.notify(str(exc), severity="warning", markup=False)
             return
         except Exception as exc:  # noqa: BLE001 -- provider failure must degrade
             logger.opt(exception=True).warning(
@@ -20196,7 +20194,9 @@ class ChatScreen(BaseAppScreen):
             )
             self._finish_console_turn_undo(token, card, success=False)
             self.app_instance.notify(
-                f"Undo All is unavailable: {str(exc)[:240]}", severity="warning"
+                f"Undo is unavailable: {str(exc)[:240]}",
+                severity="warning",
+                markup=False,
             )
             return
 
@@ -20216,7 +20216,7 @@ class ChatScreen(BaseAppScreen):
                     undo.confirm()
             except Exception as exc:  # noqa: BLE001 -- original feature outcome must reach its host
                 self._finish_console_turn_undo(token, card, success=False)
-                self.app_instance.notify(str(exc), severity="warning")
+                self.app_instance.notify(str(exc), severity="warning", markup=False)
                 return
             self.run_worker(
                 run_console_turn_undo(
@@ -20255,7 +20255,7 @@ class ChatScreen(BaseAppScreen):
                     "Console turn-card Undo All apply failed."
                 )
                 self.app_instance.notify(
-                    f"Undo All failed before completion: {str(error)[:240]}",
+                    f"Undo failed before completion: {str(error)[:240]}",
                     severity="error",
                     markup=False,
                 )
@@ -20290,7 +20290,7 @@ class ChatScreen(BaseAppScreen):
             self.app_instance.notify(f"Reverted {len(outcomes)} file(s).", markup=False)
         else:
             self.app_instance.notify(
-                "Undo All did not return a complete result. Open Review and try again.",
+                "Undo did not return a complete result. Open Review and try again.",
                 severity="warning",
             )
         self._finish_console_turn_undo(token, card, success=success)
