@@ -161,6 +161,60 @@ async def test_changed_display_check_reloads_through_one_helper(
         database.close()
 
 
+def _add_chat(database, character_id: int, title: str) -> None:
+    conversation_id = database.add_conversation(
+        {
+            "character_id": character_id,
+            "assistant_kind": "character",
+            "assistant_id": str(character_id),
+            "assistant_authority_id": database.get_local_authority_id(),
+            "title": title,
+        }
+    )
+    message_id = database.add_message(
+        {
+            "conversation_id": conversation_id,
+            "sender": "user",
+            "role": "user",
+            "content": "lantern",
+        }
+    )
+    database.set_conversation_active_leaf(conversation_id, message_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_active", [True, False], ids=["active", "idle"])
+async def test_changed_display_check_reruns_an_open_search_on_the_same_handle(
+    tmp_path, run_active
+):
+    """The reload used to publish the groups alone and close the search."""
+    database = CharactersRAGDB(tmp_path / "search.sqlite", "one-helper")
+    try:
+        character_id = database.add_character_card({"name": "Ada"})
+        _add_chat(database, character_id, "First chat")
+        controller, screen, _ = await _settled(database, run_active=run_active)
+        await controller.search("lantern")
+        assert [row.title for row in controller.state.search_rows] == ["First chat"]
+
+        _add_chat(database, character_id, "Second chat")
+        with _original_calls(database) as observed:
+            assert await _display(controller, screen) is True
+
+        _retired(database, observed)
+        _assert_one_handle(observed)
+        state = controller.state
+        assert state.query == "lantern"
+        assert not state.loading and not state.error
+        assert {row.title for row in state.search_rows} == {"First chat", "Second chat"}
+        assert state.groups[0].total == 2
+        assert (
+            state.data_revision
+            == database.get_character_conversation_search_revision()
+        )
+    finally:
+        database.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("run_active", [True, False], ids=["active", "idle"])
 async def test_unchanged_display_check_stops_after_its_scope_read(tmp_path, run_active):

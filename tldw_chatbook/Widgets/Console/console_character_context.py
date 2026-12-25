@@ -99,6 +99,7 @@ class ConsoleCharacterContext(Vertical):
         # Textual owns _task for its message pump and awaited DOM removal.
         self._controller_task: asyncio.Task[Any] | None = None
         self._browse_focus: ConsoleCharacterFocusIdentity | None = None
+        self._search_text = ""  # as typed: the controller's query is trimmed
         self._recompose_generation = 0
         self._focus_intent_generation = 0
         self._pending_focus_restore: ConsoleCharacterFocusIdentity | None = None
@@ -582,12 +583,16 @@ class ConsoleCharacterContext(Vertical):
         self._render_deferred = False  # This renders the newest snapshot.
         self._sync_identity_line()
 
+        typed = self._search_text
         search = Input(
-            value=self._state.query,
+            value=typed if typed.strip() == self._state.query else self._state.query,
             placeholder="Search chats",
             name="Global Keyword search over local character chats",
             id=CONSOLE_CHARACTER_SEARCH_ID,
             max_length=CONSOLE_SWITCHER_QUERY_MAX_LENGTH,
+            # Every render rebuilds and refocuses this box: a selected query
+            # would be replaced by the next key typed after a refresh.
+            select_on_focus=False,
         )
         search.character_focus_identity = ConsoleCharacterFocusIdentity("search")
         search.tooltip = "Global Keyword search over local character chats"
@@ -651,6 +656,7 @@ class ConsoleCharacterContext(Vertical):
                 severity="warning",
             )
             return
+        self._search_text = event.value
         if query == self._state.query:
             return
         if query and not self._state.query:
