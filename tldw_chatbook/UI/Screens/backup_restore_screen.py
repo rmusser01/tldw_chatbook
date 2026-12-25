@@ -1075,9 +1075,8 @@ class BackupRestoreScreen(Screen):
                 kinds = sorted(
                     {
                         owner_label(owner)
-                        for pair in entry.coverage
-                        for key in pair
-                        for owner in key.split(":")[2:3]
+                        for _, saved in entry.coverage
+                        for owner in saved.split(":")[2:3]
                     }
                 )
                 coverage = ", ".join(kinds) or (

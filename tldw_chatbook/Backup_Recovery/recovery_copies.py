@@ -23,6 +23,7 @@ class RecoveryCopy:
     operation_id: str
     path: Path | None
     size: int
+    # (replaced id, id of the saved original in the copy); either can repeat.
     coverage: tuple[tuple[str, str], ...]
     status: str
     pending_operation: bool

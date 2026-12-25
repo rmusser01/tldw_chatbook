@@ -43,10 +43,11 @@ A user choosing a copy needs to know which kinds of data it can bring back, by t
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Summary.** In Settings ▸ Backup & Restore ▸ Recovery copies, each entry's Coverage line names every kind of saved data once, through `recovery_service.owner_label`, for example "Coverage: Notes and chats, Skills". A copy whose contents are recorded only inside the encrypted file says "unknown until you inspect this copy". An entry that cannot be inspected says "unknown". The rest of the entry and its buttons are unchanged.
+**Summary.** In Settings ▸ Backup & Restore ▸ Recovery copies, each entry's Coverage line names every kind of saved data once, through `recovery_service.owner_label`, for example "Coverage: Skills". A copy whose operation log names no covered data says "unknown until you inspect this copy". An entry that cannot be inspected says "unknown". The rest of the entry and its buttons are unchanged.
 
 **Kinds that share one database.** Notes, chats, attachments, note sync settings, quizzes and study progress live in one SQLite file. The operation log's coverage map pairs each file with one id, so most of these kinds had no id of their own. Of 159 recorded copies left by test runs, 74 held the notes database, and in 64 of them no id said so. `_copy_evidence` now adds the owners from the copy's own database records (`sqlite_groups`), which the log's validation requires for every saved database.
 - `RecoveryCopy.coverage` keeps its type and every earlier pair. Its other readers are Personal Context's check whether a copy may still need an old key, which extra pairs can only make keep the key, and the JSON of `tldw-cli recovery copies`, which now lists the added ids.
+- The line reads only the ids of the saved originals. The other id of each pair can come from the restored backup, so it could name a kind that the copy does not hold.
 - Files that a copy holds only for safety, such as the settings file in a Replace of selected groups, are not named: a later rollback leaves the live file in place.
 
 **Checked in the running app** on 2026-12-25 at 235x52, with a scratch profile, dev at 4588596edd and this branch. The profile held two real copies: a Replace of notes, skills and workspaces, and a Replace of skills only.
@@ -54,9 +55,9 @@ A user choosing a copy needs to know which kinds of data it can bring back, by t
 - The first copy's line named nine kinds, and so did the unlocked copy's Contents line. Contents also lists "Profile settings", which that copy holds only for safety, and "Credentials", which every copy made by a Replace carries.
 - An operation log that cannot be read showed "Coverage: unknown".
 
-**Tests.** The three list cases and the shared-database test fail on dev's code. The list test is in `Tests/UI/test_backup_restore_setup_entry.py`, because the pull request job runs that file and not `test_backup_restore_screen.py`.
+**Tests.** The three list cases and the shared-database test fail on dev's code. So does the list test on this branch's first version, which also read the first id of each pair. The list test is in `Tests/UI/test_backup_restore_setup_entry.py`, because the pull request job runs that file and not `test_backup_restore_screen.py`.
 
-**Correction to the report.** A later rollback's own copy has normal coverage. Empty coverage comes from the copies of the legacy mobile history consolidation, and from operation logs that cannot be read.
+**Correction to the report.** A later rollback's own copy has normal coverage. Empty coverage comes from the copies of the legacy mobile history consolidation, from a Replace that overwrote nothing, and from operation logs that cannot be read.
 
 **Files.** `tldw_chatbook/UI/Screens/backup_restore_screen.py`, `tldw_chatbook/Backup_Recovery/recovery_copies.py`, `Tests/UI/test_backup_restore_setup_entry.py`, `Tests/Backup_Recovery/test_recovery_copies.py`, `Docs/Backup-and-Recovery.md`.
 <!-- SECTION:NOTES:END -->

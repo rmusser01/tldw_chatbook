@@ -1279,14 +1279,17 @@ async def test_restored_profiles_model_files_review_approves_models_alone(
                 ),
                 ("profile:new:skills", "profile:old:skills"),
                 ("profile:new:skills:1", "profile:old:skills:1"),
-                ("id-without-an-owner", "profile:old:skills:2"),
+                # The first id can be the restored backup's; the copy holds the second.
+                ("profile:new:quiz.local", "profile:old:skills:2"),
+                ("profile:new:skills:3", "profile:old:owner.of.a.newer.version"),
+                ("profile:new:skills:4", "id-without-an-owner"),
             ),
-            "Notes and chats, Skills",
+            "Notes and chats, Other saved data, Skills",
         ),
         ("verified", (), "unknown until you inspect this copy"),
         ("recovery_required", (), "unknown"),
     ],
-    ids=["several-items-of-two-kinds", "still-locked", "cannot-be-inspected"],
+    ids=["several-items-of-each-kind", "still-locked", "cannot-be-inspected"],
 )
 async def test_recovery_copies_name_the_kinds_of_data_each_copy_covers(
     tmp_path, monkeypatch, status, coverage, shown
