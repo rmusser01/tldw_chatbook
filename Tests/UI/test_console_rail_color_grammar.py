@@ -267,7 +267,7 @@ async def test_selected_conversation_line_is_marked_active_only_with_a_summary()
         state = _base_grouped_workspace_state()
         selected = _grouped_browser_state(rows=(_chats_bucket_row(True),))
         assert selected.selected_summary, "fixture must select a row"
-        # Held, so a Console sync landing later republishes it (TASK-48909).
+        # Held, so a Console sync landing later republishes it (TASK-42148).
         tray.sync_state(
             _hold_workspace_state(
                 console, replace(state, conversation_browser=selected)

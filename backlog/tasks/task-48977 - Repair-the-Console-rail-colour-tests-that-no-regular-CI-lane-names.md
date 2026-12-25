@@ -1,6 +1,6 @@
 ---
 id: TASK-48977
-title: Repair the Console rail colour tests that no CI lane runs
+title: Repair the Console rail colour tests that no regular CI lane names
 status: Done
 assignee:
   - '@claude'
@@ -15,7 +15,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Six tests in `Tests/UI/test_console_rail_color_grammar.py` fail on plain `dev`. No CI lane names the file, so nobody saw it go stale. The light PR check does run it when a PR changes a test file it imports from, so an unrelated PR (4408) then fails its required check.
+Six tests in `Tests/UI/test_console_rail_color_grammar.py` fail on plain `dev`. No regular CI lane names the file, so nobody saw it go stale. The light PR check does run it when a PR changes `test_console_rail_reconciliation.py`, which it imports from, so an unrelated PR (4408) failed its required check.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -46,12 +46,14 @@ Only the test file changed; the app behaviour it checks was right all along.
 **Changes.**
 - Added the marker to the file and dropped the retired argument.
 - The rule-order test now reads the same sheets as its neighbours, the source and the generated one the app loads, so it runs once for each (63 tests, was 62).
-- Two tests push a hand-built state into a live Console, the race from TASK-48909. They now hold that state in the screen's builder.
+- Two tests push a hand-built state into a live Console, the race described in TASK-42148. They now hold that state in the screen's builder.
 
 **Evidence** (macOS, scratch profile).
 - Whole file: 6 failed, 56 passed on plain dev; 63 passed after.
 - With a real Console refresh at every pause, `test_selected_conversation_line_is_marked_active_only_with_a_summary` failed without the hold (`line never showed 'Loose chat'`) and passes with it. The focus test passed both ways; it is held because it pushes state the same way.
 - Moving any one of the run-marker rules after the selected rule fails the rule-order test, on both sheets.
 
-The file is still in no regular CI lane. The light PR check runs it only when the file, or a test file it imports from, changes.
+The file is still in no regular PR lane. The light PR check runs it when the file itself changes, or when `test_console_agent_tool_row_css.py` or `test_console_rail_reconciliation.py` does. Its other imports have too many dependents, so the check samples those and skips this file. The release check for `main` runs all of `Tests/UI`.
+
+The retired-argument error is also criterion 4 of TASK-31900. That stays open, because it asks for a green run of a second file too.
 <!-- SECTION:NOTES:END -->
