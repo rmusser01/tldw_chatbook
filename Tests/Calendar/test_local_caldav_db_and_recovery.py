@@ -1887,6 +1887,11 @@ def test_backup_credential_rollback_caldav_plan_verify_and_journal(tmp_path, mon
             SimpleNamespace(
                 logical_id="profile:p:calendar.local",
                 target=str(target_path),
+                # The published file, which rollback would move back here.
+                candidate=journal_mod._Object.model_validate(
+                    journal_mod.observe_artifact(target_path)
+                    | {"path": str(retained_dir / "published.db")}
+                ),
                 retained=str(retained_path),
                 previous=journal_mod._Object.model_validate(
                     journal_mod.observe_artifact(retained_path)

@@ -12,9 +12,11 @@ from tldw_chatbook.Utils.platform_files import os
 from . import credentials
 from .archive_models import SealedArchive
 from .journal import (
+    _absent,
     _evidence_digest,
     _matches,
     _RollbackCredentialPlan,
+    _states,
     observe_artifact,
 )
 from .limits import ArchiveLimits
@@ -292,11 +294,22 @@ def prepare_credentials(material, journal, parent, prepared, plan, cancel):
         if not matches:
             scopes[record["id"]] = credentials.plan_rollback_credential(record)
             changed = True
-    if not changed:
+    if not scopes:
         return prior
     selected = [record for record in values if record["id"] in scopes]
-    references = _reference_mapping(material, prepared, plan, selected)
+    references = (
+        _reference_mapping(material, prepared, plan, selected)
+        if changed
+        else prior.evidence["references"]
+    )
     artifact_ids = {row["artifact_id"] for row in references}
+    # Everything below, and apply_credentials after it, leaves durable traces
+    # that rule out Finish. Refuse a rollback that cannot complete before that.
+    _verify_reversible(
+        prepared, rows, artifact_ids, {} if changed else alternate_artifacts(prior)
+    )
+    if not changed:
+        return prior
     artifacts = []
     owners = {owner.owner_id: owner for owner in install_adapters()}
     for item in prepared.artifacts:
@@ -491,6 +504,66 @@ def _move(journal, parent, prepared, item, step, source, destination):
     _complete_move(journal, parent, prepared, intent, moved=True)
 
 
+def _clearing_move(item, records):
+    """Name the move that clears the live target for a remapped original.
+
+    Read-only, so it can also run before anything is journalled or written.
+
+    Args:
+        item: The prepared artifact whose original is remapped.
+        records: The journal rows, with every credential plan so far.
+
+    Returns:
+        The step and its destination, or None when the target is already absent.
+
+    Raises:
+        ValueError: The target or the kept original is in no provable state.
+    """
+    older = next(
+        (
+            entry
+            for row in records
+            if row.event == "rollback_credentials_planned"
+            for entry in _RollbackCredentialPlan.model_validate(row.evidence).artifacts
+            if entry.logical_id == item.logical_id
+            and _matches(entry.metadata, item.target, metadata=True)
+        ),
+        None,
+    )
+    if older:
+        move = "credential_unpublish", Path(older.candidate.path)
+    elif item.candidate and _matches(item.candidate, item.target):
+        move = "unpublish", Path(item.candidate.path)
+    elif _matches(item.previous_metadata, item.target, metadata=True):
+        move = "credential_retire", Path(item.retained)
+    elif not _absent(item.target):
+        raise ValueError("rollback_originals_unverified")
+    else:
+        move = None
+    if move and not _absent(str(move[1])):
+        raise ValueError("rollback_originals_unverified")
+    if (move is None or move[0] != "credential_retire") and not _matches(
+        item.previous_metadata, item.retained, metadata=True
+    ):
+        raise ValueError("rollback_originals_unverified")
+    return move
+
+
+def _verify_reversible(prepared, records, remapped, current):
+    """Refuse a rollback that cannot finish while it has still written nothing."""
+    for item in prepared.artifacts:
+        key = item.logical_id
+        if key in remapped:
+            # restore_alternate moves nothing once the current copy is in place,
+            # and _reference_mapping has already proved the kept original then.
+            if key not in current or not _matches(
+                current[key].metadata, item.target, metadata=True
+            ):
+                _clearing_move(item, records)
+        elif _states(prepared, logical_id=key)[key] == "uncertain":
+            raise ValueError("rollback_originals_unverified")
+
+
 def restore_alternate(journal, parent, prepared, item, alternate):
     """Publish the exact local remapped original, retaining its immutable raw source."""
     from .publication import _begin_move, _complete_move, _reverse_native_move
@@ -505,48 +578,13 @@ def restore_alternate(journal, parent, prepared, item, alternate):
         if not _matches(item.previous_metadata, item.retained, metadata=True):
             raise ValueError("rollback_originals_unverified")
         return
-    rows = journal._records(parent)
-    previous = [
-        entry
-        for row in rows
-        if row.event == "rollback_credentials_planned"
-        for entry in _RollbackCredentialPlan.model_validate(row.evidence).artifacts
-        if entry.logical_id == item.logical_id
-    ]
-    older = next(
-        (
-            entry
-            for entry in previous
-            if _matches(entry.metadata, item.target, metadata=True)
-        ),
-        None,
-    )
-    if older:
-        _move(
-            journal,
-            parent,
-            prepared,
-            item,
-            "credential_unpublish",
-            Path(item.target),
-            Path(older.candidate.path),
-        )
-    elif item.candidate and _matches(item.candidate, item.target):
+    move = _clearing_move(item, journal._records(parent))
+    if move and move[0] == "unpublish":
         intent = _begin_move(journal, parent, item, "unpublish")
         _reverse_native_move(intent)
         _complete_move(journal, parent, prepared, intent, moved=True)
-    elif _matches(item.previous_metadata, item.target, metadata=True):
-        _move(
-            journal,
-            parent,
-            prepared,
-            item,
-            "credential_retire",
-            Path(item.target),
-            Path(item.retained),
-        )
-    elif os.path.lexists(item.target):
-        raise ValueError("rollback_originals_unverified")
+    elif move:
+        _move(journal, parent, prepared, item, move[0], Path(item.target), move[1])
     if not _matches(
         item.previous_metadata, item.retained, metadata=True
     ) or not _matches(alternate.metadata, alternate.candidate.path, metadata=True):
