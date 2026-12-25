@@ -432,8 +432,7 @@ def _violations_in_tree(tree: ast.Module) -> list[tuple[int, str, str]]:
         #   keep sites out of -- it is byte-for-byte what omitting `group=`
         #   produces (`Worker.__init__`/`work()`/`run_worker` all default to
         #   the string "default"). It is the likeliest wrong "fix" for a guard
-        #   failure, and this repo already spells that shape by hand at
-        #   `UI/Console_Modules/agent.py` (non-exclusive there, so benign).
+        #   failure.
         # * `group=""` / `group="   "` / `group=None` are falsy or blank, and
         #   `WorkerManager.add_worker` reads `if exclusive and worker.group:`
         #   -- a falsy group skips `cancel_group` entirely, so the site silently

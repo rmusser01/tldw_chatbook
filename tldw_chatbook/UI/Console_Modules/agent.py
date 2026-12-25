@@ -31,10 +31,9 @@ already names:
 1. `_load_console_agent_run_log` lost its `@work(thread=True)` decorator.
    Textual's decorator asserts `isinstance(self, DOMNode)` (`textual/
    _work_decorator.py`), and a controller is deliberately not one, so the
-   dispatch moved to its caller as an explicit `run_worker(..., thread=
-   True, group="default", name="_load_console_agent_run_log")`. Those are
-   the exact values `@work(thread=True)` itself passes -- the pre-move
-   worker group name is preserved, per the binding rule.
+   dispatch moved to its caller as an explicit `run_worker(...)`. It runs
+   on a thread through `view_workers.run_log_read_to_end`, in the group
+   `run-log-viewer`, so quit can wait for its read (TASK-49264).
 2. ...and its `self.app.call_from_thread(...)` became
    `self._screen.app.call_from_thread(...)`, reaching the canonical owning
    `App` bridge without adding a controller-local alias.
@@ -1835,6 +1834,8 @@ class ConsoleAgentController:
 
             def read():
                 nonlocal run_id
+                if worker.is_cancelled:  # Cancelled while still queued.
+                    return False
                 run_id = bridge.resolve_run_log_target(selection[0], selection[1])
                 return bool(
                     run_id
@@ -1904,6 +1905,8 @@ class ConsoleAgentController:
     def _load_console_agent_run_log(self, bridge: Any, selection: tuple) -> None:
         """Read target metadata and the first bounded page in the same worker."""
         worker = get_current_worker()
+        if worker.is_cancelled:  # Cancelled while still queued.
+            return
         try:
             run_id = bridge.resolve_run_log_target(selection[0], selection[1])
             if not run_id or worker.is_cancelled:

@@ -252,3 +252,48 @@ async def test_quit_waits_for_a_running_run_log_read_and_starts_no_other(read):
         controller._open_console_agent_run_log_viewer()
         await pilot.pause(0.2)
         assert len(reads) == started, "A closing Console started a run-log read"
+
+        # Quit approval marks the runtime disposed before the view closes.
+        console._console_chat_tearing_down = False
+        runtime = console._console_runtime_ref
+        assert controller._attached_run_log_bridge() is runtime.agent_bridge
+        runtime._disposed = True
+        try:
+            assert controller._attached_run_log_bridge() is None
+        finally:
+            runtime._disposed = False
+
+
+def test_a_run_log_read_cancelled_while_queued_reads_nothing(monkeypatch):
+    """Quit joins these reads, so one it cancelled in the queue must not run."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Console_Modules import agent
+    from tldw_chatbook.Widgets.Console import console_run_log_modal
+
+    cancelled = SimpleNamespace(is_cancelled=True)
+    for module in (agent, console_run_log_modal):
+        monkeypatch.setattr(module, "get_current_worker", lambda: cancelled)
+    reads, published = [], []
+    bridge = SimpleNamespace(resolve_run_log_target=lambda *args: reads.append(args))
+    controller = SimpleNamespace(
+        _screen=SimpleNamespace(
+            app=SimpleNamespace(call_from_thread=lambda *args: published.append(args))
+        ),
+        _publish_console_agent_log_availability=None,
+    )
+    selection = ("chat", None, (None, None))
+    agent.ConsoleAgentController._load_console_agent_run_log(
+        controller, bridge, selection
+    )
+    console_run_log_modal.ConsoleRunLogModal._load_page(
+        SimpleNamespace(_page_loader=reads.append), None, "next", 1
+    )
+    assert not reads and not published
+
+    # The availability check still reports back, which clears its pending mark.
+    agent.ConsoleAgentController._probe_console_agent_run_log(
+        controller, bridge, selection, 7
+    )
+    assert not reads
+    assert [args[-2:] for args in published] == [(7, None)]
