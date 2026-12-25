@@ -169,7 +169,7 @@ class ExploreDialog(DetailDialog):
                 trends = await run_db_off_loop(
                     self.db, report, self.db, self.source, topics
                 )
-                if self.is_mounted and self.current():
+                if self.is_attached and self.current():
                     self.query_one("#trend-report", Static).update(
                         "\n\n".join(t.text for t in trends)
                     )
@@ -227,7 +227,7 @@ class ExploreDialog(DetailDialog):
                 question=self.question,
                 semantic=self.semantic,
             )
-            if self.is_mounted and self.current():
+            if self.is_attached and self.current():
                 self.rows = rows
                 self.position = next(
                     (i for i, r in enumerate(rows) if row and r.item_id == row.item_id),

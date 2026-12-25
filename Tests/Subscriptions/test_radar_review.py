@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from types import SimpleNamespace
@@ -394,6 +395,10 @@ async def test_review_dialog_gates_scope_revisits_pairs_and_discards_changes(
                     screen.on_button_pressed(
                         Button.Pressed(screen.query_one(selector, Button))
                     )
+                    # The action first reopens the workspace database off the loop.
+                    async with asyncio.timeout(10):
+                        while not verified:
+                            await pilot.pause(0.01)
                     await pilot.pause()
                     assert len(verified) == 1
                 finally:
@@ -570,3 +575,59 @@ async def test_the_library_catalog_leaves_no_workspace_lease(tmp_path, local_roo
             and lease.resource_thread is not threading.current_thread()
         ]
     assert kept == []
+
+
+@pytest.mark.parametrize("how", ["escape", "close"])
+async def test_closing_the_review_while_it_works_keeps_the_app_open(
+    setup, library, monkeypatch, how
+):
+    from textual.app import App
+    from textual.widgets import Button, Select
+
+    from tldw_chatbook.UI.Watchlists_Modules.radar_details import AnalysisDialog
+    from tldw_chatbook.UI.Watchlists_Modules.radar_review_dialog import ReviewDialog
+
+    db, _, sid, _, _ = setup
+    app, port, _ = library
+    paper(db, sid, 1)
+    await make_note(port)
+    host = App()
+    queue = analysis.AnalysisQueue(db, policy=app.service_policy_enforcer)
+    async with host.run_test(size=(112, 42)) as pilot:
+        await host.push_screen(
+            AnalysisDialog(
+                queue,
+                sid,
+                lambda: True,
+                SimpleNamespace(ready=False),
+                {},
+                "pending",
+                local_app=app,
+            )
+        )
+        await pilot.pause()
+        host.screen.query_one("#analysis-review", Button).press()
+        await pilot.pause()
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        screen = host.screen
+        assert isinstance(screen, ReviewDialog)
+        started = asyncio.Event()
+
+        async def slow(self, ref):
+            started.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(ReviewSession, "catalog", slow)
+        screen.query_one("#review-workspace", Select).value = REF
+        await asyncio.wait_for(started.wait(), 10)
+        if how == "escape":
+            await pilot.press("escape")
+        else:
+            screen.query_one("#review-close", Button).press()
+        async with asyncio.timeout(10):
+            while screen.is_attached or not screen._review_worker.is_finished:
+                await pilot.pause(0.01)
+        await pilot.pause()
+        assert host._exception is None
+        assert isinstance(host.screen, AnalysisDialog)

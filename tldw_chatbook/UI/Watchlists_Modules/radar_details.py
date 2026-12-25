@@ -385,7 +385,7 @@ class AnalysisDialog(DetailDialog):
                 text, more = await run_db_off_loop(
                     q.db, _conflict_page, q.db, self.source, offset
                 )
-                if self.current() and self.is_mounted:
+                if self.current() and self.is_attached:
                     self.conflict_offset = offset
                     self.query_one("#radar-conflicts", Static).update(text)
                     self.query_one("#conflicts-prev", Button).disabled = offset == 0
@@ -427,5 +427,5 @@ class AnalysisDialog(DetailDialog):
 
     def _settle(self) -> None:
         self.busy = False
-        if self.is_mounted:
+        if self.is_attached:
             self.query_one("#analysis-status", Static).update(self._status())
