@@ -133,11 +133,11 @@ class ConsoleRunLogModal(SafeModalDismissMixin, ModalScreen[None]):
         self._loading = True
         self._generation += 1
         self._refresh_controls()
-        from ...UI.Console_Modules.view_workers import run_log_read_to_end
+        from ...UI.Console_Modules.view_workers import agent_runs_read_to_end
 
         self.run_worker(
             partial(
-                run_log_read_to_end,
+                agent_runs_read_to_end,
                 self._load_page,
                 cursor,
                 direction,

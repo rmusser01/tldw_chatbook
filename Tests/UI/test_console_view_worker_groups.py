@@ -297,3 +297,156 @@ def test_a_run_log_read_cancelled_while_queued_reads_nothing(monkeypatch):
     )
     assert not reads
     assert [args[-2:] for args in published] == [(7, None)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("read", ["open", "rebuild", "retry"])
+async def test_quit_waits_for_a_running_trace_read_then_closes_agent_runs(
+    read, monkeypatch, tmp_path
+):
+    """A trace read holds an AgentRuns handle on a thread (TASK-49265).
+
+    Quit joins the read, closes that database, and shows or starts no trace
+    after it. The trace screen's own workers are in the same drain.
+    """
+    from Tests.UI.test_console_agent_rail import _RailBridge
+    from Tests.UI.test_console_run_log_paging import settled
+    from Tests.UI.test_destination_shells import _wait_for_selector
+    from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
+        ConsoleHarness,
+        _build_test_app,
+    )
+    from tldw_chatbook.app_lifecycle import LifecycleMixin
+    from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+    from tldw_chatbook.UI.Screens.trajectory_screen import TrajectoryScreen
+
+    entered, release, returned = threading.Event(), threading.Event(), threading.Event()
+    holding = threading.Event()
+    reads = []
+
+    app = _build_test_app()
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(180, 48)) as pilot:
+        console = host.screen_stack[-1]
+        await _wait_for_selector(console, pilot, "#console-rail-section-header-agent")
+        controller = console._review_selection
+        store = console._ensure_console_chat_store()
+        store.ensure_session().persisted_conversation_id = "conv-1"
+        runtime = app.console_runtime
+        path = tmp_path / "agent_runs.db"
+        database = AgentRunsDB(
+            path, execution_owner=runtime.ensure_execution_owner(path)
+        )
+        bridge = _RailBridge()
+        bridge.runs_db = database
+        runtime._agent_runs_db, runtime._agent_bridge = database, bridge
+        list_runs = database.list_runs
+
+        def held_list_runs(conversation_id, **kwargs):
+            reads.append(conversation_id)
+            if holding.is_set():
+                with database.connection():
+                    entered.set()
+                    try:
+                        assert release.wait(20)
+                    finally:
+                        returned.set()
+            return list_runs(conversation_id, **kwargs)
+
+        monkeypatch.setattr(database, "list_runs", held_list_runs)
+        if read != "open":
+            controller.open_trajectory_view()
+            await settled(pilot, lambda: isinstance(host.screen, TrajectoryScreen))
+        depth = len(host.screen_stack)
+        trace = host.screen
+        holding.set()
+        if read == "open":
+            controller.open_trajectory_view()
+        elif read == "rebuild":
+            trace._last_revision = -1
+            trace._poll_revision()
+        else:
+            trace._set_failure("Live refresh unavailable.", "live")
+            trace.action_retry()
+        quit_task = None
+        try:
+            await settled(pilot, entered.is_set)
+            host.console_runtime = runtime
+            host._console_runtime_shutdown_task = None
+            quit_task = asyncio.create_task(
+                LifecycleMixin._shutdown_console_runtime(host)
+            )
+            await asyncio.wait({quit_task}, timeout=0.5)
+            returned_early = quit_task.done()
+            assert not returned.is_set()
+        finally:
+            release.set()
+            if quit_task is not None:
+                await quit_task
+        # Raises `sqlite_retirement_incomplete:AgentRuns` when quit gave up on it.
+        host._console_runtime_shutdown_task.result()
+        assert not returned_early, "Quit went on with the trace read still running"
+        assert returned.is_set()
+
+        started = len(reads)
+        await pilot.pause(0.2)
+        assert len(host.screen_stack) == depth, "A closing Console opened a trace"
+        controller.open_trajectory_view()
+        if read != "open":
+            trace._last_revision = -1
+            trace._poll_revision()
+            trace._retry_in_flight = False
+            trace._set_failure("Live refresh unavailable.", "live")
+            trace.action_retry()
+        await pilot.pause(0.3)
+        assert len(reads) == started, "A closing Console started a trace read"
+
+
+@pytest.mark.parametrize("cancelled_when", ["queued", "reading"])
+def test_a_cancelled_trace_read_shows_nothing_and_reads_nothing_if_still_queued(
+    monkeypatch, cancelled_when
+):
+    """Quit joins these reads: one still queued must not run, none may present."""
+    from types import SimpleNamespace
+
+    from Tests.UI.test_console_review_selection_controller import _controller
+    from tldw_chatbook.Chat.trajectory import TrajectorySnapshot
+    from tldw_chatbook.UI.Console_Modules import review_selection, view_workers
+    from tldw_chatbook.UI.Screens import trajectory_screen
+
+    worker = SimpleNamespace(is_cancelled=cancelled_when == "queued")
+    for module in (view_workers, trajectory_screen):
+        monkeypatch.setattr(module, "get_current_worker", lambda: worker)
+    reads, shown, jobs = [], [], []
+
+    def read(*_args, **_kwargs):
+        reads.append(1)
+        worker.is_cancelled = True
+        return TrajectorySnapshot(())
+
+    monkeypatch.setattr(review_selection, "_build_trajectory_snapshot", read)
+    session = SimpleNamespace(id="s", title="", persisted_conversation_id="conv")
+    controller = _controller(
+        store_accessor=lambda: SimpleNamespace(
+            _sessions={"s": session}, active_session_id="s"
+        ),
+        run_worker=lambda work, **_options: jobs.append(work),
+    )
+    controller._marshal_to_ui = lambda *args: shown.append(args)
+    controller.open_trajectory_view()
+    (job,) = jobs
+    job.args[0]()
+    assert not shown
+    assert len(reads) == (cancelled_when == "reading")
+
+    reads.clear()
+    worker.is_cancelled = cancelled_when == "queued"
+    trajectory_screen.TrajectoryScreen._live_rebuild_worker(
+        SimpleNamespace(
+            _snapshot_builder=read,
+            app=SimpleNamespace(call_from_thread=lambda *args: shown.append(args)),
+        ),
+        1,
+    )
+    assert not shown
+    assert len(reads) == (cancelled_when == "reading")

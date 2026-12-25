@@ -3360,6 +3360,7 @@ def build_console_controllers(
         ),
         workspace_roots_accessor=lambda: _review_selection_workspace_roots(screen),
         agent_runs_db_accessor=lambda: _review_selection_agent_runs_db(screen),
+        agent_runs_reads_closed=lambda: screen._agent._agent_runs_reads_closed(),
         capture_policy_bindings_accessor=(
             lambda session_id, conversation_id: (
                 _review_selection_capture_policy_bindings(

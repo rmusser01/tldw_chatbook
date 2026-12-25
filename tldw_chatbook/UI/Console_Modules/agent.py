@@ -32,7 +32,7 @@ already names:
    Textual's decorator asserts `isinstance(self, DOMNode)` (`textual/
    _work_decorator.py`), and a controller is deliberately not one, so the
    dispatch moved to its caller as an explicit `run_worker(...)`. It runs
-   on a thread through `view_workers.run_log_read_to_end`, in the group
+   on a thread through `view_workers.agent_runs_read_to_end`, in the group
    `run-log-viewer`, so quit can wait for its read (TASK-49264).
 2. ...and its `self.app.call_from_thread(...)` became
    `self._screen.app.call_from_thread(...)`, reaching the canonical owning
@@ -1802,11 +1802,11 @@ class ConsoleAgentController:
             self._console_agent_full_log_probe_pending = (
                 self._console_agent_full_log_probe_generation
             )
-            from .view_workers import run_log_read_to_end
+            from .view_workers import agent_runs_read_to_end
 
             self._console_agent_full_log_probe_worker = self.run_worker(
                 partial(
-                    run_log_read_to_end,
+                    agent_runs_read_to_end,
                     self._probe_console_agent_run_log,
                     bridge,
                     selection,
@@ -1892,11 +1892,11 @@ class ConsoleAgentController:
         selection = self._capture_run_log_selection(bridge)
         if not selection[0]:
             return
-        from .view_workers import run_log_read_to_end
+        from .view_workers import agent_runs_read_to_end
 
         self.run_worker(
             partial(
-                run_log_read_to_end, self._load_console_agent_run_log, bridge, selection
+                agent_runs_read_to_end, self._load_console_agent_run_log, bridge, selection
             ),
             group="run-log-viewer",
             name="_load_console_agent_run_log",
