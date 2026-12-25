@@ -66,4 +66,4 @@ class VoiceEntryStamp:
     active_session_epoch: int
     settings_revision: int
     selection: Any = field(repr=False)
-    config_generation: int | None = None
+    config_source: Any = field(repr=False)

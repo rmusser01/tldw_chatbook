@@ -5918,6 +5918,38 @@ def run_if_runtime_config_generation_current(
         return action() is True
 
 
+def config_source_stamp() -> list[Any]:
+    """Read, without a lock, what ``run_if_config_source_current`` compares."""
+    return [config_source_identity(), _CONFIG_GENERATION, _CONFIG_CACHE]
+
+
+def run_if_config_source_current(stamp: list[Any], action: Callable[[], bool]) -> bool:
+    """``run_if_runtime_config_generation_current``, but let view state be saved.
+
+    ``action`` has the same limits. A read can take up an outside edit without
+    a new generation, so a later save also has its settings compared. A stamp
+    without settings was taken inside a save, before anything read them.
+
+    Args:
+        stamp: From ``config_source_stamp``. It moves on to settings that
+            passed, so each save is compared once however often this is called.
+        action: Nonblocking action to execute while publication is fenced.
+
+    Returns:
+        ``True`` only when nothing but view state changed and the action succeeded.
+    """
+    with _config_file_lock():
+        if config_source_identity() != stamp[0]:
+            return False
+        if _CONFIG_GENERATION != stamp[1]:
+            if stamp[2] is not None and (
+                _without_view_state(_CONFIG_CACHE) != _without_view_state(stamp[2])
+            ):
+                return False
+            stamp[1:] = _CONFIG_GENERATION, _CONFIG_CACHE
+        return action() is True
+
+
 def _encryption_enabled(config_data: Mapping[str, Any]) -> bool:
     encryption = config_data.get("encryption", {})
     return isinstance(encryption, Mapping) and encryption.get("enabled", False) is True

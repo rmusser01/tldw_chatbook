@@ -613,7 +613,8 @@ _BUDGETS: dict[str, int] = {
     # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28980,
+    # 2026-12-25, TASK-49190: -7, voice entry's config check is one call: 28,973, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28973,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1707,7 +1708,9 @@ _BUDGETS: dict[str, int] = {
     # +71, the helper limits, turn/step capacity and workspace budget overrides. Exact: 9,546.
     # 2026-12-24, TASK-48853 (owner rule 2026-10-04: raise by the change's own lines):
     # +105, the source identity that a view-state save does not move. Exact: 9,632.
-    "tldw_chatbook/config.py": 9632,
+    # 2026-12-25, TASK-49190 (same rule): +32, the guard that holds off a save while
+    # voice entry checks its config source. Exact: 9,664.
+    "tldw_chatbook/config.py": 9664,
     # PR3295, 2026-10-31: user size waiver; exact integrated measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
     # 2026-11-07, TASK-36947.6 (owner rule 2026-10-04: raise by the change's own lines):
