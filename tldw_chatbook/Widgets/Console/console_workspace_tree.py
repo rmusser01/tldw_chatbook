@@ -1319,6 +1319,21 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         if target is not None and target is not self.root:
             self.move_cursor(target, animate=True)
 
+    def validate_cursor_line(self, value: int) -> int:
+        """Keep an empty tree without a cursor line.
+
+        TASK-48992: Textual allows line 0 there. After a refill the cursor then
+        sat on a line with no node, where Enter and ``m`` did nothing.
+
+        Args:
+            value: The proposed cursor line.
+
+        Returns:
+            The clamped line, or -1 when the tree has no rows.
+        """
+
+        return super().validate_cursor_line(value) if self._tree_lines else -1
+
     def watch_cursor_line(self, old_value: int, new_value: int) -> None:
         super().watch_cursor_line(old_value, new_value)
         self._update_tooltip()
