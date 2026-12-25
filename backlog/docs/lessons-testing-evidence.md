@@ -42,6 +42,7 @@
   - An interrupted pytest run leaves stale later-suite nodes in `lastfailed` (TASK-19520).
   - A repeat plugin cannot reach `@private_profile_test` subprocess children (TASK-39052).
   - A spawn crash target must not import the full app before crashing (TASK-40725).
+- **Match a CI failure by its line number, not its message (TASK-48940).** One test made the same focus assertion at lines 120 and 146. A forced repro gave CI's exact message at 120, so 120 was fixed; CI had failed at 146. Check that the repro's traceback names CI's line before calling it reproduced.
 - **Debug hangs directly instead of guessing (TASK-40324, TASK-7045):**
   - Inside `run_test`, Textual redirects `sys.stdout`; write emergency diagnostics to fd 1 (`os.write(1, ...)`).
   - A timeout stack dump on an awaited `Event` hides the hung owner; dump every non-idle task's await chain (following `asend` via `frame.f_locals['self'].gen`).

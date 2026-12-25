@@ -162,7 +162,6 @@ async def test_app_owner_executor_timeout_does_not_retire_database_or_lock(
 
     from Tests import conftest as root_fixtures
     from Tests.UI import app_factory
-    from tldw_chatbook.app_lifecycle import WORKER_CANCELLATION_GRACE_SECONDS
 
     app = app_factory._build_test_app()
     database = app.local_workspace_db
@@ -171,7 +170,7 @@ async def test_app_owner_executor_timeout_does_not_retire_database_or_lock(
     directory = app_factory._created_dirs[-1]
 
     async def timeout(*, timeout):
-        assert timeout == WORKER_CANCELLATION_GRACE_SECONDS
+        assert timeout == root_fixtures.APP_OWNER_JOIN_SECONDS
         if failure is asyncio.CancelledError:
             raise asyncio.CancelledError("native executor join cancelled")
         warnings.warn("native executor join timed out", RuntimeWarning, stacklevel=2)
@@ -193,13 +192,13 @@ async def test_app_owner_executor_timeout_does_not_retire_database_or_lock(
 
 
 async def test_unrelated_async_cleanup_does_not_shutdown_the_executor(monkeypatch):
-    from tldw_chatbook.app_lifecycle import WORKER_CANCELLATION_GRACE_SECONDS
+    from Tests import conftest as root_fixtures
 
     loop = asyncio.get_running_loop()
     original = loop.shutdown_default_executor
 
     async def observed_join(timeout=None):
-        assert timeout != WORKER_CANCELLATION_GRACE_SECONDS, (
+        assert timeout != root_fixtures.APP_OWNER_JOIN_SECONDS, (
             "unrelated async test attempted app-owner executor shutdown"
         )
         await original(timeout)

@@ -133,8 +133,8 @@ def probe_e_writes_config_then_its_teardown_raises(request) -> None:
 
     ``isolate_test_environment`` raises at teardown when a test's native app
     workers are uncertain (``retire_test_app_owners`` sets the flag when the
-    default executor does not stop within its grace period, which happens
-    under load). The restore must still run (PR #3254's review).
+    default executor does not stop within its join limit). The restore must
+    still run (PR #3254's review).
     """
     from tldw_chatbook import config
 
