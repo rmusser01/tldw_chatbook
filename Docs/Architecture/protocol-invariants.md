@@ -156,6 +156,7 @@ Owned by `tldw_chatbook/Backup_Recovery/admission.py` (`Admission`, `AdmissionEr
 3. **Journal event-chain & recovery-execution guards (`Journal.record`, `_validate`, `_extend_records`):**
    - `Journal.record` enforces strict transition ordering (`_validate`) and hash-chain continuity (`sequence`, `previous`).
    - Direct `Journal.record()` calls for recovery-owned events (`prepublication_aborted`, `move_intended`, `move_observed`, `rollback_started`, `originals_validated`, `rollback_activation_recorded`, `rolled_back`, `rollback_metadata_started`, `rollback_metadata_applied`, `rollback_credentials_planned`, `rollback_credential_applied`) are unconditionally refused with `ValueError("recovery_execution_required")`.
+   - `rollback_started` alone selects the rollback. `rollback_credentials_planned` and `rollback_credential_applied` rows before it do not change which forward event may follow, so Finish stays open (ADR-435).
    - Credential-application and catalog/held-capture events similarly refuse direct unguarded recording (`credential_held_application_required`, `catalog_finalization_required`, `rollback_held_capture_required`).
 4. **Non-mutating fail-closed inspection (`Journal.recover`, `Journal.artifact_states`):**
    - Both acquire only a shared lock (`_locked(exclusive=False)`) and never create, rename, unlink, or repair candidate, target, or retained paths.

@@ -293,6 +293,21 @@ since, or access to it declined. The app shows only a general recovery message.
    or undo the restore. Do not move it yourself: at the wrong moment, moving it or putting
    it back can block recovery or change your Calendar.
 
+**Roll back interrupted replacement** also stops when a password saved for your previous
+data was changed since the restore started and the keyring can be read but not changed.
+Rollback then needs a new keyring entry for the previous password. When this happens, no
+file has been moved back yet:
+
+- To get your previous data back, let Chatbook change the keyring and choose
+  **Roll back interrupted replacement** again.
+- To keep the restored data instead, choose **Finish recovery**. The recovery copy of your
+  previous data is kept. If the keyring took part of the change, an unused entry with a
+  previous password can stay in it. The operation's record names that entry.
+
+Once rollback has begun to move files back, only the rollback can go on, so
+**Finish recovery** is no longer offered. If a saved password changes again after that,
+the rollback needs a keyring it can change before it can end.
+
 Recovery copies remain until explicit deletion. Deleting a copy removes that
 later-rollback option; the UI asks for acknowledgement and protects copies needed
 by active recovery. There is no automatic retention cleanup in this version.

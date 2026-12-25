@@ -2645,10 +2645,9 @@ def recover_replacement(
                 )
                 _forget_personal_context_keys(plan, candidate)
                 return "rolled_back"
-            if any(
-                row.event in {"rollback_started", "rollback_credentials_planned"}
-                for row in records
-            ):
+            # ADR-435: a credential plan alone has moved nothing, and its keyring
+            # may stay unwritable, so it must not rule out Finish.
+            if any(row.event == "rollback_started" for row in records):
                 raise ValueError("rollback_direction_selected")
             _apply_replacement_credentials(
                 candidate, journal, session=session, cancel=cancel

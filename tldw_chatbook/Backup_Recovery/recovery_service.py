@@ -212,7 +212,8 @@ _ISSUE_MESSAGES = {
         "This recovery copy holds saved passwords, and Chatbook could not use a "
         "system keyring to put them back. Unlock the keyring, or start your normal "
         "Chatbook if this is a profile that was restored separately, then try the "
-        "rollback again."
+        "rollback again. If Recovery copies still offers Finish recovery, you can "
+        "keep the restored data with it instead."
     ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
     # TASK-43700: the app refused to pause; the line above names what it is.
@@ -1960,7 +1961,7 @@ class RecoveryService:
                 if phase == "committed"
                 else (
                     ("rollback",)
-                    if {"rollback_started", "rollback_credentials_planned"} & events
+                    if "rollback_started" in events
                     else ("finish", "rollback")
                 )
             )

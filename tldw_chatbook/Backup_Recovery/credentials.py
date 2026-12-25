@@ -1948,6 +1948,7 @@ def verify_rollback_credential(record, plan, *, apply=False):
         or plan["value_digest"] != _fingerprint(record["value"])
     ):
         raise ValueError("rollback_credential_plan_invalid")
+    failure = "rollback_credential_value_changed"
     if record["kind"] == "caldav":
         if not re.fullmatch(r"caldav:recovery_[0-9a-f]{32}", plan["purpose"]):
             raise ValueError("rollback_credential_plan_invalid")
@@ -1955,6 +1956,7 @@ def verify_rollback_credential(record, plan, *, apply=False):
             store = _credential_store()
             value = _read_scope({**record, "username": plan["purpose"]}, store)
             if value is None and apply:
+                failure = "rollback_credential_store_unavailable"
                 store._keyring.set_password(
                     CALENDAR_CALDAV_SERVICE, plan["purpose"], record["value"]
                 )
@@ -1962,7 +1964,7 @@ def verify_rollback_credential(record, plan, *, apply=False):
             if value != record["value"]:
                 raise ValueError("rollback_credential_value_changed")
         except Exception:  # noqa: BLE001 - backend errors may contain secret values
-            raise ValueError("rollback_credential_value_changed") from None
+            raise ValueError(failure) from None
         return {"purpose": plan["purpose"], "value_digest": _fingerprint(value)}
     if not re.fullmatch(
         "recovery_[0-9a-f]{32}_" + re.escape(record["purpose"]), plan["purpose"]
@@ -1973,10 +1975,11 @@ def verify_rollback_credential(record, plan, *, apply=False):
         scope = _server_scope(record, plan["purpose"])
         value = store.get_scoped_secret(scope)
         if value is None and apply:
+            failure = "rollback_credential_store_unavailable"
             store.set_recovery_secret_if_absent(scope, record["value"])
             value = store.get_scoped_secret(scope)
         if value != record["value"]:
             raise ValueError("rollback_credential_value_changed")
     except Exception:  # noqa: BLE001 - backend errors may contain secret values
-        raise ValueError("rollback_credential_value_changed") from None
+        raise ValueError(failure) from None
     return {"purpose": plan["purpose"], "value_digest": _fingerprint(value)}

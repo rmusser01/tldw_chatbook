@@ -1616,6 +1616,12 @@ def _encoded(record: _Event) -> bytes:
     ).encode()
 
 
+_CREDENTIAL_PLAN_EVENTS = {
+    "rollback_credentials_planned",
+    "rollback_credential_applied",
+}
+
+
 def _validate(
     event: str,
     evidence: Mapping[str, object],
@@ -1625,6 +1631,13 @@ def _validate(
 ) -> dict:
     if event.startswith("mobile_") or (prior and prior[0].event == "mobile_prepared"):
         return _validate_mobile(event, evidence, prior)
+    if event not in _CREDENTIAL_PLAN_EVENTS and not any(
+        row.event == "rollback_started" for row in prior
+    ):
+        # ADR-435: until rollback_started, planning or writing rollback
+        # credentials moves no file, so a forward row follows as if they were
+        # not there.
+        prior = [row for row in prior if row.event not in _CREDENTIAL_PLAN_EVENTS]
     events = [record.event for record in prior]
     lifecycle = [
         value
@@ -1707,8 +1720,6 @@ def _validate(
             allowed = {"rolled_back"}
         elif events[-1] == "rolled_back":
             allowed = set()
-    if "rollback_credentials_planned" in events and not rolling:
-        allowed = {"rollback_started"}
     if events and events[-1] == "move_intended":
         allowed = {"move_observed"}
     if (
