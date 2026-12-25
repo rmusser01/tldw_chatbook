@@ -80,10 +80,10 @@ class ConsoleBrowserSearchInput(Input):
     programmatic set without a message. The invariant the handler relies on
     -- every `Changed` from this box is a real edit -- becomes true.
 
-    TASK-33622.6: the Conversations filter is no longer re-mounted by those
-    syncs -- the tray keeps its mounted filter row across a rebuild (see
+    TASK-33622.6 / TASK-38010: neither rail search box is re-mounted by those
+    syncs any more -- the tray keeps its mounted box across a rebuild (see
     `_KeepsConversationFilterRow`) -- so this mount path now runs only for
-    a fresh tray. The Workspaces search still re-mounts per changed sync.
+    a fresh tray.
     """
 
     def __init__(
@@ -814,16 +814,31 @@ class ConsoleWorkspaceStatusPair(Horizontal):
 _CONVERSATION_FILTER_ROW_ID = "console-workspace-conversation-search-row"
 _CONVERSATION_FILTER_INPUT_ID = "console-workspace-conversation-search"
 _CONVERSATION_FILTER_CLEAR_ID = "console-workspace-conversation-search-clear"
+_WORKSPACE_SEARCH_ID = "console-workspace-search"
 
 
-def _sync_retained_filter_row(row: Widget, query: str) -> None:
-    """Refresh a kept filter row from state without fighting the user's typing.
+def _sync_kept_search(search: Input, query: str) -> None:
+    """Show the state's query in a kept search box, unless it has focus.
 
     While the input has focus its text is the user's and is never written:
     a sync can be built before the latest keystrokes reached the screen, so
     its query may be behind what the field shows. Unfocused, nobody is
     typing into it, so it shows the state's (raw) query -- silently, since a
-    `Changed` echo would read as an edit. Clear's enabled state follows the
+    `Changed` echo would read as an edit.
+
+    Args:
+        search: The mounted search box the rebuild keeps.
+        query: The raw query of the state being composed.
+    """
+    if not search.has_focus and search.value != query:
+        with search.prevent(Input.Changed):
+            search.value = query
+
+
+def _sync_retained_filter_row(row: Widget, query: str) -> None:
+    """Refresh a kept filter row from state without fighting the user's typing.
+
+    The input follows `_sync_kept_search`; Clear's enabled state follows the
     field's own text.
 
     Args:
@@ -835,9 +850,7 @@ def _sync_retained_filter_row(row: Widget, query: str) -> None:
         clear = row.query_one(f"#{_CONVERSATION_FILTER_CLEAR_ID}", Button)
     except NoMatches:
         return
-    if not search.has_focus and search.value != query:
-        with search.prevent(Input.Changed):
-            search.value = query
+    _sync_kept_search(search, query)
     clear.disabled = not search.value.strip()
 
 
@@ -875,17 +888,18 @@ class _KeepsConversationFilterRow:
     with that row offered back to ``compose`` (``_retained_filter_row``), and
     mounts the new children around it. The input keeps its instance, value,
     cursor and focus; the state's query is never written into it while it
-    has focus (see `_sync_retained_filter_row`). Sits
+    has focus (see `_sync_kept_search`). TASK-38010: a tray without that row,
+    the Workspaces one, keeps its 'Search workspaces' input the same way. Sits
     between ``RecomposeCaptureGuard`` and ``Vertical`` so the guard's
     mouse-capture release and focus keeping still wrap the rebuild.
     """
 
-    #: The mounted filter row the running rebuild keeps, else None. Read by
-    #: ``_compose_conversation_browser``; set only inside ``recompose``.
-    _retained_filter_row: Horizontal | None = None
+    #: The mounted filter row or search input the running rebuild keeps, else
+    #: None. Read while composing; set only inside ``recompose``.
+    _retained_filter_row: Widget | None = None
 
     async def recompose(self) -> None:
-        """Rebuild every child except a mounted filter row, which stays put."""
+        """Rebuild every child except a mounted search box, which stays put."""
         kept = self._filter_row_to_keep()
         if kept is None:
             await super().recompose()  # type: ignore[misc]
@@ -926,7 +940,7 @@ class _KeepsConversationFilterRow:
             if index + 1 < len(nodes):
                 await tray.mount_all(nodes[index + 1 :], after=kept)
 
-    def _recompose_kept_child(self) -> Horizontal | None:
+    def _recompose_kept_child(self) -> Widget | None:
         """Name the kept row to ``RecomposeCaptureGuard``'s focus prediction.
 
         Textual's reset lands on the kept filter input when a focused row
@@ -935,14 +949,18 @@ class _KeepsConversationFilterRow:
         """
         return self._filter_row_to_keep()
 
-    def _filter_row_to_keep(self) -> Horizontal | None:
-        """The tray's own mounted filter row, when a rebuild can keep it."""
+    def _filter_row_to_keep(self) -> Widget | None:
+        """The tray's own mounted search box, when a rebuild can keep it.
+
+        One child at most: the combined ``"all"`` tray keeps its filter row.
+        """
         tray: Any = self
-        for child in tray.children:
-            if child.id == _CONVERSATION_FILTER_ROW_ID:
-                if child.is_attached and not child._pruning:
-                    return child
-                return None
+        for kept_id in (_CONVERSATION_FILTER_ROW_ID, _WORKSPACE_SEARCH_ID):
+            for child in tray.children:
+                if child.id == kept_id:
+                    if child.is_attached and not child._pruning:
+                        return child
+                    return None
         return None
 
 
@@ -2202,17 +2220,24 @@ class ConsoleWorkspaceContextTray(
             )
             yield self._record_composed_node(files_button)
 
-        yield self._record_composed_node(
-            ConsoleBrowserSearchInput(
+        workspace_search = self._retained_filter_row
+        if (
+            isinstance(workspace_search, Input)
+            and workspace_search.id == _WORKSPACE_SEARCH_ID
+        ):
+            # TASK-38010: a rebuild keeps the mounted input, a top-level child.
+            _sync_kept_search(workspace_search, self.state.workspace_query)
+        else:
+            workspace_search = ConsoleBrowserSearchInput(
                 initial_value=self.state.workspace_query,
                 placeholder="Search workspaces",
-                id="console-workspace-search",
+                id=_WORKSPACE_SEARCH_ID,
                 classes="console-workspace-search",
-                # TASK-38010: results landing replace and refocus this input;
-                # selected text would let the next key replace the query.
+                # TASK-38010: focus coming back must not select the text, or
+                # the next key replaces the whole query.
                 select_on_focus=False,
             )
-        )
+        yield self._record_composed_node(workspace_search)
         if self.state.workspace_loading:
             yield self._record_composed_node(
                 self._static(
@@ -2379,7 +2404,7 @@ class ConsoleWorkspaceContextTray(
                 + _selected_conversation_active_class(browser.selected_summary),
             )
         retained_row = self._retained_filter_row
-        if retained_row is not None:
+        if retained_row is not None and retained_row.id == _CONVERSATION_FILTER_ROW_ID:
             # TASK-33622.6: a rebuild keeps the mounted filter row (see
             # `_KeepsConversationFilterRow`). It must stay a top-level child:
             # the rebuild mounts the other children around it.

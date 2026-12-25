@@ -1,9 +1,10 @@
 """TASK-49220 / TASK-38010: typing in the rail's 'Search workspaces' box.
 
-Every changed sync replaces this input, and a landed search is one. Two things
-broke typing: the refocused replacement had its text selected, so the next key
-replaced the query; and a search that emptied the workspace tree sent focus to
-the Workspaces toggle even though the tree never had it.
+Two things broke typing. Every changed sync, a landed search included, replaced
+this input: keys pressed during the swap went elsewhere, and the refocused
+replacement had its text selected, so the next key replaced the query. And a
+search that emptied the workspace tree sent focus to the Workspaces toggle even
+though the tree never had it.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from Tests.UI.console_rail_section_helpers import (
     open_rail_section,
 )
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+from Tests.UI.test_console_rail_filter_typing import _ScreenActionSpy
 from Tests.UI.test_console_rail_reconciliation import (
     _native_workspace_tree_state,
     _RailHarness,
@@ -99,18 +101,50 @@ def _assert_typing_in(console, text: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
-async def test_a_key_after_the_results_land_extends_the_query() -> None:
+async def test_a_key_after_the_results_land_extends_the_query(monkeypatch) -> None:
+    """TASK-38010: focus never leaves the box, so no key can go elsewhere."""
     host = _console_host()
     async with host.run_test(size=(160, 44)) as pilot:
         console, tree = await _console_with_focused_search(host, pilot)
+        search = console.query_one(SEARCH, Input)
+        moves: list[str | None] = []
+        set_focus = console.set_focus
 
+        def record_focus(widget, *args, **kwargs) -> None:
+            moves.append(getattr(widget, "id", None))
+            set_focus(widget, *args, **kwargs)
+
+        monkeypatch.setattr(console, "set_focus", record_focus)
+
+        with _ScreenActionSpy() as spy:
+            # Capitals and "y", the Trace binding: neither may change or act.
+            await pilot.press("K", "a", "y")
+            await _wait_for_results(pilot, console, "Kay")
+            assert list(tree.workspace_nodes) == ["w1"]
+            _assert_typing_in(console, "Kay")
+
+            await pilot.press("a", "k")
+            _assert_typing_in(console, "Kayak")
+            await _wait_for_results(pilot, console, "Kayak")
+
+        _assert_typing_in(console, "Kayak")
+        assert console.query_one(SEARCH) is search, "a search replaced the box"
+        assert moves == []
+        assert spy.trace_opens == 0
+
+
+@pytest.mark.asyncio
+async def test_focus_returning_to_the_box_does_not_select_the_query() -> None:
+    app = _RailHarness(workspace_state=_native_workspace_tree_state())
+    async with app.run_test(size=(60, 60)) as pilot:
+        await _settle(pilot)
+        await _focus(pilot, app.screen, SEARCH)
         await pilot.press("k", "a", "y")
-        await _wait_for_results(pilot, console, "kay")
-        assert list(tree.workspace_nodes) == ["w1"]
-        _assert_typing_in(console, "kay")
-
+        await _focus(pilot, app.screen, TOGGLE)
+        await _focus(pilot, app.screen, SEARCH)
         await pilot.press("a", "k")
-        _assert_typing_in(console, "kayak")
+
+        assert app.query_one(SEARCH, Input).value == "kayak"
 
 
 @pytest.mark.asyncio

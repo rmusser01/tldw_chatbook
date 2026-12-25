@@ -1179,6 +1179,12 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
             )
         )
 
+    def action_toggle_node(self) -> None:
+        """Toggle the cursor's branch; Textual reads "no cursor" as the last row."""
+
+        if self.cursor_node is not None:
+            super().action_toggle_node()
+
     def action_select_cursor(self) -> None:
         """Activate the current row from the keyboard Enter binding."""
 
