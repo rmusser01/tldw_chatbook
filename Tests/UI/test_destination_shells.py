@@ -2743,8 +2743,8 @@ async def test_tools_hub_labels_server_first_workbench_columns(request):
 
         purpose = pane.query_one("#tools-hub-purpose", Static)
         assert (
-            "What your agents can use, what asks first, and what they did — "
-            "most people never need to change anything here." in _static_text(purpose)
+            "Connect MCP servers, choose what asks first, and enable Full agent tools."
+            in _static_text(purpose)
         )
 
 

@@ -841,6 +841,16 @@ Button.settings-category-group-toggle:focus {
     text-style: bold;
 }
 
+/* WF5 (F1): at compact heights (<=28 rows) on Tools & MCP, reclaim wrapped
+   chrome rows so the embedded MCPWorkbench tables get usable vertical space. */
+#settings-shell.settings-tools-active.settings-compact-height #settings-title,
+#settings-shell.settings-tools-active.settings-compact-height #settings-category-state-banner {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    max-height: $ds-size-1;
+    overflow: hidden;
+}
+
 /* ADR-161 task 9: the bare .settings-detail-row definition moved to
    components/_forms.tcss (documented variant of form-row; consumed on TWO
    production surfaces -- the Settings workbench and the STTS speech

@@ -147,13 +147,27 @@ def _readiness_kind(state: ReadinessState) -> str:
     return STATE_CSS_CLASSES[state].removeprefix("mcp-status-")
 
 
-def _callout_tooltip(snap: ReadinessSnapshot) -> str:
+def _plain_tooltip(text: str) -> str | Text:
+    """Return a markup-safe tooltip without leaking literal backslash escapes.
+
+    Textual's hover Tooltip parses Rich markup on plain ``str`` values, so
+    strings containing brackets (like ``[mcp].enabled = false`` or untrusted
+    labels) cannot be passed as raw strings. Conversely, ``SettingsScreen``
+    mirrors ``str(widget.tooltip)`` into its ``markup=False`` focus-help bar,
+    where ``escape_markup(...)`` leaks literal ``\\[mcp]`` backslashes. Rich
+    ``Text`` renders literally in both paths with no ``MarkupError`` and no
+    backslash escapes, while plain bracket-free strings stay ``str``.
+    """
+    return Text(text) if "[" in text or "\\" in text else text
+
+
+def _callout_tooltip(snap: ReadinessSnapshot) -> str | Text:
     """ "Open {label}." for a callout, prefixed by any technical detail the
     snapshot carries (F-050 -- e.g. the disabled built-in's config syntax,
     which no longer appears in the one-line callout label itself)."""
     technical = str((snap.detail or {}).get("technical_detail") or "").strip()
     open_line = f"Open {snap.label}."
-    return escape_markup(f"{technical} {open_line}" if technical else open_line)
+    return _plain_tooltip(f"{technical} {open_line}" if technical else open_line)
 
 
 def _count_display(value: int | None) -> str:
@@ -649,10 +663,8 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                 button.tooltip = "Select a server target first."
             else:
                 button.disabled = False
-                # Target labels are user/remote-configured -- escape before
-                # the markup-interpreting tooltip (mcp_rail.py precedent).
-                button.tooltip = (
-                    f"Adds to server: {escape_markup(self._mutation_target_label)}."
+                button.tooltip = _plain_tooltip(
+                    f"Adds to server: {self._mutation_target_label}."
                 )
         else:
             button.disabled = False
@@ -882,7 +894,7 @@ class MCPServersMode(DataTableClickSelectMixin, Vertical):
                         id="mcp-builtin-enable",
                         classes="mcp-callout mcp-optin console-action-subdued",
                         compact=True,
-                        tooltip=escape_markup(enable_tooltip),
+                        tooltip=_plain_tooltip(enable_tooltip),
                     )
                 )
             # Task 11: callouts are now actionable one-line Buttons (posting

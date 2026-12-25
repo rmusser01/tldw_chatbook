@@ -272,16 +272,33 @@ MCPAuditMode #mcp-audit-filter-bar {
     height: auto;
     min-height: 0;
 }
-MCPAuditMode #mcp-audit-filter-text,
-MCPAuditMode #mcp-audit-filter-decision-slot,
-MCPAuditMode #mcp-audit-filter-initiator-slot,
+MCPAuditMode #mcp-audit-filter-selects {
+    layout: horizontal;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+}
+MCPAuditMode #mcp-audit-filter-selects.mcp-audit-filters-stacked {
+    layout: vertical;
+}
+MCPAuditMode #mcp-audit-filter-text {
+    width: 100%;
+}
+MCPAuditMode #mcp-audit-filter-decision-slot {
+    width: 3fr;
+    height: auto;
+}
+MCPAuditMode #mcp-audit-filter-initiator-slot {
+    width: 2fr;
+    height: auto;
+}
+MCPAuditMode #mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-decision-slot,
+MCPAuditMode #mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-initiator-slot {
+    width: 100%;
+}
 MCPAuditMode #mcp-audit-filter-decision,
 MCPAuditMode #mcp-audit-filter-initiator {
     width: 100%;
-}
-MCPAuditMode #mcp-audit-filter-decision-slot,
-MCPAuditMode #mcp-audit-filter-initiator-slot {
-    height: auto;
 }
 MCPAuditMode #mcp-audit-executions-view {
     overflow-y: auto;
@@ -572,7 +589,7 @@ MCPToolsMode #mcp-tools-filter-bar {
 MCPToolsMode #mcp-tools-local-config {
     height: auto;
     min-height: 0;
-    padding: 0 1 1 1;
+    padding: 0 1;
     background: $surface;
 }
 MCPToolsMode #mcp-tools-workspace-row {

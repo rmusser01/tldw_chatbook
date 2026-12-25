@@ -287,7 +287,7 @@ class TabNavigationProvider(Provider):
         TAB_WATCHLISTS_COLLECTIONS: "Open Watchlists for monitored sources, runs, alerts, and recovery",
         TAB_SCHEDULES: "Open Schedules for run timing, triggers, pauses, retries, and recovery",
         TAB_WORKFLOWS: "Open Workflows for reusable procedures, dry-runs, and outputs",
-        TAB_MCP: "Open Settings → Tools & MCP for servers, tools, permissions, and audit",
+        TAB_MCP: "Open Settings → Tools & MCP for servers, tools, permissions, and history",
         TAB_ACP: "Open ACP for agents, sessions, runtimes, diffs, and terminals",
         TAB_SKILLS: "Open Skills for Agent Skills discovery, validation, and attachments",
         TAB_SETTINGS: "Open global preferences, appearance, storage, and app behavior",
@@ -347,7 +347,7 @@ class TabNavigationProvider(Provider):
         (
             TAB_MCP,
             "Tab Navigation: Switch to Tools & MCP",
-            "Open Settings → Tools & MCP for servers, tools, permissions, and audit",
+            "Open Settings → Tools & MCP for servers, tools, permissions, and history",
         ),
     )
 
