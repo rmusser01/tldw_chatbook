@@ -7,11 +7,13 @@ and natural Preparing/input frames are covered by separate integration controls.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
 import pytest_asyncio
 
+from Tests.Chat.test_console_automatic_library_preparation import _preparation
 from Tests.Chat.test_console_received_custody import (
     _attachment,
     _retire,
@@ -22,6 +24,10 @@ from Tests.Chat.test_console_received_custody import (
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_configuration_preparation import (
     ConsoleTurnCaptureSelection,
+)
+from tldw_chatbook.Chat.console_turn_preparation import (
+    ConsolePreparationPauseKind,
+    ConsoleTurnPreparationState,
 )
 from Tests.Chat.console_controller_factory import bind_runtime_app
 
@@ -205,3 +211,113 @@ async def test_received_early_failure_releases_exact_native_user_proof(
     assert store.received_turn_for_session(session.id) is None
     assert id(proof) not in recovery._proofs
     assert id(proof) not in recovery._accepted_proofs
+
+
+def _pause(case, kind):
+    """Leave a paused send holding the conversation's admission slot."""
+    _runtime, store, session, _request = case
+    paused = _preparation(
+        session_id=session.id,
+        state=ConsoleTurnPreparationState.PAUSED,
+        pause_kind=kind,
+    )
+    store._preparations_by_session[session.id] = paused
+    store._preparations_by_id[paused.preparation_id] = paused
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        ConsolePreparationPauseKind.TRACE_CALL,
+        ConsolePreparationPauseKind.TRACE_PROVENANCE,
+    ],
+)
+async def test_a_send_behind_a_trace_card_moves_to_the_shelf_once(intent_case, kind):
+    """TASK-33621.56: the message and its attachment leave the composer together,
+    Restore gives both back, and a second message is never hidden behind it."""
+    from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
+
+    runtime, store, session, request = intent_case
+    attachment = _attachment("sent-behind-a-paused-send")
+    assert store.add_pending_attachment(session.id, attachment)
+    _pause(intent_case, kind)
+
+    with pytest.raises(ConsoleLastSendBlockedError, match="Last send is blocked"):
+        runtime.accept_received_intent(_intent(intent_case))
+
+    (entry,) = runtime.recoveries_for_session(session.id)
+    assert entry.draft == request.draft and entry.attachments == (attachment,)
+    assert entry.reason == "Last send is blocked; resolve it first."
+    assert store.session_draft(session.id) == ""
+    assert store.pending_attachments(session.id) == []
+
+    store.set_session_draft(session.id, "a third message")
+    with pytest.raises(ConsoleLastSendBlockedError):
+        runtime.accept_received_intent(_intent(intent_case, turn_id="third"))
+    assert runtime.recoveries_for_session(session.id) == (entry,)
+    assert store.session_draft(session.id) == "a third message"
+
+    store.set_session_draft(session.id, "")
+    runtime.restore_turn_recovery(entry.turn_id)
+    assert store.session_draft(session.id) == request.draft
+    assert store.pending_attachments(session.id) == [attachment]
+    assert runtime.recoveries_for_session(session.id) == ()
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        kind
+        for kind in ConsolePreparationPauseKind
+        if kind
+        not in {
+            ConsolePreparationPauseKind.TRACE_CALL,
+            ConsolePreparationPauseKind.TRACE_PROVENANCE,
+        }
+    ],
+)
+async def test_a_send_behind_any_other_pause_stays_in_the_composer(intent_case, kind):
+    """TASK-33621.56: there the composer may still show the paused send's own
+    text, so shelving it would offer that message a second time."""
+    from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
+
+    runtime, store, session, request = intent_case
+    _pause(intent_case, kind)
+
+    with pytest.raises(ConsoleLastSendBlockedError):
+        runtime.accept_received_intent(_intent(intent_case))
+
+    assert runtime.recoveries_for_session(session.id) == ()
+    assert store.session_draft(session.id) == request.draft
+
+
+async def test_a_draft_edited_since_the_press_is_not_shelved(intent_case):
+    """TASK-33621.56: nothing typed after the press may be lost or split."""
+    from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
+
+    runtime, store, session, _request = intent_case
+    attachment = _attachment("still-staged")
+    assert store.add_pending_attachment(session.id, attachment)
+    _pause(intent_case, ConsolePreparationPauseKind.TRACE_PROVENANCE)
+    intent = _intent(intent_case)
+    intent = replace(intent, _pressed_inputs=intent.inputs)
+    store.set_session_draft(session.id, "edited after the press")
+
+    with pytest.raises(ConsoleLastSendBlockedError):
+        runtime.accept_received_intent(intent)
+
+    assert runtime.recoveries_for_session(session.id) == ()
+    assert store.session_draft(session.id) == "edited after the press"
+    assert store.pending_attachments(session.id) == [attachment]
+
+
+async def test_the_ordinary_route_says_the_last_send_is_blocked_too(intent_case):
+    """TASK-33621.56: its raw text was "... already has an admission owner."."""
+    from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
+
+    runtime, store, session, request = intent_case
+    _pause(intent_case, ConsolePreparationPauseKind.RETRIEVAL)
+
+    with pytest.raises(ConsoleLastSendBlockedError):
+        runtime.accept_turn(request)
+    assert store.session_draft(session.id) == request.draft

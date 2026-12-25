@@ -24,13 +24,21 @@ Card-owned pauses (TASK-33621.18): a capture pause has no shelf entry of its
 own to offer -- only its card ends it. Its unsent turn is recorded already
 held, and the card settles it the same way.
 
-Imported lazily: when a custodied send is refused, and when a paused turn is
-released or acted on -- never at boot.
+Sends behind a paused one (TASK-33621.56): the paused preparation holds the
+conversation's one admission slot, so the next send is refused before it has a
+turn. Behind a trace card, whose own message already left the composer, that
+next message moves to the shelf; behind any other pause it stays in the
+composer. Either way the refusal says the last send is blocked.
+
+Imported lazily: when a send is refused, and when a paused turn is released or
+acted on -- never at boot.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+from loguru import logger
 
 from tldw_chatbook.Chat.console_turn_preparation import (
     CARD_OWNED_PAUSES,
@@ -46,6 +54,90 @@ TRACE_CARD_PAUSES = frozenset(
         ConsolePreparationPauseKind.TRACE_PROVENANCE,
     }
 )
+
+#: What the shelf says about a send refused behind a paused one; the same words
+#: as the controller's own refusal (``_submit_draft_body``).
+LAST_SEND_BLOCKED_REASON = "Last send is blocked; resolve it first."
+
+
+class ConsoleLastSendBlockedError(RuntimeError):
+    """A send refused because a paused send holds its conversation."""
+
+    def __init__(self) -> None:
+        super().__init__(f"{LAST_SEND_BLOCKED_REASON} Use the buttons on its card.")
+
+
+def slot_refusal(store: Any, session_id: str, fallback: str) -> RuntimeError:
+    """Say why a conversation's admission slot could not be claimed.
+
+    Args:
+        store: The Console chat store that refused the claim.
+        session_id: The refused send's session.
+        fallback: The copy when no paused send holds the slot.
+
+    Returns:
+        The refusal to raise: `ConsoleLastSendBlockedError` behind a paused
+        send, else a RuntimeError carrying ``fallback``.
+    """
+    current = store.preparation_for_session(session_id)
+    if getattr(current, "state", None) is ConsoleTurnPreparationState.PAUSED:
+        return ConsoleLastSendBlockedError()
+    return RuntimeError(fallback)
+
+
+def shelve_send_behind_trace_card(runtime: Any, store: Any, intent: Any) -> bool:
+    """Move a composer send refused behind a trace card onto the shelf.
+
+    Only a trace card's own message is known to have left the composer (its
+    turn is saved), so only there is this one certainly another message. The
+    shelf shows its oldest entry, so a message that would sit unseen behind
+    one stays in the composer, as does a draft edited since the press.
+
+    Args:
+        runtime: The Console runtime owning the unsent-turn shelf.
+        store: The Console chat store.
+        intent: The refused `ConsoleReceivedTurnIntent`.
+
+    Returns:
+        True when the message and its attachments moved to the shelf.
+    """
+    inputs, session_id = intent.inputs, intent.session_id
+    current = store.preparation_for_session(session_id)
+    if (
+        inputs.input_origin != "composer"
+        or getattr(current, "state", None) is not ConsoleTurnPreparationState.PAUSED
+        or current.pause_kind not in TRACE_CARD_PAUSES
+        or runtime.recoveries_for_session(session_id)
+    ):
+        return False
+    from .console_runtime import _ConsoleTurnCustodyInputs, _ConsoleTurnCustodyRecord
+    from .console_turn_context import ConsoleTurnCustodyRequest
+
+    attachments = store.transfer_pending_attachments_to_turn(
+        session_id, intent.turn_id, inputs._attachment_ids
+    )
+    if not store.commit_session_input_draft(inputs):
+        store.restore_transferred_pending_attachments(session_id, attachments)
+        return False
+    record = _ConsoleTurnCustodyRecord(
+        turn_id=intent.turn_id,
+        session_id=session_id,
+        # Never submitted: the shelf entry reads its ids and draft only.
+        request=ConsoleTurnCustodyRequest(
+            intent.turn_id, session_id, inputs.draft, configuration=None
+        ),
+        inputs=_ConsoleTurnCustodyInputs(attachments=attachments),
+        store=store,
+        received_intent=intent,
+    )
+    runtime._record_turn_recovery(record, reason=LAST_SEND_BLOCKED_REASON)
+    try:
+        runtime._project_received_input(record, draft_committed=True)
+    except Exception as error:  # noqa: BLE001 - the shelf already holds the message.
+        logger.debug(
+            "Shelved send projection failed (exception_type={})", type(error).__name__
+        )
+    return True
 
 
 def shelf_releasable(preparation: Any, preparation_id: str) -> bool:

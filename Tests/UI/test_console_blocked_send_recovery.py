@@ -478,6 +478,75 @@ async def test_provenance_failure_is_visible_everywhere_the_turn_is_shown(
 
 
 @pytest.mark.asyncio
+async def test_enter_behind_a_blocked_send_shelves_the_message_until_it_is_resolved(
+    tmp_path, monkeypatch
+):
+    """TASK-33621.56: Enter said "Draft or chat changed; Send again.", for good.
+
+    The message leaves the composer for the shelf, the shelf paints by itself,
+    and once the card has settled the blocked send, Restore and Enter send it.
+    """
+    admission = _block_provenance_admission(monkeypatch)
+    async with _mounted_console(tmp_path, monkeypatch, (160, 52)) as h:
+        await _send(h, "Hello")
+        notices: list[str] = []
+        notify = h.console.app_instance.notify
+        monkeypatch.setattr(
+            h.console.app_instance,
+            "notify",
+            lambda message, *a, **k: notices.append(str(message))
+            or notify(message, *a, **k),
+        )
+        composer = h.console._console_composer_or_none()
+        summary = h.console.query_one("#console-prompt-queue-summary", Static)
+
+        async def press_enter(text: str) -> None:
+            composer.load_draft(text)
+            h.console._focus_console_composer_if_needed(force=True)
+            await h.pilot.pause(0.2)
+            await h.pilot.press("enter")
+
+        await press_enter("Second")
+        await _until(h.pilot, lambda: summary.region.width > 0, timeout=30.0)
+        assert (
+            str(summary.render()) == "Not sent: Last send is blocked; resolve it first"
+        )
+        await _until(h.pilot, lambda: composer.draft_text() == "", timeout=30.0)
+        blocked = (
+            "Last send is blocked; resolve it first. Use the buttons on its card."
+        )
+        assert notices == [blocked]
+
+        # The shelf shows one message, so the next one stays where it is seen.
+        await press_enter("Third")
+        await _until(h.pilot, lambda: notices == [blocked] * 2, timeout=30.0)
+        assert composer.draft_text() == "Third"
+        assert h.calls == []
+
+        admission.blocked = False
+        composer.load_draft("")
+        await h.pilot.pause(0.3)
+        h.console.query_one("#console-trace-cancel", Button).press()
+        callout = h.console.query_one(TraceCallRecoveryCallout)
+        await _until(h.pilot, lambda: not callout.display, timeout=30.0)
+        await _settle_workers(h)
+        composer.load_draft("")  # Cancel gave the first message back.
+        await h.pilot.pause(0.3)
+        h.console.query_one("#console-prompt-queue-manage", Button).press()
+        await _until(
+            h.pilot, lambda: composer.draft_text() == "Second", timeout=30.0
+        )
+        h.console._focus_console_composer_if_needed(force=True)
+        await h.pilot.press("enter")
+        await _until(h.pilot, lambda: len(h.calls) == 1, timeout=30.0)
+        await _until_completed(h)
+        assert _assistant_texts(h) == [REPLY]
+        assert not h.console._console_runtime().recoveries_for_session(
+            h.store.active_session_id
+        )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("action", ["retry", "send-without", "cancel"])
 async def test_provenance_failure_recovery_actions_work(tmp_path, monkeypatch, action):
     admission = _block_provenance_admission(monkeypatch)
