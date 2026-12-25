@@ -2555,7 +2555,8 @@ PersonasDictionaryDetailWidget {
     height: 1fr;
     min-height: 0;
 }
-PersonasDictionaryDetailWidget #personas-dict-entries-scroll {
+PersonasDictionaryDetailWidget #personas-dict-entries-scroll,
+PersonasDictionaryDetailWidget #personas-dict-settings-scroll {
     height: 1fr;
 }
 PersonasDictionaryDetailWidget #personas-dict-entries-table {
@@ -2564,6 +2565,35 @@ PersonasDictionaryDetailWidget #personas-dict-entries-table {
 }
 PersonasDictionaryDetailWidget .personas-dict-form-row {
     height: auto;
+    align-vertical: middle;
+}
+PersonasDictionaryDetailWidget .personas-dict-form-row Static {
+    width: auto;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-dict-form-row Input,
+PersonasDictionaryDetailWidget .personas-dict-form-row Select {
+    width: 1fr;
+    min-width: 5;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-dict-form-row Switch {
+    width: auto;
+    height: 1;
+    border: none;
+    padding: 0;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-dict-form-row Button {
+    width: auto;
+    min-width: 0;
+    padding: 0 1;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-dict-field-label {
+    width: auto;
+    height: 1;
+    color: $text-muted;
 }
 PersonasDictionaryDetailWidget #personas-dict-entry-replacement,
 PersonasDictionaryDetailWidget #personas-dict-description {
@@ -2597,6 +2627,17 @@ PersonasDictionaryDetailWidget #personas-dict-attachments-table {
 PersonasDictionaryTryItWidget {
     height: auto;
     max-height: 60%;
+}
+PersonasDictionaryTryItWidget #personas-dict-tryit-toggle {
+    width: 100%;
+    min-width: 0;
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+    border: none;
+}
+PersonasDictionaryTryItWidget #personas-dict-tryit-body {
+    height: auto;
 }
 PersonasDictionaryTryItWidget #personas-dict-tryit-sample {
     height: 4;
@@ -2731,7 +2772,8 @@ PersonasLoreDetailWidget {
     height: 1fr;
     min-height: 0;
 }
-PersonasLoreDetailWidget #personas-lore-entries-scroll {
+PersonasLoreDetailWidget #personas-lore-entries-scroll,
+PersonasLoreDetailWidget #personas-lore-settings-scroll {
     height: 1fr;
 }
 PersonasLoreDetailWidget #personas-lore-entries-table {
@@ -2740,6 +2782,35 @@ PersonasLoreDetailWidget #personas-lore-entries-table {
 }
 PersonasLoreDetailWidget .personas-lore-form-row {
     height: auto;
+    align-vertical: middle;
+}
+PersonasLoreDetailWidget .personas-lore-form-row Static {
+    width: auto;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-lore-form-row Input,
+PersonasLoreDetailWidget .personas-lore-form-row Select {
+    width: 1fr;
+    min-width: 5;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-lore-form-row Switch {
+    width: auto;
+    height: 1;
+    border: none;
+    padding: 0;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-lore-form-row Button {
+    width: auto;
+    min-width: 0;
+    padding: 0 1;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-lore-field-label {
+    width: auto;
+    height: 1;
+    color: $text-muted;
 }
 PersonasLoreDetailWidget #personas-lore-entry-content,
 PersonasLoreDetailWidget #personas-lore-description {
@@ -2759,11 +2830,19 @@ PersonasLoreTryItWidget {
     height: auto;
     max-height: 60%;
 }
+PersonasLoreTryItWidget #personas-lore-tryit-toggle {
+    width: 100%;
+    min-width: 0;
+    height: 1;
+    min-height: 1;
+    padding: 0 1;
+    border: none;
+}
+PersonasLoreTryItWidget #personas-lore-tryit-body {
+    height: auto;
+}
 PersonasLoreTryItWidget #personas-lore-tryit-sample {
     height: 4;
-}
-PersonasLoreTryItWidget #personas-lore-tryit-pull-history-row {
-    height: auto;
 }
 PersonasLoreTryItWidget #personas-lore-tryit-status {
     height: 1;

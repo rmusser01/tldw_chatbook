@@ -59,6 +59,9 @@ def word_diff(original: str, processed: str) -> tuple[Text, Text]:
     return left, right
 
 
+DICT_TRYIT_TOGGLE_LABEL = "Try it — substitution preview"
+
+
 class DictionaryTryItRunRequested(Message):
     def __init__(self, text: str) -> None:
         super().__init__()
@@ -76,6 +79,17 @@ class PersonasDictionaryTryItWidget(Vertical):
     PersonasDictionaryTryItWidget {
         height: auto;
         max-height: 60%;
+    }
+    PersonasDictionaryTryItWidget #personas-dict-tryit-toggle {
+        width: 100%;
+        min-width: 0;
+        height: 1;
+        min-height: 1;
+        padding: 0 1;
+        border: none;
+    }
+    PersonasDictionaryTryItWidget #personas-dict-tryit-body {
+        height: auto;
     }
     PersonasDictionaryTryItWidget #personas-dict-tryit-sample {
         height: 4;
@@ -103,22 +117,57 @@ class PersonasDictionaryTryItWidget(Vertical):
     """
 
     def compose(self) -> ComposeResult:
-        yield Static("Try it — substitution preview", markup=False)
-        yield TextArea(id="personas-dict-tryit-sample")
         yield Button(
-            "Run preview",
-            id="personas-dict-tryit-run",
-            classes="console-action-secondary",
-            disabled=True,
-            tooltip="Run the selected dictionary against the sample text (Ctrl+Enter).",
+            f"▸ {DICT_TRYIT_TOGGLE_LABEL}",
+            id="personas-dict-tryit-toggle",
+            classes="console-action-subdued",
+            tooltip="Expand or collapse the dictionary substitution preview.",
         )
-        yield Static("", id="personas-dict-tryit-status", markup=False)
-        yield Static("", id="personas-dict-tryit-original")
-        yield Static("", id="personas-dict-tryit-processed")
-        yield Static("", id="personas-dict-tryit-summary", markup=False)
-        with Vertical(id="personas-dict-tryit-details"):
-            yield Static("", id="personas-dict-tryit-fired")
-            yield Static("", id="personas-dict-tryit-nearmiss")
+        with Vertical(id="personas-dict-tryit-body"):
+            yield TextArea(id="personas-dict-tryit-sample")
+            yield Button(
+                "Run preview",
+                id="personas-dict-tryit-run",
+                classes="console-action-secondary",
+                disabled=True,
+                tooltip="Run the selected dictionary against the sample text (Ctrl+Enter).",
+            )
+            yield Static("", id="personas-dict-tryit-status", markup=False)
+            yield Static("", id="personas-dict-tryit-original")
+            yield Static("", id="personas-dict-tryit-processed")
+            yield Static("", id="personas-dict-tryit-summary", markup=False)
+            with Vertical(id="personas-dict-tryit-details"):
+                yield Static("", id="personas-dict-tryit-fired")
+                yield Static("", id="personas-dict-tryit-nearmiss")
+
+    def on_mount(self) -> None:
+        self.query_one("#personas-dict-tryit-body").display = False
+
+    def expand(self) -> None:
+        """Show the collapsible preview body."""
+        self.query_one("#personas-dict-tryit-body").display = True
+        self.query_one(
+            "#personas-dict-tryit-toggle", Button
+        ).label = f"▾ {DICT_TRYIT_TOGGLE_LABEL}"
+
+    def collapse(self) -> None:
+        """Hide the collapsible preview body, handing focus back to the toggle if needed."""
+        body = self.query_one("#personas-dict-tryit-body")
+        focused = self.app.focused if self.is_attached else None
+        had_focus = focused is not None and (focused is body or body in focused.ancestors)
+        body.display = False
+        toggle = self.query_one("#personas-dict-tryit-toggle", Button)
+        toggle.label = f"▸ {DICT_TRYIT_TOGGLE_LABEL}"
+        if had_focus:
+            toggle.focus()
+
+    @on(Button.Pressed, "#personas-dict-tryit-toggle")
+    def _handle_toggle(self, event: Button.Pressed) -> None:
+        event.stop()
+        if self.query_one("#personas-dict-tryit-body").display:
+            self.collapse()
+        else:
+            self.expand()
 
     def set_ready(self, ready: bool, hint: str = "") -> None:
         self.query_one("#personas-dict-tryit-run", Button).disabled = not ready

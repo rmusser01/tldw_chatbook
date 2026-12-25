@@ -577,6 +577,11 @@ class PersonaProfileEditorWidget(Container):
             )
         return findings
 
+    _VALIDATION_FIELD_LABELS: dict[str, str] = {
+        "personas-editor-name": "Name",
+        "personas-editor-character-portrait": "Portrait character",
+    }
+
     def _validated_field_ids(self) -> set[str]:
         """Field ids ``validate()`` can flag at ``error`` level."""
         return {"personas-editor-name", "personas-editor-character-portrait"}
@@ -608,7 +613,12 @@ class PersonaProfileEditorWidget(Container):
         for fid in self._validated_field_ids():
             row = self.query_one(f"#{fid}").parent
             row.set_class(fid in invalid_ids, self._FIELD_ERROR_CLASS)
-        self.show_validation(tuple(f"{fid}: {msg}" for fid, msg, _level in findings))
+        self.show_validation(
+            tuple(
+                f"{self._VALIDATION_FIELD_LABELS.get(fid, fid)}: {msg}"
+                for fid, msg, _level in findings
+            )
+        )
         return findings
 
     def _schedule_validation(self) -> None:

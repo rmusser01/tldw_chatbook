@@ -95,7 +95,8 @@ class PersonasLoreDetailWidget(Vertical):
         height: 1fr;
         min-height: 0;
     }
-    PersonasLoreDetailWidget #personas-lore-entries-scroll {
+    PersonasLoreDetailWidget #personas-lore-entries-scroll,
+    PersonasLoreDetailWidget #personas-lore-settings-scroll {
         height: 1fr;
     }
     PersonasLoreDetailWidget #personas-lore-entries-table {
@@ -104,6 +105,35 @@ class PersonasLoreDetailWidget(Vertical):
     }
     PersonasLoreDetailWidget .personas-lore-form-row {
         height: auto;
+        align-vertical: middle;
+    }
+    PersonasLoreDetailWidget .personas-lore-form-row Static {
+        width: auto;
+        margin-right: 1;
+    }
+    PersonasLoreDetailWidget .personas-lore-form-row Input,
+    PersonasLoreDetailWidget .personas-lore-form-row Select {
+        width: 1fr;
+        min-width: 5;
+        margin-right: 1;
+    }
+    PersonasLoreDetailWidget .personas-lore-form-row Switch {
+        width: auto;
+        height: 1;
+        border: none;
+        padding: 0;
+        margin-right: 1;
+    }
+    PersonasLoreDetailWidget .personas-lore-form-row Button {
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        margin-right: 1;
+    }
+    PersonasLoreDetailWidget .personas-lore-field-label {
+        width: auto;
+        height: 1;
+        color: $text-muted;
     }
     PersonasLoreDetailWidget #personas-lore-entry-content,
     PersonasLoreDetailWidget #personas-lore-description {
@@ -143,39 +173,46 @@ class PersonasLoreDetailWidget(Vertical):
                 with VerticalScroll(id="personas-lore-entries-scroll"):
                     yield DataTable(id="personas-lore-entries-table", cursor_type="row")
                     with Horizontal(classes="personas-lore-form-row"):
+                        yield Static("Keys", markup=False)
                         yield Input(
                             placeholder="Keys (comma-separated)",
                             id="personas-lore-entry-keys",
                         )
+                    with Horizontal(classes="personas-lore-form-row"):
                         yield Select(
                             [(label, value) for value, label in POSITIONS],
                             id="personas-lore-entry-position",
                             value="before_char",
                             allow_blank=False,
                         )
+                        yield Static("Pri", markup=False)
                         yield Input(
                             placeholder="Priority",
                             id="personas-lore-entry-priority",
                             value="0",
                         )
+                    with Horizontal(classes="personas-lore-form-row"):
+                        yield Static("Enabled", markup=False)
                         yield Switch(
                             value=True,
                             id="personas-lore-entry-enabled",
                             tooltip="Entry enabled",
                         )
+                        yield Static("Selective", markup=False)
+                        yield Switch(value=False, id="personas-lore-entry-selective")
                     with Horizontal(classes="personas-lore-form-row"):
                         yield Static("Case-sensitive", markup=False)
                         yield Switch(
                             value=False, id="personas-lore-entry-case-sensitive"
                         )
-                        yield Static("Selective", markup=False)
-                        yield Switch(value=False, id="personas-lore-entry-selective")
-                    with Horizontal(classes="personas-lore-form-row"):
                         yield Static("Regex", markup=False)
                         yield Switch(value=False, id="personas-lore-entry-regex")
                     yield Input(
                         placeholder="Secondary keys (comma-separated)",
                         id="personas-lore-entry-secondary-keys",
+                    )
+                    yield Static(
+                        "Content", classes="personas-lore-field-label", markup=False
                     )
                     yield TextArea(id="personas-lore-entry-content")
                     with Horizontal(classes="personas-lore-form-row"):
@@ -205,32 +242,50 @@ class PersonasLoreDetailWidget(Vertical):
                             classes="console-action-secondary",
                         )
             with TabPane("Settings", id="personas-lore-tab-settings"):
-                yield Input(placeholder="Name", id="personas-lore-name")
-                yield TextArea(id="personas-lore-description")
-                yield Input(
-                    placeholder="Scan depth", id="personas-lore-scan-depth", value="3"
-                )
-                yield Input(
-                    placeholder="Token budget",
-                    id="personas-lore-token-budget",
-                    value="500",
-                )
-                with Horizontal(classes="personas-lore-form-row"):
-                    yield Static("Recursive scanning", markup=False)
-                    yield Switch(value=False, id="personas-lore-recursive")
-                with Horizontal(classes="personas-lore-form-row"):
-                    yield Static("Enabled", markup=False)
-                    yield Switch(value=True, id="personas-lore-enabled")
-                yield Button(
-                    "Save settings",
-                    id="personas-lore-settings-save",
-                    classes="console-action-secondary",
-                )
-                yield Button(
-                    "Export",
-                    id="personas-lore-export",
-                    classes="console-action-secondary",
-                )
+                with VerticalScroll(id="personas-lore-settings-scroll"):
+                    yield Static(
+                        "Name", classes="personas-lore-field-label", markup=False
+                    )
+                    yield Input(placeholder="Name", id="personas-lore-name")
+                    yield Static(
+                        "Description", classes="personas-lore-field-label", markup=False
+                    )
+                    yield TextArea(id="personas-lore-description")
+                    yield Static(
+                        "Scan depth", classes="personas-lore-field-label", markup=False
+                    )
+                    yield Input(
+                        placeholder="Scan depth",
+                        id="personas-lore-scan-depth",
+                        value="3",
+                    )
+                    yield Static(
+                        "Token budget",
+                        classes="personas-lore-field-label",
+                        markup=False,
+                    )
+                    yield Input(
+                        placeholder="Token budget",
+                        id="personas-lore-token-budget",
+                        value="500",
+                    )
+                    with Horizontal(classes="personas-lore-form-row"):
+                        yield Static("Recursive scanning", markup=False)
+                        yield Switch(value=False, id="personas-lore-recursive")
+                    with Horizontal(classes="personas-lore-form-row"):
+                        yield Static("Enabled", markup=False)
+                        yield Switch(value=True, id="personas-lore-enabled")
+                    with Horizontal(classes="personas-lore-form-row"):
+                        yield Button(
+                            "Save settings",
+                            id="personas-lore-settings-save",
+                            classes="console-action-secondary",
+                        )
+                        yield Button(
+                            "Export",
+                            id="personas-lore-export",
+                            classes="console-action-secondary",
+                        )
             with TabPane("Attachments", id="personas-lore-tab-attachments"):
                 yield Static(
                     "Not attached to any conversation yet.",
