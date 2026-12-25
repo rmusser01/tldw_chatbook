@@ -181,7 +181,7 @@ class ReviewDialog(DetailDialog):
 
         def live():
             return (
-                self.is_mounted
+                self.is_attached
                 and self.app.screen is self
                 and session.current()
                 and generation == self.generation
@@ -202,12 +202,12 @@ class ReviewDialog(DetailDialog):
             self._message(working)
             if action == "load":
                 rows = await run_db_off_loop(db, rank, db, session.source)
-                if self.is_mounted and session.current():
+                if self.is_attached and session.current():
                     self.query_one("#review-papers", SelectionList).add_options(
                         [(Text(f"#{r.item_id} {r.title}"), r.item_id) for r in rows]
                     )
                 workspaces = await session.workspaces()
-                if self.is_mounted and session.current():
+                if self.is_attached and session.current():
                     self.query_one("#review-workspace", Select).set_options(
                         [(Text(w.name), w.ref) for w in workspaces]
                     )
@@ -218,7 +218,7 @@ class ReviewDialog(DetailDialog):
             elif action == "catalog":
                 sources = await session.catalog(ref)
                 if (
-                    self.is_mounted
+                    self.is_attached
                     and session.current()
                     and ref == self.query_one("#review-workspace", Select).value
                 ):
@@ -297,18 +297,18 @@ class ReviewDialog(DetailDialog):
                     return
                 saved = await radar_synthesis.accept(session, self.draft, chosen)
                 # The note is written. Report it even under a quit prompt.
-                if self.is_mounted:
+                if self.is_attached:
                     self._clear()
                     self._message(f"Saved selected additions · note v{saved.version}.")
         except (ValueError, ResearchNoteConflictError):
-            if self.is_mounted:
+            if self.is_attached:
                 self._clear()
                 self._show_pair(None)
                 self._message(
                     "Check selection or changed note and evidence. Review again."
                 )
         except Exception:  # noqa: BLE001 - never surface private content or policy details
-            if self.is_mounted:
+            if self.is_attached:
                 self._clear()
                 self._show_pair(None)
                 self._message(
@@ -319,7 +319,7 @@ class ReviewDialog(DetailDialog):
 
     def _settle(self, action, working) -> None:
         # A replacement action owns the status line once it has started.
-        if not self.is_mounted or self._review_worker is not get_current_worker():
+        if not self.is_attached or self._review_worker is not get_current_worker():
             return
         if working and self._status == working:
             self._message("")

@@ -70,12 +70,15 @@ Not changed:
 
 Checked on 2026-12-23, rebased on dev `e476f17315`: the Radar, layer, size-limit and startup-import tests pass, as do the repository preflight checks, Ruff and mypy. The briefing and file picker tests passed before that rebase. The machine ran at load 120, so five Radar dialog tests needed longer waits, with their assertions unchanged. Two tests fail the same way on a clean copy of dev: `test_destination_action_buttons_explain_their_outcome[watchlists_collections]` and, in this local setup, `test_confirm_coalesces_recent_and_last_dir_into_one_write`.
 
-Rebased again on 2026-12-25, on dev `7c141bbab4`. The Subscriptions migrations moved to dev's `Backup_Recovery/sqlite_adapters.py`, and the `scan` switch now passes through `_check_details`. Dev had made the same `PruneSafeSelect` move, so its version is used. A review of the rebased branch found two problems, both fixed with a regression that fails on the old code:
+Rebased again on 2026-12-25, on dev `7c141bbab4`. The Subscriptions migrations moved to dev's `Backup_Recovery/sqlite_adapters.py`, and the `scan` switch now passes through `_check_details`. Dev had made the same `PruneSafeSelect` move, so its version is used. A review of the rebased branch found three problems, all fixed with a regression that fails on the old code:
 
 - **Emergency stop:** `/emergency-stop` did not hold paper analysis, so its paid calls went on once a minute. The queue now checks the stop before it claims a paper and again just before the charge, and the summary names it.
 - **Backups:** listing a workspace's Library sources kept a database lease on a pool thread, which dev's backup admission waits for. It now uses `call_research_local`, as dev's workspace adapter does.
+- **Closing the Library review:** closing it while it was working crashed the app, because Textual keeps `is_mounted` true after a screen is removed. The Radar dialogs now check `is_attached`.
 
-On this base, 28 `Tests/Subscriptions` tests and `test_successful_retry_refreshes_rows_and_drops_cta` also fail on a clean copy of dev.
+Six Radar offloads gained rows in dev's store offload census. Five use the Subscriptions database, whose helper closes its own connection, and one ranks text in memory.
+
+On this base, 28 `Tests/Subscriptions` tests and `test_successful_retry_refreshes_rows_and_drops_cta`, `test_confirm_coalesces_recent_and_last_dir_into_one_write` and `test_mounted_app_drives_console_approvals_receipts_and_navigation` also fail on a clean copy of dev.
 <!-- SECTION:NOTES:END -->
 
 ## Renumbering provenance
