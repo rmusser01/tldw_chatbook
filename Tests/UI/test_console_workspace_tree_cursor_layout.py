@@ -128,8 +128,10 @@ async def _console_with_probe_tree(host, pilot):
 
     console = host.screen_stack[-1]
     await _wait_for_selector(console, pilot, "#console-workspace-tree")
-    # 0.2 s after mounting, the Console moves focus out of a collapsed section
-    # and into the composer. Let that happen before the tree is focused below.
+    # 0.2 s after its first sync, the Console moves focus out of a collapsed
+    # section and into the composer. Let that happen before the tree is focused
+    # below: quiet needs the credential poll armed right after that timer, and
+    # its two polls drain the screen's queue.
     await _wait_for_console_quiet(pilot, console)
     tree = console.query_one("#console-workspace-tree", ConsoleWorkspaceTree)
     rail = console.query_one("#console-left-rail", ConsoleLeftRail)
