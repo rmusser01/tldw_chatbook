@@ -360,10 +360,12 @@ async def test_a_stalled_attach_wait_names_what_is_pending(monkeypatch):
     host, gateway, _ = build()
     async with host.run_test(size=(160, 45)) as pilot:
         console = host.screen_stack[-1]
-        real_until = until
+        real_until, attached = until, []
 
         async def until_now(predicate, *, timeout, pending):
-            await real_until(predicate, timeout=timeout)  # Never quit mid-attach.
+            # Never quit mid-attach.
+            await real_until(predicate, timeout=timeout, pending=pending)
+            attached.append(True)
             console._console_attach_reconciled = False
             console._console_attach_reconcile_retry_exhausted = True
             await real_until(lambda: False, timeout=-1, pending=pending)
@@ -371,6 +373,7 @@ async def test_a_stalled_attach_wait_names_what_is_pending(monkeypatch):
         monkeypatch.setitem(globals(), "until", until_now)
         with pytest.raises(AssertionError) as stalled:
             await ready_console(host, pilot, gateway)
+    assert attached, stalled.value  # The real attach stalled: show why.
     for detail in (
         "attach not reconciled",
         "reconcile running=",
