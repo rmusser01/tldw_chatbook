@@ -24,7 +24,7 @@ The Watchlists Runs tab follows a selected running run by itself, but only for o
 <!-- AC:BEGIN -->
 - [x] #1 A selected run that finishes after more than a minute updates its row, detail and buttons without a refresh or a new selection.
 - [x] #2 Following stops when the run ends, the selection moves or the Runs tab closes.
-- [x] #3 The request rate never exceeds one a second and falls after the first minute.
+- [x] #3 A followed run is checked at most once a second, and less often after the first minute.
 - [x] #4 A run selected while it is still queued is followed too.
 - [x] #5 A followed run that has been deleted leaves the Runs tab instead of being asked about for as long as it stays selected.
 <!-- AC:END -->
@@ -44,11 +44,11 @@ The Watchlists Runs tab follows a selected running run by itself, but only for o
 
 **The load path needs no change.** `_load_runs_for` replaces the rows without updating the selected run, so the row could say "completed" while the detail and buttons followed the old record. That lasted only because the poll had stopped: the next successful read now corrects it.
 
-**From the code review (Claude Opus).** AC #4 and #5 were added for two of its findings. The poll started only for a "running" run, though local runs begin as "queued". A deleted run would now have been polled without end, so a "not found" answer asks for a list refresh, which already drops a missing selection. The repeated staleness check in `_refresh_running_run` became a local helper, which keeps the screen under its size limit.
+**From the code review (Claude Opus).** AC #4 and #5 were added for two of its findings. The poll started only for a "running" run, though local runs begin as "queued". A deleted run would now have been polled without end, so a "not found" answer asks for a list refresh, which already drops a missing selection. It asks once per selection: a server that answers 404 to everything would otherwise raise an error message on every tick. If that one refresh fails, the run stays until the user refreshes or selects another. The repeated staleness check in `_refresh_running_run` became a local helper, which keeps the screen under its size limit.
 
 **Not changed.** Each tick replaces a read still in flight, and `test_newer_same_run_tick_supersedes_an_older_cancellation_resistant_tick` pins that. On a server that takes longer than five seconds to answer, the run therefore stays stale until a refresh.
 
-**Verification (2026-12-24, on this branch, cut from PR 4393).** `test_a_run_is_followed_past_the_first_minute_until_it_ends` stopped at exactly 60 ticks before the fix. In the running app, on a throwaway profile, a run that finished 80 seconds after it was selected updated its row, detail and both buttons within five seconds, with no input.
+**Verification (2026-12-24, on this branch, cut from PR 4393).** `test_a_run_is_followed_past_the_first_minute_until_it_ends` stopped at exactly 60 ticks before the fix. In the running app, on a throwaway profile, a run that finished 80 seconds after it was selected updated its row, detail and both buttons within five seconds, with no input. That check included the queued and deleted-run changes, but not the later once-per-selection limit.
 
 **Files.** `runs_pane.py`, `watchlists_collections_screen.py`, `Tests/Watchlists/test_watchlists_runs_pane.py`, `Tests/UI/test_watchlists_destination_shell.py`, and a docstring in `Tests/UI/test_watchlists_run_detail.py`.
 <!-- SECTION:NOTES:END -->

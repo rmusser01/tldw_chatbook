@@ -736,6 +736,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._runs_refresh_generation = 0
         self._pending_runs_refresh_generation: int | None = None
         self._run_tick_generation = 0
+        self._missing_run_checked = -1  # selection generation already refreshed for
         self._run_selection_generation = 0
         self._run_detail_generation = 0
         # TASK-2306: the selected run's Items and Logs, mirrored here for the
@@ -4142,8 +4143,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         only the screen half leaves the pane half live, and a pane's live
         selection is not inert:
 
-        * `RunsPane.run_poll` keeps asking about the pane's selected run for
-          as long as that run is live, after the tree has moved off it.
+        * `RunsPane.run_poll` keeps ticking for the pane's selected run for as
+          long as that run is live, after the tree has moved off it.
         * `SourcesPane`'s Preview/Check-now and `RunsPane`'s Cancel/Re-run
           stay armed against the pre-move row and post messages naming a
           selection the screen believes is gone.
@@ -6286,7 +6287,10 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 f"{type(exc).__name__}"
             )
             if self._run_refresh_not_found(exc, backend) and current():
-                self._request_runs_refresh()  # deleted: let the list drop it
+                # Deleted? Let the list decide, once: a failed refresh notifies.
+                if self._missing_run_checked != selection_generation:
+                    self._missing_run_checked = selection_generation
+                    self._request_runs_refresh()
             return
         if not current():
             return
