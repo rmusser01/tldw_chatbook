@@ -8501,6 +8501,11 @@ class ConsoleChatController:
     ) -> ConsoleSubmitResult:
         """Terminally discard one trace-blocked send before adapter entry."""
 
+        from .console_store_first_persistence import (
+            publish_cancelled_turn_identity,
+            save_edits_staged_before_identity,
+        )
+
         visible_copy = (
             "Trace recovery canceled."
             if preparation.pause_kind is ConsolePreparationPauseKind.TRACE_PROVENANCE
@@ -8539,8 +8544,8 @@ class ConsoleChatController:
         ):
             try:
                 # TASK-49213: this pause comes before the session learns it is saved.
-                self.store.publish_durable_turn_identity(
-                    preparation.session_id, continuation.commit
+                publish_cancelled_turn_identity(
+                    self.store, preparation.session_id, continuation.commit
                 )
                 self.store.publish_durable_recovery_owner(
                     preparation.session_id,
@@ -8601,6 +8606,12 @@ class ConsoleChatController:
             ConsoleRunState(ConsoleRunStatus.STOPPED, visible_copy),
             session_id=preparation.session_id,
         )
+        if preparation.pause_kind is ConsolePreparationPauseKind.TRACE_PROVENANCE:
+            self._retain_maintenance_task(
+                save_edits_staged_before_identity(
+                    self.store, preparation.session_id, continuation.commit
+                )
+            )
         return self._prepared_action_refusal(None, visible_copy)
 
     @staticmethod

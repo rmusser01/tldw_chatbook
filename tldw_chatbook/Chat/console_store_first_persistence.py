@@ -364,3 +364,25 @@ def _flush_context_policy_on_first_persist(
             session.context_policy_durable_revision,
         )
     )
+
+
+def publish_cancelled_turn_identity(store, session_id: str, commit) -> None:
+    """Tell a session that its cancelled first send already saved the chat.
+
+    Publishing loads the policy the send committed, so a Library choice made
+    since then is staged again on top of it.
+    """
+    chosen = store.session_library_policy_candidate(session_id)
+    store.publish_durable_turn_identity(session_id, commit)
+    if commit.first_persist and chosen != store.session_library_policy_candidate(
+        session_id
+    ):
+        store.stage_session_library_policy(session_id, chosen)
+
+
+async def save_edits_staged_before_identity(store, session_id: str, commit) -> None:
+    """Save what was edited while the session still counted as unsaved."""
+    if store._session_or_raise(session_id).library_policy_holder.explicitly_staged:
+        await store.save_session_library_policy(session_id)
+    await store.reconcile_durable_turn_settings(session_id, commit)
+    await store.reconcile_durable_turn_roleplay_context(session_id, commit)
