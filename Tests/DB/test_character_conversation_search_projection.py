@@ -303,7 +303,7 @@ def test_keyword_search_reads_full_text_matches_before_documents(
         statements: list[str] = []
         connection.set_trace_callback(statements.append)
         try:
-            # The rail's limit: at 50 the page is planned well without the pin.
+            # The rail's limit: SQLite 3.49 plans the page badly here without the pin.
             assert service.keyword_search("lantern", limit=8).total == 1
         finally:
             connection.set_trace_callback(None)
@@ -311,14 +311,10 @@ def test_keyword_search_reads_full_text_matches_before_documents(
             text for text in statements if "character_conversation_fts MATCH" in text
         ]
         assert len(searches) == 2  # the count and the page
+        # No unpinned control: whether SQLite needs the pin depends on its version.
         for text in searches:
             plan = [row[3] for row in connection.execute("EXPLAIN QUERY PLAN " + text)]
             assert plan[0].startswith("SCAN character_conversation_fts"), plan
-            # Control: left to the planner, the documents come first.
-            free = connection.execute(
-                "EXPLAIN QUERY PLAN " + text.replace("CROSS JOIN", "JOIN")
-            ).fetchall()
-            assert not free[0][3].startswith("SCAN character_conversation_fts")
     finally:
         db.close_connection()
 

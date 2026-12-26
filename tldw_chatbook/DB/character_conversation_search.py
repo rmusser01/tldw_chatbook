@@ -500,7 +500,7 @@ class CharacterConversationSearchRepository:
     ) -> CharacterConversationPage:
         match_query = '"' + query.strip().replace('"', '""') + '"'
         # CROSS JOIN pins the full-text matches as the outer loop. Without
-        # statistics SQLite walks every indexed chat and runs one MATCH per chat.
+        # statistics some SQLite versions run one MATCH per indexed chat instead.
         with self._database.transaction() as connection:
             revision = self._revision(connection)
             generation = connection.execute(
