@@ -17,6 +17,7 @@
   - A one-shot close gated on `is_mounted` is lost if it lands between `push_screen` and mount.
   - During removal, `is_mounted` and `is_attached` stay `True` while `_pruning` is set; validate cached widget refs against pruning/recompose state, not just `is_mounted`.
   - Textual still sends `Mount` to a screen it is removing, or one caught mounting past `App._exit`, though its children were never created. Guard the lookups once, in `on_event`, for all three flags: `_pruning`, `_closing`, `App._exit` (TASK-48461).
+  - In a test, a new screen is `app.screen` before its widgets exist, so wait for `app.screen.is_mounted` as well as for its type. With only `isinstance`, one of 8 runs of a test hung at load 40. Repeating its steps showed why, in 1 of 21 rounds: `NoMatches` on the confirm button. The unanswered dialog then made leaving `run_test()` hang, so the log showed only a time limit (TASK-49543).
   - In a test, await what `remove()` returns before asserting a widget is gone: checking after one `pilot.pause()` failed 3 of 3 runs at a load average of 70 (TASK-48461).
   - A guard that drops `Mount` only hides the crash if other code still counts the widget as shown. With it, quick Speech rail presses left a blank Voice Mixer: test the view the user ends up on, not just that nothing raised (TASK-48547).
   - While a test holds a widget mid-mount, poll with `until` from `Tests/UI/removal_window.py`. `pilot.pause()` waits for the held widget too, and the test timed out after 300 s (TASK-48547).
