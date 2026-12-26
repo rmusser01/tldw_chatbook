@@ -508,10 +508,10 @@ async def test_a_reason_never_hides_that_another_device_may_run_it() -> None:
     ("result", "warning", "status"),
     [
         (None, None, "Choose an available action"),  # Declined: nothing went wrong.
-        (False, "Unlock plugins first.", "The reason is shown above"),
+        (False, "Unlock plugins first.", "If the reason above no longer applies, reload"),
     ],
 )
-async def test_an_unchanged_card_never_says_reload_when_that_cannot_help(
+async def test_an_unchanged_card_says_what_to_do_next(
     result, warning, status
 ) -> None:
     message = _message()

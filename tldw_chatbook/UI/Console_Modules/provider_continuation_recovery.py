@@ -943,7 +943,8 @@ class ProviderContinuationRecoveryCallout(Vertical):
         if self.recovery_state == starting_state and not declined:
             self.sync_recovery(starting_state)
             self.query_one("#console-continuation-status", Static).update(
-                "Recovery did not complete. The reason is shown above."
+                "Recovery did not complete. If the reason above no longer "
+                "applies, reload the conversation and try again."
                 if starting_state.explained
                 else "Recovery did not complete. Reload the conversation and try again."
             )

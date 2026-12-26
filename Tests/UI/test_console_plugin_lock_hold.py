@@ -845,23 +845,28 @@ async def test_an_edit_is_kept_as_the_draft_when_the_user_leaves_for_plugins(
         await restarted.close()
 
 
-def _hold_the_read(monkeypatch):
-    """Stop the check in its first read, before any question can open."""
-    from tldw_chatbook.Plugins import availability
-
-    read, reading, release = (
-        availability.enabled_plugins,
+def _hold(monkeypatch, module, name):
+    """Stop the check's thread at its call of ``module.name``."""
+    call, reached, release = (
+        getattr(module, name),
         threading.Event(),
         threading.Event(),
     )
 
     def held(*args):
-        reading.set()
+        reached.set()
         release.wait(20)
-        return read(*args)
+        return call(*args)
 
-    monkeypatch.setattr(availability, "enabled_plugins", held)
-    return reading, release
+    monkeypatch.setattr(module, name, held)
+    return reached, release
+
+
+def _hold_the_read(monkeypatch):
+    """Stop the check in its first read, before any question can open."""
+    from tldw_chatbook.Plugins import availability
+
+    return _hold(monkeypatch, availability, "enabled_plugins")
 
 
 def _start_with_text(console, start: str):
@@ -947,11 +952,13 @@ async def test_cancelling_the_unlock_dialog_reopens_the_edit(
         await restarted.close()
 
 
+@pytest.mark.parametrize("stage", ["loading", "reading"])
 @pytest.mark.parametrize("start", ["edit", "feedback"])
 async def test_quitting_before_the_question_opens_counts_the_text(
-    start, restarted, monkeypatch
+    start, stage, restarted, monkeypatch
 ):
     """Only the worker holds it then, so no dialog can ask about it."""
+    from tldw_chatbook.UI.Console_Modules import sent_draft
     from tldw_chatbook.UI.Console_Modules.loss_inventory import console_quit_impact
 
     service = await restarted.install()
@@ -961,10 +968,14 @@ async def test_quitting_before_the_question_opens_counts_the_text(
             console = host.screen
             runtime = console.app_instance.console_runtime
             assert not console_quit_impact(runtime).tabs
-            reading, release = _hold_the_read(monkeypatch)
+            if stage == "loading":  # The first check of a run loads its module.
+                reading, release = _hold(monkeypatch, sent_draft, "import_module")
+            else:
+                reading, release = _hold_the_read(monkeypatch)
             worker = _start_with_text(console, start)
             assert await _until(reading.is_set, 20)
-            assert [impact.has_draft for _tab, impact in console_quit_impact(runtime).tabs] == [True]
+            tabs = console_quit_impact(runtime).tabs
+            assert [impact.has_draft for _title, impact in tabs] == [True]
             release.set()
             assert await _until(lambda: _asked(host), 20)
             assert not console._console_text_on_hold

@@ -35,8 +35,10 @@ from __future__ import annotations
 
 import asyncio
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from importlib import import_module
 from typing import Any
 
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
@@ -92,6 +94,26 @@ def chat_label(store: Any, session_id: str) -> str:
     return escape_markup(label or "Untitled")
 
 
+@contextmanager
+def text_on_hold(screen: Any, session_id: str | None) -> Iterator[None]:
+    """Have the quit and close-tab warnings count text only the caller holds."""
+    held = vars(screen).setdefault("_console_text_on_hold", [])
+    held.append(session_id)
+    try:
+        yield
+    finally:
+        held.remove(session_id)
+
+
+async def plugins_answered_for_text(
+    screen: Any, session_id: str | None, unsent: str
+) -> bool | None:
+    """``plugin_lock_hold.plugins_answered`` for text only the caller holds."""
+    with text_on_hold(screen, session_id):  # The first check of a run loads it.
+        hold = await asyncio.to_thread(import_module, ".plugin_lock_hold", __package__)
+    return await hold.plugins_answered(screen, session_id, notice=None, unsent=unsent)
+
+
 async def dispatch_feedback(screen: Any, text: str) -> None:
     """Dispatch review feedback; text a refusal did not send is kept (TASK-42655).
 
@@ -104,13 +126,10 @@ async def dispatch_feedback(screen: Any, text: str) -> None:
         text: The composed feedback.
     """
     from .prompt_queue import _preparation_refusal_detail
-    from .wiring import _plugins_answered
 
     session_id = screen._ensure_console_chat_store().active_session_id
     try:  # TASK-49360
-        may_send = await _plugins_answered(
-            screen, session_id, notice=None, unsent="feedback"
-        )
+        may_send = await plugins_answered_for_text(screen, session_id, "feedback")
     except asyncio.CancelledError:  # Leaving Console before the question opened.
         keep_text(screen, text, session_id)
         raise

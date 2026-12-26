@@ -3257,13 +3257,13 @@ class ConsoleMessageController:
             return controller.store.active_session_id
 
     async def _plugins_answered(
-        self, controller: ConsoleChatController, message_id: str, **options: Any
+        self, controller: ConsoleChatController, message_id: str
     ) -> bool | None:
         """TASK-49360: a reply waits while the plugins enabled here are locked."""
         from .wiring import _plugins_answered
 
         session_id = self._message_session_id(controller, message_id)
-        return await _plugins_answered(self._screen, session_id, **options)
+        return await _plugins_answered(self._screen, session_id)
 
     async def recover_provider_continuation(
         self, action: str, message_id: str, version: int
@@ -3378,8 +3378,8 @@ class ConsoleMessageController:
 
         session_id = self._message_session_id(controller, message_id)
         try:
-            answer = await self._plugins_answered(
-                controller, message_id, notice=None, unsent="edited message"
+            answer = await sent_draft.plugins_answered_for_text(
+                self._screen, session_id, "edited message"
             )
         except asyncio.CancelledError:  # Leaving Console before the question opened.
             sent_draft.keep_text(

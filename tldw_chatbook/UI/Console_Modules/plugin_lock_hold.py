@@ -22,6 +22,7 @@ Imported by the first action that starts a reply, on a worker thread
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
 from functools import partial
 from importlib import import_module
 from typing import Any
@@ -46,7 +47,7 @@ from tldw_chatbook.Widgets.confirmation_dialog import (
     confirm_quit_discarding_edits,
 )
 
-from .sent_draft import PLUGINS_REFUSED
+from .sent_draft import PLUGINS_REFUSED, text_on_hold
 
 UNLOCK_LABEL = "Unlock…"
 OPEN_LABEL = "Open Plugins"
@@ -172,14 +173,8 @@ async def plugins_answered(
         except KeyError:
             return True  # The chat is gone; the send's own checks say so.
     # Until a question is open to say so, the quit and close-tab warnings count this.
-    held = vars(screen).setdefault("_console_text_on_hold", [])
-    if unsent:
-        held.append(session_id)
-    try:
+    with text_on_hold(screen, session_id) if unsent else nullcontext():
         lost = await unavailable_plugins(app, workspace_id)
-    finally:
-        if unsent:
-            held.remove(session_id)
     if lost is None:
         return True
     answer = None
