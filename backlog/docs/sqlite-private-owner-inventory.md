@@ -345,8 +345,11 @@ migration; it runs transactionally on the same restricted candidate connection
 and repeats validation before commit. Cancellation and statement/deadline budgets
 interrupt work without suppressing rollback. Extension loading, ATTACH, ordinary
 writes, unsafe functions and schema-trust changes are refused. Limits include
-64 MiB values/rows, 1 MiB SQL, 250,000 compiled operations, a 2 MiB page cache,
-5 million progress steps and a 30 second validation deadline.
+64 MiB values/rows, 1 MiB SQL, 250,000 compiled operations and a 2 MiB page cache.
+Each check may run 5 million progress steps plus 8 per byte of the candidate, and
+the whole validation 30 seconds plus 1 microsecond per byte of the validating
+thread's processor time. A non-empty `-journal` beside a candidate opened for
+writing, or a non-empty `-wal` beside a restore candidate, is refused.
 
 The caller supplies a disposable private staged path, never a live destination.
 Cross-owner asset bytes require the executor's staged dependency map and are

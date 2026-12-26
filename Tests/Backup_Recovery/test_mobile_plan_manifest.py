@@ -169,16 +169,14 @@ def test_catalog_refuses_copied_retired_and_substituted_native_reads(
 def test_catalog_preserves_actual_native_resource_limits(
     tmp_path, monkeypatch, exhaustion
 ):
-    from time import monotonic
-
-    from tldw_chatbook.Backup_Recovery import sqlite_validation
+    from time import thread_time
 
     with workspace_reads(tmp_path, monkeypatch) as reads:
         restrictions = next(iter(reads._connections.values()))[1]
         if exhaustion == "deadline":
-            restrictions.deadline = monotonic() - 1
+            restrictions.deadline = thread_time()
         elif exhaustion == "steps":
-            restrictions.steps = sqlite_validation._STEP_BUDGET + 1
+            restrictions.steps = restrictions.step_limit + 1
         else:
             reads.cancel.set()
         with pytest.raises(
