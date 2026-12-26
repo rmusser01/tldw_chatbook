@@ -6,7 +6,9 @@ import time
 from typing import Optional, Any, List
 from dataclasses import dataclass
 
-from ..base_effect import BaseEffect, register_effect, ESCAPED_OPEN_BRACKET
+from textual.content import Content
+
+from ..base_effect import BaseEffect, register_effect
 
 
 @register_effect("raindrops")
@@ -72,7 +74,7 @@ class RaindropsEffect(BaseEffect):
                 )
             )
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         current_time = time.time()
         delta_time = current_time - self.time_at_last_frame
         self.time_at_last_frame = current_time
@@ -137,40 +139,14 @@ class RaindropsEffect(BaseEffect):
                 if 0 <= x < self.display_width and 0 <= y < self.display_height:
                     char_grid[y][x] = (char_to_use, ripple.style)
 
-        # Convert char_grid to styled output lines
-        styled_output_lines = []
-        for r_idx in range(self.display_height):
-            line_segments = []
-            for c_idx in range(self.display_width):
-                char, style = char_grid[r_idx][c_idx]
-                escaped_char = char.replace("[", ESCAPED_OPEN_BRACKET)
-                line_segments.append(f"[{style}]{escaped_char}[/{style}]")
-            styled_output_lines.append("".join(line_segments))
+        # Overlay title (centered) on top of the ripples
+        title_y = self.display_height // 2
+        title = (self.title or "")[: self.display_width]
+        title_x_start = (self.display_width - len(title)) // 2
+        for i, char in enumerate(title):
+            char_grid[title_y][title_x_start + i] = (char, self.title_style)
 
-        # Overlay title (centered)
-        if self.title:
-            title_y = self.display_height // 2
-            title_x_start = (self.display_width - len(self.title)) // 2
-            if 0 <= title_y < self.display_height:
-                # Reconstruct the title line to overlay on top of ripples
-                title_line_segments = []
-                current_title_char_idx = 0
-                for c_idx in range(self.display_width):
-                    is_title_char_pos = (
-                        title_x_start <= c_idx < title_x_start + len(self.title)
-                    )
-                    if is_title_char_pos:
-                        char_to_draw = self.title[current_title_char_idx].replace(
-                            "[", r"\["
-                        )
-                        title_line_segments.append(
-                            f"[{self.title_style}]{char_to_draw}[/{self.title_style}]"
-                        )
-                        current_title_char_idx += 1
-                    else:  # Use the already determined char from char_grid (ripple or water)
-                        char, style = char_grid[title_y][c_idx]
-                        escaped_char = char.replace("[", ESCAPED_OPEN_BRACKET)
-                        title_line_segments.append(f"[{style}]{escaped_char}[/{style}]")
-                styled_output_lines[title_y] = "".join(title_line_segments)
-
-        return "\n".join(styled_output_lines)
+        return self._grid_to_string(
+            [[char for char, _ in row] for row in char_grid],
+            [[style for _, style in row] for row in char_grid],
+        )

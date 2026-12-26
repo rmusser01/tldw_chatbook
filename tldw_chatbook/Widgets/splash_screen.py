@@ -190,7 +190,7 @@ class SplashScreen(Container):
         self.auto_close_timer: Optional[Timer] = None
         self.effect_handler: Optional[Any] = None
         self._animation_interval: float = 0.05
-        self._last_frame_content: Optional[str] = None
+        self._last_frame_content: Any = None
 
         # Select splash card
         self._cards = self._get_predefined_cards()

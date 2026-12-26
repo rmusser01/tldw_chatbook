@@ -6,11 +6,15 @@ including the base class, common utilities, and registration system.
 """
 
 import time
-from itertools import groupby
+from itertools import groupby, islice
 from operator import itemgetter
 from typing import List, Optional, Any, Dict
 from dataclasses import dataclass
+from rich.cells import cell_len
+from rich.segment import Segment
 from rich.style import Style
+from textual.content import Content, Span
+from textual.strip import Strip
 
 from loguru import logger
 
@@ -27,6 +31,57 @@ class AnimationFrame:
     content: str
     style: Optional[Style] = None
     duration: float = 0.1
+
+
+class SplashFrame(Content):
+    """One animation frame, already parsed, that is cheap to paint.
+
+    ``Content`` stamps a unique ``(x, y)`` offset into the style of every
+    segment so text can be selected. Textual caches its colour filter and its
+    ANSI codes per style, so on a dense frame every segment missed those caches
+    and painting cost more than the animation interval. A rectangular frame that
+    fills its box, or is centred in it, is painted with shared styles instead.
+    """
+
+    def __eq__(self, other: object) -> bool:
+        """Compare text and styles; ``Content`` compares text only."""
+        return isinstance(other, Content) and self.is_same(other)
+
+    __hash__ = Content.__hash__
+
+    def render_strips(self, width, height, style, options) -> List[Strip]:
+        """Render the frame. Part of Textual's ``Visual`` protocol."""
+        widths = {cell_len(line) for line in self.plain.split("\n")}
+        frame_width = max(widths)
+        if (
+            len(widths) > 1
+            or not 0 < frame_width <= width
+            or (frame_width < width and options.rules.get("text_align") != "center")
+            or "\t" in self.plain
+            or options.rules.get("line_pad")
+            or options.selection is not None
+            or options.post_style is not None
+        ):
+            # Wrapping, tabs, padding, selection and any other alignment are
+            # Content's job.
+            return super().render_strips(width, height, style, options)
+        segments = [
+            Segment(text, (style + text_style).rich_style)
+            for text, text_style in self.render(
+                style, end="", parse_style=options.get_style
+            )
+        ]
+        lines = Segment.split_and_crop_lines(
+            segments, frame_width, pad=False, include_new_lines=False
+        )
+        blank = style.background_style.rich_style
+        left = (width - frame_width) // 2
+        right = width - frame_width - left
+        before = [Segment(" " * left, blank)] if left else []
+        after = [Segment(" " * right, blank)] if right else []
+        return [
+            Strip([*before, *line, *after], width) for line in islice(lines, height)
+        ]
 
 
 class BaseEffect:
@@ -46,7 +101,7 @@ class BaseEffect:
         self.frame_count = 0
         self.start_time = time.time()
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[str | Content]:
         """Update and return the next frame of animation."""
         self.frame_count += 1
         return None
@@ -58,26 +113,28 @@ class BaseEffect:
 
     def _grid_to_string(
         self, grid: List[List[str]], style_grid: List[List[Optional[str]]]
-    ) -> str:
-        """Encode literal grid cells with Textual markup around each style run."""
-        lines = []
+    ) -> SplashFrame:
+        """Encode literal grid cells as a frame with one span per style run.
+
+        Returns parsed content rather than markup: a dense grid needs thousands
+        of tags, and parsing them cost as much as painting them (TASK-50171).
+        """
+        text = []
+        spans = []
+        position = 0
         for row, styles in zip(grid, style_grid, strict=True):
-            parts = []
-            backslashes = ""
             for style, cells in groupby(
                 zip(row, styles, strict=True), key=itemgetter(1)
             ):
-                text = backslashes + "".join(char for char, _ in cells)
-                # A literal backslash immediately before a markup tag escapes the
-                # tag in Textual. Emit trailing backslashes with the next text run
-                # (or at end of line) so the frame keeps the original characters.
-                visible = text.rstrip("\\")
-                backslashes = text[len(visible) :]
-                if visible:
-                    escaped = visible.replace("[", ESCAPED_OPEN_BRACKET)
-                    parts.append(f"[{style}]{escaped}[/]" if style else escaped)
-            lines.append("".join(parts) + backslashes)
-        return "\n".join(lines)
+                run = "".join(char for char, _ in cells)
+                end = position + len(run)
+                if style:
+                    spans.append(Span(position, end, style))
+                text.append(run)
+                position = end
+            text.append("\n")
+            position += 1
+        return SplashFrame("".join(text[:-1]), spans=spans)
 
     def _add_centered_text(
         self,
