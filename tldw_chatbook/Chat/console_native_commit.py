@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .console_chat_controller import (
@@ -583,6 +583,87 @@ def accepted_terminal_state_matches(
             type(error).__name__,
         )
         return False
+
+
+def close_turn_failed_before_publication(
+    controller: ConsoleChatController, continuation: Any, content: str
+) -> bool:
+    """Close in SQLite a saved turn that failed before the chat was told of it.
+
+    TASK-49400: its checkpoint otherwise stays the chat's active dispatch, and
+    every later send in the chat is refused. A turn that cannot be closed is
+    left to its recovery card, which is then the chat's only way on.
+
+    Args:
+        controller: The controller that accepted the turn.
+        continuation: The turn's frozen postcommit continuation; its
+            preparation is ACCEPTED and not yet settled.
+        content: The failed reply's text.
+
+    Returns:
+        True once the reply is saved as failed and its checkpoint is gone.
+    """
+    from loguru import logger
+
+    from .console_chat_models import ConsoleRunState, ConsoleRunStatus
+
+    store, commit = controller.store, continuation.commit
+    session_id = continuation.session_id
+    preparation_id = continuation.preparation_id
+
+    def attempt(step: str, action: Callable[[], Any]) -> Any:
+        """Run one step; its failure must not stop the turn from ending."""
+        try:
+            return action()
+        except Exception as error:  # noqa: BLE001
+            logger.warning(
+                "Failed turn not closed cleanly (step={}, exception_type={})",
+                step,
+                type(error).__name__,
+            )
+            return None
+
+    if commit.first_persist:
+        # If this fails partway, the chat may need reopening before it can send.
+        attempt(
+            "identity", lambda: store.publish_durable_turn_identity(session_id, commit)
+        )
+    if not attempt(
+        "owners", lambda: store.publish_durable_turn_owners(session_id, commit)
+    ):
+        # Its card can still discard a turn whose reply never reached the chat.
+        attempt(
+            "checkpoint",
+            lambda: store.publish_durable_dispatch_checkpoint(
+                session_id, commit.checkpoint, in_flight=False
+            ),
+        )
+    # ponytail: writes on the event loop, like the trace record that just failed;
+    # a locked database holds the UI for the connection timeout. TASK-49401 moves
+    # both off the loop (settle_accepted_durable_turn_owned).
+    settled = bool(
+        attempt(
+            "settlement",
+            lambda: store.settle_accepted_durable_turn(
+                preparation_id,
+                fingerprint=continuation.fingerprint,
+                terminal_state="failed",
+                content=content,
+            ),
+        )
+    )
+    # A background chat's failure notice names this turn, not the one before it.
+    controller._ordinary_outcome_ids[session_id] = f"turn:{preparation_id}"
+    controller._ordinary_outcome_assistant_ids[session_id] = commit.assistant_message_id
+    if settled:
+        controller._set_run_state(
+            ConsoleRunState(ConsoleRunStatus.FAILED, content), session_id=session_id
+        )
+    else:
+        controller._restore_dispatch_recovery_after_settlement_failure(
+            session_id, commit.assistant_message_id
+        )
+    return settled
 
 
 async def _controller_settle_cancelled_native_commit(self, owner, continuation):
