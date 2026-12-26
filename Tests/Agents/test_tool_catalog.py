@@ -752,6 +752,6 @@ def test_every_local_tool_operation_has_a_hook_definition(monkeypatch, tmp_path)
     assert operations["propose_workspace_folder"] == "workspace.pin_folder"
     # A new operation this provider does not put on offer must be added above.
     declared = re.findall(
-        r'operation="([a-z_.]+)"', inspect.getsource(local_tool_provider)
+        r'operation="([^"]+)"', inspect.getsource(local_tool_provider)
     )
     assert set(declared) == set(operations.values()) - {None}

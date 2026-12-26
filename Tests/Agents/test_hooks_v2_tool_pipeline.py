@@ -1402,6 +1402,7 @@ async def test_scoped_folder_hook_envelopes_hide_query_and_result(
         )
         await asyncio.to_thread(owner.settle)
         assert dispatched == [arguments]
+        assert observed["PreToolUse"]["operation"] == "file.external_search"
         assert observed["PreToolUse"]["tool_args"] == {}
         assert observed["PreToolUse"]["original_arguments"] == {}
         assert observed["PreToolUse"]["candidate_arguments"] == {}
