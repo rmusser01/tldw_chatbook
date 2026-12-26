@@ -19,6 +19,7 @@ from pathlib import Path
 
 import pytest
 
+from Tests.UI.library_notes_bulk_support import click_settled, notes_settled
 from Tests.UI.test_library_notes_import_escape_keeps_running import (
     _Gate,
     _batch_of_one,
@@ -88,25 +89,30 @@ async def test_x_under_an_import_keeps_focus_on_its_row_through_the_release(
                 lambda: screen._notes_state.view == "list",
                 "Escape to the Notes list",
             )
-            await pilot.click("#library-notes-trash-open")
+            # The view changes before its recompose mounts the opener.
+            await click_settled(
+                host, pilot, screen, "#library-notes-trash-open", "the Trash opener"
+            )
             await _until(
                 pilot,
                 lambda: _focused_id(screen) == "library-notes-trash-restore-0"
                 and _pager(screen) == f"1–20 of {DELETED} · Page 1 of 2",
                 lambda: f"the Trash's first row (focus: {_focused_id(screen)!r})",
             )
-            await pilot.click("#library-notes-trash-next")
+            await click_settled(host, pilot, screen, "#library-notes-trash-next", "Next")
             await _until(
                 pilot,
                 lambda: _pager(screen) == f"21–25 of {DELETED} · Page 2 of 2"
-                and _focused_id(screen) == "library-notes-trash-previous",
+                and _focused_id(screen) == "library-notes-trash-previous"
+                and notes_settled(screen),
                 lambda: f"page 2 on Previous (focus: {_focused_id(screen)!r})",
             )
             # The live walk's keys: Shift+Tab to the last row, then x.
             await pilot.press("shift+tab")
             await _until(
                 pilot,
-                lambda: _focused_id(screen) == "library-notes-trash-restore-4",
+                lambda: _focused_id(screen) == "library-notes-trash-restore-4"
+                and notes_settled(screen),
                 lambda: f"the last row's Restore (focus: {_focused_id(screen)!r})",
             )
             await pilot.press("x")
@@ -117,7 +123,14 @@ async def test_x_under_an_import_keeps_focus_on_its_row_through_the_release(
                 "the busy reason painted",
             )
             assert host.screen is screen, "a confirm opened under the fence"
-            assert _focused_id(screen) == "library-notes-trash-restore-4"
+            # A second recompose already queued defers the focus replay to its
+            # own end, so the reason can be on screen with focus on the grip.
+            await _until(
+                pilot,
+                lambda: _focused_id(screen) == "library-notes-trash-restore-4"
+                and notes_settled(screen),
+                lambda: f"focus back on x's row (focus: {_focused_id(screen)!r})",
+            )
 
             # Textual's reset landing, not yet replayed, as the release's
             # syncs capture it.
@@ -143,7 +156,15 @@ async def test_x_under_an_import_keeps_focus_on_its_row_through_the_release(
                     ),
                 )
                 await pilot.pause(0.3)
-            assert _focused_id(screen) == "library-notes-trash-restore-4"
+            # The settle's own tree reload re-reads the Trash, and that rebuild
+            # parks focus on the grip until its replay: a bare read here failed
+            # in CI (TASK-48940). Focus on any other row still fails.
+            await _until(
+                pilot,
+                lambda: _focused_id(screen) == "library-notes-trash-restore-4"
+                and notes_settled(screen),
+                lambda: f"x's row once Notes settled (focus: {_focused_id(screen)!r})",
+            )
     finally:
         write.release.set()
         seed.profile.interop.close_all_user_connections()

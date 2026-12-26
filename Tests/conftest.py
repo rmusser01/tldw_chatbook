@@ -535,6 +535,15 @@ def drain_test_app_user_data_dirs(request) -> "Iterator[None]":
             factory.drain_created_dirs()
 
 
+#: How long teardown waits for native threads a finished app test left running.
+#: Not the app's ``WORKER_CANCELLATION_GRACE_SECONDS``: that bounds how long quit
+#: waits for cancelled Worker wrappers. This joins the threads, and cancelling
+#: does not stop those: the config write a Console rail click starts was measured
+#: at about a second on a busy Mac, and a CI join outlasted three (TASK-48940).
+#: A thread that outlasts this limit still fails the test.
+APP_OWNER_JOIN_SECONDS = 30.0
+
+
 @pytest_asyncio.fixture
 async def retire_test_app_owners(isolate_test_environment, request) -> None:
     """Opt-in async owner retirement, without loops for unrelated sync tests."""
@@ -551,14 +560,12 @@ async def retire_test_app_owners(isolate_test_environment, request) -> None:
     if attached is not None:
         await attached.drain_attached_real_runtimes()
     if owns_apps:
-        from tldw_chatbook.app_lifecycle import WORKER_CANCELLATION_GRACE_SECONDS
-
         # Canceled Textual tasks may leave native callbacks running. Join them
         # before config reset or any DB drain; timeout is uncertain custody.
         with warnings.catch_warnings():
             warnings.simplefilter("error", RuntimeWarning)
             await asyncio.get_running_loop().shutdown_default_executor(
-                timeout=WORKER_CANCELLATION_GRACE_SECONDS
+                timeout=APP_OWNER_JOIN_SECONDS
             )
         request.node._test_app_native_workers_uncertain = False
     if attached is not None:
