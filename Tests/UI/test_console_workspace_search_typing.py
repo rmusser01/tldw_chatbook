@@ -162,7 +162,9 @@ async def test_a_search_that_empties_the_tree_leaves_focus_with_the_user(
         tree.move_cursor(tree.workspace_nodes["w1"])
         await pilot.pause()
 
-        # Hold the search, so the user has always moved before the tree empties.
+        # Hold the search, so its own results cannot empty the tree before the
+        # user has moved. The key press has already set the query, so any other
+        # sync could still empty it; the assertion before `moved.set()` catches that.
         # One key: a second could leave a held search for the first one behind.
         moved = asyncio.Event()
         search = console._workspace.refresh_workspace_tree_search
@@ -177,7 +179,7 @@ async def test_a_search_that_empties_the_tree_leaves_focus_with_the_user(
         await pilot.press("z")
         if moved_to is not None:
             await _focus(pilot, console, moved_to)
-        assert tree.workspace_nodes
+        assert tree.workspace_nodes, "the tree emptied before the move"
         moved.set()
         await _wait_for_results(pilot, console, "z")
         assert not tree.workspace_nodes
