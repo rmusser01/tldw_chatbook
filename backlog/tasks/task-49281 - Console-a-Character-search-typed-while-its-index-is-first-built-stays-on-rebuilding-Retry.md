@@ -71,5 +71,12 @@ The first version was compared with its base on 2026-12-25, on 63bd975dd8, an ea
 - Ctrl+K, index removed before each round: the base stayed on "Keyword search rebuilding" in 1 of 3 rounds, the fix in none. In the third round of each run the typed word did not stay in the box, so that round shows nothing about results.
 - Eight Console tests failed the same way on that base: the seven in `test_character_navigation_screen_reuse.py` (`raw_source_selection_changed`, run without the other Library tests) and `test_history_reuse_preserves_exact_saved_identity[native-prefix]`.
 
-Failures seen on 2026-12-26 that are the same without this change (three repeats each on 2d593d3a57): `test_actual_full_reuses_successful_character_display`, and `test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing` (3 of 3 there, 1 of 3 with this change).
+On the final code, 206 tests pass in the six files that cover the dialog and the Character search: `test_console_character_context.py`, `test_console_character_switcher.py`, `test_console_character_switcher_geometry.py`, `test_console_switcher_row_staging.py`, `test_close_under_quit_question.py` and `test_console_projection_render_idempotence.py`.
+
+Failures seen on 2026-12-26 that also happen on 2d593d3a57, without this change:
+
+- `test_actual_full_reuses_successful_character_display`, and `test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing`.
+- `test_console_character_activation_presentation.py`: `test_prepared_character_switcher_yields_to_due_timer_before_dismissal[True]` and several cases of `test_installed_activation_rejects_stale_or_failed_owner_and_preserves_visit`, with `DuplicateIds` for `console-transcript-empty-state`.
+- `test_switcher_reuse_decisions.py`: seven tests, whose stand-ins lack `_screen` and `persisted_conversation_id`.
+- `test_library_inspection_admission.py`: every test stops in setup with `raw_source_selection_changed`. With the `bootstrap_profile` marker added for a scratch run, 24 of 44 pass, and the 20 cases of `test_switcher_waits_for_real_library_admission_and_cancellation` fail because its app lacks `_run_admitted_screen_navigation`. That is the test edited here, so its edit is not confirmed by a passing run.
 <!-- SECTION:NOTES:END -->

@@ -1580,7 +1580,7 @@ class ConsoleSessionSwitcherModal(
                 or self._activation_in_flight
                 or self._mode is not SwitcherMode.CHARACTER_CHATS
                 or self._page_offset
-                or self.query_one("#console-switcher-query", Input).value != query
+                or self._character_query != query
             ):
                 return
 
