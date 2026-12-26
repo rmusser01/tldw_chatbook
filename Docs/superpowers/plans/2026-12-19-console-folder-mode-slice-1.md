@@ -83,8 +83,8 @@ Trust reuses the TASK-47859 workspace acknowledgement, so one record answers bot
 - **Q2.** Should a server-level `ask` on the `local:__local__` key block the read lift? [Yes. The lift applies only to a state whose `origin == "global_default"`, so a server-level (`server_default`) or per-tool (`tool_override`) Ask wins, as does a changed definition. A profile-wide Ask set as the `global_default` of the folder's own `ws-<id>` profile is still lifted: that profile exists only for this folder, and the trust prompt is the newer, more specific choice.]
 - **Q3.** Do archived **named** workspaces count for overlap? [No. Only non-archived named workspaces count; an archived **folder** workspace on the exact path gets the restore offer.]
 - **Q4.** How do non-queue routes (wake, goal, workflow, mobile companion) behave in an untrusted folder? [No prompt. They run without the read lift, and the project-instruction consent returns cancel in folder workspaces (Task 3).]
-- **Q5.** What happens to hidden secret files after switching to a local provider? [A manual Console run whose every model, fallbacks included, is on this machine can open, create and edit them by name, one call at a time; listings, searches and git still leave them out (Task 3b). Their values are then never sent to a model on another machine without a yes: one content check in `chat_api_call` refuses any route that would, and switching or sending from the composer warns first. Automatic runs (workflows, goals, scheduled and mobile) never open them. User-added ADR-174 exclusions are untouched either way.]
-- **Q6.** What does the trust check cost? [Each queued send in a folder workspace pays one extra bounded provider resolution (`_resolve_for_send_bounded`). Task 3b's warning check runs in every workspace but costs nothing while no secret value is recorded; once one is, each composer send pays that resolution and one token scan of the projected history.]
+- **Q5.** What happens to hidden secret files after switching to a local provider? [A manual Console run whose every model, fallbacks included, is on this machine can open, create and edit them by name, one call at a time; listings, searches and git still leave them out (Task 3b). Their values are then never sent to a model on another machine without a yes: one content check in `chat_api_call` and the gateway's two llama.cpp transports refuses any route that would. Switching models warns first, and a refused Console turn offers "Send anyway…". Automatic runs (workflows, goals, scheduled and mobile) never open them. User-added ADR-174 exclusions are untouched either way.]
+- **Q6.** What does the trust check cost? [Each queued send in a folder workspace pays one extra bounded provider resolution (`_resolve_for_send_bounded`). Task 3b adds no preflight. Its check runs at dispatch, costs nothing while no secret value is recorded, and about a millisecond per call once one is.]
 - **Q7.** How are plain-chain (ADR-110) fallback candidates keyed? [As `(provider, None)`. Hosted engine providers resolve with an empty `base_url` (`console_library_destination.py:144-150`), so they match. Local providers whose resolution carries a URL (llama.cpp) are refused until trusted under that key. This fails closed.]
 
 ---
@@ -764,7 +764,7 @@ Owner decision 9 (2026-12-26): hide secret files only from a run that can reach 
 - fallbacks, and sub-agents that outlive their turn (`agent_service.py:331-332`) and are messaged later (`send_to_agent`, `send_to_peer`);
 - retrieval of another chat (`library_rag_tool_provider.py:62`), and forks.
 
-Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_Functions.py:1153`): the Console gateway's generic path calls it at `console_provider_gateway.py:7757-7761`, agents and sub-agents (`_default_chat_call`) included, and summarization, Library RAG, research, evals, Dreams and the MCP server call it directly. The exceptions are the gateway's two llama.cpp transports, `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383), which post with the gateway's own client. A tool-less send, retry, regenerate, continue or edit-and-resend to `llama_cpp` takes them, and so does the llama fallback. So the guarantee is one content check in `chat_api_call` and at the top of those two transports. The values of secret files that a model on this machine opened are never sent to a model on another machine unless the user said yes. The warnings are the same check, run early on the chat's history. This replaces the scopes, the per-chat record, the fork copy and every per-route refusal. The check keeps **fingerprints of the values**, taken when a model on this machine reads or writes the file, not the file's path. So a deleted or rotated `.env`, or a worktree that has been retired, still counts, and the check does no file I/O.
+Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_Functions.py:1153`): the Console gateway's generic path calls it at `console_provider_gateway.py:7757-7761`, agents and sub-agents (`_default_chat_call`) included, and summarization, Library RAG, research, evals, Dreams and the MCP server call it directly. The exceptions are the gateway's two llama.cpp transports, `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383), which post with the gateway's own client. A tool-less send, retry, regenerate, continue or edit-and-resend to `llama_cpp` takes them, and so does the llama fallback. So the guarantee is one content check in `chat_api_call` and at the top of those two transports. The values of secret files that a model on this machine opened are never sent to a model on another machine unless the user said yes. The warnings are the same check, run early on the chat's history. No per-route refusal, per-chat record or fork copy is needed. The check keeps **fingerprints of the values**, taken when a model on this machine reads or writes the file, not the file's path. So a deleted or rotated `.env`, or a worktree that has been retired, still counts, and the check does no file I/O.
 
 **Files:**
 - Modify: `tldw_chatbook/Utils/sensitive_paths.py`. It stays stdlib-only, because it is vendored into the bundle.
@@ -773,8 +773,13 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
   - Regenerate the bundle, and raise its pin by exactly the lines it grows.
 - Modify: `tldw_chatbook/Agents/agent_request_execution.py`, inside `_invoke` (:764), after `use_run_actor` (:768). `_build_request` runs on that thread, so it sees the allowance.
   - For `fs_read`, `fs_write` and `fs_edit` (confirm the names against Task 2's folder tool set), when the path argument is a secret name, the run is classified on device, and the path resolves exactly as `resolve_workspace_path` resolves it, wrap that one call in `allow_secret_path_for_call(path)`.
-  - Fingerprint its values with `record_secret_values(name, text)` from `Utils/secret_egress`. `name` is the root-relative display name, such as `backend/.env.local`. For `fs_read`, pass the file as read by the parent just before the call. For `fs_write` and `fs_edit`, pass the file before the call, the `content` or `new_string` argument, and the file after. Those arguments carry the value too, though the results do not (`workspace_tool_dispatch.py:160-180`).
-  - The run's `secret_on_device` reaches `_invoke` on the run config.
+  - Fingerprint its values with `record_secret_values(name, text)` from `Utils/secret_egress`. `name` is the root-relative display name, such as `backend/.env.local`. Fingerprint what enters the context, and nothing else:
+    - the `fs_read` result, without its `N\t` line prefixes (`local_tool_impls.py:548-551`; binary is refused at :533);
+    - the `fs_write` `content` argument;
+    - the `fs_edit` `old_string` and `new_string` arguments. The results of `fs_write` and `fs_edit` carry no file content (`workspace_tool_dispatch.py:160-180`).
+
+    The parent never reads the file itself, so there is no time-of-check window and no risk from a FIFO or a symlinked `.env`.
+  - The run's `secret_on_device` reaches `_invoke` on the run config: a new `AgentConfig` field, `secret_on_device: bool = False` (`Agents/agent_models.py:1264`).
   - Any other case leaves the file hidden.
   - `project_instruction_runtime.py:494` calls `path_targets` before `_invoke`, without the allowance, so every by-name `.env` call would raise an `outside_instruction_scope` warning. Check the same condition there.
 - Modify: `tldw_chatbook/Agents/agent_service.py`, a per-run classification `secret_on_device: bool`, default False.
@@ -787,48 +792,72 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
   - Add `egress_class_for_endpoint(base_url: str | None) -> ConsoleEgressClass` beside `_resolve_origin_destination` (:164), built from `_parse_endpoint_origin` (:261), `_LOCAL_TRANSPORT_SCHEMES` (:28) and `_classify_origin` (:373). Have `_resolve_origin_destination` call it, so the two cannot disagree.
   - A missing or unparseable URL is `UNKNOWN`, which counts as another machine.
   - Any localhost or loopback address counts as this machine (:378-386), so a local proxy or an SSH tunnel to another box does too. The User Guide says so.
-  - `0.0.0.0` and `[::]`, which Ollama setups often use, are classified UNKNOWN (:373-403). The egress check (below) treats them as this machine, but this function does not change, so the Library destination rules keep their meaning.
+  - `0.0.0.0` and `[::]`, which Ollama setups often use, are classified UNKNOWN (:373-403). `is_on_device` (below) treats them as this machine, but this function does not change, so the Library destination rules keep their meaning.
 - Modify: `tldw_chatbook/Chat/console_agent_preparation.py` (2,981 lines, no pin), at Task 3's `destination_refusal` site (:2374). Pass `secret_on_device=True` only when all of these hold:
   - the work origin is `WorkOrigin.MANUAL`. Workflow runs reach this site with `WorkOrigin.AUTOMATIC`, through `console_workflow_preparation.py:1783` and `console_agent_bridge.py:6681`;
   - the workspace is a folder workspace;
-  - `resolve_console_destination(resolution).egress_class is ConsoleEgressClass.ON_DEVICE`;
-  - every fallback candidate is on device: the preset targets by their `base_url`, and the plain chain keyed `(provider, None)` (Q7), whose missing URL counts as another machine.
-  - It also passes `destination_on_device=` (above), built from `console_secret_egress.is_on_device`.
-- Create: `tldw_chatbook/Utils/secret_egress.py`, stdlib-only, the fingerprints.
-  - `record_secret_values(name: str, text: str) -> None`. It extracts the values and stores `(HMAC-SHA256(salt, value), name)` pairs in `console_secret_reads.json` in the user data directory. The salt is random per profile and stored beside them. The file is written atomically under a lock, and never holds a value. Add its row to the backup owner inventory (`Tests/Architecture/test_backup_owner_inventory.py`).
-  - **Values:**
-    - the right-hand side of a `.env` line whose key contains `KEY`, `TOKEN`, `SECRET`, `PASS`, `PRIVATE` or `CREDENTIAL`;
-    - the body lines of a private-key block;
-    - any other value of at least 20 characters with Shannon entropy of at least 3.5 bits per character that is not a URL without credentials.
+  - `is_on_device(resolution.execution_key or resolution.provider, resolution.base_url, app_config)`;
+  - every fallback candidate passes `is_on_device` too: the preset targets with their `base_url`, and the plain chain with None, which `is_on_device` resolves from config.
+  - It also passes `destination_on_device=functools.partial(is_on_device, app_config=app_config)` (above). One classifier decides everywhere.
+- Create: `tldw_chatbook/Utils/secret_egress.py`, the fingerprints. It imports nothing from `Chat` or `UI`, so Agents may use it.
+  - `tokens(text: str) -> Iterator[str]`, the one tokenizer both sides use. It splits on whitespace, quotes, backtick, backslash and `=,:;`, strips surrounding `()[]<>.!?`, and drops empty tokens.
+    - So `SECRET_KEY=QUJD…==` yields `QUJD…`.
+    - `postgres://app:hunter2x@db/app` yields `hunter2x@db/app`.
+    - `` `sk-abc…` `` yields `sk-abc…`.
+  - **What is recorded.** `record_secret_values(name: str, text: str) -> None` extracts values, then fingerprints each **token** of a value that clears its floor:
+    - a `.env` line whose key contains `KEY`, `TOKEN`, `SECRET`, `PASS`, `PRIVATE` or `CREDENTIAL`: tokens of at least 8 characters that are not purely alphabetic under 16, skipping empty values and placeholders (`<…>`, `changeme`, `your_…_here`, runs of `x`);
+    - private-key block body lines;
+    - any other value: tokens of at least 20 characters with Shannon entropy of at least 3.5 bits per character that are not a URL without credentials.
 
-    So `APP_NAME=pacman-game`, `PORT=8080`, `API_URL=http://localhost:3000` and `DATABASE_URL=postgres://localhost:5432/app` are never matched, and `OPENAI_API_KEY=sk-…` and `DATABASE_URL=postgres://app:hunter2…@db/app` are.
-  - `matching_names(texts: Iterable[str]) -> tuple[str, ...]`.
+    So these are never matched:
+    - `APP_NAME=pacman-game`;
+    - `PORT=8080`;
+    - `DB_PASSWORD=postgres`;
+    - `ADMIN_PASS=admin`;
+    - `API_KEY=`;
+    - `API_URL=http://localhost:3000`;
+    - `DATABASE_URL=postgres://localhost:5432/app`.
+
+    And these are:
+    - `OPENAI_API_KEY=sk-…`;
+    - padded base64;
+    - a credentialed `DATABASE_URL`.
+  - **How it is stored.** Each fingerprint is `hmac.digest(salt, token, "sha256")` paired with `name`. They go to `console_secret_reads.json` in the user data directory, written atomically under a lock (`atomic_write_json`). The file never holds a value.
+    - The salt is random per profile and sits beside them, so a weak value could be guessed offline. The file is therefore listed as **not backed up** in `backlog/docs/backup-recovery-owner-inventory.md` (checked by `Tests/Architecture/test_backup_owner_inventory.py`).
+    - The fingerprints load into memory once, with a set of their token lengths.
+  - **Matching.** `matching_names(texts: Iterable[str]) -> tuple[str, ...]`.
     - It returns `()` at once when nothing is recorded, the fast path.
-    - Otherwise it splits each text on whitespace, quotes and `=,:;`, fingerprints each token and returns the names it finds.
-    - Mark it `# ponytail: whole-token values only; a value containing spaces, an encoded or paraphrased secret, or one under these limits is not caught. Upgrade: substring fingerprints.`
+    - Otherwise it collects the `tokens` of every text into a `set`, keeps those whose length is a recorded length, hashes them with `hmac.digest`, and returns the names found.
+    - Measured on a 200k-character history: about 36k tokens, about 1,100 unique, about 1 ms to hash. A naive `hmac.new(...).digest()` per token took 724 ms.
+    - Mark it `# ponytail: whole-token values only; a value split across tokens by spaces, or an encoded or paraphrased one, is not caught. Upgrade: substring fingerprints.`
   - `accept(destination: tuple[str, str], names: tuple[str, ...])` and `accepted(destination, names) -> bool`, in memory under a lock. A restart forgets them, so the next send asks again.
-  - `forget_all() -> None`, behind a palette command "Forget secret values seen on this machine" (`UI/console_command_provider.py`), for a false match that would otherwise come back after every restart.
+  - `forget_all() -> None`, behind a palette command "Forget secret values seen on this machine" (`UI/console_command_provider.py`). It is for a false match that would otherwise come back after every restart. The next by-name read records again.
 - Create: `tldw_chatbook/Chat/console_secret_egress.py`, the destination side.
   - `egress_destination(api_endpoint: str, api_base_url: str | None, app_config) -> tuple[str, str]`: the execution key and the origin of the **effective** endpoint, the one key both the warnings and the check use.
-    - The effective endpoint is `api_base_url` when given. Otherwise it is the lookup Console itself uses: `console_own_table_endpoint(key, cfg, effective_provider_endpoint(key, None, provider_settings), provider_settings)` (`Chat/console_provider_endpoints.py:459`, :173). `adapter_own_endpoint` alone returns None for `llama_cpp`, `ollama`, `local_ollama`, `vllm`, `local_vllm`, `strata` and `polystrata`, and so would refuse them.
+    - The key is normalized first with `resolve_console_provider_identity(api_endpoint)` (`Chat/console_provider_support.py:700`), so the switcher's provider and the execution key `chat_api_call` receives (`console_gateway_payloads.py:63`, :129) give the same key. That matters for `custom`, `custom_2`, `local_llm`, `mlx_lm` and `custom-ep:*`.
+    - The effective endpoint is `api_base_url` when given. Otherwise it is the lookup the gateway uses (:4752-4765): `effective_provider_endpoint(readiness_key, None, provider_settings)` and `console_provider_settings(readiness_key, …)`, then `console_own_table_endpoint(execution_key, cfg, …)` (`Chat/console_provider_endpoints.py:173`, :459). Both are pure functions over mappings, so a non-Console caller needs only `load_settings()`. `adapter_own_endpoint` alone returns None for `llama_cpp`, `ollama`, `local_ollama`, `vllm`, `local_vllm`, `strata` and `polystrata`, and so would refuse them.
     - So the OpenAI send right after "Switch anyway" (which `chat_api_call` gets with no `api_base_url`, `console_provider_endpoints.py:539-544`) has the same key as the switch.
     - `app_config` comes from `load_settings`, which `Chat_Functions.py:102-104` already imports. Import this module lazily from `Chat_Functions` to avoid a cycle.
-  - `is_on_device(api_endpoint, api_base_url, app_config) -> bool`: `egress_class_for_endpoint(effective endpoint) is ON_DEVICE`, or the host is `0.0.0.0` or `[::]`. An unknown endpoint counts as another machine.
-  - `payload_texts(messages_payload, system_message) -> Iterator[str]`. It yields:
-    - each string `content`;
-    - the text parts of multimodal content;
-    - assistant `tool_calls[].function.arguments`;
-    - tool and fence-result rows;
-    - `system_message`.
-
-    It skips `image_url`, audio and other data parts, and never scans `tools`.
+  - `is_on_device(api_endpoint, api_base_url, app_config) -> bool`.
+    - It normalizes a schemeless loopback first (`read_schemeless_loopback`, `Provider_Contract/provider_endpoint_contract.py:960`; for `llama_cpp`, `normalize_llamacpp_base_url`, gateway :1871-1890), so `localhost:8080` is this machine.
+    - Then it tests `egress_class_for_endpoint(...) is ON_DEVICE`, or a host of `0.0.0.0` or `[::]`.
+    - With no `api_base_url`, every configured alias (`api_url`, `base_url`, `api_base_url`) and `adapter_own_endpoint` must be on device too. A handler may read an alias the lookup did not pick (`chat_with_openai` overlays only `api_base_url`), so this fails closed.
+    - An unknown endpoint counts as another machine.
+  - `payload_texts(messages_payload, system_message) -> Iterator[str]`.
+    - It yields every string leaf of every message, so `reasoning_content`, nested parts, tool rows and fence results are covered without a field list.
+    - It skips `image_url`, audio and other data parts.
+    - It runs `json.loads` on `tool_calls[].function.arguments` and yields that JSON's string leaves, so a multi-line `fs_write` of `.env` is split on its real newlines.
+    - It yields `system_message`, and never scans `tools`.
   - `secret_egress_refusal(api_endpoint, api_base_url, messages_payload, system_message, app_config) -> str | None`.
     - It returns None when the destination is on this machine.
-    - Otherwise it runs `matching_names(payload_texts(...))`, keeps the names not yet accepted for `egress_destination(...)`, and returns "Not sent to {provider}: this includes the contents of .env, which stays on this machine. Send from the composer to be asked." when any are left.
-- Modify: `tldw_chatbook/Chat/Chat_Functions.py` (2,735 lines, no pin). At the top of `chat_api_call` (:1153), raise `ChatBadRequestError` (`Provider_Contract/__init__.py:85`) with that copy when `secret_egress_refusal(...)` returns one. It is terminal, so nothing retries it (`model_retry.py:37-42`).
-- Modify: `tldw_chatbook/Chat/console_provider_gateway.py`, the same check at the top of `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383). Both already hold `base_url` and `messages`. The file is at its pin (8,451 of 8,451), so raise the pin by exactly the lines added, with a dated comment.
+    - Otherwise it runs `matching_names(payload_texts(...))`, keeps the names not yet accepted for `egress_destination(...)`, and returns "Not sent to {provider}: this includes the contents of .env, which stays on this machine." when any are left.
+- Modify: `tldw_chatbook/Chat/Chat_Functions.py` (2,735 lines, no pin). At the top of `chat_api_call` (:1153), raise `SecretEgressRefusal` when `secret_egress_refusal(...)` returns copy.
+- Modify: `tldw_chatbook/Provider_Contract/__init__.py`. Add `SecretEgressRefusal(ChatBadRequestError)` (:85), which carries the names. As a `ChatBadRequestError` it is terminal, so nothing retries it (`model_retry.py:37-42`).
+- Modify: `tldw_chatbook/Chat/console_provider_gateway.py`, the same check at the top of `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383). Both already hold `base_url` and `messages`.
+  - Console shows provider errors through `safe_provider_error_copy` (:1532), which never includes the raw message and would say "bad request". Add a branch there that returns the refusal's fixed copy with its names escaped, and map it in `provider_error_category` to a new category, `secret_egress`.
+  - The file is at its pin (8,451 of 8,451), so raise the pin by exactly the lines added, with a dated comment.
 
-With those, every route ends in either the warning or this refusal:
+With those, every route ends in either the warning or this refusal. Console's own main-model turns offer "Send anyway…" on it (below):
   - a summary on a hosted auxiliary model;
   - a surviving sub-agent;
   - a fallback;
@@ -838,8 +867,14 @@ With those, every route ends in either the warning or this refusal:
   - retrieval of another chat;
   - a tool-less llama.cpp send to another machine on the LAN.
 - Create: `tldw_chatbook/Widgets/Console/secret_context_warning_modal.py`, `SecretContextWarningModal(SafeModalDismissMixin, ModalScreen[bool])`, with the `FolderTrustModal` pattern. It dismisses with True for "Switch anyway" (or "Send anyway") and False for Cancel and Escape.
-- Modify: `tldw_chatbook/UI/Console_Modules/model_switcher.py` (1,084 lines, no pin), the switcher's `commit` (:769-813). `commit` is synchronous and returns `live_commit`, and `_resolve_for_send_bounded(selection)` (:3557) is async. So dismiss the switcher, build the selection from `submission.draft.settings` as `_commit_console_settings_submission_live` does, and await the resolution. Key it with `egress_destination(resolution.provider, resolution.base_url, app_config)`. When the pick is not on this machine and `matching_names` over the active chat's outgoing history finds names not yet accepted for that key, show the warning. Re-run the commit after "Switch anyway", which accepts them. Cancel commits nothing and keeps the current model.
-- Modify: `tldw_chatbook/UI/Console_Modules/folder_send_preflight.py`, after the trust step. Run the same check on the send's own destination and on the messages the send will carry: the same projection the send uses, not the raw transcript, so "Send from the composer to be asked" always leads to a composer that asks. It covers a model on another machine reached without the switcher, such as a Settings or Persona change. It runs in every workspace, not only folder ones, because a chat can move or its workspace can stop being a folder. It costs nothing while nothing is recorded (the fast path). Cancel keeps the draft, and "Send anyway" accepts.
+- Modify: `tldw_chatbook/UI/Console_Modules/model_switcher.py` (1,084 lines, no pin), the switcher's `commit` (:769-813). Compute the key synchronously, before `_commit_console_settings_submission_live`, with `egress_destination(chosen.provider, chosen.base_url, load_settings())`. That is the same lookup `chat_api_call` uses, so no async resolution and no deferred commit are needed. When `is_on_device` is false for the pick and `matching_names` over the active chat's messages finds names not yet accepted for that key, show the warning. Re-run the commit after "Switch anyway", which accepts them. Cancel commits nothing and keeps the current model.
+- Create: `tldw_chatbook/UI/Console_Modules/secret_egress_prompt.py`, "Send anyway…". This replaces a composer preflight. A preflight runs before the send's projection exists, and it never sees what a mid-run step adds, such as Library RAG.
+  - Where Console renders a failed turn whose category is `secret_egress`, its Retry action becomes "Send anyway…".
+  - That action runs `matching_names` over the chat's messages for the turn's destination key, shows the same modal (title "Send .env to OpenAI?", button "Send anyway"), and on yes calls `accept` and runs the existing Retry (`retry_message`, `console_chat_controller.py:18490`). The projection then matches by construction.
+  - Cancel leaves the turn failed with "Not sent to {provider}: this includes the contents of .env, which stays on this machine."
+  - It covers a model on another machine reached without the switcher, such as a Settings or Persona change, in every workspace.
+  - The controller is at its pin (28,980 of 28,980), so the action lives in this module and the pin rises by the call lines only, with a dated comment.
+- Modify: the compaction path behind `_auxiliary_compaction_resolution` (`console_chat_controller.py:3525`). A summary refused on a hosted auxiliary model retries on the main model when `is_on_device` holds for it, so a local chat's auto-compaction keeps working; otherwise it fails with the refusal copy. Cancel keeps the draft, and "Send anyway" accepts.
 - Modify: `tldw_chatbook/Widgets/Console/folder_trust_modal.py` and `gather_folder_trust_facts`.
   - The "Hidden from the assistant" line shows only for a destination not on this machine, so `on_device: bool` returns to `FolderTrustFacts`, computed the way `secret_on_device` is.
   - For an on-device destination, the line reads "Secret files such as .env are opened only when asked by name, and never sent to a model on another machine without asking."
@@ -851,7 +886,8 @@ With those, every route ends in either the warning or this refusal:
     - an encoded or paraphrased value, or one containing spaces, is not caught;
     - `/generate-image` puts the latest user message into a remote image prompt (`console_generate_image.py:397-447`);
     - remote TTS of a reply;
-    - a local model can put a value into its own web or MCP tool arguments.
+    - a local model can put a value into its own web or MCP tool arguments;
+    - conversation indexing with a hosted embeddings model (`Embeddings/embeddings_wrapper.py`; conversations are a RAG source).
 - Modify: `Docs/User_Guide/console/agent-runs-and-tools.md`, "Folder trust". Say:
   - what a model on this machine can do with secret files;
   - that a model on another machine never sees them;
@@ -865,16 +901,18 @@ With those, every route ends in either the warning or this refusal:
   - `Tests/Chat/test_console_folder_secret_hiding.py`
   - `Tests/UI/test_console_folder_trust_modal.py`
   - `Tests/Architecture/test_backup_owner_inventory.py`
+- Also modify: `tldw_chatbook/Agents/agent_models.py` (`AgentConfig.secret_on_device`) and `backlog/docs/backup-recovery-owner-inventory.md`.
 
 **Interfaces:**
 - Consumes:
-  - Task 3's root sets, stale mark, `FolderTrustFacts` and the trust step of `run_folder_send_preflight`;
+  - Task 3's root sets, stale mark and `FolderTrustFacts`;
   - `resolve_console_destination`;
   - `WorkOrigin`.
 - Produces:
   - `allow_secret_path_for_call(path: Path) -> ContextManager[None]` in `Utils/sensitive_paths`;
   - `egress_class_for_endpoint(base_url: str | None) -> ConsoleEgressClass` in `Chat/console_library_destination`;
   - in `Utils/secret_egress`:
+    - `tokens(text: str) -> Iterator[str]`;
     - `record_secret_values(name: str, text: str) -> None`;
     - `matching_names(texts: Iterable[str]) -> tuple[str, ...]`;
     - `accept(destination: tuple[str, str], names: tuple[str, ...]) -> None`;
@@ -886,6 +924,8 @@ With those, every route ends in either the warning or this refusal:
     - `payload_texts(messages_payload, system_message: str | None) -> Iterator[str]`;
     - `secret_egress_refusal(api_endpoint: str, api_base_url: str | None, messages_payload, system_message: str | None, app_config) -> str | None`;
   - `AgentService` per-run `secret_on_device: bool`, default False, and ctor `destination_on_device: Callable[[str, str | None], bool] | None = None`;
+  - `SecretEgressRefusal(ChatBadRequestError)` in `Provider_Contract`, carrying `names: tuple[str, ...]`;
+  - the `secret_egress` provider-error category;
   - `SecretContextWarningModal`.
 
 - [ ] **Step 1: Write the failing by-name tests** in `Tests/Chat/test_console_folder_secret_by_name.py`. Use a real registry, a real `WorkspaceToolExecutor` reached through `_invoke` (so a lost thread binding fails the test) and a `tmp_path` folder workspace.
@@ -914,10 +954,22 @@ With those, every route ends in either the warning or this refusal:
     - `APP_NAME=pacman-game`;
     - `PORT=8080`;
     - `API_URL=http://localhost:3000`;
-    - `DATABASE_URL=postgres://localhost:5432/app`.
+    - `DATABASE_URL=postgres://localhost:5432/app`;
+    - `DB_PASSWORD=postgres`;
+    - `ADMIN_PASS=admin`;
+    - `API_KEY=`.
 
     `console_secret_reads.json` never contains a value.
-  - **Scanned parts.** A value inside assistant `tool_calls` arguments or a tool row is found. An `image_url` part is not scanned. Nothing is scanned while nothing is recorded.
+  - **Tokens.** A value is found when it appears in each of these forms:
+    - padded base64;
+    - a quoted credentialed URL;
+    - inline code;
+    - after `Bearer `;
+    - inside a fenced block;
+    - inside the JSON `tool_calls` arguments of a multi-line `fs_write` of `.env`.
+  - **Scanned parts.** A value in `reasoning_content` or a tool row is found. An `image_url` part is not scanned. Nothing is scanned while nothing is recorded.
+  - **Speed.** A 200k-character history with a non-empty record is checked in under 20 ms.
+  - **What the user sees.** A refused Console turn shows the refusal copy with "Send anyway…", not "bad request".
   - **Refused routes.** A request to a hosted provider that quotes a recorded value is refused, with the copy above, for each of these:
     - a Console fresh send;
     - a manual summary on a hosted auxiliary model;
@@ -926,10 +978,11 @@ With those, every route ends in either the warning or this refusal:
     - a workflow;
     - a research call;
     - a tool-less regenerate to `llama_cpp` at `http://192.168.1.20:8080`, through `stream_llamacpp_chat` and `complete_llamacpp_chat`.
-  - **Not refused.** A local send that quotes it is not refused. This is the regression that matters most: the local chat must keep working. Test it with `api_base_url` given, and with it None for each of `llama_cpp`, `ollama`, `local_ollama`, `vllm`, `local_vllm`, `strata` and `polystrata` configured on localhost, and with `http://0.0.0.0:11434`.
+  - **Not refused.** A local send that quotes it is not refused. This is the regression that matters most: the local chat must keep working. Test it with `api_base_url` given, and with it None for each of `llama_cpp`, `ollama`, `local_ollama`, `vllm`, `local_vllm`, `strata` and `polystrata` configured on localhost, with `http://0.0.0.0:11434`, and with a schemeless `localhost:8080` for `llama_cpp`. The same key comes from the switcher's provider and from the execution key for `custom`, `custom_2`, `local_llm`, `mlx_lm` and a `custom-ep:*` endpoint.
   - **Persistence and acceptance.**
     - The fingerprints survive a restart (a fresh module state).
     - A deleted or rotated file's old values, and a retired worktree's, still match.
+    - A refused auxiliary summary retries on a local main model and succeeds.
     - After "Switch anyway" to OpenAI, the next send, which `chat_api_call` gets with no `api_base_url`, passes for the accepted names only.
     - `forget_all` clears every match.
 
@@ -939,10 +992,10 @@ With those, every route ends in either the warning or this refusal:
   - `test_forked_chat_warns_too`: content-based, so no copy is needed.
   - `test_switching_without_secrets_in_context_does_not_warn`.
   - `test_switching_to_another_local_model_does_not_warn`.
-  - `test_send_to_a_remote_destination_set_elsewhere_warns_once`, in a named workspace as well as a folder one.
+  - `test_send_anyway_on_a_refused_turn_accepts_and_retries`, in a named workspace as well as a folder one: after a Settings change to a hosted model, the refused turn's "Send anyway…" shows the modal, and yes retries and passes.
   - `test_markup_in_file_names_renders_literally`.
 
-- [ ] **Step 5: Implement `Utils/secret_egress`, `console_secret_egress`, the `chat_api_call` and llama.cpp checks, the Forget command, the modal and both warning call sites.** Run Steps 3-4, `Tests/Architecture/test_backup_owner_inventory.py`, `Tests/Architecture/test_agents_chat_boundary.py` and the size ratchet.
+- [ ] **Step 5: Implement `Utils/secret_egress`, `console_secret_egress`, `SecretEgressRefusal` and its copy, the `chat_api_call` and llama.cpp checks, the Forget command, the modal, the switcher warning, "Send anyway…" and the compaction retry.** Run Steps 3-4, `Tests/Architecture/test_backup_owner_inventory.py`, `Tests/Architecture/test_agents_chat_boundary.py` and the size ratchet.
   Expected: PASS.
 
 - [ ] **Step 6: The trust prompt line.** `test_hidden_secrets_line_when_secret_files_exist` becomes `test_hidden_secrets_line_only_for_another_machine`. The line shows when `on_device` is false and `hidden` is not empty; for an on-device destination, the by-name line shows instead. Restore `on_device`.
@@ -952,7 +1005,7 @@ With those, every route ends in either the warning or this refusal:
 - [ ] **Step 8: Run the pre-push gate, then commit.**
 
 ```bash
-git add tldw_chatbook/ Tests/ backlog/decisions/ Docs/User_Guide/
+git add tldw_chatbook/ Tests/ backlog/decisions/ backlog/docs/ Docs/User_Guide/
 git status --short   # nothing left unstaged, and nothing staged that this task did not change
 git commit -m "feat(console): local models open folder secrets by name; one egress check keeps them on this machine (TASK-<id>)"
 ```
@@ -1109,7 +1162,8 @@ git commit -m "feat(console): reads without prompts in a trusted folder; palette
 | Trust keyed per folder + provider and merged with TASK-47859 | Task 3, Steps 3, 8 |
 | Secret files hidden from runs that can reach a model on another machine | Task 3, Steps 3 and 4b (from every run); Task 3b (local runs open them by name) |
 | A warning before a chat holding one is switched to another machine | Task 3b, Steps 4-5 |
-| No route sends a secret's values to another machine without a yes (summaries, sub-agents, fallbacks, retries, workflows, retrieval) | Task 3b, Steps 3 and 5 (`chat_api_call`) |
+| No route sends a secret's values to another machine without a yes (summaries, sub-agents, fallbacks, retries, workflows, retrieval, tool-less llama.cpp) | Task 3b, Steps 3 and 5 (`chat_api_call` and the two llama.cpp transports) |
+| A refused turn offers "Send anyway…"; a palette command forgets every recorded value | Task 3b, Steps 4-5 |
 | Fallback and sub-agent enforcement | Task 3, Steps 9-10 |
 | Git and size checks | Moved to slice 2 by correction 2 |
 | Reads without prompts and the new ADR | Task 4, Steps 1-5, 9 |
