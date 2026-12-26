@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from loguru import logger
@@ -23,12 +24,15 @@ from textual.widgets import (
     TextArea,
 )
 
+from ...Chat.console_chat_models import derive_console_session_title
 from ...Research_Workspace.chat_models import (
     ResearchChatMode,
     ResearchChatSessionRequest,
+    ResearchChatStaleError,
     ResearchChatTurnRequest,
     ResearchRetrievalSettings,
 )
+from ...Research_Workspace.chat_service import ResearchChatStopped, unless_stopped
 from ...Research_Workspace.contracts import (
     CapabilityUnavailableError,
     QualifiedWorkspaceRef,
@@ -38,6 +42,7 @@ from ...Research_Workspace.egress_consent import ResearchEgressConsentService
 from ...Research_Workspace.layout_state import ResearchPanePreferences
 from ...Research_Workspace.overlay_store import (
     OverlayConflictError,
+    ResearchChatPreferences,
     ResearchPresentationOverlay,
 )
 from ...Widgets.confirmation_dialog import ConfirmationDialog, await_quit_prompt
@@ -48,6 +53,9 @@ from .saved_messages_section import ResearchSavedMessagesSection
 
 _SESSION_PAGE = 50
 _SESSION_LOOKUP_PAGES = 10
+#: Messages one read returns. A full page means that earlier ones may exist.
+_MESSAGE_PAGE = 100
+_TITLE_CHARS = 60
 
 
 class _DraftConflictError(OverlayConflictError):
@@ -91,7 +99,11 @@ class ResearchChatRegion(Vertical):
         self._busy = False
         self._cancel = None
         self._retry = None
+        self._retry_stale = False
         self._resume = None
+        self._session_request = None
+        self._more_messages = False
+        self._saved_preferences = None
         self._saved_draft = ""
         self._overlay_lock = asyncio.Lock()
         self._undo = None
@@ -189,6 +201,17 @@ class ResearchChatRegion(Vertical):
                     yield Checkbox(
                         "Citations", value=True, id="research-chat-include-citations"
                     )
+            with Horizontal(
+                id="research-chat-earlier-row", classes="research-chat-row"
+            ):
+                yield Static(
+                    "Earlier messages are not shown.", id="research-chat-earlier-notice"
+                )
+                yield Button(
+                    "Show earlier",
+                    id="research-chat-earlier",
+                    classes="research-chat-action",
+                )
             yield ListView(id="research-chat-transcript")
             yield Static("", id="research-chat-stream", markup=False)
             with Horizontal(
@@ -292,10 +315,12 @@ class ResearchChatRegion(Vertical):
         self._session = ""
         self._sessions = ()
         self._more_sessions = False
-        self._retry = self._resume = None
+        self._more_messages = False
+        self._retry = self._resume = self._session_request = None
         self._undo = None
         self._speech_destination = None
         self._saved_draft = ""
+        self._saved_preferences = None
         self._composer.load_text("")
         self.query_one("#research-chat-route", Static).update(
             "Processing route appears before sending."
@@ -388,6 +413,7 @@ class ResearchChatRegion(Vertical):
             if overlay:
                 self._saved_draft = overlay.chat_draft
                 self._composer.load_text(overlay.chat_draft)
+            self._show_preferences(overlay.chat_preferences if overlay else None)
             saved_id = overlay.chat_conversation_id if overlay else ""
             ids = set()
             self._session_offset = 0
@@ -399,11 +425,12 @@ class ResearchChatRegion(Vertical):
                 ids = {row.conversation_id for row in self._sessions}
                 if not saved_id or saved_id in ids or not self._more_sessions:
                     break
-            self._session = (
-                saved_id
-                if saved_id in ids
-                else (self._sessions[0].conversation_id if self._sessions else "")
-            )
+            if saved_id in ids:
+                self._session = saved_id
+            elif self._sessions and (saved_id or not self._saved_draft):
+                self._session = self._sessions[0].conversation_id
+            else:
+                self._session = ""  # The draft is for a conversation not started yet.
             self._sync_sessions()
             await self._load_transcript(ref, generation, self._session, overlay=overlay)
             if self._current(ref, generation):
@@ -466,6 +493,7 @@ class ResearchChatRegion(Vertical):
             "session",
             "new",
             "older",
+            "earlier",
             "mode",
             "provider",
             "model",
@@ -480,6 +508,11 @@ class ResearchChatRegion(Vertical):
         ):
             self.query_one(f"#research-chat-{name}").disabled = disabled
         self.query_one("#research-chat-older", Button).display = self._more_sessions
+        self.query_one("#research-chat-earlier-row").display = self._more_messages
+        threshold = self.query_one("#research-chat-threshold", Input)
+        scored = self._threshold_applies
+        threshold.disabled = disabled or not scored
+        threshold.placeholder = "Score threshold" if scored else "No score with FTS"
         self.query_one("#research-chat-stop", Button).disabled = (
             not self._busy or self._cancel is None
         )
@@ -554,6 +587,7 @@ class ResearchChatRegion(Vertical):
             if not self._current(ref, generation):
                 return
         await transcript.clear()
+        self._more_messages = len(rows) >= _MESSAGE_PAGE
         if rows:
             await transcript.extend(ResearchChatMessage(row) for row in rows)
             transcript.index = len(rows) - 1
@@ -571,7 +605,77 @@ class ResearchChatRegion(Vertical):
                     self._resume = tail
                     break
 
-    def _store_state(self, ref, old_draft, new_draft, conversation, fingerprint):
+    @on(Button.Pressed, "#research-chat-earlier")
+    def earlier_messages(self) -> None:
+        self._run(self._load_earlier_messages())
+
+    async def _load_earlier_messages(self) -> None:
+        ref, generation, session = self.ref, self._generation, self._session
+        transcript = self.query_one(ListView)
+        shown = [item.row["id"] for item in transcript.query(ResearchChatMessage)]
+        rows = await self._port(ref).load_chat_messages(ref, session, skip=len(shown))
+        if not self._current(ref, generation) or self._session != session:
+            return
+        self._more_messages = len(rows) >= _MESSAGE_PAGE
+        items = [ResearchChatMessage(row) for row in rows if row["id"] not in shown]
+        if items:
+            selected = transcript.index
+            await transcript.insert(0, items)
+            transcript.index = None if selected is None else selected + len(items)
+        self._status("Earlier messages loaded." if items else "No earlier messages.")
+
+    @property
+    def _threshold_applies(self) -> bool:
+        """Local text search ranks its matches but gives them no score to compare."""
+        local = self.ref and self.ref.data_source is WorkspaceDataSource.LOCAL
+        method = self.query_one("#research-chat-retrieval", Select).value
+        return not (local and method == "fts")
+
+    @on(Select.Changed, "#research-chat-retrieval")
+    def retrieval_changed(self) -> None:
+        self._sync_controls()
+
+    def _preferences(self) -> ResearchChatPreferences | None:
+        """The options on screen, or None while one of them is not usable."""
+        try:
+            return ResearchChatPreferences(
+                self.query_one("#research-chat-mode", Select).value,
+                self.query_one("#research-chat-provider", Input).value.strip(),
+                self.query_one("#research-chat-model", Input).value.strip(),
+                self._retrieval_options(),
+            )
+        except ValueError:
+            return None
+
+    def _show_preferences(self, saved: ResearchChatPreferences | None) -> None:
+        """Show the options last used here, or the app's configured provider."""
+        if saved is None:
+            defaults = {}
+            if self.ref.data_source is WorkspaceDataSource.LOCAL:
+                config = getattr(self.app, "app_config", None) or {}
+                defaults = config.get("chat_defaults") or {}
+            mode, options = ResearchChatMode.AUTO, ResearchRetrievalSettings()
+            provider = str(defaults.get("provider") or "")
+            model = str(defaults.get("model") or "")
+        else:
+            mode, options = saved.mode, saved.retrieval
+            provider, model = saved.provider, saved.model
+        for name, value in (
+            ("mode", mode.value),
+            ("provider", provider),
+            ("model", model),
+            ("retrieval", options.mode.value),
+            ("top-k", str(options.top_k)),
+            ("threshold", "" if options.threshold is None else str(options.threshold)),
+            ("rerank", options.rerank),
+            ("include-citations", options.citations),
+        ):
+            self.query_one(f"#research-chat-{name}").value = value
+        self._saved_preferences = self._preferences()
+
+    def _store_state(
+        self, ref, old_draft, new_draft, conversation, fingerprint, preferences=None
+    ):
         store = self.overlay_store
         if store is None:
             raise ValueError("Device workspace storage is unavailable.")
@@ -590,6 +694,7 @@ class ResearchChatRegion(Vertical):
                 and current.chat_conversation_id == conversation
                 and current_draft == new_draft
                 and approvals == current.chat_egress_consents
+                and preferences in {None, current.chat_preferences}
             ):
                 return current
             try:
@@ -600,6 +705,7 @@ class ResearchChatRegion(Vertical):
                     chat_draft=new_draft,
                     chat_conversation_id=conversation,
                     chat_egress_consents=approvals,
+                    chat_preferences=preferences,
                 )
             except OverlayConflictError:
                 continue
@@ -610,6 +716,9 @@ class ResearchChatRegion(Vertical):
     async def _save_draft(self, *, fingerprint=None) -> ResearchPresentationOverlay:
         ref, generation, conversation = self.ref, self._generation, self._session
         draft = self._composer.text
+        preferences = self._preferences()
+        if preferences == self._saved_preferences:
+            preferences = None
         if ref is None:
             raise ValueError("Select a Research workspace first.")
         async with self._overlay_lock:
@@ -625,6 +734,7 @@ class ResearchChatRegion(Vertical):
                     draft,
                     conversation,
                     fingerprint,
+                    preferences,
                 )
             except _DraftConflictError as exc:
                 if not draft and not self._saved_draft:
@@ -641,6 +751,7 @@ class ResearchChatRegion(Vertical):
                 raise
             if self._current(ref, generation):
                 self._saved_draft = saved.chat_draft
+                self._saved_preferences = preferences or self._saved_preferences
                 self.post_message(self.OverlayUpdated(saved))
             return saved
 
@@ -697,6 +808,14 @@ class ResearchChatRegion(Vertical):
                     return False
                 if not await self._resolve_unsaved_draft():
                     return False
+        if self._ready and self._preferences() not in {None, self._saved_preferences}:
+            try:
+                await self._save_draft()
+            except (OSError, ValueError, OverlayConflictError) as exc:
+                # Losing the last options is no reason to keep anyone here.
+                logger.warning(
+                    "Research Chat options were not saved ({})", type(exc).__name__
+                )
         return True
 
     async def _ask_about_unsaved_draft(self) -> str | None:
@@ -759,13 +878,20 @@ class ResearchChatRegion(Vertical):
         self._run(self._new_session())
 
     async def _new_session(self) -> None:
-        await self._switch_session(await self._create_session())
+        await self._switch_session("")
+        self._status("New conversation. Your first question becomes its title.")
         self._composer.focus()
 
-    async def _create_session(self) -> str:
+    async def _create_session(self, question: str) -> str:
+        title = derive_console_session_title(question, max_length=_TITLE_CHARS)
+        if self._session_request is None or self._session_request.title != title:
+            self._session_request = ResearchChatSessionRequest(title)
+        # A repeat after a lost reply keeps its operation ID, so the server returns
+        # the conversation it already made instead of adding another.
         session = await self._port(self.ref).create_chat_session(
-            self.ref, ResearchChatSessionRequest()
+            self.ref, self._session_request
         )
+        self._session_request = None
         if session.ref != self.ref:
             raise ValueError("New conversation belongs to a different workspace.")
         self._sessions = (session, *self._sessions)
@@ -791,7 +917,11 @@ class ResearchChatRegion(Vertical):
     def retry(self) -> None:
         if self._resume is not None:
             self._run(self._send(retry_user=self._resume), answer=True)
-        elif self._retry is not None and self._retry.user_text == self._composer.text:
+        elif (
+            self._retry is not None
+            and not self._retry_stale
+            and self._retry.user_text == self._composer.text
+        ):
             self._run(self._send(previous=self._retry), answer=True)
         else:
             self.send()
@@ -814,6 +944,8 @@ class ResearchChatRegion(Vertical):
             await operation
         except asyncio.CancelledError:
             raise
+        except ResearchChatStopped:
+            self._status("Stopped. Your draft remains available.")
         except Exception as exc:
             self._show_error(
                 exc, "Chat could not complete the action. Your draft remains available."
@@ -842,17 +974,44 @@ class ResearchChatRegion(Vertical):
             self._status(
                 f"{capability.user_message} {capability.recovery_action}".strip()
             )
-        elif type(exc) in {ValueError, OverlayConflictError, _DraftConflictError}:
+        elif type(exc) in {
+            ValueError,
+            ResearchChatStaleError,
+            OverlayConflictError,
+            _DraftConflictError,
+        }:
             self._status(str(exc))
         else:
             self._status(fallback)
 
     def _retrieval_options(self) -> ResearchRetrievalSettings:
-        threshold = self.query_one("#research-chat-threshold", Input).value
+        def number(name: str, convert, low, high, message: str):
+            try:
+                value = convert(self.query_one(f"#research-chat-{name}", Input).value)
+            except ValueError:
+                value = None
+            if value is None or not low <= value <= high:
+                raise ValueError(message)
+            return value
+
+        threshold = None
+        if (
+            self._threshold_applies
+            and self.query_one("#research-chat-threshold", Input).value.strip()
+        ):
+            threshold = number(
+                "threshold",
+                float,
+                0,
+                1,
+                "Set the score threshold to a number between 0 and 1, or leave it blank.",
+            )
         return ResearchRetrievalSettings(
             mode=self.query_one("#research-chat-retrieval", Select).value,
-            top_k=int(self.query_one("#research-chat-top-k", Input).value),
-            threshold=float(threshold) if threshold else None,
+            top_k=number(
+                "top-k", int, 1, 50, "Set Results to a whole number between 1 and 50."
+            ),
+            threshold=threshold,
             rerank=self.query_one("#research-chat-rerank", Checkbox).value,
             citations=self.query_one(
                 "#research-chat-include-citations", Checkbox
@@ -861,50 +1020,65 @@ class ResearchChatRegion(Vertical):
 
     async def _send(self, *, previous=None, retry_user=None) -> None:
         ref, generation = self.ref, self._generation
-        capture = self.controller.capture_request()
-        port = self._port(ref)
         question = retry_user["content"] if retry_user else self._composer.text
         if not question.strip():
             self._status("Write a question before sending.")
             return
-        route_status = self.query_one("#research-chat-route", Static)
-        if previous is None:
-            mode = ResearchChatMode(self.query_one("#research-chat-mode", Select).value)
-            settings = self._retrieval_options()
-            provider = self.query_one("#research-chat-provider", Input).value.strip()
-            model = self.query_one("#research-chat-model", Input).value.strip()
-            sources = (
-                ()
-                if mode is ResearchChatMode.GENERAL
-                else await port.capture_chat_sources(ref)
-            )
-            if mode is ResearchChatMode.RAG and not any(
-                source.ready_modes for source in sources
-            ):
-                raise ValueError("Grounded requires a selected ready source")
-            route = await port.resolve_chat_route(ref, provider, model)
-            if self._cancel.is_set() or not self.controller.is_current_request(capture):
-                return
-            if not self._session:
-                self._session = await self._create_session()
-                self._sync_sessions()
-            request = ResearchChatTurnRequest(
-                ref,
-                self._session,
-                question,
-                mode,
-                sources,
-                settings,
-                route,
-                capture.context_revision,
-                retry_user_message_id=retry_user["id"] if retry_user else "",
-            )
-        else:
-            request = previous
-            route = request.processing_route
-        if not self._current(ref, generation) or not self.controller.is_current_request(capture):
+        request = previous or await self._prepare_request(
+            question, retry_user_message_id=retry_user["id"] if retry_user else ""
+        )
+        if not await self._approve(request, ref, generation):
             return
-        route_status.update(
+        if not self._session:
+            self._session = await self._create_session(question)
+            self._sync_sessions()
+            await self._save_draft()
+        await self._deliver(
+            replace(request, conversation_id=self._session), ref, generation
+        )
+
+    async def _prepare_request(
+        self, question: str, *, retry_user_message_id: str = ""
+    ) -> ResearchChatTurnRequest:
+        """Check every option, source and route before anything is created or sent."""
+        ref, port = self.ref, self._port(self.ref)
+        capture = self.controller.capture_request()
+        mode = ResearchChatMode(self.query_one("#research-chat-mode", Select).value)
+        settings = self._retrieval_options()
+        provider = self.query_one("#research-chat-provider", Input).value.strip()
+        model = self.query_one("#research-chat-model", Input).value.strip()
+        sources = (
+            ()
+            if mode is ResearchChatMode.GENERAL
+            else await unless_stopped(port.capture_chat_sources(ref), self._cancel)
+        )
+        if mode is ResearchChatMode.RAG and not any(
+            source.ready_modes for source in sources
+        ):
+            raise ValueError("Grounded requires a selected ready source")
+        route = await unless_stopped(
+            port.resolve_chat_route(ref, provider, model), self._cancel
+        )
+        return ResearchChatTurnRequest(
+            ref,
+            self._session or "new",  # Replaced once the conversation exists.
+            question,
+            mode,
+            sources,
+            settings,
+            route,
+            capture.context_revision,
+            retry_user_message_id=retry_user_message_id,
+        )
+
+    async def _approve(self, request, ref, generation: int) -> bool:
+        """Show the route, and ask before Local excerpts leave the device."""
+        if self._cancel.is_set():
+            raise ResearchChatStopped
+        if not self._current(ref, generation):
+            return False
+        route = request.processing_route
+        self.query_one("#research-chat-route", Static).update(
             f"Processing: {route.endpoint_class.replace('_', ' ') or route.processor} · "
             + f"{route.provider or 'server default'} / {route.model}"
         )
@@ -922,11 +1096,20 @@ class ResearchChatRegion(Vertical):
             )
             if await self.app.push_screen_wait(prompt) is not True:
                 self._status("Send cancelled. Draft retained.")
-                return
+                return False
             await self._save_draft(fingerprint=preflight)
-        if self._cancel.is_set() or not self.controller.is_current_request(capture):
+        if self._cancel.is_set():
+            raise ResearchChatStopped
+        return self._current(ref, generation)
+
+    async def _deliver(self, request, ref, generation: int) -> None:
+        capture = self.controller.capture_request()
+        if self._cancel.is_set():
+            raise ResearchChatStopped
+        if not self._current(ref, generation):
             return
-        self._retry = request
+        question = request.user_text
+        self._retry, self._retry_stale = request, False
         chunks = []
         self._status("Waiting for the answer…")
 
@@ -937,7 +1120,11 @@ class ResearchChatRegion(Vertical):
                 chunks.append(chunk)
                 self._stream("".join(chunks))
 
-        result = await port.send_chat_turn(request, show, self._cancel)
+        try:
+            result = await self._port(ref).send_chat_turn(request, show, self._cancel)
+        except ResearchChatStaleError:
+            self._retry_stale = True
+            raise
         if not self._current(ref, generation) or not self.controller.is_current_request(
             capture
         ):
@@ -963,7 +1150,7 @@ class ResearchChatRegion(Vertical):
             disclosure += f" · {effective}"
             if effective != requested:
                 disclosure += f" ({requested} requested)"
-        self._status(f"{status} · {disclosure}")
+        self._status(" · ".join(filter(None, (status, disclosure, result.notice))))
 
     @on(ListView.Highlighted, "#research-chat-transcript")
     def message_highlighted(self) -> None:
@@ -1150,6 +1337,13 @@ class ResearchChatRegion(Vertical):
     async def _branch(self, row, regenerate: bool) -> None:
         ref, generation = self.ref, self._generation
         port = self._port(ref)
+        request = None
+        if regenerate:
+            # Settle everything that can refuse the answer before a branch exists.
+            # The branch then supplies the question in place of this one.
+            request = await self._prepare_request("?")
+            if not await self._approve(request, ref, generation):
+                return
         branch = await port.branch_chat_session(
             ref, self._session, row, at_question=regenerate
         )
@@ -1159,10 +1353,19 @@ class ResearchChatRegion(Vertical):
             raise ValueError("New conversation belongs to a different workspace.")
         self._sessions = (branch, *self._sessions)
         await self._switch_session(branch.conversation_id)
-        if regenerate:
-            rows = await port.load_chat_messages(ref, self._session)
-            if rows and not self._cancel.is_set():
-                self._resume = rows[-1]
-                await self._send(retry_user=self._resume)
-        else:
+        if request is None:
             self._status("Branch created.")
+            return
+        rows = await port.load_chat_messages(ref, self._session)
+        if rows:
+            self._resume = rows[-1]
+            await self._deliver(
+                replace(
+                    request,
+                    conversation_id=self._session,
+                    user_text=rows[-1]["content"],
+                    retry_user_message_id=rows[-1]["id"],
+                ),
+                ref,
+                generation,
+            )

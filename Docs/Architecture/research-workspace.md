@@ -42,13 +42,19 @@ Startup reconciliation fans out three workers: held-job linking/dispatch, associ
 topic. `LocalResearchChat` uses `ChatConversationService` and
 `ChatPersistenceService` for messages, membership, usage, and citation traces.
 The Local retrieval pipelines receive an allowlist of captured selected Media
-IDs. The provider gateway receives only accepted evidence, and remote excerpt
-egress requires a matching fingerprint from `ResearchEgressConsentService`.
+IDs. `search_local` opts in to `media_passages=True`, so the media text search
+(`RAG_Search/media_passages.py`) reads the question's content words and returns
+bounded matching passages; every other caller of the shared pipelines keeps the
+whole-query search. The provider gateway receives only accepted evidence, and
+remote excerpt egress requires a matching fingerprint from
+`ResearchEgressConsentService`. The same fingerprint decides whether earlier
+grounded answers go to a remote provider as history.
 
 `ServerResearchChat` uses the workspace startup route, selected-Media RAG, and
 server chat completion with an explicit workspace scope. It appends user and
 assistant messages and citation context through the canonical APIs. The
-device overlay keeps the draft, selected conversation ID, consent fingerprints,
+device overlay keeps the draft, selected conversation ID, last Chat options
+(`chat_preferences`, written once a workspace has any), consent fingerprints,
 and bounded append receipts so context persistence can be retried without
 duplicate messages. Its layout compare retries after a Chat-only write when the
 committed pane and source organization fields still match.

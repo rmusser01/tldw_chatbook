@@ -265,32 +265,52 @@ Chat selection, with the saved message and source references attached.
 
 ## Grounded Chat
 
-Choose a saved **Conversation** or use **New**. **Older** appears when more
-conversations are available and loads the next page. The composer retains its
+Choose a saved **Conversation** or use **New**. A conversation is created when
+you send its first question, which becomes its title. **Older** appears when more
+conversations are available and loads the next page. A long conversation opens at
+its latest 100 messages; choose **Show earlier** to load those before them. The
+composer retains its
 draft when you leave the workspace and restores it when you return. If the draft
 cannot be saved, for example because another window changed it, choose **Retry**
 to keep yours, **Discard draft** to load the other one, or **Cancel** to stay. An
 empty composer shows the other window's draft. **Clear draft**
 empties the composer. **Stop** interrupts the active answer and saves any
-partial text the provider has already returned.
+partial text the provider has already returned. Stopping before the provider was
+asked keeps your question in the composer.
 
 - **Sources off** answers without retrieval.
 - **Grounded** requires at least one selected ready source and matching evidence.
 - **Auto retrieval** uses ready sources when available and reports **Retrieved**
   or **Did not retrieve** with the saved answer.
 
-Open **Retrieval options** to select FTS, Vector, or Hybrid, set result and score
-limits, toggle reranking, and choose whether to record citations. If the
-selected sources support only FTS, the answer status shows the requested and
-effective retrieval modes.
+Ask a full question. Local text search looks for its meaningful words and sends
+the matching passages, wherever they are in the source. One source can supply
+several passages.
 
-Set the provider and model for the active owner. The processing route appears
+Open **Retrieval options** to select FTS, Vector, or Hybrid, set result and score
+limits, toggle reranking, and choose whether to record citations. Local FTS gives
+its matches no score, so the score threshold is unavailable with it. If the
+selected sources support only FTS, the answer status shows the requested and
+effective retrieval modes. If Vector or Hybrid cannot search by meaning, for
+example because embeddings are not installed, the status says why. The Server
+searches sources with at most 20,000 characters of question.
+
+Set the provider and model for the active owner. A Local workspace starts with
+the app's default provider and model. Each workspace then keeps the provider,
+model, mode, and retrieval options you last used in it. The processing route appears
 in Chat status. Sending Local excerpts to a remote provider requires approval
-for the displayed provider, endpoint class, and source handling. Server
+for the displayed provider, endpoint class, and source handling. Earlier answers
+that used your sources go only to a provider you approved in that workspace;
+otherwise the status says that they were left out. Server
 retrieval, inference, and history remain with the selected server.
 
+If an answer fails, the status names the cause, such as a rejected API key. If a
+finished Local answer cannot be saved, **Retry** saves it without asking the
+provider again.
+
 Highlight a saved message to copy it, look up its citations, or open it in
-Quick Notes. Local Chat supports Edit, Delete, Undo, Branch, and Regenerate.
+Quick Notes. **Citations** lists each marker in the answer, such as [S1], with the
+title of its source. Local Chat supports Edit, Delete, Undo, Branch, and Regenerate.
 Regenerate creates a new Local branch from the saved question. If a Server
 question was saved but its answer was interrupted, **Regenerate** answers it when
 you reopen the conversation. Server Chat
