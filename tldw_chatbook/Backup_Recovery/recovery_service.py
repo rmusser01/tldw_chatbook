@@ -2268,3 +2268,4 @@ class RecoveryService:
                     self._discard_workspace(work, identity)
             self._workspaces.clear()
             self._archives.clear()
+            self._credential_reviews.clear()

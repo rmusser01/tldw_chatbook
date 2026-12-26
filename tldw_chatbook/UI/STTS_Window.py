@@ -2107,7 +2107,9 @@ class STTSWindow(Container):
                         )
                     )
                 except QueryError:
-                    if content_container._pruning or self.app._exit:
+                    from tldw_chatbook.Utils.prune_safe_select import is_retired
+
+                    if is_retired(content_container):
                         break  # Textual mounts nothing here any more.
                     await asyncio.sleep(0)
                     continue

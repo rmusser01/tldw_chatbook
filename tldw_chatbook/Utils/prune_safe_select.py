@@ -229,9 +229,7 @@ class PruneSafeMountMixin(_MountMixinBase):
 
     async def on_event(self, event: Event) -> None:
         """Handle `event`, unless it is the `Mount` of a retired widget."""
-        if isinstance(event, Mount) and (
-            self._pruning or self._closing or _past_exit_fence(self)
-        ):
+        if isinstance(event, Mount) and is_retired(self):
             return
         await super().on_event(event)
 

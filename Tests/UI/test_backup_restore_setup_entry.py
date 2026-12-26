@@ -1501,8 +1501,6 @@ async def test_restored_profiles_needs_setup_names_owners_by_their_labels(
     import asyncio
     from types import MappingProxyType
 
-    from textual.widgets import Static
-
     from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
 
     def requirements(pending):
