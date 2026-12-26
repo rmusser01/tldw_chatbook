@@ -283,10 +283,14 @@ async def test_a_blocked_background_chat_with_nothing_to_choose_raises_no_notice
 
 
 @pytest.mark.asyncio
-async def test_a_retry_left_while_it_searches_is_announced_only_if_it_fails(
-    tmp_path: Path,
+@pytest.mark.parametrize("search_fails", [False, True])
+async def test_a_retry_left_while_it_searches_is_announced_only_if_its_reply_fails(
+    tmp_path: Path, search_fails: bool
 ) -> None:
-    """The search hands the blocked state back, though the Retry goes on."""
+    """The search hands the blocked state back, though the Retry goes on.
+
+    A failed search refuses the Retry, which raises its own warning instead.
+    """
     db = CharactersRAGDB(tmp_path / "retry.sqlite", "task49402")
     store = _AutomaticStore(persistence=ChatPersistenceService(db))
     store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.AUTOMATIC)
@@ -314,17 +318,23 @@ async def test_a_retry_left_while_it_searches_is_announced_only_if_it_fails(
 
     async def leave_then_search(*args: Any, **kwargs: Any) -> Any:
         if service.calls:
-            store.create_session()
+            controller.new_session()
+            service.error = RuntimeError("search failed") if search_fails else None
         return await search(*args, **kwargs)
 
     service.search = leave_then_search
     await controller.submit_draft("tell me", session_id=_SESSION)
     assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.BLOCKED
 
-    await controller.retry_dispatch_recovery(_SESSION)
+    retried = await controller.retry_dispatch_recovery(_SESSION)
 
     assert len(service.calls) == 2
     assert store.active_session_id != _SESSION
+    if search_fails:
+        assert retried.visible_copy.endswith("the retry was not sent.")
+        assert raised_before_the_request == [0]
+        assert (notices.outcomes, notices.sounds) == ([], [])
+        return
     assert raised_before_the_request == [0, 0]
     assert notices.outcomes == [(_SESSION, ConsoleRunStatus.BLOCKED)]
     assert notices.sounds == [("run_failed", _SESSION)]
@@ -343,7 +353,7 @@ async def test_a_compaction_left_in_a_chat_in_recovery_raises_no_notice(
 
     async def leave_then_find_no_hooks(*_args: Any, **_kwargs: Any) -> None:
         assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.VALIDATING
-        store.create_session()
+        controller.new_session()
 
     controller._hooks_v2_runtime = SimpleNamespace(
         prepare_hooks_v2=leave_then_find_no_hooks
@@ -358,19 +368,21 @@ async def test_a_compaction_left_in_a_chat_in_recovery_raises_no_notice(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("completes", [True, False])
 async def test_a_discard_left_while_it_finishes_the_send_raises_no_notice(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, completes: bool
 ) -> None:
-    """Discard restores the owner before it settles it."""
+    """Discard restores the owner before it settles it, or is refused."""
     _db, store, controller = _console(tmp_path, monkeypatch)
     publish = store.publish_durable_turn_identity
     attempts: list[bool] = []
 
     def fail_then_leave(*args: Any, **kwargs: Any) -> Any:
         attempts.append(True)
-        if len(attempts) == 1:
+        if len(attempts) == 2:
+            controller.new_session()
+        if len(attempts) == 1 or not completes:
             raise RuntimeError("injected publication failure")
-        store.create_session()
         return publish(*args, **kwargs)
 
     monkeypatch.setattr(store, "publish_durable_turn_identity", fail_then_leave)
@@ -380,7 +392,7 @@ async def test_a_discard_left_while_it_finishes_the_send_raises_no_notice(
 
     discarded = await controller.discard_dispatch_recovery(_SESSION)
 
-    assert (discarded.accepted, len(attempts)) == (True, 2)
+    assert (discarded.accepted, len(attempts)) == (completes, 2)
     assert store.active_session_id != _SESSION
     assert (notices.outcomes, notices.sounds) == ([], [])
     assert controller.run_marker_for(_SESSION) is ConsoleRunMarker.NONE

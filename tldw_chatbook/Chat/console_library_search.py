@@ -198,7 +198,7 @@ async def automatic_search_outcome(
         # Hand the chip back: a Retry's continuation is admitted only from a
         # settled run state, and a first send resumes "Validating provider.".
         if controller.run_state_for(session_id) == searching:
-            with known_recovery(session_id):
+            with known_recovery(controller, session_id):
                 controller._set_run_state(previous, session_id=session_id)
 
 

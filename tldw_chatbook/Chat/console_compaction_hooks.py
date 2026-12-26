@@ -134,7 +134,7 @@ def _release_compaction_submission(self, operation):
     if self.run_state_for(session_id) is owned_state:
         from .console_prompt_queue_coordinator import known_recovery
 
-        with known_recovery(session_id):
+        with known_recovery(self, session_id):
             self._set_run_state(prior_state, session_id=session_id)
     submissions.pop(task)
     if lifecycle is not None:
