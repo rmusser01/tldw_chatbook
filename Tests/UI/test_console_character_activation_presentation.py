@@ -60,8 +60,12 @@ async def activation_library(library, request):  # noqa: F811 - imported pytest 
             _close_database_instance(database)
 
 
+#: Only stops a hang. 3 and 5 s ran out at load 105-155 (TASK-49460).
+WAIT_SECONDS = 30.0
+
+
 async def _until(predicate):
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(WAIT_SECONDS):
         while not predicate():
             await asyncio.sleep(0.01)
 
@@ -342,7 +346,7 @@ async def test_installed_activation_rejects_stale_or_failed_owner_and_preserves_
         async def held(request):
             result = await original(request)
             entered.set()
-            await asyncio.wait_for(release.wait(), 3)
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
             if fault == "transcript":
                 # After held()'s last await: nothing (e.g. a re-projection of
                 # the retained viewport, ADR-365) can repair the visible
@@ -360,7 +364,7 @@ async def test_installed_activation_rejects_stale_or_failed_owner_and_preserves_
         monkeypatch.setattr(workspace, name, held)
         await pilot.press("enter")
         try:
-            await asyncio.wait_for(entered.wait(), 3)
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             if fault == "cancel":
                 await pilot.press("escape")
             elif fault == "transcript":
@@ -373,7 +377,7 @@ async def test_installed_activation_rejects_stale_or_failed_owner_and_preserves_
                 modal._request_generation += 1
         finally:
             release.set()
-            await asyncio.wait_for(modal._activation_task, 5)
+            await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
         if fault == "transcript":
             assert len(faulted) == 1 and faulted[0] is not None
         assert store.active_session_id == prior
@@ -426,7 +430,7 @@ async def test_character_open_under_quit_question_explains_only_owned_interrupti
         async def held(request):
             opened = await original(request)
             entered.set()
-            await asyncio.wait_for(release.wait(), 5)
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
             if cause == "open-failure":
                 return ConsoleActivationCommit(False, opened.owned_runtime_token)
             return opened
@@ -553,7 +557,7 @@ async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
         calls += 1
         if calls > 1:
             entered.set()
-            await asyncio.wait_for(release.wait(), 5)
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
         rows = (
             (neighbor,)
             if calls > 1 and change in ("deleted", "deleted-enter")
@@ -696,7 +700,7 @@ async def test_queued_switcher_acknowledges_only_its_own_commit(
             result = await actual_validate(candidate)
             if candidate is not request:
                 b_validate.set()
-                await asyncio.wait_for(release_validate.wait(), 5)
+                await asyncio.wait_for(release_validate.wait(), WAIT_SECONDS)
             return result
 
         async def open_target(candidate):
@@ -704,10 +708,10 @@ async def test_queued_switcher_acknowledges_only_its_own_commit(
             if candidate is request:
                 result = await actual_open(candidate)
                 a_open.set()
-                await asyncio.wait_for(release_a.wait(), 5)
+                await asyncio.wait_for(release_a.wait(), WAIT_SECONDS)
                 return result
             b_open.set()
-            await asyncio.wait_for(release_b.wait(), 5)
+            await asyncio.wait_for(release_b.wait(), WAIT_SECONDS)
             return await actual_open(candidate)
 
         monkeypatch.setattr(
