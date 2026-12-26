@@ -776,7 +776,9 @@ class ConsoleInspectorRail(Vertical):
         self._mount_tools_section = True
         if tools_open is not None:
             self._tools_open = bool(tools_open)
-        if not self.is_mounted:
+        # A sync still in flight when the app starts closing finds a whole DOM
+        # that already reads as detached; mounting into it raises (TASK-49230).
+        if not self.is_mounted or not self.is_attached or self._pruning:
             return None
         try:
             return self.query_one("#console-tools-section")

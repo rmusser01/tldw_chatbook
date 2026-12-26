@@ -3483,6 +3483,19 @@ async def test_a_partial_tray_row_shows_partial_before_a_long_title(request, siz
         await _wait_for_selector(
             screen, pilot, "#console-staged-source-primary-0", timeout=30
         )
+        # The row mounts before the Inspector rail opens itself around it; on a
+        # busy runner that took longer than a fixed half second (TASK-49230).
+        # `query`, because a tray rebuild can leave the row out for a moment.
+        deadline = time.monotonic() + 30
+        while not any(
+            row.region.area
+            for row in screen.query("#console-staged-source-primary-0")
+        ):
+            assert time.monotonic() < deadline, (
+                "the staged source row was never laid out; Inspector rail display="
+                f"{screen.query_one('#console-right-rail').display}"
+            )
+            await pilot.pause(0.05)
         for _ in range(10):
             await pilot.pause(0.05)
         row = screen.query_one("#console-staged-source-primary-0")
