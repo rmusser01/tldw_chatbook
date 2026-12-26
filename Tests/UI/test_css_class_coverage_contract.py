@@ -244,9 +244,9 @@ KNOWN_UNSTYLED: dict[str, str] = {
     # "copy-command" in the tree is an unrelated `id=` in
     # Utils/widget_helpers.py, which this registry does not track.
     "destination-purpose": (
-        "query-selector handle pinned by test_destination_shells.py:1094 "
-        "(screen.query_one('.destination-purpose', Static)), not a style "
-        "hook."
+        "query-selector handle pinned by test_destination_shells.py::"
+        "test_primary_destination_wrappers_mount "
+        "(screen.query('.destination-purpose')), not a style hook."
     ),
     "destination-status-row": (
         "query-selector handle pinned by test_home_screen.py:135 "
