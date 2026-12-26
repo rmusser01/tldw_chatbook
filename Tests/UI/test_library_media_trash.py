@@ -2421,7 +2421,8 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
         await _wait_for_condition(
             pilot,
             lambda: (
-                not controller.state.mutation_pending
+                bool(mutation_calls)
+                and not controller.state.mutation_pending
                 and not screen._media_state.bulk_delete_in_flight
             ),
             message="Malformed mutation response did not settle.",
