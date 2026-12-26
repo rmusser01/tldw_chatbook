@@ -1,5 +1,7 @@
 """Real durable replacement recovery uses checked local originals and native moves."""
 
+import shutil
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 from threading import Event
@@ -10,6 +12,9 @@ from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
 from Tests.Backup_Recovery.test_replacement import profile_provider
 from tldw_chatbook.Backup_Recovery import bootstrap, crypto, publication, replacement
 from tldw_chatbook.Backup_Recovery.journal import Journal
+from tldw_chatbook.Backup_Recovery.models import StorageItem
+from tldw_chatbook.Backup_Recovery.restore_plan import plan_restore
+from tldw_chatbook.Backup_Recovery.staging import stage_restore
 
 
 def test_actual_candidate_receipt_retains_complete_typed_plan(tmp_path, monkeypatch):
@@ -895,3 +900,194 @@ def test_committed_forward_identity_uses_exact_binding_with_shared_held_namespac
             pending["operation_id"],
         )
         assert bootstrap.startup_permission(case[-1], tmp_path / "bootstrap")[0]
+
+
+# TASK-48717: a Replace that creates parent folders can be taken back.
+def _folder_extras(live):
+    folder = live / "incoming"
+    folder.mkdir(mode=0o700)
+    path = folder / "extra.toml"
+    path.write_bytes(b"[state]\nselection=1\n")
+    path.chmod(0o600)
+    return (
+        StorageItem("ui.state", "extra-root", folder, "included_directory", ()),
+        StorageItem("ui.state", "extra", path, "included", ("extra-root",)),
+    )
+
+
+@contextmanager
+def _folders_interrupted(
+    tmp_path,
+    monkeypatch,
+    helper,
+    module,
+    name,
+    *,
+    error=KeyboardInterrupt,
+    outcome="interrupted Replace",
+):
+    """Stop a real Replace that restores a folder below two new parents."""
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper)
+    with replacement_case(
+        tmp_path, monkeypatch, prepared=False, extras=_folder_extras
+    ) as case:
+        candidate, plan, _, _, source, selector = case
+        archive = replacement._acquired_source(candidate, plan, Event())
+        live = source.parent
+        shutil.rmtree(live / "incoming")
+        target = replace(
+            plan.target,
+            items=tuple(
+                item
+                for item in plan.target.items
+                if item.logical_id not in {"extra-root", "extra"}
+            ),
+        )
+        plan = plan_restore(
+            archive,
+            mode="replace",
+            destinations={
+                **dict(plan.destinations),
+                **dict(plan.selectors),
+                "extra-root": live / "new" / "deep" / "extra",
+            },
+            target=target,
+            profile_names=dict(plan.profile_names),
+            acknowledged_credential_issues=("credential_format_unreadable",),
+        )
+        created = {path: key for key, path in plan.containers}
+        assert list(created) == [live / "new", live / "new" / "deep"]
+        candidate = stage_restore(archive, plan, tmp_path / "second", Event())
+        originals = {path: path.read_bytes() for path in (source, selector)}
+
+        def stopped(*args, **kwargs):
+            raise error("interrupted Replace")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(module, name, stopped)
+            with pytest.raises(error, match=outcome):
+                replacement.replace(
+                    plan,
+                    candidate,
+                    control_root=tmp_path / "control",
+                    rollback_password=b"rollback",
+                    cancel=Event(),
+                )
+        pending, _ = bootstrap._records(tmp_path / "bootstrap")
+        operation = pending[0]["operation_id"] if pending else None
+        yield operation, live, created, originals
+
+
+def _recover_folders(tmp_path, operation, action):
+    return replacement.recover_replacement(
+        operation,
+        control_root=tmp_path / "control",
+        action=action,
+        rollback_password=b"rollback",
+        cancel=Event(),
+    )
+
+
+def _assert_taken_back(tmp_path, live, originals):
+    assert not (live / "new").exists()
+    assert {path: path.read_bytes() for path in originals} == originals
+    assert bootstrap._records(tmp_path / "bootstrap")[0] == []
+
+
+def test_rollback_takes_back_the_folders_a_replace_created(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    with _folders_interrupted(
+        tmp_path, monkeypatch, helper_resource_root, publication, "finalize_candidate"
+    ) as (operation, live, _, originals):
+        assert (live / "new" / "deep" / "extra" / "extra.toml").is_file()
+        assert _recover_folders(tmp_path, operation, "rollback") == "rolled_back"
+        _assert_taken_back(tmp_path, live, originals)
+
+
+def test_a_failed_replace_takes_back_the_folders_it_created_by_itself(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    with _folders_interrupted(
+        tmp_path,
+        monkeypatch,
+        helper_resource_root,
+        publication,
+        "finalize_candidate",
+        error=ValueError,
+        outcome="replacement_rolled_back",
+    ) as (_, live, _, originals):
+        _assert_taken_back(tmp_path, live, originals)
+
+
+@pytest.mark.parametrize("stop", ["inner_folder_moved", "all_moved"])
+def test_rollback_resumes_after_a_created_folder_moved_back(
+    tmp_path, monkeypatch, helper_resource_root, stop
+):
+    with _folders_interrupted(
+        tmp_path, monkeypatch, helper_resource_root, publication, "finalize_candidate"
+    ) as (operation, live, created, originals):
+        inner = live / "new" / "deep"
+        with monkeypatch.context() as patch:
+            if stop == "inner_folder_moved":
+                reverse = publication._reverse_native_move
+
+                def reversed_then_stopped(intent):
+                    reverse(intent)
+                    if intent.logical_id == created[inner]:
+                        raise KeyboardInterrupt("interrupted rollback")
+
+                patch.setattr(
+                    publication, "_reverse_native_move", reversed_then_stopped
+                )
+            else:
+
+                def stopped(*args, **kwargs):
+                    raise KeyboardInterrupt("interrupted rollback")
+
+                patch.setattr(replacement, "_originals_proof", stopped)
+            with pytest.raises(KeyboardInterrupt, match="interrupted rollback"):
+                _recover_folders(tmp_path, operation, "rollback")
+        assert not inner.exists()
+        assert (live / "new").exists() == (stop == "inner_folder_moved")
+        assert _recover_folders(tmp_path, operation, "rollback") == "rolled_back"
+        _assert_taken_back(tmp_path, live, originals)
+
+
+# Abort is only offered until the rollback copy is verified.
+@pytest.mark.parametrize(
+    ("action", "module", "name", "expected"),
+    [
+        ("abort", replacement, "capture_verify_rollback", "aborted"),
+        ("rollback", publication, "publish_candidate", "rolled_back"),
+    ],
+    ids=["abort", "rollback"],
+)
+def test_a_replace_stopped_before_it_created_folders_can_be_taken_back(
+    tmp_path, monkeypatch, helper_resource_root, action, module, name, expected
+):
+    with _folders_interrupted(
+        tmp_path, monkeypatch, helper_resource_root, module, name
+    ) as (operation, live, created, originals):
+        journal = Journal(tmp_path / "control", operation)
+        assert set(journal.artifact_states().values()) == {"staged"}
+
+        if action == "rollback":  # Abort refuses once a reviewed folder changed.
+            unproven = [*created.values(), "extra-root"]
+
+            def assert_unproven():
+                states = journal.artifact_states()
+                assert {states[key] for key in unproven} == {"uncertain"}
+
+            # A folder that could be on a disconnected volume proves nothing.
+            away = live.with_name("disconnected")
+            live.rename(away)
+            assert_unproven()
+            away.rename(live)
+            # Nor does something else under the created folder's name.
+            (live / "new").symlink_to(tmp_path / "control")
+            assert_unproven()
+            (live / "new").unlink()
+
+        assert _recover_folders(tmp_path, operation, action) == expected
+        _assert_taken_back(tmp_path, live, originals)

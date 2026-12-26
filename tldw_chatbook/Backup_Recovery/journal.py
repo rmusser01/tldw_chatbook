@@ -585,6 +585,25 @@ def _absent(path: str) -> bool:
 
 def _states(prepared: _Prepared, *, logical_id: str | None = None) -> dict[str, str]:
     result = {}
+    created = {
+        item.target: item
+        for item in prepared.artifacts
+        if item.action == "container" and item.candidate is not None
+    }
+
+    def target_absent(path):
+        # Moving a created folder back takes its contents' parent away. Once that
+        # folder is in staging again and proved gone from its target, nothing is
+        # beneath it. Any other missing parent still proves nothing.
+        if _absent(path):
+            return True
+        folder = created.get(str(Path(path).parent))
+        return (
+            folder is not None
+            and _matches(folder.candidate, folder.candidate.path)
+            and target_absent(folder.target)
+        )
+
     for item in prepared.artifacts:
         if logical_id is not None and item.logical_id != logical_id:
             continue
@@ -614,7 +633,9 @@ def _states(prepared: _Prepared, *, logical_id: str | None = None) -> dict[str, 
         ):
             return previous is not None and _matches(previous, path, metadata=metadata)
 
-        old_present = old_at(item.target) if item.previous else _absent(item.target)
+        old_present = (
+            old_at(item.target) if item.previous else target_absent(item.target)
+        )
         if (
             (candidate_present or item.action == "retire")
             and old_present
