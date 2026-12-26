@@ -1010,9 +1010,10 @@ machine's own default profile.
   them and choose **Review restore** again. When rows only dropped out,
   Review shows `rollback_credential_review_changed`, and choosing **Review
   restore** again settles it. If Review says
-  credentials could not be checked before replacement (a damaged
-  config.toml, for example), the safety copy checks them when you confirm and
-  can still stop at `recovery_required`: **Abort untouched replacement**
+  credentials could not be checked before replacement (the reason is the code
+  in brackets after it), any credentials already listed stay with their ticks.
+  The safety copy then checks them all when you confirm, and can still stop at
+  `recovery_required`: **Abort untouched replacement**
   under **Recovery copies** leaves the profile as it was, and the credentials
   it lists can then be ticked before you review again.
 

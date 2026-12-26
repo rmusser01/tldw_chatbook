@@ -1155,10 +1155,9 @@ class RecoveryService:
                 except InterruptedError:
                     raise
                 except Exception as error:  # noqa: BLE001 - only a bounded code leaves
-                    # The pass needs a discoverable profile: a damaged config
-                    # (which Replace may still recover) cannot be discovered.
-                    # Review goes on, and the safety copy's own check remains the
-                    # backstop.
+                    # The pass can fail where planning did not, such as when its
+                    # private copy cannot be removed. Review goes on, and the
+                    # safety copy's own check remains the backstop.
                     review = CredentialReview((), unavailable=self.issue_code(error))
             acknowledged = tuple(
                 sorted({*plan.acknowledged_credential_issues, *review.settled})

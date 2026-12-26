@@ -2189,6 +2189,9 @@ class BackupRestoreScreen(Screen):
         credentials it still lists; a cause with several rows gets one
         control that ticks them all.
         """
+        if credentials.unavailable is not None:
+            # Not checked is not "found nothing": the list and its ticks stay.
+            return
         codes = credentials.codes
         area = self.query_one("#backup-restore-credential-review", Vertical)
         mounted = self._reviewed_restore_boxes(area)
@@ -2738,7 +2741,7 @@ class BackupRestoreScreen(Screen):
         )
         current = self.service.current()
         if (
-            (locked or _RETAINED_CREDENTIAL_REVIEW in self._restore_review_codes_seen)
+            self._restore_review_codes_seen
             and current is not None
             and current["operation_id"] == self._requested_restore_operation
             and current["state"] != "running"
@@ -2749,12 +2752,13 @@ class BackupRestoreScreen(Screen):
                 if code.startswith("credential_")
             )
         ):
-            # PR #4078 review r1: this Review answers the refused Start. Its
-            # operation stays current(), and Review's own list replaces the
-            # codes the poll compares, so the poll would re-deliver them and
-            # void this Review on every tick. Review r2: only that Start,
-            # once ended, and only for the codes it asked about; boxes left
-            # from an earlier Start must not untrack one still running.
+            # PR #4078 review r1: this Review answers the refused or stopped
+            # Start. Its operation stays current(), and Review's own list, or
+            # finding nothing, replaces the codes the poll compares, so the
+            # poll would re-deliver them and void this Review on every tick.
+            # What this Review finds still holds Start. Review r2: only that
+            # Start, once ended, and only for the codes it asked about; boxes
+            # left from an earlier Start must not untrack one still running.
             self._requested_restore_operation = None
         if locked:
             self._restore_locks_accepted = tuple(

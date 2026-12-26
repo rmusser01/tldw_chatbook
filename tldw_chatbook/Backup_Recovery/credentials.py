@@ -949,7 +949,7 @@ def _capture_caldav_records(source, file, material, issues, accounts=None):
                 )
             )
         except sqlite3.Error:
-            pass  # Such as undecodable text: those rows say "an account".
+            pass  # Such as undecodable text: it and later rows say "an account".
     for (secret_ref,) in source.execute(
         "SELECT DISTINCT secret_ref FROM external_calendar_accounts "
         "WHERE deleted_at IS NULL AND revoked_at IS NULL "
