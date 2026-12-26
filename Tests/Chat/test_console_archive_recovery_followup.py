@@ -25,6 +25,7 @@ from Tests.Chat.test_console_turn_library_authority import (
     _allowed_candidate,
     _execution_configuration,
 )
+from tldw_chatbook.Agents.agent_models import PluginContextText
 from tldw_chatbook.Agents.library_rag_tool_provider import LibraryRagToolProvider
 from tldw_chatbook.Agents.library_tool_provider import LibraryToolProvider
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
@@ -1106,8 +1107,9 @@ async def test_archive_reseal_preserves_canonical_history_owners(
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
+@pytest.mark.parametrize("plugin_text", [False, True])
 async def test_archive_rider_composes_existing_transform_without_changing_its_source(
-    captured_followup,
+    captured_followup, plugin_text
 ):
     rig = captured_followup
     await rig.send("Find my archived conversations.")
@@ -1141,11 +1143,15 @@ async def test_archive_rider_composes_existing_transform_without_changing_its_so
             ),
         ),
     )
-    before = [expanded]
+    # The bridge's live row keeps a plugin skill's attribution (TASK-49393).
+    text = PluginContextText if plugin_text else lambda value, _origins: value
+    before = [{**expanded, "content": text(expanded["content"], ())}]
     after = [
         {
             "role": "user",
-            "content": "Evidence: approved selection\n\n---\n\n" + expanded["content"],
+            "content": text(
+                "Evidence: approved selection\n\n---\n\n" + expanded["content"], ()
+            ),
         }
     ]
     resealed = rig.controller._reseal_archive_followup_trace_request(

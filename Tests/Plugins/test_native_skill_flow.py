@@ -88,14 +88,18 @@ async def test_native_plugin_reaches_actual_console_provider_payload(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("agent_lane", "pii"), [(True, False), (False, True)], ids=["agent", "direct-pii"]
+)
 async def test_plugin_skill_mentions_are_sent_and_captured(
-    tmp_path, monkeypatch, native_package
+    tmp_path, monkeypatch, native_package, agent_lane, pii
 ):
     """TASK-49393: a plugin skill's attributed text keeps its message's saved owner.
 
     Real controller, agent bridge, gateway, trace factory and plugin service;
     only provider HTTP is faked. Before the fix the send stopped at "Trace
-    capture blocked" (``trace_owner_unavailable``).
+    capture blocked" (``trace_owner_unavailable``). The direct lane sends the
+    frozen request itself, so its trace also needs the text as a plain ``str``.
     """
     from Tests.Chat.console_controller_factory import update_app
     from Tests.Chat.test_console_project_instruction_traces import _project_console
@@ -107,6 +111,7 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
     from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
 
     body = "Check the change and explain actionable findings."
+    # NOTES.md: no project instructions, so the user's row is the request's last.
     async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
         service = PluginService(
             tmp_path / "profile",
@@ -136,9 +141,21 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
             update_app(
                 app.controller, local_skills_service=local, skills_scope_service=skills
             )
+            if not agent_lane:
+                monkeypatch.setattr(
+                    app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
+                )
             for number, draft in enumerate(
                 (f"${name} this change", f"please use ${name} here"), start=1
             ):
+                app.controller.set_next_trace_privacy(
+                    app.session.id,
+                    capture_enabled=True,
+                    pii_redaction_enabled=pii,
+                    expected_policy_revision=app.controller.capture_policy_snapshot(
+                        app.session.id
+                    ).policy_revision,
+                )
                 result = await app.controller.submit_draft(
                     draft, session_id=app.session.id
                 )
@@ -158,7 +175,7 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
                 (call,) = ConsoleTraceNativeReader(app.db).read_calls(
                     saved.persisted_message_id
                 )
-                assert body in repr(call)
+                assert body in repr(call.capture.request["messages_payload"][-1])
         finally:
             await service.aclose()
 

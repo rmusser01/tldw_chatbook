@@ -38,23 +38,28 @@ With trace capture on (the default), a Console message that names an installed p
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The product was at fault, not the probe. A plugin skill's rendered text is a `PluginContextText`, a `str` subclass that carries the plugin's identity. `_is_current_user_text_transform` (`Chat/console_prepared_request.py`) decides whether the user's changed message still belongs to its saved message, and it accepted only an exact `str`. The message therefore lost its saved owner, no row of the request had one, and the trace reservation refused with `trace_owner_unavailable`. The check now accepts any `str` for the changed text; the saved side stays exact.
+The product was at fault, not the probe. A plugin skill's rendered text is a `PluginContextText`, a `str` subclass that carries the plugin's identity. The check that decides whether a changed user message still belongs to its saved message accepted only an exact `str`. The user's message lost its saved owner, and in a new chat nothing else in the request had one, so the trace reservation refused with `trace_owner_unavailable`.
 
-**Measured on `dev` 03ada2ae09** (real `TldwCli`, OpenAI fixture key, `chat_api_call` stubbed, capture on):
+**Fix**
+- `_build_durable_trace_request` (`Chat/console_chat_controller.py`) builds the trace request from plain text. The live messages keep the attribution, and the plugin limits and permission checks read those.
+- `_is_current_user_text_transform` (`Chat/console_prepared_request.py`) accepts attributed text, because the archive follow-up compares live messages.
+
+Relaxing that check alone was not enough. The direct lane (no agent run) sends the frozen request itself, and its trace then recorded an omission instead of the skill's text. The code review found this.
+
+**Measured in the real app on `dev` 03ada2ae09** (OpenAI fixture key, `chat_api_call` stubbed, capture on). The "after" run was made with the relaxed check alone; the final code was checked by the tests below.
 
 | Message | Before | After |
 |---|---|---|
 | own skill, two messages | answered | - |
-| plugin skill, only the skill enabled, two messages | blocked | answered |
-| the same without `OriginalPrivateAppCreators` | blocked | - |
-| plugin skill named inside the message | blocked | answered (controller test) |
+| plugin skill, two messages | blocked | answered |
+| plugin skill named inside the message | blocked | - |
+| plugin skill without `OriginalPrivateAppCreators` | blocked | - |
 
-The rule and the hook are not needed to reproduce it.
+Only the skill was enabled in these runs; the plugin's rule and hook are not needed to reproduce it.
 
-**Test:** `Tests/Plugins/test_native_skill_flow.py::test_plugin_skill_mentions_are_sent_and_captured`, with the real plugin service, controller, agent bridge, gateway and trace factory; only provider HTTP is faked. On the old code it fails on `['trace_owner_unavailable']`. A one-off run with PII redaction on also passed.
+**Tests**
+- `Tests/Plugins/test_native_skill_flow.py::test_plugin_skill_mentions_are_sent_and_captured`: real plugin service, controller, bridge, gateway and trace factory, only provider HTTP faked. Agent lane, and direct lane with PII redaction on; a skill at the start of one message and inside the next. Red on the old code with `trace_owner_unavailable`.
+- `Tests/Chat/test_console_archive_recovery_followup.py::test_archive_rider_composes_existing_transform_without_changing_its_source[True]`: red with the old check.
 
-**Not fixed here, seen while measuring (capture on):**
-- An always-on plugin rule: the first message is answered, the second is refused with `unsupported_surface_change`.
-- A manual rule (`@plugin:rule`): refused with `trace_owner_unavailable`, because `_legacy_native_substitution` rebuilds the user's row without its owner id.
-- Turning PII redaction off for the message after a skill message: refused with `completed_tool_turn_policy`. The user's own skills do the same.
+**Found on the way, not fixed here:** TASK-49394 (always-on rules), TASK-49395 (fork skills and manual rules), TASK-49396 (PII setting changed after a skill message), TASK-49397 (mix-ins and a plugin skill's tool limit).
 <!-- SECTION:NOTES:END -->

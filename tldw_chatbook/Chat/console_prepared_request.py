@@ -2359,8 +2359,8 @@ def _is_current_user_text_transform(
     } != {key: value for key, value in visible.items() if key != "content"}:
         return False
     before, after = source.get("content"), visible.get("content")
-    # A plugin skill's rendered text is a ``str`` subclass (PluginContextText).
-    if type(before) is str and isinstance(after, str):
+    # Live plugin text is a ``str`` subclass (PluginContextText).
+    if isinstance(before, str) and isinstance(after, str):
         return True
     if (
         type(before) is not list
