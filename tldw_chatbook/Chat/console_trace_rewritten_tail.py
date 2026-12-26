@@ -539,14 +539,17 @@ _ROW_TURN_SQL = """SELECT c.turn_id FROM console_trace_surface_nodes n
        AND (o.reference_kind <> 'artifact' OR o.component_kind NOT IN (
          'project_instruction', 'hook_context', 'rendered_system')))"""
 
-#: The nearest message above one that a request could carry, past SYSTEM rows.
+#: The nearest user message above one, unless a conversation memory stands for
+#: it. A greeting is not enough: a request folds it into the system row.
 _LEFT_OUT_SQL = """WITH RECURSIVE up(id) AS (
   SELECT parent_message_id FROM messages WHERE id = ?1 AND conversation_id = ?2
   UNION
   SELECT m.parent_message_id FROM up JOIN messages m ON m.id = up.id
-   WHERE m.conversation_id = ?2 AND m.role = 'system')
+   WHERE m.conversation_id = ?2 AND NOT (m.role IS 'user' AND m.deleted = 0)
+     AND NOT EXISTS (SELECT 1 FROM console_conversation_memories
+       WHERE conversation_id = ?2 AND boundary_message_id = m.id))
 SELECT m.id FROM up JOIN messages m ON m.id = up.id
- WHERE m.conversation_id = ?2 AND m.role IS NOT 'system'
+ WHERE m.conversation_id = ?2 AND m.role IS 'user' AND m.deleted = 0
    AND NOT EXISTS (SELECT 1 FROM console_conversation_memories
      WHERE conversation_id = ?2 AND boundary_message_id = m.id)"""
 
@@ -558,13 +561,15 @@ def _follows_fork_turn(
     segment_id: str | None,
     removed_start: int | None,
 ) -> bool:
-    """Whether the recorded surface is a captured fork skill's own turn.
+    """Whether the recorded surface is a turn sent without its earlier history.
 
-    The declaration is not stored, so this reads what it left behind: the
-    surface's first message row is an ordinary send's own transformed user
-    row, though its message has earlier history that no conversation memory
-    stands for. Only a request trimmed down to its own user (TASK-45922), as
-    the first one captured, leaves the same. The message may be deleted since.
+    A captured fork skill's, above all. The declaration is not stored, so this
+    reads what it left behind: the surface's first message row is a first
+    call's own transformed user row, though its message has earlier history
+    that no conversation memory stands for. A request trimmed down to its own
+    changed user (TASK-45922) leaves the same, and so does an action on such a
+    message as the chat's first captured call. The owner approved the lift
+    after all of them (ADR-337, 2026-12-26). The message may be deleted since.
     Planning and binding both ask this, with no message row kept before
     ``removed_start``.
     """

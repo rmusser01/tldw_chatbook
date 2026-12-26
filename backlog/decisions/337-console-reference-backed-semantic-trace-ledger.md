@@ -2780,11 +2780,10 @@ messages, 264 rows, also after a message sent with Capture Off.
    every other rewrite.
 2. **Proven, not declared.** The declaration is not stored, so the ledger and
    the saved messages must show it: the first recorded message row is an
-   `agent_first` or `fresh` send's first-call text transform of its own user,
-   the call wrote nothing after it but context rows, and that message has
-   earlier history which no conversation memory stands for. No recorded message
-   row is kept. Planning and dispatch binding both
-   prove this (`_follows_fork_turn`).
+   `agent_first` or `fresh` first call's text transform of its own user, the
+   call wrote nothing after it but context rows, and that message has an earlier
+   user message which no conversation memory stands for. No recorded message row
+   is kept. Planning and dispatch binding both prove this (`_follows_fork_turn`).
 3. **Everything else stands.** Every new row still proves its place on the saved
    branch. Replaced rows keep their own bound: links of at most 256 sequences,
    at most 256 links. Nothing durable changes: the first new row is the
@@ -2794,22 +2793,40 @@ messages, 264 rows, also after a message sent with Capture Off.
 The evidence also covers a fork without context rows, which the one-row rule
 captures in a chat of up to 256 recorded rows.
 
-**Separately approved 2026-12-26: a wholly trimmed skill message.** One other
-call leaves the same evidence: a plain-path send of a skill whose text filled
-the model's window, so its whole history was trimmed (TASK-45922), when it is
-the first call captured in the chat. The saved message is short, so the next
-request can carry the whole chat again. The owner was asked whether the lift may
-also cover the message after it: "Yes, cover that case too". Its rows are proven
-the same way.
+**Also approved 2026-12-26: any recorded message sent without the earlier chat.**
+The ledger does not store that a call was a fork, or what changed its user's
+text. So the same evidence is left by any first call that recorded only its own
+changed user row and context rows, below earlier history. The owner approved
+these in steps, each found while this was built:
 
-The ledger stores every change Chatbook makes to the current user's text as the
-same kind of row, so this case cannot be told from the same trimmed send whose
-text a plugin rule, a plugin command or a dictionary changed. Asked about those
-the same day, the owner said: "Cover those too". Asked in the coordinating
-session, "Is it OK for the lifted 256-row limit to apply in the trimmed-history
-case when a plugin rule, a plugin command or a chat dictionary changed the
-message, and not only a skill?", the owner said: "yes".
+- a skill whose text filled the model's window, so that its whole history was
+  trimmed (TASK-45922), as the first message captured in the chat: "Yes, cover
+  that case too";
+- the same message changed by a plugin rule, a plugin command or a dictionary:
+  "Cover those too", and "yes" in the coordinating session;
+- the general rule, for the message after any recorded message that was sent
+  without the earlier chat: "Yes, cover them all". It was asked because the
+  trimmed message need not be the first one captured; because world info,
+  attached Library evidence and archive selections can change the text as well;
+  and because a Regenerate, Edit & resend or Resend of such a message leaves the
+  same rows when it is the chat's first captured call.
 
-The approvals cover those kinds only, and only when the message's whole history
-was trimmed and it was the first message captured in the chat. Any other call the
-lift is found to reach needs a new decision.
+The rule is about the recorded call. The call that uses the lift is still an
+ordinary send, and its rows are proven the same way. A character's greeting, a
+deleted message, and history that a conversation memory stands for are not
+earlier chat here. A user row stored as another kind (a prompt mix-in, or
+unchanged saved text) gives no evidence, so the bound stays.
+
+**Cost, measured 2026-12-26.** A real send in an agent chat with an
+`AGENTS.md`, one run per size on a busy machine. The message after a fork
+records the chat again once; the ones after it are ordinary.
+
+| Recorded rows | Ordinary message | The message after a fork | Added to the trace |
+|---|---|---|---|
+| about 260 | 0.4 s CPU, 1.1-1.2 s in all | 0.45 s CPU, 1.1 s in all | 0.3 MB |
+| about 2,000 | 1.25 s CPU, 2.0-2.2 s in all | 1.7 s CPU, 2.7 s in all | 2 MB |
+
+The first measurement at 2,000 rows was several times slower (an ordinary
+message 3.7 s CPU, those after a fork 6-8 s). Two ownership lookups scanned
+every event of the trace for each row they checked, in any long chat with an
+`AGENTS.md`. Their join order is now fixed, which changes no rule.

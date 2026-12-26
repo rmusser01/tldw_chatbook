@@ -198,13 +198,15 @@ async def test_a_fork_skill_is_captured_whatever_the_last_turn_was(
 @pytest.mark.skipif(
     not native_workflow_qualified(), reason="native POSIX group custody required"
 )
+@pytest.mark.parametrize("agent", [True, False], ids=["agent", "direct"])
 @pytest.mark.parametrize("source_name", ["NOTES.md", "AGENTS.md"])
 async def test_a_fork_skill_is_captured_with_a_prompt_hooks_context(
-    tmp_path, monkeypatch, hook_file, source_name
+    tmp_path, monkeypatch, hook_file, source_name, agent
 ):
     async with _hooked_console(
         tmp_path, monkeypatch, hook_file, source_name=source_name
     ) as app:
+        _use_lane(app, monkeypatch, agent)
         await _use_own_fork_skill(app, tmp_path / "skills")
         for draft in ("plain one", "$own-fork a", "plain two"):
             await _send(app, draft)
@@ -348,6 +350,27 @@ async def test_the_message_after_a_wholly_trimmed_skill_message_is_captured(
             if row["role"] != "system"
         ]
         assert "BIG_BODY" in texts[0] and "user 0" not in str(texts)
+        for draft in ("plain two", "plain three"):
+            await _send_captured(app, draft)
+            assert len(app.http_payloads[-1]["messages"]) > 256
+
+
+async def test_the_message_after_a_first_captured_regenerate_is_captured(
+    tmp_path, monkeypatch
+):
+    """A Regenerate of a fork skill's message, as the chat's first captured call.
+
+    The trace holds no earlier row to replace, so it is captured, and leaves the
+    same rows as the send would (owner-approved for the lift on 2026-12-26).
+    """
+    async with _long_chat(tmp_path, monkeypatch, first=None) as app:
+        _one_time_capture(app, False)
+        await app.controller.submit_draft("$own-fork a", session_id=app.session.id)
+        _one_time_capture(app, True)
+        await app.controller.regenerate_message(_last(app, "assistant").id)
+        run = app.controller.run_state_for(app.session.id)
+        assert (run.status.value, app.reservation_errors) == ("completed", []), run
+        assert len(app.http_payloads[-1]["messages"]) < 10
         for draft in ("plain two", "plain three"):
             await _send_captured(app, draft)
             assert len(app.http_payloads[-1]["messages"]) > 256
@@ -956,6 +979,7 @@ def test_a_short_rewrite_does_not_use_the_lift(after_fork):
         ("UPDATE messages SET role = 'system' WHERE id = ?", "first of two"),
         # It left out only what a conversation memory stood for.
         ("INSERT INTO console_conversation_memories VALUES ('m', ?, ?, 0)", "memory"),
+        ("INSERT INTO console_conversation_memories VALUES ('m', ?, ?, 0)", "reply"),
         ("UPDATE messages SET conversation_id = 'other' WHERE id = ?", "fork"),
     ],
 )
@@ -970,6 +994,11 @@ def test_no_other_recorded_call_lifts_the_limit(after_fork, change, values):
             (case.path[-1], case.user),
         )
         case.rows = [*case.path, case.user]
+    if values == "reply":
+        # The memory ends at a reply; the user message above it is covered too.
+        case.db.execute(
+            "UPDATE messages SET role = 'assistant' WHERE id = ?", (case.path[-1],)
+        )
     case.db.execute(
         change,
         {
@@ -977,9 +1006,27 @@ def test_no_other_recorded_call_lifts_the_limit(after_fork, change, values):
             "first": (case.path[0],),
             "first of two": (case.path[0],),
             "memory": (CONVERSATION, case.path[-1]),
+            "reply": (CONVERSATION, case.path[-1]),
             "fork": (case.fork,),
         }[values],
     )
+    assert case.plan() is None
+
+
+@pytest.mark.parametrize("change", ["role = 'assistant'", "deleted = 1"])
+def test_a_greeting_or_a_deleted_message_is_no_history(after_fork, change):
+    """A greeting goes out in the system row, so nothing was left out after it."""
+    case = after_fork
+    first, second = case.path[:2]
+    case.db.execute(f"UPDATE messages SET {change} WHERE id = ?", (first,))
+    # The request that follows starts after a memory, below the changed message.
+    case.db.execute(
+        "INSERT INTO console_conversation_memories VALUES ('m', ?, ?, 1)",
+        (CONVERSATION, case.path[9]),
+    )
+    case.rows = case.rows[10:]
+    assert case.plan().after_fork
+    case.db.execute("UPDATE console_trace_calls SET turn_id = ?", (second,))
     assert case.plan() is None
 
 

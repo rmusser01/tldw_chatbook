@@ -572,9 +572,10 @@ class RewrittenTailWitness:
             history out: the user and the turn's own context rows replace the
             whole message tail, and nothing says what the user hangs off
             (ADR-337 fork amendment, TASK-49610).
-        after_fork: The recorded surface is a captured fork skill's own turn,
-            so this message records the whole chat again: only it may carry
-            more than MAX_SURFACE_REPLACEMENT_SPAN rows (same amendment).
+        after_fork: The recorded surface is a turn sent without its earlier
+            history (a captured fork skill's, above all), so this message
+            records the whole chat again: only it may carry more than
+            MAX_SURFACE_REPLACEMENT_SPAN rows (same amendment).
 
     Raises:
         ValueError: If an identity is not a canonical UUIDv4 string, a history
