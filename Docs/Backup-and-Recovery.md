@@ -613,6 +613,9 @@ Pass the same `--control-root` before the subcommand when using a custom control
 root. Pre-cutover rollback (`recover OPERATION_ID --rollback --ask-password`,
 only when offered) restores the authenticated canonical pre-import snapshot,
 retains displaced current objects, and leaves legacy source files untouched.
+Finish or roll back an interrupted import before you upgrade Chatbook: if the
+upgrade changes a database schema, `--finish` refuses the older capture and only
+rollback remains. Completed imports keep working after an upgrade.
 After committed cutover, restoring a retained canonical copy uses a fresh native
 replacement review and Safety Copy.
 

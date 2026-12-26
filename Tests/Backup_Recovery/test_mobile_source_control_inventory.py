@@ -213,6 +213,9 @@ def test_ordinary_shared_owner_change_still_changes_discovery_scope(tmp_path):
     assert compare_scope(before, after) == ("scope_changed",)
 
 
+# Rebuilds every reference schema per probe: 168 s on a normal CI runner, so the
+# lane's 180 s limit fails it on a slow one.
+@pytest.mark.timeout(300)
 @pytest.mark.parametrize("probe_kind", ("producer", "payload", "physical"))
 def test_native_alias_members_require_every_producer_payload_and_physical_proof(
     tmp_path, monkeypatch, probe_kind
@@ -394,7 +397,7 @@ def test_distinct_alias_capture_preserves_source_and_canonical_bytes(
                 ("legacy", "workspaces", 8),
                 ("legacy", "runs", 25),
                 ("canonical", "chat", 101),
-                ("canonical", "workspaces", 16),
+                ("canonical", "workspaces", 18),
                 ("canonical", "runs", 33),
             )
             columns, rows = reads.page("legacy", "chat", "messages")
@@ -477,7 +480,7 @@ def test_distinct_alias_capture_preserves_native_optional_runs_absence(
             ) as reads,
         ):
             assert ("canonical", "chat", 101) in reads.versions
-            assert ("canonical", "workspaces", 16) in reads.versions
+            assert ("canonical", "workspaces", 18) in reads.versions
             assert not any(row[:2] == ("canonical", "runs") for row in reads.versions)
             with pytest.raises(ValueError, match="member_absent"):
                 reads.page("canonical", "runs", "agent_runs")

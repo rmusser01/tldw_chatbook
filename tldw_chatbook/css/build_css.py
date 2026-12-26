@@ -837,6 +837,30 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
         prefixes={"calendar": ("calendar",)},
         pinned=frozenset(),
     ),
+    # TASK-21509 / ADR-097: Research Workspace and Research Runs share this
+    # module, so both routes load the sheet. Every rule naming one of the
+    # exact state or component tokens below is anchored by a research id or
+    # class, so no other surface loses it. Type-only rules stay in the bundle.
+    ScreenOwnedSplit(
+        modules=("features/_research_workspace.tcss",),
+        sheets={"research": "screen_feature_research.tcss"},
+        prefixes={
+            "research": (
+                "research",
+                "window",
+                "is-active",
+                "arrow",
+                "label",
+                "-wide-viewport",
+                "-textual-compact",
+                "layout-medium",
+                "layout-narrow",
+                "height-compact",
+                "workbench-header",
+            )
+        },
+        pinned=frozenset(),
+    ),
 )
 
 _SPLITS_BY_MODULE: dict[str, ScreenOwnedSplit] = {

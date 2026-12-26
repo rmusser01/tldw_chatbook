@@ -26,7 +26,7 @@ from .storage_admission import MaintenanceSession, _CaptureFileDescriptors, _loc
 # These are selectors within an authenticated native declaration, never grants.
 _FAMILIES = (
     ("chat", "db.chachanotes.primary", "chat.db", tuple(range(81, 93)), 101),
-    ("workspaces", "db.workspaces", "workspaces.db", (8, 9, 10), 16),
+    ("workspaces", "db.workspaces", "workspaces.db", (8, 9, 10), 18),
     ("runs", "db.agent_runs", "runs.db", (24, 25), 33),
 )
 _PAGE_ROWS = 1000
@@ -996,6 +996,8 @@ def _native_column_layouts(purpose, family, table, current, version):
             9,
         ):
             missing = ("archived_at", "archive_revision")
+        elif (family, table) == ("workspaces", "workspace_memberships") and version < 17:
+            missing = ("metadata_json", "updated_at")
         elif (family, table) == ("runs", "automatic_wake_attempts") and version == 24:
             missing = ("review_boundary_id",)
         elif (family, table) == (

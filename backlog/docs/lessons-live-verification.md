@@ -25,6 +25,7 @@
   - Vision/image rounds on `gpt-4.1-mini` need vision enabled in the profile first (TASK-33621.11).
   - Reused RAG fixtures must be checked for still-searchable vectors (TASK-40290); natural-language prompts find nothing on an unseeded Automatic Library profile (TASK-33620.15.19).
   - Live `Compact now` on a short chat refuses before exercising compaction (TASK-33621.29).
+  - Research readiness checks need the same Local Media detail row the screen reads; a fixture that sets `has_chunks=True` hides a missing chunk count (TASK-21509).
 
 ## Terminal, tmux & Visual Captures
 

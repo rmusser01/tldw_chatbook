@@ -4,7 +4,7 @@
 # Imports
 import asyncio
 import inspect
-from typing import Any, Optional, Callable
+from typing import Any, Awaitable, Optional, Callable
 from weakref import ReferenceType, ref
 
 #
@@ -269,6 +269,48 @@ async def prepare_quit_screens(screens: list[Any]) -> None:
         preparation = prepare_for_quit()
         if inspect.isawaitable(preparation):
             await preparation
+
+
+async def await_flush(
+    app: Any,
+    flush: Awaitable[Any],
+    timeout: float,
+    retain: Callable[[asyncio.Future[Any]], None],
+) -> Any:
+    """Return a screen flush's result, or raise ``TimeoutError`` when it is stuck.
+
+    The limit is for a stuck save, not for a person reading a question the flush
+    asked: while a dialog opened by the flush is up, and for one more ``timeout``
+    after it closes, the wait goes on. Giving up never cancels the flush.
+
+    Args:
+        app: The running app.
+        flush: The flush, not yet started.
+        timeout: Seconds a flush may take without asking anything.
+        retain: Called with the flush's task, to keep it alive after giving up.
+
+    Returns:
+        The flush's own result.
+
+    Raises:
+        TimeoutError: The flush neither finished nor asked in time.
+    """
+    # A dialog that was already open, or closes meanwhile, is not the flush asking.
+    # Read before the flush starts: ``App.run_async`` starts tasks eagerly, so the
+    # flush's own question can be up as soon as its task exists.
+    before = [app.screen, *app.screen_stack]
+    task = asyncio.ensure_future(flush)
+    retain(task)
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + timeout
+    # Short slices, so a question answered inside the first limit is seen too.
+    while not (await asyncio.wait({task}, timeout=min(timeout, 0.1)))[0]:
+        screen = app.screen
+        if isinstance(screen, ModalScreen) and screen not in before:
+            deadline = clock() + timeout
+        elif clock() >= deadline:
+            raise TimeoutError
+    return task.result()
 
 
 # Ctrl+Q is a priority binding, so the quit flow can push its prompts while a

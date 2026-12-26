@@ -61,7 +61,9 @@ class ResearchHeaderRegion(Vertical):
                 compact=True,
             )
         with Horizontal(id="research-processing-summary"):
-            yield Static("Processing: not configured", id="research-processing-route")
+            yield Static(
+                "Processing: shown in Chat and Studio", id="research-processing-route"
+            )
             yield Static("", id="research-readiness-summary")
         yield Static(
             "",
@@ -70,16 +72,20 @@ class ResearchHeaderRegion(Vertical):
             markup=False,
         )
         yield ResearchWorkspaceMenu(id="research-workspace-menu")
+        yield Static("", id="research-workspace-banner", markup=False)
+
+    def on_mount(self) -> None:
+        self.sync_banner(None)
+
+    def sync_banner(self, banner: str | None) -> None:
+        widget = self.query_one("#research-workspace-banner", Static)
+        widget.update(banner or "")
+        widget.display = bool(banner)
 
     def sync_data_source(self, data_source: WorkspaceDataSource) -> None:
         """Paint the explicit selected authority without changing it implicitly."""
 
         selected = WorkspaceDataSource(data_source)
-        self.query_one("#research-processing-route", Static).update(
-            "Processing: Studio on device"
-            if selected is WorkspaceDataSource.LOCAL
-            else "Processing: not configured"
-        )
         self.query_one("#research-readiness-summary", Static).update("")
         for candidate in WorkspaceDataSource:
             self.query_one(

@@ -82,7 +82,10 @@ def test_migrate_existing_library_without_enrolling(tmp_path):
             chat.close_connection()
     chat = CharactersRAGDB(tmp_path / "chat.sqlite", "local")
     try:
-        assert chat._get_db_version(chat.get_connection()) == 100
+        assert (
+            chat._get_db_version(chat.get_connection())
+            == CharactersRAGDB._CURRENT_SCHEMA_VERSION
+        )
         assert chat.get_conversation_by_id("prior")["title"] == "Existing"
         assert (
             not chat.get_connection()

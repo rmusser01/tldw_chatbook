@@ -29,7 +29,7 @@ class WorkspaceDB(SQLiteStoreKernel, BaseDB):
     paint, cProfile in task-2902's notes).
     """
 
-    _CURRENT_SCHEMA_VERSION = 16
+    _CURRENT_SCHEMA_VERSION = 18
     _MIGRATE_V8_TO_V9_STATEMENTS = (
         "CREATE TABLE workspace_binding_authority (binding_id TEXT PRIMARY KEY, revision INTEGER NOT NULL CHECK (typeof(revision) = 'integer' AND revision > 0))",
         'CREATE TRIGGER workspace_binding_authority_insert AFTER INSERT ON workspace_runtime_bindings BEGIN INSERT INTO workspace_binding_authority(binding_id,revision) VALUES(NEW.binding_id,1) ON CONFLICT(binding_id) DO UPDATE SET revision=revision+1; END',
@@ -642,6 +642,10 @@ COMMIT;
                 self._migrate_v14_to_v15()
             if version < 16 and self._CURRENT_SCHEMA_VERSION >= 16:
                 self._migrate_v15_to_v16()
+            if version < 17 and self._CURRENT_SCHEMA_VERSION >= 17:
+                self._migrate_v16_to_v17()
+            if version < 18 and self._CURRENT_SCHEMA_VERSION >= 18:
+                self._migrate_v17_to_v18()
             return
 
         # Reserve every existing non-archived name up front (stripped, casefolded)
@@ -719,6 +723,10 @@ COMMIT;
             self._migrate_v14_to_v15()
         if version < 16 and self._CURRENT_SCHEMA_VERSION >= 16:
             self._migrate_v15_to_v16()
+        if version < 17 and self._CURRENT_SCHEMA_VERSION >= 17:
+            self._migrate_v16_to_v17()
+        if version < 18 and self._CURRENT_SCHEMA_VERSION >= 18:
+            self._migrate_v17_to_v18()
 
     def hold_imported_bindings(
         self,
@@ -912,6 +920,30 @@ COMMIT;
                 == 15
             ):
                 for statement in WORKSPACE_MIGRATION:
+                    conn.execute(statement)
+
+    def _migrate_v16_to_v17(self) -> None:
+        """Add generation provenance to output links without copying owner content."""
+        from .workspace_sync_migration import output_metadata_migration
+
+        with self.transaction(immediate=True) as conn:
+            if (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                == 16
+            ):
+                for statement in output_metadata_migration():
+                    conn.execute(statement)
+
+    def _migrate_v17_to_v18(self) -> None:
+        """Add durable, payload-free cross-authority Copy receipts."""
+        from .workspace_sync_migration import copy_receipts_migration
+
+        with self.transaction(immediate=True) as conn:
+            if (
+                conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[0]
+                == 17
+            ):
+                for statement in copy_receipts_migration():
                     conn.execute(statement)
 
     def get_schema_version(self) -> int:

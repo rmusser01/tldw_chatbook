@@ -49,6 +49,7 @@ class ServerStudyClient(Protocol):
         self, *args: Any, **kwargs: Any
     ) -> Any: ...
     async def get_flashcard_asset_content(self, *args: Any, **kwargs: Any) -> Any: ...
+    async def get_flashcard_deck(self, *args: Any, **kwargs: Any) -> Any: ...
     async def get_flashcard_assistant(self, *args: Any, **kwargs: Any) -> Any: ...
     async def get_flashcard_study_assistant_context(
         self, *args: Any, **kwargs: Any
@@ -265,6 +266,12 @@ class ServerStudyService:
             limit=limit, offset=offset, **scope
         )
         return [self._model_to_dict(item) for item in list(response or [])]
+
+    async def get_deck(self, deck_id: str | int) -> dict[str, Any]:
+        self._enforce(self._deck_action_id("detail"))
+        return self._model_to_dict(
+            await self._require_client().get_flashcard_deck(self._coerce_deck_id(deck_id))
+        )
 
     async def create_deck(
         self,

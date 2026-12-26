@@ -585,7 +585,7 @@ def recovery_adapters() -> tuple[_schema.OwnerAdapter, ...]:
             "db.workspaces",
             "workspaces_db_path",
             "tldw_chatbook_workspaces.db",
-            tuple(range(16, 7, -1)),
+            tuple(range(18, 7, -1)),
             _schema._workspace_catalog()[0],
             (),
         ),

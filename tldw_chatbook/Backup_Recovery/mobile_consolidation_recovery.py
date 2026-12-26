@@ -119,6 +119,7 @@ def _verify_terminal_owners(
 
     from tldw_chatbook.DB.mobile_consolidation_receipts import _read_owner_receipt
 
+    from .journal import _mobile_version_current
     from .mobile_consolidation import _open_preview_read
     from .mobile_native_operation import _require_readers_retired
     from .mobile_preview_budget import _completion_observation
@@ -144,7 +145,9 @@ def _verify_terminal_owners(
             # the unchanged authorizer grants no transaction statements.
             connection.execute("BEGIN")
             restrictions = _restrict_connection(connection, cancel)
-            if _version(connection, target.owner_id) != target.schema_version:
+            if not _mobile_version_current(
+                target, _version(connection, target.owner_id)
+            ):
                 raise ValueError("mobile_terminal_schema_changed")
             result = _read_owner_receipt(
                 connection,

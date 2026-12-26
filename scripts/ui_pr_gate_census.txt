@@ -4886,6 +4886,8 @@ Tests/UI/test_console_accepted_setup_stop.py::test_accepted_setup_stop_retires_e
 Tests/UI/test_library_crit10_onboarding.py::test_saved_graduation_skips_evidence_and_refreshes_attention_on_return
 Tests/UI/test_library_crit10_onboarding.py::test_unsaved_graduation_keeps_evidence_and_retries_the_save
 Tests/UI/test_library_crit9_rail.py::test_saved_landing_counts_keep_the_focused_rail_input
+# TASK-21511: Runs reads the default and selected artifact through SQLite.
+Tests/UI/test_research_run_refresh_publication.py::test_runs_loads_default_and_explicit_artifacts_from_sqlite
 # TASK-48441: the Console-change refresh and save-refusal file, on no lane when its save fake went stale. 6 s whole on CI.
 Tests/UI/test_personas_character_changed.py
 # TASK-47513: Roleplay dictionaries, one node per test function (80; 122 s whole on a CI runner, run 51425541919).
