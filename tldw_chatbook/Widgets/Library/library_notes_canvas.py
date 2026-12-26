@@ -1625,7 +1625,9 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         generation = self._tree_pager_focus_generation
         self._tree_pager_focus_id = None
         self._tree_pager_focus_guard = None
-        if not focus_id or not self._tree_pager_authority_is_current(guard, generation):
+        if not focus_id or not self._tree_pager_authority_is_current(
+            guard, generation, focus_id
+        ):
             return
         matches = self.query(f"#{focus_id}")
         if not matches:
@@ -1633,24 +1635,23 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         pager = matches.first(_LibraryNotesTreePagerButton)
         if pager.disabled:
             self.call_after_refresh(
-                self._retain_tree_pager_focus,
-                pager,
-                guard,
-                generation,
+                self._retain_tree_pager_focus, pager, guard, generation
             )
-        elif self._tree_pager_authority_is_current(guard, generation):
+        elif self._tree_pager_authority_is_current(guard, generation, focus_id):
             # Restore before this recompose's navigation callback focuses its row.
             self.screen.set_focus(pager)
 
     def _tree_pager_authority_is_current(
-        self,
-        guard: Callable[[], bool] | None,
-        generation: int,
+        self, guard: Callable[[], bool] | None, generation: int, pager_id: str | None
     ) -> bool:
-        """Return whether one sync still owns semantic pager focus."""
-        return generation == self._tree_pager_focus_generation and (
-            guard is None or guard()
-        )
+        """Return whether one sync still owns the focus of the pager ``pager_id``."""
+        if generation != self._tree_pager_focus_generation:
+            return False
+        if guard is not None:
+            return guard()
+        # TASK-49587: without a guard it yields to focus put elsewhere since.
+        place = getattr(self.screen, "focus_place", None) if self.is_attached else None
+        return getattr(place, "id", pager_id) == pager_id
 
     def _retain_tree_pager_focus(
         self,
@@ -1659,7 +1660,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         generation: int,
     ) -> None:
         """Retain disabled pager focus only for the originating sync."""
-        if not self._tree_pager_authority_is_current(guard, generation):
+        if not self._tree_pager_authority_is_current(guard, generation, pager.id):
             return
         if not pager.is_attached:
             return
@@ -1683,6 +1684,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         if pager_focus_id and not self._tree_pager_authority_is_current(
             self._tree_pager_focus_guard,
             self._tree_pager_focus_generation,
+            pager_focus_id,
         ):
             focused = self.app.focused
             if (

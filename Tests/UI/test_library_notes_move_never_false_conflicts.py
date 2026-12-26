@@ -17,20 +17,26 @@ file: about 3 s a move does not fit this lane.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import sqlite3
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from textual import events
 from textual.widgets import Button
 
 import tldw_chatbook.Notes.note_folder_repository as folder_repository_module
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.library_notes_bulk_support import notes_settled
 from Tests.UI.library_quit_guard_support import SIZE, _NotesProfile, _open_notes, _until
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     _FakeSkillsScopeService,
+    LibraryGlobalKeyProductionCSSHarness,
     LibraryProductionCSSHarness,
     _active_library_screen,
     _build_test_app as _build_shell_app,
@@ -792,7 +798,7 @@ def _fake_notes_library(*, held: bool = False):
         app, _two_conversations(), notes=_two_notes(), media=_two_media_items()
     )
     hold, release = _hold_notes_placements(app) if held else (None, None)
-    return LibraryProductionCSSHarness(app), hold, release
+    return LibraryGlobalKeyProductionCSSHarness(app), hold, release
 
 
 def _focus_is(screen, widget_id: str) -> bool:
@@ -939,12 +945,360 @@ async def test_a_click_while_a_notes_sync_repaints_keeps_its_target(monkeypatch)
         assert _focus_is(screen, "library-browse-library-grip"), screen.focused
 
 
+NOTE_ROW = "library-notes-tree-note-1"
+FILTER = "library-notes-filter"
+RAIL_SEARCH = "library-search-input"
+LOAD_MORE = "library-notes-tree-pager-root-placements-more"
+BY_ID = "context-action:control"
+
+
+def _hold_the_next_repaint(canvas, monkeypatch, moment: str):
+    """Stop ``canvas``'s next repaint until ``release`` is set: before it
+    starts (``"asked"``), or else with its new controls in and focus still to
+    be put back."""
+    reached, release = asyncio.Event(), asyncio.Event()
+    name = "recompose" if moment == "asked" else "mount_all"
+    real = getattr(canvas, name)
+
+    async def held(*args, **kwargs):
+        monkeypatch.setattr(canvas, name, real)
+        if moment != "asked":
+            await real(*args, **kwargs)
+        reached.set()
+        # Bounded: a test that failed first must still be able to close the app.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(release.wait(), WAIT)
+        if moment == "asked":
+            await real(*args, **kwargs)
+
+    monkeypatch.setattr(canvas, name, held)
+    return reached, release
+
+
+async def _send_input(host, screen, act: str, control, at, arrived: list[str]) -> None:
+    """Send one real key, or a click at ``at``, and let the screen act on it.
+
+    Through the driver: ``pilot`` waits for every widget's queue first, and a
+    held repaint blocks its canvas's. ``arrived`` lists the keys that reached
+    the screen: one that comes in after the repaint proves nothing.
+
+    Four are not input. ``"next"`` is a Tab the screen already has: a real one
+    would be stuck in the list, which passes nothing on while it repaints.
+    ``"queued"`` is the second half of ``control.focus()``, which Textual does a
+    moment later. ``"disable"`` turns off the focused control, which makes
+    Textual move focus to a neighbour. ``"again"`` asks for another repaint.
+    """
+    before, sent = screen.focused, []
+    arrived.clear()
+    if act == "next":
+        screen.action_focus_next()
+    elif act == "queued":
+        screen.set_focus(control)
+    elif act == "disable":
+        before.disabled = True
+    elif act == "again":
+        library_screen_module._sync_library_canvas(screen, "notes")
+    elif act == "click":
+        sent = [
+            kind(None, *at, 0, 0, 1, False, False, False, screen_x=at[0], screen_y=at[1])
+            for kind in (events.MouseDown, events.MouseUp)
+        ]
+    else:
+        sent = [events.Key(act, "/" if act == "slash" else None)]
+    for event in sent:
+        event.set_sender(host)
+        host._driver.send_message(event)
+    # Bounded: before the fix a "/" could end up as text in the filter.
+    late = time.monotonic() + WAIT
+    while sent and act not in arrived and screen.focused is before:
+        await asyncio.sleep(0.01)
+        if time.monotonic() > late:
+            return
+    for _ in range(30):  # a key may move focus a little later, or wait
+        if screen.focused is not before:
+            return
+        await asyncio.sleep(0.01)
+
+
+SCROLLED_AWAY = "a row scrolled out of view"
+WITH_A_NOTE_OPEN = "Shift+Tab in the note pane"
+#: Here the list is one row high, and the control to end on starts out of view.
+SHORT_LIST = {"Tab below the fold", "a move, then asked again", SCROLLED_AWAY}
+
+#: Where focus starts, what moves it, where it must end, and when the input
+#: comes: with the repaint ``"asked"`` for and not started, or ``"mounted"`` and
+#: focus not yet put back; ``"cleared"`` is the latter with nothing focused. The
+#: last value is how many repaints follow each other.
+NEWER_MOVES = {
+    # As in PR 4461's CI run 51860832151.
+    "a click in Notes": (NOTE_ROW, "click", FILTER, "asked", 1),
+    "a click in the rail": (NOTE_ROW, "click", RAIL_SEARCH, "mounted", 1),
+    "a click from the rail": (
+        "library-row-browse-notes", "click", FILTER, "asked", 1,
+    ),
+    "the / key": (NOTE_ROW, "slash", FILTER, "mounted", 1),
+    # The screen asked for the move just before, and the filter is gone by now.
+    "the / key on its way": (NOTE_ROW, "queued", FILTER, "mounted", 1),
+    "F6": (NOTE_ROW, "f6", RAIL_SEARCH, "mounted", 1),
+    # Tab goes on from the control the repaint removed, not from the pane grip
+    # Textual parked focus on.
+    "Tab": ("library-notes-new", "tab", "library-notes-sort", "mounted", 1),
+    # It passed the screen's ``on_key`` just before, and its action comes after.
+    "Tab on its way": ("library-notes-new", "next", "library-notes-sort", "mounted", 1),
+    # For 2 s after a list is entered the app takes focus off that grip.
+    "Tab with nothing focused": (NOTE_ROW, "tab", LOAD_MORE, "cleared", 1),
+    # The second repaint starts with focus still parked.
+    "Tab over two repaints": (NOTE_ROW, "tab", LOAD_MORE, "mounted", 2),
+    # Export and New folder have no focus role.
+    "Shift+Tab without a role": (
+        "library-notes-folder-new", "shift+tab", "library-notes-export", "mounted", 1,
+    ),
+    # Every key waits, or the next one would overtake Tab.
+    "Tab, then /": ("library-notes-new", "tab slash", FILTER, "mounted", 1),
+    "Tab, then a click": (
+        "library-notes-new", "tab click", RAIL_SEARCH, "mounted", 1,
+    ),
+    # The canvas has its own restore for "Load more".
+    "a click off Load more": (LOAD_MORE, "click", FILTER, "asked", 1),
+    # The list goes back to where it was scrolled, but must show the control.
+    "Tab below the fold": (NOTE_ROW, "next", LOAD_MORE, "asked", 1),
+    # Both requests restore, the older one last and with the older offset.
+    "a move, then asked again": (LOAD_MORE, "queued again", NOTE_ROW, "asked", 1),
+    # Not a move: nobody chose the neighbour Textual picks. Dev had this right.
+    "a control turned off": (
+        "library-notes-new", "disable", "library-notes-new", "asked", 1,
+    ),
+    # Nor is this. A control without a role lost focus to the filter.
+    "no input": ("library-notes-export", "", "library-notes-export", "mounted", 1),
+    # Nor this, with two requests again. The user scrolled with the wheel.
+    SCROLLED_AWAY: (NOTE_ROW, "again", NOTE_ROW, "asked", 1),
+    # The other canvas. Shift+Tab goes from its first control to its last.
+    WITH_A_NOTE_OPEN: (
+        "library-note-back", "shift+tab", "library-note-body", "mounted", 1,
+    ),
+}
+
+
+async def test_a_newer_click_or_key_beats_an_older_repaints_restore(monkeypatch) -> None:
+    """TASK-49587: a Notes repaint puts focus back where it was when the
+    repaint removed it, not where it was when the repaint was asked for. The
+    latter undid the user's click or key in between."""
+    monkeypatch.setattr(library_screen_module, "LIBRARY_NOTES_TREE_PAGE_SIZE", 1)
+    host, _hold, _release = _fake_notes_library()
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        screen.query_one("#library-row-browse-notes").press()
+        await _wait(
+            pilot,
+            lambda: screen.query(f"#{LOAD_MORE}")
+            and not screen._library_pending_list_entry_focus
+            and notes_settled(screen),
+            "the list, and its entry window to close",
+        )
+        canvas = screen.query_one("#library-notes-canvas")
+        arrived, on_key = [], LibraryScreen.on_key
+        monkeypatch.setattr(
+            LibraryScreen,
+            "on_key",
+            lambda self, event: (arrived.append(event.key), on_key(self, event))[1],
+        )
+        lost = {}
+        for case, (start, acts, target, moment, repaints) in NEWER_MOVES.items():
+            if case in SHORT_LIST:
+                rows = screen.query_one("#library-notes-list").region.height
+                canvas.styles.max_height = canvas.region.height - rows + 1
+            if case == WITH_A_NOTE_OPEN:
+                screen.query_one(f"#{NOTE_ROW}").press()
+                await _until(
+                    pilot,
+                    lambda: screen.query("#library-note-body") and notes_settled(screen),
+                    "the note to open",
+                    timeout=3 * WAIT,  # the first editor in a process is slow
+                )
+                canvas = screen.query_one("#library-note-work-pane")
+            screen.set_focus(screen.query_one(f"#{start}"))
+            await pilot.pause()
+            assert _focus_is(screen, start), f"{case}: starts on {screen.focused!r}"
+            if case == SCROLLED_AWAY:
+                screen.query_one("#library-notes-list").scroll_end(animate=False)
+                await pilot.pause()
+            offset = screen.query_one("#library-notes-list").scroll_offset
+            control = screen.query_one(f"#{target}")
+            at = control.region.center
+            hidden = not screen.can_view_entire(control)
+            assert hidden == (case in SHORT_LIST), case
+            release = asyncio.Event()
+            for _ in range(repaints):
+                reached, release_next = _hold_the_next_repaint(
+                    canvas, monkeypatch, moment
+                )
+                library_screen_module._sync_library_canvas(screen, "notes")
+                release.set()
+                await asyncio.wait_for(reached.wait(), WAIT)
+                release = release_next
+            if moment == "cleared":
+                screen.set_focus(None)
+            for act in acts.split():
+                await _send_input(host, screen, act, control, at, arrived)
+            release.set()
+            await _wait(pilot, lambda: notes_settled(screen), f"{case}: the repaint")
+            await pilot.pause(0.3)
+            now = screen.query_one("#library-notes-list").scroll_offset
+            if not _focus_is(screen, target):
+                lost[case] = getattr(screen.focused, "id", None)
+            elif case == SCROLLED_AWAY:
+                if now != offset:
+                    lost[case] = f"the list went from {offset} to {now}"
+            elif not screen.can_view_entire(screen.focused):
+                lost[case] = f"{target}, out of view"
+            canvas.styles.max_height = None
+        assert not lost, f"focus went elsewhere after: {lost}"
+
+
+#: The control the repaint was asked on, the one focus was last put on, what the
+#: latter's successor does, the captured identity, and the one to restore (its
+#: last item: does the list scroll there).
+FOLLOWED = {
+    # Nobody moved: what the capture says, unless it caught no role.
+    "nobody moved": ("it", "gone", "on", ("notes", "old"), ("notes", "old", 7, False)),
+    "asked for while parked": (
+        "it", "gone", "on", ("notes", ""), ("notes", "new", 7, False),
+    ),
+    "no role, not replaced": (
+        "it", "here, no role", "on", ("notes", ""), ("notes", "", 7, False),
+    ),
+    "no focus yet": ("it", None, "on", ("notes", ""), ("notes", "", 7, False)),
+    # Nor here: a newer request's restore just gave focus to its successor.
+    "its successor": (
+        "its old self", "here", "on", ("notes", "old"), ("notes", "old", 7, False),
+    ),
+    "its successor, no role": (
+        "its old self, no role", "here, no role", "on",
+        ("notes", ""), ("notes", BY_ID, 7, False),
+    ),
+    # Moved, and the old scroll offset may hide the control.
+    "moved": ("another", "gone", "on", ("notes", "old"), ("notes", "new", 7, True)),
+    "moved, no roles": (
+        "another, no role", "gone, no role", "on",
+        ("notes", ""), ("notes", BY_ID, 7, True),
+    ),
+    # By then an action's own follow-up has put focus elsewhere.
+    "moved, and on": (
+        "another", "gone", "left", ("notes", "old"), ("notes", "new", 7, False),
+    ),
+    # The rail's scroll offset must not be applied to the list.
+    "moved from the rail": (
+        "another", "gone", "on", ("rail", "old"), ("notes", "new", None, True),
+    ),
+    # Still there, on any pane: found by its id.
+    "moved, not replaced": (
+        "another", "here", "on", ("notes", "old"), ("notes", BY_ID, 7, True),
+    ),
+    # Its successor is off: a restore there would leave focus on the grip.
+    "moved, turned off": (
+        "another", "gone", "off", ("notes", "old"), ("notes", "old", 7, False),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("asked_on", "place", "target", "asked", "expected"),
+    FOLLOWED.values(),
+    ids=FOLLOWED,
+)
+async def test_the_identity_a_notes_repaint_restores(
+    asked_on, place, target, asked, expected
+) -> None:
+    """TASK-49587: which control ``follow_notes_focus`` names, and whether it
+    scrolls there."""
+    from tldw_chatbook.Widgets.Library.library_canvas_sync import follow_notes_focus
+
+    def widget(role, attached=False, id="control"):
+        return SimpleNamespace(id=id, role=role, is_attached=attached, note_id=None)
+
+    scrolled, later = [], []
+    here = bool(place) and place.startswith("here")
+    control = place and widget("" if "no role" in place else "new", here)
+    successor = SimpleNamespace(
+        focusable=target != "off", scroll_visible=lambda **how: scrolled.append(how)
+    )
+    screen = SimpleNamespace(
+        focus_place={
+            "it": control,
+            "its old self": widget("new"),
+            "its old self, no role": widget(""),
+            "another": widget("old"),
+            "another, no role": widget("", id="other"),
+        }[asked_on],
+        focused=control if here else None,
+        _library_notes_semantic_role=lambda widget: getattr(widget, "role", ""),
+        _library_notes_role_target=lambda identity: successor,
+        call_after_refresh=lambda call, *args, **how: call(*args, **how),
+        call_later=lambda *call, **how: later.append((call, how)),
+    )
+    follow = follow_notes_focus(screen)
+    screen.focus_place = control
+    stage, role = asked
+    restored = follow(
+        LibraryNotesFocusIdentity(
+            stage=stage, region="navigator", note_id="note-1", semantic_role=role,
+            scroll_offset=7,
+        )
+    )
+    screen.focused = None if target == "left" else successor  # the restore's part
+    for (call, *args), how in later:
+        call(*args, **how)
+    assert (
+        restored.stage, restored.semantic_role, restored.scroll_offset, bool(scrolled)
+    ) == expected
+
+
+@pytest.mark.parametrize(
+    ("clicked", "on_top", "sent"),
+    [
+        pytest.param(False, True, ["enter"], id="sent"),
+        pytest.param(True, True, [], id="clicked-elsewhere"),
+        # It could press a button in the dialog that opened meanwhile.
+        pytest.param(False, False, [], id="under-a-dialog"),
+    ],
+)
+async def test_a_key_that_waited_for_a_notes_repaint(clicked, on_top, sent) -> None:
+    """TASK-49587: when ``key_waits_for_notes_repaint`` sends its key again."""
+    from tldw_chatbook.Widgets.Library.library_canvas_sync import (
+        key_waits_for_notes_repaint,
+    )
+
+    after_repaint, posted = [], []
+    canvas = SimpleNamespace(
+        _pruning=False, _recompose_required=True, call_next=after_repaint.append
+    )
+    screen = SimpleNamespace(
+        focused=object(),  # the neighbour
+        focus_place=object(),
+        _library_input_focus=None,
+        is_active=True,
+        query=lambda selector: [canvas],
+        app=SimpleNamespace(post_message=posted.append),
+    )
+    assert key_waits_for_notes_repaint(screen, events.Key("enter", None))
+    assert not posted
+    if clicked:
+        screen._library_input_focus = object()
+    screen.is_active = on_top
+    after_repaint[0]()
+    assert [event.key for event in posted] == sent
+    canvas._pruning = True  # it may never get to the callback
+    assert not key_waits_for_notes_repaint(screen, events.Key("enter", None))
+
+
 async def test_a_notes_canvas_sync_still_restores_a_grip_the_user_did_not_choose() -> None:
     """TASK-41600: only a click or Tab keeps a grip through a Notes sync.
 
-    Focus the app left on a grip (Textual's reset off a removed control does
-    this; it is set directly here) is restored as before, to the navigator's
-    fallback, the filter. Keeping it broke Import once's picker return.
+    Focus the app itself put on a grip is restored as before, to the
+    navigator's fallback, the filter. Keeping it broke Import once's picker
+    return. Focus that Textual parked there goes back to the control it came
+    from ("a control turned off" above, TASK-49587).
     """
     host, _hold, _release = _fake_notes_library()
     async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:

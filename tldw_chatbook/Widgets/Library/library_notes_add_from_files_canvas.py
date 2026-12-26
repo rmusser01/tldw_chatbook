@@ -1326,7 +1326,11 @@ class LibraryNotesAddFromFilesCanvas(Vertical):
         ):
             self._sync_review(snapshot, previous_snapshot)
             return
-        self.refresh(recompose=True)
+        if snapshot != previous_snapshot:
+            # TASK-49587: no rebuild with nothing new, like the import canvas
+            # (TASK-46511). A reload of the Notes list syncs this page too, and
+            # it took focus off its control, and the button from under a click.
+            self.refresh(recompose=True)
         self._schedule_conflict_focus_request()
 
     def _sync_review(

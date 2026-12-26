@@ -459,6 +459,7 @@ from ...Widgets.Library.library_file_notes_events import (
     FileNotesRootChanged,
     FileNotesSaveStateChanged,
 )
+from ...Widgets.Library.library_canvas_sync import key_waits_for_notes_repaint
 from ...Widgets.Library.library_media_content import LibraryMediaContentBody
 from ...Widgets.Library.library_media_canvas import (
     LibraryMediaRowGeometry,
@@ -8727,8 +8728,11 @@ class LibraryScreen(BaseAppScreen):
         gate. Complements ``on_descendant_focus`` (which also catches
         mouse clicks -- see its docstring); together the two mean the
         settle-window timer is only ever the LAST resort for a
-        still-armed, still-idle request.
+        still-armed, still-idle request. A key that waits for a Notes repaint
+        (TASK-49587) disarms it when it comes again.
         """
+        if key_waits_for_notes_repaint(self, event):
+            return
         # TASK-34000.11: an open follow-mode link picker over the focused
         # Preview claims Up/Down/Enter/Escape before any binding sees them
         # (ADR-299: routed, not bound) -- the same overlay-first rule the
@@ -9159,8 +9163,13 @@ class LibraryScreen(BaseAppScreen):
 
         Returns the newly focused widget, which the emergency-stage Tab path
         in ``on_key`` hands to
-        ``_advance_library_ordinary_emergency_user_interaction``.
+        ``_advance_library_ordinary_emergency_user_interaction``; ``None``
+        while the key waits for a Notes repaint.
         """
+        # Again after ``on_key``: focus can be parked in between.
+        key = Key("tab" if direction >= 0 else "shift+tab", None)
+        if key_waits_for_notes_repaint(self, key):
+            return None
         focused = self.focused
         if self._library_note_work_pane_owns_tab(focused):
             selector = self._LIBRARY_NOTE_WORK_PANE_TAB_REGION
@@ -10617,12 +10626,17 @@ class LibraryScreen(BaseAppScreen):
         if (
             self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
             and focused not in (None, self._library_input_focus)
-            and focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            and (
+                focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+                or empty_target == "#library-notes-new"
+            )
         ):
             # TASK-41129 review: a Notes repaint that removed the focused
             # control left Textual's reset on a pane grip (one no click or Tab
             # chose: r11n4). Clear it, so that reset's queued focus event is
-            # stale rather than a user move that revokes this arm.
+            # stale rather than a user move that revokes this arm. An exit to
+            # New clears any such control: the reset can also pick a rail
+            # button, and the restore before it the filter (TASK-49587).
             self.set_focus(None)
         # Same reason PR #1410's review stopped the settle timer below: a
         # retry tick left over from the PREVIOUS arm carries that arm's
@@ -23044,7 +23058,8 @@ class LibraryScreen(BaseAppScreen):
           outright, as a newer navigation's supersede withdraws it.
 
         TASK-34000.28 R2-2: called from every site real input reaches --
-        ``on_key``, ``on_mouse_down``, the wheel, the priority-bound focus
+        ``on_key`` (once a key that waits for a Notes repaint comes again),
+        ``on_mouse_down``, the wheel, the priority-bound focus
         actions ``on_key`` never sees (the note fields' Tab/Shift+Tab, and
         Shift+F6) -- and from ``on_screen_suspend`` (a dialog over Library,
         e.g. Ctrl+Q's). Not from ``on_descendant_focus``: a recompose that
