@@ -2866,7 +2866,16 @@ async def test_stage_console_library_rag_launch_swaps_card_without_screen_recomp
         staged_tray = screen.query_one("#console-staged-context-tray")
         assert not staged_tray.state.is_empty
         inspector = screen.query_one("#console-run-inspector-state")
-        assert any(row.label == "Live work" for row in inspector.state.rows)
+        # A deferred refresh names the launch here, after the card is up.
+        await _wait_until(
+            pilot,
+            lambda: (
+                ("Live work", "Library Search/RAG retrieval")
+                in [(row.label, row.value) for row in inspector.state.rows]
+            ),
+            "the Live work row to name the launch",
+        )
+        assert recompose_calls == []
 
 
 @pytest.mark.asyncio
@@ -3001,7 +3010,7 @@ async def test_stage_console_library_rag_launch_still_auto_opens_inspector(reque
         screen._retrieval._stage_console_library_rag_launch(
             _library_rag_launch("blocked")
         )
-        # A deferred refresh opens the rail, and it waits if settings are busy.
+        # A deferred refresh opens the rail, and can wait for a fresh settings copy.
         await _wait_until(
             pilot,
             lambda: screen.query_one("#console-right-rail").styles.display != "none",
