@@ -16,6 +16,7 @@ from tldw_chatbook.Chat.console_appearance import (
     merge_console_conversation_appearance,
     parse_console_conversation_appearance,
 )
+from tldw_chatbook.Chat.message_metadata import copied_metadata_json
 from tldw_chatbook.DB.ChaChaNotes_DB import CONVERSATION_SCOPE_ALL, InputError
 
 _ASSISTANT_AUTHORITY_UNSET = cast(str | None, object())
@@ -1448,7 +1449,9 @@ class ChatConversationService:
                         "image_mime_type": node.get("image_mime_type"),
                         "timestamp": node.get("timestamp"),
                         "usage_json": node.get("usage_json"),
-                        "metadata_json": node.get("metadata_json"),
+                        "metadata_json": copied_metadata_json(
+                            node.get("metadata_json")
+                        ),
                         "provider_continuation_json": continuation,
                     }
                 )

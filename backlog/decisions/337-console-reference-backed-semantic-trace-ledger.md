@@ -2714,3 +2714,12 @@ the deleted reply's call stays in the trace untouched.
    4 of 4 on dev 69c2bc04d5, captured 4 of 4. The deleted reply of the message
    after a deleted message: AGENTS.md, mix-ins, both, refused 3 of 3, captured
    3 of 3; the bare agent chat was captured before and after.
+
+### Amendment recorded 2026-12-23: a request sent to a named agent is passed over (TASK-41282)
+
+ADR-137 (owner-approved) saves a queued request to a named agent as a user row
+that no Main request carries. It hangs between the rows a request does carry,
+like a run hook's row (2026-11-29), so the branch proof passes over it in the
+same way: an undeleted `user` row whose metadata origin is `queued_delegation`.
+Before, the next message was refused after a failed reply, Edit & resend,
+Continue, Regenerate or Compact now, in chats with AGENTS.md or prompt mix-ins.

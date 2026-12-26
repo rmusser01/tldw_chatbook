@@ -83,7 +83,7 @@ The single write seam is `add_media_with_keywords`: URL/content-hash dedup with 
 - `Prompts_DB` — prompts + keywords, own migrations to v6, Python-side FTS, soft deletes, expected-version conflicts, and Prompt/Recipe/Mix-in discriminator. The v5-to-v6 file-backed rebuild preserves IDs, sequence, references, indexes, FTS and retained sync history; recovery accepts exact v4/v5 catalogs and migrates staged copies under its restricted authorizer.
 - `Evals_DB` — eval tasks/models/runs/results + FTS; version tracked via `PRAGMA user_version` (no version table).
 - `Subscriptions_DB` — watchlist/subscription state + briefing provenance; FTS-with-LIKE-fallback at the search boundary ("the search box must never raise into the reader").
-- `AgentRuns_DB` — agent run/step records, automatic-work accounting, private Goal history, and native workflow admission/history (schema v33).
+- `AgentRuns_DB` — agent run/step records, automatic-work accounting, private Goal history, native workflow admission/history, and queued-agent receipts (schema v34).
 - `Library_Collections_DB` / `Library_Ingest_Jobs_DB` — collections and the durable ingest job queue.
 - `RAG_Indexing_DB` — incremental indexing state (see [rag.md](./rag.md)).
 - `Workspace_DB`, `VisualIdentity_DB`, `Chunking_Lab_DB` — workspace bindings, visual identity, chunking experiments.
@@ -357,7 +357,7 @@ Unresolved reads use bounded keyset pages, including receipts for closed chats.
 
 ## Imported history authority (ADR-244)
 
-The installed heads are ChaChaNotes 91, Workspaces 11, and AgentRuns 33. Their
+The installed heads are ChaChaNotes 101, Workspaces 16, and AgentRuns 34. Their
 file-backed `*_mobile_consolidation.sql` migrations add
 `mobile_consolidation_batches(operation_id, source_fingerprint, batch_key,
 mapping_json, committed_at)` with primary key `(operation_id, batch_key)`.
@@ -470,8 +470,9 @@ permission to import or activate Notes sync.
 
 ## Native mobile compatibility and preflight (ADR-244)
 
-Integrated ChaChaNotes 92, Workspaces 11, and AgentRuns 33 append mobile
-consolidation receipts and holds after all native migrations. Authenticated
+Integrated ChaChaNotes 101, Workspaces 16, and AgentRuns 33 append mobile
+consolidation receipts and holds after the native migrations before them;
+AgentRuns 34 then adds the queued-agent columns. Authenticated
 legacy sources retain exact physical catalog variants across ChaChaNotes 81–91,
 Workspaces 8–10, and AgentRuns 24–25 (including both ADR-147 and ADR-344
 AgentRuns SQL variants). Unsupported populated source portrait, review, and

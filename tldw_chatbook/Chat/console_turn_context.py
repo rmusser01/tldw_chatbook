@@ -644,6 +644,8 @@ class ConsoleTurnCustodyRequest:
     command_inputs: ConsoleSessionInputSnapshot | None = field(default=None, repr=False)
     # Optional exact UI capture witness; detached/custom callers retain None.
     draft_revision: int | None = field(default=None, repr=False)
+    target_definition_id: str | None = None
+    target_revision: int = 0
     _pressed_inputs: Any | None = field(default=None, repr=False)
     _pressed_stash: Any | None = field(default=None, repr=False)
     _pressed_attachment_generation: int | None = field(default=None, repr=False)

@@ -118,7 +118,7 @@ Creation-intent ancestry validation uses the internal visitor of `native_files.p
 
 ## Native workflow history
 
-AgentRunsDB schema 33 includes immutable plans, decisions, task results, native
+AgentRunsDB schema 34 includes immutable plans, decisions, task results, native
 verifier checkpoints, change-window references, reservations and active-time
 accounting. Complete profile capture carries these required records through
 the existing exact-SQL owner catalogs. Optional agent logs may be absent.
@@ -322,7 +322,9 @@ compatibility exports.
 private SQLite inspection validates exact legacy catalogs (ChaChaNotes v81–v92,
 Workspaces v8–v10, AgentRuns v24–v25 including both ADR-147 and ADR-344 SQL
 variants) against the installed canonical heads (**ChaChaNotes v101, Workspaces
-v16, AgentRuns v33**). Notes, Chat and Research sync state stays with the
+v16, AgentRuns v34**). A finished import keeps the schema versions it was recorded
+with: the startup recheck accepts a store that a later app version has upgraded and
+refuses one that is older. Notes, Chat and Research sync state stays with the
 canonical profile. Legacy imports cannot create sync bindings. Unknown content, unsupported schemas, unresolved artifact
 or physical Git/worktree dependencies, unsafe aliases, and unsupported populated
 source portrait, review, prompt-mixin, or tool preference tables refuse before any write. Historical

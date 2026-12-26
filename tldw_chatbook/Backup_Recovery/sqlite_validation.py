@@ -1587,6 +1587,10 @@ class _Restrictions:
                         "sqlite_autoindex_automatic_progress_wake_claims_1",
                     }
                     and second == "automatic_progress_wake_claims"
+                    or action == sqlite3.SQLITE_CREATE_INDEX
+                    and (first, second) == ("idx_agent_runs_queued_entry", "agent_runs")
+                    or action == sqlite3.SQLITE_REINDEX
+                    and first == "idx_agent_runs_queued_entry"
                     or action == sqlite3.SQLITE_REINDEX
                     and first == "idx_automatic_progress_claims_attempt"
                     or action == sqlite3.SQLITE_REINDEX

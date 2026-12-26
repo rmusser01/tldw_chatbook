@@ -91,7 +91,7 @@ _BUDGETS: dict[str, int] = {
     # recovery Retry that fails before provider entry keeps its card.
     # 2026-12-07, TASK-38931 (PR #3736): 1197 -> 1199 (+2), exact. Fires
     # manual $skill use observer once agent provider dispatch starts.
-    "tldw_chatbook/Chat/console_agent_reply.py": 1199,
+    "tldw_chatbook/Chat/console_agent_reply.py": 863,
     # 2026-12-03, TASK-43744 review (owner rule: raise by the change's own
     # lines; dev 6b4da075a2 measures exactly its row): the generation and
     # context writes run through run_owned_db_call, 788 + 4 = 792.
@@ -131,7 +131,10 @@ _BUDGETS: dict[str, int] = {
     # 1631 -> 1632 (+1). An accepted send ends prompt recall.
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 1,634 and 1,632 were each
     # raised from 1,631; the merged file measures 1,635 (sum of both changes 1,635).
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1635,
+    # 2026-12-24, queued delegation (owner rule: raise by the change's own
+    # lines): 1635 -> 1686, exact.
+    # Enter queues the draft for the picked agent.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1686,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -613,7 +616,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28980,
+    # 2026-12-24, queued delegation (owner rule: raise by the change's own
+    # lines): 28980 -> 29058, exact.
+    # A queued prompt keeps the agent picked for it.
+    "tldw_chatbook/Chat/console_chat_controller.py": 29058,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -634,7 +640,9 @@ _BUDGETS: dict[str, int] = {
     # TASK-46522 (dev 4b2bd65944 to 55bb23c284 measures 4,215): the Ask stop's
     # copy moved to console_context_budget_copy, 4,215 -> 4,214 lines; the row
     # is set to that measurement.
-    "tldw_chatbook/Chat/console_context_compaction.py": 4214,
+    # 2026-12-23, TASK-41282 (growth by the change's own lines, owner rule
+    # 2026-10-04): 4214 -> 4226, exact.
+    "tldw_chatbook/Chat/console_context_compaction.py": 4226,
     # 2026-10-29 (TASK-33621.53 review follow-up, owner decision: a fix over
     # a size ratchet raises the row): 22338 -> 22346 (+8) -- the store owns
     # pause_unreserved_failed_commit, a thin method over its body in
@@ -738,7 +746,10 @@ _BUDGETS: dict[str, int] = {
     # chat holds its private history and its place in a recall. 22412, exact.
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 22,479 and 22,412 were each
     # raised from 22,411; the merged file measures 22,479 (sum of both changes 22,480).
-    "tldw_chatbook/Chat/console_chat_store.py": 22479,
+    # 2026-12-24, queued delegation (owner rule: raise by the change's own
+    # lines): 22479 -> 22531, exact.
+    # A queued request, its agent and its wakes keep their branch.
+    "tldw_chatbook/Chat/console_chat_store.py": 22531,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1168,7 +1179,10 @@ _BUDGETS: dict[str, int] = {
     # review workers run through run_finite_local_worker (rebased onto dev).
     # 2026-12-23 batch merge (PR #4240 joined after the rows above): 34,939 and 35,150 were each
     # raised from 35,137; the merged file measures 34,926 (sum of both changes 34,952).
-    "tldw_chatbook/UI/Screens/settings_screen.py": 34926,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-24, queued delegation (owner rule: raise by the change's own
+    # lines): 34926 -> 34928, exact.
+    # An adopted config tells a queue that waits for an agent slot.
+    "tldw_chatbook/UI/Screens/settings_screen.py": 34928,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -1586,7 +1600,10 @@ _BUDGETS: dict[str, int] = {
     # comment): +2, the store's @declare_store backup-participant declaration and import.
     # 2026-12-05, dev ratchet catch-up (PR #3973, rebased onto dev
     # 93a831b28e): 4,006 -> 4,077, dev's exact measurement.
-    "tldw_chatbook/DB/AgentRuns_DB.py": 4006,
+    # 2026-12-24, queued delegation on dev a594361877 (owner rule: raise by the
+    # change's own lines): 4006 -> 4028, exact.
+    # Settlement proof for queued agents, and schema 34.
+    "tldw_chatbook/DB/AgentRuns_DB.py": 4028,
     #: 2026-10-31, PR #3155 / TASK-18925: explicit user size-limit waiver.
     #: The OS notification defaults add 12 lines; pin the exact measurement.
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -1783,7 +1800,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-22, #3345 on top of #4318: this branch's 10,305 plus the calendar
     # provider's own +25 from dev, exact measurement (dev's row is 10,374).
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10361,
+    # 2026-12-24, queued delegation (owner rule: raise by the change's own
+    # lines): 10361 -> 10398, exact.
+    # Queued agents launch and settle through the bridge.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10398,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -1840,7 +1860,9 @@ _BUDGETS: dict[str, int] = {
     # owner decision 2026-10-04 (expand limits), 2026-12-11: TASK-34100.5.3.1
     # +39 (the planner's light rung after compact discovery). Re-measured
     # 2026-12-13 after rebasing onto dev 82fb2072c4: 7,789 -> 7,828, exact.
-    "tldw_chatbook/Agents/agent_service.py": 7828,
+    # 2026-12-23, TASK-41283 (growth by the change's own lines, owner rule
+    # 2026-10-04): 7828 -> 7833, exact; TASK-41285: 7833 -> 7834, exact.
+    "tldw_chatbook/Agents/agent_service.py": 7834,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -1982,7 +2004,10 @@ _BUDGETS: dict[str, int] = {
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4062,
+    # 2026-12-24, queued delegation on dev a594361877 (owner rule: raise by the
+    # change's own lines): 4062 -> 4071, exact.
+    # The agent picker's callbacks.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4071,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.
@@ -2138,7 +2163,10 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 6,984 and 7,059 were each
     # raised from 6,980; the merged file measures 7,069 (sum of both changes 7,063: the
     # merge-base file was 6,974, and both sides used the 6 lines the 6,980 row had over it).
-    "tldw_chatbook/UI/Console_Modules/session.py": 7069,
+    # 2026-12-24, queued delegation (owner rule: raise by the change's own
+    # lines): 7069 -> 7074, exact.
+    # A Temporary Chat with a working agent says why it cannot be saved yet.
+    "tldw_chatbook/UI/Console_Modules/session.py": 7074,
     # 2026-12-19, TASK-47810: 6996 -> 6992, measured; the lost-claim refusal is
     # the Scheduling claim's own `refuse()`, not an upward import.
     "tldw_chatbook/DB/Subscriptions_DB.py": 6992,
@@ -2729,7 +2757,9 @@ _BUDGETS: dict[str, int] = {
     # limits, exact measurement): #4162 (4,063) + #4116 (+132) = 4,195.
     # PR #4103 shares the conversation projection with Chatbook export.
     # Removing redundant and content-bearing import logs reduced it to 4,167.
-    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4167,
+    # 2026-12-23 queued delegation: 4167 -> 4183 (+16), the delegated-request
+    # mark is validated and restored on import.
+    "tldw_chatbook/Chatbooks/chatbook_importer.py": 4183,
     # 2026-12-13, PR #4140 (owner rule: expand limits, exact measurement):
     # sync_state_repository.py crossed the 4,000-line guard with seven-family
     # portable sync state; pinned at exact measured size (4,172).

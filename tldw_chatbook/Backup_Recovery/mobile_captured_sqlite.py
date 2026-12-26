@@ -27,7 +27,7 @@ from .storage_admission import MaintenanceSession, _CaptureFileDescriptors, _loc
 _FAMILIES = (
     ("chat", "db.chachanotes.primary", "chat.db", tuple(range(81, 93)), 101),
     ("workspaces", "db.workspaces", "workspaces.db", (8, 9, 10), 16),
-    ("runs", "db.agent_runs", "runs.db", (24, 25), 33),
+    ("runs", "db.agent_runs", "runs.db", (24, 25), 34),
 )
 _PAGE_ROWS = 1000
 _PAGE_BYTES = 16 * 1024**2
@@ -975,6 +975,19 @@ def _runs24_receipts_absent(reads, purpose, family, table):
     return _legacy_absent(reads, purpose, family, table)
 
 
+# ADR-137: only this app writes these. An imported run was never a queued agent,
+# so they stay NULL and have no row in the import catalog.
+_QUEUED_RUN_COLUMNS = (
+    "launch_origin",
+    "queued_entry_id",
+    "queued_runtime_owner_id",
+    "queued_definition_id",
+    "queued_owner_message_id",
+    "queued_source_parent_message_id",
+    "queued_settled_at",
+)
+
+
 def _native_column_layouts(purpose, family, table, current, version):
     """Fixed semantic projections of already authenticated installed catalogs."""
     expected = current
@@ -1123,6 +1136,8 @@ def _native_column_layouts(purpose, family, table, current, version):
                 "attempt_kind",
             )
         )
+    if (purpose, family, table) == ("canonical", "runs", "agent_runs"):
+        layouts = [layout + _QUEUED_RUN_COLUMNS for layout in layouts]
     return tuple(layouts)
 
 

@@ -14,6 +14,7 @@ from uuid import uuid4
 from loguru import logger
 
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole, ConsoleRunStatus
+from tldw_chatbook.Chat.message_metadata import is_user_turn
 from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
 from tldw_chatbook.DB.base_db import run_owned_db_call
 
@@ -381,7 +382,7 @@ class ResponseRuleRuntime:
                         (
                             node
                             for node in reversed(prefix)
-                            if messages[node].role is ConsoleMessageRole.USER
+                            if is_user_turn(messages[node])
                         ),
                         None,
                     )

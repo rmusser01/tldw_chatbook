@@ -24,6 +24,7 @@
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
+- **End a live check with the next thing the user would do: send, save, switch (TASK-41285).** 17 focused and 1,000 neighbouring tests passed while a queued agent's wake left its Temporary Chat unable to save or send until a restart. The rig had no canvas controller or execution runtime, so neither release path ran; give at least one test the real runtime.
 
 ## UI, Layout & State Evidence
 

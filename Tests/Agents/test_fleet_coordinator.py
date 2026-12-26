@@ -463,3 +463,41 @@ def test_progress_rebinding_does_not_return_a_closed_capability(close_owner):
         coord.bind_progress_sender(handle.handle_id, parent_run_id="p", chain_id=None)
         is None
     )
+
+
+def test_availability_reports_real_releases_and_cap_increases_outside_the_lock():
+    fleet = FleetCoordinator(max_live=1, clock=lambda: 0.0)
+    replacements = []
+
+    def on_available():
+        replacements.append(fleet.reserve("next", None))
+
+    unsubscribe = fleet.subscribe_availability(on_available)
+    first = fleet.reserve("first", None)
+    assert fleet.reserve("blocked", None) is None
+    fleet.finish(first.handle_id, "done")
+    assert [handle is not None for handle in replacements] == [True]
+    fleet.finish(first.handle_id, "done")
+    fleet.set_max_live(1)
+    fleet.set_max_live(0)
+    assert len(replacements) == 1
+    fleet.set_max_live(2)
+    assert [handle is not None for handle in replacements] == [True, True]
+    unsubscribe()
+    fleet.finish(replacements[0].handle_id, "done")
+    assert len(replacements) == 2
+
+
+def test_a_failing_availability_observer_cannot_lose_a_finish():
+    fleet = FleetCoordinator(max_live=1, clock=lambda: 0.0)
+    seen = []
+
+    def fail():
+        raise RuntimeError("observer failed")
+
+    fleet.subscribe_availability(fail)
+    fleet.subscribe_availability(lambda: seen.append(1))
+    handle = fleet.reserve("task", None)
+    fleet.finish(handle.handle_id, "done")
+    assert fleet.live_count() == 0
+    assert seen == [1]

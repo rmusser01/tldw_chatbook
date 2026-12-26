@@ -11,8 +11,9 @@ This module admits that one shape only when the replacement rows are the
 current branch's exact saved history: each row's message is the direct parent
 of the next, the last row is the current user, and the oldest row hangs off a
 proven anchor (the last retained saved row, the active conversation memory's
-boundary, or the conversation root). A run hook's SYSTEM row between two of
-them is not history (no request carries it) and is passed over. It reads
+boundary, or the conversation root). A run hook's SYSTEM row, or a request sent
+to a named agent (TASK-41282), between two of them is not history (no request
+carries it) and is passed over. It reads
 messages and memory records only; it writes nothing.
 """
 
@@ -51,10 +52,11 @@ def _conversation_id(
 
 _PARENTS_SQL = """SELECT id, parent_message_id FROM messages
  WHERE conversation_id = ? AND deleted = 0 AND id IN ({ids})"""
-_HOOK_PARENTS_SQL = (
+_UNSENT_PARENTS_SQL = (
     _PARENTS_SQL
-    + """ AND role = 'system' AND CASE WHEN json_valid(metadata_json)
-  THEN json_extract(metadata_json, '$.origin') END = 'hook'"""
+    + """ AND CASE WHEN json_valid(metadata_json)
+  THEN json_extract(metadata_json, '$.origin') END
+  = CASE role WHEN 'system' THEN 'hook' WHEN 'user' THEN 'queued_delegation' END"""
 )
 
 
@@ -65,8 +67,9 @@ def history_parents(
 
     That is its parent, or the first ancestor past the run hook's SYSTEM rows
     above it: the context a prompt hook printed, the notice that it was
-    withheld, and "Send blocked by hook: ...". No request carries them
-    (ADR-337 amendment 2026-11-29).
+    withheld, and "Send blocked by hook: ...". Requests sent to a named agent
+    are passed over too. No Main request carries either
+    (ADR-337 amendments 2026-11-29 and 2026-12-23).
 
     Args:
         cursor: Cursor in the caller-owned transaction.
@@ -87,19 +90,19 @@ def history_parents(
     parents = read(_PARENTS_SQL, message_ids)
     if len(parents) != len(set(message_ids)):
         return None
-    # Most parents are among the messages; the others may be hook rows, and
-    # each round finds the hook rows directly above the ones it has.
-    hooks: dict[str, str | None] = {}
+    # Most parents are among the messages; the others may be unsent rows, and
+    # each round finds the unsent rows directly above the ones it has.
+    unsent: dict[str, str | None] = {}
     above = set(parents.values()) - {None, *parents}
     while above:
-        found = read(_HOOK_PARENTS_SQL, above)
-        hooks |= found
-        above = set(found.values()) - {None, *parents, *hooks}
+        found = read(_UNSENT_PARENTS_SQL, above)
+        unsent |= found
+        above = set(found.values()) - {None, *parents, *unsent}
     for message_id, parent in parents.items():
         passed = set()
-        while parent in hooks and parent not in passed:  # a cycle proves nothing
+        while parent in unsent and parent not in passed:  # a cycle proves nothing
             passed.add(parent)
-            parent = hooks[parent]
+            parent = unsent[parent]
         parents[message_id] = parent
     return parents
 

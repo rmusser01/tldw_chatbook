@@ -809,7 +809,9 @@ class _Committed(_Evidence):
 
 _MOBILE_OWNERS = ("db.chachanotes.primary", "db.workspaces", "db.agent_runs")
 # Installed targets in owner order, shared by pricing, publication and replay.
-_MOBILE_TARGET_VERSIONS = (101, 16, 33)
+_MOBILE_TARGET_VERSIONS = (101, 16, 34)
+# A finished import keeps the versions it was recorded with after an app update.
+_MOBILE_RECORDED_VERSIONS = (_MOBILE_TARGET_VERSIONS, (101, 16, 33))
 
 
 class _MobileWitness(_Evidence):
@@ -994,7 +996,7 @@ class _MobileCaptureFinal(_Evidence):
 
 
 class _MobileTargetFinal(_MobileTarget):
-    schema_version: Literal[101, 16, 33]
+    schema_version: Literal[101, 16, 33, 34]
 
 
 class _MobileOwnerFinal(_Evidence):
@@ -1060,7 +1062,8 @@ def _validate_mobile_committed(value, prior, prepared, witnesses):
         or value.kind == "imported"
         and any(row.event == "mobile_source_empty" for row in prior)
         or tuple(row.owner_id for row in value.targets) != _MOBILE_OWNERS
-        or tuple(row.schema_version for row in value.targets) != _MOBILE_TARGET_VERSIONS
+        or tuple(row.schema_version for row in value.targets)
+        not in _MOBILE_RECORDED_VERSIONS
         or tuple(row.owner_id for row in value.owners)
         != (_MOBILE_OWNERS if value.kind == "imported" else ())
     ):

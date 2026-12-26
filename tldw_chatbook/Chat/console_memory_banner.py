@@ -63,7 +63,7 @@ def derive_console_memory_banner_presentation(
         TypeError: If ``effective`` is not an ``EffectiveMemoryResult``.
     """
 
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.message_metadata import is_user_turn
     from tldw_chatbook.Chat.console_context_compaction import (
         EffectiveMemoryKind,
         EffectiveMemoryResult,
@@ -138,13 +138,13 @@ def derive_console_memory_banner_presentation(
         if (
             start_index is None
             or start_index >= boundary_index
-            or rows[start_index].role is not ConsoleMessageRole.USER
+            or not is_user_turn(rows[start_index])
         ):
             return None
         user_ordinals: dict[int, int] = {}
         ordinal = 0
         for index, message in enumerate(rows):
-            if message.role is ConsoleMessageRole.USER:
+            if is_user_turn(message):
                 ordinal += 1
                 user_ordinals[index] = ordinal
         start_ordinal = user_ordinals.get(start_index)
@@ -179,7 +179,7 @@ def derive_console_memory_banner_presentation(
         if (
             anchor_index is None
             or boundary_index >= anchor_index
-            or rows[anchor_index].role is not ConsoleMessageRole.USER
+            or not is_user_turn(rows[anchor_index])
         ):
             return None
         return prefix_presentation(
@@ -195,7 +195,7 @@ def derive_console_memory_banner_presentation(
         (
             index
             for index in range(boundary_index + 1, len(rows))
-            if rows[index].role is ConsoleMessageRole.USER
+            if is_user_turn(rows[index])
         ),
         None,
     )

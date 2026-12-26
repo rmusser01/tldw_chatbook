@@ -40,13 +40,14 @@ def _controller(active_session_id="s1"):
     return controller
 
 
-def _screen(card, *, image=None, launch=None, controller=None):
+def _screen(card, *, image=None, launch=None, controller=None, agent=""):
     cleared = []
     return SimpleNamespace(
         _console_chat_controller=controller if controller is not None else _controller(),
         query=lambda selector: [card] if card is not None else [],
         _console_pending_image_attachment=lambda: image,
         _retrieval=SimpleNamespace(_pending_launch=lambda: launch),
+        _prompt_queue=SimpleNamespace(draft_agent=lambda _session_id: agent),
         _clear_console_composer_draft=lambda: cleared.append(True),
         _cleared=cleared,
     )
@@ -74,10 +75,11 @@ def test_typed_text_fills_every_unanswered_question_and_resolves_the_round():
         {"card": _Card(_answers(), request_id=None)},
         {"card": _Card(_answers()), "image": object()},
         {"card": _Card(_answers()), "launch": object()},
+        {"card": _Card(_answers()), "agent": "researcher"},
         {"card": _Card(_answers()), "controller": None},
         {"card": _Card(_answers(), session_id="other-session")},
     ],
-    ids=["no-card", "hidden-card", "no-round-id", "staged-attachment", "staged-rag", "no-controller", "stale-card-for-another-session"],
+    ids=["no-card", "hidden-card", "no-round-id", "staged-attachment", "staged-rag", "for-an-agent", "no-controller", "stale-card-for-another-session"],
 )
 def test_no_interception_without_a_live_card_or_with_staged_context(kwargs):
     kwargs = dict(kwargs)
@@ -125,6 +127,7 @@ async def test_visible_send_resolves_the_question_and_does_not_dispatch():
         _console_visible_send_session_id=lambda: "s1",
         _ui_responsiveness_monitor=lambda: None,
         _raw_cli=SimpleNamespace(start_user_command=Mock()),
+        _session=SimpleNamespace(refuse_send_from_unbound_composer=lambda: False),
         _console_composer_or_none=lambda: composer,
         query_one=lambda *_a, **_k: composer,
         query=lambda selector: [card],
@@ -138,6 +141,7 @@ async def test_visible_send_resolves_the_question_and_does_not_dispatch():
         _dispatch_console_draft_send=dispatch,
         _console_chat_controller=controller,
         _retrieval=SimpleNamespace(_pending_launch=lambda: None),
+        _prompt_queue=SimpleNamespace(draft_agent=lambda _session_id: ""),
         _clear_console_composer_draft=lambda: composer.clear_draft(),
     )
     screen._send_console_message_from_visible_action_observed = (
@@ -146,13 +150,28 @@ async def test_visible_send_resolves_the_question_and_does_not_dispatch():
         )
     )
     screen._answer_pending_question_with_draft = (
-        lambda draft: ChatScreen._answer_pending_question_with_draft(screen, draft)
+        lambda *args: ChatScreen._answer_pending_question_with_draft(screen, *args)
     )
     assert await ChatScreen._send_console_message_from_visible_action(screen) is False
     assert dispatched == []
     controller.resolve_pending_question.assert_called_once()
     (answers,), _ = controller.resolve_pending_question.call_args
     assert answers[1]["other_text"] == "use apac only"
+
+
+@pytest.mark.parametrize(
+    ("pressed", "now", "answers"),
+    [("agent-1", "", False), (None, "researcher", True)],
+    ids=["for-an-agent", "for-main"],
+)
+def test_the_agent_chosen_at_the_press_decides_who_gets_the_text(pressed, now, answers):
+    """Changing the agent while a send starts does not redirect it (ADR-137)."""
+    screen = _screen(_Card(_answers()), agent=now)
+    inputs = SimpleNamespace(target_definition_id=pressed)
+    assert (
+        ChatScreen._answer_pending_question_with_draft(screen, "text", inputs)
+        is answers
+    )
 
 
 @pytest.mark.asyncio
@@ -179,6 +198,7 @@ async def test_visible_send_without_a_card_dispatches_as_before():
         _console_visible_send_session_id=lambda: "s1",
         _ui_responsiveness_monitor=lambda: None,
         _raw_cli=SimpleNamespace(start_user_command=Mock()),
+        _session=SimpleNamespace(refuse_send_from_unbound_composer=lambda: False),
         _console_composer_or_none=lambda: composer,
         query_one=lambda *_a, **_k: composer,
         query=lambda selector: [],
@@ -192,6 +212,7 @@ async def test_visible_send_without_a_card_dispatches_as_before():
         _dispatch_console_draft_send=dispatch,
         _console_chat_controller=controller,
         _retrieval=SimpleNamespace(_pending_launch=lambda: None),
+        _prompt_queue=SimpleNamespace(draft_agent=lambda _session_id: ""),
         _clear_console_composer_draft=lambda: composer.clear_draft(),
     )
     screen._send_console_message_from_visible_action_observed = (
@@ -200,7 +221,7 @@ async def test_visible_send_without_a_card_dispatches_as_before():
         )
     )
     screen._answer_pending_question_with_draft = (
-        lambda draft: ChatScreen._answer_pending_question_with_draft(screen, draft)
+        lambda *args: ChatScreen._answer_pending_question_with_draft(screen, *args)
     )
     assert await ChatScreen._send_console_message_from_visible_action(screen) is True
     assert dispatched == ["hello"]
@@ -313,6 +334,7 @@ async def test_typed_answer_resolves_a_real_round_through_the_real_card_and_comp
                 ),
                 _console_pending_send_stash=None,
                 _raw_cli=SimpleNamespace(start_user_command=Mock()),
+                _session=SimpleNamespace(refuse_send_from_unbound_composer=lambda: False),
                 _console_composer_or_none=lambda: composer,
                 query_one=lambda *_a, **_k: composer,
                 query=app.query,
@@ -326,10 +348,11 @@ async def test_typed_answer_resolves_a_real_round_through_the_real_card_and_comp
                 _dispatch_console_draft_send=dispatch,
                 _console_chat_controller=controller,
                 _retrieval=SimpleNamespace(_pending_launch=lambda: None),
+                _prompt_queue=SimpleNamespace(draft_agent=lambda _session_id: ""),
                 _clear_console_composer_draft=lambda: composer.clear_draft(),
             )
             screen._answer_pending_question_with_draft = (
-                lambda draft: ChatScreen._answer_pending_question_with_draft(screen, draft)
+                lambda *args: ChatScreen._answer_pending_question_with_draft(screen, *args)
             )
             assert await ChatScreen._send_console_message_from_visible_action(screen) is False
             assert dispatched == [], "the draft was an answer, not a turn"

@@ -659,6 +659,29 @@ async def test_refused_echo_resend_keeps_the_draft_when_the_send_path_refuses(
     assert console.store.session_draft(console.session_id) == "hello there"
 
 
+@pytest.mark.asyncio
+async def test_refused_echo_resend_waits_while_the_draft_is_for_an_agent(
+    tmp_path, databases
+):
+    """That message was for Main, so a chosen agent must not get it (ADR-137)."""
+    from tldw_chatbook.Chat.console_turn_resend import RESEND_AGENT_CHOSEN_COPY
+
+    console = _console(tmp_path, databases, "blocked")
+    await console.controller.submit_draft("hello there")
+    echo = _user(console)
+    console.store.set_session_queue_target(console.session_id, "agent-1", "researcher")
+
+    async def dispatch(*_args):
+        raise AssertionError("not sent")
+
+    copy = await resend_refused_echo(
+        echo, store=console.store, runtime=None, composer=_Composer(), dispatch=dispatch
+    )
+
+    assert copy == RESEND_AGENT_CHOSEN_COPY
+    assert _user(console).id == echo.id
+
+
 # --- every normal send gate applies ----------------------------------------
 
 
@@ -1416,7 +1439,10 @@ async def test_resend_hook_wait_retains_rows_and_retires_its_owner(
 
 
 @pytest.mark.asyncio
-async def test_runtime_bound_queued_retry_keeps_scheduled_hook_semantics(tmp_path, hook_file):
+@pytest.mark.parametrize("visited_other_chat", [False, True])
+async def test_runtime_bound_queued_retry_keeps_scheduled_hook_semantics(
+    tmp_path, hook_file, visited_other_chat
+):
     from Tests.Chat.test_console_prompt_queue_coordinator import (
         SequencedGateway,
         _durable_controller,
@@ -1474,6 +1500,10 @@ async def test_runtime_bound_queued_retry_keeps_scheduled_hook_semantics(tmp_pat
         runtime.set_chat_store(store)
         bind_runtime_app(controller, runtime)
         runtime.set_chat_controller(controller)
+        if visited_other_chat:
+            other = store.create_session(title="Other", ephemeral=True)
+            for visited in (session_id, other.id, session_id):
+                controller.switch_session(visited)
         permissions = runtime.ensure_hook_permissions()
         controller._hook_permissions_accessor = lambda: permissions
         assert _approve(permissions).ready

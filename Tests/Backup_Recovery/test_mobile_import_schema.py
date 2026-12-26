@@ -18,6 +18,7 @@ from tldw_chatbook.DB.recovery_operations import _AGENT_RUNS_SCHEMA, recovery_ad
         ("db.chachanotes.primary", "chachanotes_v100_to_v101_mobile_consolidation.sql"),
         ("db.workspaces", "workspaces_v15_to_v16_mobile_consolidation.sql"),
         ("db.agent_runs", "agent_runs_v32_to_v33_mobile_consolidation.sql"),
+        ("db.agent_runs", "agent_runs_v33_to_v34_queued_delegation.sql"),
     ],
 )
 def test_installed_mobile_migration_matches_packaged_sql(owner_id, filename):
@@ -36,9 +37,8 @@ def test_installed_mobile_migration_matches_packaged_sql(owner_id, filename):
         if item.owner_id == owner_id
     )
     policy = owner.schema_policy()
-    (installed,) = (
-        sql for _, end, sql in policy.migration_steps if end == max(policy.versions)
-    )
+    target = int(filename.split("_to_v")[1].split("_")[0])
+    (installed,) = (sql for _, end, sql in policy.migration_steps if end == target)
     if owner_id == "db.chachanotes.primary":
         # The Chat owner records its schema stamp separately from the DDL.
         installed = installed[:-1]
@@ -52,7 +52,7 @@ def test_installed_mobile_migration_matches_packaged_sql(owner_id, filename):
     [
         ("chat.db", "db.chachanotes.primary", 81, 101),
         ("workspaces.db", "db.workspaces", 8, 16),
-        ("runs.db", "db.agent_runs", 25, 33),
+        ("runs.db", "db.agent_runs", 25, 34),
     ],
 )
 def test_real_legacy_source_heads_capture_and_migrate_exactly(
@@ -101,7 +101,7 @@ def test_real_legacy_source_heads_capture_and_migrate_exactly(
 @pytest.mark.parametrize(
     "catalog", [catalog for version, catalog in _AGENT_RUNS_SCHEMA if version == 25]
 )
-def test_every_qualified_v25_layout_migrates_to_exact_v33(tmp_path, catalog):
+def test_every_qualified_v25_layout_migrates_to_the_exact_installed_catalog(tmp_path, catalog):
     path = tmp_path / "agent_runs.db"
     with closing(sqlite3.connect(path)) as conn:
         for sql in sorted(catalog, key=lambda sql: not sql.startswith("CREATE TABLE")):
@@ -166,7 +166,7 @@ def test_populated_native_workflow_checkpoints_validate_before_mobile_upgrade(
     assert validate_candidate(owner, path, Event(), migrate=True) == ()
     with closing(sqlite3.connect(path)) as conn:
         assert conn.execute("SELECT MAX(version) FROM schema_version").fetchone() == (
-            33,
+            34,
         )
         assert conn.execute("SELECT id, status FROM workflow_runs").fetchall() == [
             (created.id, "removed")
@@ -229,7 +229,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
     )
     specs = {(s.family, s.table): s for s in _TABLES}
     schemas = [
-        ("runs", v, c, None) for v, c in _AGENT_RUNS_SCHEMA if v in (24, 25, 32, 33)
+        ("runs", v, c, None) for v, c in _AGENT_RUNS_SCHEMA if v in (24, 25, 32, 33, 34)
     ]
     schemas += [
         ("workspaces", v, c, None)
@@ -269,7 +269,7 @@ def test_all_registered_native_mobile_column_projections(tmp_path):
     for family, version, catalog, subscriptions_version in schemas:
         shared = family == "shared_subscriptions"
         projected_family = "chat" if shared else family
-        target = {"chat": 101, "workspaces": 16, "runs": 33}[projected_family]
+        target = {"chat": 101, "workspaces": 16, "runs": 34}[projected_family]
         purpose = "canonical" if version == target else "legacy"
         with closing(sqlite3.connect(":memory:")) as conn:
             _install_canvas_revision_payload_validator(conn)

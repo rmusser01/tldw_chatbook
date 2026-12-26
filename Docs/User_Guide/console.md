@@ -1642,6 +1642,64 @@ open the same editor for Next send and Pinned values. See [native reasoning
 prefill](console/chat-basics.md#native-reasoning-prefill) for lifetimes, recovery,
 privacy, and compatibility.
 
+**Giving a queued prompt to an agent.** While one of your prompts is being answered, or
+prompts are already queued, open the composer's **Menu** and pick **Agent for next prompt: Main…**
+(also **Ctrl+P → Console: Choose agent for next prompt…**). Choose **Main agent** or
+one of your turned-on agents with the arrow keys and **Enter**, or by clicking; **Esc**
+keeps the current choice. Agents are added and turned on in Settings, under Agents.
+- The strip above the composer then says who the draft is for. When nothing else is
+  queued it has **Change** and **Use Main** buttons; otherwise open the **Menu** again to
+  change it. The choice belongs to that chat's draft: it is still there after you
+  switch chats, or if the prompt is refused, and goes back to Main once the prompt is
+  queued. With nothing running and nothing queued the strip says the agent "takes
+  prompts only during a reply" and **Send** is off until you choose **Use Main** or a
+  reply starts; the prompt is not sent to Main instead. A reply from Regenerate or
+  Continue, or one about an agent's result, takes no queued prompts, and the strip says
+  so.
+- The strip and **Manage** show the agent's name as it was when you chose it.
+- The agent gets only the text of your prompt, not the conversation. It works in the
+  background, so the next queued prompt starts without waiting for it to finish.
+- When the agent starts, your request is added to the chat under "Delegated to" and the
+  agent's name. Main does not see it; Main gets the agent's result. You can copy the
+  request, but not edit, resend or continue it. **View agent** on it shows what the
+  agent did, in the Context rail's **Agent** section.
+- That message stays on this device: it is not synced. In a Chatbook export it keeps its
+  label, without the link to the agent's run.
+- To change who gets a waiting prompt, open **Manage**, select it, and press **a** or
+  **Agent**. Automatic prompts always go to Main.
+- While the queue waits, the strip gives the reason: "Waiting for a free agent" or
+  "Waiting for main-agent capacity". Agent results reach Main after the queued prompts:
+  "Results ready; queued prompts have priority". In a narrow window only **Manage**
+  shows that last one.
+- "Start refused" names what stopped the agent when that is known, such as "that agent is turned off or
+  deleted" or "background agents are off in config.toml [agents]" (they need
+  `max_live_subagents` above 1 and `subagents_outlive_turn` on). The prompt stays first
+  in the queue: fix the cause and press **Try again**, or give it to another agent or
+  Main in **Manage**. Attachments and staged sources stop a prompt for Main too, so
+  remove those first.
+- "Agent request not saved" means the agent started but its request could not be added to
+  the chat. **Resume** tries again; it works only while the chat shows the message you
+  asked at. **Manage** → **Clear** gives up on it instead and also removes every waiting
+  prompt; the agent keeps running. Its result is then not sent to Main: the Inspector's
+  **Agents** section says "Delegated request could not be restored", and **View all runs**
+  there has the result. If another window changed the chat in the meantime, only
+  **Clear** settles it.
+- If the chat was changed in another Chatbook window, no agent is started from the older
+  copy. Close the chat and open it again first.
+- A prompt whose send to Main is waiting for your decision, or being retried, cannot be
+  given to an agent, and no agent starts in that chat until that send is finished or
+  cancelled.
+- "Agent start not confirmed" means it is not known whether the agent started.
+  **Resume** checks again; it does not start a second one. Both messages and their
+  buttons stay when nothing else is queued.
+- While Main is asking you a question, a prompt for an agent is still queued for that
+  agent. Give the draft to Main to answer by typing.
+- Running, waiting and failed agents are listed in the Inspector's **Agents** section,
+  whether or not anything is queued.
+- In a Temporary Chat such an agent and its result are kept in memory only. The chat
+  cannot be saved until the agent finishes. **View agent** is not offered there, nor on
+  a copied request (a fork, a saved Temporary Chat or an imported Chatbook).
+
 **Steering a running turn.** `/steer <guidance>` delivers text into the
 *currently running* agent turn — it is read before the next model call, after
 the in-flight tool batch finishes, so it never interrupts a tool mid-write.

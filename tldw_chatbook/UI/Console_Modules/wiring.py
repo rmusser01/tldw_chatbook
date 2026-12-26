@@ -398,6 +398,12 @@ def _raw_cli_stop_refusal(screen: Any) -> str:
     return emergency_stop_raw_cli_refusal(screen)
 
 
+async def _choose_draft_agent(screen: Any, session_id: str) -> None:
+    from .composer_run_controls import choose_draft_agent
+
+    await choose_draft_agent(screen, session_id)
+
+
 def receive_console_visible_intent(
     screen: Any, draft: str, session_id: str, stash: Any,
     *, _captured_inputs=None,
@@ -569,6 +575,8 @@ def receive_console_visible_intent(
                 return None
         if controller._chat_start.is_prepared(session_id):
             return None
+        if controller.prompt_queue_coordinator.in_agent_review(session_id):
+            return None  # The ordinary send refuses it and keeps the draft.
         activity = controller.activity_for(session_id)
         queue = controller.prompt_queue_registry.snapshot(session_id)
         if activity.preparing_before_acceptance and queue.total_count == 0:
@@ -3196,6 +3204,7 @@ def build_console_controllers(
         ),
         focus_composer=(lambda: screen._focus_console_composer_if_needed(force=True)),
         note_follow_intent=lambda: screen._note_console_follow_intent(),
+        choose_draft_agent=partial(_choose_draft_agent, screen),
         launch_chain=(
             lambda draft, session_id: _admit_console_turn_to_runtime(
                 screen, draft, session_id

@@ -11,7 +11,11 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 from tldw_chatbook.Sync_Interop.chat_attachments import MAX_TOTAL_BYTES
-from tldw_chatbook.Sync_Interop.chat_capture import _root_fork, sender_role
+from tldw_chatbook.Sync_Interop.chat_capture import (
+    _root_fork,
+    portable_parent_id,
+    sender_role,
+)
 from tldw_chatbook.Sync_Interop.reading_contract import (
     ReadingBookmarkHold,
     portable_id as checked_uuid,
@@ -171,7 +175,10 @@ def _messages(conn, chat, conversation, workspace, details, files):
               OR EXISTS(SELECT 1 FROM chat_sync_intents WHERE domain='chat.message'
                         AND object_id=m.id AND request_json IS NOT NULL)
              ) AS unsupported
-           FROM messages m WHERE m.conversation_id=? LIMIT ?""",
+           FROM messages m WHERE m.conversation_id=?
+             AND CASE WHEN json_valid(m.metadata_json)
+               THEN json_extract(m.metadata_json,'$.origin') END IS NOT 'queued_delegation'
+           LIMIT ?""",
         (conversation, MAX_MESSAGES + 1),
     )
     result = []
@@ -192,7 +199,7 @@ def _messages(conn, chat, conversation, workspace, details, files):
             result.append(
                 dict(
                     id=row["id"],
-                    parent_message_id=row["parent_message_id"],
+                    parent_message_id=portable_parent_id(with_cursor, row),
                     sender=row["sender"],
                     content=content,
                     timestamp=timestamp(row["sent"]),

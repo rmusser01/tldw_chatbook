@@ -24,7 +24,7 @@ from ...DB.assistant_generation_state import assistant_state_allows_provider_his
 from ...Chat.console_chat_controller import (
     ConsoleChatController,
     _CONSOLE_CONTEXT_PRESENTATION_READERS,
-    _is_empty_transcript_row,
+    _is_kept_from_model,
 )
 from ...Chat.console_received_dispatch import stock_native_methods
 from ...Chat.console_chat_models import (
@@ -2048,7 +2048,7 @@ def build_console_spend_history_projection(
             ):
                 current_ids.add(message.id)
             continue
-        if _is_empty_transcript_row(message):
+        if _is_kept_from_model(message):
             continue
         if not seen_user and message.role is ConsoleMessageRole.ASSISTANT:
             continue

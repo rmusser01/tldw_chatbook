@@ -1121,6 +1121,56 @@ async def test_surviving_child_retains_original_claim_across_next_send(
     assert not h.runtime.execution_capacity.snapshot().executions
 
 
+@pytest.mark.parametrize("spawns", [False, True])
+async def test_a_temporary_chats_queued_wake_releases_the_workspace(
+    ordinary_host, monkeypatch, spawns
+):
+    """Its runs are never saved, so no saved record can be owed for them.
+
+    TASK-41285: the turn looked for one, and held every later Send until restart.
+    """
+    from types import SimpleNamespace
+
+    from Tests.Agents.test_agent_service import SUBAGENT_PROMPT_PREFIX, fence
+    from Tests.Chat.test_console_queued_agent_entry import REVIEWER, _finish
+    from Tests.Chat.test_console_queued_dispatch import _idle, _queue, _resume
+    from tldw_chatbook.Agents.agent_models import SPAWN_TOOL_NAME
+
+    h = ordinary_host
+    main, real = [], h.gateway.stream_chat
+
+    async def stream(resolution, messages, **kwargs):
+        if not str(messages[0].get("content", "")).startswith(SUBAGENT_PROMPT_PREFIX):
+            main.append(messages)
+            if spawns and len(main) == 1:
+                yield fence(SPAWN_TOOL_NAME, {"task": "look again"})
+                return
+        async for chunk in real(resolution, messages, **kwargs):
+            yield chunk
+
+    monkeypatch.setattr(h.gateway, "stream_chat", stream)
+    session = h.store.create_session(ephemeral=True)
+    rig = SimpleNamespace(
+        controller=h.controller,
+        store=h.store,
+        session=session,
+        definition_id=h.database.create_agent_definition(REVIEWER),
+    )
+    wake = h.controller._fleet_wake
+    h.database.automatic_work.recover(current_owner_id=wake.runtime_owner_id)
+    wake.wire()
+    _queue(rig, "@look")
+    await _resume(rig)
+    await _finish()
+    await _idle(rig)
+    await until(lambda: main and not wake.delivering_session_ids())
+    await _finish()
+    await until(lambda: not h.runtime._ordinary_turns)
+
+    sent = await h.controller.submit_draft("and then", session_id=session.id)
+    assert sent.accepted, sent.visible_copy
+
+
 async def test_late_subagent_stop_retains_original_tree_until_physical_return(
     ordinary_host, monkeypatch
 ):

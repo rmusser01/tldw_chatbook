@@ -2705,11 +2705,13 @@ class AgentService:
         self._workflow_preparation_lock = threading.Lock()
         self._workflow_authorization = None
         self._automatic_work = current_automatic_work()
+        self.private_runs = False  # In a Temporary Chat's memory (TASK-41285).
         self.work_origin = WorkOrigin.AUTOMATIC if self._automatic_work else work_origin
         self._work_chain_id = (
             self._automatic_work.chain_id if self._automatic_work else work_chain_id
         )
         self.db = db
+        self._queued_receipt: Any = None  # Set only on a queued child's own service.
         self._owner_seq_allocators: dict[str, _OwnerSeqAllocator] = {}
         self._owner_seq_allocators_lock = threading.Lock()
         self.registry = registry
@@ -4436,7 +4438,8 @@ class AgentService:
         for attempt in range(2):
             try:
                 persisted = self.db.set_terminal_with_step(
-                    run_id, status, result, record, budget_tokens=budget_tokens
+                    run_id, status, result, record, budget_tokens=budget_tokens,
+                    queued_receipt=self._queued_receipt,
                 )
                 if persisted:
                     self._maybe_emit_run_webhook(run_id, status)
@@ -5346,7 +5349,7 @@ class AgentService:
         )
         if precreated_run_id is None:
             requested_run_id = requested_run_id or uuid.uuid4().hex
-            if tree is not None:
+            if tree is not None and not self.private_runs:
                 tree.row_started(current_execution_owner(), requested_run_id)
             run_id = self.db.create_run(
                 conversation_id=conversation_id,
@@ -7054,6 +7057,11 @@ class AgentService:
                         run_id,
                         chain_id=message_chain_id,
                         automatic=self.work_origin is WorkOrigin.AUTOMATIC,
+                        message_ids=getattr(
+                            getattr(self._automatic_work, "queued_source", None),
+                            "message_ids",
+                            None,
+                        ),
                     )
                 except MessageError:
                     pass

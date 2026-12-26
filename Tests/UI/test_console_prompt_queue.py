@@ -35,6 +35,7 @@ from tldw_chatbook.Chat.console_prompt_queue import (
     QueueMutationStatus,
     make_prompt_preview,
 )
+from tldw_chatbook.Chat.console_queued_dispatch import REFUSAL_COPY
 from tldw_chatbook.Chat.console_runtime import (
     ConsoleRuntime,
     ConsoleTurnRecoveryEntry,
@@ -394,6 +395,46 @@ def _every_shelf_presentation(derive=derive_prompt_queue_presentation):
             dispatch_recovery_blocked=True,
         ),
     )
+    # ADR-137: agent waits, results held back, a chosen agent, open requests.
+    longest_agent = make_prompt_preview("Quarterly report researcher", cell_budget=20)
+    for count, accepted in ((0, True), (0, False), (1, True), (10, True)):
+        yield (
+            f"draft-agent-{count}-{accepted}",
+            derive(
+                _shelf_snapshot(paused, PromptQueuePauseReason.FAILED, count=count)
+                if count
+                else _shelf_snapshot(PromptQueueMode.DRAINING, count=0),
+                _activity(accepted=accepted, count=count),
+                failed_turn_preview=failed_name if count else None,
+                next_agent=longest_agent,
+                results_held=True,
+            ),
+        )
+    for agent in ("", longest_agent):
+        yield (
+            f"refused-agent-{bool(agent)}",
+            derive(
+                _shelf_snapshot(
+                    paused,
+                    PromptQueuePauseReason.DISPATCH_REFUSED,
+                    count=MAX_CONSOLE_QUEUE_ENTRIES,
+                ),
+                _activity(count=MAX_CONSOLE_QUEUE_ENTRIES, paused=True),
+                next_agent=agent,
+                refusal=max(REFUSAL_COPY.values(), key=len),
+            ),
+        )
+    for review in ("unsaved", "unconfirmed"):
+        yield (
+            f"agent-request-{review}",
+            derive(
+                _shelf_snapshot(
+                    paused, PromptQueuePauseReason.DISPATCH_REFUSED, count=0
+                ),
+                _activity(),
+                agent_review=review,
+            ),
+        )
     yield (
         "unsent-turn-recovery",
         derive(
@@ -1948,6 +1989,26 @@ def test_failed_pause_names_the_failed_turn_and_retry_targets_it() -> None:
     assert presentation.pause_label == "Retry"
     assert presentation.primary_action == "retry-failed"
     assert presentation.next_preview == "CHARLIE"
+
+
+def test_a_failed_turn_is_not_named_after_a_request_sent_to_an_agent() -> None:
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.message_metadata import MessageMetadata
+
+    store, _ids = _store_with_turns(("Answer with the word ALPHA.", "complete"))
+    store.append_message(
+        "session-a", role=ConsoleMessageRole.USER, content="agent task",
+        metadata=MessageMetadata(origin="queued_delegation"),
+    )
+    reply = store.append_message(
+        "session-a", role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    store.mark_message_failed(reply.id)
+    controller = _ui_controller(
+        _paused_fake(store, PromptQueuePauseReason.FAILED), _calls()
+    )
+    turn = controller.recovery_turn("session-a", action="retry-failed")
+    assert (turn.message_id, turn.preview) == (reply.id, "Answer with the word ALPHA.")
 
 
 @pytest.mark.asyncio
