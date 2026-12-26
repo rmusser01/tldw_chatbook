@@ -1,6 +1,7 @@
 """Exercise the real Studio and Runs navigation with a native Local owner."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button, Input, Static
@@ -15,6 +16,7 @@ from tldw_chatbook.Research_Interop.local_research_service import LocalResearchS
 from tldw_chatbook.Research_Interop.research_scope_service import ResearchScopeService
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Research_Window import ResearchWindow
+from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.UI.Screens.research_screen import ResearchScreen
 from tldw_chatbook.UI.Screens.research_workspace_screen import ResearchWorkspaceScreen
 
@@ -108,10 +110,13 @@ async def test_deep_research_launch_returns_to_exact_workspace_before_import(
             assert record["metadata"]["research_run_ref"]["run_id"] == run_id
 
 
-async def test_a_local_run_survives_leaving_runs_and_quits_resumable(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("started_from", ["runs", "console"])
+async def test_a_local_run_survives_leaving_its_screen_and_quits_resumable(
+    tmp_path, monkeypatch, started_from
 ):
     app, _, _ = build_research_app(tmp_path, monkeypatch)
+    # Console needs the app's own gateway; nothing here sends a message.
+    app.console_runtime.set_provider_gateway(None)
     owner = LocalResearchService(tmp_path / "research.sqlite")
     scope = ResearchScopeService(local_service=owner, server_service=None)
     swap_app_aliases(app, local_research_service=owner, research_scope_service=scope)
@@ -147,17 +152,29 @@ async def test_a_local_run_survives_leaving_runs_and_quits_resumable(
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
         async with app.run_test(size=(160, 45)) as pilot:
             await open_chat(app, pilot)
-            window = await show_runs(pilot)
-            run_id = (await window.create_run({"query": "Long question"}))["id"]
-            await _until(
-                pilot,
-                lambda: entered or " error: " in window.status_message,
-                "engine started",
-            )
-            assert entered == [run_id], window.status_message
+            if started_from == "runs":
+                origin = await show_runs(pilot)
+                await origin.create_run({"query": "Long question"})
+            else:
+                await show(pilot, "chat", ChatScreen)
+                origin = app.screen
+                await _until(
+                    pilot,
+                    lambda: origin.query("#console-native-composer"),
+                    "Console ready",
+                )
+                monkeypatch.setattr(
+                    origin, "_current_console_conversation_id", lambda: "conversation"
+                )
+                await origin._console_command_research(
+                    SimpleNamespace(args="Long question")
+                )
+            await _until(pilot, lambda: entered, "engine started")
+            run_id = entered[0]
 
             await show(pilot, "research_workspace", ResearchWorkspaceScreen)
-            await _until(pilot, lambda: not window.is_attached, "Runs closed")
+            if started_from == "runs":
+                await _until(pilot, lambda: not origin.is_attached, "Runs closed")
             next_step.set()
             await _until(
                 pilot,
@@ -165,17 +182,19 @@ async def test_a_local_run_survives_leaving_runs_and_quits_resumable(
                 "progress while away",
             )
 
-            window = await show_runs(pilot)
-            detail = window.query_one("#research-run-detail", Static)
-            await _until(
-                pilot, lambda: "step two" in str(detail.render()), "run reattached"
-            )
-            window.query_one("#research-resume-run", Button).press()
-            await _until(
-                pilot,
-                lambda: "already running" in window.status_message,
-                "Resume keeps the live engine",
-            )
+            # Console is a reusable screen: leaving it only suspends it.
+            if started_from == "runs":
+                window = await show_runs(pilot)
+                detail = window.query_one("#research-run-detail", Static)
+                await _until(
+                    pilot, lambda: "step two" in str(detail.render()), "run reattached"
+                )
+                window.query_one("#research-resume-run", Button).press()
+                await _until(
+                    pilot,
+                    lambda: "already running" in window.status_message,
+                    "Resume keeps the live engine",
+                )
             assert entered == [run_id]
 
     run = owner.get_run(run_id)
