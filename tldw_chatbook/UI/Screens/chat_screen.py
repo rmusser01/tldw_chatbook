@@ -10652,14 +10652,13 @@ class ChatScreen(BaseAppScreen):
     def console_pending_startup_work(self) -> tuple[str, ...]:
         """Name the Console's pending startup and sync work; empty when quiet.
 
-        TASK-42475. One read-only signal for a wait on a settled Console,
-        read from the state each producer keeps: attach, a native sync
-        running or requested, a control-bar sync or whole-sync replay owed, a
-        background credential read in flight or a credential-poll pass owed
-        (while the poll runs), a config-rebuild retry, and this screen's
-        workers. The credential half reads the gate the poll last read, never
-        the credential: a status or connection-evidence change shows at the
-        poll's next 0.25 s tick, a readiness revision at once.
+        TASK-42475. One read-only signal for a wait on a settled Console, read from
+        the state each producer keeps: attach, a native sync running or requested, a
+        control-bar sync or whole-sync replay owed, a refused config read's retry, a
+        background credential read in flight or a credential-poll pass owed (while the
+        poll runs), a config-rebuild retry, and this screen's workers. The credential
+        half reads the gate the poll last read, never the credential: a status or
+        evidence change shows at its next 0.25 s tick, a readiness revision at once.
         """
         from tldw_chatbook.LLM_Calls.anthropic_subscription import (
             subscription_readiness_revision,
@@ -10673,6 +10672,7 @@ class ChatScreen(BaseAppScreen):
             # Set lazily by config_sync, so absent means never requested.
             ("control-bar sync scheduled", getattr(self, "_console_control_bar_sync_scheduled", False)),
             ("control-bar replay owed", getattr(self, "_console_control_bar_replay_whole_sync", False)),
+            ("config read retry", getattr(getattr(self, "_console_readiness_config_projection", None), "retry_owed", None)),
             ("credential read", seen is not None and seen[0] == "pending"),
             (
                 "credential poll pass",

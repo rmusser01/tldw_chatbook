@@ -34,10 +34,16 @@ import pytest
 from rich.text import Text
 from textual.widgets import Static
 
+from Tests.UI.console_rail_section_helpers import (
+    _wait_for_console_quiet,
+    open_rail_section,
+)
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+from Tests.UI.test_console_rail_reconciliation import _wait_for_rail_condition
 from Tests.UI.test_console_workspace_context_rail import (
     _base_grouped_workspace_state,
+    _hold_workspace_state,
 )
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -55,6 +61,8 @@ from tldw_chatbook.Workspaces.workspace_tree_state import (
     WorkspaceTreeConversation,
     WorkspaceTreeWorkspace,
 )
+
+pytestmark = pytest.mark.bootstrap_profile
 
 APP_SIZE = (160, 44)
 
@@ -120,14 +128,20 @@ async def _console_with_probe_tree(host, pilot):
 
     console = host.screen_stack[-1]
     await _wait_for_selector(console, pilot, "#console-workspace-tree")
+    # 0.2 s after its first sync, the Console moves focus out of a collapsed
+    # section and into the composer. Let that happen before the tree is focused
+    # below: quiet needs the credential poll armed right after that timer, and
+    # its two polls drain the screen's queue.
+    await _wait_for_console_quiet(pilot, console)
     tree = console.query_one("#console-workspace-tree", ConsoleWorkspaceTree)
     rail = console.query_one("#console-left-rail", ConsoleLeftRail)
-    state = _probe_workspace_state()
     # Keep the mounted screen's periodic projection source aligned with the
     # synthetic state. Otherwise its next normal sync tick can replace the
     # seeded rows between this helper's final assertion and the test body.
-    console._workspace._build_console_workspace_context_state = lambda: state
-    rail.sync_workspace_context(state)
+    # A test that pushes another state must hold that one too.
+    rail.sync_workspace_context(
+        _hold_workspace_state(console, _probe_workspace_state())
+    )
     for _ in range(250):
         if "ws-alpha" in tree.workspace_nodes:
             break
@@ -143,8 +157,24 @@ async def _console_with_probe_tree(host, pilot):
         await pilot.pause(0.02)
     else:
         raise AssertionError("workspace tree never received focus")
+    # Several tests count reconciles, so none of the setup's own may still be due.
+    await _wait_for_console_quiet(pilot, console)
+    await _wait_for_rail_condition(pilot, rail, lambda: True)
     assert "conv-a0" in tree.conversation_nodes
     return console, rail, tree
+
+
+async def _console_with_visible_probe_tree(host, pilot):
+    """Open Workspaces first: it starts collapsed, with the Tree hidden at 0x0.
+
+    Kept out of ``_console_with_probe_tree`` because
+    ``test_console_workspace_action_menu.py`` toggles the section itself.
+    """
+
+    console = host.screen_stack[-1]
+    await _wait_for_selector(console, pilot, "#console-workspace-tree")
+    await open_rail_section(console, pilot, "workspace")
+    return await _console_with_probe_tree(host, pilot)
 
 
 def _arm_counters(monkeypatch, screen, rail) -> dict[str, object]:
@@ -220,7 +250,7 @@ async def test_non_boundary_cursor_move_arms_zero_screen_layout_passes(
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         tree.move_cursor(tree.conversation_nodes["conv-a0"])
         await _settle(pilot, passes=4)
         counts = _arm_counters(monkeypatch, host.screen_stack[-1], rail)
@@ -270,7 +300,7 @@ async def test_boundary_crossing_reconciles_only_the_workspace_section(
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         tree.move_cursor(tree.workspace_nodes["ws-alpha"])
         await _settle(pilot, passes=6)
         bounded = console.query_one(
@@ -431,7 +461,7 @@ async def test_tree_tooltip_recomputes_only_when_node_or_width_changes(
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         tree.move_cursor(tree.conversation_nodes["conv-a0"])
         await _settle(pilot, passes=4)
 
@@ -473,7 +503,7 @@ async def test_tree_tooltip_stays_correct_across_width_changes() -> None:
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         long_state = replace(
             _probe_workspace_state(),
             workspace_tree=(
@@ -486,7 +516,7 @@ async def test_tree_tooltip_stays_correct_across_width_changes() -> None:
                 ),
             ),
         )
-        rail.sync_workspace_context(long_state)
+        rail.sync_workspace_context(_hold_workspace_state(console, long_state))
         await _settle(pilot, passes=6)
         tree.move_cursor(tree.workspace_nodes["ws-alpha"])
         await _settle(pilot, passes=4)
@@ -496,6 +526,7 @@ async def test_tree_tooltip_stays_correct_across_width_changes() -> None:
         # Grow the rail so the same label fits: the tooltip must clear.
         rail.styles.width = 130
         await _settle(pilot, passes=8)
+        assert tree.cursor_node.data.raw_label == long_state.workspace_tree[0].label
         assert tree.tooltip is None
 
 
@@ -511,7 +542,7 @@ async def test_cursor_move_paths_are_safe_during_teardown() -> None:
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         tree.move_cursor(tree.conversation_nodes["conv-a0"])
         await _settle(pilot, passes=3)
 
@@ -530,7 +561,7 @@ async def test_tooltip_target_removed_by_projection_push_is_not_served_stale() -
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         narrow_state = replace(
             _probe_workspace_state(),
             workspace_tree=(
@@ -543,7 +574,7 @@ async def test_tooltip_target_removed_by_projection_push_is_not_served_stale() -
                 ),
             ),
         )
-        rail.sync_workspace_context(narrow_state)
+        rail.sync_workspace_context(_hold_workspace_state(console, narrow_state))
         await _settle(pilot, passes=6)
         tree.move_cursor(tree.workspace_nodes["ws-alpha"])
         await _settle(pilot, passes=4)
@@ -563,8 +594,9 @@ async def test_tooltip_target_removed_by_projection_push_is_not_served_stale() -
                 ),
             ),
         )
-        rail.sync_workspace_context(replacement)
+        rail.sync_workspace_context(_hold_workspace_state(console, replacement))
         await _settle(pilot, passes=6)
+        assert tuple(tree.workspace_nodes) == ("ws-gamma",)
         assert tree.tooltip is None
 
 
@@ -580,7 +612,7 @@ async def test_boundary_flip_coexists_with_an_in_flight_allocation_pass(
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         tree.move_cursor(tree.workspace_nodes["ws-alpha"])
         await _settle(pilot, passes=6)
 
@@ -618,7 +650,7 @@ async def test_projection_content_changes_still_reach_the_allocator(
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
 
         runs: list[int] = []
         original_run = rail._run_allocation_reconcile
@@ -644,6 +676,7 @@ async def test_projection_content_changes_still_reach_the_allocator(
                 ),
             ),
         )
-        rail.sync_workspace_context(grown)
+        rail.sync_workspace_context(_hold_workspace_state(console, grown))
         await _settle(pilot, passes=8)
+        assert "conv-a8" in tree.conversation_nodes
         assert runs, "a genuine projection change must run the allocator"

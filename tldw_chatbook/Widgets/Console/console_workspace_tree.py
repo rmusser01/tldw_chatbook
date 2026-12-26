@@ -25,11 +25,6 @@ from ..glyph_fallback import ascii_glyph_mode, resolve_glyph
 
 _TEXTUAL_PRIVATE_MOVE_VERSION = "8.2.8"
 
-#: TASK-27137: row-specific menu openers share one right-edge action column.
-_MENU_AFFORDANCES = {
-    "workspace": " @",
-    "conversation": " *",
-}
 _NodeKind = Literal["workspace", "conversation", "status", "load-more", "retry"]
 
 
@@ -294,7 +289,11 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
     # it ``_update_tooltip``) can fire inside ``Tree.__init__``, before this
     # subclass's instance attributes are assigned. Only ever reassigned to a
     # fresh immutable tuple, never mutated, so the shared default is safe.
-    _tooltip_memo_key: tuple[str | None, str, str, bool, int] | None = None
+    _tooltip_memo_key: tuple[object, ...] | None = None
+
+    # TASK-48992: the row Textual last marked as hovered (class-level default for
+    # the same reason as above).
+    _hovered_node: TreeNode[WorkspaceTreeNodeData] | None = None
 
     # TASK-22202: last completed ``sync_projection`` inputs — (projection,
     # expanded ids, search flag). A value-equal push (the 5 Hz run-tick path
@@ -366,7 +365,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         # TASK-22203: identity+geometry key of the last computed tooltip, so
         # per-cursor-move and per-projection-push calls skip the cell-width
         # measurement and the tooltip write when nothing relevant changed.
-        self._tooltip_memo_key: tuple[str | None, str, str, bool, int] | None = None
+        self._tooltip_memo_key: tuple[object, ...] | None = None
         # TASK-22202: see the class-level declaration.
         self._projection_memo = None
 
@@ -680,8 +679,8 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
     ) -> Text:
         """Render one literal row with an end ellipsis inside the Tree width.
 
-        TASK-27137: workspace and conversation rows carry distinct action
-        markers (``@`` and ``*``) in one right-edge column. Content is
+        TASK-27137: workspace rows end in ``@`` and conversation rows in their
+        state icon (``_action_affordance``), each its menu opener. Content is
         truncated and padded before the marker, and its absolute x-range is
         recorded in ``_menu_zones`` so painted and clickable geometry agree.
 
@@ -756,7 +755,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
                 conversation_action_width(ascii_mode=ascii_glyph_mode())
                 - cell_len(icon),
             )
-        return _MENU_AFFORDANCES.get(data.kind)
+        return " @" if data.kind == "workspace" else None
 
     def _label_budget(self, node: TreeNode[WorkspaceTreeNodeData]) -> int:
         """Return the content-cell budget for one row's label.
@@ -1320,6 +1319,21 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         if target is not None and target is not self.root:
             self.move_cursor(target, animate=True)
 
+    def validate_cursor_line(self, value: int) -> int:
+        """Keep an empty tree without a cursor line.
+
+        TASK-48992: Textual allows line 0 there. After a refill the cursor then
+        sat on a line with no node, where Enter and ``m`` did nothing.
+
+        Args:
+            value: The proposed cursor line.
+
+        Returns:
+            The clamped line, or -1 when the tree has no rows.
+        """
+
+        return super().validate_cursor_line(value) if self._tree_lines else -1
+
     def watch_cursor_line(self, old_value: int, new_value: int) -> None:
         super().watch_cursor_line(old_value, new_value)
         self._update_tooltip()
@@ -1327,6 +1341,12 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
 
     def watch_hover_line(self, old_value: int, new_value: int) -> None:
         super().watch_hover_line(old_value, new_value)
+        # TASK-48992: Textual unmarks whatever row is at the old line now. If rows
+        # moved, that is another row, and the one hovered before stays highlighted.
+        node = self.get_node_at_line(new_value) if new_value >= 0 else None
+        if self._hovered_node is not None and self._hovered_node is not node:
+            self._hovered_node._hover = False
+        self._hovered_node = node
         self._update_tooltip()
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
@@ -1351,43 +1371,22 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         self.call_after_refresh(self._update_tooltip)
 
     def _update_tooltip(self) -> None:
-        """Expose the full label as a tooltip only when the row is truncated.
+        """Expose a truncated row's full label, or a chat's title and state.
+
+        Only the cursor row's help offers ``m``, because that key opens the
+        cursor row's menu whatever row the pointer is on.
 
         TASK-22203: memoized on the target's identity and geometry (node key,
-        raw label, visible label, expansion, content width) — this runs on
+        raw label, visible label, expansion, content width, cursor) — this runs on
         every cursor move, hover change, and projection push (the 5 Hz tick
         path while streaming), and only a changed target or width should pay
         the ``cell_len`` measurement and the tooltip write.
         """
 
+        # TASK-48992: build pending rows first; the build can move the cursor line.
+        _ = self._tree_lines
         line = self.hover_line if self.hover_line >= 0 else self.cursor_line
-        node = self.get_node_at_line(line)
-        tooltip_plain = getattr(self.tooltip, "plain", self.tooltip)
-        if (
-            self.hover_line >= 0
-            and self.tooltip is not None
-            and (
-                node is None
-                or node.data is None
-                or (
-                    " · ".join(
-                        part
-                        for part in (
-                            node.data.raw_label,
-                            node.data.action_summary,
-                            "m: conversation actions",
-                        )
-                        if part
-                    )
-                    if node.data.kind == "conversation"
-                    else node.data.raw_label
-                )
-                != tooltip_plain
-            )
-        ):
-            self.hover_line = -1
-            line = self.cursor_line
-            node = self.get_node_at_line(line)
+        node = self.get_node_at_line(line) if line >= 0 else None
         data = node.data if node is not None else None
         label = node.label if node is not None else ""
         memo_key = (
@@ -1396,6 +1395,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
             getattr(label, "plain", str(label)),
             bool(node is not None and node.is_expanded),
             self.scrollable_content_region.width,
+            node is self.cursor_node,
         )
         if memo_key == self._tooltip_memo_key:
             return
@@ -1407,7 +1407,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
                     for part in (
                         data.raw_label,
                         data.action_summary,
-                        "m: conversation actions",
+                        "m: conversation actions" if node is self.cursor_node else "",
                     )
                     if part
                 )

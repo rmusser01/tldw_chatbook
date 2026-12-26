@@ -2416,6 +2416,38 @@ async def test_console_pending_startup_work_names_each_pending_producer(
         await quiet()
         assert refreshed == [screen]
 
+        # TASK-48992: a background config read that a busy lock refused.
+        projection = screen._console_readiness_config_projection
+
+        async def refuse_one_read() -> None:
+            held.clear()
+            release.clear()
+            owner = threading.Thread(target=hold_rebuild_lock)
+            owner.start()
+            try:
+                assert held.wait(3)
+                projection.run(lambda: None, life=0.0)
+                await projection._settled.wait()
+                assert "config read retry" in pending()
+            finally:
+                release.set()
+                owner.join(3)
+
+        projection.at -= projection.max_age  # Stale, so the retry must read.
+        await refuse_one_read()
+        await quiet()
+        assert projection._retry_delay == 0.0, "the retry never read again"
+        # A retry can start no read (the display is still fresh), so no good
+        # read clears the failure; the name must go with the retry itself.
+        with monkeypatch.context() as patch:
+            patch.setattr(screen, "_request_console_control_bar_sync", lambda **_: None)
+            await refuse_one_read()
+            async with asyncio.timeout(5):
+                while "config read retry" in pending():
+                    await pilot.pause(0.01)
+            assert projection._retry_delay > 0.0, "a read ran; this proves nothing"
+        await quiet()
+
         release = asyncio.Event()
         screen.run_worker(release.wait(), name="console-probe")
         app_worker = screen.app.run_worker(release.wait(), name="app-probe")

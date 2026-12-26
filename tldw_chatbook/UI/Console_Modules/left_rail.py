@@ -242,6 +242,8 @@ class _ContextOuterBody(VerticalScroll):
         super().watch_scroll_y(old_value, new_value)
         if old_value != new_value:
             self._owner._update_outer_hint()
+            # TASK-48992: this moves the workspace tree's rows under the pointer.
+            self._owner._refresh_workspace_tree_after_reflow()
 
 
 class _ContextBoundedSection(ConsoleBoundedSection):
