@@ -565,6 +565,19 @@ unsupported schemas, missing dependencies, or unsafe aliases block capture.
 Historical note file locators remain admitted database metadata without
 capturing external files or activating Notes Sync.
 
+A backup keeps the three legacy databases at their own older schema version, and
+so does the safety copy made before a replacement. A restore puts them back under
+the restored profile's `mobile` folder without upgrading them, because
+consolidation accepts only those older versions. Every other database of the
+backup is upgraded as usual. Two current databases of one kind with different
+schema versions still stop a backup.
+
+Two limits remain after a restore. The files of legacy runs are restored for
+review and not to their old folder, so consolidation accepts the restored history
+only while the original run folders still exist, not on another computer. And
+**Review later rollback** refuses a replacement that restored run files or created
+the `mobile` folder; the safety copy itself is kept.
+
 ### Pre-write refusals and imported history quarantine
 
 Preflight refuses profiles containing histories that cannot be safely mapped

@@ -25,6 +25,7 @@ from .capture import (
     CaptureReviewRequired,
     _item_validator,
     _manifest_for,
+    _owner_versions,
 )
 from .credentials import _material, process_credentials
 from .journal import _CandidateReceipt, _matches, _Prepared, observe_artifact
@@ -520,7 +521,7 @@ def capture_verify_rollback(
     create_private_directory(stage)
     create_private_directory(stage / "payload")
     owners = {owner.owner_id: owner for owner in install_adapters()}
-    staged, aliases, versions, physical = [], {}, {}, {}
+    staged, aliases, versions, observed, physical = [], {}, {}, [], {}
     total = 0
     captured = {}
     raw_originals = {}
@@ -568,10 +569,12 @@ def capture_verify_rollback(
             validator = _item_validator(adapter, item)
             policy = validator.schema_policy()
             if policy is not None and policy.schema_sql:
-                version = validated_schema_version(validator, path, cancel)
-                if item.owner in versions and versions[item.owner] != version:
+                versions[item.logical_id] = validated_schema_version(
+                    validator, path, cancel
+                )
+                observed.append((item, versions[item.logical_id]))
+                if _owner_versions(observed) is None:
                     raise ValueError("rollback_mixed_owner_versions")
-                versions[item.owner] = version
             elif item.owner != "config":
                 issues = validator.validate(path)
                 if issues:
@@ -655,7 +658,7 @@ def capture_verify_rollback(
                 "cancel": cancel,
                 "mode": "rollback",
                 "encrypted": True,
-                "versions": versions,
+                "versions": _owner_versions(observed),
                 "limits": limits,
             },
             (),
@@ -719,7 +722,7 @@ def capture_verify_rollback(
             _copy_verified_payload(archive, payload, private, cancel)
             verified_candidates[source.logical_id] = private
             version = validated_schema_version(owners[source.owner_id], private, cancel)
-            if version != versions[source.owner_id]:
+            if version != versions[source.logical_id]:
                 raise ValueError("rollback_sqlite_schema_changed")
             groups.append(
                 {
