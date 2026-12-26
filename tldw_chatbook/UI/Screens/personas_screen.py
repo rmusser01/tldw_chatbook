@@ -401,7 +401,6 @@ from ..CCP_Modules.ccp_persona_handler import CCPPersonaHandler
 from .destination_recovery import DestinationRecoveryState
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
-from ..CCP_Modules import ccp_screen_ux_helpers as _ux_helpers
 from ..Navigation.shortcut_context import ShortcutContext
 from ..Workbench.workbench_widgets import DestinationHeader
 from ..Persona_Modules.personas_conversations_controller import (
@@ -616,6 +615,11 @@ _DEMAND_CENTER_VIEW_SLOTS: dict[str, str] = {
 
 class _CenterViewMountUnavailable(RuntimeError):
     """Signal that a restore should retain its intent after a transient mount failure."""
+
+
+def _ux_helpers():
+    from ..CCP_Modules import ccp_screen_ux_helpers
+    return ccp_screen_ux_helpers
 
 
 class PersonasScreen(BaseAppScreen):
@@ -2056,7 +2060,7 @@ class PersonasScreen(BaseAppScreen):
             return
         self._workbench_compact = compact
         self._workbench_narrow = narrow
-        _ux_helpers.sync_compact_inspector_collapse(self, compact, narrow)
+        _ux_helpers().sync_compact_inspector_collapse(self, compact, narrow)
         workbench.set_class(compact, "personas-workbench-compact")
         workbench.set_class(narrow, "personas-workbench-narrow")
         for pane_id in (
@@ -16999,11 +17003,11 @@ class PersonasScreen(BaseAppScreen):
 
     def _can_save_current_view(self) -> bool:
         """True when Ctrl+S has an active editor or detail Settings tab to save."""
-        return _ux_helpers.can_save_current_view(self)
+        return _ux_helpers().can_save_current_view(self)
 
     def action_personas_save(self) -> None:
         """Ctrl+S: trigger the visible editor or detail Settings Save path; no-op otherwise."""
-        _ux_helpers.trigger_personas_save(self)
+        _ux_helpers().trigger_personas_save(self)
 
     def action_personas_escape(self) -> None:
         """Escape, context-sensitive; a strict no-op outside its contexts.
@@ -17135,16 +17139,16 @@ class PersonasScreen(BaseAppScreen):
     # ===== Focus management =====
 
     def _widget_effectively_displayed(self, widget: Widget | None) -> bool:
-        return _ux_helpers.widget_effectively_displayed(self, widget)
+        return _ux_helpers().widget_effectively_displayed(self, widget)
 
     def _focus_in_text_input(self) -> bool:
-        return _ux_helpers.focus_in_text_input(self)
+        return _ux_helpers().focus_in_text_input(self)
 
     def _focus_is_library_list(self) -> bool:
-        return _ux_helpers.focus_is_library_list(self)
+        return _ux_helpers().focus_is_library_list(self)
 
     def _focus_steal_blocked(self) -> bool:
-        return _ux_helpers.focus_steal_blocked(self)
+        return _ux_helpers().focus_steal_blocked(self)
 
     def _focus_editor_name(self) -> None:
         """Focus the visible editor's Name input (after the center switch)."""
@@ -17209,10 +17213,10 @@ class PersonasScreen(BaseAppScreen):
     # ===== Header/console-action sync and footer shortcut context =====
 
     def _shortcut_context(self) -> ShortcutContext:
-        return _ux_helpers.build_shortcut_context(self, _CONVERSATION_VIEW_ID)
+        return _ux_helpers().build_shortcut_context(self, _CONVERSATION_VIEW_ID)
 
     def _sync_footer_shortcuts(self) -> None:
-        _ux_helpers.sync_footer_shortcuts(self)
+        _ux_helpers().sync_footer_shortcuts(self)
 
     def on_descendant_focus(self, _event: Any) -> None:
         self._sync_footer_shortcuts()
@@ -17234,4 +17238,4 @@ class PersonasScreen(BaseAppScreen):
         self._sync_footer_shortcuts()
 
     def _clear_footer_shortcuts(self) -> None:
-        _ux_helpers.clear_footer_shortcuts(self)
+        _ux_helpers().clear_footer_shortcuts(self)

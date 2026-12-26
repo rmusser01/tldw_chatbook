@@ -66,11 +66,6 @@ from ...Widgets.ModelArtifacts import (
     ModelInstallModal,
 )
 from ...Widgets.ModelArtifacts.plan_panel import insufficient_space_recovery
-from ..Lab_Modules.lab_models_helpers import (
-    adapt_narrow_rails,
-    adapt_vllm_rails,
-    handle_local_provider_handoff,
-)
 from ..Lab_Modules.lab_server_status import (
     LAB_SERVER_SOURCES,
     LabServerRow,
@@ -4983,6 +4978,8 @@ class LLMScreen(LabScreen):
         self, event: lab_messages.LocalProviderHandoffRequested
     ) -> None:
         """Handle Console or Settings default handoff for Ollama / MLX-LM."""
+        from ..Lab_Modules.lab_models_helpers import handle_local_provider_handoff
+
         handle_local_provider_handoff(self, event)
 
     @on(lab_messages.DeferredViewsMounted)
@@ -5105,10 +5102,14 @@ class LLMScreen(LabScreen):
 
     def _adapt_narrow_rails(self) -> None:
         """Ephemerally collapse constrained rails without mutating persisted config."""
+        from ..Lab_Modules.lab_models_helpers import adapt_narrow_rails
+
         adapt_narrow_rails(self, LAB_MODELS_NARROW_RAIL_WIDTH)
 
     def _adapt_vllm_rails(self) -> None:
         """Ephemerally collapse constrained vLLM rails without saving config."""
+        from ..Lab_Modules.lab_models_helpers import adapt_vllm_rails
+
         adapt_vllm_rails(self)
 
     @on(Button.Pressed, f".{LAB_RAIL_ROW_CLASS}")

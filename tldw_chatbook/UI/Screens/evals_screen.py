@@ -109,8 +109,9 @@ from ..Evals.skill_eval_launch import (
     reserved_names_for,
     store_skill_names,
 )
-from ..Evals import evals_screen_helpers as _wf13
-from ..Evals.evals_screen_helpers import _extract_chat_reply_text
+def _wf13():
+    from ..Evals import evals_screen_helpers
+    return evals_screen_helpers
 from ..Evals.skill_eval_panel import SkillEvalPanel
 from ..Evals.snippet_editor import DatasetRenamed, SnippetEditor
 from ..Workbench.workbench_state import WorkbenchHeaderState
@@ -200,7 +201,7 @@ def _default_character_probe_chat_factory(
             seed=seed,
             streaming=False,
         )
-        return _extract_chat_reply_text(response)
+        return _wf13()._extract_chat_reply_text(response)
 
     return _chat
 
@@ -851,28 +852,28 @@ class EvalsScreen(LabScreen):
         if shortcuts:
             self.register_footer_shortcuts(source="evals-grid", shortcuts=shortcuts)
         else:
-            _wf13.restore_lab_footer_shortcuts(self)
+            _wf13().restore_lab_footer_shortcuts(self)
 
     def _effective_rail_layout(self) -> LabRailLayout:
-        return _wf13.effective_rail_layout(self)
+        return _wf13().effective_rail_layout(self)
 
     def _sync_narrow_layout(self) -> None:
-        _wf13.sync_narrow_layout(self)
+        _wf13().sync_narrow_layout(self)
 
     def toggle_lab_rail(self, rail: str) -> None:
         if self._is_narrow:
-            _wf13.toggle_narrow_lab_rail(self, rail)
+            _wf13().toggle_narrow_lab_rail(self, rail)
         else:
             super().toggle_lab_rail(rail)
 
     def on_resize(self) -> None:
-        _wf13.sync_narrow_layout(self)
+        _wf13().sync_narrow_layout(self)
 
     def _focus_initial_control(self) -> None:
-        _wf13.focus_initial_control(self)
+        _wf13().focus_initial_control(self)
 
     def _focus_initial_lab_target_if_stranded(self) -> bool:
-        return _wf13.focus_initial_control(self)
+        return _wf13().focus_initial_control(self)
 
     def on_lab_body_ready(self) -> None:
         """Refresh support after the selected detail has finished mounting."""
@@ -1320,7 +1321,7 @@ class EvalsScreen(LabScreen):
         )
 
     async def _run_group_failure_summary(self, run_group_id: str) -> tuple[bool, int, str]:
-        return await _wf13.async_run_group_failure_summary(self._view_model.db, run_group_id)
+        return await _wf13().async_run_group_failure_summary(self._view_model.db, run_group_id)
 
     async def _create_sample_bench_worker(self) -> None:
         """Creates and runs the one-click sample bench (see
@@ -1403,7 +1404,7 @@ class EvalsScreen(LabScreen):
             auto_nav = self._selection_unmoved_since_launch(
                 self._sample_bench_launch_selection, result.task_id
             )
-            message, severity = _wf13.format_run_completion_notification(
+            message, severity = _wf13().format_run_completion_notification(
                 is_sample=True,
                 was_cancelled=was_cancelled,
                 all_failed=all_failed,
@@ -1709,7 +1710,7 @@ class EvalsScreen(LabScreen):
             )
             launch_selection = EvalsSelection(kind="bench", id=task_id)
             auto_nav = self._selection_unmoved_since_launch(launch_selection, task_id)
-            message, severity = _wf13.format_run_completion_notification(
+            message, severity = _wf13().format_run_completion_notification(
                 is_sample=False,
                 was_cancelled=was_cancelled,
                 all_failed=all_failed,
@@ -2492,7 +2493,7 @@ class EvalsScreen(LabScreen):
                 "Results grid commands act on loaded word-bench results. "
                 "Use F6 to reach the detail pane; text fields and open "
                 "selectors keep printable keys for typing or search.",
-                *_wf13.datasets_help_notes(_hf_datasets_available()),
+                *_wf13().datasets_help_notes(_hf_datasets_available()),
             ),
             shortcuts=(
                 ("←/→ [ ]", "Move mode focus (Enter goes)"),
@@ -2520,7 +2521,7 @@ class EvalsScreen(LabScreen):
             self, lambda _screen: self._register_grid_shortcuts()
         )
         self._sync_narrow_layout()
-        _wf13.apply_datasets_chip_tooltip(self, _hf_datasets_available())
+        _wf13().apply_datasets_chip_tooltip(self, _hf_datasets_available())
         self.run_worker(
             self._probe_store_skills_presence(),
             exclusive=False,
@@ -3353,7 +3354,7 @@ class EvalsScreen(LabScreen):
         )
 
     def lab_status_chips(self) -> tuple[LabStatusChip, ...]:
-        return _wf13.datasets_status_chips(_hf_datasets_available())
+        return _wf13().datasets_status_chips(_hf_datasets_available())
 
     def compose_lab_rail(self) -> ComposeResult:
         """Yield the library rail.

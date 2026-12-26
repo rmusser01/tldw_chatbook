@@ -492,11 +492,6 @@ from ..Library_Modules import (
     LibraryPromptHistoryRegion,
     LibrarySkillsBrowseController,
 )
-from ..Library_Modules.library_ux_helpers import (
-    focus_library_export_initial_control,
-    focus_notes_sync_roots_control,
-    sync_library_skill_editor_hints,
-)
 from ..Library_Modules.library_media_browse_controller import (
     LibraryMediaBrowseController,
     _retry_failure_reason,
@@ -8169,6 +8164,7 @@ class LibraryScreen(BaseAppScreen):
 
     def _apply_library_notes_footer_context(self) -> None:
         self._notes_controller._apply_library_notes_footer_context()
+        from ..Library_Modules.library_ux_helpers import sync_library_skill_editor_hints
         sync_library_skill_editor_hints(self)
 
     def _rehydrate_library_notes_after_recompose(
@@ -19112,6 +19108,7 @@ class LibraryScreen(BaseAppScreen):
         """
         if self._library_selected_row_id != LIBRARY_ROW_INGEST_EXPORT:
             return
+        from ..Library_Modules.library_ux_helpers import focus_library_export_initial_control
         await self._apply_library_open_item_surface(
             lambda: LibraryExportCanvas(
                 self._build_library_export_state(),
@@ -27012,6 +27009,7 @@ class LibraryScreen(BaseAppScreen):
         self._notes_state.lasting_origin = None
         self._notes_state.view = "lasting_roots"
         self._apply_library_notes_footer_context()
+        from ..Library_Modules.library_ux_helpers import focus_notes_sync_roots_control
         _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
         # task-32534 AC#3: the Receipts section is the only trace of the
         # writes lasting sync performs on its own, and this is the route the

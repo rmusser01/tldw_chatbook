@@ -629,7 +629,6 @@ from .canvas_sync import (
     _previous_folder_row_above,
     _sync_library_canvas,
 )
-from .library_ux_helpers import clear_notes_filter_draft, focus_notes_sync_roots_control
 from .library_notes_state import LibraryNotesState, notes_state_shim_attr, uses_server_notes_source
 from . import library_notes_sync_attention as notes_sync_attention
 from .library_notes_work_session import (
@@ -6787,6 +6786,7 @@ class LibraryNotesController:
             self._library_notes_lasting_origin = None
             self._library_notes_view = "lasting_roots"
             self._apply_library_notes_footer_context()
+            from .library_ux_helpers import focus_notes_sync_roots_control
             _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ActivateRequested)
     async def handle_library_notes_lasting_activate(
@@ -6798,6 +6798,7 @@ class LibraryNotesController:
         )
         if self._library_notes_sync_controller.snapshot.phase == "roots":
             self._library_notes_view = "lasting_roots"
+            from .library_ux_helpers import focus_notes_sync_roots_control
             _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ChoiceRequested)
     def handle_library_notes_lasting_choice(
@@ -6851,6 +6852,7 @@ class LibraryNotesController:
             self._library_notes_lasting_origin = None
             self._library_notes_view = "lasting_roots"
             self._apply_library_notes_footer_context()
+            from .library_ux_helpers import focus_notes_sync_roots_control
             _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.DismissRequested)
     async def handle_library_notes_lasting_dismiss(
@@ -7036,6 +7038,7 @@ class LibraryNotesController:
         self._supersede_library_notes_navigation()
         self._library_notes_lasting_origin = None
         self._library_notes_view = "list"
+        from .library_ux_helpers import clear_notes_filter_draft
         clear_notes_filter_draft(self)
         _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
         return True

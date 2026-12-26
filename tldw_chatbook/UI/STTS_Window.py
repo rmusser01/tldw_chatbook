@@ -103,9 +103,6 @@ from tldw_chatbook.Widgets.enhanced_file_picker import (
     EnhancedFileSave as FileSave,
 )
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
-from tldw_chatbook.UI.Dictation_Window_Improved import (
-    ImprovedDictationWindow as DictationWindow,
-)
 # Note: Not using form_components due to generator/widget incompatibility
 
 
@@ -2079,6 +2076,10 @@ class STTSWindow(Container):
         elif new_view == "audiobook":
             await content_container.mount(AudioBookGenerationWidget())
         elif new_view == "dictation":
+            from tldw_chatbook.UI.Dictation_Window_Improved import (
+                ImprovedDictationWindow as DictationWindow,
+            )
+
             await content_container.mount(DictationWindow())
 
         if new_view == "playground":

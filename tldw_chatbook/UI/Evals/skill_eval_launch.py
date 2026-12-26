@@ -41,7 +41,7 @@ def _reply_text(response: Any) -> str:
     time, so a top-level import back would be circular (and would fail --
     the extractor is defined after that import block).
     """
-    from ..Screens.evals_screen import _extract_chat_reply_text
+    from .evals_screen_helpers import _extract_chat_reply_text
 
     return _extract_chat_reply_text(response)
 

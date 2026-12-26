@@ -414,41 +414,27 @@ from ..Settings_Modules.settings_video_gen_defaults import (
     key_source_after_clear as video_gen_key_source_after_clear,
     validate_draft as validate_video_gen_draft,
 )
-from ..Settings_Modules.custom_endpoint_actions import (
-    custom_endpoint_default_applied,
-    custom_endpoint_duplicate_requested,
-    custom_endpoint_new_requested,
-    custom_endpoint_use_as_default_requested,
-)
-from ..Settings_Modules.media_gen_actions import (
-    apply_video_gen_probe_result,
-    handle_video_gen_test,
-    is_media_gen_category,
-    run_video_gen_probe,
-    try_revert_media_gen_category,
-    try_save_media_gen_category,
-    video_gen_set_test_buttons_disabled,
-)
-from ..Settings_Modules.ssh_workspace_actions import (
-    handle_workspace_ssh_add_finished,
-    handle_workspace_ssh_remove,
-    handle_workspace_ssh_reprobe,
-    handle_workspace_ssh_toggle_access,
-    render_workspace_ssh_bindings,
-    reveal_workspace_ssh_result,
-    set_workspace_ssh_result,
-)
-from ..Settings_Modules.tools_hub_layout import (
-    SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH as SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH,
-    activate_tools_mode_shortcut,
-    focus_tools_hub_pane,
-    handle_tools_mode_key,
-    is_tools_category_active,
-    shell_layout_classes,
-    single_pane_width_threshold,
-    sync_tools_mounted_chrome,
-    sync_tools_shell_classes,
-)
+SETTINGS_TOOLS_SINGLE_PANE_MAX_WIDTH = 84
+
+
+def _custom_ep_actions():
+    from ..Settings_Modules import custom_endpoint_actions
+    return custom_endpoint_actions
+
+
+def _media_gen_actions():
+    from ..Settings_Modules import media_gen_actions
+    return media_gen_actions
+
+
+def _ssh_ws_actions():
+    from ..Settings_Modules import ssh_workspace_actions
+    return ssh_workspace_actions
+
+
+def _tools_hub_layout():
+    from ..Settings_Modules import tools_hub_layout
+    return tools_hub_layout
 from ...Video_Generation.config import (
     get_video_generation_config,
     reset_video_generation_runtime,
@@ -3690,13 +3676,13 @@ class SettingsScreen(BaseAppScreen):
         if action == "save":
             return (
                 category in GUIDED_SETTINGS_MUTATION_CATEGORIES
-                or is_media_gen_category(category)
+                or _media_gen_actions().is_media_gen_category(category)
             )
         if action == "revert":
             return (
                 category in GUIDED_SETTINGS_MUTATION_CATEGORIES
                 or category is SettingsCategoryId.ADVANCED_CONFIG
-                or is_media_gen_category(category)
+                or _media_gen_actions().is_media_gen_category(category)
             )
         if action == "test":
             return category in SettingsScreen.TESTABLE_SETTINGS_CATEGORIES
@@ -4713,7 +4699,7 @@ class SettingsScreen(BaseAppScreen):
         self._tool_profile_review_intent = None
         self._register_footer_shortcuts()
         self._sync_category_chrome()
-        sync_tools_mounted_chrome(self)
+        _tools_hub_layout().sync_tools_mounted_chrome(self)
         # `is_running`, not `is_mounted`: a bare `SettingsScreen(app)` built in
         # a unit test reports mounted but has no active app, and `run_worker`
         # goes through `self.app` (this is the same guard `BaseAppScreen.
@@ -5365,7 +5351,7 @@ class SettingsScreen(BaseAppScreen):
         return self.size.width < SETTINGS_INSPECTOR_ENTRY_MIN_WIDTH
 
     def _detail_holds_now(self) -> bool:
-        if is_tools_category_active(self):
+        if _tools_hub_layout().is_tools_category_active(self):
             return False
         width = self.size.width
         return (
@@ -5377,7 +5363,7 @@ class SettingsScreen(BaseAppScreen):
     def _single_pane_now(self) -> bool:
         # A detached screen has no app to size it (a bare "/" on_key test).
         width = self.size.width if self.is_attached else 0
-        return 0 < width <= single_pane_width_threshold(
+        return 0 < width <= _tools_hub_layout().single_pane_width_threshold(
             self, SETTINGS_SINGLE_PANE_MAX_WIDTH
         )
 
@@ -5431,7 +5417,7 @@ class SettingsScreen(BaseAppScreen):
         recompose=True reactives cannot drop them; this sync only handles
         live resizes between recomposes.
         """
-        sync_tools_shell_classes(self)
+        _tools_hub_layout().sync_tools_shell_classes(self)
         try:
             self.query_one("#settings-impact-pane").set_class(
                 self._inspector_floor_now(), "settings-inspector-floor"
@@ -9793,7 +9779,7 @@ class SettingsScreen(BaseAppScreen):
         self._queue_video_gen_select_suppression(panel.overlay, cfg)
         await recompose_media_gen_panel(self, panel)
         if self._video_gen_probe_in_flight:
-            video_gen_set_test_buttons_disabled(self, True)
+            _media_gen_actions().video_gen_set_test_buttons_disabled(self, True)
         if message is not None:
             self._set_static_text("#settings-videogen-save-result", message)
 
@@ -10088,7 +10074,7 @@ class SettingsScreen(BaseAppScreen):
         self._update_draft_status_widgets(SettingsCategoryId.VIDEO_GENERATION)
 
     def _handle_video_gen_test(self, backend_id: str) -> None:
-        handle_video_gen_test(
+        _media_gen_actions().handle_video_gen_test(
             self, backend_id, _settings_category_symbol("VideoGenSettingsPanel")
         )
 
@@ -10100,7 +10086,7 @@ class SettingsScreen(BaseAppScreen):
         secret: str | None,
         session: int,
     ) -> None:
-        badge = run_video_gen_probe(backend_id, form_values, secret)
+        badge = _media_gen_actions().run_video_gen_probe(backend_id, form_values, secret)
         try:
             if self.app.is_running:
                 self.app.call_from_thread(
@@ -10112,7 +10098,7 @@ class SettingsScreen(BaseAppScreen):
     def _apply_video_gen_probe_result(
         self, backend_id: str, badge: str, session: int
     ) -> None:
-        apply_video_gen_probe_result(self, backend_id, badge, session)
+        _media_gen_actions().apply_video_gen_probe_result(self, backend_id, badge, session)
 
     @on(Button.Pressed)
     async def handle_video_gen_button_pressed(self, event: Button.Pressed) -> None:
@@ -10849,7 +10835,7 @@ class SettingsScreen(BaseAppScreen):
             # Media Gen's badge ("Draft — save/revert below") already names revert; footer carries r.
             if (
                 self._category_action_supported(category, "revert")
-                and not is_media_gen_category(category)
+                and not _media_gen_actions().is_media_gen_category(category)
                 and (registered is None or registered.scope_text(self).banner_revert_hint)
             ):
                 unsaved += " · revert with r"
@@ -19497,7 +19483,7 @@ class SettingsScreen(BaseAppScreen):
         )
 
     def _custom_endpoint_use_as_default_requested(self, slug: str) -> None:
-        custom_endpoint_use_as_default_requested(self, slug)
+        _custom_ep_actions().custom_endpoint_use_as_default_requested(self, slug)
 
     @work(exclusive=True, group="settings-custom-endpoints", thread=True)
     def _custom_endpoints_use_default_worker(
@@ -19529,13 +19515,13 @@ class SettingsScreen(BaseAppScreen):
     def _custom_endpoint_default_applied(
         self, provider_id: str, display_name: str, default_model: str
     ) -> None:
-        custom_endpoint_default_applied(self, provider_id, display_name, default_model)
+        _custom_ep_actions().custom_endpoint_default_applied(self, provider_id, display_name, default_model)
 
     def _custom_endpoint_new_requested(self) -> None:
-        custom_endpoint_new_requested(self)
+        _custom_ep_actions().custom_endpoint_new_requested(self)
 
     def _custom_endpoint_duplicate_requested(self, slug: str) -> None:
-        custom_endpoint_duplicate_requested(self, slug)
+        _custom_ep_actions().custom_endpoint_duplicate_requested(self, slug)
 
     def _custom_endpoint_open_rename(self, slug: str) -> None:
         self._custom_endpoint_rename_slug = slug
@@ -22447,7 +22433,7 @@ class SettingsScreen(BaseAppScreen):
         registry: LocalWorkspaceRegistryService,
         workspace_id: str,
     ) -> ComposeResult:
-        yield from render_workspace_ssh_bindings(self, registry, workspace_id)
+        yield from _ssh_ws_actions().render_workspace_ssh_bindings(self, registry, workspace_id)
 
     def _workspace_ssh_result_widget(
         self, workspace_id: str, binding_id: str | None = None
@@ -22466,12 +22452,12 @@ class SettingsScreen(BaseAppScreen):
     def _set_workspace_ssh_result(
         self, text: str, binding_id: str | None = None
     ) -> None:
-        set_workspace_ssh_result(self, text, binding_id)
+        _ssh_ws_actions().set_workspace_ssh_result(self, text, binding_id)
 
     def _reveal_workspace_ssh_result(
         self, result: tuple[str, str | None, str]
     ) -> None:
-        reveal_workspace_ssh_result(self, result)
+        _ssh_ws_actions().reveal_workspace_ssh_result(self, result)
 
     def _settings_workspace_ssh_probe_landed(
         self, workspace_id: str, binding_id: str
@@ -24028,7 +24014,7 @@ class SettingsScreen(BaseAppScreen):
         if workbench_compact:
             workbench_classes += " settings-workbench-compact"
             pane_class_suffix = " settings-workbench-compact-pane"
-        with Vertical(id="settings-shell", classes=shell_layout_classes(self)):
+        with Vertical(id="settings-shell", classes=_tools_hub_layout().shell_layout_classes(self)):
             yield Static(
                 "Settings | Global preferences, appearance, storage, and app behavior | Local",
                 id="settings-title",
@@ -26347,7 +26333,7 @@ class SettingsScreen(BaseAppScreen):
             pane.query_one(ThemePicker).focus_list()
 
     def _focus_tools_hub_pane(self) -> None:
-        focus_tools_hub_pane(self)
+        _tools_hub_layout().focus_tools_hub_pane(self)
 
     def _highlight_theme_launch_default(self) -> None:
         from ...css.Themes.theme_catalog import current_launch_default
@@ -27570,7 +27556,7 @@ class SettingsScreen(BaseAppScreen):
         error: str | None,
         allow_write: bool,
     ) -> None:
-        handle_workspace_ssh_add_finished(
+        _ssh_ws_actions().handle_workspace_ssh_add_finished(
             self,
             workspace_id,
             binding,
@@ -27580,15 +27566,15 @@ class SettingsScreen(BaseAppScreen):
 
     @on(Button.Pressed, ".settings-workspace-ssh-reprobe")
     def _settings_workspace_reprobe_ssh(self, event: Button.Pressed) -> None:
-        handle_workspace_ssh_reprobe(self, event)
+        _ssh_ws_actions().handle_workspace_ssh_reprobe(self, event)
 
     @on(Button.Pressed, ".settings-workspace-ssh-toggle")
     def _settings_workspace_toggle_ssh_access(self, event: Button.Pressed) -> None:
-        handle_workspace_ssh_toggle_access(self, event)
+        _ssh_ws_actions().handle_workspace_ssh_toggle_access(self, event)
 
     @on(Button.Pressed, ".settings-workspace-ssh-remove")
     def _settings_workspace_remove_ssh(self, event: Button.Pressed) -> None:
-        handle_workspace_ssh_remove(self, event)
+        _ssh_ws_actions().handle_workspace_ssh_remove(self, event)
 
     @on(Button.Pressed, "#settings-workspace-persona-previous")
     @on(Button.Pressed, "#settings-workspace-persona-next")
@@ -32902,7 +32888,7 @@ class SettingsScreen(BaseAppScreen):
                 self._guided_action_message(category), severity="information"
             )
             return
-        if try_save_media_gen_category(self, category):
+        if _media_gen_actions().try_save_media_gen_category(self, category):
             return
         if category is SettingsCategoryId.PRIVACY_SECURITY:
             self._save_raw_cli_draft()
@@ -33285,7 +33271,7 @@ class SettingsScreen(BaseAppScreen):
             else:
                 self.app.notify(NO_CHANGES_TO_REVERT_COPY, severity="information")
             return
-        if try_revert_media_gen_category(self, category):
+        if _media_gen_actions().try_revert_media_gen_category(self, category):
             return
         if category in (
             SettingsCategoryId.THEME,
@@ -33618,7 +33604,7 @@ class SettingsScreen(BaseAppScreen):
 
     def action_settings_tools_mode(self, mode: str) -> None:
         """Forward 1-4 mode keys to ToolsHubPanel when Tools & MCP is active."""
-        activate_tools_mode_shortcut(self, mode)
+        _tools_hub_layout().activate_tools_mode_shortcut(self, mode)
 
     async def handle_runtime_backend_changed(self, runtime_backend: str) -> None:
         """Forward runtime-backend changes to the Tools & MCP pane (ADR-240)."""
@@ -34810,7 +34796,7 @@ class SettingsScreen(BaseAppScreen):
                 event.stop()
                 event.prevent_default()
             return
-        if handle_tools_mode_key(self, event.key):
+        if _tools_hub_layout().handle_tools_mode_key(self, event.key):
             event.stop()
             event.prevent_default()
             return
