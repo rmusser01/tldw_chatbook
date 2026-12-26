@@ -281,6 +281,8 @@ async def test_retrying_a_failed_goal_reply_is_refused_and_frees_the_chat(
     from types import SimpleNamespace
 
     from Tests.Chat.test_console_project_instruction_traces import _use_plugin_rules
+    from tldw_chatbook.Chat.console_action_capture import _capture_mode
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
 
     def provider_down(**_kwargs):
         raise RuntimeError("provider down")
@@ -302,6 +304,13 @@ async def test_retrying_a_failed_goal_reply_is_refused_and_frees_the_chat(
             expected_policy_revision=controller.capture_policy_snapshot(
                 session.id
             ).policy_revision,
+        )
+        # The rig's gateway has no trace store, which alone would turn capture off.
+        monkeypatch.setattr(ConsoleProviderGateway, "supports_durable_capture", True)
+        assert _capture_mode(controller, session.id)[0] is (
+            ConsoleTraceCaptureMode.CAPTURE_ON
+            if capture
+            else ConsoleTraceCaptureMode.CAPTURE_OFF
         )
         for _press in range(2):
             result = await controller.retry_message(reply.id)

@@ -423,9 +423,8 @@ transcript:
   response**, whether it rebuilds its request after you reopen the chat or
   sends the request Chatbook still holds: see [Recovering an interrupted
   response](chat-basics.md#recovering-an-interrupted-response)). That holds for
-  a failed reply with
-  later messages after it (yours, or an answered reply, such as a Continue of
-  it or a generated image) or with no message of yours before it, in a chat
+  a failed reply with later messages after it (yours, or an answered reply,
+  such as a Continue of it or a generated image), in a chat
   with a pinned response prefill (a **Retry response** that still holds its
   request is sent), when a plugin's hook adds its own input to the request (a
   run hook's context is sent and captured; see [Run
@@ -439,6 +438,9 @@ transcript:
   the chat or turn Capture off first. If the trace refuses a later call of the
   Retry's run, after a tool, the reply stops with "Trace capture could not be
   saved, so this reply stopped." and keeps its Retry.
+- A failed reply with no message of yours before it, such as a goal's first
+  reply, cannot be retried, with Capture on or off: "Nothing to retry: no
+  message of yours comes before this reply."
 - After a **Regenerate** of the latest reply sent with capture off (a one-time
   **Next send** choice), in a chat with project instructions (AGENTS.md, on the
   agent path) or a run hook's context, a new message stops at **Trace capture
@@ -446,11 +448,11 @@ transcript:
   that turn's context with it (TASK-33620.1.18.1.14). Choose **Send without
   capture**, or Regenerate with Capture on, which is captured.
 - The text a plugin's rule, command or skill adds to a message is recorded as
-  part of that message, as the provider received it. A rule that is always on, a rule you name
-  (`@plugin:rule`) and any text you typed after it are one user message in the
-  trace: the rules come first, then your words. A plugin command and a skill
-  are recorded as the text they stand for. The transcript still shows what you
-  typed.
+  part of that message, as the provider received it. A rule that is always on,
+  a rule you name (`@plugin:rule`) and any text you typed after it are one user
+  message in the trace: the rules come first, then your words. A plugin command
+  and a skill are recorded as the text they stand for. The transcript still
+  shows what you typed.
 - A skill that runs on its own text (`context: fork` in its file) leaves the
   earlier messages out of the request. It is captured, but not yet in every
   case. In a chat that has earlier messages it still stops at **Trace capture
