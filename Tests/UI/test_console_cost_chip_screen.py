@@ -680,6 +680,7 @@ async def test_sync_cost_chip_hides_the_chip_when_state_is_none():
     async with host.run_test(size=(200, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-status-text")
+        await _sync_console_control_bar_now(console)  # Refused until the config is read.
         # A freshly mounted Console session has no usage/cost yet, so the
         # snapshot is empty and the chip renders hidden either way -- force
         # the "no session at all" branch directly, matching how
@@ -960,6 +961,7 @@ async def test_blank_draft_has_exact_zero_current_and_no_next_send():
     async with host.run_test(size=(200, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _sync_console_control_bar_now(console)  # Refused until the config is read.
 
         state = context_spend_for_test(console)._build_console_cost_state()
         assert state is not None
@@ -1106,6 +1108,7 @@ async def test_historical_text_without_a_draft_is_not_sendable():
     async with host.run_test(size=(200, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _sync_console_control_bar_now(console)  # Refused until the config is read.
         store = console._ensure_console_chat_store()
         session_id = store.active_session_id
 
@@ -1129,6 +1132,7 @@ async def test_seeded_leading_assistant_greeting_counts_in_context_not_current()
     async with host.run_test(size=(200, 48)) as pilot:
         console = host.screen_stack[-1]
         await _wait_for_selector(console, pilot, "#console-native-composer")
+        await _sync_console_control_bar_now(console)  # Refused until the config is read.
         store = console._ensure_console_chat_store()
         session_id = store.active_session_id
         console._sync_console_settings_summary()
