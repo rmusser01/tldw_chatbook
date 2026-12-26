@@ -12880,6 +12880,7 @@ class ConsoleChatController:
                 without a trace; only its type is logged, never its text, which
                 can quote request content.
         """
+        from .console_native_commit import close_turn_failed_before_publication
         from .console_send_diagnostics import record_send_stage
 
         if error is not None:
@@ -12943,17 +12944,12 @@ class ConsoleChatController:
             ConsoleTurnPreparationState.COMMITTING,
             ConsoleTurnPreparationState.ACCEPTED,
         )
-        try:
-            self.store.mark_message_failed(continuation.commit.assistant_message_id)
-        except KeyError:
-            pass
         native = continuation.turn_context.reasoning_prefill
         if native is not None:
             self.release_reasoning_prefill(continuation.session_id, native.submission_id)
         terminal_copy = "Accepted turn failed before provider dispatch."
-        self._set_run_state(
-            ConsoleRunState(ConsoleRunStatus.FAILED, terminal_copy),
-            session_id=continuation.session_id,
+        settled = close_turn_failed_before_publication(
+            self, continuation, terminal_copy
         )
         self._settle_accepted_preparation(continuation.preparation_id)
         with self.store.durable_preparation_lock:
@@ -12975,7 +12971,10 @@ class ConsoleChatController:
             session_id=continuation.session_id,
             user_message_id=continuation.commit.user_message_id,
             assistant_message_id=continuation.commit.assistant_message_id,
-            terminal_status=ConsoleRunStatus.FAILED,
+            terminal_status=(
+                ConsoleRunStatus.FAILED if settled else ConsoleRunStatus.BLOCKED
+            ),
+            blocker=None if settled else ConsoleSubmitBlocker.SETTLEMENT_FAILED,
             origin=continuation.origin,
             queue_entry_id=continuation.queue_entry_id,
             committed_context_epoch=continuation.committed_context_epoch,

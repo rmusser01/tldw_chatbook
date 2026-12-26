@@ -9,7 +9,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from .console_chat_controller import (
@@ -583,6 +583,62 @@ def accepted_terminal_state_matches(
             type(error).__name__,
         )
         return False
+
+
+def close_turn_failed_before_publication(
+    controller: ConsoleChatController, continuation: Any, content: str
+) -> bool:
+    """Close in SQLite a saved turn that failed before the chat was told of it.
+
+    TASK-49400: its checkpoint otherwise stays the chat's active dispatch, and
+    every later send in the chat is refused. A turn that cannot be closed is
+    left to its recovery card, which is then the chat's only way on.
+
+    Args:
+        controller: The controller that accepted the turn.
+        continuation: The turn's frozen postcommit continuation; its
+            preparation is ACCEPTED and not yet settled.
+        content: The failed reply's text.
+
+    Returns:
+        True once the reply is saved as failed and its checkpoint is gone.
+    """
+    from loguru import logger
+
+    from .console_chat_models import ConsoleRunState, ConsoleRunStatus
+
+    store, commit = controller.store, continuation.commit
+    session_id = continuation.session_id
+    if commit.first_persist:
+        try:
+            store.publish_durable_turn_identity(session_id, commit)
+        except Exception as error:  # noqa: BLE001 - the turn must still end
+            logger.warning(
+                "Failed turn identity not published (exception_type={})",
+                type(error).__name__,
+            )
+    settled = False
+    try:
+        store.publish_durable_turn_owners(session_id, commit)
+        settled = store.settle_accepted_durable_turn(
+            continuation.preparation_id,
+            fingerprint=continuation.fingerprint,
+            terminal_state="failed",
+            content=content,
+        )
+    except Exception as error:  # noqa: BLE001 - the turn must still end
+        logger.warning(
+            "Failed turn not settled (exception_type={})", type(error).__name__
+        )
+    if settled:
+        controller._set_run_state(
+            ConsoleRunState(ConsoleRunStatus.FAILED, content), session_id=session_id
+        )
+    else:
+        controller._restore_dispatch_recovery_after_settlement_failure(
+            session_id, commit.assistant_message_id
+        )
+    return settled
 
 
 async def _controller_settle_cancelled_native_commit(self, owner, continuation):
