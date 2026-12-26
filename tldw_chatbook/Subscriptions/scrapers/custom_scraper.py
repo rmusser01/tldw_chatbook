@@ -16,7 +16,6 @@ from urllib.parse import urljoin
 
 #
 # Third-Party Imports
-import httpx
 from loguru import logger
 
 # bs4 is extras-only (`[subscriptions]` among others): guarded so a base
@@ -44,7 +43,8 @@ def _require_beautifulsoup() -> type:
 # Local Imports
 from ..web_scraping_pipelines import BaseScrapingPipeline, ScrapedItem, ScrapingConfig
 from ...Metrics.metrics_logger import log_counter
-from ...Utils.egress import MAX_FETCH_BYTES_PAGE, guarded_fetch_httpx_async, origin_set
+from ...Utils.egress import MAX_FETCH_BYTES_PAGE, guarded_fetch_httpx_async
+from ...Utils.tls_trust import build_httpx_async_client
 #
 ########################################################################################################################
 #
@@ -135,17 +135,23 @@ class CustomScrapingPipeline(BaseScrapingPipeline):
         else:
             return await self._fetch_static(url)
 
+    def _trusted_origins(self) -> frozenset:
+        raw = self.config.options.get("trusted_origins")
+        if not raw:
+            return frozenset()
+        return frozenset(str(h).strip().lower() for h in raw if str(h).strip())
+
     async def _fetch_static(self, url: str) -> str:
         """Fetch static HTML content."""
         logger.debug(f"Fetching static content from: {url}")
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with build_httpx_async_client(timeout=30.0, trust_env=False) as client:
             headers = self.get_headers()
             response = await guarded_fetch_httpx_async(
                 url,
                 client=client,
                 max_bytes=MAX_FETCH_BYTES_PAGE,
-                trusted_origins=origin_set(url),
+                trusted_origins=self._trusted_origins(),
                 headers=headers,
             )
             response.raise_for_status()

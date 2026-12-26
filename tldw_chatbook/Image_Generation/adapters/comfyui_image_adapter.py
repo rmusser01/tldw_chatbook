@@ -38,6 +38,7 @@ from tldw_chatbook.Utils.egress import (
     host_of,
     same_origin,
 )
+from tldw_chatbook.Utils.tls_trust import build_httpx_client
 
 H3_IMAGE_EDIT_WORKFLOW_KEY = "minimax_h3_image_edit"
 _WORKFLOW_RESOURCE_DIRECTORY = "workflows"
@@ -1079,7 +1080,7 @@ class ComfyUIImageAdapter:
         self._trusted_host = host_of(self.origin)
         if not self._trusted_host:
             raise ValueError("invalid ComfyUI origin")
-        self._client_factory = client_factory or httpx.Client
+        self._client_factory = client_factory or build_httpx_client
 
     def _endpoint(self, path: str) -> str:
         if (

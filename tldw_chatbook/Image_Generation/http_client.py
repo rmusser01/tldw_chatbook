@@ -11,6 +11,7 @@ OpenRouter/Novita/ModelStudio) must NOT be trusted and are fully enforced.
 """
 
 from __future__ import annotations
+import json as _json
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -141,72 +142,118 @@ def fetch_json(
     cookies: dict | None = None,
     timeout: float | None = None,
     trusted_origins: frozenset = frozenset(),
+    max_bytes: int = egress.MAX_FETCH_BYTES_PAGE,
 ) -> Any:
     """Issue a JSON HTTP request, validating the egress URL on every hop.
 
     Redirects are followed manually so ``_validate_egress_or_raise`` re-runs on
     each ``Location`` — a blindly-followed redirect could reach a disallowed
     host/scheme and defeat the egress guard. ``headers``/``cookies`` are also
-    re-evaluated per hop: ``Authorization``/``Cookie``/``Proxy-Authorization``
-    are stripped on any hop whose origin (scheme + host + effective port)
-    differs from the original request's origin — a same-host HTTPS->HTTP
-    downgrade or a same-host different-port redirect is treated as
-    cross-origin too — so a redirect cannot be used to exfiltrate
-    credentials to a different (still-public, so not SSRF-blocked) origin.
-    ``params`` is only applied to the first hop — the redirected URL already
-    carries whatever query the server encoded into ``Location``.
-
-    Args:
-        method: HTTP method.
-        url: Absolute request URL (validated before each hop).
-        headers: Optional request headers; credential headers are dropped on
-            cross-origin hops (see above).
-        json: Optional JSON body.
-        params: Optional query params (first hop only).
-        cookies: Optional cookies; dropped on cross-origin hops.
-        timeout: Per-request timeout in seconds.
-        trusted_origins: Hostnames trusted to resolve to a private/internal
-            IP (e.g. a configured backend ``base_url``'s host). Leave empty
-            for URLs sourced from a remote API's response body.
-
-    Returns:
-        The parsed JSON response body.
-
-    Raises:
-        ImageGenerationError: On a blocked URL (see ``_validate_egress_or_raise``),
-            a redirect without a ``Location``, or exceeding the redirect cap.
+    re-evaluated per hop with sticky origin tracking: once any hop leaves the
+    original origin, credentials are dropped for that hop AND every subsequent
+    hop (including an ``A -> B -> A`` bounce back). On 301/302/303 or
+    cross-origin redirects, the method downgrades to GET (unless HEAD) and
+    any JSON request body is dropped. ``params`` is only applied to the first
+    hop. Response body reading is bounded by ``max_bytes``.
     """
     current = url
+    current_method = method
+    current_json = json
+    origins = egress._StickyOriginPolicy(url)
     with create_client(timeout=timeout) as client:
         for hop in range(DEFAULT_MAX_REDIRECTS + 1):
             _validate_egress_or_raise(current, trusted_origins=trusted_origins)
-            # A redirect to a DIFFERENT origin (scheme+host+effective-port)
-            # must not carry credentials -- public hosts (unlike private
-            # ones) are not blocked by the SSRF policy, so this is the only
-            # guard against a compromised/malicious backend exfiltrating our
-            # Authorization/Cookie via a same-host scheme downgrade, a
-            # different-port redirect, or a redirect to an outright
-            # different host. Mirrors Utils.egress.same_origin, the same
-            # rule the app's other egress consumers already apply.
-            same_origin = egress.same_origin(url, current)
-            resp = client.request(
-                method,
-                current,
-                headers=egress._hop_headers(headers, same_origin),
-                json=json,
-                params=params if hop == 0 else None,
-                cookies=cookies if same_origin else None,
-            )
-            if resp.is_redirect:
-                location = resp.headers.get("location") or resp.headers.get("Location")
-                if not location:
-                    raise ImageGenerationError(
-                        "request failed: redirect without location"
+            same_origin = origins.hop_carries_credentials(current)
+            req_headers = egress._hop_headers(headers, same_origin)
+            req_params = params if hop == 0 else None
+            req_cookies = cookies if same_origin else None
+            if hasattr(client, "stream"):
+                with client.stream(
+                    current_method,
+                    current,
+                    headers=req_headers,
+                    json=current_json,
+                    params=req_params,
+                    cookies=req_cookies,
+                ) as resp:
+                    if resp.is_redirect:
+                        location = resp.headers.get("location") or resp.headers.get(
+                            "Location"
+                        )
+                        if not location:
+                            raise ImageGenerationError(
+                                "request failed: redirect without location"
+                            )
+                        next_url = _resolve_redirect_url(str(resp.url), str(location))
+                        status_code = getattr(resp, "status_code", None)
+                        if (
+                            status_code in (301, 302, 303)
+                            or not same_origin
+                            or not egress.same_origin(url, next_url)
+                        ):
+                            if current_method.upper() != "HEAD":
+                                current_method = "GET"
+                            current_json = None
+                        current = next_url
+                        continue
+                    resp.raise_for_status()
+                    try:
+                        _reject_declared_oversize(resp.headers, max_bytes)
+                        raw = _read_stream_with_limit(resp.iter_bytes(), max_bytes)
+                    except ImageGenerationError as exc:
+                        raise ImageGenerationError(
+                            f"response body exceeds max_bytes cap ({max_bytes} bytes)"
+                        ) from exc
+                    return _json.loads(raw)
+            else:
+                resp = client.request(
+                    current_method,
+                    current,
+                    headers=req_headers,
+                    json=current_json,
+                    params=req_params,
+                    cookies=req_cookies,
+                )
+                if resp.is_redirect:
+                    location = resp.headers.get("location") or resp.headers.get(
+                        "Location"
                     )
-                current = _resolve_redirect_url(str(resp.url), str(location))
-                continue
-            resp.raise_for_status()
-            return resp.json()
+                    if not location:
+                        raise ImageGenerationError(
+                            "request failed: redirect without location"
+                        )
+                    next_url = _resolve_redirect_url(str(resp.url), str(location))
+                    status_code = getattr(resp, "status_code", None)
+                    if (
+                        status_code in (301, 302, 303)
+                        or not same_origin
+                        or not egress.same_origin(url, next_url)
+                    ):
+                        if current_method.upper() != "HEAD":
+                            current_method = "GET"
+                        current_json = None
+                    current = next_url
+                    continue
+                resp.raise_for_status()
+                resp_headers = getattr(resp, "headers", None)
+                if resp_headers is not None:
+                    try:
+                        _reject_declared_oversize(resp_headers, max_bytes)
+                    except ImageGenerationError as exc:
+                        raise ImageGenerationError(
+                            f"response body exceeds max_bytes cap ({max_bytes} bytes)"
+                        ) from exc
+                raw_content = getattr(resp, "content", None)
+                limit = _positive_byte_limit(max_bytes)
+                if (
+                    limit is not None
+                    and isinstance(raw_content, (bytes, bytearray))
+                    and len(raw_content) > limit
+                ):
+                    raise ImageGenerationError(
+                        f"response body exceeds max_bytes cap ({max_bytes} bytes)"
+                    )
+                return resp.json()
     raise ImageGenerationError("request failed: too many redirects")
 
 
@@ -340,19 +387,18 @@ def fetch_bytes_via_post(
             discovered mid-stream).
     """
     current = url
+    current_method = "POST"
+    current_json = json
+    origins = egress._StickyOriginPolicy(url)
     with create_client(timeout=timeout) as client:
         for hop in range(DEFAULT_MAX_REDIRECTS + 1):
             _validate_egress_or_raise(current, trusted_origins=trusted_origins)
-            # Same credential-exfiltration rationale as fetch_json: a
-            # redirect to a still-public (so not SSRF-blocked) different
-            # origin must not carry Authorization/Cookie/Proxy-Authorization
-            # along with it.
-            same_origin = egress.same_origin(url, current)
+            same_origin = origins.hop_carries_credentials(current)
             with client.stream(
-                "POST",
+                current_method,
                 current,
                 headers=egress._hop_headers(headers, same_origin),
-                json=json,
+                json=current_json,
             ) as resp:
                 if resp.is_redirect:
                     location = resp.headers.get("location") or resp.headers.get(
@@ -362,7 +408,16 @@ def fetch_bytes_via_post(
                         raise ImageGenerationError(
                             "request failed: redirect without location"
                         )
-                    current = _resolve_redirect_url(str(resp.url), str(location))
+                    next_url = _resolve_redirect_url(str(resp.url), str(location))
+                    status_code = getattr(resp, "status_code", None)
+                    if (
+                        status_code in (301, 302, 303)
+                        or not same_origin
+                        or not egress.same_origin(url, next_url)
+                    ):
+                        current_method = "GET"
+                        current_json = None
+                    current = next_url
                     continue
                 resp.raise_for_status()
                 try:

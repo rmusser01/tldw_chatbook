@@ -153,12 +153,62 @@ def _git_environment() -> dict[str, str]:
             "GIT_OPTIONAL_LOCKS": "0",
             "GIT_PAGER": "cat",
             "GIT_EXTERNAL_DIFF": "",
-            "GIT_CONFIG_COUNT": "1",
+            "GIT_CONFIG_COUNT": "4",
             "GIT_CONFIG_KEY_0": "core.fsmonitor",
             "GIT_CONFIG_VALUE_0": "false",
+            "GIT_CONFIG_KEY_1": "core.hooksPath",
+            "GIT_CONFIG_VALUE_1": os.devnull,
+            "GIT_CONFIG_KEY_2": "gc.auto",
+            "GIT_CONFIG_VALUE_2": "0",
+            "GIT_CONFIG_KEY_3": "maintenance.auto",
+            "GIT_CONFIG_VALUE_3": "false",
         }
     )
     return env
+
+
+_DISALLOWED_GIT_CONFIG_PATTERN = (
+    r"^(filter\..*\.(clean|process|smudge)|remote\..*\.promisor|extensions\.partialclone)$"
+)
+
+
+def _check_safe_git_config(
+    cwd: Path,
+    *,
+    executable: Path | None = None,
+    own_process_group: bool = True,
+    timeout: float = REPOSITORY_DISCOVERY_TIMEOUT_SECONDS,
+) -> None:
+    """Reject repos configuring filter drivers or partial-clone promisors."""
+    result = _run_git_bytes(
+        [
+            "git",
+            "config",
+            "--includes",
+            "--null",
+            "--name-only",
+            "--get-regexp",
+            _DISALLOWED_GIT_CONFIG_PATTERN,
+        ],
+        cwd=cwd,
+        executable=executable,
+        own_process_group=own_process_group,
+        timeout=timeout,
+        extra_env={"LC_ALL": "C"},
+    )
+    if result.returncode not in (0, 1):
+        raise LocalToolError(
+            "git repository configuration could not be verified; refusing"
+        )
+    names = [name for name in result.stdout.split(b"\0") if name]
+    if any(not name.startswith(b"filter.") for name in names):
+        raise LocalToolError(
+            "git repository configures disallowed partial-clone/promisor settings (history_unavailable); refusing"
+        )
+    if names:
+        raise LocalToolError(
+            "git repository configures disallowed filter settings; refusing"
+        )
 
 
 def _extract_subcommand_and_validate_globals(argv: list[str]) -> str | None:
@@ -225,6 +275,14 @@ def run_git(
 ) -> GitCommandResult:
     """Preserve the allowlisted public text API over the bounded byte runner."""
     _validate_argv(argv)
+    subcommand = _extract_subcommand_and_validate_globals(argv)
+    if cwd is not None and subcommand not in ("--version", "rev-parse") and cwd.exists():
+        _check_safe_git_config(
+            cwd,
+            executable=executable,
+            own_process_group=own_process_group,
+            timeout=min(float(timeout), REPOSITORY_DISCOVERY_TIMEOUT_SECONDS),
+        )
     result = _run_git_bytes(
         argv,
         cwd=cwd,
@@ -273,6 +331,7 @@ def _run_git_bytes(
     timeout: float = GIT_TIMEOUT_SECONDS,
     max_output_bytes: int = GIT_MAX_OUTPUT_BYTES,
     immutable_objects: bool = False,
+    extra_env: dict[str, str] | None = None,
 ) -> GitBytesResult:
     """Run host-built fixed argv, preserving bytes and bounded failure signals.
 
@@ -291,6 +350,8 @@ def _run_git_bytes(
         max_output_bytes = GIT_MAX_OUTPUT_BYTES
 
     environment = _git_environment()
+    if extra_env:
+        environment.update(extra_env)
     if immutable_objects:
         environment.update(
             {
@@ -817,6 +878,11 @@ def prepare_repository(
         raise LocalToolError(
             f"repository root ({repo_root}) is a protected path; refusing"
         )
+    _check_safe_git_config(
+        repo_root,
+        executable=executable,
+        own_process_group=own_process_group,
+    )
     return repo_root
 
 
