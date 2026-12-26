@@ -7433,6 +7433,7 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 }
 
 .console-transcript-citation-sources,
+.console-transcript-library-activity,
 .console-transcript-cleanup-release {
     width: auto;
     min-width: $ds-size-13;
@@ -7446,6 +7447,7 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 }
 
 .console-transcript-citation-sources:focus,
+.console-transcript-library-activity:focus,
 .console-transcript-cleanup-release:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;
@@ -8623,7 +8625,8 @@ ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions Bu
     content-align: right middle;
 }
 
-.console-settings-action-scope {
+.console-settings-action-scope,
+.console-settings-field-help {
     color: $ds-text-muted;
 }
 

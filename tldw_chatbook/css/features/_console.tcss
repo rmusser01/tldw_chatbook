@@ -1692,6 +1692,7 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 }
 
 .console-transcript-citation-sources,
+.console-transcript-library-activity,
 .console-transcript-cleanup-release {
     width: auto;
     min-width: $ds-size-13;
@@ -1705,6 +1706,7 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 }
 
 .console-transcript-citation-sources:focus,
+.console-transcript-library-activity:focus,
 .console-transcript-cleanup-release:focus {
     background: $ds-focus-bg;
     color: $ds-focus-fg;

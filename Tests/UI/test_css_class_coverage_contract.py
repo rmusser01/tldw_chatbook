@@ -228,13 +228,6 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "('console-settings-error-summary' in error.classes) for test "
         "identification; no distinct CSS rule."
     ),
-    "console-settings-field-help": (
-        "never had a rule and is not queried: three Connection help lines and "
-        "the generation-test status keep the default text color (two get "
-        "wrapping from #id rules). Whether they should be muted like "
-        "`console-settings-help-line`, without its one-row ellipsis, is an "
-        "open question (TASK-31860)."
-    ),
     "console-setup-modal-detected-action": (
         "per-button identifier stacked on the styled "
         "`console-setup-modal-action`; no distinct rule, not queried."
@@ -247,13 +240,6 @@ KNOWN_UNSTYLED: dict[str, str] = {
     "console-tool-diff-selection-strip": (
         "query-selector handle used to update the reusable diff selection "
         "strip; visibility is driven directly by styles.display."
-    ),
-    "console-transcript-library-activity": (
-        "event-routing handle: ChatScreen.on_button_pressed and the "
-        "transcript's PROTECTED_CLICK_CLASSES match it. Unlike the citation-"
-        "sources button (three rows, muted, on the panel background) it has "
-        "no rule of its own; whether the two should match is an open question "
-        "(TASK-31860)."
     ),
     "console-transcript-original-attempt": (
         "plain descriptive Static for a repaired citation's original text; "
