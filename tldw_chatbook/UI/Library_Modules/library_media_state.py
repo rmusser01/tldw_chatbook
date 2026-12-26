@@ -707,8 +707,9 @@ class LibraryMediaState:
     #: The Trash control the user last chose, and the focus generation of that
     #: move. It outranks an older app claim until a later move is counted.
     trash_chosen: tuple[str, int] | None = None
-    #: Whether ``trash_focus_identity`` is still the target of the page request
-    #: under way: the user has pressed nothing in Trash since it started.
+    #: Whether the latest page request's claim on ``trash_focus_identity`` still
+    #: stands. A press in Trash, a delete or restore step, or a return to the
+    #: Library ends it; the request finishing does not.
     trash_request_owns_focus: bool = False
 
     def clear_pending_row_focus(self, landing: Any = True) -> None:
