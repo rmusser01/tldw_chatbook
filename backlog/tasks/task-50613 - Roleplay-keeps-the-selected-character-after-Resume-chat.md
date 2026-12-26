@@ -46,7 +46,14 @@ In Roleplay, a user selects a character and presses Resume chat on one of its sa
 
 **Test.** `test_roleplay_selection_survives_resume_chat` in `Tests/UI/test_home_console_resume.py` boots the real app, rolls one open back, lets the next succeed and returns to Roleplay. Without the fix the last step finds the first row selected. It also checks that leaving Console still counts as a departure, which no test did.
 
-**Other test files.** The hand-built app in `Tests/UI/test_library_inspection_admission.py` binds navigation methods one by one, so it now binds the new one. Its 20 `switcher_waits` cases still fail as they do on `dev`, because it also lacks `_run_admitted_screen_navigation`. Two rollback tests in `Tests/UI/test_personas_workbench.py` (`promotion_fault`, `named_post_commit_cancellation`) fail the same way with and without the fix.
+**Other test files.** CI runs every test file a PR changes, and `Tests/UI/test_library_inspection_admission.py` was already red on `dev` (1 failed, 43 errors). It had three separate causes, fixed here:
+- It builds the real app but lacked the `bootstrap_profile` marker, so every fixture stopped with `raw_source_selection_changed`.
+- Its hand-built app copied navigation methods one by one and had fallen behind `_run_admitted_screen_navigation` and `_LEGACY_ROUTE_LIBRARY_NAV_CONTEXT`. It now inherits `NavigationMixin`, so new methods come with it.
+- A 2 s wait for a real database read expired on a loaded machine. The four waits on a single read are now 30 s hang guards.
+
+PR 4498 (TASK-49281) lists the first two as known failures and only adds a wait to the same file. The two branches merge without a conflict.
+
+Two rollback tests in `Tests/UI/test_personas_workbench.py` (`promotion_fault`, `named_post_commit_cancellation`) fail the same way with and without the fix.
 
 **Diagnostic inventory.** Regenerated for `app_navigation.py`: one debug line now fits on a single line, with the same text and argument.
 

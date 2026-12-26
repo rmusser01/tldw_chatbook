@@ -23,6 +23,15 @@ from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
 )
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
+#: These tests build the real app, and the per-test profile redirect makes
+#: ``_build_test_app`` raise ``raw_source_selection_changed``. A mounted Library may
+#: save its rail state; conftest restores the shared config after each test.
+pytestmark = [pytest.mark.bootstrap_profile]
+
+#: Hang guard for a real database read, not a speed limit: 2 s expired on a loaded
+#: machine.
+_READ_TIMEOUT = 30
+
 
 def _context(db, conversation_id="exact"):
     return {
@@ -91,8 +100,10 @@ def test_inspection_fixture_disposes_held_handles_only_after_ownership_ends(tmp_
     try:
         # Worker completion is joined before ending the fixture's file lifetime.
         with ThreadPoolExecutor(max_workers=1) as executor:
-            handles.append(executor.submit(db.get_connection).result(timeout=2))
-            executor.submit(db.get_local_authority_id).result(timeout=2)
+            handles.append(
+                executor.submit(db.get_connection).result(timeout=_READ_TIMEOUT)
+            )
+            executor.submit(db.get_local_authority_id).result(timeout=_READ_TIMEOUT)
         for connection in handles:
             assert connection.execute("SELECT 1").fetchone()[0] == 1
         assert instance_lock is not None and not instance_lock.closed
@@ -190,7 +201,7 @@ async def test_inspection_rejects_changed_owner_after_real_locator_without_displ
         screen.prepare_character_inspection(_context(db), is_current=lambda: current)
     )
     try:
-        await asyncio.wait_for(entered.wait(), 2)
+        await asyncio.wait_for(entered.wait(), _READ_TIMEOUT)
         if change == "database":
             owner.chachanotes_db = object()
         elif change == "service":
@@ -381,6 +392,7 @@ async def test_switcher_waits_for_real_library_admission_and_cancellation(
     from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
     from Tests.UI.test_console_character_context import _controller
     from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.app_navigation import NavigationMixin
     from tldw_chatbook.Character_Chat.character_conversation_navigation import (
         CharacterConversationPage,
         CharacterConversationRow,
@@ -395,22 +407,13 @@ async def test_switcher_waits_for_real_library_admission_and_cancellation(
 
     owner, target, db = library
 
-    class AdmissionApp(ConsolidatedCSSApp):
+    class AdmissionApp(NavigationMixin, ConsolidatedCSSApp):
         CSS_PATH: ClassVar[list[str]] = [str(path) for path in APP_STYLESHEETS]
+        # The ``@on`` handler and the constants that stay on ``TldwCli``.
         _dispatch_screen_navigation = TldwCli._dispatch_screen_navigation
-        handle_screen_navigation = TldwCli.handle_screen_navigation
-        _screen_navigation_lock = TldwCli._screen_navigation_lock
-        _handle_screen_navigation_locked = TldwCli._handle_screen_navigation_locked
-        _complete_screen_navigation = TldwCli._complete_screen_navigation
-        _save_outgoing_screen_snapshot = TldwCli._save_outgoing_screen_snapshot
-        _navigation_outgoing_screen = TldwCli._navigation_outgoing_screen
-        _dismiss_navigation_overlays = TldwCli._dismiss_navigation_overlays
-        _navigation_target_owns_stack = TldwCli._navigation_target_owns_stack
-        _navigation_overlay_awaiter_pending = staticmethod(
-            TldwCli._navigation_overlay_awaiter_pending
-        )
-        _notify_navigation_failure = TldwCli._notify_navigation_failure
         _MAX_NAVIGATION_OVERLAY_DISMISSALS = TldwCli._MAX_NAVIGATION_OVERLAY_DISMISSALS
+        NAVIGATION_FLUSH_TIMEOUT_SECONDS = TldwCli.NAVIGATION_FLUSH_TIMEOUT_SECONDS
+        _LEGACY_ROUTE_LIBRARY_NAV_CONTEXT = TldwCli._LEGACY_ROUTE_LIBRARY_NAV_CONTEXT
 
         def __init__(self):
             super().__init__()
@@ -551,7 +554,7 @@ async def test_switcher_waits_for_real_library_admission_and_cancellation(
         scroll_y = modal.query_one("#console-switcher-results", VerticalScroll).scroll_y
         modal.query_one("#console-switcher-recovery", Button).press()
         try:
-            await asyncio.wait_for(entered.wait(), 3)
+            await asyncio.wait_for(entered.wait(), _READ_TIMEOUT)
             assert app.screen is modal
             assert modal.query_one("#console-switcher-query", Input).value == "needle"
             assert (
