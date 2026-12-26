@@ -304,6 +304,14 @@ import os
 from Tests.Backup_Recovery.test_capture_service import _populate_required_dependencies
 from tldw_chatbook.Backup_Recovery.capture_service import preview_capture
 _populate_required_dependencies(preview_capture((Path(os.environ['TLDW_CONFIG_PATH']),), options={'allow_partial': True}))
+if SEEDED:
+    import tomllib
+    from Tests.agent_runs_owner import owned_agent_runs_db
+    from Tests.Backup_Recovery.mobile_consolidation_fixture import seed_legacy_mobile
+    from tldw_chatbook.Backup_Recovery.profile_paths import canonical_console_paths, legacy_mobile_dir
+    config = tomllib.loads(Path(os.environ['TLDW_CONFIG_PATH']).read_text())
+    seed_legacy_mobile(legacy_mobile_dir(config))
+    owned_agent_runs_db(canonical_console_paths(config)[2]).close()
 """
 result = subprocess.run([sys.executable, '-c', producer], capture_output=True, text=True)
 assert result.returncode == 0, result.stderr[-4000:]
@@ -313,6 +321,8 @@ assert target.issues == ('missing_required',), target.issues
 assert {'db.evals', 'db.library_collections', 'db.scheduled_tasks', 'db.subscriptions'} <= {
     row.owner for row in target.items if row.status == 'missing_required'
 }
+legacy = {row.status for row in target.items if row.logical_id.endswith(':legacy-mobile')}
+assert legacy == {'included' if SEEDED else 'unused'}, legacy
 plan = RestorePlan('a' * 64, 'replace', (('profile:source:config', source),), (),
     tuple((row.logical_id, row.path) for row in target.items if row.path is not None and row.path != source),
     'b' * 64, target=target, requested_groups=('settings',), effective_groups=('settings',))
@@ -330,7 +340,7 @@ preserved = {row.path: observed(row.path) for row in target.items if row.status 
 final = tomllib.loads(source.read_text())
 final['general']['default_theme'] = 'textual-light'
 with authority.maintenance(names, 3) as session:
-    with session._discovery_reads():
+    with session._discovery_reads(private_sqlite=True):  # as staging reads
         check_preserved_group_paths(plan, final, source)
 assert all(observed(path) == before for path, before in preserved.items())
 assert bootstrap._registry(bootstrap.default_bootstrap_root()) == registry
@@ -343,9 +353,11 @@ print('retired and reopened')
 # The child stops after 150 s without CPU use, or 600 s in all. At load 145 a
 # passing run needed more than 240 s.
 @pytest.mark.timeout(900)
+@pytest.mark.parametrize("seeded", [False, True], ids=["no_legacy", "legacy_mobile"])
 def test_full_discovered_target_preserves_preferences_without_binding_absent_stores(
-    tmp_path,
+    tmp_path, seeded
 ):
     from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
-    _run(tmp_path, "absent-settings", "success", script=_FULL_TARGET, timeout=150)
+    script = _FULL_TARGET.replace("SEEDED", repr(seeded))
+    _run(tmp_path, "absent-settings", "success", script=script, timeout=150)

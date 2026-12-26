@@ -447,7 +447,7 @@ def test_full_discovered_cohort_still_refuses_locator_change(
         check(plan, final, selector)
 
 
-@pytest.mark.parametrize("change", ["none", "moved", "store_gone"])
+@pytest.mark.parametrize("change", ["none", "moved", "store_changed"])
 @pytest.mark.parametrize("seeded", [False, True], ids=["absent", "seeded"])
 def test_full_discovered_legacy_mobile_rows_are_rediscovered(
     normalized_case, seeded, change
@@ -490,7 +490,9 @@ def test_full_discovered_legacy_mobile_rows_are_rediscovered(
         config = next(item for item in plan.target.items if item.owner == "config")
         plan = replace(plan, target=replace(plan.target, items=(config, *legacy)))
         final["general"]["users_name"] = "Other"
-    elif change == "store_gone":
+    elif change == "store_changed":
+        # Only the seeded case reaches the comparison of the legacy rows: a store
+        # that arrives is already refused by the check for expected absences.
         if seeded:
             (source / "runs.db").unlink()
         else:
@@ -500,7 +502,11 @@ def test_full_discovered_legacy_mobile_rows_are_rediscovered(
         if change == "none":
             check(plan, final, selector)
         else:
-            with pytest.raises(ValueError, match="preserved_group_path_changed:"):
+            # The first store in the narrowed plan, or the first group's owner.
+            group = "conversations" if change == "moved" else "workspaces"
+            with pytest.raises(
+                ValueError, match=f"^preserved_group_path_changed:{group}$"
+            ):
                 check(plan, final, selector)
 
 
