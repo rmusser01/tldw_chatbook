@@ -6,6 +6,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from textual.content import Content
 from textual.widgets import Button, Static
 
 from Tests.Chat.test_console_dispatch_recovery import (
@@ -52,7 +53,9 @@ async def test_recovery_rearms_after_unchanged_failed_action(outcome):
 
     ui = _ui_controller(
         SimpleNamespace(
-            retry_dispatch_recovery=recover, discard_dispatch_recovery=recover
+            retry_dispatch_recovery=recover,
+            discard_dispatch_recovery=recover,
+            store=SimpleNamespace(active_session_id="session-1"),
         ),
         {"notified": [], "sync": []},
     )
@@ -219,6 +222,35 @@ async def test_restored_recovery_failed_discard_can_be_discarded_again(
             composer.query_one("#console-send-disabled-reason", Static).styles.display
             == "none"
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("left", [False, True])
+async def test_a_refused_recovery_names_its_chat_once_the_user_has_left(left):
+    """TASK-49402: the warning is app-wide, so it says which chat it is about."""
+
+    async def refuse(_session_id):
+        return ConsoleSubmitResult(False, False, "The retry was not sent.")
+
+    notified = []
+    ui = _ui_controller(
+        SimpleNamespace(
+            retry_dispatch_recovery=refuse,
+            store=SimpleNamespace(
+                active_session_id="session-2" if left else "session-1",
+                sessions=lambda: [SimpleNamespace(id="session-1", title="Notes [/]")],
+            ),
+        ),
+        {"notified": notified, "sync": []},
+    )
+    await ui.handle_primary_intent(
+        "session-1", action="retry_anyway", expected_revision=0
+    )
+
+    ((text, severity),) = notified
+    shown = Content.from_markup(text).plain
+    assert shown == ("Notes [/]: " if left else "") + "The retry was not sent."
+    assert severity == "warning"
 
 
 @pytest.mark.asyncio

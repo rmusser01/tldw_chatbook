@@ -14635,7 +14635,7 @@ class ConsoleChatController:
                     preparation_id = claimed.preparation_id
                     if preparation_id is None:  # pragma: no cover - authenticated above
                         raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                    with known_recovery(session_id):
+                    with known_recovery(self, session_id):
                         prerequisite_result = await self.resume_durable_postcommit(
                             preparation_id, continue_to_provider=False
                         )

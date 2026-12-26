@@ -216,6 +216,8 @@ class ConsolePromptQueueCoordinator:
         self._recovered_logical_outcomes: dict[str, str] = {}
         #: The reply whose recovery each chat's unvisited marker announced.
         self.announced_recoveries: dict[str, str] = {}
+        #: Chats whose recovery the user already knows of (``known_recovery``).
+        self.known_recoveries: set[str] = set()
         self._settled_dispatch_recoveries: OrderedDict[tuple[str, str, str], None] = (
             OrderedDict()
         )
@@ -2472,6 +2474,7 @@ class ConsolePromptQueueCoordinator:
         )
         self._chains.pop(session_id, None)
         self._queue_snapshots.pop(session_id, None)
+        self.announced_recoveries.pop(session_id, None)
         self._changed(session_id)
         return result
 
@@ -2628,24 +2631,22 @@ def notify_terminal_audio_event(
         )
 
 
-#: Chats whose recovery the user already knows of, while their own step ends.
-_KNOWN_RECOVERIES: set[str] = set()
-
-
 @contextmanager
-def known_recovery(session_id: str) -> Iterator[None]:
+def known_recovery(controller: Any, session_id: str) -> Iterator[None]:
     """Announce no recovery for ``session_id`` inside this block (TASK-49402).
 
     A Library search and a compaction put the blocked state back when they
     end, and Discard restores its owner before it settles it. The user started
     each from the open chat, so its recovery is not news if they have left; a
-    Retry or Discard that is then refused raises its own warning.
+    Retry or Discard that is then refused raises its own warning. Any new code
+    that hands a blocked state back needs this too.
     """
-    _KNOWN_RECOVERIES.add(session_id)
+    known = controller.prompt_queue_coordinator.known_recoveries
+    known.add(session_id)
     try:
         yield
     finally:
-        _KNOWN_RECOVERIES.discard(session_id)
+        known.discard(session_id)
 
 
 def _recovery_announced(controller: Any, session_id: str) -> bool:
@@ -2677,7 +2678,7 @@ def publish_background_recovery(
     if (
         status is not ConsoleRunStatus.BLOCKED
         or session_id == (controller.store.active_session_id or "")
-        or session_id in _KNOWN_RECOVERIES
+        or session_id in controller.prompt_queue_coordinator.known_recoveries
         or _setup_probe_in_flight(session_id)
     ):
         return
