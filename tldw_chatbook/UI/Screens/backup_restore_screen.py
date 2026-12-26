@@ -2,6 +2,7 @@
 
 import sqlite3
 from dataclasses import asdict
+from functools import wraps
 from pathlib import Path
 from types import MappingProxyType
 
@@ -53,6 +54,24 @@ _SYNC_IDENTITY_COUNTS = (
     ("prepare_results", "Saved Prepare results"),
 )
 _PERSONAL_CONTEXT_LOCKED = "credential_personal_context_restore_locked:"
+
+
+def _quiet_when_leaving(review):
+    """Give a credential review the rule that ``_deliver`` has for its callbacks.
+
+    TASK-49467: a review runs in a worker of its own, so ``_deliver`` never sees
+    its error, not even when one of its callbacks started the review.
+    """
+
+    @wraps(review)
+    async def run(self, *args, **kwargs):
+        try:
+            await review(self, *args, **kwargs)
+        except (QueryError, MountError):
+            if not self._leaving(self.app):
+                raise
+
+    return run
 
 
 class BackupRestoreScreen(Screen):
@@ -2106,6 +2125,7 @@ class BackupRestoreScreen(Screen):
                 self._revision += 1
                 self._load_media(self.app, self._revision, self._media_offset)
 
+    @_quiet_when_leaving
     async def _show_credential_review(self, codes):
         self._invalidate()
         area = self.query_one("#backup-credential-review", Vertical)
@@ -2126,6 +2146,7 @@ class BackupRestoreScreen(Screen):
                 )
             )
 
+    @_quiet_when_leaving
     async def _show_restore_credential_review(
         self, operation, codes, *, installs_keys=False
     ):
@@ -2188,6 +2209,7 @@ class BackupRestoreScreen(Screen):
             ),
         )
 
+    @_quiet_when_leaving
     async def _show_later_credential_review(
         self, revision, selection, codes, *, pending
     ):
@@ -2249,6 +2271,16 @@ class BackupRestoreScreen(Screen):
             # The omission review invalidated the terminal poll's earlier list.
             self._refresh_list(self.app, self._revision, "copies")
 
+    def _leaving(self, app):
+        """Whether a widget is missing because this screen or the app is going.
+
+        ``_pruning`` is set before a leaving screen loses its first widget;
+        ``is_attached`` changes only after the last one and ``is_mounted`` never
+        (TASK-49467). ``_exit`` is set by App.exit() at once and ``_closing``
+        when shutdown begins (Textual 8, read from its source).
+        """
+        return self._pruning or app._exit or app._closing
+
     def _deliver(self, app, callback, *args):
         """Discard a read-only preview after its view or application exits."""
         if not self.is_mounted or not app.is_running:
@@ -2262,10 +2294,8 @@ class BackupRestoreScreen(Screen):
             # TASK-45308: the callback awaits widget work, so the screen can
             # close or the app exit under it; call_from_thread re-raises the
             # callback's own error here. A live screen's layout bug still
-            # raises. ``_exit`` is set by App.exit() at once and ``_closing``
-            # when shutdown begins (Textual 8, read from its source).
-            gone = not self.is_mounted or not self.is_attached
-            if not (gone or app._exit or app._closing):
+            # raises.
+            if not self._leaving(app):
                 raise
 
     @work(exclusive=True, thread=True, group="backup-summary")
