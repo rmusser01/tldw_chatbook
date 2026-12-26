@@ -305,6 +305,7 @@ async def test_failed_native_dependency_blocks_only_using_component(
 
 
 def test_production_app_plugin_factory_uses_same_lazy_owners(tmp_path, monkeypatch):
+    import threading
     from types import SimpleNamespace
 
     import tldw_chatbook.app as app_module
@@ -321,6 +322,7 @@ def test_production_app_plugin_factory_uses_same_lazy_owners(tmp_path, monkeypat
     model = LocalLLMProviderCatalogService(provider_catalog_loader=dict)
     app = SimpleNamespace(
         _plugin_service=None,
+        _plugin_service_build_lock=threading.Lock(),
         local_mcp_control_service=local,
         local_llm_provider_catalog_service=model,
         workspace_registry_service=SimpleNamespace(get_workspace=lambda _: None),
@@ -332,6 +334,67 @@ def test_production_app_plugin_factory_uses_same_lazy_owners(tmp_path, monkeypat
     assert service is app_module.TldwCli._build_plugin_service(app)
     assert service._mcp_mapping_owner is local and service._model_mapping_owner is model
     assert not (tmp_path / "unstarted").exists()
+
+
+def test_racing_first_readers_share_one_plugin_service(tmp_path, monkeypatch):
+    """TASK-49358: the app and its skills service each kept their own service.
+
+    Only one of two services can own the plugin store, so unlocking one left the
+    other with an empty catalog for the rest of the run.
+    """
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    import tldw_chatbook.app_service_wiring as wiring_module
+    from tldw_chatbook import app_skill_wiring
+    from tldw_chatbook.Plugins import service as service_module
+
+    class App(app_skill_wiring.SkillServiceWiringMixin):
+        app_config: dict = {}
+        service_policy_enforcer = None
+        local_mcp_control_service = None
+        local_llm_provider_catalog_service = None
+        workspace_registry_service = SimpleNamespace(get_workspace=lambda _: None)
+
+    profile = tmp_path / "unstarted"
+    monkeypatch.setattr(wiring_module, "get_user_data_dir", lambda: profile)
+    app = App()
+    app_skill_wiring._wire_skill_inputs(app)
+    app._build_local_skills_stack()
+    local = app._local_skills_service
+
+    built = []
+    second_build = threading.Event()
+
+    class HeldService(service_module.PluginService):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            built.append(self)
+            if len(built) > 1:
+                second_build.set()
+            # Hold the first build open until the other reader starts its own.
+            # With one build that never happens, and this wait runs out.
+            second_build.wait(2)
+
+    monkeypatch.setattr(service_module, "PluginService", HeldService)
+    start = threading.Barrier(2)
+
+    def read(reader):
+        start.wait(30)
+        return reader()
+
+    with ThreadPoolExecutor(2) as pool:
+        from_app = pool.submit(read, app._build_plugin_service)
+        from_skills = pool.submit(read, lambda: local.plugin_service)
+        results = from_app.result(60), from_skills.result(60)
+
+    assert len(built) == 1
+    assert results == (built[0], built[0])
+    assert app._plugin_service is local._plugin_service is built[0]
+    # Still lazy, and still the factory Console Send preparation compares.
+    assert built[0]._thread is None and not profile.exists()
+    assert local._plugin_service_factory is app._local_skills_callbacks[1]
 
 
 @pytest.mark.asyncio

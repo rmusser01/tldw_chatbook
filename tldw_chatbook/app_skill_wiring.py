@@ -1,3 +1,4 @@
+import threading
 from typing import (  # noqa: UP035 - preserve original public annotation objects
     Any,
     Callable,
@@ -525,6 +526,8 @@ def _wire_skill_inputs(self):
     self._local_skill_trust_service: _source_wiring.Any | None = None
     # task-33081: serializes the off-loop first build above.
     self._local_skill_trust_service_build_lock = _source_wiring.asyncio.Lock()
+    # TASK-49358: one plugin service even when two threads read it first.
+    self._plugin_service_build_lock = threading.Lock()
     self._local_skills_service: _source_wiring.Any | None = None
     self._skills_scope_service: _source_wiring.Any | None = None
     # Captured NOW, at the timing the eager build had: `_build_local_
@@ -608,18 +611,23 @@ class SkillServiceWiringMixin:
         return service
 
     def _build_plugin_service(self) -> Any:
-        """Build one IO-free facade; its worker starts on explicit plugin use."""
-        service = getattr(self, "_plugin_service", None)
-        if service is None:
-            from tldw_chatbook.Plugins.service import PluginService
-            service = PluginService(
-                _source_wiring.get_user_data_dir(),
-                workspace_lookup=self.workspace_registry_service.get_workspace,
-                mcp_mapping_owner=self.local_mcp_control_service,
-                model_mapping_owner=self.local_llm_provider_catalog_service,
-            )
-            self._plugin_service = service
-        return service
+        """Build one IO-free facade; its worker starts on explicit plugin use.
+
+        Built under a lock: only one service can own the plugin store, so a
+        second one from a racing first reader would stay without plugins.
+        """
+        with self._plugin_service_build_lock:
+            service = getattr(self, "_plugin_service", None)
+            if service is None:
+                from tldw_chatbook.Plugins.service import PluginService
+                service = PluginService(
+                    _source_wiring.get_user_data_dir(),
+                    workspace_lookup=self.workspace_registry_service.get_workspace,
+                    mcp_mapping_owner=self.local_mcp_control_service,
+                    model_mapping_owner=self.local_llm_provider_catalog_service,
+                )
+                self._plugin_service = service
+            return service
 
     def _build_local_skills_stack(self) -> None:
         """Build the local skills service + scope facade. Idempotent.
