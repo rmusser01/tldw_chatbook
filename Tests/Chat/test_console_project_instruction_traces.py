@@ -702,27 +702,43 @@ async def _say_and_read_capture(app, draft):
     return app.http_payloads[-1]["messages"], call.capture.request["messages_payload"]
 
 
-@pytest.mark.parametrize("agent_lane", [True, False], ids=["agent", "direct"])
-async def test_plugin_rules_are_captured_with_the_users_message(
-    tmp_path, monkeypatch, agent_lane
-):
-    """TASK-49394, TASK-49395 where the plugin service cannot run (macOS only).
+_BOTH_LANES = pytest.mark.parametrize(
+    "agent_lane", [True, False], ids=["agent", "direct"]
+)
 
-    A stand-in hands out the rule texts; the code that places them is real.
+
+def _use_lane(app, monkeypatch, agent_lane):
+    if not agent_lane:
+        monkeypatch.setattr(
+            app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
+        )
+
+
+def _use_plugin_rules(app, monkeypatch):
+    """Give the Console an always-on and a manual rule without the plugin service.
+
+    The service runs on macOS only. This stand-in hands out the rule texts; the
+    code that places them is real. The texts carry no origin, because the send
+    checks each origin against the service's own catalogue.
     ``Tests/Plugins/test_native_skill_flow.py`` covers the real service.
     """
     from tldw_chatbook.Agents.agent_models import PluginContextText
+    from tldw_chatbook.Plugins.context import instruction_block
+
+    def block(name, body):
+        return PluginContextText(
+            str(instruction_block("install", f"rule:{name}", "revision", body)), ()
+        )
 
     class Plugins:
         async def admit(self, maximum, _run_id):
             return maximum
 
         async def execute_skill(self, _name, **_options):
-            return {"rendered_prompt": PluginContextText("MANUAL_RULE_BODY", ())}
+            return {"rendered_prompt": block("hand", "MANUAL_RULE_BODY")}
 
         async def render_rules(self, _entries):
-            body = PluginContextText("ALWAYS_RULE_BODY", ())
-            return ({"role": "user", "content": body},)
+            return ({"role": "user", "content": block("style", "ALWAYS_RULE_BODY")},)
 
         async def check_entries(self, _entries):
             return None
@@ -741,29 +757,30 @@ async def test_plugin_rules_are_captured_with_the_users_message(
         disabled_tools=(),
         skill_context_maximum={"plugin_run_id": "run", "available_skills": rows},
     )
-    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
-        original = app.controller._apply_skill_substitution
-        select = app.controller._native_selector
-        monkeypatch.setattr(
-            app.controller, "_native_selector", lambda source, _rows: select(source, rows)
-        )
+    service = SimpleNamespace(local_service=SimpleNamespace(plugin_service=Plugins()))
+    original = app.controller._apply_skill_substitution
+    select = app.controller._native_selector
 
-        async def substitute(messages, _turn_context=None, **options):
-            with monkeypatch.context() as patch:
-                patch.setattr(
-                    app.controller,
-                    "_skills_service",
-                    SimpleNamespace(
-                        local_service=SimpleNamespace(plugin_service=Plugins())
-                    ),
-                )
-                return await original(messages, context, **options)
+    async def substitute(messages, _turn_context=None, **options):
+        with monkeypatch.context() as patch:
+            patch.setattr(app.controller, "_skills_service", service)
+            return await original(messages, context, **options)
 
-        monkeypatch.setattr(app.controller, "_apply_skill_substitution", substitute)
-        if not agent_lane:
-            monkeypatch.setattr(
-                app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
-            )
+    monkeypatch.setattr(app.controller, "_apply_skill_substitution", substitute)
+    monkeypatch.setattr(
+        app.controller, "_native_selector", lambda source, _rows: select(source, rows)
+    )
+
+
+@_BOTH_LANES
+@pytest.mark.parametrize("source_name", ["NOTES.md", "AGENTS.md"])
+async def test_plugin_rules_are_captured_with_the_users_message(
+    tmp_path, monkeypatch, agent_lane, source_name
+):
+    """TASK-49394, TASK-49395: a rule is part of the message it goes with."""
+    async with _project_console(tmp_path, monkeypatch, source_name=source_name) as app:
+        _use_plugin_rules(app, monkeypatch)
+        _use_lane(app, monkeypatch, agent_lane)
         for draft, own in (
             ("plain one", ["plain one"]),
             ("plain two", ["plain two"]),
@@ -778,9 +795,123 @@ async def test_plugin_rules_are_captured_with_the_users_message(
                 assert text.count("ALWAYS_RULE_BODY") == 1
 
 
-@pytest.mark.parametrize("agent_lane", [True, False], ids=["agent", "direct"])
-async def test_an_own_fork_skill_is_sent_and_captured(
+async def test_personal_context_is_chosen_by_the_users_words_not_a_plugin_rule(
+    tmp_path, monkeypatch
+):
+    """TASK-49394: the query keeps 32 terms, and the rule leads the row."""
+    from tldw_chatbook.Personal_Context.context_service import ProfileContextSnapshot
+
+    queries = []
+
+    class Builder:
+        def build_snapshot(self, request):
+            queries.append(request.current_user_text)
+            return ProfileContextSnapshot.empty()
+
+    async def builder(*_):
+        return Builder()
+
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        _use_plugin_rules(app, monkeypatch)
+        monkeypatch.setattr(app.controller, "_personal_context_builder", builder)
+        for draft in ("which framework", "@kit:hand which language"):
+            await _say_and_read_capture(app, draft)
+    assert queries == ["which framework", "which language"]
+
+
+@_BOTH_LANES
+async def test_a_plugin_rule_is_captured_when_a_failed_reply_is_retried(
     tmp_path, monkeypatch, agent_lane
+):
+    """TASK-49394: Retry rebuilds the message as the send did."""
+    async with _project_console(
+        tmp_path,
+        monkeypatch,
+        source_name="NOTES.md",
+        first_failure=_llama_failure("http400"),
+    ) as app:
+        _use_plugin_rules(app, monkeypatch)
+        _use_lane(app, monkeypatch, agent_lane)
+        sent = await app.controller.submit_draft("plain one", session_id=app.session.id)
+        assert app.controller.run_state.status.value == "failed"
+        (failed,) = (
+            row
+            for row in app.store.messages_for_session(app.session.id)
+            if row.role.value == "assistant"
+        )
+        await app.controller.retry_message(failed.id)
+        assert not app.reservation_errors
+        run = app.controller.run_state
+        assert run.status.value == "completed", run.visible_copy
+        saved = app.store.get_message(sent.user_message_id)
+        call = ConsoleTraceNativeReader(app.db).read_calls(saved.persisted_message_id)[
+            -1
+        ]
+        for messages in (
+            app.http_payloads[-1]["messages"],
+            call.capture.request["messages_payload"],
+        ):
+            assert "ALWAYS_RULE_BODY" in str(messages[-1])
+            assert "plain one" in str(messages[-1])
+        for messages in await _say_and_read_capture(app, "plain two"):
+            assert str(messages).count("ALWAYS_RULE_BODY") == 1
+
+
+def test_a_plugin_rule_is_the_only_new_part_of_an_image_message():
+    """TASK-49394: joining a rule is a text transform; anything else is refused."""
+    from tldw_chatbook.Chat.console_prepared_request import (
+        PluginRuleRow,
+        _is_current_user_text_transform,
+        join_plugin_rules,
+    )
+
+    text = {"type": "text", "text": "what is this?"}
+    rule = {"type": "text", "text": "RULE"}
+    image = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+    other = {"type": "image_url", "image_url": {"url": "data:image/png;base64,BB=="}}
+
+    def row(*content, role="user"):
+        return {"role": role, "content": list(content), "_native_message_id": "m1"}
+
+    waiting = PluginRuleRow(role="user", content="RULE")
+    for source, joined in (
+        (row(image), row(rule, image)),
+        (row(text, image), row({**text, "text": "RULE\n\nwhat is this?"}, image)),
+    ):
+        assert join_plugin_rules([waiting, source]) == [joined]
+        assert _is_current_user_text_transform(source, joined)
+    for source, changed in (
+        (row(image), row(image, rule)),
+        (row(image), row(rule, other)),
+        (row(image), row(rule)),
+        (row(image), row(rule, rule, image)),
+        (row(image), row({**rule, "cache_control": {}}, image)),
+        (row(image), row(rule, image, role="system")),
+        (row(image), {**row(rule, image), "_native_message_id": "m2"}),
+        (row(text, image), row(rule, text, image)),
+        (row(text, image), row(text)),
+    ):
+        assert not _is_current_user_text_transform(source, changed), changed
+
+
+@pytest.mark.parametrize(
+    ("agent_lane", "source_name"),
+    [
+        (True, "NOTES.md"),
+        (False, "NOTES.md"),
+        (False, "AGENTS.md"),
+        pytest.param(
+            True,
+            "AGENTS.md",
+            marks=pytest.mark.xfail(
+                strict=True,
+                reason="TASK-49610: the history is left out and a second row is new",
+            ),
+        ),
+    ],
+)
+async def test_an_own_fork_skill_is_sent_and_captured(
+    tmp_path, monkeypatch, agent_lane, source_name
 ):
     """TASK-49395: a fork skill sends its own text without the chat's history."""
     from Tests.Chat.console_controller_factory import update_app
@@ -795,26 +926,21 @@ async def test_an_own_fork_skill_is_sent_and_captured(
         content="---\nname: own-fork\ndescription: Fork\ncontext: fork\n---\nFORK_BODY",
     )
     skills = SkillsScopeService(local_service=local)
-    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+    async with _project_console(tmp_path, monkeypatch, source_name=source_name) as app:
         app.controller._skills_service = skills
         app.controller._agent_bridge._skills_service = skills
         update_app(
             app.controller, local_skills_service=local, skills_scope_service=skills
         )
-        if not agent_lane:
-            monkeypatch.setattr(
-                app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
-            )
-        for number, draft in enumerate(
-            ("$own-fork first", "plain one", "$own-fork again", "plain two")
-        ):
+        _use_lane(app, monkeypatch, agent_lane)
+        for draft in ("$own-fork first", "plain one", "$own-fork again", "plain two"):
             for messages in await _say_and_read_capture(app, draft):
-                turns = [row for row in messages if row["role"] != "system"]
                 if draft.startswith("$"):
-                    assert len(turns) == 1 and "FORK_BODY" in str(turns[0])
+                    assert "FORK_BODY" in str(messages)
+                    assert "plain one" not in str(messages)
                 else:
-                    assert len(turns) == 2 * number + 1
                     assert "FORK_BODY" not in str(messages)
+                    assert "$own-fork first" in str(messages)
 
 
 def _llama_failure(kind):

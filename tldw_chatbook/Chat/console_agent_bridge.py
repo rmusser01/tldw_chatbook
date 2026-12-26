@@ -5507,7 +5507,7 @@ def build_console_first_request_plan(
             if message.get("role") == ConsoleMessageRole.USER.value and isinstance(
                 content, str
             ):
-                current_user_text = content
+                current_user_text = content.rpartition("</untrusted-plugin-context>\n\n")[2]  # rules lead it
                 break
         try:
             input_limit = get_model_token_limit(resolved_model, api_endpoint)
