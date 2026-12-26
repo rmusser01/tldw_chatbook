@@ -361,8 +361,31 @@ class AutomationDefinitionHandler:
             )
             if run_id is None:
                 # The (definition, version, slot) UNIQUE fired: this slot
-                # already ran. Dedupe is a result, not an error -- nothing
-                # else to do; the finally below releases the claim.
+                # already has its run. Dedupe is a result, not an error;
+                # the finally below releases the claim. If the row is still
+                # on that slot, the dispatch that claimed it never advanced
+                # the schedule (DB error, cancelled, app exit): finish that
+                # here, or every later dispatch dedupes too and the
+                # automation never runs again. A stale queue row must not
+                # overwrite a definition that has since moved or been edited.
+                if advance_schedule:
+                    current = await asyncio.to_thread(
+                        self.db.get_automation_definition, definition_id
+                    )
+                    if (
+                        current is not None
+                        and current["next_run_at"] == task.get("next_run_at")
+                        and current["version"] == version
+                    ):
+                        await asyncio.to_thread(
+                            self.db.update_automation_definition,
+                            definition_id,
+                            bump_version=False,
+                            next_run_at=compute_next_run_at(
+                                current["schedule"], now=now
+                            ),
+                        )
+                        self._notify_queue_changed()
                 return None
 
             if advance_schedule:
@@ -381,9 +404,9 @@ class AutomationDefinitionHandler:
                     # could not be advanced: letting this propagate would
                     # strand that row at `running` forever (the claim is
                     # released by the `finally` below either way, but
-                    # nothing would ever mark the run terminal, and the
-                    # next dispatch of this same still-unadvanced slot
-                    # would just hit the UNIQUE and dedupe -- Finding C).
+                    # nothing would ever mark the run terminal -- Finding C).
+                    # The next dispatch of this still-unadvanced slot hits
+                    # the UNIQUE above and retries the advance.
                     # Best-effort terminalize instead, and never spawn.
                     logger.warning(
                         f"Automation definition {definition_id!r} schedule "
