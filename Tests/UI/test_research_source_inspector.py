@@ -212,3 +212,48 @@ async def test_inspector_lists_edits_and_deletes_stable_device_annotations() -> 
     assert results[0].note == "Edited note"
     assert results[1].action == "delete"
     assert results[1].annotation_id == "annotation-stable"
+
+
+@pytest.mark.asyncio
+async def test_inspector_shows_source_and_annotation_text_literally() -> None:
+    app = App()
+    ref = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "workspace-local")
+    source = ResearchSourceSummary(
+        ref=ref,
+        source_id="membership-1",
+        catalog_item_id="1",
+        title="[2024] Evidence [/b]",
+        source_type="document",
+    )
+    readiness = SourceReadiness(
+        ref=ref,
+        source_id="membership-1",
+        catalog_item_id="1",
+        state=SourceReadinessState.FAILED,
+        next_action="Retry [/x]",
+        detail="Parser said [/y] [z]",
+    )
+    annotation = ResearchSourceAnnotation(
+        annotation_id="annotation-1",
+        source_id="membership-1",
+        quote="",
+        note="[check] this [/b]",
+        created_at="2026-08-24T12:00:00Z",
+        updated_at="2026-08-24T12:00:00Z",
+    )
+    async with app.run_test(size=(100, 40)) as pilot:
+        modal = ResearchSourceInspectorModal(
+            source, readiness=readiness, preview=None, annotations=(annotation,)
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+        picker = modal.query_one("#research-source-annotation-list", Select)
+        picker.value = "annotation-1"
+        await pilot.pause()
+        for selector, expected in (
+            ("#research-source-inspector-title", "[2024] Evidence [/b]"),
+            ("#research-source-status-reason", "Reason: Parser said [/y] [z]"),
+            ("#research-source-status-next-action", "Next action: Retry [/x]"),
+            ("#research-source-annotation-list #label", "[check] this [/b]"),
+        ):
+            assert str(modal.query_one(selector, Static).render()) == expected

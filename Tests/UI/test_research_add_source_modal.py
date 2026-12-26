@@ -183,7 +183,7 @@ async def test_catalog_tabs_search_select_and_return_exact_catalog_id(
     async def search(**kwargs):
         assert kwargs["limit"] == 25
         return BoundedPageResult(
-            items=(ResearchCatalogItem(ref, "7", "Paper", "pdf"),),
+            items=(ResearchCatalogItem(ref, "7", "[1] Paper [/b]", "pdf"),),
             limit=25,
             total=1,
         )
@@ -198,6 +198,8 @@ async def test_catalog_tabs_search_select_and_return_exact_catalog_id(
         result_select = modal.query_one(f"#research-add-{prefix}-results", Select)
         result_select.value = "7"
         await pilot.pause()
+        shown = str(result_select.query_one("#label", Static).render())
+        assert shown == "[1] Paper [/b] · pdf"
         submit = modal.query_one(f"#research-add-{prefix}-submit", Button)
         assert not submit.disabled
         submit.press()

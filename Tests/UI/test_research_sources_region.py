@@ -170,7 +170,7 @@ async def test_nested_folders_render_ancestry_and_disable_offpage_selection() ->
         has_more=True,
     )
     folders = (
-        ResearchSourceFolder("folder-root", "Root"),
+        ResearchSourceFolder("folder-root", "Root [old] [/b]"),
         ResearchSourceFolder(
             "folder-child",
             "Child",
@@ -188,10 +188,18 @@ async def test_nested_folders_render_ancestry_and_disable_offpage_selection() ->
             readiness=(),
             capabilities={"set_selected_scope": available},
             folders=folders,
+            focused_folder_id="folder-root",
             operations=(),
         )
         tree = region.query_one("#research-source-folder-tree", Select)
         assert any("Root" in str(prompt) for prompt, _value in tree._options)
+        tree.value = "folder-root"
+        await pilot.pause()
+        shown = str(tree.query_one("#label", Static).render())
+        assert shown == "[-] Root [old] [/b]"
+        assert "Focused folder: Root [old] [/b]" in str(
+            region.query_one("#research-source-filter-summary", Static).render()
+        )
         tree.value = "folder-child"
         await pilot.pause()
 

@@ -32,9 +32,9 @@ class _ResearchSourceReceiptSlot(Vertical):
     """
 
     def __init__(self, index: int) -> None:
-        owner = Static("", id=f"research-source-receipt-owner-{index}")
+        owner = Static("", id=f"research-source-receipt-owner-{index}", markup=False)
         stages = Static("", id=f"research-source-receipt-stages-{index}")
-        error = Static("", id=f"research-source-receipt-error-{index}")
+        error = Static("", id=f"research-source-receipt-error-{index}", markup=False)
         retry = Button(
             "Retry",
             id=f"research-source-receipt-retry-{index}",

@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import uuid4
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
@@ -234,7 +235,9 @@ class ResearchQuickNotesSection(Vertical):
         self._page_offset = page.offset
         self._page_limit = page.limit
         self._page_has_more = page.has_more
-        options = tuple((note.title or "Untitled", note.note_id) for note in page.items)
+        options = tuple(
+            (Text(note.title or "Untitled"), note.note_id) for note in page.items
+        )
         selector = self.query_one("#research-quick-note-list", Select)
         with selector.prevent(Select.Changed):
             selector.set_options(options)

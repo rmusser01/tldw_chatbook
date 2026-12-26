@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Literal
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -404,7 +405,7 @@ class ResearchAddSourceModal(
         results = self.query_one(f"#research-add-{prefix}-results", Select)
         results.set_options(
             [
-                (f"{item.title} · {item.source_type}", item.catalog_item_id)
+                (Text(f"{item.title} · {item.source_type}"), item.catalog_item_id)
                 for item in page.items
             ]
             or [("No results", "")]

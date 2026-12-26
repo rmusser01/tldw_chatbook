@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -174,6 +175,7 @@ class ResearchSourcesRegion(VerticalScroll):
         yield Static(
             "Status/type filters: none · Temporary sort off",
             id="research-source-filter-summary",
+            markup=False,
         )
         with Horizontal(id="research-source-selection-row"):
             yield Button("Select all", id="research-source-select-all", compact=True)
@@ -567,14 +569,14 @@ class ResearchSourcesRegion(VerticalScroll):
         for folder in self._folders:
             by_parent.setdefault(folder.parent_folder_id, []).append(folder)
 
-        options: list[tuple[str, str]] = []
-        parent_options: list[tuple[str, str]] = [("Root (no parent)", "")]
+        options: list[tuple[Text, str]] = []
+        parent_options: list[tuple[str | Text, str]] = [("Root (no parent)", "")]
 
         def append_branch(folder: ResearchSourceFolder, depth: int) -> None:
             children = by_parent.get(folder.folder_id, [])
             branch = "[+]" if folder.folder_id in self._collapsed_folder_ids else "[-]"
             marker = branch if children else "   "
-            label = f"{'  ' * depth}{marker} {folder.name}"
+            label = Text(f"{'  ' * depth}{marker} {folder.name}")
             options.append((label, folder.folder_id))
             parent_options.append((label, folder.folder_id))
             if folder.folder_id not in self._collapsed_folder_ids:

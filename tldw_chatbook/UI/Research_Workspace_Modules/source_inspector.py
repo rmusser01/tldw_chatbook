@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -77,7 +78,11 @@ class ResearchSourceInspectorModal(
         truth = self.source.ref.data_source.value.title()
         with Vertical(id="research-source-inspector-dialog"):
             with Horizontal(id="research-source-inspector-heading"):
-                yield Static(self.source.title, id="research-source-inspector-title")
+                yield Static(
+                    self.source.title,
+                    id="research-source-inspector-title",
+                    markup=False,
+                )
                 yield Button(
                     "Close", id="research-source-inspector-close", compact=True
                 )
@@ -85,7 +90,11 @@ class ResearchSourceInspectorModal(
                 yield Static(
                     f"Lifecycle: {state}", id="research-source-status-lifecycle"
                 )
-                yield Static(f"Reason: {reason}", id="research-source-status-reason")
+                yield Static(
+                    f"Reason: {reason}",
+                    id="research-source-status-reason",
+                    markup=False,
+                )
                 yield Static(
                     f"Source of truth: {truth} owner", id="research-source-status-truth"
                 )
@@ -107,10 +116,12 @@ class ResearchSourceInspectorModal(
                 yield Static(
                     f"Association ID: {self.source.source_id} · Catalog ID: {self.source.catalog_item_id or 'missing'}",
                     id="research-source-status-identifiers",
+                    markup=False,
                 )
                 yield Static(
                     f"Next action: {next_action}",
                     id="research-source-status-next-action",
+                    markup=False,
                 )
                 yield Button(
                     "Refresh / Recheck status",
@@ -130,7 +141,7 @@ class ResearchSourceInspectorModal(
                 yield Select(
                     tuple(
                         (
-                            annotation.note or annotation.quote,
+                            Text(annotation.note or annotation.quote),
                             annotation.annotation_id,
                         )
                         for annotation in self.annotations
