@@ -1303,7 +1303,7 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
         if handed_over:
             assert await until(
                 lambda: summaries_painted() > painted_before[0], _ASYNC_SETTLE_TIMEOUT
-            ), "the replay never repainted the summary"
+            ), "the summary was never repainted after the handover"
 
 
 @pytest.mark.asyncio

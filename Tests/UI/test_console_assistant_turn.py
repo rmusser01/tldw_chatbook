@@ -637,7 +637,7 @@ async def test_activity_status_compositor_contrast(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["ansi-dark", "ansi-light"])
-@pytest.mark.parametrize("status", ["success", "stopped"])
+@pytest.mark.parametrize("status", ["success", "stopped", "unavailable"])
 @pytest.mark.parametrize("state", ["rest", "selected"])
 async def test_ansi_themes_keep_the_terminals_own_status_text(
     theme: str, status: str, state: str
