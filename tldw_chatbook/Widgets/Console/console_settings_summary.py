@@ -358,7 +358,7 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         label_changed = button.label.plain != label
         if label_changed:
             button.label = label
-        if hidden_by_console_rail(button):
+        if hidden_by_console_rail(self):
             pass  # The rail's opening sizes it: ``rebuild_if_deferred``.
         elif label_changed or button.styles.inline.has_rule("height") or any(
             name.startswith("h-") and name != "h-1" for name in button.classes

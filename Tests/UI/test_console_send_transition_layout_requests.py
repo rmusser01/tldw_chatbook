@@ -734,6 +734,46 @@ async def test_settings_change_waits_for_the_collapsed_rail_to_open(
         assert button.region.width > narrow
 
 
+async def test_a_summary_mounted_into_a_collapsed_rail_sizes_its_button_on_opening() -> (
+    None
+):
+    """The collapse can run before the rail has mounted its children (TASK-38946)."""
+    from textual.containers import Vertical
+
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSettingsSummaryState,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.Console.console_settings_summary import (
+        ConsoleSettingsSummary,
+    )
+
+    state = ConsoleSettingsSummaryState(
+        model_row="Model: test-model",
+        context_row="Context: 1,200 tokens",
+        sampling_row="Sampling: default",
+        identity_row="Identity: none",
+        action_label="Configure",
+    )
+    rail = Vertical()
+    async with _FixedRowHost(rail).run_test(size=(40, 20)) as pilot:
+        await pilot.pause()
+        cascade = ChatScreen._sync_console_rail_descendant_visibility
+        cascade(rail, False)
+        summary = ConsoleSettingsSummary(state, id="console-settings-summary")
+        await rail.mount(summary)
+        await pilot.pause()
+        button = summary.query_one("#console-settings-open", Button)
+        narrow = button.styles.width.value
+        summary.sync_state(replace(state, action_label="Review settings"))
+        await pilot.pause()
+        assert button.styles.width.value == narrow
+
+        cascade(rail, True)
+        await pilot.pause()
+        assert button.styles.width.value > narrow
+
+
 # -- The workbench header re-writes only the copy that changed ---------------
 
 
