@@ -5,9 +5,11 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
-from textual.widgets import Button, Input
+from textual.errors import NoWidget
+from textual.widgets import Button, Input, Static
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.console_rail_section_helpers import open_rail_section
@@ -48,10 +50,44 @@ from tldw_chatbook.Widgets.Console.console_character_context import (
 )
 
 
+async def _show_character_state(screen, pilot, state) -> None:
+    """Publish ``state`` and return once the browser has redrawn with it."""
+    browser = screen.query_one("#console-character-context", ConsoleCharacterContext)
+    screen._character_context._publish(state)
+    for _ in range(200):
+        await pilot.pause(0.05)
+        if not browser._render_tasks:
+            break
+    assert not browser._render_tasks, "the Character browser never finished redrawing"
+    assert not browser._render_deferred, "the Character browser is still hidden"
+    assert screen._character_context.state is state, "another refresh replaced the state"
+
+
+async def _settled(screen, pilot, selector, widget_type=Button):
+    """Return ``selector``'s widget while the Character browser is at rest.
+
+    The Console refreshes the browser on its own, and each refresh replaces its
+    controls, so act on the returned widget before awaiting anything else.
+    """
+    browser = screen.query_one("#console-character-context", ConsoleCharacterContext)
+    for _ in range(400):
+        if (
+            not screen._character_context.state.loading
+            and not browser._render_tasks
+            and screen.query(selector)
+        ):
+            return screen.query_one(selector, widget_type)
+        await pilot.pause(0.05)
+    raise AssertionError(
+        f"{selector} never settled: {screen._character_context.state!r}"
+    )
+
+
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 @pytest.mark.parametrize("size", ((52, 20), (72, 35), (80, 24), (120, 50)))
 async def test_character_context_stays_inside_rail_and_never_claims_task5(
-    size, tmp_path
+    size, tmp_path, monkeypatch
 ) -> None:
     async with make_console_pilot(size=size, production_styles=True) as pilot:
         screen = pilot.app.screen
@@ -64,15 +100,28 @@ async def test_character_context_stays_inside_rail_and_never_claims_task5(
             rail = screen.query_one("#console-left-rail")
             assert rail.display
             await open_rail_section(screen, pilot, "character")
-            await pilot.pause(0.4)
+            # The Console's own refresh would replace the synthetic states below.
+            controller = screen._character_context
+            monkeypatch.setattr(controller, "refresh", AsyncMock())
+            for _ in range(200):
+                await pilot.pause(0.05)
+                if not controller.state.loading:
+                    break
+            assert not controller.state.loading, "the first refresh never ended"
             browse_state = ConsoleCharacterContextState(
                 groups=_groups(),
                 expanded_key=_groups()[0].key,
                 data_revision=7,
             )
-            screen._character_context._publish(browse_state)
-            await pilot.pause()
+            await _show_character_state(screen, pilot, browse_state)
             character = screen.query_one("#console-character-context")
+            for _ in range(400):
+                try:
+                    if screen.find_widget(character).clip:
+                        break
+                except NoWidget:
+                    pass  # Not laid out yet.
+                await pilot.pause(0.05)
             character_geometry = screen.find_widget(character)
             assert character_geometry.clip
             assert rail.region.contains_region(character_geometry.clip)
@@ -133,8 +182,7 @@ async def test_character_context_stays_inside_rail_and_never_claims_task5(
                 ),
                 data_revision=7,
             )
-            screen._character_context._publish(search_state)
-            await pilot.pause()
+            await _show_character_state(screen, pilot, search_state)
             assert len(character.query(".console-character-row")) == 8
             for action in character.query("Button, Input"):
                 action.focus()
@@ -202,9 +250,11 @@ def character_walkthrough_database(tmp_path: Path, record_property):
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_real_console_walkthrough_uses_synthetic_local_database(
     character_walkthrough_database,
+    monkeypatch,
 ) -> None:
     """Walk every Step 10 state in one production-composed Textual host."""
 
@@ -288,7 +338,7 @@ async def test_real_console_walkthrough_uses_synthetic_local_database(
     async with host.run_test(size=(120, 50)) as pilot:
         screen = host.screen_stack[-1]
         await _wait_for_selector(screen, pilot, "#console-native-composer")
-        for _ in range(80):
+        for _ in range(400):
             if screen._character_context.state.groups:
                 break
             await pilot.pause(0.05)
@@ -341,38 +391,41 @@ async def test_real_console_walkthrough_uses_synthetic_local_database(
             if isinstance(group.key, ResolvedLocalCharacterKey)
         )
         if controller.state.expanded_key != resolved_group.key:
-            screen.query_one(
-                f"#{ConsoleCharacterContext.group_dom_id(resolved_group.key)}",
-                Button,
+            (
+                await _settled(
+                    screen,
+                    pilot,
+                    f"#{ConsoleCharacterContext.group_dom_id(resolved_group.key)}",
+                )
             ).press()
-            await pilot.pause()
 
         row_key = resolved_group.rows[0].row_key
         row_id = ConsoleCharacterContext.row_dom_id(row_key)
-        row = screen.query_one(f"#{row_id}")
-        row.press()
-        for _ in range(40):
+        (await _settled(screen, pilot, f"#{row_id}")).press()
+        for _ in range(400):
             if activations:
                 break
             await pilot.pause(0.05)
         assert activations and activations[0].target == resolved_group.rows[0].target
 
-        await pilot.pause()
-        screen.query_one(
-            f"#{ConsoleCharacterContext.action_dom_id('view-all', resolved_group.key)}",
-            Button,
-        ).press()
-        await pilot.pause()
+        view_all_id = ConsoleCharacterContext.action_dom_id(
+            "view-all", resolved_group.key
+        )
+        (await _settled(screen, pilot, f"#{view_all_id}")).press()
+        for _ in range(400):
+            if roleplay_links:
+                break
+            await pilot.pause(0.05)
         assert roleplay_links and roleplay_links[0].character == resolved_group.key
 
-        row = screen.query_one(f"#{row_id}")
-        row.focus()
+        (await _settled(screen, pilot, f"#{row_id}")).focus()
         await pilot.pause()
-        search = screen.query_one("#console-character-search", Input)
+        search = await _settled(screen, pilot, "#console-character-search", Input)
         search.focus()
         await pilot.pause()
+        search = await _settled(screen, pilot, "#console-character-search", Input)
         search.value = "SYNTHETIC_LANTERN_CANARY"
-        for _ in range(80):
+        for _ in range(400):
             state = screen._character_context.state
             if state.query and not state.loading:
                 break
@@ -380,16 +433,11 @@ async def test_real_console_walkthrough_uses_synthetic_local_database(
         state = screen._character_context.state
         assert len(state.search_rows) == 1
         assert state.search_rows[0].selected_excerpt == ""
-        await _wait_for_selector(
-            screen,
-            pilot,
-            f"#{row_id}",
-        )
-        search_row = screen.query_one(f"#{row_id}")
+        search_row = await _settled(screen, pilot, f"#{row_id}")
         assert "Local" in str(search_row.label)
 
         await pilot.press("escape")
-        for _ in range(80):
+        for _ in range(400):
             if (
                 not screen._character_context.state.query
                 and getattr(screen.focused, "id", None) == row_id
@@ -404,36 +452,37 @@ async def test_real_console_walkthrough_uses_synthetic_local_database(
             for group in controller.state.groups
             if isinstance(group.key, UnresolvedConversationKey)
         )
-        screen.query_one(
-            f"#{ConsoleCharacterContext.group_dom_id(unavailable_group.key)}",
-            Button,
+        (
+            await _settled(
+                screen,
+                pilot,
+                f"#{ConsoleCharacterContext.group_dom_id(unavailable_group.key)}",
+            )
         ).press()
-        await pilot.pause()
         unavailable_row = unavailable_group.rows[0]
-        screen.query_one(
-            f"#{ConsoleCharacterContext.row_dom_id(unavailable_row.row_key)}",
-            Button,
+        (
+            await _settled(
+                screen,
+                pilot,
+                f"#{ConsoleCharacterContext.row_dom_id(unavailable_row.row_key)}",
+            )
         ).focus()
         await pilot.pause()
-        reason = screen.query_one("#console-character-unavailable-reason")
+        reason = await _settled(
+            screen, pilot, "#console-character-unavailable-reason", Static
+        )
         assert str(reason.renderable) == "Historical identity incomplete"
         await controller.refresh_unavailable_details((unavailable_group,))
-        await pilot.pause()
-        assert screen.query_one("#console-character-repair-library", Button)
-        screen.query_one("#console-character-open-library", Button).press()
-        for _ in range(40):
+        assert await _settled(screen, pilot, "#console-character-repair-library")
+        (await _settled(screen, pilot, "#console-character-open-library")).press()
+        for _ in range(400):
             if inspection_links:
                 break
             await pilot.pause(0.05)
         assert inspection_links[0].unresolved == unavailable_row.unresolved
         assert repair_contexts == []
-        await _wait_for_selector(
-            screen,
-            pilot,
-            "#console-character-repair-library",
-        )
-        screen.query_one("#console-character-repair-library", Button).press()
-        for _ in range(40):
+        (await _settled(screen, pilot, "#console-character-repair-library")).press()
+        for _ in range(400):
             if repair_contexts:
                 break
             await pilot.pause(0.05)
@@ -441,12 +490,8 @@ async def test_real_console_walkthrough_uses_synthetic_local_database(
         unavailable_view_all_id = ConsoleCharacterContext.action_dom_id(
             "view-all", unavailable_group.key
         )
-        await _wait_for_selector(screen, pilot, f"#{unavailable_view_all_id}")
-        screen.query_one(
-            f"#{unavailable_view_all_id}",
-            Button,
-        ).press()
-        for _ in range(40):
+        (await _settled(screen, pilot, f"#{unavailable_view_all_id}")).press()
+        for _ in range(400):
             if unavailable_browses:
                 break
             await pilot.pause(0.05)
@@ -454,10 +499,14 @@ async def test_real_console_walkthrough_uses_synthetic_local_database(
 
         # Overall empty recovery and the narrow fallback remain truthful and
         # do not advertise the dormant Task 5 capability.
+        # The Console's own refresh would bring the real groups back.
+        monkeypatch.setattr(controller, "refresh", AsyncMock())
         controller._publish(ConsoleCharacterContextState())
-        await pilot.pause()
-        screen.query_one("#console-character-open-roleplay", Button).press()
-        await pilot.pause()
+        (await _settled(screen, pilot, "#console-character-open-roleplay")).press()
+        for _ in range(400):
+            if roleplay_home:
+                break
+            await pilot.pause(0.05)
         assert roleplay_home == [True]
         await pilot.resize_terminal(52, 20)
         await pilot.pause()

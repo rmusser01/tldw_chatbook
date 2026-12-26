@@ -1193,6 +1193,43 @@ def test_a_read_then_write_holds_off_a_concurrent_writer(
             target.close_connection()
 
 
+def test_a_new_connections_first_insert_holds_off_a_concurrent_writer(
+    db: CharactersRAGDB,
+) -> None:
+    """A write-first transaction can still start with a read. On a connection
+    that has not used an FTS5 table yet, preparing the INSERT whose triggers
+    write to it reads the table's settings inside the open transaction. The
+    INSERT then failed at once with "database is locked" when another
+    connection had committed in between (PR #4403's CI)."""
+    db.close_connection()
+    connection = db.get_connection()
+    other = sqlite3.connect(db.db_path_str, timeout=0, isolation_level=None)
+    other.execute("CREATE TABLE contention_probe (n INTEGER)")
+    outcomes: list[str] = []
+
+    def on_statement(sql: str) -> None:
+        if outcomes or not sql.lstrip().startswith("INSERT INTO character_cards("):
+            return
+        try:
+            other.execute("BEGIN IMMEDIATE")
+            other.execute("INSERT INTO contention_probe (n) VALUES (1)")
+            other.execute("COMMIT")
+        except sqlite3.OperationalError as error:
+            outcomes.append(str(error))
+        else:
+            outcomes.append("committed")
+
+    connection.set_trace_callback(on_statement)
+    try:
+        character_id = db.add_character_card({"name": "Ada"})
+    finally:
+        connection.set_trace_callback(None)
+        other.close()
+
+    assert outcomes == ["database is locked"]  # the other connection's write
+    assert db.get_character_card_by_id(character_id)["name"] == "Ada"
+
+
 @contextmanager
 def _write_lock_held_past_the_busy_timeout(db: CharactersRAGDB) -> Iterator[None]:
     """Another connection holds the write lock for the whole block.

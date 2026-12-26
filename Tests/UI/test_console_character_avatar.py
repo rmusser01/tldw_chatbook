@@ -36,6 +36,7 @@ import tldw_chatbook.UI.Console_Modules.session as session_module
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 from Tests.UI.console_rail_section_helpers import open_rail_section
+from Tests.UI.pump_probe import completed_console_sync, until
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -68,6 +69,70 @@ from tldw_chatbook.Widgets.Console.console_reaction_picker_modal import (
 )
 
 pytestmark = pytest.mark.bootstrap_profile
+
+
+async def _refresh_avatar(screen, **kwargs) -> None:
+    """Refresh the active avatar; return once idle with a current request.
+
+    The Console's own sync refreshes it too. One that already claimed the
+    repaint makes this call return before anything is painted. And when the
+    saved display mode loads during the call, its paint is dropped as outdated
+    and the next sync paints instead. Nothing awaits between the first check
+    and the call. This does not prove a paint: some requests paint nothing.
+    """
+    character = screen._character
+
+    def idle() -> bool:
+        return not screen._console_sync_in_progress
+
+    def done() -> bool:
+        newest = character._latest_built_request
+        return idle() and (newest is None or character._request_is_current(newest))
+
+    assert await until(idle, 10)
+    await character._refresh_active_character_avatar_if_scope_changed(**kwargs)
+    assert await until(done, 10), character._latest_built_request
+
+
+async def _avatar_fit_settled(screen, left_rail, monkeypatch) -> None:
+    """Return once one more layout pass finds nothing left to fit.
+
+    A resize still due counts as a new source, so a pass the caller runs next
+    would apply it. Nothing awaits after the last pass here. The Console's own
+    chat-list refresh stays stopped: changed rows would call for another fit.
+    """
+
+    def geometry():
+        return (
+            left_rail.character_avatar_box,
+            left_rail._character_avatar_controls_geometry,
+            # A pass that flips this returns before it measures the controls.
+            left_rail.query_one("PortraitRadio").has_class("voice-compact"),
+        )
+
+    bounded = screen.query_one("#console-bounded-section-character")
+    body = screen.query_one("#console-rail-section-body-character")
+    holder = screen.query_one("#console-character-avatar", ClickableAvatarBox)
+    browser = screen.query_one("#console-character-context")
+    context = screen._character_context
+    monkeypatch.setattr(context, "refresh", AsyncMock())
+
+    def settled() -> bool:
+        if context.state.loading or browser._render_tasks:
+            return False
+        if (
+            tuple(holder.outer_size) != left_rail.character_avatar_box
+            or bounded.desired_content_lines != body.virtual_region_with_margin.height
+        ):
+            # Not laid out or not measured yet: a pass would fit stale sizes.
+            # The rail can leave redrawn rows unmeasured (TASK-49831), so ask.
+            left_rail.request_allocation_reconcile()
+            return False
+        before = geometry()
+        left_rail._reconcile_character_avatar_geometry()
+        return before[0] is not None and geometry() == before
+
+    assert await until(settled, 10), geometry()
 
 
 def _avatar_png(color: tuple[int, int, int]) -> bytes:
@@ -513,7 +578,7 @@ async def test_refresh_populates_avatar_cache_and_mounts(console_screen_with_db)
     char_id = db.add_character_card({"name": "Ada", "image": buf.getvalue()})
     _set_active_console_character(screen, char_id, "Ada")
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._active_character_avatar is not None
     assert screen._active_character_avatar.get("character_id") == char_id
     assert (
@@ -534,7 +599,7 @@ async def test_refresh_populates_avatar_cache_and_mounts(console_screen_with_db)
         calls.append(cid),
         orig(cid),
     )[1]
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert calls == []  # scope guard short-circuits before any fetch
 
 
@@ -542,7 +607,7 @@ async def test_refresh_populates_avatar_cache_and_mounts(console_screen_with_db)
 async def test_refresh_clears_avatar_for_generic_session(console_screen_with_db):
     app, screen, db = console_screen_with_db
     _set_active_console_character(screen, None, None)
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._active_character_avatar is None
 
 
@@ -551,9 +616,7 @@ async def test_refresh_never_raises_on_bad_image(console_screen_with_db):
     app, screen, db = console_screen_with_db
     char_id = db.add_character_card({"name": "Bad", "image": b"not-an-image"})
     _set_active_console_character(screen, char_id, "Bad")
-    await (
-        screen._character._refresh_active_character_avatar_if_scope_changed()
-    )  # must not raise
+    await _refresh_avatar(screen)  # must not raise
     # decode failed -> empty/text spec, name still set
     assert screen._active_character_avatar_name == "Bad"
 
@@ -586,9 +649,7 @@ async def test_refresh_never_raises_when_mount_fails(
 
     monkeypatch.setattr(holder, "mount", _boom)
 
-    await (
-        screen._character._refresh_active_character_avatar_if_scope_changed()
-    )  # must not raise
+    await _refresh_avatar(screen)  # must not raise
 
 
 # --- P3c Task 4: wire the refresh into the Console sync tick -----------------
@@ -613,10 +674,7 @@ async def test_sync_tick_refreshes_avatar(console_screen_with_db):
 
     # A coalesced call returns False while an earlier sync owns the screen.
     # Observe completion through the same real entrypoint before reading pixels.
-    for _ in range(100):
-        if await screen._sync_native_console_chat_ui():
-            break
-        await asyncio.sleep(.01)
+    await completed_console_sync(screen)
 
     assert screen._active_character_avatar is not None
     assert screen._active_character_avatar_name == "Ada"
@@ -633,7 +691,7 @@ async def test_avatar_caption_projects_raw_character_name_to_one_line(
     char_id = db.add_character_card({"name": raw_name})
     _set_active_console_character(screen, char_id, raw_name)
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     caption = screen.query_one("#console-character-name")
     assert str(caption.renderable) == "Nyx Admin?[/bold]"
@@ -670,7 +728,7 @@ async def test_refresh_skips_db_fetch_when_config_off(
         orig(cid),
     )[1]
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     assert calls == []  # config-off short-circuits before any DB fetch
     assert screen._active_character_avatar is None
@@ -695,18 +753,18 @@ async def test_refresh_repopulates_after_config_toggle_off_then_on(
     _set_active_console_character(screen, char_id, "Ada")
 
     # (1) feature on (default): populates + records scope (char_id,)
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._active_character_avatar is not None
 
     # (2) toggle off: clears the cache AND invalidates the scope guard
     _set_chat_images_setting(app, "show_character_avatar", False)
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._active_character_avatar is None
     assert screen._last_console_avatar_scope is None  # guard invalidated
 
     # (3) toggle back on, SAME character: must repopulate (was stuck empty pre-fix)
     _set_chat_images_setting(app, "show_character_avatar", True)
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._active_character_avatar is not None
     assert screen._active_character_avatar.get("character_id") == char_id
 
@@ -746,13 +804,13 @@ async def test_avatar_swaps_across_expression_states(
     )
 
     state_box["v"] = "idle"
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._active_character_avatar is not None
     assert screen._last_console_avatar_scope[0][2] == str(char_id)
     assert screen._last_console_avatar_scope[1:] == ("idle", None)
 
     state_box["v"] = "speaking"
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._last_console_avatar_scope[1:] == ("speaking", None)
 
     # Revisiting a state is served from the per-state cache (no re-decode).
@@ -822,7 +880,7 @@ async def test_live_emote_feed_paints_every_event_in_stream_order(
     screen._character._resolve_visual_identity = resolve
     screen._character._render_character_avatar = render
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     assert painted_states == ["happy", "sad"]
     events = store.character_emote_events_after(store.active_session_id, 0)
@@ -854,13 +912,13 @@ async def test_manual_override_advances_live_emote_feed_without_repainting(
             image=_avatar_png((60, 70, 80)),
         )
     )
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     original_identity = screen._active_character_avatar["resolution_cache_identity"]
     render = AsyncMock()
     screen._character._render_character_avatar = render
     store, assistant = _arm_live_emotes(screen, character_id, "happy", "sad")
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     render.assert_not_awaited()
     assert (
@@ -913,13 +971,13 @@ async def test_unavailable_live_explicit_asset_retains_current_portrait(
         )
 
     screen._character._resolve_visual_identity = resolve
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     original_identity = screen._active_character_avatar["resolution_cache_identity"]
     render = AsyncMock()
     screen._character._render_character_avatar = render
     _arm_live_emotes(screen, character_id, "smug")
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     render.assert_not_awaited()
     assert (
@@ -961,7 +1019,7 @@ async def test_completed_history_restores_one_final_identity_without_replaying_b
     )
     screen._character._render_character_avatar = render
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     assert painted_states == ["sad"]
     assert {identity.expression_key for identity in history_calls} == {"sad"}
@@ -992,9 +1050,7 @@ async def test_expression_state_falls_back_to_idle_image(
         cs, "resolve_console_expression_state", lambda *a, **k: "thinking"
     )
 
-    await (
-        screen._character._refresh_active_character_avatar_if_scope_changed()
-    )  # no thinking image -> idle image
+    await _refresh_avatar(screen)  # no thinking image -> idle image
     assert (
         screen._active_character_avatar is not None
     )  # rendered the idle fallback, did not crash
@@ -1039,7 +1095,7 @@ async def test_expression_spec_cache_is_bounded(console_screen_with_db, monkeypa
         _set_active_console_character(screen, char_id, f"Char{char_id}")
         for state in ("idle", "thinking", "speaking"):
             state_box["v"] = state
-            await screen._character._refresh_active_character_avatar_if_scope_changed()
+            await _refresh_avatar(screen)
 
     assert len(screen._console_expression_spec_cache) <= 16
 
@@ -1090,7 +1146,7 @@ async def test_react_off_pins_idle_even_when_streaming(
     _set_chat_images_setting(app, "react_character_expressions", False)
     # Even though the raw status is "streaming", react-off must pin idle.
     # (resolve_console_expression_state honors react_enabled=False internally.)
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._last_console_avatar_scope[1:] == ("idle", None)
 
 
@@ -1108,7 +1164,7 @@ async def test_reactive_avatar_never_raises_on_corrupt_expression(
         cs, "resolve_console_expression_state", lambda *a, **k: "speaking"
     )
     # Must not raise into the sync tick even though the image is corrupt.
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen._last_console_avatar_scope[1:] == ("speaking", None)
 
 
@@ -1157,9 +1213,9 @@ async def test_transient_animated_header_failure_retries_same_identity(
 
     monkeypatch.setattr(character_module, "expression_image_size", transient_size)
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert resolution.cache_identity not in screen._console_expression_spec_cache
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     assert len(size_calls) == 2
     assert len(resolve_calls) >= 2
@@ -1208,7 +1264,7 @@ async def test_visual_identity_cache_uses_the_complete_resolution_identity(
         lambda *_args, **_kwargs: "thinking",
     )
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     first_identity = screen._active_character_avatar["resolution_cache_identity"]
     assert first_identity in screen._console_expression_spec_cache
     assert (character_id, "thinking") not in screen._console_expression_spec_cache
@@ -1356,9 +1412,7 @@ async def test_decode_completion_live_fences_every_avatar_request_input(
         )()
         controller.store = replacement_store
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed(
-        force=True
-    )
+    await _refresh_avatar(screen, force=True)
     current_identity = tuple(
         screen._active_character_avatar["resolution_cache_identity"]
     )
@@ -1571,8 +1625,12 @@ async def test_late_avatar_load_never_overwrites_a_new_manual_reaction(
         screen._character._refresh_active_character_avatar_if_scope_changed()
     )
     await current
+    # The Console's own sync may have claimed B: let whichever has it paint.
+    assert await until(lambda: screen._active_character_avatar is not None, 4)
     release.set()
     await stale
+    # The sync may hold A instead: let it finish, or an overwrite goes unseen.
+    assert await until(lambda: not screen._console_sync_in_progress, 4)
 
     assert screen._active_character_avatar["manual_expression_key"] == "custom:relief"
     assert (
@@ -1866,6 +1924,7 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
     console_screen_with_db_and_pilot,
     source_size,
     mode,
+    monkeypatch,
 ):
     """Production CSS contains representative art and all Character controls."""
 
@@ -1875,6 +1934,11 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
     )
 
     _app, screen, db, pilot = console_screen_with_db_and_pilot
+    # The Console's own chat-list refresh would change the rows under the image
+    # and replace the synthetic results below.
+    controller = screen._character_context
+    monkeypatch.setattr(controller, "refresh", AsyncMock())
+    assert await until(lambda: not controller.state.loading, 10)
     output = BytesIO()
     PILImage.new("RGB", source_size, (20, 40, 60)).save(output, format="PNG")
     character_id = db.add_character_card(
@@ -1882,7 +1946,7 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
     )
     _set_active_console_character(screen, character_id, "A roleplay character")
 
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     spec = screen._active_character_avatar
     assert spec is not None
     spec["mode"] = mode
@@ -1906,6 +1970,29 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
     frame = screen.query_one("#console-character-avatar-frame")
     reaction_button = screen.query_one("#console-character-reaction-open")
 
+    def rows():
+        return (
+            left_rail.character_avatar_box,
+            holder.outer_size,
+            body.virtual_region_with_margin.height,
+            bounded.desired_content_lines,
+            bounded.max_content_lines,
+        )
+
+    def fits() -> bool:
+        """The refitted image is laid out and the section fits its budget."""
+        box, held, height, desired, limit = rows()
+        return (
+            all(box or (0,))
+            and tuple(held) == tuple(box)
+            and max(height, desired) <= limit
+            and not bounded.hint.display
+        )
+
+    # The pauses above start the rail's own pass; its first fit can be too tall
+    # until the one follow-up lands. Only watch for that: asking for another
+    # pass would hide a rail stuck there.
+    assert await until(fits, 10), rows()
     assert left_rail.character_avatar_box is not None
     fitted_width, fitted_height = left_rail.character_avatar_box
     assert 0 < fitted_width <= body.content_region.width
@@ -1934,21 +2021,26 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
         ConsoleCharacterContextState,
     )
 
-    screen._character_context._publish(
+    controller._publish(
         ConsoleCharacterContextState(
             query="needle",
             search_rows=tuple(_resolved(1, f"search-{index}") for index in range(8)),
         )
     )
-    for _ in range(20):
+
+    def results_fit() -> bool:
+        # Works around TASK-49831: the rail measures once per publish, and if
+        # the rows mount after that they stay cut off. Drop this ask with the fix.
         left_rail.request_allocation_reconcile()
-        await pilot.pause(0.05)
-        if (
-            body.virtual_region_with_margin.height <= bounded.max_content_lines
-            and bounded.desired_content_lines <= bounded.max_content_lines
-        ):
-            break
-    assert len(screen.query(".console-character-search-row")) == 8
+        results = screen.query(".console-character-search-row")
+        return (
+            len(results) == 8
+            and all(row.outer_size.height for row in results)
+            and bounded.desired_content_lines == body.virtual_region_with_margin.height
+            and fits()
+        )
+
+    assert await until(results_fit, 10), rows()
     assert body.virtual_region_with_margin.height <= bounded.max_content_lines
     assert bounded.desired_content_lines <= bounded.max_content_lines
     assert screen.query_one("#console-character-reaction-open") is reaction_button
@@ -1972,7 +2064,7 @@ async def test_oversized_character_controls_use_local_scroll_and_keep_offset(
         {"name": "A roleplay character", "image": output.getvalue()}
     )
     _set_active_console_character(screen, character_id, "A roleplay character")
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     left_rail = screen.query_one("#console-left-rail", ConsoleLeftRail)
     bounded = screen.query_one(
@@ -2097,7 +2189,7 @@ async def test_character_geometry_replacement_is_equality_guarded_and_keeps_focu
         {"name": "A roleplay character", "image": output.getvalue()}
     )
     _set_active_console_character(screen, character_id, "A roleplay character")
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     left_rail = screen.query_one("#console-left-rail", ConsoleLeftRail)
     reaction_button = screen.query_one("#console-character-reaction-open")
@@ -2112,8 +2204,11 @@ async def test_character_geometry_replacement_is_equality_guarded_and_keeps_focu
         return original_builder(box, **kwargs)
 
     monkeypatch.setattr(left_rail, "_character_avatar_widget_builder", counted_builder)
+    await _avatar_fit_settled(screen, left_rail, monkeypatch)
+    calls.clear()
     left_rail._character_avatar_box = None
     left_rail.request_allocation_reconcile()
+    assert await until(lambda: calls, 10)
     await pilot.pause()
     await pilot.pause()
     settled_calls = tuple(calls)
@@ -2162,14 +2257,11 @@ async def test_character_geometry_epoch_consumes_only_one_followup(
         {"name": "A roleplay character", "image": output.getvalue()}
     )
     _set_active_console_character(screen, character_id, "A roleplay character")
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     await pilot.pause()
 
     left_rail = screen.query_one("#console-left-rail", ConsoleLeftRail)
-    if left_rail.character_avatar_box is None:
-        left_rail._reconcile_character_avatar_geometry()
-        await pilot.pause()
-        await pilot.pause()
+    await _avatar_fit_settled(screen, left_rail, monkeypatch)
     settled_box = left_rail.character_avatar_box
     assert settled_box is not None
     feedback_box = (max(1, settled_box[0] - 1), settled_box[1])
@@ -2224,7 +2316,7 @@ async def test_character_paint_and_geometry_replacement_are_serialized(
         {"name": "A roleplay character", "image": output.getvalue()}
     )
     _set_active_console_character(screen, character_id, "A roleplay character")
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     await pilot.pause()
 
     left_rail = screen.query_one("#console-left-rail", ConsoleLeftRail)
@@ -2374,7 +2466,7 @@ async def test_available_cols_measures_the_section_not_the_holder(
     PILImage.new("RGB", (400, 500), (200, 10, 10)).save(buf, format="PNG")
     cid = db.add_character_card({"name": "Ada", "image": buf.getvalue()})
     _set_active_console_character(screen, cid, "Ada")
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
 
     body = screen.query_one("#console-rail-section-body-character")
     holder = screen.query_one("#console-character-avatar")
@@ -2652,9 +2744,7 @@ async def test_animated_character_uses_mounted_playback_and_same_asset_mode_chan
     await screen._sync_native_console_chat_ui()
     app.app_config.setdefault("appearance", {})["character_expression_mode"] = "dynamic"
     app.app_config.setdefault("console", {})["react_character_expressions"] = True
-    await screen._character._refresh_active_character_avatar_if_scope_changed(
-        force=True
-    )
+    await _refresh_avatar(screen, force=True)
     avatar = await mounted_avatar()
     assert len(avatar._prepared.frames) == 2
     # This assertion controls elapsed time explicitly. Stop automatic ticks and
@@ -2688,14 +2778,12 @@ async def test_animated_character_uses_mounted_playback_and_same_asset_mode_chan
         Path(evidence_dir, "console-dynamic-second.svg").write_text(
             screen.app.export_screenshot()
         )
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     assert screen.query_one(CharacterExpressionAvatar) is avatar
-    await screen._character._refresh_active_character_avatar_if_scope_changed(
-        force=True
-    )
+    await _refresh_avatar(screen, force=True)
     assert screen.query_one(CharacterExpressionAvatar) is avatar
     app.app_config["appearance"]["character_expression_mode"] = "static"
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     static = await mounted_avatar()
     assert static is not avatar
     assert len(static._prepared.frames) == 1
@@ -2727,7 +2815,7 @@ async def test_character_portrait_grows_and_shrinks_with_terminal(
         {"name": "Tall portrait", "image": output.getvalue()}
     )
     _set_active_console_character(screen, character_id, "Tall portrait")
-    await screen._character._refresh_active_character_avatar_if_scope_changed()
+    await _refresh_avatar(screen)
     rail = screen.query_one(ConsoleLeftRail)
     sizes = []
     for height in (72, 144, 72):

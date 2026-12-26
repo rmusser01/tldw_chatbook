@@ -132,6 +132,41 @@ async def console_attach_ended(console, seconds: float = 5.0) -> None:
         )
 
 
+async def completed_console_sync(console, seconds: float = 30.0) -> None:
+    """Run one full Console sync to completion.
+
+    A sync asked for while another runs returns False and has the Console
+    start one more as soon as the running one ends. A test that just asks
+    again keeps meeting the sync its last ask started, and on a loaded host
+    can run out of tries. So wait for the running sync before each ask.
+
+    Raises:
+        AssertionError: with the sync flags, when none completed in time.
+    """
+    try:
+        async with asyncio.timeout(seconds) as limit:
+            while True:
+                while console._console_sync_in_progress:
+                    await asyncio.sleep(0.02)
+                # Nothing awaited since the flag read, so no sync slipped in.
+                if await console._sync_native_console_chat_ui():
+                    return
+                await asyncio.sleep(0.01)  # Deferred: a cold display replays it.
+    except TimeoutError as error:
+        if not limit.expired():
+            raise  # The sync's own timeout.
+        # A sync cut off here has already cleared its in-progress flag; the
+        # chained traceback says where it was stuck.
+        replay = getattr(console, "_console_control_bar_replay_whole_sync", False)
+        raise AssertionError(
+            f"no full Console sync completed in {seconds} s (in progress="
+            f"{console._console_sync_in_progress}, "
+            f"requested={console._console_sync_requested}, replay={replay}, "
+            f"suspended={getattr(console, '_console_sync_suspended', False)}, "
+            f"paused={getattr(console, '_console_sync_maintenance_paused', False)})"
+        ) from error
+
+
 def await_chain(task: asyncio.Task) -> list[str]:
     """The functions a suspended task is waiting inside, outermost first.
 

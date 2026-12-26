@@ -669,6 +669,111 @@ async def test_settings_rows_repaint_in_a_fixed_box(monkeypatch) -> None:
         )
 
 
+async def test_settings_change_waits_for_the_collapsed_rail_to_open(
+    monkeypatch,
+) -> None:
+    """A change under the collapsed rail lays nothing out and shows on opening.
+
+    The collapse hides every widget in the rail. Each row's own display write
+    showed it again there: a layout per row, and the opening then restored the
+    display recorded at the collapse, not the one the change asked for.
+    """
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSettingsSummaryState,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.Console.console_settings_summary import (
+        ConsoleSettingsSummary,
+    )
+
+    before = ConsoleSettingsSummaryState(
+        model_row="Model: test-model",
+        context_row="Context: 1,200 tokens",
+        sampling_row="Sampling: default",
+        identity_row="Identity: none",
+        provider_row="Provider: llama.cpp",
+        action_label="Configure",
+    )
+    requests = _LayoutRequests(monkeypatch)
+    summary = ConsoleSettingsSummary(before, id="console-settings-summary")
+    host = _FixedRowHost(summary)
+    async with host.run_test(size=(40, 20)) as pilot:
+        for _ in range(3):
+            await pilot.pause()
+        button = summary.query_one("#console-settings-open", Button)
+        narrow = button.region.width
+        cascade = ChatScreen._sync_console_rail_descendant_visibility
+        cascade(host.screen, False)
+        await pilot.pause()
+        with requests.counting() as calls:
+            summary.sync_state(
+                replace(
+                    before,
+                    context_row="Context: 1,450 tokens",
+                    identity_row="",
+                    endpoint_row="Endpoint: x",
+                    action_label="Review settings",
+                )
+            )
+            # The section reconcile the change asks for runs after a refresh.
+            for _ in range(3):
+                await pilot.pause()
+            asked = _names(calls)
+        assert asked == []
+        assert not any(row.display for row in summary.query(".console-settings-row"))
+
+        cascade(host.screen, True)
+        await pilot.pause()
+        shown = {
+            str(row.render())
+            for row in summary.query(".console-settings-row")
+            if row.display
+        }
+        assert {"Context: 1,450 tokens", "Endpoint: x"} <= shown
+        assert "Identity: none" not in shown and "" not in shown
+        assert button.region.width > narrow
+
+
+async def test_a_summary_mounted_into_a_collapsed_rail_sizes_its_button_on_opening() -> (
+    None
+):
+    """The collapse can run before the rail has mounted its children (TASK-38946)."""
+    from textual.containers import Vertical
+
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSettingsSummaryState,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+    from tldw_chatbook.Widgets.Console.console_settings_summary import (
+        ConsoleSettingsSummary,
+    )
+
+    state = ConsoleSettingsSummaryState(
+        model_row="Model: test-model",
+        context_row="Context: 1,200 tokens",
+        sampling_row="Sampling: default",
+        identity_row="Identity: none",
+        action_label="Configure",
+    )
+    rail = Vertical()
+    async with _FixedRowHost(rail).run_test(size=(40, 20)) as pilot:
+        await pilot.pause()
+        cascade = ChatScreen._sync_console_rail_descendant_visibility
+        cascade(rail, False)
+        summary = ConsoleSettingsSummary(state, id="console-settings-summary")
+        await rail.mount(summary)
+        await pilot.pause()
+        button = summary.query_one("#console-settings-open", Button)
+        narrow = button.styles.width.value
+        summary.sync_state(replace(state, action_label="Review settings"))
+        await pilot.pause()
+        assert button.styles.width.value == narrow
+
+        cascade(rail, True)
+        await pilot.pause()
+        assert button.styles.width.value > narrow
+
+
 # -- The workbench header re-writes only the copy that changed ---------------
 
 

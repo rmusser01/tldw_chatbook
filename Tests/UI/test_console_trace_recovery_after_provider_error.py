@@ -1806,6 +1806,14 @@ async def test_waiting_deferred_prompts_outlive_a_later_published_layout(
             )
             assert deferred[-1] is True
             source["prompt_definition"]["placement"] = "after"
+            # A press while Send is still blocked takes the ordinary route.
+            composer = h.console._console_composer_or_none()
+            await _until(
+                h.pilot,
+                lambda: composer._send_label == "Queue" and not composer._send_blocked,
+                timeout=30.0,
+                what="Send did not become Queue while the first turn ran",
+            )
             await _press_send(h, "Name a third color")
             await _until(
                 h.pilot,

@@ -9,6 +9,7 @@ from textual.app import App, ComposeResult
 from textual.widgets import Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.pump_probe import pump_runs
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleActivityPresentation,
     ConsoleChatMessage,
@@ -451,6 +452,7 @@ def test_refusal_marker_line_names_who_refused(status: str, line: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("terminal_size", [(120, 32), (42, 24)])
+@pytest.mark.bootstrap_profile
 async def test_assistant_turn_geometry_under_production_bundle(
     terminal_size: tuple[int, int],
 ) -> None:
@@ -463,6 +465,7 @@ async def test_assistant_turn_geometry_under_production_bundle(
         transcript.set_messages([assistant, activity])
         await transcript.refresh_messages()
         transcript.toggle_tool_output(activity.id)
+        assert await pump_runs(transcript, 10)
         await pilot.pause(0.2)
 
         turn = transcript.query_one("#console-assistant-turn-styled-assistant")
@@ -500,6 +503,7 @@ async def test_assistant_turn_geometry_under_production_bundle(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 async def test_narrow_activity_label_ellipsizes_before_fixed_status() -> None:
     """The bounded status never yields its columns to a worst-case literal label."""
     app = StyledTranscriptHarness()
@@ -525,6 +529,7 @@ async def test_narrow_activity_label_ellipsizes_before_fixed_status() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
+@pytest.mark.bootstrap_profile
 async def test_composite_retains_roleplay_and_failed_answer_backgrounds(
     theme: str,
 ) -> None:
@@ -594,7 +599,9 @@ async def test_composite_retains_roleplay_and_failed_answer_backgrounds(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
-@pytest.mark.parametrize("status", ["success", "failed", "blocked", "done"])
+@pytest.mark.parametrize(
+    "status", ["success", "failed", "blocked", "done", "stopped"]
+)
 @pytest.mark.parametrize("state", ["rest", "focus", "selected"])
 async def test_activity_status_compositor_contrast(
     theme: str,
@@ -629,31 +636,74 @@ async def test_activity_status_compositor_contrast(
 
 
 @pytest.mark.asyncio
-async def test_success_status_rest_contrast_in_every_shipped_theme() -> None:
-    """Success remains readable against every shipped theme's resolved tokens."""
+@pytest.mark.parametrize("theme", ["ansi-dark", "ansi-light"])
+@pytest.mark.parametrize("status", ["success", "stopped", "unavailable"])
+@pytest.mark.parametrize("state", ["rest", "selected"])
+async def test_ansi_themes_keep_the_terminals_own_status_text(
+    theme: str, status: str, state: str
+) -> None:
+    """Terminal colours cannot be measured, so the label must not force one."""
+    disclosure = _disclosure(
+        f"ansi-{theme}-{status}-{state}",
+        label="fs_list",
+        status=status,
+        selected=state == "selected",
+        details=(Static("detail"),),
+    )
+    app = StyledActivityHarness(disclosure)
+    app.theme = theme
+
+    async with app.run_test(size=(48, 12)) as pilot:
+        app.set_focus(None)
+        await pilot.pause(0.2)
+        header = disclosure.header
+        assert (
+            header.status_widget.visual_style.foreground
+            == header.visual_style.foreground
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+# Every switch re-parses the whole bundle: about a minute of CPU for all themes,
+# and ten times that on a loaded host.
+@pytest.mark.timeout(1200)
+async def test_status_rest_contrast_in_every_shipped_theme() -> None:
+    """Success and stopped stay readable against every theme's resolved tokens."""
+    from dataclasses import replace
+
     app = AllThemesStyledTranscriptHarness()
 
     async with app.run_test(size=(48, 12)) as pilot:
         assistant, activity = _styled_turn_messages()
-        app.transcript.set_messages([assistant, activity])
+        stopped = replace(
+            activity,
+            id="stopped-tool",
+            activity_presentation=ConsoleActivityPresentation(
+                "tool", "fs_list", "stopped"
+            ),
+        )
+        app.transcript.set_messages([assistant, activity, stopped])
         await app.transcript.refresh_messages()
         await pilot.pause(0.2)
-        status_widget = app.query_one("#console-activity-status-styled-tool", Static)
-        results: dict[str, float] = {}
+        status_widgets = {
+            "success": app.query_one("#console-activity-status-styled-tool", Static),
+            "stopped": app.query_one("#console-activity-status-stopped-tool", Static),
+        }
+        results: dict[tuple[str, str], float] = {}
         for theme in ALL_THEMES:
             app.theme = theme.name
             await pilot.pause()
-            foreground, background = _painted_foreground_and_background(
-                app, status_widget
-            )
-            results[theme.name] = _contrast(foreground, background)
+            for status, status_widget in status_widgets.items():
+                assert status_widget.has_class(f"console-activity-status-{status}")
+                foreground, background = _painted_foreground_and_background(
+                    app, status_widget
+                )
+                results[theme.name, status] = _contrast(foreground, background)
 
-        theme_name, ratio = min(results.items(), key=lambda item: item[1])
-        assert len(results) == len(ALL_THEMES)
-        assert ratio >= 4.5, (
-            f"success status contrast is {ratio:.3f}:1 under {theme_name}; "
-            f"all results={results}"
-        )
+        assert len(results) == len(ALL_THEMES) * len(status_widgets)
+        unreadable = {key: ratio for key, ratio in results.items() if ratio < 4.5}
+        assert not unreadable
 
 
 @pytest.mark.asyncio
@@ -689,7 +739,7 @@ async def test_live_tool_preview_and_expanded_body_update_without_remount(
         transcript.set_messages([assistant, tool], session_id="first")
         await transcript.refresh_messages()
         transcript.toggle_tool_output(tool.id)
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
         disclosure = transcript.query_one("#console-activity-disclosure-live-call")
         body = disclosure.query_one("#console-tool-detail-live-call", Static)
         assert "Arguments" in body.content.plain and "README.md" in body.content.plain
@@ -761,7 +811,7 @@ async def test_model_shell_takeover_keeps_disclosure_and_live_details(tmp_path):
         )
         await transcript.refresh_messages()
         transcript.toggle_tool_output(marker_id)
-        await pilot.pause()
+        assert await pump_runs(transcript, 10)
         disclosure = transcript.query_one(f"#console-activity-disclosure-{marker_id}")
         body = disclosure.query_one(f"#console-tool-detail-{marker_id}", Static)
         disclosure.header.focus()

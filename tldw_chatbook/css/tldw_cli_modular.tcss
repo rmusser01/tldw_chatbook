@@ -9649,24 +9649,23 @@ Button.console-inspector-action:disabled {
     max-width: $ds-size-9;
     height: $ds-size-1;
     min-height: $ds-size-1;
+    color: $ds-text-primary;
     text-align: right;
     text-style: bold;
 }
 
 .console-activity-status-success {
     background: $ds-status-ready 10%;
-    color: $ds-text-primary;
+    color: auto 100%;
 }
 
 .console-activity-status-blocked {
     background: $ds-status-blocked 16%;
-    color: $ds-text-primary;
 }
 
 .console-activity-status-denied,
 .console-activity-status-blocked_off {
     background: $ds-status-blocked 16%;
-    color: $ds-text-primary;
     width: $ds-size-15;
     min-width: $ds-size-15;
     max-width: $ds-size-15;
@@ -9674,7 +9673,6 @@ Button.console-inspector-action:disabled {
 
 .console-activity-status-blocked_kill_switch {
     background: $ds-status-blocked 16%;
-    color: $ds-text-primary;
     width: $ds-size-23;
     min-width: $ds-size-23;
     max-width: $ds-size-23;
@@ -9682,22 +9680,23 @@ Button.console-inspector-action:disabled {
 
 .console-activity-status-failed {
     background: $ds-status-error 16%;
-    color: $ds-text-primary;
 }
 
 .console-activity-status-done {
     background: $ds-surface-panel;
-    color: $ds-text-primary;
 }
 
 .console-activity-status-live {
     background: $ds-status-running 12%;
-    color: $ds-text-primary;
 }
 
 .console-activity-status-stopped,
 .console-activity-status-unavailable {
     background: $ds-status-warning 12%;
+    color: auto 100%;
+}
+
+.console-activity-status:ansi {
     color: $ds-text-primary;
 }
 

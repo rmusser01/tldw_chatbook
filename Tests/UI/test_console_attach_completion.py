@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from Tests.UI.pump_probe import completed_console_sync, until
 from Tests.UI.test_console_runtime_ownership import _attach_reconciliation_screen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
@@ -188,12 +189,7 @@ async def test_mounted_original_refresh_replays_before_runtime_attachment(monkey
             return original_after_refresh(callback, *args, **kwargs)
 
         monkeypatch.setattr(screen, "call_after_refresh", observe_reconcile)
-        for _ in range(100):
-            completed = await screen._sync_native_console_chat_ui()
-            if completed:
-                break
-            await pilot.pause(0.05)
-        assert completed is True
+        await completed_console_sync(screen)
         assert queued == []
 
 
@@ -227,7 +223,9 @@ async def test_mounted_suspend_resume_rearms_after_old_reconcile_retires(monkeyp
         queued = []
         monkeypatch.setattr(screen, "_sync_native_console_chat_ui", held_sync)
         monkeypatch.setattr(
-            screen, "call_after_refresh", lambda callback: queued.append(callback)
+            screen,
+            "call_after_refresh",
+            lambda callback, *_args, **_kwargs: queued.append(callback),
         )
         pending = asyncio.create_task(screen._reconcile_console_after_attach())
         try:
@@ -332,6 +330,10 @@ async def test_suspended_original_refresh_keeps_dirty_work_for_resume(monkeypatc
         monkeypatch.setattr(runtime, "finish_view_reconciliation", finish)
         async def refresh_until_admitted():
             while True:
+                # An ask made during a sync only queues another one.
+                assert await until(lambda: not screen._console_sync_in_progress, 30), (
+                    "the sync already running never ended"
+                )
                 completed = await screen._sync_native_console_chat_ui()
                 if entered.is_set():
                     return completed
@@ -340,7 +342,11 @@ async def test_suspended_original_refresh_keeps_dirty_work_for_resume(monkeypatc
 
         pending = asyncio.create_task(refresh_until_admitted())
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            assert await until(lambda: entered.is_set() or pending.done(), 60), (
+                "no sync reached its preparation"
+            )
+            if pending.done():
+                await pending  # Show why the asking task failed.
             assert not pending.done()
             await host.push_screen(Screen())
             assert not screen._is_active_console_screen()
@@ -380,4 +386,6 @@ async def test_suspended_original_refresh_keeps_dirty_work_for_resume(monkeypatc
             assert store.active_session_id == session_id
         finally:
             release.set()
-            await pending
+            if not entered.is_set():
+                pending.cancel()  # It asks forever until a sync is admitted.
+            await asyncio.gather(pending, return_exceptions=True)

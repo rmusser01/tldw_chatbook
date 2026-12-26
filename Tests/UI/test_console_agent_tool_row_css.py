@@ -116,8 +116,10 @@ def test_assistant_turn_stylesheet_contract_in_source_and_bundle() -> None:
             "width: 9;",
             "min-width: 9;",
             "max-width: 9;",
+            "color: $ds-text-primary;",
             "text-align: right;",
         ),
+        ".console-activity-status:ansi": ("color: $ds-text-primary;",),
         ".console-activity-header:focus": (
             "background: $ds-focus-bg;",
             "color: $ds-focus-fg;",
@@ -157,6 +159,15 @@ def test_assistant_turn_stylesheet_contract_in_source_and_bundle() -> None:
         ".console-activity-status-blocked_kill_switch": "$ds-status-blocked 16%",
         ".console-activity-status-failed": "$ds-status-error 16%",
         ".console-activity-status-done": "$ds-surface-panel",
+        ".console-activity-status-stopped": "$ds-status-warning 12%",
+        ".console-activity-status-unavailable": "$ds-status-warning 12%",
+    }
+    # Their tints need full-strength ink to reach 4.5:1 in every theme; the
+    # others take the base rule's colour.
+    full_ink = {
+        ".console-activity-status-success",
+        ".console-activity-status-stopped",
+        ".console-activity-status-unavailable",
     }
     # task-32279: refusal copy is longer than the standard nine-cell column,
     # so each one widens it the way the proprietary-thinking state already
@@ -180,7 +191,10 @@ def test_assistant_turn_stylesheet_contract_in_source_and_bundle() -> None:
         for selector, token in status_contract.items():
             block = _css_block(text, selector)
             assert f"background: {token};" in block
-            assert "color: $ds-text-primary;" in block
+            if selector in full_ink:
+                assert "color: auto 100%;" in block
+            else:
+                assert " color:" not in block
         for selector, width in status_width_contract.items():
             block = _css_block(text, selector)
             for declaration in ("width", "min-width", "max-width"):
