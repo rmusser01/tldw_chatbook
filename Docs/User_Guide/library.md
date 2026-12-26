@@ -449,7 +449,7 @@ Trash collection before paging. During loading or after a failed refresh, the
 last good page can remain visible, but paging and destructive actions stay
 disabled until **Retry** restores authoritative results. Selection belongs only
 to the current page and filter. The type chooser shows one type at a time: Up and
-Down move through them, `█` marks the type you are on and ✓ the one in force.
+Down move through them, `█` marks the type you are on and `✓` the one in force.
 Enter applies it and Escape cancels.
 
 **Restore** removes the item from Trash and marks the retained normal Media page
