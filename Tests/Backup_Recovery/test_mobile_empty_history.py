@@ -410,6 +410,7 @@ def test_unrelated_local_snapshot_keeps_native_no_work_short_circuit(
     ) == ({}, {})
 
 
+@pytest.mark.timeout(600)  # 113 to 166 s in CI; the PR tier stops at 180.
 def test_actual_public_mobile_rollback_rejects_partial_source_options(
     tmp_path, monkeypatch
 ):
@@ -421,7 +422,9 @@ def test_actual_public_mobile_rollback_rejects_partial_source_options(
     original_root = mobile_empty_history._native_default_history_root
     native_proof_controls = []
 
-    def root_with_native_negatives(config, proof, budget, *, _custody=None):
+    def root_with_native_negatives(
+        config, proof, budget, *, _custody=None, _config_bytes=None
+    ):
         if _custody is not None:
             session = storage._local.maintenance_session
             assert _custody in session._scopes and not _custody.close_failed
@@ -483,7 +486,9 @@ def test_actual_public_mobile_rollback_rejects_partial_source_options(
                     _read_budget=budget,
                 )
             native_proof_controls.append("held_pending_source")
-        return original_root(config, proof, budget, _custody=_custody)
+        return original_root(
+            config, proof, budget, _custody=_custody, _config_bytes=_config_bytes
+        )
 
     monkeypatch.setattr(
         mobile_empty_history, "_native_default_history_root", root_with_native_negatives
