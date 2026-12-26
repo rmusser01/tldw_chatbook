@@ -4132,13 +4132,13 @@ def _media_canvas_repainted(screen) -> bool:
     TASK-43527: a code-driven ``press()`` on a button fetched while its canvas
     repaints can pick the instance the repaint is already removing, and that
     press is dropped. A test that presses a Media control after an event that
-    repaints the canvas (a page result, a failure) waits for this first.
+    repaints the canvas (a page result, a failure) waits for this first. The
+    results, toolbar included, also repaint on their own.
     """
     canvas = screen.query_one("#library-media-canvas", LibraryMediaCanvas)
-    return (
-        not canvas._recompose_required
-        and not canvas.recompose_in_flight
-        and not canvas.has_pending_recompose_callback
+    return not canvas.has_pending_recompose_callback and not any(
+        owner._recompose_required or owner.recompose_in_flight
+        for owner in (canvas, canvas.results)
     )
 
 
@@ -13223,16 +13223,8 @@ async def test_library_media_complete_facets_commit_during_initial_recovery(
                         "#library-media-canvas", LibraryMediaCanvas
                     ).type_options
                     == (None, "ALL", "All", "all")
-                    and not screen.query_one(
-                        "#library-media-canvas", LibraryMediaCanvas
-                    )._recompose_required
+                    and _media_canvas_repainted(screen)
                     and not screen._library_pending_list_entry_focus
-                    and not screen.query_one(
-                        "#library-media-canvas", LibraryMediaCanvas
-                    ).recompose_in_flight
-                    and not screen.query_one(
-                        "#library-media-canvas", LibraryMediaCanvas
-                    ).has_pending_recompose_callback
                     and bool(screen.query("#library-media-type-filter"))
                 ),
                 message="Complete facets never reached the settled Media canvas.",
