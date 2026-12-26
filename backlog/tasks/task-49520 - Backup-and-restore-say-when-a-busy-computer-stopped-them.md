@@ -67,7 +67,7 @@ The helper, its limit and its checks are unchanged. There is no automatic retry 
 
 **Tests.** `test_slow_database_check.py` starts the real helper and gives it a limit it cannot meet. One test does that for every code path that checks a database in a review. The same sweep over a whole capture takes over five minutes, so it was run by hand and is not in the suite: all 28 paths outside the inventory report the timeout. On unchanged dev one of them, the speech store, did not. It now has a direct test.
 
-**Live check.** In the real app on a throwaway profile, a backup with slowed checks showed the new message, and the next one finished with a verified archive.
+**Live check.** In the real app on a throwaway profile, a backup with slowed checks showed the new message, and the next one finished with a verified archive. The recovered media list showed it too, and opening the list again worked.
 
 **Failures that are also on unchanged dev.** Of the backup, recovery, structure and backup screen tests run for this change, nine fail, and the same nine fail without it:
 

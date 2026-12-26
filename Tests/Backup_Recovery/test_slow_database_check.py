@@ -165,7 +165,11 @@ def test_a_key_check_the_helper_cannot_answer_says_it_could_not_check(
         (process.HelperTimeoutError(), "recovered_media", "database_check_timeout"),
         (process.HelperUnavailableError(), "restore", "backup_operation_failed"),
         (process.HelperProtocolError(), "restore", "backup_operation_failed"),
-        (RuntimeError("private_sqlite_helper_timeout"), "restore", "backup_operation_failed"),
+        (
+            RuntimeError("private_sqlite_helper_timeout"),
+            "restore",
+            "backup_operation_failed",
+        ),
         (TimeoutError(), "restore", "backup_operation_failed"),
     ],
 )
@@ -188,7 +192,9 @@ def test_a_slow_check_after_replacement_began_still_asks_for_recovery(tmp_path):
         service.close()
 
 
-@pytest.mark.parametrize("code", ["database_check_timeout", "replacement_check_timeout"])
+@pytest.mark.parametrize(
+    "code", ["database_check_timeout", "replacement_check_timeout"]
+)
 def test_the_command_line_says_that_the_computer_was_too_busy(
     tmp_path, monkeypatch, capsys, code
 ):
