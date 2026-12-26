@@ -185,12 +185,23 @@ class ResearchWorkspaceController:
                 catalog_generation=catalog_generation,
             )
         else:
+            # Deferred: this module stays off the workspace registry's import path.
+            from ..Workspaces.registry_service import WorkspaceRegistryServiceError
+
             try:
                 workspaces = await port.list_workspaces(include_archived=False)
-            except CapabilityUnavailableError as exc:
+            except (CapabilityUnavailableError, WorkspaceRegistryServiceError) as exc:
                 state = ResearchWorkspaceCatalogState(
                     data_source=data_source,
-                    recovery=exc.capability,
+                    recovery=exc.capability
+                    if isinstance(exc, CapabilityUnavailableError)
+                    else ResearchCapability(
+                        available=False,
+                        reason_code="local_storage_unavailable",
+                        user_message="Local workspace storage could not be read.",
+                        owner="local",
+                        recovery_action="Reopen Research to retry.",
+                    ),
                     context_revision=context_revision,
                     catalog_generation=catalog_generation,
                 )

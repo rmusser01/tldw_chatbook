@@ -10,6 +10,8 @@ import json
 from sqlite3 import IntegrityError
 from uuid import uuid4
 
+from loguru import logger
+
 from .chat_models import ResearchRetrievalSettings
 from .chat_service import MAX_ANSWER_BYTES
 from .contracts import ProcessingRoute, QualifiedWorkspaceRef, WorkspaceDataSource
@@ -126,7 +128,17 @@ class DeepResearchBridge:
             raise ResearchReturnMismatch(
                 "The saved Server run belongs to a different workspace launch"
             )
-        await asyncio.to_thread(self.overlay.remember_research_launch, target, context)
+        try:
+            await asyncio.to_thread(
+                self.overlay.remember_research_launch, target, context
+            )
+        except Exception as exc:
+            # The Server already holds the run. Failing here would invite a
+            # second launch; the return path works without this record.
+            logger.warning(
+                "Research launch was not remembered on this device ({})",
+                type(exc).__name__,
+            )
         return target
 
     @staticmethod

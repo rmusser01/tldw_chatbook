@@ -119,6 +119,8 @@ async def test_rejected_run_returns_render_catalog_and_retain_only_transient_cla
             assert screen.controller.selected_ref == (
                 restored if failure == "archived origin" else origin
             )
+            chip = screen.query_one("#workbench-header-status", Static)
+            assert str(chip.render()) == "Ready"
             assert store.has_pending(channel) is retryable
             assert port.reads == 1
             if failure == "archived origin":

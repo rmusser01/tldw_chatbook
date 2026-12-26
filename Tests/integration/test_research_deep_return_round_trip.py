@@ -107,6 +107,14 @@ async def test_server_launch_replays_and_validates_native_bundle_origin(tmp_path
         target = await resumed.launch_server(context)
         assert target == context.target("rs_exact")
         assert writes == [context.server_payload(), context.server_payload()]
+
+        def refuse(*_args):
+            raise OSError("disk full")
+
+        # The Server has the run, so a failed device note must not fail the launch.
+        _, forgetful = connect()
+        forgetful.overlay.remember_research_launch = refuse
+        assert await forgetful.launch_server(context) == target
         _, reopened = connect()
         preview = await reopened.preview_return(target)
         assert preview.report == "# Persisted report" and preview.source_count == 1

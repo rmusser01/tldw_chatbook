@@ -454,6 +454,8 @@ async def test_unavailable_server_stays_selected_with_recovery_and_no_local_fall
         status = _rendered_text(screen.query_one("#research-workspace-status", Static))
         assert "Server selected" in status
         assert "Recovery required" in status
+        chip = screen.query_one("#workbench-header-status", Static)
+        assert _rendered_text(chip) == "Unavailable"
         assert local.list_calls == local_calls_before_switch
         assert server.list_calls == 0
 

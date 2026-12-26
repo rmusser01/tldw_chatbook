@@ -261,7 +261,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                     id="research-studio-pane", classes="research-workspace-pane"
                 )
             yield Static(
-                "Foundation ready · Workspace service setup required · No operation active",
+                "Loading research workspaces…",
                 id="research-workspace-status",
                 markup=False,
             )
@@ -394,9 +394,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             if not studio.allow_leave() or not await chat.flush_pending_chat():
                 return
             async with self._quick_note_lock:
-                if not await self._flush_quick_note_before_owner_switch():
-                    return
-                if studio.allow_leave() and await chat.flush_pending_chat():
+                if await self._flush_note_then_chat(chat) and studio.allow_leave():
                     self._apply_data_source_switch(data_source)
         finally:
             self._quick_note_switch_running = False
@@ -728,12 +726,12 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             return
         if target_ref != section.editor_ref:
             async with self._quick_note_lock:
-                if not await self._flush_quick_note_before_owner_switch():
+                if not await (
+                    self._flush_note_then_chat(chat)
+                    if target_ref != chat.ref
+                    else self._flush_quick_note_before_owner_switch()
+                ):
                     return
-            if not self.controller.is_current_catalog_state(state):
-                return
-            if target_ref != chat.ref and not await chat.flush_pending_chat():
-                return
         if target_ref != studio.ref and not studio.allow_leave():
             return
         if not self.is_attached or not self.controller.is_current_catalog_state(state):
@@ -750,8 +748,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                 f"{state.data_source.value.title()} workspace catalog unavailable."
             )
             status.update(
-                f"Foundation ready · {state.data_source.value.title()} selected · "
-                "Recovery required"
+                f"{state.data_source.value.title()} selected · Recovery required"
             )
             self._set_overlay_ref(None)
             sources.clear_workspace(
@@ -770,8 +767,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                 f"No {state.data_source.value.title()} research workspaces."
             )
             status.update(
-                f"Foundation ready · {state.data_source.value.title()} catalog ready · "
-                "0 workspaces"
+                f"{state.data_source.value.title()} catalog ready · 0 workspaces"
             )
             self._set_overlay_ref(None)
             sources.clear_workspace(
@@ -802,7 +798,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
             f"{workspace.name} · {workspace.ref.data_source.value.title()}"
         )
         status.update(
-            f"Foundation ready · {state.data_source.value.title()} catalog ready · "
+            f"{state.data_source.value.title()} catalog ready · "
             f"{len(state.workspaces)} workspace(s)"
         )
         if self._pane_preferences_ref != workspace.ref:
@@ -1015,6 +1011,18 @@ class ResearchWorkspaceScreen(BaseAppScreen):
                         continue
                 return not quitting or not section.has_nonempty_dirty_draft
 
+    async def _flush_note_then_chat(self, chat: ResearchChatRegion) -> bool:
+        """Flush the note then Chat, again if the note changed while Chat saved."""
+
+        section = self.query_one(ResearchQuickNotesSection)
+        while await self._flush_quick_note_before_owner_switch():
+            draft = section._snapshot()
+            if not await chat.flush_pending_chat():
+                return False
+            if not section.has_nonempty_dirty_draft or section._snapshot() == draft:
+                return True
+        return False
+
     async def flush_pending_work(self) -> bool:
         """Flush before navigation."""
 
@@ -1023,9 +1031,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         if not studio.allow_leave() or not await chat.flush_pending_chat():
             return False
         async with self._quick_note_lock:
-            if not await self._flush_quick_note_before_owner_switch():
-                return False
-            return studio.allow_leave() and await chat.flush_pending_chat()
+            return await self._flush_note_then_chat(chat) and studio.allow_leave()
 
     async def _save_note_for_quit(self) -> bool:
         async with self._quick_note_lock:
@@ -1052,6 +1058,7 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         """Persist the Chat and Quick Note drafts or ask before discarding them."""
         studio = self.query_one(ResearchStudioRegion)
         chat = self.query_one(ResearchChatRegion)
+        note = self.query_one(ResearchQuickNotesSection)
         if not studio.allow_leave():
             return False
         asked = list(self.app.screen_stack)
@@ -1078,8 +1085,10 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         opened = [s for s in reversed(self.app.screen_stack) if s not in asked]
         if not await confirm_quit_screens(opened):
             return False
-        if chat_saved and (chat.has_dirty_draft or chat.blocks_quit):
-            # Typed or sent while the note was saving.
+        if (chat_saved and (chat.has_dirty_draft or chat.blocks_quit)) or (
+            note_saved and note.has_nonempty_dirty_draft
+        ):
+            # Typed or sent while the other one was saving.
             return await self.confirm_quit()
         if note_saved:
             return True

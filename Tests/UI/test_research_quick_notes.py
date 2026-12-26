@@ -6,7 +6,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Button, Input, Markdown, Static, TextArea
+from textual.widgets import Button, Input, Markdown, Select, Static, TextArea
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
 from tldw_chatbook.Research_Workspace import (
@@ -1061,3 +1061,95 @@ async def test_a_refused_message_link_is_never_reported_as_linked(monkeypatch):
         _, request = section.capture_save_request()
         assert len(request.message_ids) == 20
         assert "message-20" not in request.message_ids
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("way_out", ["leave", "server", "workspace", "quit"])
+async def test_note_text_typed_during_the_last_wait_is_saved(way_out, monkeypatch):
+    from tldw_chatbook.UI.Research_Workspace_Modules.chat_region import (
+        ResearchChatRegion,
+    )
+    from tldw_chatbook.UI.Research_Workspace_Modules.quick_notes_section import (
+        ResearchQuickNotesSection,
+    )
+    from tldw_chatbook.UI.Screens import research_workspace_screen as module
+
+    local, server = _MountedNotePort(LOCAL_REF), _MountedNotePort(SERVER_REF)
+    controller = ResearchWorkspaceController(
+        {WorkspaceDataSource.LOCAL: local, WorkspaceDataSource.SERVER: server}
+    )
+    screen = module.ResearchWorkspaceScreen(SimpleNamespace(), controller=controller)
+    app = _ResearchHarness(screen)
+    async with app.run_test(size=(160, 44)) as pilot:
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if controller.visible_note_page is not None:
+                break
+        section = screen.query_one(ResearchQuickNotesSection)
+        section.sync_note(local.row)
+        body = section.query_one("#research-quick-note-body", TextArea)
+        body.text = "one"
+
+        def type_more():
+            if len(local.saved) == 1:
+                body.text = "one two"
+
+        chat = screen.query_one(ResearchChatRegion)
+        flush, confirm = chat.flush_pending_chat, module.confirm_quit_screens
+
+        async def slow_chat(**kwargs):
+            type_more()
+            return await flush(**kwargs)
+
+        async def slow_dialogs(screens):
+            type_more()
+            return await confirm(screens)
+
+        if way_out == "quit":
+            app.NAVIGATION_FLUSH_TIMEOUT_SECONDS = 5
+            app._retain_unfinished_flush = lambda *_args: None
+            monkeypatch.setattr(module, "confirm_quit_screens", slow_dialogs)
+            assert await screen.confirm_quit() is True
+        else:
+            monkeypatch.setattr(chat, "flush_pending_chat", slow_chat)
+        if way_out == "leave":
+            assert await screen.flush_pending_work() is True
+        elif way_out == "server":
+            screen.query_one("#research-data-source-server", Button).press()
+            for _ in range(100):
+                await pilot.pause(0.02)
+                if controller.selected_ref != LOCAL_REF:
+                    break
+            assert controller.selected_ref != LOCAL_REF
+        elif way_out == "workspace":
+            other = QualifiedWorkspaceRef(WorkspaceDataSource.LOCAL, "other")
+            await screen._apply_catalog_state(
+                ResearchWorkspaceCatalogState(
+                    data_source=WorkspaceDataSource.LOCAL,
+                    context_revision=controller.context_revision,
+                    catalog_generation=controller.catalog_generation,
+                    workspaces=(ResearchWorkspaceSummary(ref=other, name="Other"),),
+                )
+            )
+            assert controller.selected_ref == other
+        assert [request.content for _ref, request in local.saved] == ["one", "one two"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("title", ["[TODO] plan", "fix [/b] tag"])
+async def test_note_titles_are_shown_literally_in_the_picker(title):
+    app = _StudioHarness()
+    async with app.run_test(size=(120, 44)) as pilot:
+        await pilot.pause()
+        from tldw_chatbook.UI.Research_Workspace_Modules.quick_notes_section import (
+            ResearchQuickNotesSection,
+        )
+
+        section = app.screen.query_one(ResearchQuickNotesSection)
+        section.sync_page(
+            BoundedPageResult(items=(replace(note(), title=title),), limit=20, total=1)
+        )
+        picker = section.query_one("#research-quick-note-list", Select)
+        picker.value = "note-1"
+        await pilot.pause()
+        assert str(picker.query_one("#label", Static).render()) == title

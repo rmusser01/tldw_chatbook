@@ -134,7 +134,8 @@ async def test_production_hierarchy_paints_contained_workspace_frames(
         assert "Research Workspace" in painted
         assert "Workspace data:" in painted
         assert "Processing:" in painted
-        assert "Foundation ready" in painted
+        assert "Local selected · Recovery required" in painted
+        assert "Setup required" not in painted
         assert "Restart after local storage is available." in painted
         for pane_id in visible_panes:
             pane = screen.query_one(f"#research-{pane_id}-pane")
