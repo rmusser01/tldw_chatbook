@@ -948,6 +948,15 @@ def _normalize_responses_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
             if isinstance(incomplete_details, Mapping)
             else None
         )
+        if reason == "max_output_tokens" and not has_usable_text and not tool_calls:
+            raise ChatProviderError(
+                provider="qwencloud",
+                message=(
+                    "QwenCloud reached the max-tokens limit before writing a reply. "
+                    "Raise Max tokens and try again."
+                ),
+                status_code=400,
+            )
         if reason != "max_output_tokens" or not has_usable_text or tool_calls:
             raise _provider_error("QwenCloud returned an incomplete response.")
         finish_reason = "length"
@@ -1021,8 +1030,6 @@ def _normalize_chat_completions_payload(
             tool_calls.append(normalized_call)
 
     has_usable_text = isinstance(content, str) and bool(content.strip())
-    if not has_usable_text and not tool_calls:
-        raise _provider_error("QwenCloud returned no usable response content.")
     raw_finish_reason = choice.get("finish_reason")
     if not isinstance(raw_finish_reason, str) or raw_finish_reason not in {
         "stop",
@@ -1030,6 +1037,17 @@ def _normalize_chat_completions_payload(
         "tool_calls",
     }:
         raise _provider_error("QwenCloud returned an invalid completion finish reason.")
+    if raw_finish_reason == "length" and not has_usable_text and not tool_calls:
+        raise ChatProviderError(
+            provider="qwencloud",
+            message=(
+                "QwenCloud reached the max-tokens limit before writing a reply. "
+                "Raise Max tokens and try again."
+            ),
+            status_code=400,
+        )
+    if not has_usable_text and not tool_calls:
+        raise _provider_error("QwenCloud returned no usable response content.")
     if bool(tool_calls) != (raw_finish_reason == "tool_calls"):
         raise _provider_error(
             "QwenCloud returned an inconsistent completion finish reason."

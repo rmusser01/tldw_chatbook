@@ -1344,7 +1344,7 @@ def reconstruct_provider_gateway_kwargs(
         kwargs["api_base_url"] = base_url
         kwargs["api_key_resolved"] = True
     elif execution_key in {"qwencloud", "deepseek"}:
-        kwargs["api_mode"] = getattr(resolution, "api_mode")
+        kwargs["api_mode"] = kwargs.get("api_mode") or getattr(resolution, "api_mode")
         kwargs["api_base_url"] = base_url
     elif execution_key in (_ENGINE_EXECUTION_KEYS - CUSTOM_OPENAI_EXECUTION_KEYS):
         kwargs["api_base_url"] = base_url

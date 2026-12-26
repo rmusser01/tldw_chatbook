@@ -74,6 +74,15 @@ class OpenRouterFinishPolicy:
                 raise HostedChatProtocolError(
                     "OpenRouter finish state is inconsistent."
                 )
+        elif finish_reason == "length" and not has_text and not has_calls:
+            raise ChatProviderError(
+                provider="openrouter",
+                message=(
+                    "OpenRouter reached the max-tokens limit before writing a reply. "
+                    "Raise Max tokens and try again."
+                ),
+                status_code=400,
+            )
         elif has_calls or not has_text:
             raise HostedChatProtocolError("OpenRouter finish state is inconsistent.")
         return finish_reason  # type: ignore[return-value]

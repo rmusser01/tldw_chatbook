@@ -105,6 +105,15 @@ class ZAIFinishPolicy:
         if finish_reason == "tool_calls":
             if not has_calls:
                 raise HostedChatProtocolError("Z.ai finish state is inconsistent.")
+        elif finish_reason == "length" and not has_text and not has_calls:
+            raise ChatProviderError(
+                provider="zai",
+                message=(
+                    "Z.ai reached the max-tokens limit before writing a reply. "
+                    "Raise Max tokens and try again."
+                ),
+                status_code=400,
+            )
         elif has_calls or not has_text:
             raise HostedChatProtocolError("Z.ai finish state is inconsistent.")
         return cast(str, finish_reason)
@@ -300,11 +309,16 @@ def build_zai_chat_payload(
     active_tool_run = validated_tools is not None or bool(provider_continuations)
     _apply_continuations(messages, provider_continuations, resolution)
 
+    thinking_config: dict[str, Any] = (
+        {"type": "disabled"}
+        if reasoning_effort == "none"
+        else {"type": "enabled", "clear_thinking": not active_tool_run}
+    )
     payload: dict[str, Any] = {
         "model": resolution.model,
         "messages": messages,
         "stream": stream,
-        "thinking": {"type": "enabled", "clear_thinking": not active_tool_run},
+        "thinking": thinking_config,
     }
     for key, value in (
         ("do_sample", do_sample),
@@ -414,9 +428,11 @@ def chat_with_zai(
     request_timeout: float | None = None,
     request_retries: int | None = None,
     request_retry_delay: float | None = None,
+    seed: int | None = None,
+    n: int | None = None,
 ) -> dict[str, Any] | ZAIStream:
     """Send one Z.ai Chat-Completions request through the hosted boundary."""
-    del custom_prompt_arg
+    del custom_prompt_arg, seed, n
     resolution = resolve_zai_request(
         explicit_api_key=api_key,
         explicit_base_url=api_base_url,

@@ -692,7 +692,7 @@ class TestProviderRequestPayloads:
 
         assert captured["url"] == "https://api.openai.test/v1/chat/completions"
         assert captured["json"]["model"] == "gpt-5.6-terra"
-        assert captured["json"]["reasoning_effort"] == "none"
+        assert "reasoning_effort" not in captured["json"]
         assert captured["json"]["max_completion_tokens"] == 512
         assert "max_tokens" not in captured["json"]
         assert "max_output_tokens" not in captured["json"]

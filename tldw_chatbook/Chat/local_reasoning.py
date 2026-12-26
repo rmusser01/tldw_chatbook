@@ -267,6 +267,21 @@ def supports_local_reasoning(provider: str, model: str) -> bool:
     return provider.lower() in _LOCAL_FAMILIES and bool(model.strip())
 
 
+def supports_structured_local_thinking(provider: str, model: str) -> bool:
+    """Recognize local and custom OpenAI-compatible transports for structured reasoning capture."""
+    if not model.strip():
+        return False
+    if supports_local_reasoning(provider, model):
+        return True
+    from .console_provider_support import CUSTOM_OPENAI_EXECUTION_KEYS
+
+    provider_lower = provider.lower()
+    return (
+        provider_lower in {"mlx_lm", "local_mlx_lm"}
+        or provider_lower in CUSTOM_OPENAI_EXECUTION_KEYS
+    )
+
+
 def project_agent_history_for_count(
     messages: Sequence[Mapping[str, Any]],
     provider: str,

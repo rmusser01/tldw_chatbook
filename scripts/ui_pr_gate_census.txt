@@ -770,7 +770,7 @@ Tests/UI/test_settings_advanced_disclosures.py::test_context_window_title_says_w
 Tests/UI/test_screen_navigation.py::test_action_show_workbench_help_filters_bindings_by_check_action
 Tests/UI/test_settings_console_fallback_rows.py::test_a_hand_edited_choice_with_no_option_reads_saved_and_names_its_value
 Tests/UI/test_settings_advanced_disclosures.py::test_add_to_model_list_that_adds_nothing_reports_on_its_line_only[nothing-selected]
-Tests/UI/test_settings_advanced_disclosures.py::test_context_window_title_says_what_chat_settings_says[gpt-5.6-terra]
+Tests/UI/test_settings_advanced_disclosures.py::test_context_window_title_says_what_chat_settings_says[gpt-9-unlisted]
 # Post-rebase round 1, finding 1: leaving Settings waits for a snapshot Save still writing (15 s).
 Tests/UI/test_app_quit_under_modal.py::test_leaving_settings_waits_for_a_snapshot_save_in_flight
 # TASK-33001.15 (ledger R18): a Settings model save writes a key copied from legacy [API] into the provider table (~6 s, private profile).

@@ -2412,8 +2412,10 @@ def chat_with_custom_openai_2(
     frequency_penalty: Optional[float] = None,
     logprobs: Optional[bool] = None,
     top_logprobs: Optional[int] = None,
-    # This custom API 2 map is missing top_k, min_p, max_p (top_p) compared to custom 1.
-    # Assuming it doesn't support them or they are set server-side.
+    topp: Optional[float] = None,
+    maxp: Optional[float] = None,
+    minp: Optional[float] = None,
+    topk: Optional[int] = None,
     api_base_url: Optional[str] = None,
     reasoning_effort: Optional[str] = None,
     thinking_budget_tokens: Optional[int] = None,
@@ -2532,12 +2534,15 @@ def chat_with_custom_openai_2(
         tool_choice if tool_choice is not None else cfg.get("tool_choice")
     )
 
-    # Parameters from custom-openai-api-1 that are NOT in custom-openai-api-2's map:
-    # maxp (top_p), minp, topk. These will be None if not in map and passed to generic server.
-    # Check config for these too, in case they are set there for this specific custom API.
-    current_top_p = cfg.get("top_p", cfg.get("maxp"))
-    current_top_k = cfg.get("top_k", cfg.get("topk"))
-    current_min_p = cfg.get("min_p", cfg.get("minp"))
+    # Match custom-openai-api's top_p/min_p/top_k handling for custom-openai-api-2.
+    explicit_top_p = topp if topp is not None else maxp
+    current_top_p = (
+        explicit_top_p
+        if explicit_top_p is not None
+        else cfg.get("top_p", cfg.get("maxp"))
+    )
+    current_top_k = topk if topk is not None else cfg.get("top_k", cfg.get("topk"))
+    current_min_p = minp if minp is not None else cfg.get("min_p", cfg.get("minp"))
 
     timeout = int(cfg.get("api_timeout", 120))
     # Original code referenced 'custom_openai_2_api' for retry config for this one.

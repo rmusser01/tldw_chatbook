@@ -334,6 +334,7 @@ def _anthropic_thinking_config(
     thinking_effort: object,
     thinking_budget_tokens: object,
     max_tokens: int,
+    explicit_max_tokens: bool = True,
 ) -> tuple[dict[str, object] | None, dict[str, object] | None, int]:
     """Map Anthropic thinking settings to thinking and output configuration."""
     effort = str(thinking_effort or "").strip().lower()
@@ -366,11 +367,13 @@ def _anthropic_thinking_config(
                 model,
             )
         if effort in _ANTHROPIC_SONNET_5_EFFORTS:
-            return None, {"effort": effort}, max_tokens
+            final_max = max_tokens if explicit_max_tokens else max(max_tokens, 16384)
+            return None, {"effort": effort}, final_max
         return None, None, max_tokens
     if _anthropic_uses_adaptive_thinking(model):
         if effort:
-            return {"type": "adaptive"}, {"effort": effort}, max_tokens
+            final_max = max_tokens if explicit_max_tokens else max(max_tokens, 16384)
+            return {"type": "adaptive"}, {"effort": effort}, final_max
         if budget is not None:
             logger.warning(
                 "Anthropic: ignoring fixed thinking budget for adaptive-thinking model {}",
@@ -769,7 +772,7 @@ def chat_with_openai(
             payload["reasoning"] = reasoning_options
         if _is_present_setting(verbosity):
             payload.setdefault("text", {})["verbosity"] = str(verbosity).strip().lower()
-    elif is_gpt_5_6_model or luna_native_functions:
+    elif (is_gpt_5_6_model and normalized_reasoning_effort is not None) or luna_native_functions:
         payload["reasoning_effort"] = normalized_reasoning_effort or "none"
 
     # Then conditionally add tool_choice:
@@ -1628,6 +1631,7 @@ def chat_with_anthropic(
         thinking_effort=thinking_effort,
         thinking_budget_tokens=thinking_budget_tokens,
         max_tokens=current_max_tokens,
+        explicit_max_tokens=max_tokens is not None,
     )
 
     anthropic_messages = []
@@ -3622,6 +3626,9 @@ def chat_with_google(
     tools: Optional[List[Dict[str, Any]]] = None,  # Gemini 'tools' config
     custom_prompt_arg: Optional[str] = None,
     api_base_url: Optional[str] = None,
+    reasoning_effort: Optional[str] = None,
+    thinking_effort: Optional[str] = None,
+    thinking_budget_tokens: Optional[int] = None,
 ):
     start_time = time.time()
     loaded_config_data = get_runtime_config_snapshot().values.get("api_settings", {})
@@ -3826,6 +3833,13 @@ def chat_with_google(
         generation_config["candidateCount"] = candidate_count
     if response_format and response_format.get("type") == "json_object":
         generation_config["responseMimeType"] = "application/json"
+    from tldw_chatbook.LLM_Calls.google_thinking import build_google_thinking_config
+    thinking_cfg = build_google_thinking_config(
+        model=current_model, reasoning_effort=reasoning_effort,
+        thinking_effort=thinking_effort, thinking_budget_tokens=thinking_budget_tokens,
+    )
+    if thinking_cfg is not None:
+        generation_config["thinkingConfig"] = thinking_cfg
 
     payload = {"contents": gemini_contents}
     if generation_config:
@@ -3996,11 +4010,15 @@ def chat_with_google(
                                 if candidates:
                                     candidate = candidates[0]
                                     chunk_text = ""
+                                    chunk_reasoning = ""
                                     chunk_tool_calls = []
                                     if candidate.get("content", {}).get("parts", []):
                                         for part in candidate["content"]["parts"]:
-                                            if "text" in part:
-                                                chunk_text += part.get("text", "")
+                                            if isinstance(part, dict) and "text" in part:
+                                                if part.get("thought"):
+                                                    chunk_reasoning += part.get("text", "")
+                                                else:
+                                                    chunk_text += part.get("text", "")
                                             if (
                                                 isinstance(part, dict)
                                                 and "functionCall" in part
@@ -4058,6 +4076,8 @@ def chat_with_google(
                                             raw_finish_reason, raw_finish_reason.lower()
                                         )
                                     delta_payload_for_choice = {}
+                                    if chunk_reasoning:
+                                        delta_payload_for_choice["reasoning_content"] = chunk_reasoning
                                     if chunk_text:
                                         delta_payload_for_choice["content"] = chunk_text
                                     if chunk_tool_calls:
@@ -4120,6 +4140,7 @@ def chat_with_google(
             response_data = response.json()
             logger.debug("Google Gemini: Non-streaming request successful.")
             assistant_content = ""
+            assistant_reasoning = ""
             finish_reason = "unknown"
             tool_calls = None
 
@@ -4128,8 +4149,11 @@ def chat_with_google(
                 if candidate.get("content", {}).get("parts"):
                     parts = candidate["content"]["parts"]
                     for part in parts:
-                        if "text" in part:
-                            assistant_content += part.get("text", "")
+                        if isinstance(part, dict) and "text" in part:
+                            if part.get("thought"):
+                                assistant_reasoning += part.get("text", "")
+                            else:
+                                assistant_content += part.get("text", "")
                         if "functionCall" in part:
                             fc = part.get("functionCall")
                             if not isinstance(fc, dict):
@@ -4181,6 +4205,8 @@ def chat_with_google(
                 "role": "assistant",
                 "content": assistant_content.strip(),
             }
+            if assistant_reasoning:
+                message_content["reasoning_content"] = assistant_reasoning
             if tool_calls:
                 message_content["tool_calls"] = tool_calls
                 if not assistant_content.strip():
@@ -4620,9 +4646,7 @@ def chat_with_huggingface(
     if seed is not None:
         payload["seed"] = seed
     if stop is not None:
-        payload["stop_sequences"] = (
-            stop if isinstance(stop, list) else [stop]
-        )  # TGI often uses stop_sequences
+        payload["stop"] = stop if isinstance(stop, list) else [stop]
     if response_format is not None:
         payload["response_format"] = response_format  # For OpenAI compatible JSON mode
 

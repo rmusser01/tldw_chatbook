@@ -9883,6 +9883,7 @@ class LibraryMediaController:
             streaming=False,
             minp=resolution.min_p,
             topp=resolution.top_p,
+            maxp=resolution.top_p,
             model=resolution.model,
             max_tokens=resolution.max_tokens,
             api_key_resolved=True,
