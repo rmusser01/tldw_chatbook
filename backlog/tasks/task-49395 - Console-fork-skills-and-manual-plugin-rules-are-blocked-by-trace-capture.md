@@ -1,8 +1,9 @@
 ---
 id: TASK-49395
 title: 'Console: fork skills and manual plugin rules are blocked by trace capture'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-26 00:23'
 labels:
   - console
@@ -26,3 +27,11 @@ Found while working on TASK-49393.
 - [ ] #3 The next message in the same chat is answered and captured too
 - [ ] #4 Whether a plugin command can be sent from the composer is established, and it is answered and captured if so
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reproduce in the harness: own and plugin fork skills, manual rules with and without text, plugin commands; two rounds with a plain message between, both lanes.
+2. Keep the user row's ids where `_substitute_skills` and `_legacy_native_substitution` rebuild it.
+3. Establish in the real app whether `/plugin:command` can be sent from the composer.
+<!-- SECTION:PLAN:END -->

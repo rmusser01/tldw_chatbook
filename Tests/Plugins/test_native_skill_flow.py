@@ -1,5 +1,7 @@
 """Native package behavior through the production Console skill path."""
 
+from contextlib import asynccontextmanager
+
 import pytest
 from Tests.Chat.console_controller_factory import bind_app
 
@@ -89,20 +91,15 @@ async def test_native_plugin_reaches_actual_console_provider_payload(
         await service.aclose()
 
 
-@managed_runtime
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("agent_lane", "pii"), [(True, False), (False, True)], ids=["agent", "direct-pii"]
-)
-async def test_plugin_skill_mentions_are_sent_and_captured(
-    tmp_path, monkeypatch, native_package, agent_lane, pii
+@asynccontextmanager
+async def _captured_plugin_console(
+    tmp_path, monkeypatch, package, selection, *, agent_lane, pii=False
 ):
-    """TASK-49393: a plugin skill's attributed text keeps its message's saved owner.
+    """A Console with one enabled plugin, whose ``say`` sends and checks a message.
 
     Real controller, agent bridge, gateway, trace factory and plugin service;
-    only provider HTTP is faked. Before the fix the send stopped at "Trace
-    capture blocked" (``trace_owner_unavailable``). The direct lane sends the
-    frozen request itself, so its trace also needs the text as a plain ``str``.
+    only provider HTTP is faked. ``say`` returns the messages that reached the
+    provider and the messages its captured call holds.
     """
     from Tests.Chat.console_controller_factory import update_app
     from Tests.Chat.test_console_project_instruction_traces import _project_console
@@ -113,7 +110,6 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
     from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
     from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
 
-    body = "Check the change and explain actionable findings."
     # NOTES.md: no project instructions, so the user's row is the request's last.
     async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
         service = PluginService(
@@ -125,7 +121,7 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
         try:
             await service.bootstrap("test passphrase")
             review = await service.review_install(
-                native_package(), selection=("skill:review",), workspace_id=None
+                package, selection=selection, workspace_id=None
             )
             await service.commit(review, review.operation_id)
             trust = await service.review_trust(review.installation_id)
@@ -134,7 +130,7 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
                 review.installation_id, workspace_id=None, intent="enabled"
             )
             await service.commit(enable, enable.operation_id)
-            name = service.capture_maximum(None)["available_skills"][0]["name"]
+            app.alias = review.alias
             local = LocalSkillsService(
                 store_dir=tmp_path / "skills", plugin_service=service
             )
@@ -148,9 +144,27 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
                 monkeypatch.setattr(
                     app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
                 )
-            for number, draft in enumerate(
-                (f"${name} this change", f"please use ${name} here"), start=1
-            ):
+
+            def answered(result):
+                assert not app.reservation_errors
+                assert result.accepted, result.visible_copy
+                run = app.controller.run_state
+                assert run.status.value == "completed", run.visible_copy
+                saved = [
+                    row
+                    for row in app.store.messages_for_session(app.session.id)
+                    if row.role is ConsoleMessageRole.USER
+                ][-1]
+                call = ConsoleTraceNativeReader(app.db).read_calls(
+                    saved.persisted_message_id
+                )[-1]
+                return (
+                    app.http_payloads[-1]["messages"],
+                    call.capture.request["messages_payload"],
+                    saved,
+                )
+
+            async def say(draft, **options):
                 app.controller.set_next_trace_privacy(
                     app.session.id,
                     capture_enabled=True,
@@ -159,28 +173,294 @@ async def test_plugin_skill_mentions_are_sent_and_captured(
                         app.session.id
                     ).policy_revision,
                 )
-                result = await app.controller.submit_draft(
-                    draft, session_id=app.session.id
+                count = len(app.http_payloads)
+                sent, captured, saved = answered(
+                    await app.controller.submit_draft(
+                        draft, session_id=app.session.id, **options
+                    )
                 )
-                assert not app.reservation_errors
-                assert result.accepted, result.visible_copy
-                run = app.controller.run_state
-                assert run.status.value == "completed", run.visible_copy
-                assert len(app.http_payloads) == number
-                sent = app.http_payloads[-1]["messages"][-1]
-                assert sent["role"] == "user" and body in sent["content"]
-                saved = [
-                    row
-                    for row in app.store.messages_for_session(app.session.id)
-                    if row.role is ConsoleMessageRole.USER
-                ][-1]
+                assert len(app.http_payloads) == count + 1
                 assert saved.content == draft
-                (call,) = ConsoleTraceNativeReader(app.db).read_calls(
-                    saved.persisted_message_id
-                )
-                assert body in repr(call.capture.request["messages_payload"][-1])
+                return sent, captured
+
+            app.say, app.answered = say, answered
+            yield app
         finally:
             await service.aclose()
+
+
+_LANES = pytest.mark.parametrize(
+    ("agent_lane", "pii"), [(True, False), (False, True)], ids=["agent", "direct-pii"]
+)
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@_LANES
+async def test_plugin_skill_mentions_are_sent_and_captured(
+    tmp_path, monkeypatch, native_package, agent_lane, pii
+):
+    """TASK-49393: a plugin skill's attributed text keeps its message's saved owner.
+
+    Before the fix the send stopped at "Trace capture blocked"
+    (``trace_owner_unavailable``). The direct lane sends the frozen request
+    itself, so its trace also needs the text as a plain ``str``.
+    """
+    body = "Check the change and explain actionable findings."
+    async with _captured_plugin_console(
+        tmp_path,
+        monkeypatch,
+        native_package(),
+        ("skill:review",),
+        agent_lane=agent_lane,
+        pii=pii,
+    ) as app:
+        name = f"{app.alias}:review"
+        for draft in (f"${name} this change", f"please use ${name} here"):
+            sent, captured = await app.say(draft)
+            assert sent[-1]["role"] == "user" and body in sent[-1]["content"]
+            assert body in repr(captured[-1])
+
+
+def _rule_package(native_package):
+    package = native_package(
+        extension={
+            "version": 1,
+            "rules": ["always.md", "hand.md"],
+            "commands": ["check.md"],
+        }
+    )
+    (package / "always.md").write_text(
+        "---\nname: style\nmode: always\n---\nALWAYS_RULE_BODY"
+    )
+    (package / "hand.md").write_text(
+        "---\nname: hand\nmode: manual\n---\nMANUAL_RULE_BODY"
+    )
+    (package / "check.md").write_text(
+        "---\nname: check\ndescription: Check\n---\nCOMMAND_BODY"
+    )
+    return package
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@_LANES
+async def test_an_always_on_rule_is_sent_and_captured_with_every_message(
+    tmp_path, monkeypatch, native_package, agent_lane, pii
+):
+    """TASK-49394: the rule left no trace of its own, so message two was refused."""
+    async with _captured_plugin_console(
+        tmp_path,
+        monkeypatch,
+        _rule_package(native_package),
+        ("rule:style", "rule:hand"),
+        agent_lane=agent_lane,
+        pii=pii,
+    ) as app:
+        # A dictionary may rewrite the user's words, never the rule's.
+        app.controller._chat_dictionary_applier = lambda _conversation, text, *_: (
+            text.replace("teh", "the")
+        )
+        for draft, typed in (
+            ("plain one", "plain one"),
+            ("fix teh second", "fix the second"),
+            (f"@{app.alias}:hand mind teh third", "mind the third"),
+            ("plain four", "plain four"),
+        ):
+            for messages in await app.say(draft):
+                text = str(messages)
+                order = ["ALWAYS_RULE_BODY", typed]
+                if draft.startswith("@"):
+                    order.insert(1, "MANUAL_RULE_BODY")
+                assert [text.count(part) for part in order] == [1] * len(order)
+                assert order == sorted(order, key=text.index)
+                assert ("MANUAL_RULE_BODY" in text) == draft.startswith("@")
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@_LANES
+@pytest.mark.parametrize(
+    ("draft", "body"),
+    [
+        ("@{alias}:hand", "MANUAL_RULE_BODY"),
+        ("@{alias}:hand with text", "MANUAL_RULE_BODY"),
+        ("/{alias}:check", "COMMAND_BODY"),
+        ("${alias}:command:check {{}}", "COMMAND_BODY"),
+    ],
+    ids=["rule", "rule-text", "command", "typed-command"],
+)
+async def test_manual_plugin_material_is_sent_and_captured(
+    tmp_path, monkeypatch, native_package, agent_lane, pii, draft, body
+):
+    """TASK-49395: the rebuilt row had lost its message's saved owner."""
+    async with _captured_plugin_console(
+        tmp_path,
+        monkeypatch,
+        _rule_package(native_package),
+        ("rule:hand", "command:check"),
+        agent_lane=agent_lane,
+        pii=pii,
+    ) as app:
+        draft = draft.format(alias=app.alias)
+        for number in (1, 2):
+            for messages in await app.say(draft):
+                assert body in str(messages[-1]["content"])
+                assert ("with text" in str(messages[-1])) == ("with text" in draft)
+            for messages in await app.say(f"plain {number}"):
+                assert body not in str(messages)
+                assert f"plain {number}" in str(messages[-1])
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@_LANES
+async def test_a_fork_skill_is_sent_and_captured(
+    tmp_path, monkeypatch, native_package, agent_lane, pii
+):
+    """TASK-49395: a fork skill sends its own text without the chat's history.
+
+    ``test_an_own_fork_skill_is_sent_and_captured`` covers the user's own skill.
+    """
+    package = native_package()
+    skill = package / "skills/review/SKILL.md"
+    skill.write_text(
+        '---\nname: review\ndescription: Review\nmetadata:\n  context: "fork"\n'
+        "---\nFORK_BODY"
+    )
+    async with _captured_plugin_console(
+        tmp_path,
+        monkeypatch,
+        package,
+        ("skill:review",),
+        agent_lane=agent_lane,
+        pii=pii,
+    ) as app:
+        name = f"{app.alias}:review"
+        for number, draft in enumerate(
+            (f"${name} first", "plain one", f"${name} again", f"${name} more", "plain two")
+        ):
+            for messages in await app.say(draft):
+                turns = [row for row in messages if row["role"] != "system"]
+                if draft.startswith("$"):
+                    assert len(turns) == 1 and "FORK_BODY" in str(turns[0])
+                else:
+                    assert len(turns) == 2 * number + 1
+                    assert "FORK_BODY" not in str(messages)
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@_LANES
+@pytest.mark.parametrize("draft", ["what is this?", ""], ids=["text", "image-only"])
+async def test_an_always_on_rule_goes_with_an_image(
+    tmp_path, monkeypatch, native_package, agent_lane, pii, draft
+):
+    """TASK-49394: an image message's content is a list; the rule leads its text.
+
+    The harness's chat has a project folder, where an agent run could send no
+    image at all: it was given the frozen content and could not copy it.
+    """
+    from Tests.Chat.test_console_chat_controller import (
+        _patch_capability,
+        _pending_image,
+    )
+
+    _patch_capability(monkeypatch, "is_vision_capable", lambda *_: True)
+    async with _captured_plugin_console(
+        tmp_path,
+        monkeypatch,
+        _rule_package(native_package),
+        ("rule:style",),
+        agent_lane=agent_lane,
+        pii=pii,
+    ) as app:
+        app.store.set_pending_attachment(app.session.id, _pending_image())
+        for messages in await app.say(draft):
+            text, image = messages[-1]["content"]
+            assert "ALWAYS_RULE_BODY" in str(text) and draft in str(text)
+            assert image["type"] == "image_url"
+        for messages in await app.say("plain two"):
+            assert str(messages).count("ALWAYS_RULE_BODY") == 1
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@_LANES
+@pytest.mark.parametrize(
+    ("material", "action"),
+    [
+        ("always", "regenerate"),
+        ("always", "continue"),
+        ("manual", "edit"),
+        ("manual", "resend"),
+        ("fork", "continue"),
+    ],
+)
+async def test_plugin_material_is_captured_when_a_message_is_replayed(
+    tmp_path, monkeypatch, native_package, agent_lane, pii, action, material
+):
+    """TASK-49394, TASK-49395: the actions rebuild the message as a send does."""
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
+    package = _rule_package(native_package)
+    (package / "skills/review/SKILL.md").write_text(
+        '---\nname: review\ndescription: Review\nmetadata:\n  context: "fork"\n'
+        "---\nFORK_BODY"
+    )
+    component, start, body = {
+        "always": ("rule:style", "", "ALWAYS_RULE_BODY"),
+        "manual": ("rule:hand", "@{}:hand ", "MANUAL_RULE_BODY"),
+        "fork": ("skill:review", "${}:review ", "FORK_BODY"),
+    }[material]
+    async with _captured_plugin_console(
+        tmp_path,
+        monkeypatch,
+        package,
+        (component,),
+        agent_lane=agent_lane,
+        pii=pii,
+    ) as app:
+        start = start.format(app.alias)
+        await app.say("plain one")
+        await app.say(start + "two")
+        rows = app.store.messages_for_session(app.session.id)
+        user = [row for row in rows if row.role is ConsoleMessageRole.USER][-1]
+        reply = [row for row in rows if row.role is ConsoleMessageRole.ASSISTANT][-1]
+        if action == "regenerate":
+            result = await app.controller.regenerate_message(reply.id)
+        elif action == "edit":
+            result = await app.controller.edit_and_resend_message(
+                user.id, start + "edited"
+            )
+        elif action == "continue":
+            result = await app.controller.continue_from_message(reply.id)
+        else:
+            app.store.delete_message(reply.id)
+            result = await resend_turn(app.controller, user.id)
+        for messages in app.answered(result)[:2]:
+            # Continue asks with its own instruction, not the user's message.
+            expected = action != "continue" or material == "always"
+            assert str(messages).count(body) == expected
+        for messages in await app.say("plain three"):
+            assert str(messages).count(body) == (material == "always")
+
+
+def test_a_prompt_mixin_keeps_plugin_attribution():
+    """A rule is part of the user's row now, so mix-ins must carry its origin."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.agent_models import PluginContextText
+    from tldw_chatbook.Chat.console_prompt_mixins import compose_mixin_content
+    from tldw_chatbook.Plugins.context import instruction_block
+
+    item = SimpleNamespace(definition=SimpleNamespace(body="MIXIN", placement="before"))
+    rule = instruction_block("install", "rule:style", "revision", "RULE")
+    composed = compose_mixin_content(rule, SimpleNamespace(items=(item,)))
+    assert composed == "MIXIN\n\n" + rule
+    assert isinstance(composed, PluginContextText)
+    assert composed.checked_origins() == rule.checked_origins()
 
 
 @pytest.mark.asyncio

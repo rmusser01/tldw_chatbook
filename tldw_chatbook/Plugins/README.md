@@ -657,7 +657,10 @@ new selection or enablement takes effect on a later run.
 Manual commands and rules use `alias:command:id` and `alias:rule:id`. Commands
 accept a strict JSON object containing exactly their declared named string arguments.
 Arguments remain separate literal user context; nested mentions are never expanded.
-Always rules have stable installation/component ordering. Complete instruction
+Always rules have stable installation/component ordering. A rule goes at the front of
+the user's own message, not in a message of its own: rules are renewed with every send
+and never saved, and trace capture refuses a request whose earlier message is gone
+(TASK-49394). Complete instruction
 blocks remain attributed untrusted user context, with the existing 8/32 KiB limits.
 
 `review_configuration` also accepts `tool_references={component_id: {label:

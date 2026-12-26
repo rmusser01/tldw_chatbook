@@ -1,8 +1,9 @@
 ---
 id: TASK-49394
 title: 'Console: an always-on plugin rule blocks the second message of a chat under trace capture'
-status: To Do
-assignee: []
+status: In Progress
+assignee:
+  - '@claude'
 created_date: '2026-12-26 00:23'
 labels:
   - console
@@ -24,3 +25,11 @@ Found while working on TASK-49393.
 - [ ] #1 With capture on and an always-on plugin rule enabled, several messages in one chat are answered and captured
 - [ ] #2 A test drives at least two messages with the real plugin service and trace factory, and fails on the old code
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Extend the TASK-49393 harness: an always-on rule, several messages, both lanes, asserting on the sent and the captured call.
+2. Join the rule to the user's own row after the text transforms, so it is that saved message's text transform, as a skill's text is. No new trace component: the row then has nothing to vanish.
+3. Cover image messages, prompt mix-ins and the replay actions.
+<!-- SECTION:PLAN:END -->

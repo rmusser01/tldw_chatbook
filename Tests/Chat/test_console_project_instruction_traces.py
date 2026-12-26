@@ -690,6 +690,133 @@ async def test_plugin_attributed_text_keeps_its_saved_owner(
         assert rows[-1]["content"] == "RENDERED_SKILL"
 
 
+async def _say_and_read_capture(app, draft):
+    """Send ``draft``; return the messages the provider got and the trace holds."""
+    result = await app.controller.submit_draft(draft, session_id=app.session.id)
+    assert not app.reservation_errors
+    run = app.controller.run_state
+    assert run.status.value == "completed", (draft, run.visible_copy)
+    saved = app.store.get_message(result.user_message_id)
+    assert saved.content == draft
+    (call,) = ConsoleTraceNativeReader(app.db).read_calls(saved.persisted_message_id)
+    return app.http_payloads[-1]["messages"], call.capture.request["messages_payload"]
+
+
+@pytest.mark.parametrize("agent_lane", [True, False], ids=["agent", "direct"])
+async def test_plugin_rules_are_captured_with_the_users_message(
+    tmp_path, monkeypatch, agent_lane
+):
+    """TASK-49394, TASK-49395 where the plugin service cannot run (macOS only).
+
+    A stand-in hands out the rule texts; the code that places them is real.
+    ``Tests/Plugins/test_native_skill_flow.py`` covers the real service.
+    """
+    from tldw_chatbook.Agents.agent_models import PluginContextText
+
+    class Plugins:
+        async def admit(self, maximum, _run_id):
+            return maximum
+
+        async def execute_skill(self, _name, **_options):
+            return {"rendered_prompt": PluginContextText("MANUAL_RULE_BODY", ())}
+
+        async def render_rules(self, _entries):
+            body = PluginContextText("ALWAYS_RULE_BODY", ())
+            return ({"role": "user", "content": body},)
+
+        async def check_entries(self, _entries):
+            return None
+
+    rows = [
+        {
+            "name": f"kit:rule:{name}",
+            "plugin_owned": True,
+            "plugin_kind": "rule",
+            "plugin_rule_mode": mode,
+            "plugin_admission": "admission",
+        }
+        for name, mode in (("style", "always"), ("hand", "manual"))
+    ]
+    context = SimpleNamespace(
+        disabled_tools=(),
+        skill_context_maximum={"plugin_run_id": "run", "available_skills": rows},
+    )
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        original = app.controller._apply_skill_substitution
+        select = app.controller._native_selector
+        monkeypatch.setattr(
+            app.controller, "_native_selector", lambda source, _rows: select(source, rows)
+        )
+
+        async def substitute(messages, _turn_context=None, **options):
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    app.controller,
+                    "_skills_service",
+                    SimpleNamespace(
+                        local_service=SimpleNamespace(plugin_service=Plugins())
+                    ),
+                )
+                return await original(messages, context, **options)
+
+        monkeypatch.setattr(app.controller, "_apply_skill_substitution", substitute)
+        if not agent_lane:
+            monkeypatch.setattr(
+                app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
+            )
+        for draft, own in (
+            ("plain one", ["plain one"]),
+            ("plain two", ["plain two"]),
+            ("@kit:hand", ["MANUAL_RULE_BODY"]),
+            ("@kit:hand with text", ["MANUAL_RULE_BODY", "with text"]),
+            ("plain five", ["plain five"]),
+        ):
+            for messages in await _say_and_read_capture(app, draft):
+                text = str(messages)
+                places = [text.index(part) for part in ["ALWAYS_RULE_BODY", *own]]
+                assert places == sorted(places)
+                assert text.count("ALWAYS_RULE_BODY") == 1
+
+
+@pytest.mark.parametrize("agent_lane", [True, False], ids=["agent", "direct"])
+async def test_an_own_fork_skill_is_sent_and_captured(
+    tmp_path, monkeypatch, agent_lane
+):
+    """TASK-49395: a fork skill sends its own text without the chat's history."""
+    from Tests.Chat.console_controller_factory import update_app
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+    from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
+
+    local = LocalSkillsService(
+        store_dir=tmp_path / "skills", allow_untrusted_without_trust_service=True
+    )
+    await local.create_skill(
+        name="own-fork",
+        content="---\nname: own-fork\ndescription: Fork\ncontext: fork\n---\nFORK_BODY",
+    )
+    skills = SkillsScopeService(local_service=local)
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        app.controller._skills_service = skills
+        app.controller._agent_bridge._skills_service = skills
+        update_app(
+            app.controller, local_skills_service=local, skills_scope_service=skills
+        )
+        if not agent_lane:
+            monkeypatch.setattr(
+                app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
+            )
+        for number, draft in enumerate(
+            ("$own-fork first", "plain one", "$own-fork again", "plain two")
+        ):
+            for messages in await _say_and_read_capture(app, draft):
+                turns = [row for row in messages if row["role"] != "system"]
+                if draft.startswith("$"):
+                    assert len(turns) == 1 and "FORK_BODY" in str(turns[0])
+                else:
+                    assert len(turns) == 2 * number + 1
+                    assert "FORK_BODY" not in str(messages)
+
+
 def _llama_failure(kind):
     def fail(request: httpx.Request) -> httpx.Response:
         if kind.startswith("http"):
