@@ -1540,3 +1540,68 @@ async def test_plain_f3_is_inert_under_open_switcher_and_logs_after_dismiss():
         await pilot.press("f3")
         await pilot.pause()
         assert app.posted_routes == ["logs"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("retyped", [False, True])
+async def test_interrupted_retry_survives_a_reload_that_overtakes_its_refresh(retyped):
+    """TASK-50118: Retry refreshes first, so a newer list must still open its chat."""
+    exact = _character_row("exact", "Exact", "2026-09-01T12:00:00Z")
+    neighbor = _character_row("neighbor", "Exact neighbor", "2026-09-01T12:00:00Z")
+    gates = [asyncio.Event() for _ in range(3)]
+    gates[0].set()
+    calls = 0
+    opened = []
+
+    async def load(**_kwargs):
+        nonlocal calls
+        revision, calls = calls + 1, calls + 1
+        await gates[min(revision, 3) - 1].wait()
+        rows = (exact, neighbor) if revision == 1 else (neighbor, exact)
+        return CharacterConversationPage(rows, len(rows), None, revision)
+
+    async def activate(request, _cancellation):
+        opened.append(request)
+        return ConsoleConversationActivationResult(
+            ConsoleActivationResultKind.FAILED, request.target, False
+        )
+
+    async def until(predicate):
+        async with asyncio.timeout(30):  # Only stops a hang.
+            while not predicate():
+                await asyncio.sleep(0.01)
+
+    app = _CharacterSwitcherApp(
+        character_loader=load,
+        character_activate=activate,
+        initial_mode=SwitcherMode.CHARACTER_CHATS,
+        initial_character_query="Exact",
+    )
+    async with app.run_test() as pilot:
+        modal = app.screen
+        await until(lambda: modal._entries and not modal._query_pending)
+        modal._committed_character_result = modal._entries[0]
+        modal._activation_interrupted_by_quit = True
+        modal._show_activation_failure(ConsoleActivationResultKind.FAILED)
+        modal._begin_character_activation(modal._entries[0])
+        await until(lambda: calls == 2)
+        if retyped:
+            # New text drops the Retry; its own Enter means the first match.
+            query = modal.query_one("#console-switcher-query", Input)
+            query.focus()
+            query.value = "Exact n"
+            await pilot.press("enter")
+        else:
+            modal.reconcile_active_results(
+                (),
+                profile_authority="profile-a",
+                authority_token="runtime-a",
+                projection_generation=1,
+            )
+        await until(lambda: calls == 3)
+        gates[2].set()
+        await until(lambda: opened or not modal._query_pending)
+        await pilot.pause()
+        expected = neighbor if retyped else exact
+        assert [request.target for request in opened] == [expected.target]
+        assert opened[0].data_revision == 3
