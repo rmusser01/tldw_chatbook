@@ -652,8 +652,7 @@ class ResearchChatRegion(Vertical):
         if saved is None:
             defaults = {}
             if self.ref.data_source is WorkspaceDataSource.LOCAL:
-                config = getattr(self.app, "app_config", None) or {}
-                defaults = config.get("chat_defaults") or {}
+                defaults = self.app.app_config.get("chat_defaults") or {}
             mode, options = ResearchChatMode.AUTO, ResearchRetrievalSettings()
             provider = str(defaults.get("provider") or "")
             model = str(defaults.get("model") or "")
