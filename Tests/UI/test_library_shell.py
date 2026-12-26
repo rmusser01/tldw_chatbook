@@ -4126,6 +4126,14 @@ async def _wait_for_condition(
     raise AssertionError(message() if callable(message) else message)
 
 
+def _no_rebuild_owed(*owners) -> bool:
+    """Whether none of these widgets is being removed or rebuilt, or is due to be."""
+    return not any(
+        owner._pruning or owner._recompose_required or owner.recompose_in_flight
+        for owner in owners
+    )
+
+
 def _media_canvas_repainted(screen) -> bool:
     """Whether the Media canvas has no repaint queued, running or owed a callback.
 
@@ -4137,9 +4145,8 @@ def _media_canvas_repainted(screen) -> bool:
     being removed still answers queries, so neither counts as painted.
     """
     canvas = screen.query_one("#library-media-canvas", LibraryMediaCanvas)
-    return not canvas.has_pending_recompose_callback and not any(
-        owner._pruning or owner._recompose_required or owner.recompose_in_flight
-        for owner in (canvas, canvas.results)
+    return not canvas.has_pending_recompose_callback and _no_rebuild_owed(
+        canvas, canvas.results
     )
 
 

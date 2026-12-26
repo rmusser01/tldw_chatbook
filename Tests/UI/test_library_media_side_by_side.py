@@ -13,7 +13,11 @@ from textual.widgets import Button, Static
 pytestmark = pytest.mark.bootstrap_profile
 
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.test_library_media_trash import _wait_for_first_media_page
+from Tests.UI.test_library_media_trash import (
+    _MountedTrashFeed,
+    _canonical_trash_items,
+    _wait_for_first_media_page,
+)
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     DoubleShrinkLibraryMediaScopeService,
@@ -1036,10 +1040,6 @@ async def test_media_trash_collapse_choices_survive_filter_and_page_refresh() ->
     """Real pane-grip activation remains durable across Trash recomposes."""
     from textual.widgets import Input
 
-    from Tests.UI.test_library_media_trash import (
-        _MountedTrashFeed,
-        _canonical_trash_items,
-    )
     from tldw_chatbook.Library.library_media_state import MediaTrashScope
 
     app = _build_media_test_app()
@@ -1127,10 +1127,6 @@ async def test_media_trash_compact_pane_priority_survives_page_and_filter_refres
     """Compact recomposes retain whichever mutually exclusive pane was opened."""
     from textual.widgets import Input
 
-    from Tests.UI.test_library_media_trash import (
-        _MountedTrashFeed,
-        _canonical_trash_items,
-    )
     from tldw_chatbook.Library.library_media_state import MediaTrashScope
 
     app = _build_media_test_app()

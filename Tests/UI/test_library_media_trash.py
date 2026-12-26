@@ -624,12 +624,24 @@ def _trash_canvas_repainted(screen) -> bool:
     Each Trash state change rebuilds its controls. Until then a query can find
     nothing or a control about to be removed, and focus rests on a pane grip.
     """
+    from Tests.UI.test_library_shell import _no_rebuild_owed
+
     canvas = screen.query_one("#library-media-trash-canvas", LibraryMediaTrashCanvas)
-    return not (
-        canvas.has_pending_recompose_callback
-        or canvas._pruning
-        or canvas._recompose_required
-        or canvas.recompose_in_flight
+    return (
+        not screen._recompose_required
+        and not canvas.has_pending_recompose_callback
+        and _no_rebuild_owed(canvas)
+    )
+
+
+async def _wait_for_trash_painted(screen, pilot) -> None:
+    """Wait until the last Trash state change is on screen."""
+    from Tests.UI.test_library_shell import _wait_for_condition
+
+    await _wait_for_condition(
+        pilot,
+        lambda: _trash_canvas_repainted(screen),
+        message="The Trash canvas never finished its rebuild.",
     )
 
 
@@ -650,8 +662,8 @@ async def _wait_for_trash_status(screen, pilot, expected: str) -> None:
     )
 
 
-async def _wait_for_trash_focus(screen, pilot, identity: str) -> None:
-    """Wait until the rebuilt Trash canvas has focus on ``identity``.
+async def _wait_for_trash_focus(screen, pilot, widget_id: str) -> None:
+    """Wait until the rebuilt Trash canvas has focus on ``widget_id``.
 
     Focus passes through a pane grip during a rebuild; one that stays there is
     a failure, and the message says so.
@@ -662,10 +674,10 @@ async def _wait_for_trash_focus(screen, pilot, identity: str) -> None:
         pilot,
         lambda: (
             _trash_canvas_repainted(screen)
-            and screen.focused is screen.query_one(f"#{identity}")
+            and screen.focused is screen.query_one(f"#{widget_id}")
         ),
         message=lambda: (
-            f"Trash focus never reached {identity}: it is on {screen.focused!r}."
+            f"Trash focus never reached {widget_id}: it is on {screen.focused!r}."
         ),
     )
 
@@ -1374,6 +1386,7 @@ async def test_media_trash_type_filter_uses_complete_production_facets():
                 f"calls={feed.calls!r}, state={controller.state!r}."
             ),
         )
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
         assert len(list(screen.query(".library-media-trash-row"))) == 20
         type_filter = await _wait_for_selector(
             screen, pilot, "#library-media-trash-type-filter"
@@ -1896,7 +1909,7 @@ async def test_media_trash_confirmation_focus_cancel_escape_and_explicit_commit(
             lambda: controller.state.applied_result is not None,
             message="Initial Trash page never applied.",
         )
-        await _wait_for_selector(screen, pilot, "#library-media-trash-delete")
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
 
         delete = screen.query_one("#library-media-trash-delete", Button)
         delete.focus()
@@ -1964,7 +1977,6 @@ async def test_media_trash_restore_refreshes_normal_page_without_forging_rank():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -2014,7 +2026,7 @@ async def test_media_trash_restore_refreshes_normal_page_without_forging_rank():
             lambda: trash.state.applied_result is not None,
             message="Initial Trash page never applied.",
         )
-        await _wait_for_selector(screen, pilot, "#library-media-trash-restore")
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
         screen.query_one("#library-media-trash-restore", Button).press()
         await _wait_for_condition(
             pilot,
@@ -2105,7 +2117,7 @@ async def test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandon
                 lambda: controller.state.applied_result is not None,
                 message="Initial Trash page never applied.",
             )
-            await _wait_for_selector(screen, pilot, "#library-media-trash-delete")
+            await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
             screen.query_one("#library-media-trash-delete", Button).press()
             await _wait_for_selector(
                 screen, pilot, "#library-media-trash-delete-confirm"
@@ -2119,13 +2131,10 @@ async def test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandon
 
             assert controller.state.mutation_pending is True
             assert screen._media_state.bulk_delete_in_flight is True
+            await _wait_for_trash_status(screen, pilot, "Finishing this action…")
             back = screen.query_one("#library-media-trash-back", Button)
             assert back.disabled is True
             assert back.tooltip == "Finishing this action…"
-            assert (
-                screen.query_one("#library-media-trash-status", Static).renderable
-                == "Finishing this action…"
-            )
             assert screen.check_action("library_media_trash_back", ()) is False
             screen._media_controller.action_library_media_trash_back()
             assert screen._media_state.view == "trash"
@@ -2139,6 +2148,7 @@ async def test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandon
             assert controller.state.mutation_pending is False
             assert controller.state.loading is True
             assert screen._media_state.bulk_delete_in_flight is False
+            await _wait_for_trash_painted(screen, pilot)
             back = screen.query_one("#library-media-trash-back", Button)
             assert back.disabled is False
             assert screen.check_action("library_media_trash_back", ()) is True
@@ -2220,7 +2230,7 @@ async def test_media_trash_precommit_failure_releases_mounted_controls_without_r
             lambda: controller.state.applied_result is not None,
             message="Initial Trash page never applied.",
         )
-        await _wait_for_selector(screen, pilot, "#library-media-trash-restore")
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
 
         retained_applied = controller.state.applied_result
         retained_items = controller.state.retained_items
@@ -2343,7 +2353,6 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -2378,7 +2387,7 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
             lambda: controller.state.applied_result is not None,
             message="Initial Trash page never applied.",
         )
-        await _wait_for_selector(screen, pilot, "#library-media-trash-restore")
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
         retained_applied = controller.state.applied_result
         retained_items = controller.state.retained_items
         retained_selected_id = controller.state.selected_id
@@ -2393,8 +2402,8 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
         action.focus()
         await pilot.press("enter")
         if operation == "permanent-delete":
-            await _wait_for_selector(
-                screen, pilot, "#library-media-trash-delete-confirm"
+            await _wait_for_trash_focus(
+                screen, pilot, "library-media-trash-delete-cancel"
             )
             await pilot.press("tab", "enter")
 
@@ -2464,7 +2473,6 @@ async def test_media_trash_restore_bounds_request_and_retained_summary():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     restored_id = 41
@@ -2517,7 +2525,7 @@ async def test_media_trash_restore_bounds_request_and_retained_summary():
             lambda: trash.state.applied_result is not None,
             message="Initial Trash page never applied.",
         )
-        await _wait_for_selector(screen, pilot, "#library-media-trash-restore")
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
         screen.query_one("#library-media-trash-restore", Button).press()
         await _wait_for_condition(
             pilot,
@@ -2889,7 +2897,7 @@ async def test_media_trash_back_and_escape_restore_distinct_media_return(exit_ke
             ),
             message="Independent Trash page 2 never reached the mounted canvas.",
         )
-        await pilot.pause()
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-next")
 
         if exit_key == "escape":
             assert screen.check_action("library_media_trash_back", ()) is True
@@ -4640,7 +4648,7 @@ async def test_restore_from_trash_returns_a_fresh_media_list(tmp_path):
                 lambda: trash.state.applied_result is not None,
                 message="Initial Trash page never applied.",
             )
-            await _wait_for_selector(screen, pilot, "#library-media-trash-restore")
+            await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
             screen.query_one("#library-media-trash-restore", Button).press()
             await _wait_for_condition(
                 pilot,
@@ -4651,7 +4659,7 @@ async def test_restore_from_trash_returns_a_fresh_media_list(tmp_path):
                 message="Post-Restore Trash page never applied.",
             )
 
-            await _wait_for_selector(screen, pilot, "#library-media-trash-back")
+            await _wait_for_trash_painted(screen, pilot)
             screen.query_one("#library-media-trash-back", Button).press()
             await _wait_for_condition(
                 pilot,
@@ -4707,7 +4715,6 @@ async def _open_trash_production(host, pilot, items):
         _active_library_screen,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     screen = _active_library_screen(host)
@@ -4723,9 +4730,8 @@ async def _open_trash_production(host, pilot, items):
         lambda: controller.state.applied_result is not None,
         message="Trash page never applied.",
     )
-    await _wait_for_selector(
-        screen, pilot, f"#library-media-trash-row-{len(items) - 1}"
-    )
+    await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
+    assert screen.query(f"#library-media-trash-row-{len(items) - 1}")
     await pilot.pause()
     await pilot.pause()
     return screen
