@@ -15,6 +15,7 @@ import sys
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
+from Tests.Plugins import platform_support
 
 # name: groups, operational stores (test_operational_owners.STORES), other
 # databases (module, class), files {label: (folder, leaf, text)} where folder is
@@ -122,7 +123,8 @@ _CASES = {
     },
     "projects": {
         "groups": ("conversations", "evaluations", "research", "workspaces", "writing"),
-        "stores": ("subscriptions",),
+        # The calendar database is TASK-50811.
+        "stores": ("calendar", "subscriptions"),
         "extra": (
             ("db.evals", "DB.Evals_DB", "EvalsDB"),
             (
@@ -226,6 +228,22 @@ _CASES = {
         "second_profile": True,
         "refusal": "local_snapshot_created_config_folder_shared",
     },
+}
+
+# TASK-50811: a new computer has no plugins folder. Plugins restore only to
+# their own path, so this case runs both profiles at one path, one after the
+# other (test_later_rollback_removes_the_plugins_folder_a_restore_created).
+_PLUGINS_CASE = {
+    "groups": ("tools",),
+    "stores": (),
+    "extra": (),
+    "files": {
+        "plugins.data": ("data", "plugins/data/root-1/notes.txt", "made by the plugin")
+    },
+    "plugins": True,
+    "undo_again": True,
+    "delete": (),
+    "refusal": None,
 }
 
 # TASK-42000 (TASK-41719's cases): pet files sit where the installed pet owner
@@ -530,6 +548,22 @@ if sys.argv[1]=='source':
         chromadb.PersistentClient(path=str(folder),settings=chromadb.Settings(anonymized_telemetry=False)).create_collection(
             'saved',embedding_function=None).add(ids=['one'],embeddings=[[0.1,0.2,0.3]],documents=['saved'])
         made['rag.projections']=('data','chromadb/chroma.sqlite3')
+    if case.get('plugins'):
+        # The registry from the installed migrations: the plugin service's own
+        # classes run only on macOS.
+        import sqlite3
+        from contextlib import closing
+        from tldw_chatbook.Plugins import registry as plugin_registry
+        path=root/'plugins'/'registry.sqlite3'
+        migrations=sorted((Path(plugin_registry.__file__).parent/'migrations').glob('*.sql'))
+        with closing(sqlite3.connect(path)) as db:
+            db.execute('PRAGMA journal_mode=WAL')
+            for migration in migrations:
+                for statement in plugin_registry._schema_statements(migration.name):db.execute(statement)
+            db.execute(f'PRAGMA user_version={len(migrations)}');db.commit()
+        path.chmod(0o600)
+        write('data','plugins/runtime.lock','')
+        made['plugins']=('data','plugins/registry.sqlite3')
     if case.get('artwork'):
         # Persona artwork, which the chat database names, and recovered media.
         from Tests.Backup_Recovery.test_created_persona_subtree_rollback import _seed_persona
@@ -804,6 +838,18 @@ try:
                 raise AssertionError('later rollback accepted '+name)
             assert present(paths)==set(paths),'refused rollback removed a file'
         else:
+            if case.get('plugins'):
+                # Using plugins after the restore makes the runtime lock: the
+                # review itself refuses then, before anything is touched.
+                lock=paths['plugins'].with_name('runtime.lock');lock.touch(mode=0o600)
+                try:
+                    preview_rollback(operation,control_root=service.control_root,old_password=b'rollback-test-password',
+                        target=service.preview_backup((source,),options={}),cancel=Event())
+                except ValueError as error:
+                    assert str(error)=='local_snapshot_absence_unclassified',error
+                else:
+                    raise AssertionError('later rollback accepted used plugins')
+                lock.unlink()
             rollback=preview_rollback(operation,control_root=service.control_root,old_password=b'rollback-test-password',
                 target=service.preview_backup((source,),options={}),cancel=Event())
             # Neither the inventory nor the rollback preview checkpointed it.
@@ -1247,6 +1293,23 @@ def test_the_operations_after_a_retired_pet_root(tmp_path, monkeypatch, location
     )
 
 
+@platform_support.package_capture
+@pytest.mark.timeout(1500)
+def test_later_rollback_removes_the_plugins_folder_a_restore_created(tmp_path):
+    """TASK-50811: on a new computer, at the profile's own path, a Replace
+    creates the plugins folder without its runtime lock. The safety copy used
+    to create that lock in the reviewed folder, and the rollback stopped with
+    target_changed and a recovery to finish."""
+    machine = tmp_path / "target"
+    script = _scenario(tmp_path, "plugins", _PLUGINS_CASE, "separate")
+    _run(machine, "plugins", "source", script=script, timeout=300)
+    # The old computer's profile is gone; its path is free again.
+    (tmp_path / "source").rmdir()
+    machine.rename(tmp_path / "source")
+    machine.mkdir(mode=0o700)
+    _run(machine, "plugins", "target", script=script, timeout=900)
+
+
 def test_created_owner_classes_name_the_installed_adapters(monkeypatch):
     """TASK-45610: the created-file proof refuses an owner whose installed class
     differs from its row, so a subclassed adapter must move its row too."""
@@ -1286,14 +1349,13 @@ _NOT_CREATED_OWNERS = {
     "ui.state": _CONFIG_FILE,
     "citations.records_choice": "a backup that holds it fails, so none restores it",
     # Still refused.
-    "calendar.local": "a database, not covered yet",
     "personal_context.repository": "needs the encrypted profile's keys (TASK-41705)",
     "chat.prompts": "in the program's own folder, which every profile uses",
     "external.files": "a folder the user chose outside the profile",
     "models.artifacts": "the review's inventory leaves model files out, so the "
     "new safety copy would not hold them",
-    # At the profile's own path the original inventory proves the absence instead
-    # (_known_absences).
+    # Undone all the same: a Replace accepts it only at its own path, where the
+    # original inventory proves the absence (_known_absences, TASK-50811).
     "plugins": "a Replace into another profile refuses it",
     # The default config folder holds the recovery records, so no Replace may
     # create a folder in it.

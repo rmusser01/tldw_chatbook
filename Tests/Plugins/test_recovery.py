@@ -3,6 +3,7 @@
 import shutil
 import sqlite3
 import time
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 
@@ -1449,47 +1450,59 @@ def test_excluded_staging_members_are_never_walked(tmp_path, monkeypatch):
 
 
 @platform_support.package_capture
-def test_capture_holds_the_runtime_lock_even_when_none_existed(tmp_path, monkeypatch):
-    """M3: after a restore runtime.lock is absent; capture creates and holds it, so
-    no runtime owner can start while plugin bytes are copied."""
+@pytest.mark.parametrize("starts", [False, True])
+def test_capture_without_a_runtime_lock_detects_an_owner_that_starts(
+    tmp_path, monkeypatch, starts
+):
+    """M3, TASK-50811: a restored plugins folder has no runtime.lock. Capture
+    leaves the folder as it is, because a rollback's safety copy reads a folder
+    whose review recorded its members and times. A runtime owner creates the
+    lock and never removes it, so one that starts during the copy is refused."""
     from threading import Event
-
-    import portalocker
 
     from Tests.Backup_Recovery.test_core_owners import application_authority
     from tldw_chatbook.Backup_Recovery.recovery_files import _RawDeclaration
     from tldw_chatbook.Plugins.backup import recovery_adapters
+    from tldw_chatbook.Plugins.runtime_owner import PluginRuntimeOwner
 
     config, root = _plugin_root(tmp_path)
     (root / "runtime.lock").unlink()
     _, rows = _plugin_rows(config, root)
     item = rows[root / "data" / "root-1" / "notes.txt"]
-    observed = []
     original = _RawDeclaration.capture
 
-    def probing(self, *args, **kwargs):
-        try:
-            with open(root / "runtime.lock", "rb") as handle:
-                portalocker.lock(handle, portalocker.LOCK_EX | portalocker.LOCK_NB)
-                observed.append("free")
-                portalocker.unlock(handle)
-        except FileNotFoundError:
-            observed.append("absent")
-        except portalocker.exceptions.LockException:
-            observed.append("held")
-        return original(self, *args, **kwargs)
+    def copying(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        if starts:
+            # An owner that started and stopped again: only its lock file stays.
+            if platform_support.MANAGED_RUNTIME:
+                owner = PluginRuntimeOwner(root)
+                assert owner.try_acquire()
+                owner.close()
+            else:
+                (root / "runtime.lock").touch(mode=0o600)
 
-    monkeypatch.setattr(_RawDeclaration, "capture", probing)
+    monkeypatch.setattr(_RawDeclaration, "capture", copying)
     (adapter,) = recovery_adapters()
     authority = application_authority(tmp_path, root, monkeypatch)
     stage = tmp_path / "stage"
     stage.mkdir(mode=0o700)
+    before = root.stat()
     with (
         authority.maintenance(("core", "bootstrap.unbound"), 1) as session,
         session.capture_scope((item.path,), stage),
+        pytest.raises(ValueError, match="plugin_writers_active")
+        if starts
+        else nullcontext(),
     ):
         adapter.capture(item, stage / "notes.txt", Event())
-    assert observed == ["held"]
+    if not starts:
+        after = root.stat()
+        assert not (root / "runtime.lock").exists()
+        assert (after.st_mtime_ns, after.st_ctime_ns) == (
+            before.st_mtime_ns,
+            before.st_ctime_ns,
+        )
 
 
 @platform_support.managed_runtime

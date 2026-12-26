@@ -857,6 +857,7 @@ _CREATED_FILE_OWNERS = frozenset(
         "writing.local",
         "db.rag_indexing",
         "tamagotchi.config",
+        "calendar.local",
     }
 )
 # The installed declaration class each created root, nested folder or file
@@ -910,6 +911,7 @@ _CREATED_OWNER_CLASSES = {
     "runtime.sync_state": ("Sync_Interop.recovery", "_SyncAdapter"),
     # TASK-42000: the profile's pet files beside its config.
     "tamagotchi.config": ("Widgets.Tamagotchi.recovery", "_ConfiguredPets"),
+    "calendar.local": ("Calendar_Interop.recovery", "_CalendarAdapter"),
     # TASK-49867: folders only.
     "chunking.templates": ("Backup_Recovery.config_adapter", "_Definition"),
     "generation.assets": ("Backup_Recovery.config_adapter", "_Generated"),

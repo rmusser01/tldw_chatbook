@@ -304,10 +304,11 @@ passwords for the new safety copy before executing later rollback. A refused
 review is not a completed rollback; retain the existing copy and operation records.
 
 Files and databases the restore created where the profile had none are removed
-again by later rollback (a database with its `-wal` and `-shm` files). The review
-refuses instead, and leaves the file, when such a file was replaced after the
-restore or sits beside a configuration file that another profile's configuration
-now shares.
+again by later rollback (a database, such as the calendar, with its `-wal` and `-shm`
+files). The review refuses instead, and leaves the file, when such a file was replaced
+after the restore or sits beside a configuration file that another profile's
+configuration now shares. A calendar password that the restore saved in your keyring
+stays there.
 
 Folders the restore created where the profile had none are removed again as well:
 
@@ -316,6 +317,7 @@ Folders the restore created where the profile had none are removed again as well
 - `rag_profiles`, `chunking_templates` and `chromadb` (the search index)
 - `change_review` (the change history of your workspaces)
 - `recovered_media`, evaluation definitions, and persona and Actor Pack artwork
+- `plugins`, until you open **Plugins** or use a plugin after the restore
 
 Files you edited in such a folder are kept in the undo's own safety copy. The review
 refuses, and leaves the folder, when files or folders were added to it or removed from
@@ -333,15 +335,16 @@ the next start stop while it is missing.
 
 Some created data is not removed yet, so the review refuses when a restore created it:
 
-- a Personal Context or calendar database
+- a Personal Context database
 - files the restore added to a folder that the profile already had (persona and Actor
   Pack artwork is removed)
 - model files, because the review does not copy them into the undo's safety copy
 - files you chose outside the profile, and prompt templates in the program's own folder
 
-A restore on a new computer can also create the `plugins` folder. Later rollback does
-not handle that yet: the review succeeds, but the rollback then stops and asks for
-recovery.
+Only a restore to the profile's own path, such as one on a new computer, can create the
+`plugins` folder. Opening **Plugins** after the restore, or using a plugin in a Console
+chat, adds a lock file to it. From then on the review refuses and leaves the folder, so
+decide whether to undo the restore before you open **Plugins**.
 
 ## Manage recovered media
 

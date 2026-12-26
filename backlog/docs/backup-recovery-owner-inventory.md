@@ -2971,8 +2971,10 @@ finds a live runtime owner, discovery returns only the plugin root as
 `plugins:writers_active` row. Inventory adds the issue `plugin_writers_active`
 after group selection, from that row only, so a backup without the `tools` group
 is unaffected and a partial backup omits plugins; the preview explains the
-issue. Capture creates `runtime.lock` if absent and holds it while it copies each
-plugin item. Accepted ceiling: the app's plugin service holds the lock from its
+issue. Capture holds an existing `runtime.lock` while it copies each plugin item.
+It never creates one, because a rollback's safety copy must leave a restored folder
+as reviewed; it refuses if a lock has appeared by the end of the copy (TASK-50811).
+Accepted ceiling: the app's plugin service holds the lock from its
 first use until quit, so a complete in-app backup after plugin use needs a
 restart; a plugin service that found the lock held by a capture retries on its
 next use. The preview copy gives the way out of a process row left by an earlier
@@ -3030,7 +3032,7 @@ which admission re-verifies on each run. The app has no rebind for either yet
 | --- | --- | --- | --- | --- | --- |
 | tldw_chatbook/Plugins/backup.py | _Plugins._inspect | connect_private_sqlite | 1 | qualified | plugins; read-only registry validation and process check |
 | tldw_chatbook/Plugins/backup.py | _Plugins.capture | copy_private_sqlite | 1 | qualified | plugins |
-| tldw_chatbook/Plugins/backup.py | _runtime_lock | open | 1 | qualified | plugins; runtime.lock probe: preview never creates it, capture creates and holds it |
+| tldw_chatbook/Plugins/backup.py | _runtime_lock | open | 1 | qualified | plugins; runtime.lock probe: preview and capture hold an existing one and never create it (TASK-50811); newer-download removal creates it |
 | tldw_chatbook/Plugins/backup.py | remove_fetch_members | open | 3 | qualified | plugins; newer-download removal opens staging and the folder with O_NOFOLLOW under the runtime lock (TASK-40309) |
 | tldw_chatbook/Plugins/backup.py | remove_fetch_members | os.unlink | 1 | qualified | plugins; removes only the listed members, never snapshot/ (TASK-40309) |
 | tldw_chatbook/Plugins/backup.py | record_change | open | 2 | qualified | plugins; authority-changes.json.tmp created 0600 with O_EXCL and O_NOFOLLOW, no fsync: advisory, a lost list falls back to the count (TASK-41105, review r15pa-rev1) |

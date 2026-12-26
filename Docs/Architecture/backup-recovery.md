@@ -292,7 +292,10 @@ then retired into the safety copy like any other target (TASK-40309, owner
 decision 2026-11-12: remove after the user confirms). Capture refuses rather than waits: an unsettled `processes` row or a
 held runtime lock reduces the owner to one unavailable root plus a
 `writers_active` row, and the inventory adds `plugin_writers_active` after group
-selection; each item's copy creates if needed and holds the lock. Restore is in
+selection; each item's copy holds an existing lock. Where none exists, as in a
+restored root, the copy leaves the folder unchanged and refuses if a lock has
+appeared by its end: a rollback's safety copy reads a root whose reviewed
+fingerprint covers its members and times (TASK-50811). Restore is in
 place only: `staging._config_targets` refuses the owner for a different profile,
 `relocate_restore` refuses a registry whose data-root or package paths name
 another root (`owner_relocation_unverified:plugins`; the destination root is

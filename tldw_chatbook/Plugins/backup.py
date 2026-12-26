@@ -399,8 +399,10 @@ def restore_pending(plugins_root: Path) -> bool:
 def _runtime_lock(root: Path, *, create: bool = False):
     """Hold the runtime owner's lock so no owner starts while plugin bytes are read.
 
-    Preview never creates the file (no lock means no owner ever ran). Capture
-    creates it, as the owner does, so a restored root without one is guarded too.
+    Preview and capture never create the file: a folder without it has had no
+    owner since it was made or restored, and a rollback's safety copy must leave
+    it exactly as reviewed (TASK-50811). An owner creates the lock and never
+    removes it, so one that started meanwhile is found afterwards and refused.
     """
     import os
 
@@ -411,6 +413,8 @@ def _runtime_lock(root: Path, *, create: bool = False):
         descriptor = os.open(root / LOCK, flags | (os.O_CREAT if create else 0), 0o600)
     except FileNotFoundError:
         yield
+        if os.path.lexists(root / LOCK):
+            raise ValueError(WRITERS_ACTIVE) from None
         return
     with os.fdopen(descriptor, "rb") as handle:
         try:
@@ -598,7 +602,7 @@ class _Plugins(_Definition):
         root = _root_of(item)
         if _staging_excluded(item.metadata.relative_path):
             raise ValueError("plugin_staging_member_excluded")
-        with _runtime_lock(root, create=True):
+        with _runtime_lock(root):
             if self.restore_role(item) != "sqlite":
                 super().capture(item, destination, cancel)
                 return
