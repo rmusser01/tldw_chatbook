@@ -2930,10 +2930,32 @@ _CHARACTER_PRESENTATION_OWNER_CODE = next(
 )
 
 
+async def _read_until_scope_holds(
+    controller: Any, read: Callable[[], Awaitable[bool]]
+) -> bool:
+    """Read again when the character, chat or database moved during ``read``.
+
+    Such a read publishes nothing and leaves the reload to the next check, but
+    the screen's request for that check coalesced into this running one.
+    Returns the last read's result.
+    """
+    while True:
+        scope = (
+            controller._database_accessor(),
+            controller._current_character_identity(),
+            controller._open_conversation_identity(),
+        )
+        ran = await read()
+        if controller._ambient_scope_matches(*scope):
+            return ran
+
+
 async def character_presentation_work(controller: Any, screen: Any) -> bool:
     """Use the stock display facade while retaining custom no-argument callers."""
     if type(controller) is _CHARACTER_SCOPE_OWNER:
-        return await controller.refresh_presentation_if_scope_changed(screen)
+        return await _read_until_scope_holds(
+            controller, lambda: controller.refresh_presentation_if_scope_changed(screen)
+        )
     return await controller.refresh_if_scope_changed()
 
 
@@ -3091,7 +3113,9 @@ async def _resume_stock_character_view(controller, screen, selected):
         actual is not expected for actual, expected in zip(current, selected)
     ):
         return
-    await selected[-1](controller, screen, force_fresh=True)
+    await _read_until_scope_holds(
+        controller, lambda: selected[-1](controller, screen, force_fresh=True)
+    )
 
 
 def character_view_resume_work(
