@@ -483,6 +483,7 @@ def _move(journal, parent, prepared, item, step, source, destination):
         _complete_move,
         _move_position,
         _move_topology,
+        _refuse_stray_sqlite_logs,
         _reverse_native_move,
     )
     from .space import require_capacity
@@ -498,6 +499,12 @@ def _move(journal, parent, prepared, item, step, source, destination):
     intent = _MoveIntent.model_validate(proof)
     if _move_position(intent) != "before":
         raise ValueError("move_state_uncertain")
+    if step in {"credential_publish", "credential_retire"}:
+        _refuse_stray_sqlite_logs(
+            prepared,
+            logical_id=item.logical_id,
+            retiring=step == "credential_retire",
+        )
     journal._append(parent, "move_intended", proof)
     journal._flush_records(parent)
     _reverse_native_move(intent)
@@ -551,6 +558,8 @@ def _clearing_move(item, records):
 
 def _verify_reversible(prepared, records, remapped, current):
     """Refuse a rollback that cannot finish while it has still written nothing."""
+    from .publication import _refuse_stray_sqlite_logs
+
     for item in prepared.artifacts:
         key = item.logical_id
         if key in remapped:
@@ -559,7 +568,9 @@ def _verify_reversible(prepared, records, remapped, current):
             if key not in current or not _matches(
                 current[key].metadata, item.target, metadata=True
             ):
-                _clearing_move(item, records)
+                move = _clearing_move(item, records)
+                if move and move[0] == "credential_retire":
+                    _refuse_stray_sqlite_logs(prepared, logical_id=key, retiring=True)
         elif _states(prepared, logical_id=key)[key] == "uncertain":
             raise ValueError("rollback_originals_unverified")
 

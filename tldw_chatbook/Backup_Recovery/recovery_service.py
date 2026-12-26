@@ -178,7 +178,19 @@ def owner_label(owner: str) -> str:
     return _OWNER_LABELS.get(owner, "Other saved data")
 
 
+# TASK-48505: Finish, Roll back and Replace's own undo can each meet either code.
+# Short, so that the five-line status box shows all of it at 80x24.
+_STRAY_SQLITE_LOG = (
+    "Chatbook found a -wal or -journal file it did not record. Leave it in place. "
+    "Close other programs that use the databases, then retry in Recovery copies. "
+    "See the recovery guide."
+)
+_PENDING_RECOVERY_MESSAGES = {
+    "rollback_sqlite_sidecar_present": _STRAY_SQLITE_LOG,
+    "publication_sqlite_sidecar_present": _STRAY_SQLITE_LOG,
+}
 _ISSUE_MESSAGES = {
+    **_PENDING_RECOVERY_MESSAGES,
     "mobile_materialization_limit": "This operation reached its bounded inspection limit. Keep the source and recovery files. If recovery is pending, review its status and explicitly choose the available recovery action; otherwise review the selected profile before starting a new operation.",
     "invalid_backup_groups": "Choose at least one available data group, with each group selected once, then review again.",
     "data_group_destination_missing": "Choose destinations for every saved part of the selected data groups, then review again.",
@@ -683,7 +695,10 @@ class RecoveryService:
             state="recovery_required"
             if recovery
             else ("cancelled" if issue == "cancelled" else "failed"),
-            issues=("recovery_required",) if recovery else (issue,),
+            # Most messages do not fit a restore that is already under way.
+            issues=("recovery_required",)
+            if recovery and issue not in _PENDING_RECOVERY_MESSAGES
+            else (issue,),
         )
 
     def _workspace(self, operation):
