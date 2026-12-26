@@ -9144,14 +9144,17 @@ class LibraryMediaController:
             newer_focus_identity = wanted_trash_focus(
                 self._media_state, focus_generation
             )
-        if focus_identity is not None and state.loading:
+        if focus_identity is None:  # a press: any request under way lost its claim
+            self._media_state.trash_request_owns_focus = False
+        elif state.loading:
             # Only a new request claims: its result comes back with the same
             # identity, and must not outrank what the user pressed meanwhile.
             self._media_state.trash_focus_authority_generation = focus_generation
             self._media_state.trash_focus_identity = focus_identity
+            self._media_state.trash_request_owns_focus = True
         if self._library_media_trash_retry_visible():
             # As the failure arrives, unless the user pressed something meanwhile.
-            if focus_identity == self._media_state.trash_focus_identity:
+            if focus_identity and self._media_state.trash_request_owns_focus:
                 self._media_state.trash_focus_identity = "#library-media-trash-retry"
         elif (
             not state.loading
