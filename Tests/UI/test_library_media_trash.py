@@ -619,7 +619,7 @@ async def _wait_for_first_media_page(screen, pilot) -> None:
 
 
 def _trash_canvas_repainted(screen) -> bool:
-    """Whether the Trash canvas has no repaint queued, running or owed a callback.
+    """Whether the Trash canvas is fully mounted with no repaint left to do.
 
     Each Trash state change rebuilds its controls. Until then a query can find
     nothing or a control about to be removed, and focus rests on a pane grip.
@@ -628,7 +628,7 @@ def _trash_canvas_repainted(screen) -> bool:
 
     canvas = screen.query_one("#library-media-trash-canvas", LibraryMediaTrashCanvas)
     return (
-        not screen._recompose_required
+        canvas.is_mounted
         and not canvas.has_pending_recompose_callback
         and _no_rebuild_owed(canvas)
     )
@@ -638,10 +638,18 @@ async def _wait_for_trash_painted(screen, pilot) -> None:
     """Wait until the last Trash state change is on screen."""
     from Tests.UI.test_library_shell import _wait_for_condition
 
+    def stuck() -> str:
+        flags = [
+            f"mounted={canvas.is_mounted} pruning={canvas._pruning} "
+            f"recompose_required={canvas._recompose_required} "
+            f"in_flight={canvas.recompose_in_flight} "
+            f"callback_pending={canvas.has_pending_recompose_callback}"
+            for canvas in screen.query(LibraryMediaTrashCanvas)
+        ]
+        return f"The Trash canvas never finished its rebuild: {flags}."
+
     await _wait_for_condition(
-        pilot,
-        lambda: _trash_canvas_repainted(screen),
-        message="The Trash canvas never finished its rebuild.",
+        pilot, lambda: _trash_canvas_repainted(screen), message=stuck
     )
 
 
@@ -1604,6 +1612,7 @@ async def test_media_trash_filter_draft_survives_background_recompose():
                 message="Initial Trash request never reached its gate.",
             )
 
+            await _wait_for_trash_painted(screen, pilot)
             search_before = screen.query_one("#library-media-trash-search", Input)
             search_before.focus()
             await pilot.press("d", "r", "a", "f", "t")
@@ -2275,8 +2284,10 @@ async def test_media_trash_precommit_failure_releases_mounted_controls_without_r
                 "#library-media-trash-next",
             )
             controls = [screen.query_one(selector) for selector in selectors]
-            return all(not control.disabled for control in controls) and (
-                getattr(screen.focused, "id", None) == expected_focus_id
+            return (
+                _trash_canvas_repainted(screen)
+                and all(not control.disabled for control in controls)
+                and getattr(screen.focused, "id", None) == expected_focus_id
             )
 
         await _wait_for_condition(
@@ -2436,7 +2447,8 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
         assert controller.state.committed_notice == ""
         assert screen._local_source_records.get("media", ()) is records_before
         assert len(feed.calls) == 1
-        assert not action.disabled
+        await _wait_for_trash_painted(screen, pilot)
+        assert not screen.query_one(f"#{action.id}", Button).disabled
 
 
 def test_media_trash_restore_summary_accepts_blank_persisted_type():
