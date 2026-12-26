@@ -69,7 +69,7 @@ Main decisions (ADR-436):
 
 Limits:
 - Rows cannot be opened, exported or changed (TASK-42311).
-- Undoing changes, adding an image version, unlinking or deleting a folder, and deleting a note in Library show after Refresh or the next read.
+- An undo from a reply's file card shows by itself. An undo on the Change Review screen, adding an image version, unlinking or deleting a folder, and deleting a note in Library show after Refresh or the next read.
 - "On disk" means the folder is there; single files are not checked.
 - At most 50 rows, newest reply first and, within a reply, newest item first. Older notes saved without a conversation keyword stay unlisted.
 - Files rows go when Change Review deletes its records (30 days by default).

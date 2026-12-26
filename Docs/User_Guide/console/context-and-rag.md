@@ -575,21 +575,26 @@ Outputs                                5 ▾
 | **Image** | reply with generated images; images you attached are not listed | **saved**; **temporary** in a temporary chat; **missing** when the image data is gone, or for example **1 of 3 versions missing** |
 | **Video** | reply with a generated video | **temporary** while its file is still kept; **saved** for a recovered copy; **missing** once the file has expired |
 | **Canvas** | Canvas, at the revision this branch of the chat has | **saved**; **temporary** in a temporary chat |
-| **Files** | reply and linked folder, with the number of files changed | **on disk**; **undone**, or for example **2 of 5 undone**; **folder missing**; **folder no longer linked**; **tracking failed** |
+| **Files** | reply and linked folder, with the number of files changed | **on disk**; **undone**, or for example **2 of 5 undone**; **folder missing**; **folder no longer linked**; **folder held for review** when it came with an import you have not reviewed yet; **tracking failed** |
 | **Note** | note saved from this chat | **saved** |
 | **Chatbook** | reply saved as a Chatbook | **saved** |
 
 **On disk** means the folder is still there. Single files are not checked. Work
 that sub-agents did after the reply ended is counted apart, as in **3 changed,
-then 2 by sub-agents**.
+then 2 by sub-agents**. A status that ends with **with sub-agent overlap**, as in
+**on disk, with sub-agent overlap**, means a sub-agent from an earlier reply was
+still working at the same time, so some of the reply's changes may be its own.
 
 - **Order.** Newest reply first, and within one reply, newest item first. At most
   50 rows. The number in the header counts everything, and a line under the list
   says how many are not shown.
-- **Source reply.** The time is when the reply began, with the date if it was not
-  today. A temporary chat shows the reply's number instead, such as **reply 2**.
-  **Source reply unknown** means the item's link to a reply was not recorded, or
-  that reply is gone.
+- **Source reply.** The time is when the reply was first saved, with the date if it
+  was not today. For most replies that is when their first text arrived, not when
+  you sent the message; for an image or a video it is when it was finished. A
+  temporary chat shows the reply's number instead, such as **reply 2**. A note you
+  saved from your own message says **message at 14:02**. **Source reply unknown**
+  means the item's link to a reply was not recorded, or that reply is gone. In a
+  temporary chat, **Files** rows always say this and come last.
 - **Branches.** Only items from the branch you are on are listed. Switch to
   another version of a reply and its items replace the others. Items whose reply
   is unknown stay on every branch.
@@ -602,22 +607,23 @@ then 2 by sub-agents**.
   the other rows still appear.
 
 **When it updates.** The list is read when you open it, when you change chat,
-branch or workspace, when a reply finishes, and after you save a note or a
-Chatbook from Console. A **Files** row follows a few seconds after its reply,
-once the changes are recorded. Other changes show after you press **Refresh**:
-undoing file changes, adding a version to an image, unlinking or deleting a
-folder, or deleting a note in Library.
+branch or workspace, when a reply finishes, after you save a note or a Chatbook
+from Console, and after you undo a reply's file changes from its card in the chat.
+A **Files** row follows a few seconds after its reply, once the changes are
+recorded. Other changes show after you press **Refresh**: undoing changes on the
+Review screen, adding a version to an image, unlinking or deleting a folder, or
+deleting a note in Library.
 
 **What it does not do.** Rows cannot be opened, exported or changed from here,
 and the list keeps no copy of anything. Deleted items disappear from it. Replies
 saved to Media or Prompts are not listed.
 
 **Saved with an older version.** Notes are found by the `conversation:<id>`
-keyword that every note saved from a saved chat now carries. Before that, only
-**Capture as note** added it. Those notes, and older Chatbooks, are listed but
-usually show **source reply unknown**. Notes saved in other ways, such as **Save
-as… ▸ Note**, are not listed. Removing the keyword from a note takes it off the
-list.
+keyword that every note saved from a saved chat now carries, whichever way you
+save it. Before that, only **Capture as note** added it. Those older notes, and
+older Chatbooks, are listed but usually show **source reply unknown**. Older notes
+saved in other ways, such as **Save as… ▸ Note**, are not listed. Removing the
+keyword from a note takes it off the list.
 
 ### Workspaces and conversation ownership
 
