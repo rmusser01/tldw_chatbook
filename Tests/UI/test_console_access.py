@@ -1,16 +1,19 @@
 """Exercise the pinned control in the actual status row and bundled stylesheet."""
 
 import asyncio
+import threading
 from types import SimpleNamespace as NS
 
 import pytest
 from textual.app import App
+from textual.worker_manager import WorkerManager
 
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET
 from Tests.UI.test_console_status_chips import _state
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_effective_access import AccessView, RunAccess
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.Widgets.Console import console_access
 from tldw_chatbook.Widgets.Console.console_access import (
     ConsoleAccessButton,
     ConsoleAccessModal,
@@ -90,9 +93,11 @@ async def test_pinned_access_keyboard_comparison_and_settings(monkeypatch):
     async with app.run_test(size=(120, 32)) as pilot:
         button = app.access
         await wait_for(pilot, lambda: "Research" in str(button.label))
-        assert button.region.height == 1 and button.content_region.width >= len(
-            str(button.label)
+        # The new label's layout lands on a later refresh.
+        await wait_for(
+            pilot, lambda: button.content_region.width >= len(str(button.label))
         )
+        assert button.region.height == 1
         before = button.region.x
         app.query_one("#console-status-chip-scroll").scroll_end(animate=False)
         await pilot.pause()
@@ -340,3 +345,34 @@ async def test_update_arriving_while_the_dialog_opens_is_shown():
             and "New details" in str(modal.query_one("#access-details").render()),
         )
         assert modal.query_one("#access-compare").display
+
+
+@pytest.mark.asyncio
+async def test_mounting_reads_access_without_a_ui_worker(monkeypatch):
+    """App start may not add workers; a chat bound mid-read is re-read in place."""
+    groups = []
+    new_worker = WorkerManager._new_worker
+
+    def record(self, *args, **kwargs):
+        groups.append(kwargs.get("group"))
+        return new_worker(self, *args, **kwargs)
+
+    monkeypatch.setattr(WorkerManager, "_new_worker", record)
+    started, release = threading.Event(), threading.Event()
+    read = console_access.read_access
+
+    def held_read(*args, **kwargs):
+        started.set()
+        release.wait(5)
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(console_access, "read_access", held_read)
+    app = AccessApp()
+    async with app.run_test(size=(120, 32)) as pilot:
+        assert str(app.access.label) == "Access · unavailable"
+        app.access.selection_changed()  # Before the first poll: nothing to replace.
+        await wait_for(pilot, started.is_set)
+        app._console_chat_store.active_session_id = "two"
+        release.set()
+        await wait_for(pilot, lambda: "Other" in str(app.access.label))
+        assert "console-access" not in groups

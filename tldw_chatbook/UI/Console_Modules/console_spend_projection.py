@@ -1610,6 +1610,7 @@ class ConsoleContextReadSnapshot:
         self.key = None
         self.value = None
         self.at = 0.0
+        self.unpublished = False
         self.max_age = max_age
         self.schedule = schedule
         self.refresh = refresh
@@ -1789,6 +1790,7 @@ class ConsoleContextReadSnapshot:
                 return False
         self.key, self.value = now, value
         self.at = float("-inf") if repainted else time.monotonic()
+        self.unpublished = True
         return True
 
     def inputs(self, controller: Any, session_id: str) -> tuple:
@@ -1831,13 +1833,18 @@ class ConsoleContextReadSnapshot:
         finally:
             if self.pending_key == key:
                 self.pending_key = None
-        if published and previous != (self.key, self.value) and self.publish:
-            self.publish()  # TASK-33620.15.4: the next run tick, while one runs.
-        elif (
-            published
-            and previous != (self.key, self.value)
-            and self.refresh is not None
+        # ``previous`` predates the lock, so a refresh that waited there also sees
+        # the holder's fill as new. Settings fills never publish; a refresh's does.
+        if (
+            not published
+            or previous == (self.key, self.value)
+            or not self.unpublished
         ):
+            return
+        self.unpublished = False
+        if self.publish:
+            self.publish()  # TASK-33620.15.4: the next run tick, while one runs.
+        elif self.refresh is not None:
             self.schedule(
                 self.refresh, exclusive=False, group="console-context-publication"
             )

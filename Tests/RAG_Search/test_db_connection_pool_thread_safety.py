@@ -35,6 +35,7 @@ class _FakeMediaDatabase:
             _FakeMediaDatabase.construction_count += 1
         self.db_path = db_path
         self.client_id = client_id
+        self._local = threading.local()  # The pool's retire() reads it.
         time.sleep(0.02)
 
     def close_connection(self):

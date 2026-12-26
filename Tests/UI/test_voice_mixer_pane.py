@@ -221,6 +221,7 @@ async def _press(pilot, app: App, selector: str) -> None:
 async def test_add_remove_and_base_promotion_update_shares(store_file, service) -> None:
     app = _Host()
     async with app.run_test(size=(160, 50)) as pilot:
+        assert len(app.query(".voice-mixer-hint")) == 1  # An empty mix says how to start.
         await _press(pilot, app, "#voice-mixer-add")
         await _press(pilot, app, "#voice-mixer-add")
         assert len(_voices(app)) == 2
