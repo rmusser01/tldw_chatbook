@@ -303,8 +303,8 @@ def prepare_credentials(material, journal, parent, prepared, plan, cancel):
         else prior.evidence["references"]
     )
     artifact_ids = {row["artifact_id"] for row in references}
-    # Everything below, and apply_credentials after it, leaves durable traces
-    # that rule out Finish. Refuse a rollback that cannot complete before that.
+    # Everything below, and apply_credentials after it, leaves durable traces.
+    # Refuse a rollback that cannot complete before that.
     _verify_reversible(
         prepared, rows, artifact_ids, {} if changed else alternate_artifacts(prior)
     )
@@ -405,6 +405,8 @@ def prepare_credentials(material, journal, parent, prepared, plan, cancel):
         "references": references,
         "artifacts": artifacts,
     }
+    # Before any keyring write, so a crash cannot leave an entry that no row names.
+    # It does not select the rollback: the write may keep failing (ADR-435).
     journal._append(parent, "rollback_credentials_planned", proof)
     journal._flush_records(parent)
     return journal._records(parent)[-1]

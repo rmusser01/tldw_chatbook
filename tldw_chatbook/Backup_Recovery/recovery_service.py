@@ -1960,7 +1960,7 @@ class RecoveryService:
                 if phase == "committed"
                 else (
                     ("rollback",)
-                    if {"rollback_started", "rollback_credentials_planned"} & events
+                    if "rollback_started" in events
                     else ("finish", "rollback")
                 )
             )

@@ -5643,8 +5643,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "384f49203944c0c68b36",
+      "call_count": 2,
+      "diagnostic_digest": "49bb9907f2664561243f",
       "owner": "TASK-494",
       "path": "tldw_chatbook/runtime_policy/server_credentials.py",
       "reason": "remaining Chatbook production diagnostic owner"

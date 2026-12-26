@@ -1616,6 +1616,23 @@ def _encoded(record: _Event) -> bytes:
     ).encode()
 
 
+_CREDENTIAL_PLAN_EVENTS = {
+    "rollback_credentials_planned",
+    "rollback_credential_applied",
+}
+
+
+def _unapplied_credentials(rows):
+    """Record IDs of the latest rollback credential plan with no receipt yet."""
+    missing = set()
+    for row in rows:
+        if row.event == "rollback_credentials_planned":
+            missing = set(row.evidence["scopes"])
+        elif row.event == "rollback_credential_applied":
+            missing.discard(row.evidence["record_id"])
+    return missing
+
+
 def _validate(
     event: str,
     evidence: Mapping[str, object],
@@ -1625,6 +1642,14 @@ def _validate(
 ) -> dict:
     if event.startswith("mobile_") or (prior and prior[0].event == "mobile_prepared"):
         return _validate_mobile(event, evidence, prior)
+    unapplied = event == "rollback_started" and _unapplied_credentials(prior)
+    if event not in _CREDENTIAL_PLAN_EVENTS and not any(
+        row.event == "rollback_started" for row in prior
+    ):
+        # ADR-435: until rollback_started, planning or writing rollback
+        # credentials moves no file, so a forward row follows as if they were
+        # not there.
+        prior = [row for row in prior if row.event not in _CREDENTIAL_PLAN_EVENTS]
     events = [record.event for record in prior]
     lifecycle = [
         value
@@ -1707,8 +1732,6 @@ def _validate(
             allowed = {"rolled_back"}
         elif events[-1] == "rolled_back":
             allowed = set()
-    if "rollback_credentials_planned" in events and not rolling:
-        allowed = {"rollback_started"}
     if events and events[-1] == "move_intended":
         allowed = {"move_observed"}
     if (
@@ -1727,6 +1750,8 @@ def _validate(
         allowed = set()
     if event not in allowed:
         raise ValueError("journal_transition_invalid")
+    if unapplied:
+        raise ValueError("rollback_credential_application_incomplete")
     if (
         event == "publication_started"
         and prepared_record.evidence["mode"] == "replace"
@@ -2358,12 +2383,7 @@ def _validate_reverse_evidence(
                 expected[items[row.logical_id].target] = row.metadata.model_copy(
                     update={"path": items[row.logical_id].target}
                 )
-            phase = prior[prior.index(credential) + 1 :]
-            if {
-                row.evidence["record_id"]
-                for row in phase
-                if row.event == "rollback_credential_applied"
-            } != set(credential.evidence["scopes"]):
+            if _unapplied_credentials(prior):
                 raise ValueError("rollback_credential_application_incomplete")
         if (
             value.rollback_started_digest != _evidence_digest(rolling.evidence)

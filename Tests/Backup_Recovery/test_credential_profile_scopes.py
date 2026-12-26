@@ -157,6 +157,59 @@ def test_replacement_resolves_in_destination_profile_preserving_source(
     )
 
 
+@pytest.mark.parametrize("direction", ["replace", "rollback"])
+def test_retried_write_repairs_the_index_and_clearing_finds_it(
+    tmp_path, monkeypatch, direction
+):
+    """TASK-49005: a value stored before its index was refused stays clearable."""
+    backend = FakeKeyring()
+    store = KeyringServerCredentialStore(keyring_backend=backend)
+    monkeypatch.setattr(credentials, "_credential_store", lambda: store)
+    provider(store, None).store_scoped_credential("peer", "api_key", "captured")
+    stage = tmp_path / "stage"
+    stage.mkdir(mode=0o700)
+    credentials.process_credentials(
+        stage,
+        inventory(staged_targets(stage), "mcp.targets"),
+        mode="include",
+        encrypted=True,
+    )
+    (record,) = credentials._material(stage)
+    if direction == "replace":
+        plan = json.loads(
+            credentials.plan_credential_scopes(stage, fresh=True)[record["id"]]
+        )
+
+        def write():
+            return credentials.apply_replacement_credential(record, plan)
+    else:
+        plan = credentials.plan_rollback_credential(record)
+
+        def write():
+            return credentials.verify_rollback_credential(record, plan, apply=True)
+
+    set_password, written = backend.set_password, []
+
+    def index_refused(service, username, value):
+        if username.startswith("__credential_refs__"):
+            raise RuntimeError("keyring is read-only")
+        written.append(username)
+        set_password(service, username, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(backend, "set_password", index_refused)
+        with pytest.raises(ValueError):
+            write()
+        # The value is complete, so a second refusal of the index stops nothing.
+        assert write()["purpose"] == plan["purpose"]
+    assert write()["purpose"] == plan["purpose"]
+    assert len(written) == 1
+    store.clear_all()
+    assert not [name for _, name in backend.values if plan["purpose"] in name]
+    # The repair kept the entry of the original password, so that is cleared too.
+    assert "captured" not in backend.values.values()
+
+
 def test_mixed_default_and_retargeted_inventory_captures_each_profile(
     tmp_path, monkeypatch
 ):
