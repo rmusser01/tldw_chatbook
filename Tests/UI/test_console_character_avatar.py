@@ -2169,6 +2169,8 @@ async def test_character_geometry_epoch_consumes_only_one_followup(
         return (
             left_rail.character_avatar_box,
             left_rail._character_avatar_controls_geometry,
+            # A pass that flips this returns before it measures the controls.
+            left_rail.query_one("PortraitRadio").has_class("voice-compact"),
         )
 
     def settled() -> bool:
