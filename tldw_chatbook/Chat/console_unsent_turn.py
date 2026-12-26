@@ -15,10 +15,12 @@ the draft the shelf action left is put back.
 
 Card to shelf (pre-merge review): while a card action sends the turn, the
 shelf must not offer it -- Restore would send it twice, and Discard would not
-stop it. The card holds the turn off the shelf for the action, keeps holding
-it if the send pauses again (the card covers every re-pause), drops it once
-the send is accepted or Cancel has put it back in the composer with its
-attachments, and offers it again otherwise.
+stop it. Nor may the composer keep its text (TASK-33621.143). The card takes
+that text out (and puts it back if the send stays unsent) and holds the turn
+off the shelf for the action, keeps holding it if the send pauses again (the
+card covers every re-pause), drops it once the send is accepted or Cancel has
+put it back in the composer with its attachments, and offers it again
+otherwise.
 
 Card-owned pauses (TASK-33621.18): a capture pause has no shelf entry of its
 own to offer -- only its card ends it. Its unsent turn is recorded already
@@ -241,16 +243,56 @@ def stop_cancelled_send(result: Any, session_id: str, preparation_id: str) -> bo
     )
 
 
-def card_action_started(runtime: Any, preparation_id: str) -> None:
-    """Take the paused send's unsent turn off the shelf while its card acts.
+def take_draft_for_resend(store: Any, preparation_id: str, typed: str = "") -> str:
+    """Empty a paused send's own draft: its card is sending it (TASK-33621.143).
+
+    A composer send keeps its text as the draft until it is accepted. An
+    ordinary send then takes that text out from in front of anything typed
+    meanwhile; a card's Retry has no capture to do that with, so a follow-up
+    typed while it searched stayed glued to the sent message, and the next
+    Enter sent that message again. Emptied here, only the follow-up is left.
+
+    Args:
+        store: The Console chat store.
+        preparation_id: The paused send's preparation id.
+        typed: The message as typed, when the send expanded it (``@file``).
+
+    Returns:
+        The draft taken out, for `card_action_finished` to put back; "" when
+        the draft is empty or is not this send's any more, and stays.
+    """
+    paused = store.preparation_by_id(preparation_id)
+    if paused is None:
+        return ""
+    draft = store.session_draft(paused.session_id)
+    if not draft.strip() or draft.strip() not in {
+        typed.strip(),
+        paused.executed_draft.strip(),
+    }:
+        return ""
+    moved = store.move_paused_send_draft(preparation_id, expected=draft, draft="")
+    return draft if moved else ""
+
+
+def card_action_started(
+    runtime: Any, controller: Any, preparation_id: str, action: str
+) -> str:
+    """Offer the paused send nowhere else while its card acts on it.
 
     Args:
         runtime: The Console runtime owning the unsent-turn shelf, or None.
+        controller: The Console chat controller.
         preparation_id: The paused send's preparation id.
+        action: The card action; every one but "cancel" sends the turn.
+
+    Returns:
+        The draft taken out of the composer for the action, or "".
     """
     hold = getattr(runtime, "hold_turn_recoveries_for_preparation", None)
-    if callable(hold):
-        hold(preparation_id)
+    typed = (hold(preparation_id) if callable(hold) else None) or ""
+    if action == "cancel":
+        return ""
+    return take_draft_for_resend(controller.store, preparation_id, typed)
 
 
 def card_action_finished(
@@ -262,6 +304,7 @@ def card_action_finished(
     return_to_composer: bool,
     interrupted: bool = False,
     cancelled_draft_revision: int | None = None,
+    taken: str = "",
 ) -> Any:
     """Settle the shelf after a card action on a paused send.
 
@@ -276,23 +319,32 @@ def card_action_finished(
         interrupted: The action raised or was cancelled -- opening the
             Console terminal removes the card mid-action -- so no card is
             known to cover a re-pause and the shelf offers the turn again.
+        taken: What `card_action_started` took out of the composer. A send
+            that paused again, or never started, gets it back there, unless
+            a follow-up was typed meanwhile.
 
     Returns:
         The unsent turn put back as the draft (its ``draft`` is the text to
         load), or None.
     """
-    if runtime is None:
-        return None
     if accepted:
-        runtime.forget_turn_recoveries_for_preparation(preparation_id)
+        if runtime is not None:
+            runtime.forget_turn_recoveries_for_preparation(preparation_id)
         return None
     current = controller.store.preparation_by_id(preparation_id)
-    # Paused again: the card covers it, the shelf stays clear. A card-owned
-    # pause stays held even when the action was interrupted: its card is
-    # drawn from that pause and is the only thing that can end it.
-    if card_owned_pause(current, preparation_id) or (
-        not interrupted and shelf_releasable(current, preparation_id)
-    ):
+    if shelf_releasable(current, preparation_id):
+        # Paused again: the card covers it and the shelf stays clear, unless
+        # the action was interrupted and may have taken the card with it.
+        if interrupted and runtime is not None:
+            runtime.unhold_turn_recoveries_for_preparation(preparation_id)
+        if taken:
+            controller.store.move_paused_send_draft(
+                preparation_id, expected="", draft=taken
+            )
+        return None
+    # A card-owned pause stays held even when the action was interrupted: its
+    # card is drawn from that pause and is the only thing that can end it.
+    if runtime is None or card_owned_pause(current, preparation_id):
         return None
     if return_to_composer:
         return runtime.return_turn_recovery_to_draft(
