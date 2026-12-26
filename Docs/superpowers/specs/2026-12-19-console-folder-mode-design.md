@@ -1,7 +1,7 @@
 # Console folder mode: build in a folder the way Claude Code and Codex do
 
 Date: 2026-12-19
-Status: Approved by the owner 2026-12-19. In the same message the owner asked for a review of the design before work continued; it was revised after that review and the owner then said to continue. Revised again 2026-12-26 after the merge-gate review (secret files hidden on every read path by a per-folder rule; instructions never re-enabled behind the user's back; the trust prompt names later instruction files).
+Status: Approved by the owner 2026-12-19. In the same message the owner asked for a review of the design before work continued; it was revised after that review and the owner then said to continue. Revised again 2026-12-26 after the merge-gate review (secret files hidden by name on every read path in every folder workspace; instructions never re-enabled behind the user's back; the trust prompt names later instruction files).
 Related task: TASK-47903 (Design the Build view and one-step folder setup)
 Related ADRs:
 - ADR-071 (focus mode)
@@ -184,10 +184,10 @@ It is the only question before the first send.
 - When none exist, it reads "If this folder gets AGENTS.md files, they're sent to ‹provider› as project guidance."
 
 **Secrets.**
-- When the folder is trusted for a provider **not on this machine**, it hides well-known secret files from the assistant from then on: `.env` and its usual variants, plus private-key files. The choice is saved with the folder workspace and checked **by name on every read path**: reading, listing, searching file contents and the git tools. So a secret file created after the prompt is hidden too, which a list of exact paths computed at trust time would miss. It writes no ADR-174 exclusions, so the user's own exclusions keep their meaning.
-- The prompt lists the ones that exist now, under "Hidden from the assistant", and says later ones are hidden too. Manage (slice 3) turns the hiding off for this folder. The exact name list is left to the builder.
-- Today `.env` is deliberately readable (`Utils/sensitive_paths.py:104-106`), so this is new, scoped to folder workspaces with remote providers.
-- A folder trusted only for providers on this machine hides nothing. Once it is trusted for a remote one, the hiding binds every run in it, local ones included, because a local run's results can still reach the remote provider through a fallback, a sub-agent or a later switch of the chat.
+- Every folder workspace hides well-known secret files from the assistant: `.env` and its usual variants, plus private-key files. They are matched **by name**, in the check every read path already makes (reading, listing, searching file contents, the git tools), so a secret file created after the prompt is hidden too. It writes no ADR-174 exclusions, so the user's own exclusions keep their meaning.
+- The hiding does not depend on the provider. A file read on a local provider stays in the chat's history and would reach a remote provider after a later switch, a fallback or a sub-agent. To give the assistant one such file on purpose, the user references it with `@`.
+- The prompt lists the ones that exist now, under "Hidden from the assistant", and says later ones are hidden too. Manage (slice 3) turns the hiding off for this folder. The exact name list is left to the builder; it is a list of names, so a secret file under another name stays visible.
+- Today `.env` is deliberately readable (`Utils/sensitive_paths.py:104-106`), so this is new, scoped to folder workspaces.
 
 **The undo line is honest about storage.** Change review keeps a shadow history of the whole folder, not just changed files, so the copy says "a private history of this folder".
 - Choosing the edit option is the user's opt-in to Change review. This needs a dated ADR-084 amendment: opting in may happen in the folder trust prompt as well as in Settings.
@@ -330,7 +330,7 @@ Before the first message, the folder screen shows:
 - **Folder admission** uses the existing rules (`_validate_folder_path_rules`: real path, not root or home, not app data, no symlink escape) before the UI starts.
 - **Trust** is keyed per folder + provider + endpoint. Fallback candidates and sub-agent providers can't bypass it.
 - **Accept edits** lets an edit through only when this turn can undo it (§4.2). Grants can't skip that check (§4.3), and Undo never deletes a pre-existing file (§4.4). Every edit decision is logged.
-- **Secrets.** With remote providers, well-known secret files are hidden by default, and the prompt says so.
+- **Secrets.** In every folder workspace, well-known secret files are hidden by name on every read path, and the prompt says so.
 - **Scope.** Nothing in folder mode affects another workspace's permissions or tool gates, or flips a global setting. External MCP clients never get folder modes.
 
 ### 10. Accessibility
@@ -359,7 +359,7 @@ Before the first message, the folder screen shows:
 - the derived edit-tool set;
 - the Git capability and size fallbacks;
 - trust keying, including refusing an untrusted fallback provider and an untrusted sub-agent provider;
-- secret files hidden on every read path once the folder is trusted for a remote provider;
+- secret files hidden by name on every read path in every folder workspace;
 - startup jobs skipping folder workspaces;
 - the `tldw-cli` cases: refused path, already running, `--serve`, first-run deferral;
 - find-or-create, including nested and named-workspace overlap, conversion and name clashes;
@@ -405,7 +405,7 @@ They are grouped into three slices. Each slice is useful on its own.
 2. **The folder tool surface:** the named set, the built-in file tools hidden, the promotion fields trimmed, and the measured minimum window. Depends on TASK-47843.
 3. **The trust prompt:**
    - keyed per folder + provider, merged with the TASK-47859 consent;
-   - secret files hidden once the folder is trusted for a remote provider (a saved flag, one name rule on every read path);
+   - secret files hidden in every folder workspace (one name rule that every read path already consults);
    - fallback and sub-agent trust enforcement.
 4. **Reads without prompts** in a trusted folder workspace (new ADR, "permissions by folder trust"; resolves TASK-47901 for folder workspaces). Edits ask with the TASK-47887 preview. Palette "Open folder…".
 

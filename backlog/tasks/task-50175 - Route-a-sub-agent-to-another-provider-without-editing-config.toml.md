@@ -13,7 +13,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Filed 2026-12-26: the merge-gate review of PR #4296 found this finding had no task. A power user who combines several APIs can only route an ad-hoc sub-agent to another provider after setting spawn_override_enabled in config.toml, and a child run's parameters follow a six-layer precedence that nothing in the UI shows (critique, power-user persona). They cannot set up the harness they came for from the app. Showing which setting each child value came from is TASK-50179.
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Filed 2026-12-26: the merge-gate review of PR #4296 found this finding had no task. A power user who combines several APIs can only route an ad-hoc sub-agent to another provider after setting spawn_override_enabled in config.toml (critique, power-user persona). They cannot set up the harness they came for from the app.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
