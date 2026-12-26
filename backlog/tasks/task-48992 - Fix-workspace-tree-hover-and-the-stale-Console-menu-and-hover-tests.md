@@ -77,12 +77,14 @@ The check is deleted. It was meant for rows that change under a still pointer. `
 - Textual can run a retry after a newer timer was armed. Each timer has its own token, so the late one does not hide the newer; `test_a_retry_delivered_after_its_tick_keeps_the_newer_timer` checks that.
 
 **The last review found three more points, and checking them a fourth.** The first, second and fourth are older than this task.
-- Collapsing a workspace with the mouse could select the workspace below it. The click rebuilds the rows before `NodeCollapsed` is handled, and Textual then puts the cursor on the hidden chat's old line, which another workspace owns by then. Enter, `m` and "Selected:" acted on that one. A collapse under a hovered row and one pushed by a refresh did the same. Textual assigns the public `cursor_line` in every rebuild, so `validate_cursor_line` now sends a hidden cursor to its topmost collapsed ancestor. That covers all three, and the check in `on_tree_node_collapsed` is gone. `test_a_hidden_cursor_moves_to_its_own_collapsed_workspace` covers each.
+- Collapsing a workspace with the mouse could select the workspace below it. The click rebuilds the rows before `NodeCollapsed` is handled, and Textual then puts the cursor on the hidden chat's old line, which another workspace owns by then. Enter, `m` and F1's "Selected" acted on that one. A collapse under a hovered row and one pushed by a refresh did the same. Textual assigns the public `cursor_line` in every rebuild, so `validate_cursor_line` now sends a hidden cursor to its topmost collapsed ancestor. That covers all three, and the check in `on_tree_node_collapsed` is gone. The handler still scrolls the collapsed workspace into view, because clearing a search can hide a chat far down the list; `test_clearing_a_search_scrolls_to_the_workspace_it_collapses` checks that. `test_a_hidden_cursor_moves_to_its_own_collapsed_workspace` covers each.
 - Removing the selected chat and one above it in the same refresh selected the row after the right one, because the first removal left the line numbers stale. `_remove_node_with_cursor_fallback` now builds the rows first.
 - A refused config read's retry stayed counted after the Console unmounted, because unmounting cancels the timer. Nothing asks an unmounted Console today. `retry_owed` is now a property that is false once the screen is closing. The old token also goes before the new timer is started, so a timer that cannot start leaves nothing owed.
 - A refresh that collapsed a workspace and also removed its selected "Load more…" row selected another workspace, because the neighbor it picked was hidden. The same early rebuild fixes it: the cursor has left the workspace before a neighbor is picked.
 
 The first was also seen fixed in the running app (scratch profile, tmux): with "Alpha chat 3" selected, clicking Alpha's ▾ leaves Alpha selected, and `m` opens Alpha's menu.
+
+The User Guide also described a one-row "Selected: … · Enter open" line that the Console never draws. That sentence is gone; F1 shows the selection.
 
 Not changed here: Space with no row selected, in a tree that was emptied and refilled, expands or collapses the last workspace. PR 4446 guards that key.
 
@@ -90,5 +92,5 @@ Not changed here: Space with no row selected, in a tree that was emptied and ref
 
 **Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The pointer test fails on the old code with `hover_line` -1, and each of the two later fixes has its own reorder test that fails without it.
 
-**Changed files:** `Widgets/Console/console_workspace_tree.py`, `UI/Console_Modules/left_rail.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (seven new tests), `UI/Console_Modules/console_spend_projection.py` and `UI/Screens/chat_screen.py` with `Tests/UI/test_console_rail_reconciliation.py` and `Tests/UI/test_console_readiness_config_projection.py` (the retry's name), and the tree's hover line in the User Guide.
+**Changed files:** `Widgets/Console/console_workspace_tree.py`, `UI/Console_Modules/left_rail.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (eight new tests), `UI/Console_Modules/console_spend_projection.py` and `UI/Screens/chat_screen.py` with `Tests/UI/test_console_rail_reconciliation.py` and `Tests/UI/test_console_readiness_config_projection.py` (the retry's name), and the tree's hover line in the User Guide.
 <!-- SECTION:NOTES:END -->

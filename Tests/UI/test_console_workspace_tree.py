@@ -1102,6 +1102,35 @@ async def test_a_hidden_cursor_moves_to_its_own_collapsed_workspace(
 
 
 @pytest.mark.asyncio
+async def test_clearing_a_search_scrolls_to_the_workspace_it_collapses() -> None:
+    """TASK-48992: the cursor leaves a hidden chat, so the view must follow."""
+
+    chats = tuple((f"c{index}", f"Chat {index}") for index in range(30))
+    projection = (_workspace("w0", "Zero"), _workspace("w1", "One", *chats)) + tuple(
+        _workspace(f"x{index}", f"Other {index}") for index in range(12)
+    )
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection, expanded_workspace_ids=set())
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.set_search_active(True, forced_workspace_ids={"w1"})
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["c29"])
+        await pilot.pause()
+        assert tree.scroll_y > 20
+
+        # The rail's order: the full projection first, then the search ends.
+        tree.sync_projection(projection, expanded_workspace_ids=set())
+        tree.set_search_active(False)
+        await pilot.pause()
+
+        workspace = tree.workspace_nodes["w1"]
+        assert tree.cursor_node is workspace
+        assert tree.scroll_y <= workspace.line < tree.scroll_y + tree.size.height
+
+
+@pytest.mark.asyncio
 async def test_contextual_star_only_posts_for_focused_conversation() -> None:
     tree = _tree()
     app = _TreeHarness(tree)

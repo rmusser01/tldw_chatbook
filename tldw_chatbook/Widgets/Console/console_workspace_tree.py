@@ -1228,6 +1228,9 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         self._projection_memo = None
         self._record_expansion_gesture(event.node)
         self._update_tooltip()
+        # The rebuild above moves a hidden cursor here, but it never scrolls.
+        if self.cursor_node is event.node:
+            self.scroll_to_node(event.node, animate=False)
 
     def _record_expansion_gesture(self, node: TreeNode[WorkspaceTreeNodeData]) -> None:
         data = node.data
