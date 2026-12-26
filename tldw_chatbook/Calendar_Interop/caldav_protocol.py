@@ -24,6 +24,7 @@ from defusedxml import ElementTree as DefusedET
 import httpx
 
 from ..Utils import egress
+from ..Utils.tls_trust import build_httpx_client
 from ..tldw_api.calendar_schemas import ExternalCalendarDiscoveryItem
 from .caldav_credentials import CalDavSecret
 from .caldav_egress import (
@@ -263,7 +264,11 @@ def _client_scope(client: httpx.Client | None) -> Iterator[httpx.Client]:
     if client is not None:
         yield client
         return
-    with httpx.Client(timeout=DEFAULT_CALDAV_TIMEOUT, follow_redirects=False) as temp:
+    with build_httpx_client(
+        timeout=DEFAULT_CALDAV_TIMEOUT,
+        follow_redirects=False,
+        trust_env=False,
+    ) as temp:
         yield temp
 
 
@@ -1161,13 +1166,16 @@ def _parse_duration(raw: str) -> timedelta | None:
         return None
     if "T" in text.upper() and all(g is None for g in (hours, minutes, seconds)):
         return None
-    return timedelta(
-        weeks=int(weeks or 0),
-        days=int(days or 0),
-        hours=int(hours or 0),
-        minutes=int(minutes or 0),
-        seconds=int(seconds or 0),
-    )
+    try:
+        return timedelta(
+            weeks=int(weeks or 0),
+            days=int(days or 0),
+            hours=int(hours or 0),
+            minutes=int(minutes or 0),
+            seconds=int(seconds or 0),
+        )
+    except (OverflowError, ValueError) as exc:
+        raise CalendarValidationError(f"DURATION value out of range: {text!r}") from exc
 
 
 def _resolve_tzid(
@@ -1342,12 +1350,20 @@ def _convert_vevent(
                 if end_date > start_val:
                     end_at = end_date.isoformat()
         elif duration_entry is not None:
-            dur = _parse_duration(duration_entry[1])
+            try:
+                dur = _parse_duration(duration_entry[1])
+            except CalendarValidationError:
+                warnings.append(f"Skipped VEVENT {uid!r} with out-of-range DURATION")
+                return None
             if dur is None:
                 warnings.append(f"Ignored invalid DURATION on VEVENT {uid!r}")
             else:
+                try:
+                    end_date = start_val + timedelta(days=dur.days)
+                except OverflowError:
+                    warnings.append(f"Skipped VEVENT {uid!r} with out-of-range DURATION")
+                    return None
                 metadata["duration"] = duration_entry[1].strip()
-                end_date = start_val + timedelta(days=dur.days)
                 if end_date > start_val:
                     end_at = end_date.isoformat()
     else:
@@ -1374,13 +1390,21 @@ def _convert_vevent(
                     if end_dt.astimezone(timezone.utc) >= start_val.astimezone(timezone.utc):
                         end_at = end_dt.isoformat()
         elif duration_entry is not None:
-            dur = _parse_duration(duration_entry[1])
+            try:
+                dur = _parse_duration(duration_entry[1])
+            except CalendarValidationError:
+                warnings.append(f"Skipped VEVENT {uid!r} with out-of-range DURATION")
+                return None
             if dur is None:
                 warnings.append(f"Ignored invalid DURATION on VEVENT {uid!r}")
             else:
-                metadata["duration"] = duration_entry[1].strip()
                 target_tz = start_val.tzinfo or timezone.utc
-                end_dt = (start_val.astimezone(timezone.utc) + dur).astimezone(target_tz)
+                try:
+                    end_dt = (start_val.astimezone(timezone.utc) + dur).astimezone(target_tz)
+                except OverflowError:
+                    warnings.append(f"Skipped VEVENT {uid!r} with out-of-range DURATION")
+                    return None
+                metadata["duration"] = duration_entry[1].strip()
                 end_at = end_dt.isoformat()
 
     summary_entry = scalars.get("SUMMARY")
@@ -1612,15 +1636,20 @@ def _parse_ics_vevents_detailed(
     events: list[ParsedCalDavEvent] = []
     skipped_count = 0
     for props in raw_vevents:
-        ev = _convert_vevent(
-            props,
-            vtimezones=vtimezones,
-            default_tz=default_tz,
-            default_tz_name=default_timezone,
-            source_etag=source_etag,
-            source_href=source_href,
-            warnings=warnings,
-        )
+        try:
+            ev = _convert_vevent(
+                props,
+                vtimezones=vtimezones,
+                default_tz=default_tz,
+                default_tz_name=default_timezone,
+                source_etag=source_etag,
+                source_href=source_href,
+                warnings=warnings,
+            )
+        except (CalendarValidationError, OverflowError, ValueError) as exc:
+            warnings.append(f"Skipped malformed VEVENT: {exc}")
+            skipped_count += 1
+            continue
         if ev is None:
             skipped_count += 1
         else:

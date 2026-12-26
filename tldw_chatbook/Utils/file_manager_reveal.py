@@ -22,14 +22,15 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import stat
 import subprocess
 import sys
 from collections.abc import Iterable
 from pathlib import Path
 
+from .path_programs import find_path_program
 from .path_validation import validate_browsing_path
+from .windows_system_programs import windows_program
 
 _WINDOWS_UNC_OR_DEVICE_RE = re.compile(r"^[\\/]{2}")
 
@@ -65,7 +66,7 @@ def file_manager_reveal_label() -> str:
         return "Show in Finder"
     if sys.platform == "win32":
         return "Show in folder"
-    if sys.platform.startswith("linux") and shutil.which("gdbus"):
+    if sys.platform.startswith("linux") and find_path_program("gdbus"):
         return "Show in folder"
     return ""
 
@@ -140,11 +141,12 @@ def reveal_in_file_manager(path: Path) -> bool:
         "stderr": subprocess.DEVNULL,
     }
     if sys.platform == "win32":
-        system_root = os.environ.get("SystemRoot") or "C:/Windows"
-        explorer_path = Path(system_root) / "explorer.exe"
-        explorer = str(explorer_path)
+        try:
+            explorer = windows_program("explorer.exe")
+        except OSError:
+            return False
         if not re.match(r"^(?:[A-Za-z]:[/\\]|/)", explorer) or '"' in explorer:
-            raise ValueError("SystemRoot must resolve to an absolute unquoted path.")
+            raise ValueError("explorer.exe must resolve to an absolute unquoted path.")
         command: str | list[str] = [explorer, "/select,", str(path)]
         if reveal_opens_folder_instead(path):
             # A quote cannot occur in a Windows name, so a quoted folder is
@@ -155,11 +157,11 @@ def reveal_in_file_manager(path: Path) -> bool:
                 else [explorer, str(path.parent)]
             )
         # explorer exits 1 even when it succeeds: launch it, do not wait.
-        subprocess.Popen(command, **detached)
+        subprocess.Popen(command, executable=explorer, **detached)
         return True
     if sys.platform == "darwin":
         command = ["/usr/bin/open", "-R", str(path)]
-    elif sys.platform.startswith("linux") and (gdbus := shutil.which("gdbus")):
+    elif sys.platform.startswith("linux") and (gdbus := find_path_program("gdbus")):
         command = [
             gdbus,
             "call",
