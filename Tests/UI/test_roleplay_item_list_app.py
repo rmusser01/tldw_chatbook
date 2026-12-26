@@ -4324,6 +4324,7 @@ async def test_escape_in_the_list_clears_the_search_then_the_marks(
             lambda: str(pane.border_title) == "Characters 349",
             what="the search cleared",
         )
+        await settle(pilot)  # the marks bar repaints after the title
         assert screen.query_one("#personas-library-search", Input).value == ""
         assert screen.state.search_query == "" and len(screen._marked_rows) == 2
         assert screen.focused is item_list
@@ -4345,6 +4346,7 @@ async def test_escape_in_the_list_clears_the_search_then_the_marks(
             ),
             what="the tag cleared",
         )
+        await settle(pilot)  # the marks bar repaints after the title
         assert len(screen._marked_rows) == 2
         assert screen._import_intent > intent
         assert "Clear esc" in _bar(screen)
