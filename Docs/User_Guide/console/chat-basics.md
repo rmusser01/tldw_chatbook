@@ -852,8 +852,15 @@ of the next prompt, and **Manage** plus a state-specific action such as
   at the same review. **Use current** then sends the next waiting prompt; it
   does not re-run the failed or stopped turn.
 - A message Console refused to send stays on the shelf with the reason, for
-  example `Not sent: Last send is blocked; resolve it first`. **Restore**
-  puts it back in the composer; **Discard** drops it.
+  example `Not sent: This conversation is archived…`. **Restore** puts it back
+  in the composer; **Discard** drops it. Restore never replaces other text in
+  the composer: send or clear that text first.
+- While a stopped send still waits on its card, Console refuses your next
+  message with the notice "Last send is blocked; resolve it first. Use the
+  buttons on its card." Behind a **Trace capture blocked** card that message
+  moves to the shelf as `Not sent: Last send is blocked; resolve it first`.
+  Behind any other card, when the shelf already shows an unsent message, or
+  when you kept typing after pressing Enter, it stays in the composer. Once the card is settled, sending works again.
 - If a message cannot be saved to the conversation before it goes out,
   Console sends nothing. A card in the transcript reads **Send could not be
   saved; your message was not sent** ("Impact: The provider was not

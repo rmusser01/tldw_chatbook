@@ -1113,7 +1113,10 @@ async def test_ambiguous_restore_warns_without_changing_recovery_or_store() -> N
     assert store.pending_attachments("session-a") == [existing]
     assert calls["focused"] == []
     assert calls["notified"] == [
-        ("That unsent turn could not be restored safely.", "warning")
+        (
+            "Send or clear the text in the composer first, then press Restore.",
+            "warning",
+        )
     ]
 
 
