@@ -103,10 +103,12 @@ def build_project_dispatch_callbacks(
     def on_owning_loop(callback):
         # Retained review authority may run on its captured app loop.
         try:
-            if asyncio.get_running_loop() is project_owner_loop:
-                return callback()
+            running_loop = asyncio.get_running_loop()
         except RuntimeError:
-            pass
+            running_loop = None
+        # Outside the try: a callback's own RuntimeError must not run it again.
+        if running_loop is project_owner_loop:
+            return callback()
         app = controller.app
         call_from_thread = getattr(app, "call_from_thread", None)
         # Textual only permits call_from_thread from another thread.
