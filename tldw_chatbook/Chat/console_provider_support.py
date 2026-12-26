@@ -118,7 +118,7 @@ _STRATA_EFFORTS = frozenset({"none", "low", "medium", "high"})
 _CUSTOM_OPENAI_THINKING_KEYS = CUSTOM_OPENAI_EXECUTION_KEYS
 # MLX-LM: template-kwargs shape pending live verification of mlx_lm.server
 # support; if unsupported this row degrades to drop-and-log.
-_TEMPLATE_KWARGS_THINKING_KEYS = frozenset({"local_mlx_lm"})
+_TEMPLATE_KWARGS_THINKING_KEYS = frozenset({"mlx_lm", "local_mlx_lm"})
 # Live-verified (llama.cpp b10430 + Qwen3.8): strict chat templates such as
 # Qwen3.8's validate reasoning_effort and raise on unknown values ("minimal"
 # -> HTTP 500). "high" is aliased to "xhigh" by the template and is safe;
@@ -664,7 +664,10 @@ def build_local_thinking_payload_fields(
         if effort is not None:
             fields["reasoning_effort"] = effort
             if effort in _TEMPLATE_SAFE_EFFORTS:
-                fields["chat_template_kwargs"] = {"reasoning_effort": effort}
+                template_kwargs = {"reasoning_effort": effort}
+                if effort == "none":
+                    template_kwargs["enable_thinking"] = False
+                fields["chat_template_kwargs"] = template_kwargs
             else:
                 logger.debug(
                     "reasoning effort '{}' is not consumable by strict chat "

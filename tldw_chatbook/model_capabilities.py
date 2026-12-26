@@ -39,6 +39,16 @@ DEFAULT_MODEL_PATTERNS = {
             "context_window": 1047576,
         },  # gpt-4.1 series
         {
+            "pattern": r"^gpt-5(?:\.|-|$)",
+            "vision": True,
+            "context_window": 400000,
+        },  # gpt-5 series
+        {
+            "pattern": r"^gpt-6(?:\.|-|$)",
+            "vision": True,
+            "context_window": 400000,
+        },  # gpt-6 series
+        {
             "pattern": r"^o[34](?:-mini)?",
             "vision": True,
             "context_window": 200000,
@@ -91,9 +101,28 @@ DEFAULT_MODEL_PATTERNS = {
         {"pattern": r"moonshot-v1-8k-vision-preview", "vision": True},
         {"pattern": r"moonshot-v1-32k-vision-preview", "vision": True},
         {"pattern": r"moonshot-v1-128k-vision-preview", "vision": True},
+        {"pattern": r"^kimi-k2", "vision": False, "context_window": 262144},
+        {"pattern": r"^kimi-k3", "vision": True, "context_window": 262144},
+    ],
+    "DeepSeek": [
+        {"pattern": r"^deepseek-v4", "vision": False, "context_window": 131072},
+        {"pattern": r"^deepseek-(?:chat|reasoner)", "vision": False, "context_window": 131072},
+    ],
+    "QwenCloud": [
+        {"pattern": r"^qwen3\.8", "vision": True, "context_window": 262144},
     ],
     "ZAI": [
         # Z.AI models - currently no vision support
+        {
+            "pattern": r"^glm-5\.2",
+            "vision": False,
+            "context_window": 200000,
+        },
+        {
+            "pattern": r"^glm-4\.5",
+            "vision": False,
+            "context_window": 131072,
+        },
         {
             "pattern": r"^glm-",
             "vision": False,
@@ -113,22 +142,22 @@ DEFAULT_MODEL_CAPABILITIES = {
     },
     "gpt-4o": {"vision": True, "max_images": 10, "context_window": 128000},
     "gpt-4o-mini": {"vision": True, "max_images": 10, "context_window": 128000},
-    "gpt-5.6-terra": {"vision": True, "max_images": 10},
+    "gpt-5.6-terra": {"vision": True, "max_images": 10, "context_window": 400000},
+    "gpt-6-luna": {"vision": True, "max_images": 10, "context_window": 400000},
     "gpt-4.1-2025-04-14": {"vision": True, "max_images": 10, "context_window": 1047576},
     # TASK-34100.2 IV-1: o4-mini-2025-04-16, o3-mini-2025-01-31 and
     # gpt-4.1-nano-2025-04-14 were retired (404, 2026-11-05); their rows went
-    # with them. The replacements' windows come from the same estimate as
-    # gpt-5.6-terra's, as no measured window is recorded here for them.
-    "gpt-5.4-mini-2026-03-17": {"vision": True, "max_images": 10},
+    # with them.
+    "gpt-5.4-mini-2026-03-17": {"vision": True, "max_images": 10, "context_window": 400000},
     "o3-2025-04-16": {"vision": True, "max_images": 10, "context_window": 200000},
-    "gpt-5-mini-2025-08-07": {"vision": True, "max_images": 10},
+    "gpt-5-mini-2025-08-07": {"vision": True, "max_images": 10, "context_window": 400000},
     "gpt-4.1-mini-2025-04-14": {
         "vision": True,
         "max_images": 10,
         "context_window": 1047576,
     },
-    "gpt-5.4-nano-2026-03-17": {"vision": True, "max_images": 10},
-    "gpt-5.5-2026-04-23": {"vision": True, "max_images": 10},
+    "gpt-5.4-nano-2026-03-17": {"vision": True, "max_images": 10, "context_window": 400000},
+    "gpt-5.5-2026-04-23": {"vision": True, "max_images": 10, "context_window": 400000},
     # Anthropic
     "claude-3-opus-20240229": {
         "vision": True,
@@ -161,17 +190,28 @@ DEFAULT_MODEL_CAPABILITIES = {
     "gemini-1.5-pro": {"vision": True, "max_images": 10, "context_window": 2097152},
     "gemini-1.5-flash": {"vision": True, "max_images": 10, "context_window": 1048576},
     "gemini-2.0-flash": {"vision": True, "max_images": 10, "context_window": 1048576},
+    # DeepSeek
+    "deepseek-v4-flash": {"vision": False, "context_window": 131072},
+    "deepseek-v4-pro": {"vision": False, "context_window": 131072},
+    "deepseek-chat": {"vision": False, "context_window": 131072},
+    "deepseek-reasoner": {"vision": False, "context_window": 131072},
     # Moonshot
+    "kimi-k3": {"vision": True, "max_images": 10, "context_window": 262144},
+    "kimi-k2.5": {"vision": False, "context_window": 262144},
+    "kimi-k2.6": {"vision": False, "context_window": 262144},
     "moonshot-v1-8k-vision-preview": {"vision": True, "max_images": 1},
     "moonshot-v1-32k-vision-preview": {"vision": True, "max_images": 1},
     "moonshot-v1-128k-vision-preview": {"vision": True, "max_images": 1},
+    # QwenCloud
+    "qwen3.8-max": {"vision": True, "max_images": 10, "context_window": 262144},
     # Z.AI Models
-    "glm-4.5": {"vision": False, "max_tokens": 8192},
-    "glm-4.5-air": {"vision": False, "max_tokens": 8192},
-    "glm-4.5-x": {"vision": False, "max_tokens": 8192},
-    "glm-4.5-airx": {"vision": False, "max_tokens": 8192},
-    "glm-4.5-flash": {"vision": False, "max_tokens": 16384},
-    "glm-4-32b-0414-128k": {"vision": False, "max_tokens": 128000},
+    "glm-5.2": {"vision": False, "context_window": 200000},
+    "glm-4.5": {"vision": False, "max_tokens": 8192, "context_window": 131072},
+    "glm-4.5-air": {"vision": False, "max_tokens": 8192, "context_window": 131072},
+    "glm-4.5-x": {"vision": False, "max_tokens": 8192, "context_window": 131072},
+    "glm-4.5-airx": {"vision": False, "max_tokens": 8192, "context_window": 131072},
+    "glm-4.5-flash": {"vision": False, "max_tokens": 16384, "context_window": 131072},
+    "glm-4-32b-0414-128k": {"vision": False, "max_tokens": 128000, "context_window": 128000},
 }
 
 
@@ -975,7 +1015,8 @@ def _deepseek_normalized_model(model: object) -> Optional[str]:
 
 def deepseek_model_supports_reasoning_effort(model: object) -> bool:
     """Whether the documented current DeepSeek model accepts explicit effort."""
-    return model in ("deepseek-flash", "deepseek-v4-pro")
+    normalized = _deepseek_normalized_model(model)
+    return normalized in ("deepseek-v4-flash", "deepseek-v4-pro", "deepseek-flash")
 
 
 def deepseek_model_thinks_by_default(model: object) -> bool:

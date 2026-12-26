@@ -12,7 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from tldw_chatbook.Provider_Contract import ChatConfigurationError
+from tldw_chatbook.Provider_Contract import ChatConfigurationError, ChatProviderError
 from tldw_chatbook.Provider_Contract.provider_continuation import (
     ContinuationCall,
     ContinuationRound,
@@ -95,6 +95,15 @@ class MoonshotFinishPolicy:
         if finish_reason == "tool_calls":
             if not has_calls:
                 raise HostedChatProtocolError("Moonshot finish state is inconsistent.")
+        elif finish_reason == "length" and not has_text and not has_calls:
+            raise ChatProviderError(
+                provider="moonshot",
+                message=(
+                    "Moonshot reached the max-tokens limit before writing a reply. "
+                    "Raise Max tokens and try again."
+                ),
+                status_code=400,
+            )
         elif has_calls or not has_text:
             raise HostedChatProtocolError("Moonshot finish state is inconsistent.")
         return cast(str, finish_reason)

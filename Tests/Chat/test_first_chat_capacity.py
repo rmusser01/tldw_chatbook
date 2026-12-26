@@ -209,7 +209,7 @@ async def test_a_send_resolves_the_capped_reply_for_every_path(monkeypatch) -> N
         return ConsoleProviderResolution(
             provider="openai",
             base_url="https://api.openai.com/v1",
-            model="gpt-5.6-terra",
+            model="gpt-9-unlisted",
             ready=True,
             execution_key="openai",
             readiness_key="openai",
@@ -221,7 +221,7 @@ async def test_a_send_resolves_the_capped_reply_for_every_path(monkeypatch) -> N
     monkeypatch.setattr(gateway, "_schedule_context_window_refresh", lambda _t: None)
 
     resolution = await gateway.resolve_for_send(
-        ConsoleProviderSelection(provider="openai", explicit_model="gpt-5.6-terra")
+        ConsoleProviderSelection(provider="openai", explicit_model="gpt-9-unlisted")
     )
 
     assert resolution.context_window.verified is False
@@ -230,7 +230,7 @@ async def test_a_send_resolves_the_capped_reply_for_every_path(monkeypatch) -> N
         ToolCatalogRegistry(),
         (),
         AgentConfig(
-            model="gpt-5.6-terra",
+            model="gpt-9-unlisted",
             system_prompt="You are a helpful assistant.",
             allowed_tools=(),
             response_reserve_tokens=resolution.max_tokens,
