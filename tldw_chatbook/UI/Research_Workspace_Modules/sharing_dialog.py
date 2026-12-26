@@ -50,6 +50,27 @@ _SECTIONS = (
 )
 
 
+# A clone the Server will not touch again. Its key replays this result forever.
+_FINISHED_CLONES = {"succeeded", "completed", "failed", "cancelled"}
+
+
+def _clone_message(operation) -> str:
+    """Report a clone with the Server's own reason when it failed."""
+    status = str(operation.get("status") or "pending")
+    message = f"Clone · {status.replace('_', ' ')}"
+    if status != "failed":
+        name = (operation.get("result") or {}).get("name")
+        return f"{message} · {name}" if name else message
+    reason = str((operation.get("error") or {}).get("message") or "").strip()[:300]
+    if reason:
+        message += f". {reason.rstrip('.')}"
+    return message + (
+        ". Another try may work."
+        if operation.get("retryable")
+        else ". The Server does not expect another try to work."
+    )
+
+
 def _number(raw: str, *, label: str, maximum: int) -> int:
     if not raw.isascii() or not raw.isdecimal() or len(raw) > len(str(maximum)):
         raise ValueError(f"Enter a valid {label}.")
@@ -291,7 +312,8 @@ class ResearchSharingDialog(
         if not self.is_mounted or not self.current():
             raise ValueError("The workspace or Server account changed. Reopen Sharing.")
 
-    async def _call(self, name: str, *args, **kwargs):
+    async def _call(self, name: str, *args, done: str = "", **kwargs):
+        """Run one Server action. ``done`` names a change that stands afterwards."""
         self._require_current()
         method = getattr(self.scope, name, None)
         if not callable(method):
@@ -299,8 +321,23 @@ class ResearchSharingDialog(
                 "This Server sharing action is unavailable. Check the Server profile and permissions."
             )
         result = await method(*args, mode="server", **kwargs)
-        self._require_current()
+        try:
+            self._require_current()
+        except ValueError as exc:
+            raise ValueError(f"{done} {exc}".strip()) from None
         return result
+
+    async def _show_changed(self, done: str, refresh) -> None:
+        """Report a change that was applied, even if the list cannot be read again."""
+        try:
+            await refresh()
+        except Exception as exc:
+            logger.warning(
+                "Sharing list refresh failed (exception_category={})",
+                type(exc).__name__,
+            )
+            done += " The list could not be refreshed, so it may be out of date."
+        self._status(done)
 
     async def _confirm_research_workspace_sharing(self, title: str, message: str, label: str) -> bool:
         self._require_current()
@@ -380,13 +417,14 @@ class ResearchSharingDialog(
                 access_level=draft.access_level,
                 allow_clone=draft.allow_clone,
             )
+            done = "Workspace access granted."
             await self._call(
                 "share_workspace",
+                done=done,
                 workspace_id=self.ref.workspace_id,
                 **fields.model_dump(mode="json"),
             )
-            await self._list_access()
-            self._status("Workspace access granted.")
+            await self._show_changed(done, self._list_access)
             return
         protection = (
             "Password required."
@@ -410,7 +448,9 @@ class ResearchSharingDialog(
             max_uses=draft.max_uses,
         )
         result = await self._call(
-            "create_link", **request.model_dump(mode="json", exclude_none=True)
+            "create_link",
+            done="Share link created.",
+            **request.model_dump(mode="json", exclude_none=True),
         )
         try:
             password = self.query_one("#research-link-password", Input)
@@ -501,11 +541,15 @@ class ResearchSharingDialog(
             + ("Cloning allowed." if clone else "Cloning disabled.")
         )
         if await self._confirm_research_workspace_sharing("Update workspace access?", details, "Update access"):
+            done = "Workspace access updated."
             await self._call(
-                "update_share", selected, access_level=level.value, allow_clone=clone
+                "update_share",
+                selected,
+                done=done,
+                access_level=level.value,
+                allow_clone=clone,
             )
-            await self._list_access()
-            self._status("Workspace access updated.")
+            await self._show_changed(done, self._list_access)
 
     async def _revoke_workspace_sharing(self, *, link: bool) -> None:
         selector = "#research-link-existing" if link else "#research-share-existing"
@@ -519,9 +563,9 @@ class ResearchSharingDialog(
             "Revoke",
         ):
             return
-        await self._call("revoke_link" if link else "revoke_share", selected)
-        await (self._list_links() if link else self._list_access())
-        self._status(f"Workspace {noun} revoked.")
+        done = f"Workspace {noun} revoked."
+        await self._call("revoke_link" if link else "revoke_share", selected, done=done)
+        await self._show_changed(done, self._list_links if link else self._list_access)
 
     async def _list_received(self) -> None:
         result = await self._call("list_shared_with_me")
@@ -574,22 +618,46 @@ class ResearchSharingDialog(
             if self.clone_receipts is not None
             else None
         )
+        operation_id = stored.operation_id if stored else self._clones.get(selected, "")
+        unknown = ""
         if action == "clone":
             pending = stored is not None and not stored.operation_id
             if not item.get("allow_clone") and not pending:
                 raise ValueError("The owner disabled cloning for this workspace.")
-            if not await self._confirm_research_workspace_sharing("Clone shared workspace?", str(name), "Clone"):
+            previous = await self._known_clone(selected, operation_id)
+            if previous and previous.get("status") not in _FINISHED_CLONES:
+                self._status(_clone_message(previous))
+                return
+            unknown = "" if previous else operation_id
+            if not await self._confirm_research_workspace_sharing(
+                "Clone this workspace again?"
+                if previous
+                else "Clone shared workspace?",
+                f"{name}\n\n{_clone_message(previous)}\n\n"
+                "This starts a separate new clone."
+                if previous
+                else str(name),
+                "Clone again" if previous else "Clone",
+            ):
                 return
             if self.clone_receipts is not None:
-                stored = await asyncio.to_thread(self.clone_receipts.prepare, selected)
+                stored = await asyncio.to_thread(
+                    self.clone_receipts.prepare,
+                    selected,
+                    finished=stored if previous else None,
+                )
                 key = stored.idempotency_key
             else:
+                if previous:
+                    del self._clones[selected], self._clone_keys[selected]
                 key = self._clone_keys.setdefault(selected, str(uuid4()))
             result = await self._call(
-                "clone_shared_workspace", selected, idempotency_key=key
+                "clone_shared_workspace",
+                selected,
+                done="The Server accepted the clone.",
+                idempotency_key=key,
             )
         else:
-            operation_id = stored.operation_id if stored else self._clones.get(selected)
             if not operation_id:
                 if stored is not None:
                     raise ValueError(
@@ -607,6 +675,7 @@ class ResearchSharingDialog(
                     selected,
                     stored.idempotency_key,
                     confirmed,
+                    unknown=unknown,
                 )
             else:
                 self._clones[selected] = confirmed
@@ -614,8 +683,20 @@ class ResearchSharingDialog(
             raise ValueError(
                 "The Server returned no durable clone receipt. Check its workspace list for the result."
             )
-        status = str(result.get("status") or "pending").replace("_", " ")
-        self._status(f"Clone · {status}")
+        self._status(_clone_message(result))
+
+    async def _known_clone(self, share_id: int, operation_id: str):
+        """Read an earlier clone, or None when the Server does not know it."""
+        if not operation_id:
+            return None
+        try:
+            return await self._call(
+                "get_shared_workspace_clone_operation", share_id, operation_id
+            )
+        except APIResponseError as exc:
+            if exc.status_code != 404:
+                raise
+            return None
 
     def _token(self) -> str:
         raw = self._text("research-import-token")
@@ -714,7 +795,12 @@ class ResearchSharingDialog(
             "Import",
         ):
             return
-        result = await self._call("import_public_link", token, password=password)
+        result = await self._call(
+            "import_public_link",
+            token,
+            done="The Server granted access through this link.",
+            password=password,
+        )
         if result.get("resource_type") != "workspace":
             raise ValueError("The Server returned a different resource type.")
         self._public_preview = None
@@ -774,7 +860,9 @@ class ResearchSharingDialog(
             )
         except APIResponseError as exc:
             self._status(
-                f"The Server rejected this sharing action ({exc.status_code}). Refresh its permissions and try again."
+                f"The Server did not confirm this sharing action ({exc.status_code}). It may still have been applied, so refresh the list before you try again."
+                if exc.status_code == 408 or exc.status_code >= 500
+                else f"The Server rejected this sharing action ({exc.status_code}). Refresh its permissions and try again."
             )
         except ValueError as exc:
             self._status(

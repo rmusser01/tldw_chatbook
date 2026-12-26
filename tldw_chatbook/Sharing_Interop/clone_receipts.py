@@ -99,18 +99,42 @@ class SharingCloneReceipts:
                     receipts[share_id] = receipt
         return receipts
 
-    def prepare(self, share_id: int) -> SharingCloneReceipt:
-        return self._save(share_id)
+    def prepare(
+        self, share_id: int, *, finished: SharingCloneReceipt | None = None
+    ) -> SharingCloneReceipt:
+        """Return the key to clone with, saved before the Server is asked.
+
+        Args:
+            share_id: Recipient share identifier.
+            finished: A receipt whose operation the Server reported as over, when the
+                user asked for another clone. Only this exact receipt gets a new key,
+                so a clone started elsewhere meanwhile keeps its own.
+        """
+        return self._save(share_id, replaced=finished)
 
     def remember(
-        self, share_id: int, key: str, operation_id: str
+        self, share_id: int, key: str, operation_id: str, *, unknown: str = ""
     ) -> SharingCloneReceipt:
+        """Save the Server's operation for this key.
+
+        Args:
+            share_id: Recipient share identifier.
+            key: The key this clone was requested with.
+            operation_id: The operation the Server answered with.
+            unknown: An earlier operation ID that the Server no longer knows.
+        """
         if not key or not operation_id:
             raise ValueError("The Server did not confirm the clone operation")
-        return self._save(share_id, key=key, operation_id=operation_id)
+        return self._save(share_id, key=key, operation_id=operation_id, unknown=unknown)
 
     def _save(
-        self, share_id: int, *, key: str = "", operation_id: str = ""
+        self,
+        share_id: int,
+        *,
+        key: str = "",
+        operation_id: str = "",
+        unknown: str = "",
+        replaced: SharingCloneReceipt | None = None,
     ) -> SharingCloneReceipt:
         target = self._file(share_id)
         secure_private_directory(self.directory, create=True, application_owned=True)
@@ -119,11 +143,13 @@ class SharingCloneReceipts:
             if key:
                 if previous is None or previous.idempotency_key != key:
                     raise ValueError("The receipt belongs to a different clone request")
-                if previous.operation_id and previous.operation_id != operation_id:
+                if previous.operation_id not in {"", operation_id, unknown}:
                     raise ValueError("The Server returned a different clone operation")
                 saved = replace(previous, operation_id=operation_id)
+            elif previous is None or previous == replaced:
+                saved = SharingCloneReceipt(share_id, str(uuid4()))
             else:
-                saved = previous or SharingCloneReceipt(share_id, str(uuid4()))
+                saved = previous
             if saved == previous:
                 return saved
             try:

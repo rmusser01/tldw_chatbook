@@ -11,6 +11,7 @@ from tldw_chatbook.Sharing_Interop.clone_receipts import SharingCloneReceipts
 from tldw_chatbook.UI.Research_Workspace_Modules.sharing_dialog import (
     ResearchSharingDialog,
 )
+from tldw_chatbook.tldw_api.exceptions import APIResponseError
 
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -405,3 +406,212 @@ async def test_share_actions_can_receive_focus_across_terminal_sizes(
                 assert app.focused is control
                 assert 0 <= control.region.y < height
                 assert control.region.x >= 0 and control.region.right <= width
+
+
+def _status_of(dialog):
+    return str(dialog.query_one("#research-sharing-status", Static).render())
+
+
+async def _press_and_confirm(app, pilot, dialog, button):
+    dialog.query_one(button, Button).press()
+    await _until(
+        pilot, lambda: bool(app.screen.query("#confirm-button")), "confirmation"
+    )
+    question = " ".join(str(row.render()) for row in app.screen.query(Static))
+    app.screen.query_one("#confirm-button", Button).press()
+    await _until(pilot, lambda: app.screen is dialog, "confirmed")
+    return question
+
+
+async def _select_received(pilot, dialog):
+    dialog.query_one("#research-sharing-section", Select).value = "received"
+    dialog.query_one("#research-received-list", Button).press()
+    await _until(
+        pilot, lambda: "1 workspaces shared" in _status_of(dialog), "shared list"
+    )
+    dialog.query_one("#research-received-select", Select).value = 27
+
+
+@pytest.mark.parametrize("keep_receipts", [True, False])
+async def test_a_failed_clone_shows_its_reason_and_can_start_again(
+    tmp_path, monkeypatch, keep_receipts
+):
+    """The Server answers a repeated key with the same operation, whatever it became."""
+
+    class Owner(_SharingOwner):
+        def __init__(self):
+            super().__init__()
+            self.operations = {}
+            self.lose_reply = False
+
+        async def clone_shared_workspace(self, share_id, *, mode, idempotency_key):
+            self.calls.append(idempotency_key)
+            operation = self.operations.setdefault(
+                idempotency_key,
+                {
+                    "operation_id": f"00000000-0000-4000-8000-{len(self.operations):012}",
+                    "status": "queued",
+                },
+            )
+            if self.lose_reply:
+                self.lose_reply = False
+                raise TimeoutError
+            return dict(operation)
+
+        async def get_shared_workspace_clone_operation(
+            self, share_id, operation_id, *, mode
+        ):
+            return next(
+                dict(row)
+                for row in self.operations.values()
+                if row["operation_id"] == operation_id
+            )
+
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    owner = Owner()
+    receipts = (
+        SharingCloneReceipts(tmp_path / "sharing", "server-profile", "account")
+        if keep_receipts
+        else None
+    )
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(100, 30)) as pilot:
+            dialog = await _open_sharing(app, pilot, owner, receipts=receipts)
+            await _select_received(pilot, dialog)
+            await _press_and_confirm(app, pilot, dialog, "#research-received-clone")
+            await _until(
+                pilot, lambda: "Clone · queued" in _status_of(dialog), "queued"
+            )
+            [first] = owner.operations.values()
+
+            # A clone that still runs is reported, never repeated.
+            first["status"] = "running"
+            dialog.query_one("#research-received-clone", Button).press()
+            await _until(
+                pilot, lambda: "Clone · running" in _status_of(dialog), "running"
+            )
+            assert app.screen is dialog and len(owner.calls) == 1
+
+            first.update(
+                status="failed",
+                retryable=True,
+                error={"code": "quota", "message": "The account is full"},
+            )
+            dialog.query_one("#research-received-status", Button).press()
+            await _until(
+                pilot,
+                lambda: (
+                    "The account is full. Another try may work" in _status_of(dialog)
+                ),
+                "failure reason",
+            )
+
+            owner.lose_reply = True
+            question = await _press_and_confirm(
+                app, pilot, dialog, "#research-received-clone"
+            )
+            assert "The account is full" in question and "new clone" in question
+            await _until(
+                pilot, lambda: "could not finish" in _status_of(dialog), "lost reply"
+            )
+            assert len(owner.operations) == 2
+
+            # The lost reply keeps its key, so the second clone is found, not repeated.
+            await _press_and_confirm(app, pilot, dialog, "#research-received-clone")
+            await _until(
+                pilot, lambda: "Clone · queued" in _status_of(dialog), "recovered"
+            )
+            assert len(owner.operations) == 2
+            assert owner.calls[1] == owner.calls[2] != owner.calls[0]
+
+            second = list(owner.operations.values())[1]
+            second.update(status="succeeded", result={"name": "Reading copy"})
+            dialog.query_one("#research-received-status", Button).press()
+            await _until(
+                pilot, lambda: "Reading copy" in _status_of(dialog), "clone settled"
+            )
+            await _press_and_confirm(app, pilot, dialog, "#research-received-clone")
+            await _until(pilot, lambda: len(owner.operations) == 3, "third clone")
+
+
+@pytest.mark.parametrize("change", ["grant", "update", "revoke"])
+async def test_a_change_that_landed_is_never_reported_as_rejected(
+    tmp_path, monkeypatch, change
+):
+    class Owner(_SharingOwner):
+        lists = 0
+
+        async def list_workspace_shares(self, workspace_id, *, mode):
+            self.lists += 1
+            if self.calls:
+                raise APIResponseError(403, "no longer allowed")
+            return await super().list_workspace_shares(workspace_id, mode=mode)
+
+        async def revoke_share(self, share_id, *, mode):
+            self.calls.append(("revoke", share_id))
+            return {"revoked": True}
+
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    owner = Owner()
+    owner.active_shares.append(
+        {
+            "id": 3,
+            "workspace_id": "shared-ws",
+            "share_scope_type": "team",
+            "share_scope_id": 17,
+            "access_level": "view_chat",
+        }
+    )
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(100, 30)) as pilot:
+            dialog = await _open_sharing(app, pilot, owner)
+            if change == "grant":
+                dialog.query_one("#research-share-target", Input).value = "17"
+            else:
+                dialog.query_one("#research-share-list", Button).press()
+                await _until(
+                    pilot, lambda: "1 active" in _status_of(dialog), "active shares"
+                )
+                dialog.query_one("#research-share-existing", Select).value = 3
+            button, done = {
+                "grant": ("#research-share-create", "Workspace access granted."),
+                "update": ("#research-share-update", "Workspace access updated."),
+                "revoke": ("#research-share-revoke", "Workspace share revoked."),
+            }[change]
+            await _press_and_confirm(app, pilot, dialog, button)
+            await _until(pilot, lambda: done in _status_of(dialog), "change reported")
+            assert "could not be refreshed" in _status_of(dialog)
+            assert "rejected" not in _status_of(dialog)
+
+
+async def test_an_unconfirmed_change_is_not_called_rejected(tmp_path, monkeypatch):
+    class Owner(_SharingOwner):
+        async def share_workspace(self, **_kwargs):
+            raise APIResponseError(502, "bad gateway")
+
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(100, 30)) as pilot:
+            dialog = await _open_sharing(app, pilot, Owner())
+            dialog.query_one("#research-share-target", Input).value = "17"
+            await _press_and_confirm(app, pilot, dialog, "#research-share-create")
+            await _until(pilot, lambda: "502" in _status_of(dialog), "status")
+            assert "may still have been applied" in _status_of(dialog)
+            assert "rejected" not in _status_of(dialog)
+
+
+async def test_a_change_that_landed_before_an_account_switch_is_still_reported(
+    tmp_path, monkeypatch
+):
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(100, 30)) as pilot:
+            owner = _SharingOwner()
+            dialog = await _open_sharing(app, pilot, owner)
+            dialog.current = lambda: not owner.calls
+            dialog.query_one("#research-share-target", Input).value = "17"
+            await _press_and_confirm(app, pilot, dialog, "#research-share-create")
+            await _until(
+                pilot, lambda: "account changed" in _status_of(dialog), "status"
+            )
+            assert "Workspace access granted." in _status_of(dialog)
