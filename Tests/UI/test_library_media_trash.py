@@ -1587,6 +1587,7 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
         # Loading disables Next, so focus has to wait elsewhere for the result.
         ("before_new_request", "#library-media-trash-next"),
         ("while_loading", "#library-media-trash-type-choices"),
+        ("while_loading_fails", "#library-media-trash-type-choices"),
         ("on_return", "#library-media-trash-search"),
         ("before_opening_focus", "#library-search-input"),
         ("before_page_result", "#library-search-input"),
@@ -1604,7 +1605,7 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
     control the user just chose, with its event handled or not
     (``in_page_rebuild*``). ``on_return`` is the refresh a return to the Library
     makes, which claims no focus of its own. ``while_loading`` opens the type
-    chooser before the page it asked for earlier comes back.
+    chooser before the page it asked for earlier comes back, or fails to.
     ``after_choosing_search`` leaves Trash again: the choice made there must not
     bring focus back. ``on_parked_grip`` clicks the grip a rebuild has just
     parked focus on, before the screen handles the parking.
@@ -1730,11 +1731,13 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                 await settle_with_focus_on("#library-media-trash-back")
 
             feed.release.set()
-            if moment in ("before_new_request", "on_return", "while_loading"):
+            loading_moment = moment.startswith("while_loading")
+            if moment in ("before_new_request", "on_return") or loading_moment:
                 await settle_with_focus_on("#library-media-trash-row-0")
                 feed.calls.clear()
                 feed.entered.clear()
                 feed.release.clear()
+                feed.fail_counts[("", 0)] = int(moment == "while_loading_fails")
                 if moment == "on_return":
                     user_moves()
                     await pilot.pause()
@@ -1743,7 +1746,7 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                     )
                 else:
                     trash.retry(focus_identity="#library-media-trash-back")
-                if moment == "while_loading":
+                if loading_moment:
                     await settle_with_focus_on("#library-media-trash-back")
                     user_moves("#library-media-trash-type-filter")
                     await pilot.press("enter")
@@ -1770,6 +1773,10 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                 message="The page result never rebuilt Trash.",
             )
             await settle_with_focus_on(selector)
+            if moment == "while_loading_fails":
+                assert screen.query("#library-media-trash-retry")
+                await pilot.press("escape")
+                await settle_with_focus_on("#library-media-trash-type-filter")
     finally:
         feed.release.set()
 
@@ -1825,9 +1832,12 @@ async def test_media_trash_app_focus_does_not_yield_to_its_own_earlier_move(
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
-@pytest.mark.parametrize("deleted", [True, False])
-async def test_media_trash_finished_delete_leaves_focus_where_the_user_went(deleted):
-    """A delete that ends while the user types elsewhere takes no focus back."""
+@pytest.mark.parametrize("action", ["delete", "restore"])
+@pytest.mark.parametrize("succeeds", [True, False])
+async def test_media_trash_finished_action_leaves_focus_where_the_user_went(
+    action, succeeds
+):
+    """A delete or restore that ends while the user types elsewhere takes no focus."""
     from Tests.UI.test_library_shell import (
         _active_library_screen,
         _wait_for_condition,
@@ -1841,18 +1851,26 @@ async def test_media_trash_finished_delete_leaves_focus_where_the_user_went(dele
     feed.install(service)
     started, release = threading.Event(), threading.Event()
 
-    async def permanently_delete(_service, *, mode, media_id):
+    async def finish(_service, *, mode, media_id, **_kwargs):
         started.set()
         await asyncio.to_thread(release.wait, 10.0)
-        if deleted:
-            feed.items[:] = [
-                item for item in feed.items if item["backing_media_id"] != media_id
-            ]
-        return {"ok": deleted, "media_id": media_id}
+        if not succeeds:
+            return None
+        item = next(i for i in feed.items if i["backing_media_id"] == media_id)
+        feed.items.remove(item)
+        if action == "delete":
+            return {"ok": True, "media_id": media_id}
+        return {
+            "id": media_id,
+            "title": item["title"],
+            "type": item["media_type"],
+            "deleted": 0,
+            "is_trash": 0,
+            "last_modified": "2026-08-30T00:00:00+00:00",
+        }
 
-    service.permanently_delete_media_item = types.MethodType(
-        permanently_delete, service
-    )
+    finisher = types.MethodType(finish, service)
+    service.permanently_delete_media_item = service.restore_media_item = finisher
     try:
         async with host.run_test(size=(235, 52)) as pilot:
             screen = _active_library_screen(host)
@@ -1863,14 +1881,14 @@ async def test_media_trash_finished_delete_leaves_focus_where_the_user_went(dele
             screen.query_one("#library-media-trash-open", Button).press()
             await _wait_for_selector(screen, pilot, "#library-media-trash-row-0")
             await pilot.pause()
-            screen.query_one("#library-media-trash-delete", Button).press()
-            await _wait_for_selector(
-                screen, pilot, "#library-media-trash-delete-confirm"
-            )
-            await pilot.pause()
-            screen.query_one("#library-media-trash-delete-confirm", Button).press()
+            screen.query_one(f"#library-media-trash-{action}", Button).press()
+            if action == "delete":
+                confirm = "#library-media-trash-delete-confirm"
+                await _wait_for_selector(screen, pilot, confirm)
+                await pilot.pause()
+                screen.query_one(confirm, Button).press()
             await _wait_for_condition(
-                pilot, started.is_set, message="The delete never started."
+                pilot, started.is_set, message=f"The {action} never started."
             )
             await pilot.pause()
 
@@ -1883,9 +1901,9 @@ async def test_media_trash_finished_delete_leaves_focus_where_the_user_went(dele
                 lambda: (
                     not trash.state.mutation_pending
                     and not trash.state.loading
-                    and len(feed.calls) == loads + deleted
+                    and len(feed.calls) == loads + succeeds
                 ),
-                message="The delete never finished.",
+                message=f"The {action} never finished.",
             )
             for _ in range(5):
                 await pilot.pause(0.05)
@@ -2010,7 +2028,9 @@ async def test_media_trash_render_retry_matches_recoverable_browse_authority():
             copy="List may be out of date.",
         )
         controller.state = stale_failure
-        screen._media_controller._sync_library_media_trash_state(None)
+        screen._media_controller._sync_library_media_trash_state(
+            screen._media_state.trash_focus_identity
+        )
         await pilot.pause()
         assert (
             screen.query_one("#library-media-trash-status", Static).renderable
@@ -4588,6 +4608,7 @@ async def test_media_trash_permanent_delete_uses_only_scope_service_target_seam(
             mutation_authority=7,
             lifecycle_generation=7,
         ),
+        _notes_state=SimpleNamespace(focus_intent_generation=0),
         _library_selected_row_id=LIBRARY_ROW_BROWSE_MEDIA,
         _library_media_browse_controller=SimpleNamespace(
             mutation_refresh_scope=MediaBrowseScope(page=2),

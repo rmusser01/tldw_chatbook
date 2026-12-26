@@ -207,6 +207,18 @@ def wanted_trash_focus(media_state: Any, generation: int) -> str | None:
     return selector if chosen_at == generation else None
 
 
+def user_moved_since(owner: Any, generation: int) -> bool:
+    """Return whether the user chose the focused control after ``generation``.
+
+    A pane grip focus was merely parked on, or put back on when the terminal
+    window regained focus, is nobody's choice.
+    """
+    return (
+        owner._notes_state.focus_intent_generation != generation
+        and owner._library_focus_is_held()
+    )
+
+
 def count_trash_user_focus(owner: Any, focused: Any) -> None:
     """Count a user's focus move from Trash that the screen has not counted.
 

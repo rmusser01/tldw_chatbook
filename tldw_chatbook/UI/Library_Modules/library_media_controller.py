@@ -3346,7 +3346,7 @@ class LibraryMediaController:
                 "Search is limited to 200 characters."
             )
             self._library_media_trash_focus_identity = "#library-media-trash-search"
-            self._sync_library_media_trash_state("#library-media-trash-search")
+            self._sync_library_media_trash_state(None)
             return
         try:
             applied = self._library_media_trash_applied_scope()
@@ -3358,7 +3358,7 @@ class LibraryMediaController:
         except ValueError:
             self._library_media_trash_input_error = "Search contains invalid text."
             self._library_media_trash_focus_identity = "#library-media-trash-search"
-            self._sync_library_media_trash_state("#library-media-trash-search")
+            self._sync_library_media_trash_state(None)
             return
         self._library_media_trash_input_error = ""
         self._library_media_trash_browse_controller.request(
@@ -3389,7 +3389,7 @@ class LibraryMediaController:
         self._library_media_trash_focus_authority_generation = (
             self._library_notes_focus_intent_generation
         )
-        self._sync_library_media_trash_state(target)
+        self._sync_library_media_trash_state(None)
 
     @on(OptionList.OptionSelected, "#library-media-trash-type-choices")
     def handle_library_media_trash_type_choice(
@@ -3499,7 +3499,7 @@ class LibraryMediaController:
             self._library_media_trash_focus_authority_generation = (
                 self._library_notes_focus_intent_generation
             )
-            self._sync_library_media_trash_state("#library-media-trash-type-filter")
+            self._sync_library_media_trash_state(None)
             return
         self._exit_library_media_trash()
 
@@ -9150,7 +9150,9 @@ class LibraryMediaController:
             self._media_state.trash_focus_authority_generation = focus_generation
             self._media_state.trash_focus_identity = focus_identity
         if self._library_media_trash_retry_visible():
-            self._media_state.trash_focus_identity = "#library-media-trash-retry"
+            # As the failure arrives, unless the user pressed something meanwhile.
+            if focus_identity == self._media_state.trash_focus_identity:
+                self._media_state.trash_focus_identity = "#library-media-trash-retry"
         elif (
             not state.loading
             and state.freshness == "fresh"
@@ -9372,7 +9374,9 @@ class LibraryMediaController:
     ) -> None:
         """Permanently delete one captured Trash item through the sole service seam."""
         target = claim.target
-        started_at = getattr(self._notes_state, "focus_intent_generation", 0)
+        started_at = self._notes_state.focus_intent_generation
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import user_moved_since
         committed = False
         failure_copy: str | None = None
         try:
@@ -9420,20 +9424,20 @@ class LibraryMediaController:
                     )
                 )
                 if accepted:
-                    self._media_state.trash_focus_identity = (
-                        "#library-media-trash-delete"
-                    )
-                    self._media_state.trash_focus_authority_generation = started_at
+                    if not user_moved_since(self, started_at):
+                        self._media_state.trash_focus_identity = (
+                            "#library-media-trash-delete"
+                        )
+                        self._media_state.trash_focus_authority_generation = (
+                            self._notes_state.focus_intent_generation
+                        )
                     self._notify_library_media_delete_warning(failure_copy)
             elif committed:
-                moved = started_at != getattr(
-                    self._notes_state, "focus_intent_generation", 0
-                )
                 self._library_media_trash_browse_controller.request_after_mutation(
                     claim,
                     # None: a control the user chose meanwhile keeps focus.
                     focus_identity=None
-                    if moved
+                    if user_moved_since(self, started_at)
                     else f"#library-media-trash-row-{target.page_index}",
                 )
 
@@ -9494,7 +9498,9 @@ class LibraryMediaController:
                 before it fences outstanding reads.
         """
         target = claim.target
-        started_at = getattr(self._notes_state, "focus_intent_generation", 0)
+        started_at = self._notes_state.focus_intent_generation
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import user_moved_since
         committed = False
         restored_items: tuple[Mapping[str, Any], ...] = ()
         failure_copy: str | None = None
@@ -9578,20 +9584,20 @@ class LibraryMediaController:
                     )
                 )
                 if accepted:
-                    self._media_state.trash_focus_identity = (
-                        "#library-media-trash-restore"
-                    )
-                    self._media_state.trash_focus_authority_generation = started_at
+                    if not user_moved_since(self, started_at):
+                        self._media_state.trash_focus_identity = (
+                            "#library-media-trash-restore"
+                        )
+                        self._media_state.trash_focus_authority_generation = (
+                            self._notes_state.focus_intent_generation
+                        )
                     self._notify_library_media_delete_warning(failure_copy)
             elif committed:
-                moved = started_at != getattr(
-                    self._notes_state, "focus_intent_generation", 0
-                )
                 self._library_media_trash_browse_controller.request_after_mutation(
                     claim,
                     # None: a control the user chose meanwhile keeps focus.
                     focus_identity=None
-                    if moved
+                    if user_moved_since(self, started_at)
                     else f"#library-media-trash-row-{target.page_index}",
                 )
 
