@@ -397,6 +397,14 @@ class ConsoleTraceBoundaryFactory:
                         current_policy_id=reserved.policy_id,
                         reserved_call=reserved,
                         known_credentials=(getattr(resolution, "api_key", None) or "",),
+                        fork=next(
+                            (
+                                item.fork
+                                for item in provenance.metadata
+                                if type(item) is RequestRouteTraceProvenance
+                            ),
+                            None,
+                        ),
                     )
                 recovered = ConsoleTraceCallBoundary(
                     service=self.service, database=self.database, identity=boundary.identity,
@@ -1120,6 +1128,7 @@ class ConsoleTraceBoundaryFactory:
                     ),
                     after_action=after_action,
                     retry=(first_action_call and action is ConsoleRequestRoute.RETRY),
+                    fork=route_record.fork,
                 )
                 # ADR-337 amendment 2026-11-30 (owner decision): once the
                 # existing proofs refuse, a turn whose last call's delivery is

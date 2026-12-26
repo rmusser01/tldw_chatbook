@@ -2714,3 +2714,91 @@ the deleted reply's call stays in the trace untouched.
    4 of 4 on dev 69c2bc04d5, captured 4 of 4. The deleted reply of the message
    after a deleted message: AGENTS.md, mix-ins, both, refused 3 of 3, captured
    3 of 3; the bare agent chat was captured before and after.
+
+### Amendment recorded 2026-12-25 (owner-approved): a fork skill's turn may leave the history out (TASK-49610)
+
+The owner approved the proposal of `fork-skill-trace-rule-draft.md`, option A,
+on 2026-12-25: "approve accepting declared forks, pass it on". Its wording:
+
+A skill with `context: fork` sends the session's system prompt and its own
+rendered text, without the conversation's earlier messages. When the request
+also carries the turn's own context rows, its call may replace the recorded
+surface's whole message tail with exactly these rows: the current user's row,
+then those context rows.
+
+The call must still prove all of the following, at planning and again at
+dispatch binding:
+
+1. **Declared.** The step that rendered the fork skill declared this send a
+   fork, in a typed value bound to this turn and this preparation. The planner
+   never infers a fork from missing rows, row counts or the text of the message.
+2. **The user's row.** It is a current-turn text transform of the saved message
+   that owns the call. That message is undeleted and belongs to the attached
+   conversation.
+3. **The context rows.** Each is project or hook context of this turn, under
+   the call's frozen policy, with its marker naming its source.
+4. **Nothing else.** No history row, tool row, provider continuation, saved
+   reply or instruction. No recorded message row is kept; only the leading
+   system slot may be.
+5. **The route.** An ordinary send's first call (`agent_first` or `fresh`).
+
+The call no longer has to prove one thing: that the oldest row it sends hangs
+off a kept row, a memory boundary or the start of the conversation.
+
+Earlier calls and heads stay as they were. The call's reconstructed request is
+exactly what the provider received. The next message proves its history from
+the saved branch, as today.
+
+Not included, so still refused: Regenerate, Edit & resend and Resend of a
+fork-skill message, and a fork whose user row also carries prompt mix-ins, which
+is another transform kind (TASK-49610). A request with one new row, a fork skill's
+without context rows, keeps the rule it had; the declaration is not consulted.
+
+Implementation. `ForkSkillTurn` (attempt and user message) is the declaration.
+`declare_fork_turn` has one caller, the fork branch of `_substitute_skills`;
+`mark_fork_turn` puts it on the frozen send's `fresh` route only when both ids
+match; the agent's first call carries it, and no later call, child call,
+fallback or action can. `build_fork_turn_witness` plans it and
+`validate_rewritten_tail` proves every point again. The declaration is not
+stored and never reaches the provider.
+
+**Addition 2026-12-26 (owner-approved): the message after a captured fork may
+record a long chat again.** The owner approved it on 2026-12-26: "Lift it after
+forks", and "Lift the limit" when asked again for exactly this message.
+
+A captured fork leaves only its own rows in the recorded surface, so the next
+message records the whole chat again. The rewritten-tail witness bounds a call
+to 256 new rows. The 2026-11-06 amendment kept that bound ("This decision keeps
+it", in its paragraph on the rows sent after the rewrite point); this addition
+narrows that paragraph for this one message only. In a longer chat the bound
+refused the next message, and every later one: measured with 258 saved
+messages, 264 rows, also after a message sent with Capture Off.
+
+1. **Only this message.** The bound does not apply to an ordinary send's first
+   call that directly follows a recorded surface holding a fork's own turn. An
+   action (Regenerate, Continue, Edit & resend, Resend) keeps it, and so does
+   every other rewrite.
+2. **Proven, not declared.** The declaration is not stored, so the ledger and
+   the saved messages must show it: the first recorded message row is an
+   `agent_first` or `fresh` send's first-call text transform of its own user,
+   the call wrote nothing after it but context rows, and that message has
+   earlier history which no conversation memory stands for. No recorded message
+   row is kept. Planning and dispatch binding both
+   prove this (`_follows_fork_turn`).
+3. **Everything else stands.** Every new row still proves its place on the saved
+   branch. Replaced rows keep their own bound: links of at most 256 sequences,
+   at most 256 links. Nothing durable changes: the first new row is the
+   replacement and the rest are appends, as when a long chat's first message is
+   captured, which has no row bound either.
+
+The evidence also covers a fork without context rows, which the one-row rule
+captures in a chat of up to 256 recorded rows.
+
+**Separately approved 2026-12-26: a wholly trimmed skill message.** One other
+call leaves the same evidence: a plain-path send of a skill whose text filled
+the model's window, so its whole history was trimmed (TASK-45922), when it is
+the first call captured in the chat. The saved message is short, so the next
+request can carry the whole chat again. The owner was asked whether the lift may
+also cover the message after it: "Yes, cover that case too". Its rows are proven
+the same way. The approval covers this one case; any other call the lift is
+found to reach needs a new decision.

@@ -478,7 +478,16 @@ transcript:
   as usual, and its trace still shows exactly what the provider received
   (TASK-38298). A chain covers at most about 65,000 recorded rows (about
   32,000 exchanges). A longer history, or more than 255 rows kept after the
-  rewrite point, still stops at **Trace capture blocked**.
+  rewrite point, still stops at **Trace capture blocked**. The message right
+  after a fork skill is the exception: it records the whole chat again, however
+  long it is.
+- A message that names a skill with `context: fork` leaves the chat's earlier
+  messages out on purpose, and is captured that way, with project instructions
+  (AGENTS.md) or a prompt hook's context too. These still stop at **Trace
+  capture blocked**; choose **Send without capture**: Regenerate, Edit & resend
+  and Resend of such a message; one sent with a prompt mix-in *and* project
+  instructions or a hook's context; and one without either, once the chat holds
+  more than 256 recorded rows (TASK-49610).
 - A fork shares the immutable trace prefix visible at its boundary and adds only
   its own suffix. The complete inherited history remains coherent in the fork
   without copying the prefix. The fork's first message is captured with project
