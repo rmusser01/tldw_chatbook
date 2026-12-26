@@ -18,7 +18,10 @@
   - During removal, `is_mounted` and `is_attached` stay `True` while `_pruning` is set; validate cached widget refs against pruning/recompose state, not just `is_mounted`.
   - Textual still sends `Mount` to a screen it is removing, or one caught mounting past `App._exit`, though its children were never created. Guard the lookups once, in `on_event`, for all three flags: `_pruning`, `_closing`, `App._exit` (TASK-48461).
   - In a test, await what `remove()` returns before asserting a widget is gone: checking after one `pilot.pause()` failed 3 of 3 runs at a load average of 70 (TASK-48461).
+  - A guard that drops `Mount` only hides the crash if other code still counts the widget as shown. With it, quick Speech rail presses left a blank Voice Mixer: test the view the user ends up on, not just that nothing raised (TASK-48547).
+  - While a test holds a widget mid-mount, poll with `until` from `Tests/UI/removal_window.py`. `pilot.pause()` waits for the held widget too, and the test timed out after 300 s (TASK-48547).
   - A child of a widget whose recompose is only queued is not `_pruning` yet, and focus placed on it is lost on recompose (TASK-40293).
+- **Do not `await widget.remove()` or `remove_children()` unshielded in an exclusive worker (TASK-48547).** Cancelling the worker cancels the message pumps the removal waits on, and the app's own. Two quick Speech rail presses stopped the app with no traceback. Use `await asyncio.shield(...)`.
 - **Never name a widget method `_detach` (TASK-37960).** It silently shadows Textual's internal `_detach`.
 - **Shutdown paths must use the module logger, never `self.log`.** Once the app exits, `self.log` raises `NoActiveAppError`.
 

@@ -866,3 +866,40 @@ async def test_deleting_the_loaded_mix_leaves_a_clean_empty_editor(store_file, s
         assert pane.has_unsaved_editor_state() is False
         assert pane.draft.mix_id is None
         assert app.query_one("#voice-mixer-name", Input).value == ""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ("removed", "app exits"))
+async def test_a_mixer_going_away_while_it_mounts_does_not_raise(
+    store_file, service, monkeypatch, ending
+) -> None:
+    """TASK-48547: Textual then mounts no children but still sends `Mount`."""
+    composing, gate = asyncio.Event(), asyncio.Event()
+    real_compose = VoiceMixerPane._compose
+
+    async def held_compose(pane) -> None:
+        composing.set()
+        await gate.wait()
+        await real_compose(pane)
+
+    app = App()
+    async with app.run_test() as pilot:
+        monkeypatch.setattr(VoiceMixerPane, "_compose", held_compose)
+        pane = VoiceMixerPane()
+        mounting = app.screen.mount(pane)
+        await composing.wait()
+        try:
+            if ending == "removed":
+                removal = pane.remove()
+                gate.set()
+                await removal
+            else:
+                app._exit = True  # What App.exit and TldwCli._shutdown set.
+                gate.set()
+                await mounting
+                assert not pane._pruning and not pane._closing, "exit alone"
+            await pilot.pause()
+            assert not pane.children
+            assert app._exception is None
+        finally:
+            app._exit = False  # Let run_test's own teardown run as usual.

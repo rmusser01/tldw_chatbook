@@ -1888,7 +1888,15 @@ class STTSWindow(Container):
             except QueryError:
                 content = None
             if content is not None:
-                await content.remove_children()
+                # Wait for a swap still under way: removing the pane it is
+                # mounting ended the app, or left this view blank because
+                # `_mounted_view` still named that pane (TASK-48547).
+                async with self._view_mount_lock:
+                    self._mounted_view = None
+                    # Shielded: the next rail press cancels this worker, and
+                    # an unshielded removal passes that on to the app's own
+                    # message pump, which stops the app.
+                    await asyncio.shield(content.remove_children())
         self.select_view(
             view,
             profile_preset=profile_preset,
