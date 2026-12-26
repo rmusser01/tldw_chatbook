@@ -351,15 +351,20 @@ class ResearchCopyReceiptStore:
 
     def earlier_items(
         self, source: QualifiedWorkspaceRef, destination: QualifiedWorkspaceRef
-    ) -> dict[tuple[CopyItemKind, str], CopyItemReceipt]:
-        """Find what each item of this workspace pair last left at the destination.
+    ) -> tuple[
+        dict[tuple[CopyItemKind, str], CopyItemReceipt],
+        dict[tuple[CopyItemKind, str], CopyItemReceipt],
+    ]:
+        """Find the last verified and the last unfinished copy of each item.
 
-        A verified copy wins over one that was saved but never finished. A transfer
-        that is still running keeps its unfinished items to itself.
+        An unfinished copy was saved at the destination but never verified. It no
+        longer counts once another transfer verified it, or saved its own copy after
+        the user reviewed this one as a conflict. A transfer that is still running
+        keeps its unfinished items to itself.
         """
         validate_copy_workspace(source)
         validate_copy_workspace(destination)
-        found = {}
+        verified, unfinished, left, settled = {}, {}, [], set()
         with self.db.transaction() as conn:
             rows = conn.execute(
                 """SELECT copies.*, json_extract(operations.manifest_json,
@@ -371,8 +376,8 @@ class ResearchCopyReceiptStore:
                      AND copies.destination_owner_id <> '' AND copies.rolled_back = 0
                      AND (copies.stage = 'verified' OR operations.status <> 'in_progress'
                           OR operations.lease_expires_at <= ?)
-                   ORDER BY copies.stage = 'verified' DESC, operations.updated_at DESC,
-                            operations.created_at DESC, transfer_id""",
+                   ORDER BY operations.updated_at DESC, operations.created_at DESC,
+                            transfer_id""",
                 (*_identity(source), *_identity(destination), self._now()),
             ).fetchall()
         for row in rows:
@@ -381,8 +386,19 @@ class ResearchCopyReceiptStore:
                 receipt = self._item_receipt(row, item, destination)
             except _UNREADABLE:
                 continue
-            found.setdefault(item.canonical_identity, receipt)
-        return found
+            kind = item.source.kind
+            if item.destination is not None:
+                settled.add((kind, item.destination.owner_id))
+            if receipt.stage is CopyItemStage.VERIFIED:
+                settled.add((kind, receipt.destination.owner_id))
+                verified.setdefault(item.canonical_identity, receipt)
+            else:
+                left.append(receipt)
+        for receipt in left:
+            identity = receipt.item.canonical_identity
+            if (identity[0], receipt.destination.owner_id) not in settled:
+                unfinished.setdefault(identity, receipt)
+        return verified, unfinished
 
     def _require(
         self, conn, transfer_id: str, expected_revision: int | None = None

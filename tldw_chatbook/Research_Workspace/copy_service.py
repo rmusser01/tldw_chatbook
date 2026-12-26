@@ -288,12 +288,12 @@ class ResearchCopyService:
                     **_checkpoint(receipt),
                 )
             # A Server destination is always a new workspace, so nothing is there yet.
-            earlier = (
+            _, unfinished = (
                 await self._off_loop(
                     self.receipts.earlier_items, manifest.source, manifest.destination
                 )
                 if migrations is None
-                else {}
+                else ({}, {})
             )
             all_acknowledged = True
             for item in receipt.items:
@@ -314,7 +314,10 @@ class ResearchCopyService:
                     **_checkpoint(receipt),
                 )
                 receipt, acknowledged = await self._apply_item(
-                    receipt, item, migrations, earlier.get(item.item.canonical_identity)
+                    receipt,
+                    item,
+                    migrations,
+                    unfinished.get(item.item.canonical_identity),
                 )
                 all_acknowledged &= acknowledged
                 _notify_progress(on_progress, receipt)
@@ -402,7 +405,7 @@ class ResearchCopyService:
         manifest: ResearchCopyManifest,
         item: CopyItemReceipt,
         owner: CopyItemAdapter,
-        earlier: CopyItemReceipt | None,
+        unfinished: CopyItemReceipt | None,
     ) -> CopyOwnerRef:
         source = await owner.inspect_source(item.item.source)
         self.assert_current(manifest)
@@ -412,13 +415,13 @@ class ResearchCopyService:
             return await owner.replace_destination(item.item, source, item.item_key)
         if item.item.treatment is CopyTreatment.REFERENCE:
             return await owner.reference_destination(item.item, source)
-        if (
-            item.item.destination is None
-            and earlier is not None
-            and earlier.stage is not CopyItemStage.VERIFIED
+        reviewed = item.item.destination
+        # "Copy as new" over the unfinished copy itself leaves the user's edit alone.
+        if unfinished is not None and (
+            reviewed is None or reviewed.owner_id != unfinished.destination.owner_id
         ):
             finished = await owner.finish_earlier_copy(
-                item.item, source, earlier.destination, item.item_key
+                item.item, source, unfinished.destination, item.item_key
             )
             if finished is not None:
                 return finished
@@ -431,7 +434,7 @@ class ResearchCopyService:
         receipt: ResearchCopyReceipt,
         item: CopyItemReceipt,
         migrations: ServerMigrationReceiptService | None,
-        earlier: CopyItemReceipt | None = None,
+        unfinished: CopyItemReceipt | None = None,
     ) -> tuple[ResearchCopyReceipt, bool]:
         # A verified item is done. The user may have edited or deleted it since, so
         # checking it again would block the rest; a Server still needs its receipt.
@@ -445,7 +448,7 @@ class ResearchCopyService:
             if owner is None:
                 raise CopyOwnerActionError(failure)
             if item.stage is CopyItemStage.PLANNED:
-                destination = await self._create(manifest, item, owner, earlier)
+                destination = await self._create(manifest, item, owner, unfinished)
                 self.assert_current(manifest)
                 receipt, item = await self._record(
                     receipt,

@@ -218,8 +218,9 @@ workspace. The preview freezes the source, destination, owner revisions,
 treatments, size estimate, and conflict choices. A repeat Server-to-Local Copy
 finds every previous destination of an item in the qualified receipts and
 refreshes the current version through its canonical owner. An item that an earlier
-transfer saved but never finished is taken over instead of created again, unless
-it was edited since; then it is a conflict like any other. Replacing an eligible Local
+transfer saved but never finished is taken over instead of created again, also when
+the user copies as new beside a finished copy. If it was edited since, it is a
+conflict like any other. Replacing an eligible Local
 artifact requires a second confirmation. The owner checks that version before
 writing. Copy currently has canonical transfer adapters for text artifacts in
 both directions and Server notes into Local Notes. The preview reports other

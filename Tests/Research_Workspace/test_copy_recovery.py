@@ -17,7 +17,10 @@ from tldw_chatbook.Research_Workspace.copy_models import (
     CopyConflictChoice,
     CopyOwnerRef,
     CopyReason,
+    CopyTreatment,
     ResearchCopyConfirmation,
+    ResearchCopyItem,
+    ResearchCopyManifest,
     ResearchCopyStatus,
 )
 from tldw_chatbook.Research_Workspace.copy_receipts import (
@@ -220,6 +223,61 @@ async def test_an_unfinished_copy_the_user_edited_is_offered_as_a_conflict(copie
     assert (await copies.saved())[left] == ("Report 42", "My edit")
 
 
+@pytest.mark.parametrize("copy_edited", [False, True])
+async def test_copying_as_new_again_finishes_the_unfinished_new_copy(
+    copies, copy_edited
+):
+    async def copy_41_as_new():
+        preview = await copies.workspace.preflight_copy(SERVER, LOCAL)
+        assert preview.items[0].reason is CopyReason.CHOOSE_CONFLICT
+        manifest = await copies.workspace.preflight_copy(
+            SERVER,
+            LOCAL,
+            (
+                ResearchCopyCandidate(
+                    preview.items[0].source,
+                    destination=preview.items[0].destination,
+                    conflict=CopyConflictChoice.COPY_AS_NEW,
+                ),
+                *(ResearchCopyCandidate(item.source) for item in preview.items[1:]),
+            ),
+        )
+        shown = preview.items[0].destination.owner_id
+        return shown, await copies.confirm(manifest)
+
+    copies.server.add("41")
+    first = await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
+    kept = first.items[0].destination.owner_id
+    copies.fail_link(RuntimeError("not a passing problem"), title="Report 41")
+    shown, stopped = await copy_41_as_new()
+    left = stopped.items[0].destination.owner_id
+    assert shown == kept != left
+    assert stopped.items[0].stage is CopyItemStage.DESTINATION_SAVED
+    if copy_edited:
+        record = await copies.books.get_chatbook(left)
+        await copies.books.update_chatbook(
+            left, metadata={**record["metadata"], "content": "My edit"}
+        )
+    copies.server.add("42")
+
+    shown, done = await copy_41_as_new()
+
+    assert done.status is ResearchCopyStatus.COMPLETED
+    made = done.items[0].destination.owner_id
+    saved = await copies.saved()
+    if copy_edited:
+        assert shown == left
+        assert made not in {kept, left}
+        assert saved[left] == ("Report 41", "My edit")
+    else:
+        assert shown == kept
+        assert made == left
+    assert len(saved) == (4 if copy_edited else 3)
+    # The unfinished copy is settled now, so the next Copy asks about the new one.
+    preview = await copies.workspace.preflight_copy(SERVER, LOCAL)
+    assert preview.items[0].destination.owner_id == made
+
+
 async def test_a_new_copy_finishes_a_note_saved_by_an_earlier_one(
     local_notes, monkeypatch
 ):
@@ -287,13 +345,25 @@ async def test_a_new_copy_finishes_a_note_saved_by_an_earlier_one(
 async def test_an_old_copy_is_still_found_after_many_later_ones(copies):
     copies.server.add("41")
     first = await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
-    copies.server.records.clear()
     for number in range(21):
-        copies.server.records.clear()
-        copies.server.add(f"later-{number}")
-        await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
-    copies.server.records.clear()
-    copies.server.add("41")
+        later = CopyOwnerRef(SERVER, "artifact", f"later-{number}", 1)
+        manifest = ResearchCopyManifest(
+            SERVER,
+            LOCAL,
+            (ResearchCopyItem(later, CopyTreatment.CONTENT),),
+            first.manifest.created_at,
+        )
+        copies.service.receipts.create_from_manifest(
+            manifest, ResearchCopyConfirmation(manifest.manifest_hash, True)
+        )
+    # Stand in for running them: only their order and status matter here.
+    with copies.registry.db.transaction(immediate=True) as conn:
+        conn.execute(
+            """UPDATE research_copy_operations
+               SET status = 'completed', updated_at = updated_at + 60
+               WHERE transfer_id <> ?""",
+            (first.manifest.transfer_id,),
+        )
 
     preview = await copies.workspace.preflight_copy(SERVER, LOCAL)
 

@@ -168,13 +168,13 @@ class ResearchWorkspaceCopy:
                     {CopyTreatment.CONTENT, CopyTreatment.REFERENCE}
                 )
         rows = await self.candidates(source) if candidates is None else candidates
-        previous = (
+        verified, unfinished = (
             await self.service._off_loop(
                 self.service.receipts.earlier_items, source, destination
             )
             if candidates is None
             and destination.data_source is WorkspaceDataSource.LOCAL
-            else {}
+            else ({}, {})
         )
         projected = []
         for candidate in rows:
@@ -185,8 +185,10 @@ class ResearchWorkspaceCopy:
             )
             if candidate.source.workspace != source:
                 raise ValueError("The selected item belongs to another workspace")
-            earlier = previous.get((candidate.source.kind, candidate.source.owner_id))
-            if earlier and candidate.source.kind in available:
+            identity = (candidate.source.kind, candidate.source.owner_id)
+            for earlier in (unfinished.get(identity), verified.get(identity)):
+                if earlier is None or candidate.source.kind not in available:
+                    continue
                 target = earlier.destination
                 finished = earlier.stage is CopyItemStage.VERIFIED
                 if candidate.source.kind is CopyItemKind.ARTIFACT:
@@ -209,6 +211,7 @@ class ResearchWorkspaceCopy:
                     earlier.destination.version,
                 }:
                     candidate = replace(candidate, destination=target)
+                    break
             if source.data_source is WorkspaceDataSource.LOCAL:
                 candidate = replace(
                     candidate,
