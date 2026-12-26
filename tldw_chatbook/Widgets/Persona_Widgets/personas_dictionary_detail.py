@@ -181,6 +181,37 @@ class PersonasDictionaryDetailWidget(Vertical):
         height: auto;
         max-height: 8;
     }
+    PersonasDictionaryDetailWidget .personas-work-form-row {
+        height: $ds-height-auto;
+        align-vertical: middle;
+    }
+    PersonasDictionaryDetailWidget .personas-work-form-label {
+        width: $ds-width-auto;
+        margin-right: $ds-space-1;
+    }
+    PersonasDictionaryDetailWidget .personas-work-form-control {
+        width: $ds-width-fill;
+        min-width: $ds-size-5;
+        margin-right: $ds-space-1;
+    }
+    PersonasDictionaryDetailWidget .personas-work-form-switch {
+        width: $ds-width-auto;
+        height: $ds-size-1;
+        border: none;
+        padding: $ds-space-0;
+        margin-right: $ds-space-1;
+    }
+    PersonasDictionaryDetailWidget .personas-work-form-btn {
+        width: $ds-width-auto;
+        min-width: $ds-size-0;
+        padding: $ds-space-0 $ds-space-1;
+        margin-right: $ds-space-1;
+    }
+    PersonasDictionaryDetailWidget .personas-work-field-label {
+        width: $ds-width-auto;
+        height: $ds-size-1;
+        color: $ds-text-muted;
+    }
     """
 
     def __init__(self, **kwargs: Any) -> None:
@@ -210,10 +241,20 @@ class PersonasDictionaryDetailWidget(Vertical):
                     yield DataTable(id="personas-dict-entries-table", cursor_type="row")
                     yield Static("", id="personas-dict-entry-error", markup=False)
                     with Horizontal(classes="personas-dict-form-row personas-work-form-row"):
+                        yield Static(
+                            "Pattern",
+                            classes="personas-work-form-label",
+                            markup=False,
+                        )
                         yield Input(
                             placeholder="Pattern",
                             id="personas-dict-entry-pattern",
                             classes="personas-work-form-control",
+                        )
+                        yield Static(
+                            "Group",
+                            classes="personas-work-form-label",
+                            markup=False,
                         )
                         yield Input(
                             placeholder="Group",

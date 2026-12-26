@@ -208,7 +208,10 @@ def _degraded_ssh_statuses(request, registry) -> tuple[str, ...]:
     for any ``ssh-filesystem`` binding whose cached state is degraded.
     """
     from ..Tools.remote_binding_locator import locator_string, parse_remote_locator
-    from ..Tools.remote_binding_status import BindingState, cached_status_display
+    from ..Tools.remote_binding_status import (
+        BindingState,
+        format_cached_status_display,
+    )
     from .console_chat_controller import _app_remote_binding_status_cache
     from .console_project_instructions import fingerprint_canonical_locator
 
@@ -234,6 +237,8 @@ def _degraded_ssh_statuses(request, registry) -> tuple[str, ...]:
     )
     statuses: list[str] = []
     for binding in bindings:
+        if getattr(binding, "workspace_id", request.workspace_id) != request.workspace_id:
+            continue
         if getattr(binding, "import_review_required", False):
             continue
         kind = getattr(getattr(binding, "binding_kind", None), "value", None) or str(
@@ -270,7 +275,7 @@ def _degraded_ssh_statuses(request, registry) -> tuple[str, ...]:
             else str(getattr(cached, "state", "") or BindingState.READY)
         )
         if cached_state in degraded_states:
-            statuses.append(cached_status_display(binding_id, cache))
+            statuses.append(format_cached_status_display(cached))
     return tuple(statuses)
 
 

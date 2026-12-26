@@ -410,9 +410,10 @@ async def test_last_touched_wins_between_picker_and_directory_input(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_emptying_directory_input_posts_nothing(tmp_path):
-    """Emptying the Input is not a subject choice (and resurrects no cleared
-    store pick) -- the screen must never receive an empty-subject persist."""
+async def test_emptying_directory_input_clears_subject_and_posts_empty(tmp_path):
+    """Emptying the directory Input clears the active directory subject (and
+    resurrects no cleared store pick) and posts SubjectChanged('', '') once so
+    the owning screen clears the persisted subject and header display."""
     skill_dir = tmp_path / "my-skill"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text("# my skill\n", encoding="utf-8")
@@ -423,11 +424,22 @@ async def test_emptying_directory_input_posts_nothing(tmp_path):
         directory = panel.query_one("#skill-eval-subject-dir")
         directory.value = str(skill_dir)
         await pilot.pause()
-        assert len(app.subject_changed) == 1
+        assert [(m.subject_ref, m.subject_kind) for m in app.subject_changed] == [
+            (str(skill_dir), "directory"),
+        ]
 
         directory.value = ""
         await pilot.pause()
-        assert len(app.subject_changed) == 1
+        assert [(m.subject_ref, m.subject_kind) for m in app.subject_changed] == [
+            (str(skill_dir), "directory"),
+            ("", ""),
+        ]
+        assert str(panel.query_one("#skill-eval-subject").render()) == "No subject selected."
+
+        # Clearing an already-empty directory input does not post duplicate clears.
+        directory.value = "   "
+        await pilot.pause()
+        assert len(app.subject_changed) == 2
 
 
 @pytest.mark.asyncio

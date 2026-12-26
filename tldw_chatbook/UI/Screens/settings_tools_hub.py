@@ -39,9 +39,6 @@ logger = logging.getLogger(__name__)
 
 _MODE_BY_BUTTON_ID = {spec["button_id"]: mode for mode, spec in MCP_HUB_MODES.items()}
 
-TOOLS_HUB_PURPOSE_TEXT = (
-    "Connect MCP servers, choose what asks first, and enable Full agent tools."
-)
 _COMPACT_HEIGHT_MAX = 28
 
 # TASK-35155: plain-language pass under the TASK-35018/35019 copy rules.

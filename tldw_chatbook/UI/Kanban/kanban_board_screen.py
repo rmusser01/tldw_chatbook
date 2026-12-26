@@ -37,6 +37,10 @@ from tldw_chatbook.Constants import (
     KANBAN_NAV_CONTEXT_CARD_ID,
     KANBAN_NAV_CONTEXT_COLUMN,
 )
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 if TYPE_CHECKING:
     from tldw_chatbook.Kanban_Interop.board_catalog import KanbanBoardCatalog
     from tldw_chatbook.UI.Kanban.board_modals import (
@@ -808,38 +812,17 @@ class KanbanBoardScreen(BaseAppScreen):
 
     def action_focus_next_workbench_pane(self) -> None:
         """Cycle F6 across Kanban panes: filter -> columns -> inspector."""
-        pane_specs: tuple[tuple[str, str], ...] = (
-            ("#kanban-filter-bar", "#kanban-filter-text"),
-            ("#kanban-board-columns", "#kanban-board-columns"),
-            ("#kanban-card-inspector", "#kanban-card-inspector"),
+        target = focus_relative_workbench_pane(
+            self,
+            (
+                WorkbenchPaneTarget("kanban-filter-bar", ("kanban-filter-text",)),
+                WorkbenchPaneTarget("kanban-board-columns", ("kanban-board-columns",)),
+                WorkbenchPaneTarget("kanban-card-inspector", ("kanban-card-inspector",)),
+            ),
+            direction=1,
         )
-        focus_set = set(self.focus_chain)
-        resolved: list[tuple[Any, Any]] = []
-        for container_sel, target_sel in pane_specs:
-            try:
-                container = self.query_one(container_sel)
-                target = self.query_one(target_sel)
-            except Exception:  # noqa: BLE001
-                continue
-            if target in focus_set:
-                resolved.append((container, target))
-        if not resolved:
-            return
-        focused = self.focused
-        current_index = -1
-        if focused is not None:
-            ancestors = getattr(focused, "ancestors", ())
-            for idx, (container, target) in enumerate(resolved):
-                if (
-                    focused is target
-                    or focused is container
-                    or container in ancestors
-                ):
-                    current_index = idx
-                    break
-        next_target = resolved[(current_index + 1) % len(resolved)][1]
-        self.set_focus(next_target)
-        self._sync_footer_shortcuts()
+        if target is not None:
+            self._sync_footer_shortcuts()
 
     def action_refresh_board(self) -> None:
         self.refresh_board()

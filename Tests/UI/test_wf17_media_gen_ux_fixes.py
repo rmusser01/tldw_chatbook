@@ -404,3 +404,88 @@ async def test_wf17_04_console_generate_image_modal_height_budget_and_labels(siz
         modal.query_one("#console-generate-image-prompt", Input).value = "red fox"
         await pilot.pause()
         assert modal._current_command() == "/generate-image :swarmui red fox"
+
+
+def test_wf17_04_video_gen_comfyui_rejects_query_and_subpath_urls(monkeypatch):
+    """ComfyUI video probe normalizes origin and refuses query/subpath URLs without probing."""
+    called: list[str] = []
+
+    def fail_if_called(url, headers=None):
+        called.append(url)
+        return 200, None
+
+    monkeypatch.setattr(image_defaults, "_guarded_get", fail_if_called)
+    for bad_url in (
+        "http://127.0.0.1:8188/api/v1",
+        "http://127.0.0.1:8188?token=secret",
+        "http://user:pass@127.0.0.1:8188",
+    ):
+        res = video_defaults.probe_backend("comfyui", {"base_url": bad_url}, None)
+        assert res == video_defaults.VideoGenProbeResult(
+            ok=False, badge="Unreachable: invalid origin"
+        )
+    assert called == []
+
+
+def test_wf17_02_friendly_image_generation_error_sanitizes_url_and_zero_addr():
+    """friendly_image_generation_error strips userinfo/path/query/fragment and treats 0.0.0.0 as non-loopback."""
+    from tldw_chatbook.Image_Generation.exceptions import _is_loopback_url
+
+    assert _is_loopback_url("http://0.0.0.0:7801") is False
+
+    cfg = SimpleNamespace(
+        swarmui_base_url="http://user:secret@127.0.0.1:7801/api?token=xyz#frag"
+    )
+    translated = friendly_image_generation_error(
+        "swarmui",
+        ImageGenerationError("SwarmUI request failed: [Errno 61] Connection refused"),
+        cfg=cfg,
+    )
+    assert translated is not None
+    assert "http://127.0.0.1:7801" in translated
+    for leak in ("user", "secret", "/api", "token", "xyz", "frag"):
+        assert leak not in translated
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_wf17_02_demo_screen_renders_rich_markup_brackets_literally(monkeypatch):
+    """Rich markup brackets in ImageGenDemoScreen prompt/error render safely with markup=False."""
+    import tldw_chatbook.UI.Screens.image_gen_demo_screen as scr
+
+    monkeypatch.setattr(
+        scr,
+        "list_image_models_for_catalog",
+        lambda: [{"name": "swarmui", "is_configured": True}],
+    )
+
+    def fail_markup(_req):
+        raise RuntimeError("broken [/bold][red] bracket error")
+
+    monkeypatch.setattr(scr, "run_generation", fail_markup)
+
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await app.push_screen(ImageGenDemoScreen(app))
+        await pilot.pause()
+        demo = app.screen
+        assert isinstance(demo, ImageGenDemoScreen)
+
+        status = demo.query_one("#imagegen-status", Static)
+        meta = demo.query_one("#imagegen-meta", Static)
+        assert status._render_markup is False
+        assert meta._render_markup is False
+
+        demo.query_one("#imagegen-prompt", TextArea).text = "[bold red]a fox[/bold red]"
+        await pilot.click("#imagegen-generate")
+        for _ in range(80):
+            await pilot.pause(0.05)
+            if "broken [/bold][red]" in str(status.renderable):
+                break
+        assert "broken [/bold][red] bracket error" in str(status.renderable)
+
+        demo._apply_result("ok-pixels", "prompt='[bold red]a fox[/bold red]'")
+        await pilot.pause()
+        assert "[bold red]a fox[/bold red]" in str(meta.renderable)
+

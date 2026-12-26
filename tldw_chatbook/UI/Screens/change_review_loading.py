@@ -211,6 +211,13 @@ def _collect_untracked_writable_banners(
                 active = registry.get_active_workspace()
                 if active is not None and active.workspace_id != DEFAULT_WORKSPACE_ID:
                     for binding in registry.list_folder_bindings(active.workspace_id):
+                        if getattr(binding, "import_review_required", False):
+                            continue
+                        status = getattr(
+                            getattr(binding, "status", None), "value", None
+                        ) or str(getattr(binding, "status", ""))
+                        if status != "ready":
+                            continue
                         meta = getattr(binding, "metadata", None) or {}
                         access = str(meta.get("access", "") or "").strip().lower()
                         if (
@@ -275,6 +282,9 @@ def _collect_untracked_writable_banners(
 
 def _refresh_untracked_writable_banner(self) -> None:
     """Synchronous refresh path kept for direct callers and unit tests."""
+    self._untracked_writable_generation = (
+        int(getattr(self, "_untracked_writable_generation", 0)) + 1
+    )
     try:
         app = self.app
     except Exception:  # noqa: BLE001 -- unmounted test screens have no app
@@ -286,6 +296,8 @@ def _refresh_untracked_writable_banner(self) -> None:
 
 def _dispatch_untracked_writable_banner(self) -> None:
     """Collect untracked writable workspace bindings off the UI message pump."""
+    generation = int(getattr(self, "_untracked_writable_generation", 0)) + 1
+    self._untracked_writable_generation = generation
     self._untracked_writable_banners = []
     try:
         app = self.app
@@ -294,7 +306,10 @@ def _dispatch_untracked_writable_banner(self) -> None:
     workspace_roots = tuple(self._workspace_roots)
 
     def _apply(banners: list[str]) -> None:
-        if not self.is_attached:
+        if (
+            not self.is_attached
+            or getattr(self, "_untracked_writable_generation", 0) != generation
+        ):
             return
         self._untracked_writable_banners = banners
         self._update_banner()

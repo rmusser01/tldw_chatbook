@@ -2220,8 +2220,19 @@ class TldwCli(
             text = f"{text.rstrip('.')} — keyword search is ready."
         setter(text)
 
+    def _note_ingest_index_status_notice_queued(self) -> None:
+        """Synchronously bump the notice sequence before queueing UI updates."""
+        try:
+            registry = self.library_ingest_jobs
+        except AttributeError:
+            return
+        note_queued = getattr(registry, "note_index_status_notice_queued", None)
+        if callable(note_queued):
+            note_queued()
+
     def _notify_rag_indexing_failure(self, message: str) -> None:
         """Surface a background RAG-indexing failure as a toast and canvas notice."""
+        self._note_ingest_index_status_notice_queued()
         try:
             self.call_from_thread(self.notify, message, severity="warning", timeout=6)
             self.call_from_thread(self._record_ingest_index_status_notice, message)
@@ -2230,6 +2241,7 @@ class TldwCli(
 
     def _notify_rag_indexing_guidance(self, message: str) -> None:
         """Surface a RAG setup gap as information and persist it on the Import canvas."""
+        self._note_ingest_index_status_notice_queued()
         try:
             self.call_from_thread(
                 self.notify, message, severity="information", timeout=8

@@ -23,6 +23,10 @@ from tldw_chatbook.Widgets.confirmation_dialog import (
     ConfirmationDialog,
     await_quit_prompt,
 )
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Writing_Modules.writing_assistant_controller import (
@@ -519,7 +523,7 @@ class WritingScreen(BaseAppScreen):
             if not self._projects:
                 composer.placeholder = "Create a project to ask the assistant…"
             elif not self.session_state.scene_id:
-                composer.placeholder = "Open a scene to ask about it…"
+                composer.placeholder = "Ask about this project…"
             else:
                 composer.placeholder = "Ask about this scene…"
         except NoMatches:
@@ -627,56 +631,30 @@ class WritingScreen(BaseAppScreen):
         """Cycle F6 across visible Writing panes: outline -> editor/empty -> agent."""
         self._command_state = False
         self._close_leader_if_open()
-        panes: list[tuple[Any, Any]] = []
+        targets: list[WorkbenchPaneTarget] = []
         if self._is_outline_visible() and bool(self._projects):
-            try:
-                outline = self._outline_widget()
-                panes.append((outline, outline))
-            except NoMatches:
-                pass
-        try:
-            editor_col = self.query_one("#writing-editor-column")
-            if self.session_state.scene_id:
-                editor_target: Any = self._editor_widget()
-            else:
-                editor_target = self.query_one("#writing-empty-create-project", Button)
-            if editor_target.display and not getattr(editor_target, "disabled", False):
-                panes.append((editor_col, editor_target))
-        except NoMatches:
-            pass
+            targets.append(
+                WorkbenchPaneTarget("writing-outline-rail", ("writing-outline-rail",))
+            )
+        editor_focus = (
+            ("writing-prose-editor",)
+            if self.session_state.scene_id
+            else ("writing-empty-create-project",)
+        )
+        targets.append(WorkbenchPaneTarget("writing-editor-column", editor_focus))
         if self._is_agent_visible():
             try:
-                agent = self._agent_widget()
-                panes.append((agent, agent))
+                agent_widget = self._agent_widget()
             except NoMatches:
-                pass
-        if not panes:
-            return
-        focused = self.focused
-        current_index = -1
-        if focused is not None:
-            ancestors = getattr(focused, "ancestors", ())
-            for idx, (container, target) in enumerate(panes):
-                if (
-                    focused is target
-                    or focused is container
-                    or container in ancestors
-                ):
-                    current_index = idx
-                    break
-        next_container, next_target = panes[(current_index + 1) % len(panes)]
-        try:
-            agent_widget = self._agent_widget()
-        except NoMatches:
-            agent_widget = None
-        if agent_widget is not None and next_container is agent_widget:
-            if agent_widget.active_sub_zone() == "agent":
-                agent_widget.focus_composer()
-            else:
-                agent_widget.focus()
-        else:
-            self.set_focus(next_target)
-        self._refresh_footer_and_status()
+                agent_widget = None
+            agent_focus = (
+                ("writing-agent-composer", "writing-agent-panel")
+                if agent_widget is not None and agent_widget.active_sub_zone() == "agent"
+                else ("writing-agent-panel",)
+            )
+            targets.append(WorkbenchPaneTarget("writing-agent-panel", agent_focus))
+        if focus_relative_workbench_pane(self, targets, direction=1) is not None:
+            self._refresh_footer_and_status()
 
     def action_escape_ladder(self) -> None:
         """3-rung Esc ladder: Popup -> Selection -> Announced Command state / Editor."""

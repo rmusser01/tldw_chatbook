@@ -6,7 +6,9 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from loguru import logger
+from textual.app import ScreenStackError
 from textual.css.query import NoMatches, QueryError
+from textual.message_pump import NoActiveAppError
 
 from ...Chat import local_server_discovery
 from ...Widgets.Console.console_setup_modal import (
@@ -99,11 +101,14 @@ async def discover_local_servers_for_setup_card(
         if not servers:
             if manual:
                 completed_status = (False, True)
-                screen.app.notify(
-                    _NO_LOCAL_SERVER_NOTICE,
-                    severity="information",
-                    markup=False,
-                )
+                try:
+                    screen.app.notify(
+                        _NO_LOCAL_SERVER_NOTICE,
+                        severity="information",
+                        markup=False,
+                    )
+                except (NoActiveAppError, ScreenStackError):
+                    pass
             return
         completed_status = (False, False)
         found_server = servers[0]

@@ -199,8 +199,7 @@ class PluginsScreen(BaseAppScreen):
 
     @staticmethod
     def _is_keyring_unavailable_error(error: BaseException) -> bool:
-        text = str(error).lower()
-        return "secure plugin marker unavailable" in text or "keyring" in text
+        return "secure plugin marker unavailable" in str(error).lower()
 
     def on_mount(self):
         self._sync_footer_shortcuts()

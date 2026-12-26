@@ -36,6 +36,7 @@ from tldw_chatbook.UI.LLM_Management.vllm_setup import (
 from tldw_chatbook.UI.LLM_Management.vllm_setup_view import VllmSetupView
 from tldw_chatbook.UI.LLM_Management_Window import (
     LLMManagementWindow,
+    _normalize_local_handoff_endpoint,
     _parse_ollama_probe_target,
 )
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
@@ -455,3 +456,144 @@ async def test_wf6_06_inspector_lists_transformers_alongside_all_seven_servers()
         rows = read_server_rows(app)
         assert len(rows) == 7
         assert any(r.name == "Transformers" and r.running is False for r in rows)
+
+
+# --- Final review regression tests (hysteresis, debounce/submit, endpoint validation) ---
+
+
+@pytest.mark.asyncio
+async def test_wf6_vllm_inspector_hysteresis_does_not_flip_flop_at_120x40():
+    app = _build_test_app()
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen, window = await _push_models(app, pilot)
+        # Expand Inspector before entering vLLM so body starts <= 70 columns.
+        screen.query_one("#lab-inspector-open", Button).press()
+        await pilot.pause()
+        assert screen.query_one("#lab-inspector").display is True
+
+        window.active_view = "vllm"
+        assert await _wait_for(lambda: bool(window.query(VllmSetupView)), pilot)
+        # Let multiple refresh frames settle; inspector must stay collapsed without oscillating.
+        for _ in range(5):
+            await pilot.pause(0.05)
+
+        assert LAB_RAIL_INSPECTOR in screen._ephemeral_collapsed_rails
+        assert screen.query_one("#lab-inspector").display is False
+        # Re-invoking adaptation at ~85 cols must not reopen inspector (restore threshold > 89).
+        screen._adapt_vllm_rails()
+        await pilot.pause(0.05)
+        assert LAB_RAIL_INSPECTOR in screen._ephemeral_collapsed_rails
+        assert screen.query_one("#lab-inspector").display is False
+
+
+@pytest.mark.asyncio
+async def test_wf6_ollama_url_changed_debounces_and_submitted_probes_immediately(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    probed: list[tuple[str, int]] = []
+
+    async def recording_probe(host: str = "127.0.0.1", port: int = 11434) -> bool:
+        probed.append((host, port))
+        return True
+
+    monkeypatch.setattr(llm_screen_module, "_probe_local_server", recording_probe)
+
+    app = _build_test_app()
+    async with app.run_test(size=(120, 40)) as pilot:
+        _screen, window = await _push_models(app, pilot)
+        window.active_view = "ollama"
+        assert await _wait_for(lambda: bool(window.query("#ollama-server-url")), pilot)
+        await pilot.pause(0.1)
+        probed.clear()
+
+        url_input = window.query_one("#ollama-server-url", Input)
+        url_input.value = "http://10.0.0.8:11435"
+        await pilot.pause(0.05)
+        # Debounce timer armed after Input.Changed.
+        assert window._ollama_url_probe_timer is not None
+        assert await _wait_for(
+            lambda: ("10.0.0.8", 11435) in probed, pilot, attempts=80
+        )
+
+        # Input.Submitted cancels any pending timer and probes immediately.
+        probed.clear()
+        url_input.focus()
+        url_input.value = "http://10.0.0.9:11436"
+        await pilot.press("enter")
+        assert await _wait_for(
+            lambda: ("10.0.0.9", 11436) in probed, pilot, attempts=40
+        )
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "http://@127.0.0.1:11434",
+        "http://:@127.0.0.1:11434",
+        "http://user:pass@127.0.0.1:11434",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1:70000",
+        "http://127.0.0.1:11434/a b",
+        "http://bad host:11434",
+        "http://127.0.0.1:11434?x=1",
+        "http://127.0.0.1:11434#frag",
+        "ftp://127.0.0.1:11434",
+    ],
+)
+def test_wf6_normalize_local_handoff_endpoint_rejects_malformed_inputs(bad_url: str):
+    assert _normalize_local_handoff_endpoint(bad_url) is None
+
+
+@pytest.mark.asyncio
+async def test_wf6_mlx_host_validation_rejects_scheme_path_and_credentials():
+    app = _build_test_app()
+    notices: list[str] = []
+    original_notify = app.notify
+
+    def record_notify(message, *args, **kwargs):
+        notices.append(str(message))
+        return original_notify(message, *args, **kwargs)
+
+    app.notify = record_notify  # type: ignore[method-assign]
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = _RecordingLLMScreen(app)
+        await app.push_screen(screen)
+        assert await _wait_for(
+            lambda: (
+                bool(screen.query(LLMManagementWindow))
+                and screen.query_one(LLMManagementWindow).active_view == "llama-cpp"
+            ),
+            pilot,
+        )
+        window = screen.query_one(LLMManagementWindow)
+        window.active_view = "mlx-lm"
+        assert await _wait_for(lambda: bool(window.query("#mlx-host")), pilot)
+        await pilot.pause()
+
+        host_input = window.query_one("#mlx-host", Input)
+        use_console = window.query_one("#mlx-use-console-button", Button)
+        for bad_host in (
+            "http://127.0.0.1",
+            "127.0.0.1/path",
+            "127.0.0.1?a=1",
+            "127.0.0.1#frag",
+            "user@127.0.0.1",
+            "127.0.0.1 extra",
+        ):
+            host_input.value = bad_host
+            notices.clear()
+            use_console.press()
+            await pilot.pause()
+            assert screen.navigations == []
+            assert any("valid MLX-LM host" in msg for msg in notices)
+
+        # Valid host posts navigation and shows honest Console handoff copy.
+        host_input.value = "127.0.0.1"
+        notices.clear()
+        use_console.press()
+        await pilot.pause()
+        assert screen.navigations == [(TAB_CHAT, {})]
+        assert any("model switcher" in msg for msg in notices)

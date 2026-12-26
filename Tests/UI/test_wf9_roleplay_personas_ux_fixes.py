@@ -4,7 +4,11 @@ from __future__ import annotations
 
 import asyncio
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
+from textual.app import App, ComposeResult
 from textual.widgets import Button, Input, Select, Static, Switch, TabbedContent, TextArea
 
 from Tests.UI.test_personas_dictionaries import (
@@ -27,7 +31,15 @@ from tldw_chatbook.Chat.console_live_work import (
     console_setup_staged_receipt,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-from tldw_chatbook.UI.Screens.personas_screen import _DEMAND_CENTER_VIEW_SLOTS
+from tldw_chatbook.UI.CCP_Modules.ccp_screen_ux_helpers import (
+    focus_steal_blocked,
+    sync_compact_inspector_collapse,
+)
+from tldw_chatbook.UI.Screens.personas_screen import (
+    PersonasScreen,
+    _DEMAND_CENTER_VIEW_SLOTS,
+)
+from tldw_chatbook.css import build_css, widget_css
 from tldw_chatbook.Widgets.Persona_Widgets.personas_dictionary_detail import (
     PersonasDictionaryDetailWidget,
 )
@@ -409,3 +421,180 @@ async def test_wf9_06_staged_receipt_maps_personas_source_to_roleplay_draft():
     receipt = console_setup_staged_receipt(launch)
     assert "Roleplay draft" in receipt
     assert "personas evidence staged" not in receipt.lower()
+
+
+@pytest.mark.parametrize("size", [(120, 40), (80, 24)])
+async def test_wf9_standalone_dict_and_lore_detail_widgets_render_without_roleplay_sheet(
+    tmp_path: Path, size
+):
+    """Standalone Dict & Lore detail widgets render unclipped switches using BUNDLED_CSS alone."""
+    css_dir = Path(build_css.__file__).parent
+    roleplay_src = (css_dir / "features" / "_roleplay.tcss").read_text(encoding="utf-8")
+    assert ".personas-work-form-row" not in roleplay_src
+
+    tokens = widget_css.resolve_variable_definitions(
+        build_css.design_token_preamble(css_dir)
+    )
+    blocks = [
+        widget_css.BundledBlock(
+            module="personas_dictionary_detail",
+            class_name="PersonasDictionaryDetailWidget",
+            lineno=1,
+            css=PersonasDictionaryDetailWidget.BUNDLED_CSS,
+        ),
+        widget_css.BundledBlock(
+            module="personas_lore_detail",
+            class_name="PersonasLoreDetailWidget",
+            lineno=1,
+            css=PersonasLoreDetailWidget.BUNDLED_CSS,
+        ),
+    ]
+    own, scoped = widget_css.render_stylesheets(
+        blocks, "Standalone WF9 detail test", variables=tokens, scope_every_selector=True
+    )
+    sheet_path = tmp_path / "standalone_detail.tcss"
+    sheet_path.write_text(own + "\n" + scoped, encoding="utf-8")
+
+    class _StandaloneDictApp(App):
+        def __init__(self) -> None:
+            super().__init__(css_path=str(sheet_path))
+
+        def compose(self) -> ComposeResult:
+            yield PersonasDictionaryDetailWidget(id="personas-dictionary-detail")
+
+    dict_app = _StandaloneDictApp()
+    async with dict_app.run_test(size=size) as pilot:
+        widget = dict_app.query_one(PersonasDictionaryDetailWidget)
+        labels = [str(s.renderable) for s in widget.query(".personas-work-form-label")]
+        assert "Pattern" in labels
+        assert "Group" in labels
+        for sw_id in (
+            "#personas-dict-entry-regex",
+            "#personas-dict-entry-enabled",
+            "#personas-dict-entry-case",
+        ):
+            sw = widget.query_one(sw_id, Switch)
+            assert sw.region.width > 0
+            assert sw.region.right <= widget.region.right, f"{sw_id} clipped standalone"
+
+    class _StandaloneLoreApp(App):
+        def __init__(self) -> None:
+            super().__init__(css_path=str(sheet_path))
+
+        def compose(self) -> ComposeResult:
+            yield PersonasLoreDetailWidget(id="personas-lore-detail")
+
+    lore_app = _StandaloneLoreApp()
+    async with lore_app.run_test(size=size) as pilot:
+        widget = lore_app.query_one(PersonasLoreDetailWidget)
+        widget.query_one("#personas-lore-tabs", TabbedContent).active = (
+            "personas-lore-tab-settings"
+        )
+        await pilot.pause()
+        for sw_id in ("#personas-lore-recursive", "#personas-lore-enabled"):
+            sw = widget.query_one(sw_id, Switch)
+            assert sw.region.width > 0
+            assert sw.region.right <= widget.region.right, f"{sw_id} clipped standalone"
+
+
+async def test_wf9_compact_inspector_collapse_expand_widen_and_detached_guard(
+    mock_app_instance,
+):
+    """Compact inspector auto-collapses, respects user expand, restores on widen; detached guard safe."""
+    fake_screen = SimpleNamespace(
+        _inspector_rail_collapsed=False,
+        _inspector_auto_collapsed_for_compact=False,
+        _inspector_compact_user_expanded=False,
+    )
+    sync_compact_inspector_collapse(fake_screen, compact=True, narrow=False)
+    assert fake_screen._inspector_rail_collapsed is True
+    assert fake_screen._inspector_auto_collapsed_for_compact is True
+
+    # User explicitly re-expands while still compact -> stays open on next sync.
+    fake_screen._inspector_rail_collapsed = False
+    fake_screen._inspector_auto_collapsed_for_compact = False
+    fake_screen._inspector_compact_user_expanded = True
+    sync_compact_inspector_collapse(fake_screen, compact=True, narrow=False)
+    assert fake_screen._inspector_rail_collapsed is False
+
+    # Widening clears user-expanded override and restores an auto-collapsed inspector.
+    fake_screen._inspector_rail_collapsed = True
+    fake_screen._inspector_auto_collapsed_for_compact = True
+    sync_compact_inspector_collapse(fake_screen, compact=False, narrow=False)
+    assert fake_screen._inspector_rail_collapsed is False
+    assert fake_screen._inspector_auto_collapsed_for_compact is False
+    assert fake_screen._inspector_compact_user_expanded is False
+
+    # Detached PersonasScreen never raises NoActiveAppError in focus_steal_blocked.
+    detached = PersonasScreen(mock_app_instance)
+    assert focus_steal_blocked(detached) is False
+
+
+async def test_wf9_ctrl_s_noop_off_settings_tab_and_tryit_collapse_focus_handback(
+    mock_app_instance, stub_characters, fake_dict_service, seeded_lore_db
+):
+    """Ctrl+S is a no-op off Settings tab or when disabled; Try-It collapse hands focus to toggle."""
+    mock_app_instance.chachanotes_db = seeded_lore_db
+    app = LorePersonasTestApp(mock_app_instance)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = await _mounted(pilot)
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        await pilot.click("#personas-mode-dictionaries")
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        await select_roleplay_item(pilot, screen, index=0)
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+
+        # On Entries tab (not Settings), Ctrl+S does NOT save Settings edits.
+        dict_name_input = screen.query_one("#personas-dict-name", Input)
+        dict_name_input.value = "Should Not Save"
+        assert screen._can_save_current_view() is False
+        await pilot.press("ctrl+s")
+        await pilot.pause()
+        assert fake_dict_service.records[1]["name"] == "Medical Terms"
+
+        # On Settings tab with disabled Save button, Ctrl+S is also gated off.
+        screen.query_one("#personas-dict-tabs", TabbedContent).active = (
+            "personas-dict-tab-settings"
+        )
+        await pilot.pause()
+        save_btn = screen.query_one("#personas-dict-settings-save", Button)
+        save_btn.disabled = True
+        assert screen._can_save_current_view() is False
+        save_btn.disabled = False
+        # Restore original name so switching to Lore does not open unsaved-changes modal.
+        dict_name_input.value = "Medical Terms"
+        await pilot.pause()
+
+        # Dictionary Try-It collapse() returns focus from hidden sample TextArea to toggle button.
+        dict_tryit = screen.query_one(PersonasDictionaryTryItWidget)
+        dict_tryit.expand()
+        await pilot.pause()
+        sample = screen.query_one("#personas-dict-tryit-sample", TextArea)
+        sample.focus()
+        await pilot.pause()
+        assert pilot.app.focused is sample
+        dict_tryit.collapse()
+        await pilot.pause()
+        assert pilot.app.focused is screen.query_one("#personas-dict-tryit-toggle", Button)
+
+        # Lore Try-It collapse() also returns focus from hidden sample TextArea to toggle button.
+        await pilot.click("#personas-mode-lore")
+        await pilot.pause()
+        await pilot.app.workers.wait_for_complete()
+        await pilot.pause()
+        lore_tryit = screen.query_one(PersonasLoreTryItWidget)
+        lore_tryit.expand()
+        await pilot.pause()
+        lore_sample = screen.query_one("#personas-lore-tryit-sample", TextArea)
+        lore_sample.focus()
+        await pilot.pause()
+        assert pilot.app.focused is lore_sample
+        lore_tryit.collapse()
+        await pilot.pause()
+        assert pilot.app.focused is screen.query_one("#personas-lore-tryit-toggle", Button)

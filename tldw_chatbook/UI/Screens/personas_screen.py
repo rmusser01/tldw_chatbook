@@ -1865,7 +1865,8 @@ class PersonasScreen(BaseAppScreen):
         ):
             return
         focused = self.app.focused
-        if focused is None or focused.id == "nav-home" or focused.has_class("nav-button"):
+        focused_id = getattr(focused, "id", None) or ""
+        if focused is None or focused_id.startswith("nav-") or focused.has_class("nav-button"):
             self._focus_library_list()
             self._sync_footer_shortcuts()
 
@@ -16780,14 +16781,17 @@ class PersonasScreen(BaseAppScreen):
             )
         # The conversation actions row is chrome shown alongside (not instead
         # of) the read-only conversation view.
+        show_actions = visible_id == _CONVERSATION_VIEW_ID
         try:
-            actions = self.query_one("#personas-conversation-actions")
-        except Exception:
-            return
-        actions.display = visible_id == _CONVERSATION_VIEW_ID
-        self.query_one("#personas-workbench").set_class(
-            actions.display, "personas-transcript-active"
-        )
+            self.query_one("#personas-conversation-actions").display = show_actions
+        except QueryError:
+            pass
+        try:
+            self.query_one("#personas-workbench").set_class(
+                show_actions, "personas-transcript-active"
+            )
+        except QueryError:
+            pass
         # Preview display changes after row navigation revealed the work pane;
         # re-evaluate its rails using the newly committed center view.
         self._sync_personas_rails()

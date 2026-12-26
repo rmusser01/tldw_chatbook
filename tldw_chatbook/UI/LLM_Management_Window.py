@@ -6,6 +6,7 @@ import asyncio
 import functools
 import importlib.util
 import inspect
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 from urllib.parse import urlparse
@@ -131,10 +132,13 @@ def _parse_ollama_probe_target(raw_url: str | None) -> tuple[str, int] | None:
     return host, port
 
 
+_DEFAULT_OLLAMA_SERVER_URL = "http://127.0.0.1:11434"
+
+
 def _normalize_local_handoff_endpoint(raw_url: str | None) -> str | None:
     """Return a clean ``http(s)://host[:port]`` URL with no credentials/query."""
     text = (raw_url or "").strip()
-    if not text:
+    if not text or any(ch.isspace() for ch in text):
         return None
     candidate = text if "://" in text else f"http://{text}"
     try:
@@ -144,7 +148,9 @@ def _normalize_local_handoff_endpoint(raw_url: str | None) -> str | None:
         return None
     if parsed.scheme not in {"http", "https"}:
         return None
-    if not parsed.hostname or parsed.username or parsed.password:
+    if not parsed.hostname or parsed.username is not None or parsed.password is not None:
+        return None
+    if port is not None and not (1 <= port <= 65535):
         return None
     if parsed.query or parsed.fragment:
         return None
@@ -235,12 +241,12 @@ class OllamaServiceView(VerticalScroll):
             yield Button(
                 "Use in Console",
                 id="ollama-use-console-button",
-                tooltip="Open Console with this Ollama server.",
+                tooltip="Open Console to use this Ollama server.",
             )
             yield Button(
                 "Make default…",
                 id="ollama-make-default-button",
-                tooltip="Open Settings › Providers & Models for Ollama to review and Save.",
+                tooltip="Open Settings › Providers & Models for Ollama — verify the server URL and click Save.",
             )
         yield Static(
             "Make default opens Settings for review and Save.",
@@ -1071,7 +1077,7 @@ class LLMManagementWindow(Container):
         if importlib.util.find_spec("mlx_lm") is not None:
             return "Requires: mlx-lm (installed in current Python environment)."
         return (
-            "Requires: mlx-lm (not installed — install with `pip install mlx-lm` "
+            "Requires: mlx-lm (not installed — install with pip install mlx-lm "
             "on Apple Silicon)."
         )
 
@@ -1449,7 +1455,7 @@ class LLMManagementWindow(Container):
                     yield Input(
                         id="onnx-python-path",
                         classes="llm-path-input",
-                        value="python",
+                        value=sys.executable or "python",
                         placeholder="e.g., /path/to/venv/bin/python",
                     )
                     yield Button(
@@ -1588,13 +1594,13 @@ class LLMManagementWindow(Container):
                         "Use in Console",
                         id="mlx-use-console-button",
                         classes="action_button",
-                        tooltip="Open Console with this MLX-LM server.",
+                        tooltip="Open Console to use this MLX-LM server.",
                     )
                     yield Button(
                         "Make default…",
                         id="mlx-make-default-button",
                         classes="action_button",
-                        tooltip="Open Settings › Providers & Models for MLX-LM to review and Save.",
+                        tooltip="Open Settings › Providers & Models for MLX-LM — verify the server URL and click Save.",
                     )
 
                 yield Label(
@@ -2257,9 +2263,9 @@ class LLMManagementWindow(Container):
             try:
                 raw_url = self.query_one("#ollama-server-url", Input).value
             except QueryError:
-                raw_url = "http://localhost:11434"
+                raw_url = _DEFAULT_OLLAMA_SERVER_URL
             endpoint = _normalize_local_handoff_endpoint(
-                raw_url or "http://127.0.0.1:11434"
+                raw_url or _DEFAULT_OLLAMA_SERVER_URL
             )
             if endpoint is None:
                 self.app_instance.notify(
@@ -2294,6 +2300,16 @@ class LLMManagementWindow(Container):
             except ValueError:
                 self.app_instance.notify(
                     "Enter a valid MLX-LM port (1-65535) before continuing.",
+                    severity="warning",
+                )
+                return
+            if (
+                "://" in host
+                or any(ch in host for ch in ("/", "?", "#", "@"))
+                or any(ch.isspace() for ch in host)
+            ):
+                self.app_instance.notify(
+                    "Enter a valid MLX-LM host before continuing.",
                     severity="warning",
                 )
                 return

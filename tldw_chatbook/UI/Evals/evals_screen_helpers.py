@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import sqlite3
 from typing import TYPE_CHECKING, Any, Mapping
 
 from textual.css.query import QueryError
@@ -193,7 +195,7 @@ def _summarize_cell_error_reasons(db: Any, run_group_id: str) -> str:
     """Inspect stored `CellError.reason` values for a 100%-failed run group."""
     try:
         grid = load_grid(db, run_group_id)
-    except Exception:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error):
         return "see cell errors"
     cells = grid.get("cells") or {}
     reasons: list[str] = []
@@ -219,13 +221,22 @@ def run_group_failure_summary(db: Any, run_group_id: str) -> tuple[bool, int, st
         return False, 0, ""
     try:
         counts = db.run_group_cell_failure_counts()
-    except Exception:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, sqlite3.Error):
         return False, 0, ""
     total_cells, errored_cells = counts.get(run_group_id, (0, 0))
     all_failed = total_cells > 0 and errored_cells == total_cells
     if not all_failed:
         return False, total_cells, ""
     return True, total_cells, _summarize_cell_error_reasons(db, run_group_id)
+
+
+async def async_run_group_failure_summary(
+    db: Any, run_group_id: str
+) -> tuple[bool, int, str]:
+    """Run ``run_group_failure_summary`` off the Textual event loop when file-backed."""
+    if getattr(db, "is_memory_db", False):
+        return run_group_failure_summary(db, run_group_id)
+    return await asyncio.to_thread(run_group_failure_summary, db, run_group_id)
 
 
 def format_run_completion_notification(

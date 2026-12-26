@@ -15,7 +15,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
 from textual.reactive import reactive
-from textual.widgets import Button, Input, OptionList, Select, TextArea
+from textual.widgets import Button, DataTable, Input, ListView, OptionList, Select, TextArea
 
 from ...Chat.chat_handoff_models import ChatHandoffPayload
 from ...Constants import LIBRARY_NAV_CONTEXT_MODE, TAB_HOME, TAB_LIBRARY
@@ -1489,12 +1489,23 @@ class StudyScreen(BaseAppScreen):
                 target = self.query_one(selector)
             except NoMatches:
                 continue
-            if target.display and not target.disabled and target.can_focus:
+            if self._widget_effectively_displayed(target) and not target.disabled and target.can_focus:
                 target.focus()
                 return
 
+    def _widget_effectively_displayed(self, widget: Any) -> bool:
+        """Return True when widget and every ancestor up to this screen are displayed."""
+        node = widget
+        while node is not None:
+            if getattr(node, "display", True) is False:
+                return False
+            if node is self:
+                break
+            node = getattr(node, "parent", None)
+        return True
+
     def on_key(self, event: events.Key) -> None:
-        """Handle flashcards review keyboard shortcuts when no text/select widget is focused."""
+        """Handle flashcards review keyboard shortcuts when no text/select/list widget is focused."""
         if self.current_section != "flashcards" or not self.is_current:
             return
         study_window = self.study_window_widget
@@ -1505,7 +1516,9 @@ class StudyScreen(BaseAppScreen):
         ):
             return
         focused = getattr(self.app, "focused", None)
-        if isinstance(focused, (Input, TextArea, Select, OptionList)):
+        if isinstance(
+            focused, (Input, TextArea, Select, OptionList, ListView, DataTable)
+        ):
             return
 
         controller = study_window.flashcards_controller

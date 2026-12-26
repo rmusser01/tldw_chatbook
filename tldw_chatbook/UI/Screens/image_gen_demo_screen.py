@@ -36,42 +36,42 @@ if TYPE_CHECKING:
 class ImageGenDemoScreen(BaseAppScreen):
     """Throwaway proof-of-life panel for the image-generation backends."""
 
-    BUNDLED_SCREEN_CSS = """
+    BUNDLED_CSS = """
     ImageGenDemoScreen #imagegen-demo {
-        width: 100%;
-        height: 1fr;
-        padding: 0 1;
+        width: $ds-width-full;
+        height: $ds-height-fill;
+        padding: $ds-space-0 $ds-space-1;
     }
 
     ImageGenDemoScreen .imagegen-demo-label {
-        color: $text-muted;
+        color: $ds-text-muted;
     }
 
     ImageGenDemoScreen #imagegen-prompt {
-        height: 3;
-        min-height: 3;
+        height: $ds-size-3;
+        min-height: $ds-size-3;
     }
 
     ImageGenDemoScreen #imagegen-negative {
-        height: 2;
-        min-height: 2;
+        height: $ds-size-2;
+        min-height: $ds-size-2;
     }
 
     ImageGenDemoScreen #imagegen-status {
-        height: auto;
-        margin-top: 1;
+        height: $ds-height-auto;
+        margin-top: $ds-space-1;
     }
 
     ImageGenDemoScreen #imagegen-image {
-        height: auto;
-        min-height: 12;
-        margin-top: 1;
+        height: $ds-height-auto;
+        min-height: $ds-size-12;
+        margin-top: $ds-space-1;
     }
 
     ImageGenDemoScreen #imagegen-meta {
-        height: auto;
-        color: $text-muted;
-        margin-top: 1;
+        height: $ds-height-auto;
+        color: $ds-text-muted;
+        margin-top: $ds-space-1;
     }
     """
 
@@ -142,9 +142,9 @@ class ImageGenDemoScreen(BaseAppScreen):
             yield Label("Seed", classes="imagegen-demo-label")
             yield Input(placeholder="seed (blank = -1)", id="imagegen-seed")
             yield Button("Generate", id="imagegen-generate", variant="primary")
-            yield Static(id="imagegen-status")
+            yield Static(id="imagegen-status", markup=False)
             yield Static(id="imagegen-image")
-            yield Static(id="imagegen-meta")
+            yield Static(id="imagegen-meta", markup=False)
 
     def on_mount(self) -> None:
         self.register_footer_shortcuts(
@@ -220,16 +220,24 @@ class ImageGenDemoScreen(BaseAppScreen):
             # task-34935: decode/thumbnail/pixel conversion also run on the
             # worker thread; only the widget updates marshal to the loop.
             pixels, meta = self._decode_result(res, req)
-            app.call_from_thread(self._publish_generation, worker, pixels, meta)
+            try:
+                if app.is_running:
+                    app.call_from_thread(self._publish_generation, worker, pixels, meta)
+            except RuntimeError:
+                pass
         except Exception as exc:  # surface any failure (incl. render/decode) as status
             logger.warning("Image Gen (dev) generation failed: {}", exc)
             friendly = friendly_image_generation_error(str(backend), exc)
             error_text = friendly if friendly is not None else f"Error: {exc}"
             # Marshal the DOM write onto the UI thread -- query_one() must not
             # run on the worker thread.
-            app.call_from_thread(
-                self._publish_generation, worker, error=error_text
-            )
+            try:
+                if app.is_running:
+                    app.call_from_thread(
+                        self._publish_generation, worker, error=error_text
+                    )
+            except RuntimeError:
+                pass
 
     def _publish_generation(
         self, worker: Worker, pixels=None, meta: str = "", *, error: str | None = None

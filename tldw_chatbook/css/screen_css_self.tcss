@@ -8,45 +8,6 @@
  * Edit those declarations, then re-run build_css.py.
  * ======================================== */
 
-/* ===== WIDGET: ImageGenDemoScreen (UI/Screens/image_gen_demo_screen.py) ===== */
-
-ImageGenDemoScreen #imagegen-demo {
-    width: 100%;
-    height: 1fr;
-    padding: 0 1;
-}
-
-ImageGenDemoScreen .imagegen-demo-label {
-    color: $text-muted;
-}
-
-ImageGenDemoScreen #imagegen-prompt {
-    height: 3;
-    min-height: 3;
-}
-
-ImageGenDemoScreen #imagegen-negative {
-    height: 2;
-    min-height: 2;
-}
-
-ImageGenDemoScreen #imagegen-status {
-    height: auto;
-    margin-top: 1;
-}
-
-ImageGenDemoScreen #imagegen-image {
-    height: auto;
-    min-height: 12;
-    margin-top: 1;
-}
-
-ImageGenDemoScreen #imagegen-meta {
-    height: auto;
-    color: $text-muted;
-    margin-top: 1;
-}
-
 /* ===== WIDGET: MeetingsScreen (UI/Screens/meetings_screen.py) ===== */
 
 MeetingsScreen #meetings-title {

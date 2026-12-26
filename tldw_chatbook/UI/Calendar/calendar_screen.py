@@ -22,6 +22,10 @@ from textual.widgets import Button
 
 from tldw_chatbook.Constants import TAB_CALENDAR
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Calendar.calendar_models import (
@@ -427,65 +431,24 @@ class CalendarScreen(BaseAppScreen):
 
     def action_focus_next_workbench_pane(self) -> None:
         """Cycle F6 across visible Calendar panes: filter rail -> main pane -> inspector."""
-        focus_chain = tuple(self.focus_chain)
-        focus_set = set(focus_chain)
-
-        def _pane_entry(
-            container_sel: str, preferred_sel: str | None = None
-        ) -> tuple[Any, Any] | None:
-            try:
-                container = self.query_one(container_sel)
-            except Exception:  # noqa: BLE001
-                return None
-            if not container.display or container.styles.display == "none":
-                return None
-            if preferred_sel is not None:
-                try:
-                    preferred = self.query_one(preferred_sel)
-                except Exception:  # noqa: BLE001
-                    preferred = None
-                if preferred is not None and preferred in focus_set:
-                    return (container, preferred)
-            if container in focus_set:
-                return (container, container)
-            for widget in focus_chain:
-                if container in getattr(widget, "ancestors", ()):
-                    return (container, widget)
-            return None
-
-        resolved: list[tuple[Any, Any]] = []
+        targets: list[WorkbenchPaneTarget] = []
         if self._filter_rail_open and self._view_mode != "sync":
-            entry = _pane_entry("#calendar-filter-rail", "#calendar-filter-query")
-            if entry is not None:
-                resolved.append(entry)
-        main_entry = _pane_entry("#calendar-main-pane", "#calendar-main-pane")
-        if main_entry is not None:
-            resolved.append(main_entry)
+            targets.append(
+                WorkbenchPaneTarget("calendar-filter-rail", ("calendar-filter-query",))
+            )
+        targets.append(
+            WorkbenchPaneTarget("calendar-main-pane", ("calendar-main-pane",))
+        )
         if self._inspector_open and self._view_mode != "sync":
-            entry = _pane_entry("#calendar-inspector", "#calendar-inspector")
-            if entry is not None:
-                resolved.append(entry)
-        if len(resolved) < 2:
-            header_entry = _pane_entry("#calendar-header", "#calendar-btn-agenda")
-            if header_entry is not None:
-                resolved.insert(0, header_entry)
-        if not resolved:
-            return
-        focused = self._safe_focused()
-        current_index = -1
-        if focused is not None:
-            ancestors = getattr(focused, "ancestors", ())
-            for idx, (container, target) in enumerate(resolved):
-                if (
-                    focused is target
-                    or focused is container
-                    or container in ancestors
-                ):
-                    current_index = idx
-                    break
-        next_target = resolved[(current_index + 1) % len(resolved)][1]
-        self.set_focus(next_target, scroll_visible=False)
-        self._sync_footer_shortcuts()
+            targets.append(
+                WorkbenchPaneTarget("calendar-inspector", ("calendar-inspector",))
+            )
+        if len(targets) < 2:
+            targets.insert(
+                0, WorkbenchPaneTarget("calendar-header", ("calendar-btn-agenda",))
+            )
+        if focus_relative_workbench_pane(self, targets, direction=1) is not None:
+            self._sync_footer_shortcuts()
 
     def action_refresh_calendar(self) -> None:
         self.refresh_calendar()

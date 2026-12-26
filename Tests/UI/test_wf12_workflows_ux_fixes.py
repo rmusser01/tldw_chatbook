@@ -315,3 +315,96 @@ async def test_console_workflow_setup_and_history_scope_and_disabled_guidance(mo
         guidance = history_enabled.query_one("#workflow-disabled-guidance", Static)
         assert guidance.display is False
         assert history_enabled.query_one("#workflow-new", Button).disabled is False
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_validate_reports_admit_failure_and_session_blocks_and_more_noop_without_draft(
+    tmp_path,
+):
+    """Validate surfaces admit_definition failures, active run / cleanup / quit blocks; _more_selected no-ops with no draft."""
+    msg_cleanup = _format_session_error(SessionError("note_cleanup_failed"))
+    assert "note_cleanup_failed" not in msg_cleanup
+    assert "cleanup" in msg_cleanup.lower()
+
+    harness = WorkflowEditorHarness(tmp_path, seed=False)
+    harness.ensure_workflow_session = lambda: None
+    harness.notes_scope_service = object()
+    harness.unified_mcp_service = object()
+    harness.local_llm_provider_catalog_service = object()
+    harness.notes_user_id = "local-user"
+
+    async with harness.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        await harness.workers.wait_for_complete()
+        await pilot.pause()
+        screen = harness.screen
+
+        # With draft is None, draft-dependent _more_selected actions must no-op without pushing a modal.
+        assert screen.controller.draft is None
+        for action in ("add", "local-drafts", "recover", "discard", "versions"):
+            screen._more_selected(action)
+            await pilot.pause()
+            assert harness.screen is screen
+
+        # Saved revision that passes local authoring validate() but fails admit_definition("retry_unsupported").
+        await screen._create("Retry recipe")
+        await pilot.pause()
+        with_retry_step = harness.workflow_documents.edit_steps(
+            harness.workflow_drafts.current.raw_text, "add", "", step_type="prompt"
+        )
+        with_retry_step = harness.workflow_documents.edit_field(
+            with_retry_step, "/steps/0/config/template", "Summarize"
+        )
+        with_retry_step = harness.workflow_documents.edit_field(
+            with_retry_step, "/steps/0/retry", "1", as_json=True
+        )
+        harness.workflow_drafts.update(with_retry_step)
+        await screen._refresh_authoring()
+        await screen._save()
+        await pilot.pause()
+        await screen._activate_issue()
+        await pilot.pause()
+        readiness = str(screen.query_one("#workflow-readiness", Static).content)
+        assert "retry_unsupported" not in readiness
+        assert "retries must be 0" in readiness.lower()
+
+        # Fix retry to 0 and save revision so admit_definition succeeds.
+        fixed = harness.workflow_documents.edit_field(
+            harness.workflow_drafts.current.raw_text, "/steps/0/retry", "0", as_json=True
+        )
+        harness.workflow_drafts.update(fixed)
+        await screen._refresh_authoring()
+        await screen._save()
+        await pilot.pause()
+
+        # Active run blocks Validate & Run button.
+        harness._workflow_session = SimpleNamespace(
+            view=lambda: SimpleNamespace(state="running", message_code="")
+        )
+        await screen._activate_issue()
+        await pilot.pause()
+        readiness = str(screen.query_one("#workflow-readiness", Static).content)
+        assert "another workflow run is active" in readiness.lower()
+        assert screen.query_one("#workflow-run", Button).disabled is True
+
+        # Prior note cleanup failure blocks Validate & Run button.
+        harness._workflow_session = SimpleNamespace(
+            view=lambda: SimpleNamespace(
+                state="failed", message_code="note_cleanup_failed"
+            )
+        )
+        await screen._activate_issue()
+        await pilot.pause()
+        readiness = str(screen.query_one("#workflow-readiness", Static).content)
+        assert "note cleanup failure" in readiness.lower()
+        assert screen.query_one("#workflow-run", Button).disabled is True
+
+        # Quit in progress blocks Validate & Run button.
+        harness._workflow_session = None
+        harness._quit_in_progress = True
+        await screen._activate_issue()
+        await pilot.pause()
+        readiness = str(screen.query_one("#workflow-readiness", Static).content)
+        assert "while quitting" in readiness.lower()
+        assert screen.query_one("#workflow-run", Button).disabled is True

@@ -21,7 +21,7 @@ from dataclasses import replace
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 from loguru import logger
 from rich.text import Text
@@ -60,6 +60,7 @@ from tldw_chatbook.Agents.plain_chat_tool_surface import (
     full_agent_tools_enabled,
 )
 from tldw_chatbook.Chat.console_provider_support import (
+    resolve_console_provider_identity,
     supported_console_provider_readiness_keys,
 )
 from tldw_chatbook.Chat.console_session_settings import (
@@ -100,6 +101,25 @@ _LIVE_ENDPOINT_PROBE_TIMEOUT_SECONDS = 1.5
 _LEGACY_LOCAL_ALIAS_KEYS = frozenset(
     {"local_llamacpp", "local_ollama", "local_vllm", "local_llamafile"}
 )
+
+
+def _display_origin(url: str) -> str:
+    """Format ``url`` as ``scheme://hostname[:port]`` without userinfo, path, query, or fragment."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+    host = (parsed.hostname or "").strip()
+    if not host:
+        return ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    scheme = (parsed.scheme or "http").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    return f"{scheme}://{host}:{port}" if port is not None else f"{scheme}://{host}"
 
 #: Default tool allowlist and prompt for the quick-setup local implementer preset.
 _IMPLEMENTER_TOOL_ALLOWLIST: tuple[str, ...] = (
@@ -663,12 +683,21 @@ class AgentsSettingsPanel(Vertical):
         if not isinstance(api_settings, Mapping):
             return False
         key = provider_config_key(provider)
-        section = api_settings.get(key) or api_settings.get(provider)
+        readiness_key = resolve_console_provider_identity(provider).readiness_key
+        section = api_settings.get(key)
+        if section is None:
+            section = api_settings.get(readiness_key)
+        if section is None:
+            section = api_settings.get(provider)
         if not isinstance(section, Mapping):
             return False
         if str(section.get("api_key") or "").strip():
             return True
-        record = RECORDS_BY_KEY.get(provider) or RECORDS_BY_KEY.get(key)
+        record = (
+            RECORDS_BY_KEY.get(provider)
+            or RECORDS_BY_KEY.get(key)
+            or RECORDS_BY_KEY.get(readiness_key)
+        )
         if record is not None and record.classification == "local":
             return bool(str(section.get("model") or "").strip())
         return False
@@ -851,7 +880,7 @@ class AgentsSettingsPanel(Vertical):
         if registry is not None:
             try:
                 active_ws = registry.get_active_workspace()
-            except Exception:
+            except (OSError, RuntimeError, ValueError, sqlite3.Error):
                 active_ws = None
             if active_ws is not None:
                 ws_name = str(active_ws.name or "").strip()
@@ -861,7 +890,7 @@ class AgentsSettingsPanel(Vertical):
                         ws_folders = len(registry.list_folder_bindings(ws_id)) + len(
                             registry.list_ssh_bindings(ws_id)
                         )
-                    except Exception:
+                    except (OSError, RuntimeError, ValueError, sqlite3.Error):
                         ws_folders = 0
         if ws_name and ws_folders > 0:
             ws_text = f"{ws_name} ({ws_folders} folder{'s' if ws_folders != 1 else ''})"
@@ -968,8 +997,11 @@ class AgentsSettingsPanel(Vertical):
         row = next((r for r in self._rows if r["id"] == definition_id), None)
         if row is None:
             return
+        self._load_row_into_form(row)
+
+    def _load_row_into_form(self, row: Mapping[str, Any]) -> None:
         self._reset_delete_confirm()
-        self._selected_id = definition_id
+        self._selected_id = row["id"]
         self.query_one("#agents-name-input", Input).value = row["name"]
         self.query_one("#agents-description-input", Input).value = row["description"]
         self.query_one("#agents-instructions-area", TextArea).text = row["instructions"]
@@ -978,12 +1010,13 @@ class AgentsSettingsPanel(Vertical):
             self.query_one("#agents-provider-select", Select),
             row.get("provider", ""),
         )
+        defn = definition_from_row(row)
         self.query_one("#agents-params-area", TextArea).text = "\n".join(
-            f"{key} = {value}" for key, value in definition_from_row(row).params
+            f"{key} = {value}" for key, value in defn.params
         )
         self.query_one("#agents-fallback-models-area", TextArea).text = "\n".join(
             f"{provider}/{model}"
-            for provider, model in definition_from_row(row).fallback_models
+            for provider, model in defn.fallback_models
         )
         wall_seconds = row.get("max_wall_seconds")
         self.query_one("#agents-wall-seconds-input", Input).value = (
@@ -1634,7 +1667,10 @@ class AgentsSettingsPanel(Vertical):
                 for line in allowlist_area.text.splitlines()
                 if line.strip()
             ]
-            if provider not in existing_lines:
+            if not any(
+                line == provider or line.startswith(f"{provider}/")
+                for line in existing_lines
+            ):
                 existing_lines.append(provider)
                 allowlist_area.text = "\n".join(existing_lines)
 
@@ -1643,6 +1679,9 @@ class AgentsSettingsPanel(Vertical):
             quick_status.update(routing_note)
             self._set_status(routing_note)
             return
+        allowlist_warning = str(
+            self.query_one("#agents-allowlist-warning", Static).render()
+        ).strip()
 
         # Enable Full agent tools so spawn_subagent is actually offered.
         if not self._persist_full_agent_tools(True):
@@ -1694,24 +1733,34 @@ class AgentsSettingsPanel(Vertical):
                 quick_status.update(f"Routing saved, but preset failed: {exc}")
                 return
             await self._reload_list()
+            if existing is not None and self._selected_id == existing["id"]:
+                updated_row = next(
+                    (row for row in self._rows if row["id"] == existing["id"]), None
+                )
+                if updated_row is not None:
+                    self._load_row_into_form(updated_row)
+                else:
+                    self._clear_form()
             await self._render_review_team()
 
         self._test_routing()
-        summary = (
-            f"Applied: sub-agents route to {provider} / {model} "
-            f"(Full agent tools On{preset_note}). Pick your cloud orchestrator "
-            "in Console (Alt+M) and bind a writable workspace folder for repo edits."
-        )
-        quick_status.update(summary)
-        self._set_status(
-            f"Quick setup applied: {provider} / {model} (Full agent tools On{preset_note})."
-        )
-        if self._endpoint_prober is not None:
-            self.run_worker(
-                self._probe_live_endpoints(),
-                name="agents-routing-probe",
-                group="agents-routing-probe",
-                exclusive=True,
+        if allowlist_warning:
+            quick_status.update(
+                f"Warning: routing defaults saved for {provider} / {model} "
+                f"(Full agent tools On{preset_note}), but {allowlist_warning}"
+            )
+            self._set_status(
+                f"Quick setup partial ({provider} / {model}): {allowlist_warning}"
+            )
+        else:
+            summary = (
+                f"Applied: sub-agents route to {provider} / {model} "
+                f"(Full agent tools On{preset_note}). Pick your cloud orchestrator "
+                "in Console (Alt+M) and bind a writable workspace folder for repo edits."
+            )
+            quick_status.update(summary)
+            self._set_status(
+                f"Quick setup applied: {provider} / {model} (Full agent tools On{preset_note})."
             )
 
     # -- "Test routing" dry-run --------------------------------------------
@@ -1770,7 +1819,7 @@ class AgentsSettingsPanel(Vertical):
         host = (parsed.hostname or "").strip().lower()
         if not host:
             return False
-        if host in {"localhost", "0.0.0.0"} or host.endswith(".localhost"):
+        if host == "localhost" or host.endswith(".localhost"):
             return True
         try:
             return ip_address(host).is_loopback
@@ -1782,7 +1831,12 @@ class AgentsSettingsPanel(Vertical):
         """Bounded non-blocking HTTP reachability check for a local endpoint."""
         import httpx
 
-        root = base_url.rstrip("/")
+        is_loopback = AgentsSettingsPanel._is_loopback_url(base_url)
+        display_origin = _display_origin(base_url) or "configured endpoint"
+        parsed = urlparse(base_url if "://" in base_url else f"http://{base_url}")
+        root = urlunparse(
+            (parsed.scheme or "http", parsed.netloc, parsed.path.rstrip("/"), "", "", "")
+        ).rstrip("/")
         probe_urls: tuple[str, ...]
         if provider in {"ollama", "local_ollama"}:
             probe_urls = (
@@ -1793,41 +1847,47 @@ class AgentsSettingsPanel(Vertical):
             probe_urls = (f"{root}/models",)
         else:
             probe_urls = (f"{root}/v1/models", f"{root}/models")
-        if not AgentsSettingsPanel._is_loopback_url(base_url):
+        if not is_loopback:
             from tldw_chatbook.Utils.egress import (
                 EgressBlockedError,
                 check_url_or_raise_async,
             )
-
-            try:
-                await check_url_or_raise_async(probe_urls[0])
-            except EgressBlockedError as exc:
-                return False, f"blocked by egress policy ({base_url}: {exc.reason})"
         last_error = "unreachable"
         try:
             async with httpx.AsyncClient(
                 timeout=_LIVE_ENDPOINT_PROBE_TIMEOUT_SECONDS,
                 follow_redirects=False,
+                trust_env=not is_loopback,
             ) as client:
                 for url in probe_urls:
+                    if not is_loopback:
+                        try:
+                            await check_url_or_raise_async(url)
+                        except EgressBlockedError as exc:
+                            return (
+                                False,
+                                f"blocked by egress policy ({display_origin}: {exc.reason})",
+                            )
                     try:
                         resp = await client.get(url)
                         if 200 <= resp.status_code < 300:
-                            return True, f"reachable ({base_url}, HTTP {resp.status_code})"
+                            return True, f"reachable ({display_origin}, HTTP {resp.status_code})"
                         if resp.status_code in (401, 403):
-                            return False, f"auth required ({base_url}, HTTP {resp.status_code})"
+                            return False, f"auth required ({display_origin}, HTTP {resp.status_code})"
                         last_error = f"HTTP {resp.status_code}"
                     except httpx.HTTPError as exc:
                         last_error = type(exc).__name__
-        except Exception as exc:  # noqa: BLE001
+        except (httpx.HTTPError, OSError, ValueError) as exc:
             last_error = type(exc).__name__
-        return False, f"unreachable ({base_url}: {last_error})"
+        return False, f"unreachable ({display_origin}: {last_error})"
 
     async def _probe_live_endpoints(self) -> None:
         """Probe configured local/custom targets for live server reachability."""
         report_widget = self.query_one("#agents-routing-report", Static)
         report_widget.update("Checking live endpoints…")
-        routing = load_agents_routing_config()
+        routing = await asyncio.to_thread(load_agents_routing_config)
+        if not self.is_attached or self._pruning:
+            return
         app_config = self._app_config()
         prober = self._endpoint_prober or self._default_probe_endpoint
         targets_to_check: list[tuple[str, AgentDefinition | None]] = [
@@ -1839,6 +1899,8 @@ class AgentsSettingsPanel(Vertical):
         targets_to_check.append(("(default)", None))
         lines: list[str] = []
         for label, preset in targets_to_check:
+            if not self.is_attached or self._pruning:
+                return
             try:
                 target = resolve_spawn_target(
                     app_config,
@@ -1903,7 +1965,7 @@ class AgentsSettingsPanel(Vertical):
                 btn = self.query_one("#agents-delete-button", Button)
                 btn.label = "Confirm delete"
                 btn.scroll_visible(animate=False)
-            except Exception:
+            except (NoMatches, QueryError):
                 pass
             self._set_status(
                 f"Click 'Confirm delete' again to remove '{name}', or click New to cancel."

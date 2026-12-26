@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
 from rich.cells import cell_len
+from textual.app import ComposeResult
 from textual.widgets import Button, Input, Label, Select, Static, TextArea
 
 from Tests.UI.app_factory import _build_test_app
@@ -155,7 +157,9 @@ async def test_dictation_layout_fits_controls_and_hides_sidebar_when_narrow(size
 
         view = screen.query_one(ImprovedDictationWindow)
         header_text = str(view.query_one("#dictation-header-title", Label).renderable)
-        assert header_text == "🎤 Live Dictation · d start/stop · p pause"
+        assert header_text == (
+            "🎤 Live Dictation · d start/stop · p pause · x clear · y copy · e export · ? help"
+        )
 
         body = screen.query_one("#lab-body")
         for btn_id in (
@@ -438,3 +442,131 @@ def test_settings_search_finds_speech_and_meetings_keywords(keyword):
     assert SettingsCategoryId.SPEECH_TTS in FIELD_SEARCH_INDEX
     match = SettingsScreen._top_field_match(keyword, SettingsCategoryId.SPEECH_TTS)
     assert match is not None, f"Settings search returned 0 matches for {keyword!r}"
+
+
+# ---- Final review regression tests (dictation narrow focus, detached safety, meetings check_action, scan Escape, standalone voice cloning) ----
+
+
+@pytest.mark.unit
+def test_dictation_detached_methods_handle_no_active_app():
+    view = ImprovedDictationWindow()
+    view._sync_responsive_layout()
+    assert view._is_text_input_focused() is False
+
+
+@pytest.mark.asyncio
+async def test_dictation_narrow_evacuates_focus_from_hidden_sidebar():
+    class _DictationHost(ConsolidatedCSSApp):
+        CSS_PATH = str(BUNDLED_STYLESHEET)
+
+        def compose(self) -> ComposeResult:
+            yield ImprovedDictationWindow()
+
+    host = _DictationHost()
+    async with host.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.05)
+        view = host.query_one(ImprovedDictationWindow)
+        sidebar = view.query_one(".dictation-sidebar")
+        assert sidebar.display is True
+
+        copy_btn = view.query_one("#copy-button", Button)
+        copy_btn.focus()
+        await pilot.pause(0.05)
+        assert host.focused is copy_btn
+
+        # Narrow pane below 72 columns -> sidebar hides and focus evacuates to toggle button.
+        await pilot.resize_terminal(68, 30)
+        await pilot.pause(0.1)
+        assert sidebar.display is False
+        assert host.focused is view.query_one("#dictation-toggle-btn", Button)
+
+
+@pytest.mark.asyncio
+async def test_meetings_shortcuts_suppressed_in_text_inputs_and_check_action_matches_disabled(
+    tmp_path,
+):
+    app_instance = _build_test_app()
+    owner = FakeOwner(tmp_path)
+    app_instance.meeting_session_owner = owner
+    host = StyledHost(app_instance)
+
+    async with host.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.3)
+        screen = host.screen_stack[-1]
+        assert isinstance(screen, MeetingsScreen)
+
+        # Before recording starts, pause is disabled so check_action("toggle_pause") is False.
+        assert screen.query_one("#meetings-pause", Button).disabled is True
+        assert screen.check_action("toggle_pause", ()) is False
+        assert screen.check_action("toggle_recording", ()) is True
+
+        # Focusing a text Input suppresses both r and p bindings and check_action.
+        screen.query_one("#meetings-voice-form").display = True
+        path_input = screen.query_one("#meetings-voice-path", Input)
+        path_input.focus()
+        await pilot.pause(0.05)
+        assert screen.check_action("toggle_recording", ()) is False
+        assert screen.check_action("toggle_pause", ()) is False
+
+        await pilot.press("r")
+        await pilot.pause(0.05)
+        assert owner.is_active is False
+
+
+@pytest.mark.asyncio
+async def test_audio_troubleshooting_dialog_escape_cancels_inflight_scan(monkeypatch):
+    scan_started = threading.Event()
+    release_scan = threading.Event()
+
+    class _BlockingDictationService(_StubDictationService):
+        def get_audio_devices(self):
+            scan_started.set()
+            release_scan.wait(timeout=5.0)
+            return super().get_audio_devices()
+
+    monkeypatch.setattr(
+        "tldw_chatbook.Widgets.audio_troubleshooting_dialog.LazyLiveDictationService",
+        _BlockingDictationService,
+    )
+    dialog = AudioTroubleshootingDialog()
+    host = _ModalHost(dialog)
+
+    try:
+        async with host.run_test(size=(100, 32)) as pilot:
+            await _wait_until(pilot, lambda: host.screen is dialog)
+            await _wait_until(pilot, scan_started.is_set)
+            await pilot.press("escape")
+            await _wait_until(pilot, lambda: host.screen is not dialog)
+            assert host.dismiss_results == [False]
+    finally:
+        release_scan.set()
+
+
+@pytest.mark.asyncio
+async def test_voice_cloning_standalone_shows_close_btn_and_embedded_hides_it(monkeypatch):
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Lab_Modules.lab_speech_status.speech_local_dependency_availability",
+        lambda refresh=False: SimpleNamespace(higgs=True, omnivoice=False, chatterbox=False),
+    )
+
+    class _StandaloneVoiceCloningHost(ConsolidatedCSSApp):
+        CSS_PATH = str(BUNDLED_STYLESHEET)
+
+        def __init__(self, embedded: bool) -> None:
+            super().__init__()
+            self._embedded = embedded
+
+        def compose(self) -> ComposeResult:
+            yield VoiceCloningWindow(embedded=self._embedded)
+
+    standalone_host = _StandaloneVoiceCloningHost(embedded=False)
+    async with standalone_host.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.1)
+        view = standalone_host.query_one(VoiceCloningWindow)
+        assert view.query_one("#close-btn", Button).display is True
+
+    embedded_host = _StandaloneVoiceCloningHost(embedded=True)
+    async with embedded_host.run_test(size=(120, 40)) as pilot:
+        await pilot.pause(0.1)
+        view = embedded_host.query_one(VoiceCloningWindow)
+        assert view.query_one("#close-btn", Button).display is False

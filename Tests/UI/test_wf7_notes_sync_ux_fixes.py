@@ -575,3 +575,61 @@ async def test_wf7_05_clear_filter_draft_resets_stale_input_value() -> None:
         canvas.clear_filter_draft()
         await pilot.pause()
         assert filter_input.value == ""
+
+
+def test_sync_mounted_notes_subcanvas_with_none_callback_preserves_pending_default() -> None:
+    """Minor #8: callback=None does not clobber a child's pending default recompose callback."""
+    from tldw_chatbook.UI.Library_Modules.library_ux_helpers import (
+        sync_mounted_notes_subcanvas,
+    )
+
+    queued_calls: list[object] = []
+
+    class _FakeChild:
+        def __init__(self) -> None:
+            self.compact = False
+            self._recompose_required = True
+            self._pending_default = lambda: None
+            self.synced: list[object] = []
+
+        def queue_after_recompose(self, callback) -> None:
+            queued_calls.append(callback)
+            if callback is None:
+                self._pending_default = None
+
+        def sync_state(self, snapshot) -> None:
+            self.synced.append(snapshot)
+
+    child = _FakeChild()
+
+    class _QueryResult:
+        def __bool__(self) -> bool:
+            return True
+
+        def first(self, _cls):
+            return child
+
+    class _FakeCanvas:
+        authority_id = "missing-authority"
+        _post_recompose_callback = None
+
+        def query(self, _selector: str):
+            return _QueryResult()
+
+        def query_one(self, _selector: str, _cls):
+            from textual.css.query import NoMatches
+
+            raise NoMatches()
+
+        def call_after_refresh(self, _cb) -> None:
+            raise AssertionError("Should not schedule refresh callback when callback is None")
+
+    assert (
+        sync_mounted_notes_subcanvas(
+            _FakeCanvas(), "#fake", _FakeChild, snapshot="snap-1"
+        )
+        is True
+    )
+    assert queued_calls == []
+    assert child._pending_default is not None
+    assert child.synced == ["snap-1"]

@@ -71,6 +71,16 @@ def subagent_routing_inspector_summary(
                 display = str(entry.get("display_name") or "").strip()
                 if display:
                     provider_label = display
+                if not resolved_model:
+                    resolved_model = str(entry.get("model") or "").strip()
+                    if not resolved_model:
+                        models = entry.get("models")
+                        if isinstance(models, (list, tuple)):
+                            for candidate in models:
+                                candidate_str = str(candidate or "").strip()
+                                if candidate_str:
+                                    resolved_model = candidate_str
+                                    break
         elif not resolved_model:
             api_settings = app_config.get("api_settings")
             if isinstance(api_settings, Mapping):

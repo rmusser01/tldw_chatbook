@@ -1487,15 +1487,26 @@ class VllmSetupView(VerticalScroll):
             if "model_value" in issue_fields or "model" in issue_fields:
                 model = "✕ Model · choose or repair the model"
             elif self._preflight.repair_only:
-                model = (
-                    "○ Model · choose a model"
-                    if local and not self._draft.model_value.strip()
-                    else "○ Model · preset (not checked)"
-                )
+                if local and not self._draft.model_value.strip():
+                    model = "○ Model · choose a model"
+                else:
+                    model = (
+                        "○ Model · preset (not checked)"
+                        if local
+                        else "○ Model · not checked"
+                    )
             elif issues:
-                model = "○ Model · preset (not verified)"
+                model = (
+                    "○ Model · preset (not verified)"
+                    if local
+                    else "○ Model · not verified"
+                )
             else:
-                model = "✓ Model · preset ready (unverified until Start)"
+                model = (
+                    "✓ Model · preset ready (unverified until Start)"
+                    if local
+                    else "✓ Model · configured (not verified)"
+                )
             if self._preflight.repair_only:
                 network = "○ Network · not checked"
             elif "bind_address" in issue_fields or "port" in issue_fields:

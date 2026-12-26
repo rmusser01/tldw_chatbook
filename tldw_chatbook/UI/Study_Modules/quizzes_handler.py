@@ -37,7 +37,7 @@ class StudyQuizzesController:
         self._scope_service_cache: Optional[QuizScopeService] = None
         self.has_quizzes: bool = False
         self._suppress_quiz_change_events: bool = False
-        self._cancelled_attempt_ids: set[str] = set()
+        self._cancelled_attempt_ids: dict[str, None] = {}
 
     def _current_mode(self) -> str:
         getter = getattr(self.app_instance, "get_authoritative_runtime_source", None)
@@ -604,7 +604,9 @@ class StudyQuizzesController:
             return
         cancelled_id = self.current_attempt_id
         if cancelled_id is not None:
-            self._cancelled_attempt_ids.add(cancelled_id)
+            self._cancelled_attempt_ids[cancelled_id] = None
+            while len(self._cancelled_attempt_ids) > 64:
+                self._cancelled_attempt_ids.pop(next(iter(self._cancelled_attempt_ids)))
         try:
             self.window.app.workers.cancel_group(
                 self.window, "study-submit-quiz-answer"
@@ -956,7 +958,6 @@ class StudyQuizzesController:
             self.current_question_index += 1
             answer_widget.value = ""
             self._show_current_question()
-            self._record_quiz_study_session()
             self._sync_quiz_controls()
             self._notify_shell_state_changed()
             return
@@ -990,6 +991,9 @@ class StudyQuizzesController:
             )
         except Exception:
             logger.opt(exception=True).error("Failed to submit quiz attempt")
+            if submit_attempt_id in self._cancelled_attempt_ids:
+                self._cancelled_attempt_ids.pop(submit_attempt_id, None)
+                return
             self._notify(
                 "Failed to submit quiz attempt."
                 if publication_allowed()
@@ -1001,7 +1005,9 @@ class StudyQuizzesController:
             )
             return
         if not publication_allowed():
-            if submit_attempt_id not in self._cancelled_attempt_ids:
+            if submit_attempt_id in self._cancelled_attempt_ids:
+                self._cancelled_attempt_ids.pop(submit_attempt_id, None)
+            else:
                 self._notify(previous_success, severity="information")
             return
 
@@ -1027,7 +1033,9 @@ class StudyQuizzesController:
             publication_allowed=publication_allowed,
         )
         if not publication_allowed():
-            if submit_attempt_id not in self._cancelled_attempt_ids:
+            if submit_attempt_id in self._cancelled_attempt_ids:
+                self._cancelled_attempt_ids.pop(submit_attempt_id, None)
+            else:
                 self._notify(previous_success, severity="information")
             return
         self._sync_quiz_controls()

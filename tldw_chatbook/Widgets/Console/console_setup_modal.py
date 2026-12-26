@@ -540,7 +540,7 @@ class ConsoleSetupModal(Vertical):
             action = build_console_ready_provider_action(
                 ready, card_mode=self._card_state.mode
             )
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError):
             action = None
         self._set_ready_provider_action(action)
 

@@ -73,13 +73,48 @@ _SHOW_PASSWORD_GROUPS = MappingProxyType(
 _COMPACT_HEIGHT_THRESHOLD = 26
 
 
+_TRANSIENT_CONTROL_OWNERS = frozenset({"recovery.control", "sqlite.transient"})
+_TRANSIENT_FILENAME_OWNER_PREFIXES = (
+    "db.",
+    "runtime.",
+    "recovery.",
+    "sqlite.",
+    "notes.",
+    "tts.",
+    "agents.",
+    "rag.",
+    "mcp.",
+    "sync.",
+)
+_TRANSIENT_FILENAME_EXACT_OWNERS = frozenset(
+    {
+        "config",
+        "plugins",
+        "writing.local",
+        "calendar.local",
+        "kanban.local",
+        "research.local",
+        "study.local",
+        "quiz.local",
+        "audio.history",
+        "notifications.client",
+        "recovered.media",
+        "personal_context.repository",
+    }
+)
+
+
 def _is_transient_or_control_exclusion(item) -> bool:
     """Return True when an inventory item is an automatic lock/transient exclusion."""
     if item.status != "intentionally_excluded":
         return False
-    if item.owner in {"recovery.control", "sqlite.transient"}:
+    owner = str(getattr(item, "owner", "") or "")
+    if owner in _TRANSIENT_CONTROL_OWNERS:
         return True
-    if item.path is not None:
+    if item.path is not None and (
+        owner in _TRANSIENT_FILENAME_EXACT_OWNERS
+        or owner.startswith(_TRANSIENT_FILENAME_OWNER_PREFIXES)
+    ):
         name = Path(item.path).name
         if name.startswith(".mobile-consolidation-") or name.endswith(
             (".lock", "-wal", "-shm")

@@ -583,3 +583,125 @@ async def test_nng_ux_layout_readiness_banner_field_order_and_inline_validation(
         await pilot.pause()
         assert str(del_btn.label) == "Delete"
         assert runs_db.list_agent_definitions() == []
+
+
+@pytest.mark.asyncio
+async def test_default_probe_enforces_egress_for_zero_addr_and_sanitizes_urls(
+    monkeypatch,
+):
+    """0.0.0.0 is non-loopback (egress-checked); probe output drops userinfo/query/fragment."""
+    import httpx
+    from tldw_chatbook.Utils import egress
+
+    assert AgentsSettingsPanel._is_loopback_url("http://0.0.0.0:8080") is False
+    assert AgentsSettingsPanel._is_loopback_url("http://127.0.0.1:8080") is True
+
+    egress_checked: list[str] = []
+
+    async def fake_block(url: str):
+        egress_checked.append(url)
+        raise egress.EgressBlockedError(url, "unspecified address blocked")
+
+    monkeypatch.setattr(egress, "check_url_or_raise_async", fake_block)
+    ok, detail = await AgentsSettingsPanel._default_probe_endpoint(
+        "llama_cpp", "http://user:secret@0.0.0.0:8080/v1?api_key=tok#frag"
+    )
+    assert ok is False
+    assert egress_checked == ["http://user:secret@0.0.0.0:8080/v1/models"]
+    assert "blocked by egress policy" in detail
+    assert "http://0.0.0.0:8080" in detail
+    for secret_part in ("user", "secret", "api_key", "tok", "frag"):
+        assert secret_part not in detail
+
+    client_kwargs: list[dict[str, object]] = []
+    requested_urls: list[str] = []
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs):
+            client_kwargs.append(kwargs)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url: str):
+            requested_urls.append(url)
+            return SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    ok, detail = await AgentsSettingsPanel._default_probe_endpoint(
+        "llama_cpp", "http://user:secret@127.0.0.1:8080/v1?api_key=tok#frag"
+    )
+    assert ok is True
+    assert client_kwargs and client_kwargs[-1]["trust_env"] is False
+    assert requested_urls == ["http://user:secret@127.0.0.1:8080/v1/models"]
+    assert detail == "reachable (http://127.0.0.1:8080, HTTP 200)"
+
+
+@pytest.mark.asyncio
+async def test_quick_setup_preserves_glob_surfaces_allowlist_warning_and_reloads_selected_implementer(
+    runs_db, isolated_config
+):
+    """Quick setup keeps provider/glob allowlists, warns on invalid lines, and refreshes selected implementer."""
+    existing_id = runs_db.create_agent_definition(
+        AgentDefinition(
+            name="implementer",
+            instructions="Existing implementer.",
+            provider="ollama",
+            model="old-model",
+        )
+    )
+    app_cfg = {
+        **APP_CONFIG,
+        "tools": {"full_agent_tools_enabled": False},
+    }
+    panel = _make_panel(runs_db, app_config=app_cfg, routing_readiness=READY)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+
+        # Select existing 'implementer' in the form before running Quick setup.
+        lv = panel.query_one("#agents-definition-list")
+        lv.index = 0
+        lv.action_select_cursor()
+        await pilot.pause()
+        assert panel._selected_id == existing_id
+        assert panel.query_one("#agents-model-input", Input).value == "old-model"
+
+        # Seed a model-glob for llama_cpp plus a stale custom-ep entry.
+        panel.query_one("#agents-override-allowlist-area", TextArea).text = (
+            "llama_cpp/qwen3.8-*\ncustom-ep:deleted-slug"
+        )
+        panel.query_one("#agents-quick-setup").collapsed = False
+        await pilot.pause()
+        panel.query_one("#agents-quick-local-provider", Select).value = "llama_cpp"
+        await pilot.pause()
+        apply_btn = panel.query_one("#agents-quick-apply-button", Button)
+        apply_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-quick-apply-button")
+        await pilot.pause()
+
+        # 1. Existing provider/glob preserved without appending bare provider.
+        allowlist_lines = [
+            line.strip()
+            for line in panel.query_one(
+                "#agents-override-allowlist-area", TextArea
+            ).text.splitlines()
+            if line.strip()
+        ]
+        assert "llama_cpp/qwen3.8-*" in allowlist_lines
+        assert "llama_cpp" not in allowlist_lines
+
+        # 2. Invalid allowlist surfaces warning instead of claiming "Applied: ...".
+        quick_status = _static_text(panel.query_one("#agents-quick-status", Static))
+        assert not quick_status.startswith("Applied:")
+        assert "Warning:" in quick_status
+        assert "custom-ep:deleted-slug" in quick_status
+
+        # 3. Selected 'implementer' form reloaded so stale inputs cannot overwrite it.
+        assert panel._selected_id == existing_id
+        assert panel.query_one("#agents-provider-select", Select).value == "llama_cpp"
+        assert panel.query_one("#agents-model-input", Input).value == "llama-3-8b"
+

@@ -285,3 +285,50 @@ async def test_settings_tools_layout_focus_shortcuts_and_permissions_scroll(
         assert not settings.query_one("#settings-workbench").has_class(
             "settings-workbench-single"
         )
+
+
+@pytest.mark.asyncio
+async def test_audit_filter_bar_stacks_selects_below_narrow_threshold():
+    """Narrow width (< 52) applies .mcp-audit-filters-stacked so selects stack cleanly."""
+    app = AuditModeAppWithBundledCSS()
+    async with app.run_test(size=(48, 40)) as pilot:
+        await pilot.pause()
+        selects_row = app.query_one("#mcp-audit-filter-selects")
+        decision = app.query_one("#mcp-audit-filter-decision", Select)
+        initiator = app.query_one("#mcp-audit-filter-initiator", Select)
+
+        assert selects_row.has_class("mcp-audit-filters-stacked")
+        assert decision.region.bottom <= initiator.region.y
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_permissions_user_scroll_not_overridden_by_deferred_scroll_home(
+    request, tmp_path
+):
+    """Deferred scroll_home respects user interaction instead of snapping back to y=0."""
+    app = _build_test_app()
+    app.unified_mcp_service = PermissionsHubService(tmp_path / "mcp_permissions.json")
+    host = _StyledSettingsHarness(app, "settings")
+
+    async with host.run_test(size=(120, 24)) as pilot:
+        settings = _active_destination_screen(host)
+        settings.apply_navigation_context({"category": "tools", "mode": "permissions"})
+        await host.workers.wait_for_complete()
+        await pilot.pause()
+        pane = settings.query_one("#settings-tools-hub", ToolsHubPanel)
+        workbench = pane.query_one(MCPWorkbench)
+        await _wait_for_workbench(pilot, workbench)
+        perm_mode = workbench.query_one(MCPPermissionsMode)
+
+        # Schedule a pinned top focus, then simulate user scrolling/interacting before refresh.
+        perm_mode.focus_matrix_keeping_top()
+        perm_mode._release_top_pin()
+        perm_mode.scroll_to(y=5, animate=False, immediate=True)
+        await pilot.pause()
+
+        assert perm_mode.scroll_y > 0
+        # Direct call to the deferred helper is also a no-op once unpinned.
+        perm_mode._scroll_home_if_pinned()
+        assert perm_mode.scroll_y > 0
+

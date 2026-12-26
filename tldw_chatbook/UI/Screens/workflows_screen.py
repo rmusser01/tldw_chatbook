@@ -94,6 +94,7 @@ _SESSION_ERROR_MESSAGES: dict[str, str] = {
     "capture_failed": "Run blocked: could not capture source, model, or Local Notes destination.",
     "note_destination_changed": "Saved Note destination changed or is unavailable.",
     "note_uncertain": "Local Note write outcome is uncertain. Check Local Notes before retrying.",
+    "note_cleanup_failed": "Run blocked until prior note cleanup failure is resolved.",
     "permission_unavailable": "Run blocked: permission service is unavailable.",
     "permission_denied": "Run blocked: required effect permission was denied.",
     "effect_rejected": "Run stopped: effect approval was rejected.",
@@ -103,6 +104,25 @@ _SESSION_ERROR_MESSAGES: dict[str, str] = {
     "token_budget": "Run stopped: session token budget reached.",
     "output_budget": "Run stopped: step output size limit reached.",
 }
+
+
+_TERMINAL_RUN_STATES = frozenset(
+    {"completed", "cancelled", "failed", "rejected", "uncertain"}
+)
+
+
+def _run_block_reason(session, quit_in_progress: bool) -> str | None:
+    """Return active session/quit run-block reason or None when clear."""
+    if quit_in_progress:
+        return "quit_in_progress"
+    view = session.view() if session else None
+    if view is None:
+        return None
+    if view.message_code == "note_cleanup_failed":
+        return "note_cleanup_failed"
+    if view.state not in _TERMINAL_RUN_STATES:
+        return "running"
+    return None
 
 
 def _format_session_error(error: ValueError) -> str:
@@ -639,24 +659,16 @@ class WorkflowsScreen(BaseAppScreen):
         self.query_one("#workflow-step-selector").disabled = locked or not draft
         execution_available, services_available = self._execution_readiness()
         session = getattr(self.app_instance, "_workflow_session", None)
-        view = session.view() if session else None
-        running = view is not None and view.state not in {
-            "completed",
-            "cancelled",
-            "failed",
-            "rejected",
-            "uncertain",
-        }
-        failed_drain = view is not None and view.message_code == "note_cleanup_failed"
+        run_block = _run_block_reason(
+            session, bool(getattr(self.app_instance, "_quit_in_progress", False))
+        )
         self.query_one("#workflow-run", Button).disabled = (
             not execution_available
             or not services_available
             or self._busy
             or locked
-            or running
-            or failed_drain
+            or run_block is not None
             or not (controller.inspection or controller.head)
-            or bool(getattr(self.app_instance, "_quit_in_progress", False))
         )
         if execution_available:
             # This optional region is an existing Console handoff, not session status.
@@ -1581,34 +1593,24 @@ class WorkflowsScreen(BaseAppScreen):
 
                 revision = self.controller.inspection or self.controller.head
                 session = getattr(self.app_instance, "_workflow_session", None)
-                view = session.view() if session else None
-                running = view is not None and view.state not in {
-                    "completed",
-                    "cancelled",
-                    "failed",
-                    "rejected",
-                    "uncertain",
-                }
-                failed_drain = (
-                    view is not None and view.message_code == "note_cleanup_failed"
-                )
-                quit_in_progress = bool(
-                    getattr(self.app_instance, "_quit_in_progress", False)
+                run_block = _run_block_reason(
+                    session,
+                    bool(getattr(self.app_instance, "_quit_in_progress", False)),
                 )
                 try:
                     admit_definition(revision)
                 except SessionError as err:
                     self._notice = f"Structure valid locally. {_format_session_error(err)}"
                 else:
-                    if quit_in_progress:
+                    if run_block == "quit_in_progress":
                         self._notice = (
                             "Structure valid locally. Run is unavailable while quitting."
                         )
-                    elif failed_drain:
+                    elif run_block == "note_cleanup_failed":
                         self._notice = (
                             "Structure valid locally. Run is blocked until prior note cleanup failure is resolved."
                         )
-                    elif running:
+                    elif run_block == "running":
                         self._notice = (
                             "Structure valid locally. Run is unavailable while another workflow run is active."
                         )

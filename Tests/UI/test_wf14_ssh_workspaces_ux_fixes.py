@@ -346,3 +346,64 @@ async def test_bound_ssh_row_displays_pinned_fingerprint_and_reprobe_button(
         assert "[ro] ready" in str(recovered_row.renderable)
         assert len(probe_calls) == 2
         assert "Probe: ready." in _visible_text(screen)
+
+
+@pytest.mark.timeout(240)
+@private_profile_test
+@pytest.mark.asyncio
+async def test_reprobe_handles_ssh_unavailable_and_concurrently_removed_binding(
+    request, tmp_path, monkeypatch, fresh_status_cache
+) -> None:
+    """Re-probe reports SSH_UNAVAILABLE_MESSAGE when ssh is absent and no-ops if removed."""
+    import tldw_chatbook.Tools.remote_workspace_transport as transport_mod
+
+    app, registry, fake_ssh, host = await _open_workspaces_ssh_pane(
+        tmp_path, "ws-ssh-edge"
+    )
+    probe_calls: list[str] = []
+
+    def record_probe(binding_id, _locator, _python, _metadata=None):
+        probe_calls.append(binding_id)
+        fresh_status_cache.record_success(binding_id)
+
+    monkeypatch.setattr(
+        settings_screen_module, "_settings_ssh_advisory_probe", record_probe
+    )
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_destination_screen(host)
+        await _open_settings_category(pilot, "#settings-category-workspaces")
+        (
+            await _wait_for_widget(
+                pilot,
+                screen,
+                "#settings-workspace-row-ws-ssh-edge",
+                expect_type=Button,
+            )
+        ).press()
+
+        await _add_ssh_via_pane(screen, pilot, registry, fake_ssh, "devbox", "/srv/app")
+        (binding,) = registry.list_ssh_bindings("ws-ssh-edge")
+        reprobe_btn = await _wait_for_widget(
+            pilot,
+            screen,
+            f"#settings-workspace-ssh-reprobe-{binding.binding_id}",
+            expect_type=Button,
+        )
+        initial_calls = len(probe_calls)
+
+        # 1. ssh_available() == False -> surfaces unavailable message, no probe dispatched.
+        monkeypatch.setattr(transport_mod, "ssh_available", lambda: False)
+        reprobe_btn.press()
+        await pilot.pause(0.1)
+        assert len(probe_calls) == initial_calls
+        assert reprobe_btn.disabled is False
+        assert transport_mod.SSH_UNAVAILABLE_MESSAGE in _visible_text(screen)
+
+        # 2. Binding concurrently removed before click -> clean no-op, no probe dispatched.
+        monkeypatch.setattr(transport_mod, "ssh_available", lambda: True)
+        registry.remove_runtime_binding(binding.binding_id)
+        reprobe_btn.press()
+        await pilot.pause(0.1)
+        assert len(probe_calls) == initial_calls
+        assert reprobe_btn.disabled is False
+

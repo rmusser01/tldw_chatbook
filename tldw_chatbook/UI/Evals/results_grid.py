@@ -644,7 +644,7 @@ class ResultsGrid(NotifyMixin, Vertical):
         # never fires for those). Only a COMPLETED group may claim "all
         # cells" -- a completed run has attempted its full snapshot grid,
         # so the sentence is true there and keeps its existing copy
-        # verbatim (consistent with the rail's ✓✗ all-cells-failed glyph
+        # verbatim (consistent with the rail's ✗ all-cells-failed glyph
         # for exactly that completed case, per TASK-1480's amendment).
         failed, total_cells, dominant_reason = self._failure_summary
         group_status = _rolled_up_group_status(self._grid.get("run_statuses") or ())

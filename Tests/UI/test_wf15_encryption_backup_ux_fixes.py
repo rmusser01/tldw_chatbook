@@ -455,3 +455,105 @@ async def test_wf15_04_live_elapsed_progress_honest_message_footer_and_compact_8
     finally:
         release_event.set()
         await asyncio.to_thread(service.close)
+
+
+@pytest.mark.asyncio
+async def test_wf15_clear_passwords_resets_toggles_and_show_passwords_preserves_reviews(
+    tmp_path,
+) -> None:
+    """_clear_passwords resets all StateCheckbox toggles & password=True; Show passwords does not invalidate reviews."""
+    from tldw_chatbook.Backup_Recovery.models import StorageItem
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+    from tldw_chatbook.UI.Screens.backup_restore_screen import (
+        _is_transient_or_control_exclusion,
+    )
+
+    # External user lock files must NOT be collapsed as transient/control exclusions.
+    assert (
+        _is_transient_or_control_exclusion(
+            StorageItem(
+                "external.files",
+                "profile:local:external.files:1",
+                Path("/user/docs/notes.lock"),
+                "intentionally_excluded",
+                (),
+            )
+        )
+        is False
+    )
+    assert (
+        _is_transient_or_control_exclusion(
+            StorageItem(
+                "db.agent_runs",
+                "profile:local:db.agent_runs:wal",
+                Path("/data/runs.db-wal"),
+                "intentionally_excluded",
+                (),
+            )
+        )
+        is True
+    )
+
+    service = RecoveryService(tmp_path / "control")
+    app = _backup_harness(service, config_paths=(tmp_path / "config.toml",))
+    try:
+        async with app.run_test(size=(100, 36)) as pilot:
+            await pilot.click("#backup-open-create")
+            screen = app.screen
+            sentinel_preview = object()
+            sentinel_reviewed = ("cfg", Path("/tmp/a"), {})
+            screen._preview = sentinel_preview
+            screen._reviewed = sentinel_reviewed
+
+            # Toggling Show passwords must NOT invalidate existing preview/review state.
+            create_toggle = screen.query_one("#backup-show-passwords", StateCheckbox)
+            inspect_toggle = screen.query_one("#backup-inspect-show-passwords", StateCheckbox)
+            later_toggle = screen.query_one("#backup-later-show-passwords", StateCheckbox)
+            create_toggle.value = True
+            inspect_toggle.value = True
+            later_toggle.value = True
+            await pilot.pause()
+
+            assert screen._preview is sentinel_preview
+            assert screen._reviewed is sentinel_reviewed
+            assert screen.query_one("#backup-password", Input).password is False
+            assert screen.query_one("#backup-rollback-password", Input).password is False
+            assert screen.query_one("#backup-safety-password", Input).password is False
+
+            # _clear_passwords resets all password inputs AND all StateCheckbox toggles.
+            screen.query_one("#backup-password", Input).value = "secret-pass"
+            screen._clear_passwords()
+            await pilot.pause()
+            assert create_toggle.value is False
+            assert inspect_toggle.value is False
+            assert later_toggle.value is False
+            assert screen.query_one("#backup-password", Input).value == ""
+            assert screen.query_one("#backup-password", Input).password is True
+            assert screen.query_one("#backup-rollback-password", Input).password is True
+            assert screen.query_one("#backup-safety-password", Input).password is True
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
+async def test_wf15_dialogs_render_brackets_literally_without_markup_error() -> None:
+    """EncryptionSetupDialog provider names and PasswordDialog errors with [brackets] never parse markup."""
+    providers = ["openai[/red]", "[bold]custom-provider[/]"]
+    app = _EncryptionSetupHost(providers)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause(0.1)
+        dialog = app.screen
+        assert isinstance(dialog, EncryptionSetupDialog)
+        rendered = str(dialog.query_one(".api-key-list", Static).render())
+        assert "openai[/red]" in rendered
+        assert "[bold]custom-provider[/]" in rendered
+
+    pwd_app = _PasswordHost("unlock")
+    async with pwd_app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause(0.1)
+        dialog = pwd_app.screen
+        assert isinstance(dialog, PasswordDialog)
+        dialog.show_error("Failed with [red]unclosed[/] brackets")
+        await pilot.pause()
+        err_text = str(dialog.query_one("#error-message", Static).render())
+        assert "[red]unclosed[/]" in err_text

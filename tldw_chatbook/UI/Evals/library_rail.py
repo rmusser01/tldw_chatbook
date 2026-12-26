@@ -192,7 +192,7 @@ EVALS_RAIL_SKILL_EVAL_ROW_PREFIX = "evals-rail-row-benches-skill-"
 #: glance -- a probe set and a snippet dataset otherwise look identical, and
 #: selecting a bench row is a guess about which detail pane will appear.
 #: Single-width by construction: a double-width glyph would shift every rail
-#: row's alignment (the ␣/⏎/✓✗ markers elsewhere follow the same rule; see
+#: row's alignment (the ␣/⏎/✗ markers elsewhere follow the same rule; see
 #: ``test_the_marker_glyph_is_single_width``).
 CHARACTER_PROBE_MARKER = "◆ "
 
@@ -296,7 +296,7 @@ def _run_group_row_label(row: dict[str, Any]) -> str:
     <task_name>`` -- the design spec's own rail mock
     (``Docs/superpowers/specs/2026-07-25-evals-console-rebuild-design.md``).
     A completed group where every captured cell errored instead renders
-    ``✓✗ 14:02 · <task_name>`` (TASK-1480 amendment, user-directed): the
+    ``✗ 14:02 · <task_name>`` (TASK-1480 amendment, user-directed): the
     run genuinely finished, but produced nothing but failures, which is a
     materially different outcome from a normal or partially-failed
     completion (the results grid's own callout explains a partial

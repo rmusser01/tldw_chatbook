@@ -1258,6 +1258,7 @@ def _library_rag_retained_query_status_widgets(
         notice_text,
         id="library-rag-retrieval-notice",
         classes="library-rag-callout is-blocked",
+        markup=False,
     )
     notice.display = bool(notice_text)
     rag_settings_button = Button(

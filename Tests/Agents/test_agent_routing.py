@@ -712,3 +712,42 @@ def test_spawn_override_targets_empty_allowlist_and_malformed_providers():
     )
 
 
+def test_resolve_child_reasoning_replay_custom_endpoint_with_base_url_none():
+    """resolve_child_reasoning_replay resolves entry.base_url for custom-ep: when base_url is None."""
+    from tldw_chatbook.Agents.agent_routing import resolve_child_reasoning_replay
+    from tldw_chatbook.Chat.local_reasoning import reasoning_override_key
+
+    custom_key = reasoning_override_key(
+        "llama_cpp", "http://127.0.0.1:18080", "qwen3-custom"
+    )
+    cfg = {
+        "api_settings": {
+            "llama_cpp": {"api_base_url": "http://127.0.0.1:8080/v1"},
+        },
+        "custom_endpoints": {
+            "qwen-alt": {
+                "display_name": "Qwen Alt",
+                "family": "llama_cpp",
+                "base_url": "http://127.0.0.1:18080/v1",
+            }
+        },
+        "console": {
+            "reasoning_history": "current",
+            "reasoning_native_tool_overrides": {
+                custom_key: True,
+            },
+        },
+    }
+
+    policy = resolve_child_reasoning_replay(
+        cfg,
+        provider="custom-ep:qwen-alt",
+        model="qwen3-custom",
+        base_url=None,
+    )
+    assert policy is not None
+    assert policy.native_tools is True
+    assert policy.mode == "current"
+
+
+

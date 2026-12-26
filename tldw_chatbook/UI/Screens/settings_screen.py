@@ -5220,6 +5220,8 @@ class SettingsScreen(BaseAppScreen):
         self.call_after_refresh(self._consume_audio_cpp_model_library_result)
         if self.active_category == SettingsCategoryId.TOOL_PROFILES.value:
             self.call_after_refresh(self._request_tool_profiles_listing)
+        if self.active_category == SettingsCategoryId.WORKSPACES.value:
+            self._prepare_selected_workspace_default()
         if self._provider_return_outcome is not None:
             self.call_after_refresh(self._focus_provider_return_continuation)
         if self._tools_hub_focus_pending:
@@ -5260,6 +5262,8 @@ class SettingsScreen(BaseAppScreen):
         ):
             self._web_search_settings.changed = lambda: None
         self._cancel_audio_notification_preview()
+        self._video_gen_probe_session += 1
+        self._video_gen_probe_in_flight = False
         self._audio_cpp_result_cancellation.set()
         try:
             self._retry_audio_cpp_staged_request_cleanup()
@@ -10097,10 +10101,13 @@ class SettingsScreen(BaseAppScreen):
         session: int,
     ) -> None:
         badge = run_video_gen_probe(backend_id, form_values, secret)
-        if self.app.is_running:
-            self.app.call_from_thread(
-                self._apply_video_gen_probe_result, backend_id, badge, session
-            )
+        try:
+            if self.app.is_running:
+                self.app.call_from_thread(
+                    self._apply_video_gen_probe_result, backend_id, badge, session
+                )
+        except RuntimeError:
+            pass
 
     def _apply_video_gen_probe_result(
         self, backend_id: str, badge: str, session: int
@@ -10839,6 +10846,7 @@ class SettingsScreen(BaseAppScreen):
             if category is SettingsCategoryId.ADVANCED_CONFIG:
                 return f"State: {unsaved} | Draft kept when you leave; use raw editor controls."
             registered = CATEGORY_PANELS.get(category)
+            # Media Gen's badge ("Draft — save/revert below") already names revert; footer carries r.
             if (
                 self._category_action_supported(category, "revert")
                 and not is_media_gen_category(category)
@@ -19501,18 +19509,22 @@ class SettingsScreen(BaseAppScreen):
         except _CONFIG_ACCESS_ERRORS:
             logger.warning("Failed to set default custom endpoint '%s'.", provider_id)
             saved = False
-        if saved:
-            self.app.call_from_thread(
-                self._custom_endpoint_default_applied,
-                provider_id,
-                display_name,
-                default_model,
-            )
-        else:
-            self.app.call_from_thread(
-                self._custom_endpoints_status_update,
-                f"Could not set '{display_name}' as the default provider.",
-            )
+        try:
+            if self.app.is_running:
+                if saved:
+                    self.app.call_from_thread(
+                        self._custom_endpoint_default_applied,
+                        provider_id,
+                        display_name,
+                        default_model,
+                    )
+                else:
+                    self.app.call_from_thread(
+                        self._custom_endpoints_status_update,
+                        f"Could not set '{display_name}' as the default provider.",
+                    )
+        except RuntimeError:
+            pass
 
     def _custom_endpoint_default_applied(
         self, provider_id: str, display_name: str, default_model: str
@@ -21915,6 +21927,21 @@ class SettingsScreen(BaseAppScreen):
                 yield self._detail_row(label, value)
             yield self._detail_row("Planned", contract.follow_up)
 
+    def _prepare_selected_workspace_default(self) -> None:
+        if self._settings_selected_workspace_id is not None:
+            return
+        from ...app_services import read_workspace_registry
+
+        registry = read_workspace_registry(self.app_instance)
+        if registry is None:
+            return
+        try:
+            active = registry.get_active_workspace()
+        except WorkspaceRegistryServiceError:
+            return
+        if active is not None and active.workspace_id != DEFAULT_WORKSPACE_ID:
+            self._settings_selected_workspace_id = active.workspace_id
+
     def _render_workspaces_detail(self) -> ComposeResult:
         registry = getattr(self.app_instance, "workspace_registry_service", None)
         yield Static("Workspace management", classes="destination-section")
@@ -21928,12 +21955,6 @@ class SettingsScreen(BaseAppScreen):
         show_archived = bool(self._settings_show_archived_workspaces)
         active = registry.get_active_workspace()
         active_id = active.workspace_id if active is not None else None
-        if (
-            self._settings_selected_workspace_id is None
-            and active_id is not None
-            and active_id != DEFAULT_WORKSPACE_ID
-        ):
-            self._settings_selected_workspace_id = active_id
         yield Button("Create workspace…", id="settings-workspace-create", compact=True)
         yield Button(
             "Retry removed-folder cache cleanup",
@@ -22458,7 +22479,11 @@ class SettingsScreen(BaseAppScreen):
         """Apply one advisory probe outcome (UI thread, via ``call_from_thread``)."""
         from ...Tools.remote_binding_status import cached_status_display
 
-        if not self.is_attached or self._settings_selected_workspace_id != workspace_id:
+        if not self.is_attached:
+            return
+        for button in self.query(f"#settings-workspace-ssh-reprobe-{binding_id}"):
+            button.disabled = False
+        if self._settings_selected_workspace_id != workspace_id:
             return
         self._set_workspace_ssh_result(
             f"Probe: {cached_status_display(binding_id)}.", binding_id
@@ -22476,16 +22501,18 @@ class SettingsScreen(BaseAppScreen):
         """Probe one SSH binding off the UI thread with per-binding exclusivity."""
 
         def _run_probe() -> None:
-            _settings_ssh_advisory_probe(binding_id, locator, python, metadata)
             try:
-                if self.app.is_running:
-                    self.app.call_from_thread(
-                        self._settings_workspace_ssh_probe_landed,
-                        workspace_id,
-                        binding_id,
-                    )
-            except RuntimeError:
-                pass
+                _settings_ssh_advisory_probe(binding_id, locator, python, metadata)
+            finally:
+                try:
+                    if self.app.is_running:
+                        self.app.call_from_thread(
+                            self._settings_workspace_ssh_probe_landed,
+                            workspace_id,
+                            binding_id,
+                        )
+                except RuntimeError:
+                    pass
 
         return self.run_worker(
             _run_probe,
@@ -25699,6 +25726,8 @@ class SettingsScreen(BaseAppScreen):
             # not even show (e.g. after an archive elsewhere).
             self._settings_selected_workspace_id = None
             self._discard_workspace_memory_confirmation()
+        else:
+            self._prepare_selected_workspace_default()
         if (
             self._audio_notification_preview_session
             or self._audio_notification_preview_fallback_dispatcher is not None
@@ -33255,25 +33284,6 @@ class SettingsScreen(BaseAppScreen):
                 registered.revert(self)
             else:
                 self.app.notify(NO_CHANGES_TO_REVERT_COPY, severity="information")
-            return
-        if category is SettingsCategoryId.IMAGE_GENERATION:
-            # Unlike THEME/SPLASH_SCREEN/INTERNAL_PROMPTS below (which have
-            # no unified revert this action could drive at all), Image Gen
-            # DOES have one -- `_handle_image_gen_revert` (the same coroutine
-            # the panel's own Revert button calls). Routing the footer `r`
-            # shortcut through the generic draft-pop-only path further down
-            # would have popped the draft/cleared the `*` marker without
-            # ever recomposing the panel, leaving its Input widgets stuck
-            # showing the just-discarded unsaved text until the category was
-            # re-entered. `run_worker` schedules the coroutine since this
-            # action itself is sync (mirrors the Button.Pressed handler,
-            # which is async and awaits it directly instead).
-            if not self._category_has_unsaved_changes(category):
-                self.app.notify(
-                    "No Settings changes to revert.", severity="information"
-                )
-                return
-            self.run_worker(self._handle_image_gen_revert(), exclusive=False)
             return
         if try_revert_media_gen_category(self, category):
             return

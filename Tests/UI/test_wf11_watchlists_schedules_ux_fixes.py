@@ -411,6 +411,82 @@ async def test_results_host_screen_replaces_raw_footer_without_palette_duplicati
         await app.push_screen(generic)
         await pilot.pause(0.1)
         assert len(generic.query(Footer)) == 0
-        assert "Esc back" in str(
+        bar_generic = str(
             generic.query_one("#workbench-host-footer-status", Static).render()
         )
+        assert "Esc back" in bar_generic
+        assert "\n".join(_rendered_lines(generic)).count("Palette") <= 1
+
+
+@pytest.mark.asyncio
+async def test_schedules_header_and_sync_now_handle_pending_probe_and_policy_refusal() -> None:
+    """_sync_header_status and action_sync_now agree when server_reachable is None."""
+    from tldw_chatbook.UI.Workbench.workbench_widgets import DestinationHeader
+
+    # Case 1: server_reachable is None & server_permission_denied=True -> Local only
+    app_local = _SchedulingApp(css_path=_SCHEDULING_SHEETS)
+    app_local.scheduling_service = _LocalPolicyRefusedService(
+        notifications_service=object(),
+        reachable=None,
+        permission_denied=True,
+    )
+    app_local.runtime_policy = SimpleNamespace(
+        state=SimpleNamespace(active_server_id="http://localhost:8000")
+    )
+    async with app_local.run_test(size=(120, 40)) as pilot:
+        wb = SchedulesWorkbench(app_instance=app_local)
+        await app_local.push_screen(wb)
+        await pilot.pause(0.2)
+        header = wb.query_one("#schedules-destination-header", DestinationHeader)
+        assert header.state.status == "empty"
+        assert "Local only" in header.state.status_label
+
+    # Case 2: server_reachable is None & server_permission_denied=False -> Checking sync status
+    app_pending = _SchedulingApp(css_path=_SCHEDULING_SHEETS)
+    app_pending.scheduling_service = _LocalPolicyRefusedService(
+        notifications_service=object(),
+        reachable=None,
+        permission_denied=False,
+    )
+    app_pending.runtime_policy = SimpleNamespace(
+        state=SimpleNamespace(active_server_id="http://localhost:8000")
+    )
+    async with app_pending.run_test(size=(120, 40)) as pilot:
+        wb = SchedulesWorkbench(app_instance=app_pending)
+        await app_pending.push_screen(wb)
+        await pilot.pause(0.2)
+        header = wb.query_one("#schedules-destination-header", DestinationHeader)
+        assert header.state.status == "loading"
+        assert "Checking sync status" in header.state.status_label
+
+        before = len(app_pending._notifications)
+        await wb.action_sync_now()
+        await pilot.pause(0.1)
+        messages = [n.message for n in list(app_pending._notifications)[before:]]
+        assert any("Checking sync status" in m for m in messages), messages
+
+
+@pytest.mark.asyncio
+async def test_watchlists_leaving_sources_clears_sources_table_hints_and_restores_baseline() -> None:
+    """Switching away from sources clears sources-table hints and restores WATCHLISTS_SHORTCUTS."""
+    app = _WatchlistsStubApp(css_path=_WATCHLISTS_SHEETS)
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = WatchlistsCollectionsScreen(app_instance=app)
+        await app.push_screen(screen)
+        await pilot.pause(0.2)
+
+        screen.active_section = "sources"
+        await pilot.pause(0.1)
+        screen.register_footer_shortcuts(
+            source="sources-table", shortcuts=(("Space", "toggle source"),)
+        )
+        await pilot.pause()
+        footer = screen.query_one(AppFooterStatus)
+        assert any(a.key == "Space" for a in footer._context_actions)
+
+        screen.active_section = "items"
+        await pilot.pause(0.1)
+        assert not any(a.key == "Space" for a in footer._context_actions)
+        restored_text = str(footer.query_one("#footer-key-quit", Static).render())
+        assert "1-7 sections" in restored_text, restored_text
+        assert "n new" in restored_text, restored_text

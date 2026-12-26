@@ -214,8 +214,9 @@ class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
     }
     """
 
-    def __init__(self):
+    def __init__(self, embedded: bool = False):
         super().__init__()
+        self._embedded = embedded
         self.backend_managers: Dict[str, VoiceManagerBase] = {}
         self.current_backend = reactive("higgs")
         self.selected_profile: Optional[str] = None
@@ -335,8 +336,8 @@ class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
                 yield Button("Close", id="close-btn", variant="default")
 
     def _is_embedded_in_stts_window(self) -> bool:
-        """Return True when mounted inside an STTSWindow frame."""
-        return any(
+        """Return True when explicitly embedded or mounted inside an STTSWindow frame."""
+        return self._embedded or any(
             type(ancestor).__name__ == "STTSWindow" for ancestor in self.ancestors
         )
 

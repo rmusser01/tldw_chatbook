@@ -154,7 +154,7 @@ class ConsoleSendPriceController:
         """
         try:
             resolved = self._resolve_context(draft_text)
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError, OSError):
             return False
         if resolved is None or resolved is _STORE_UNAVAILABLE:
             return False
@@ -163,7 +163,7 @@ class ConsoleSendPriceController:
             pricing = self._pricing_catalog_accessor().get_pricing(
                 settings.provider, settings.model or ""
             )
-        except Exception:
+        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError, OSError):
             return False
         return pricing is not None
 

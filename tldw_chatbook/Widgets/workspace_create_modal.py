@@ -73,7 +73,16 @@ def _elide_folder_locator(path: str, max_len: int = 44) -> str:
         keep_tail = max_len - 1 - keep_head
         return f"{path[:keep_head]}…{path[-keep_tail:]}"
     tail = parts[-1]
-    if len(tail) + 2 >= max_len:
+    if len(tail) + 2 > max_len:
+        budget = max_len - 2
+        if budget <= 0:
+            return path[:max_len]
+        if budget < 3:
+            return f"…/{tail[:budget]}"
+        keep_head = max(1, (budget - 1) // 2)
+        keep_tail = budget - 1 - keep_head
+        return f"…/{tail[:keep_head]}…{tail[-keep_tail:]}"
+    if len(tail) + 2 == max_len:
         return f"…/{tail}"
     if len(parts) >= 3:
         two_tail = f"{parts[-2]}/{tail}"

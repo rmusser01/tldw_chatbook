@@ -452,3 +452,146 @@ async def test_f17_primary_action_status_wraps_at_120x40_and_initial_focus_leave
         ]
         rendered = " ".join(strips)
         assert "Blocked" in rendered, f"Blocked clipped in {rendered!r}"
+
+
+@pytest.mark.asyncio
+async def test_clearing_skill_eval_directory_clears_subject_and_persists_and_active_run_keeps_run_disabled(
+    evals_db, monkeypatch, tmp_path
+):
+    """Clearing #skill-eval-subject-dir resets #skill-eval-subject, emits SubjectChanged('',''), persists, and active runs keep Run disabled."""
+    from textual.widgets import Input
+    from tldw_chatbook.Evals.skill_eval.storage import load_skill_eval_bench
+
+    async def _empty_store(_cfg):
+        return [], frozenset()
+
+    monkeypatch.setattr(evals_screen_mod, "store_skill_eval_names", _empty_store, raising=False)
+    monkeypatch.setattr(evals_screen_mod, "store_skill_names", _empty_store)
+
+    skill_dir = tmp_path / "demo-skill"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text("# Demo skill\n", encoding="utf-8")
+
+    skill_id = save_skill_eval_bench(
+        evals_db,
+        SkillEvalConfig(
+            name="clear subject bench",
+            subject_ref=str(skill_dir),
+            subject_kind="directory",
+            depth=SkillEvalDepth.STANDARD,
+            generator_target_id="",
+            judge_target_id="",
+        ),
+    )
+    gen_id = evals_db.create_model(name="gen", provider="llama_cpp", model_id="m1")
+    jud_id = evals_db.create_model(name="jud", provider="llama_cpp", model_id="m2")
+
+    app = EvalsHarness(_FakeAppInstance(evals_db))
+    async with app.run_test(size=(160, 45)) as pilot:
+        await pilot.pause()
+        screen: EvalsScreen = app.screen
+        screen.select(kind="skill_eval_bench", id=skill_id)
+        await pilot.pause()
+
+        panel = screen.query_one(SkillEvalPanel)
+        dir_input = panel.query_one("#skill-eval-subject-dir", Input)
+        dir_input.value = str(skill_dir)
+        await pilot.pause()
+        assert str(skill_dir) in str(panel.query_one("#skill-eval-subject", Static).render())
+
+        # Clear directory input -> subject resets cleanly and persists to DB.
+        dir_input.value = ""
+        await pilot.pause()
+        assert (
+            str(panel.query_one("#skill-eval-subject", Static).render())
+            == "No subject selected."
+        )
+        persisted = load_skill_eval_bench(evals_db, skill_id)
+        assert persisted.subject_ref == ""
+        assert persisted.subject_kind == ""
+
+        # While a run is active (#skill-eval-cancel enabled), refresh_run_readiness keeps #skill-eval-run disabled.
+        panel.set_subject("csv-cleaner", "store")
+        panel.query_one("#skill-eval-generator", Select).value = gen_id
+        panel.query_one("#skill-eval-judge", Select).value = jud_id
+        await pilot.pause()
+        run_btn = panel.query_one("#skill-eval-run", Button)
+        cancel_btn = panel.query_one("#skill-eval-cancel", Button)
+        assert run_btn.disabled is False
+
+        run_btn.disabled = True
+        cancel_btn.disabled = False
+        panel.refresh_run_readiness()
+        assert run_btn.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_run_group_failure_summary_many_reasons_and_error_handling(
+    evals_db, monkeypatch, tmp_path
+):
+    """run_group_failure_summary collapses >3 distinct reasons, offloads file-backed DBs, and degrades cleanly on errors."""
+    from tldw_chatbook.UI.Evals import evals_screen_helpers as helpers
+
+    file_db = EvalsDB(db_path=tmp_path / "evals_thread.db", client_id="wf13-thread")
+    try:
+        ds_id = file_db.create_dataset(
+            name="err-ds",
+            format="custom",
+            source_path="inline:err-ds",
+            metadata={
+                "samples": [{"text": f"s{i}", "group": "g"} for i in range(4)],
+                "sample_count": 4,
+            },
+        )
+        t_id = file_db.create_model(name="m", provider="llama_cpp", model_id="m")
+        config = BenchConfig(
+            name="err bench",
+            prompt_mode="raw",
+            top_k=5,
+            dataset_id=ds_id,
+            target_ids=(t_id,),
+        )
+        bench_id = save_bench(file_db, config)
+        snippets = [Snippet(id=f"s{i}", text=f"s{i}", group="g") for i in range(4)]
+        group_id, run_ids = create_run_group(
+            file_db,
+            bench_id,
+            config,
+            [Target(id=t_id, name="m", provider="llama_cpp", model_id="m")],
+            snippets,
+            preflight={
+                t_id: PreflightResult(state="ready", k_returned=5, canary="normal")
+            },
+        )
+        for snippet, reason in zip(
+            snippets, ("unreachable", "timeout", "http_500", "invalid_json")
+        ):
+            save_cell(
+                file_db, run_ids[t_id], snippet, CellError(reason=reason, detail="err")
+            )
+
+        all_failed, total_cells, summary = await helpers.async_run_group_failure_summary(
+            file_db, group_id
+        )
+        assert (all_failed, total_cells, summary) == (True, 4, "see cell errors")
+
+        # load_grid failure degrades to "see cell errors"
+        monkeypatch.setattr(
+            helpers,
+            "load_grid",
+            lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        assert helpers.run_group_failure_summary(file_db, group_id) == (
+            True,
+            4,
+            "see cell errors",
+        )
+    finally:
+        file_db.close()
+
+    # DB count failure degrades cleanly to (False, 0, "")
+    class _BrokenDB:
+        def run_group_cell_failure_counts(self):
+            raise RuntimeError("db unavailable")
+
+    assert helpers.run_group_failure_summary(_BrokenDB(), group_id) == (False, 0, "")

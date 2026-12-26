@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 
@@ -417,5 +418,230 @@ async def test_wf8_05_quiz_enter_submits_cancel_unlocks_and_inner_start_records_
                 screen.query_one("#quiz-attempt-status", Static)
             )
             assert window.quizzes_controller.current_attempt_id is None
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_wf8_toctou_delete_mismatch_and_rich_markup_confirmation():
+    """Deleting with mismatched target id cancels safely; Rich markup chars render verbatim."""
+    app, db = _build_full_local_study_app()
+    deck_a = db.learning.create_deck("[bold]Deck A[/]")
+    deck_b = db.learning.create_deck("Deck B")
+    db.learning.create_flashcard(
+        {"deck_id": deck_a, "front": "[red]Front?[/]", "back": "Back"}
+    )
+    quiz_a = db.learning.create_quiz(name="[italic]Quiz A[/]")
+    quiz_b = db.learning.create_quiz(name="Quiz B")
+    notices: list[str] = []
+    original_notify = app.notify
+
+    def record_notify(message, *args, **kwargs):
+        notices.append(str(message))
+        return original_notify(message, *args, **kwargs)
+
+    app.notify = record_notify  # type: ignore[method-assign]
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _wait_until(
+                pilot, lambda: _study_screen_up(app), what="StudyScreen mount"
+            )
+            await _wait_for_study_workers(pilot, app, what="initial Study load")
+            screen = app.screen
+
+            # Flashcards: open Delete Deck dialog for Deck A (with Rich markup chars),
+            # switch deck selection to Deck B before confirming -> TOCTOU cancels delete.
+            await pilot.click("#view-flashcards-btn")
+            await _wait_until(
+                pilot, lambda: _flashcards_view_up(app), what="Flashcards view"
+            )
+            await _wait_for_study_workers(pilot, app, what="Flashcards load")
+
+            deck_select = screen.query_one("#deck-select", Select)
+            deck_select.value = str(deck_a)
+            await _wait_for_study_workers(pilot, app, what="select deck A")
+
+            screen.query_one("#delete-deck-button", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    isinstance(app.screen, ConfirmationDialog)
+                    and bool(app.screen.query("#confirm-button"))
+                ),
+                what="Delete Deck A dialog",
+            )
+            assert "[bold]Deck A[/]" in app.screen.message
+            # Mutate underlying selection before confirming.
+            deck_select.value = str(deck_b)
+            notices.clear()
+            app.screen.query_one("#confirm-button", Button).press()
+            await _wait_for_condition(
+                pilot, lambda: isinstance(app.screen, StudyScreen), what="dismiss dialog"
+            )
+            await _wait_for_study_workers(pilot, app, what="toctou deck delete")
+            assert db.learning.get_deck(deck_a) is not None
+            assert db.learning.get_deck(deck_b) is not None
+            assert any("changed; deletion cancelled" in msg.lower() for msg in notices)
+
+            # Quizzes: open Delete Quiz dialog for Quiz A (with Rich markup chars),
+            # switch quiz selection before confirming -> TOCTOU cancels delete.
+            await pilot.click("#view-quizzes-btn")
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen.current_section == "quizzes"
+                    and bool(screen.query("#quiz-select"))
+                ),
+                what="Quizzes view",
+            )
+            await _wait_for_study_workers(pilot, app, what="Quizzes load")
+            quiz_select = screen.query_one("#quiz-select", Select)
+            quiz_select.value = str(quiz_a)
+            await _wait_for_study_workers(pilot, app, what="select quiz A")
+
+            screen.query_one("#delete-quiz-button", Button).press()
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    isinstance(app.screen, ConfirmationDialog)
+                    and bool(app.screen.query("#confirm-button"))
+                ),
+                what="Delete Quiz A dialog",
+            )
+            assert "[italic]Quiz A[/]" in app.screen.message
+            quiz_select.value = str(quiz_b)
+            notices.clear()
+            app.screen.query_one("#confirm-button", Button).press()
+            await _wait_for_condition(
+                pilot, lambda: isinstance(app.screen, StudyScreen), what="dismiss dialog"
+            )
+            await _wait_for_study_workers(pilot, app, what="toctou quiz delete")
+            ids = {str(q["id"]) for q in db.learning.list_quizzes()["items"]}
+            assert {str(quiz_a), str(quiz_b)} <= ids
+            assert any("changed; deletion cancelled" in msg.lower() for msg in notices)
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_wf8_cancel_attempt_suppresses_stale_error_toast_on_failed_submit():
+    """Cancelling while submit_attempt is in flight suppresses error toast if it fails."""
+    app, db = _build_full_local_study_app()
+    quiz_id = db.learning.create_quiz(name="Cancel Race Quiz")
+    db.learning.create_question(
+        quiz_id=quiz_id,
+        question_type="fill_blank",
+        question_text="2 + 2?",
+        correct_answer="4",
+    )
+    error_notices: list[str] = []
+    original_notify = app.notify
+
+    def record_notify(message, *args, **kwargs):
+        if kwargs.get("severity") == "error":
+            error_notices.append(str(message))
+        return original_notify(message, *args, **kwargs)
+
+    app.notify = record_notify  # type: ignore[method-assign]
+    submit_started = asyncio.Event()
+    release_submit = asyncio.Event()
+
+    async def failing_submit(*args, **kwargs):
+        submit_started.set()
+        await release_submit.wait()
+        raise RuntimeError("transient network failure")
+
+    app.study_quiz_scope_service.submit_attempt = failing_submit  # type: ignore[method-assign]
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _wait_until(
+                pilot, lambda: _study_screen_up(app), what="StudyScreen mount"
+            )
+            await _wait_for_study_workers(pilot, app, what="initial Study load")
+            screen = app.screen
+            window = screen.query_one(StudyWindow)
+
+            await pilot.click("#view-quizzes-btn")
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen.current_section == "quizzes"
+                    and bool(screen.query("#start-quiz-attempt-button"))
+                ),
+                what="Quizzes view",
+            )
+            await _wait_for_study_workers(pilot, app, what="Quizzes load")
+
+            screen.query_one("#start-quiz-attempt-button", Button).press()
+            await _wait_for_study_workers(pilot, app, what="start attempt")
+            attempt_id = window.quizzes_controller.current_attempt_id
+            assert attempt_id is not None
+
+            screen.query_one("#quiz-answer-input", Input).value = "4"
+            submit_task = asyncio.create_task(
+                window.quizzes_controller.submit_current_answer()
+            )
+            await asyncio.wait_for(submit_started.wait(), timeout=5.0)
+            error_notices.clear()
+            window.quizzes_controller.cancel_attempt()
+            release_submit.set()
+            await asyncio.wait_for(submit_task, timeout=5.0)
+            await pilot.pause(0.05)
+
+            assert error_notices == []
+            assert attempt_id not in window.quizzes_controller._cancelled_attempt_ids
+    finally:
+        db.close()
+
+
+@pytest.mark.asyncio
+async def test_wf8_flashcards_on_key_suppressed_in_input_and_listview():
+    """Space and 0-5 do not reveal/rate while focus is inside Input or #card-list ListView."""
+    app, db = _build_full_local_study_app()
+    deck_id = db.learning.create_deck("History")
+    db.learning.create_flashcard(
+        {"deck_id": deck_id, "front": "Year of 1066 battle?", "back": "1066"}
+    )
+    try:
+        async with app.run_test(size=(120, 40)) as pilot:
+            await _wait_until(
+                pilot, lambda: _study_screen_up(app), what="StudyScreen mount"
+            )
+            await _wait_for_study_workers(pilot, app, what="initial Study load")
+            screen = app.screen
+            window = screen.query_one(StudyWindow)
+
+            await pilot.click("#view-flashcards-btn")
+            await _wait_until(
+                pilot, lambda: _flashcards_view_up(app), what="Flashcards view"
+            )
+            await _wait_for_study_workers(pilot, app, what="Flashcards load")
+
+            screen.query_one("#deck-select", Select).value = str(deck_id)
+            await _wait_for_study_workers(pilot, app, what="select deck")
+
+            screen.query_one("#start-review-btn", Button).press()
+            await _wait_for_study_workers(pilot, app, what="start review")
+            assert window.flashcards_controller.current_review_card is not None
+            assert screen.query_one("#review-back", Static).display is False
+
+            # Focusing search Input suppresses Space and '4'.
+            search = screen.query_one("#flashcard-search-input", Input)
+            search.focus()
+            await pilot.pause()
+            await pilot.press("space")
+            await pilot.pause()
+            assert screen.query_one("#review-back", Static).display is False
+
+            # Focusing #card-list ListView also suppresses Space and '4'.
+            card_list = screen.query_one("#card-list", ListView)
+            card_list.focus()
+            await pilot.pause()
+            await pilot.press("space")
+            await pilot.pause()
+            assert screen.query_one("#review-back", Static).display is False
+            await pilot.press("4")
+            await pilot.pause()
+            assert window.flashcards_controller.current_review_card is not None
     finally:
         db.close()

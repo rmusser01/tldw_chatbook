@@ -435,6 +435,45 @@ ChunkingLabScreen.-narrow ResultsRegion { height: 20; min-height: 20; }
 ChunkingLabScreen.-narrow #result-tables { height: 7; min-height: 7; }
 ChunkingLabScreen.-narrow #chunk-inspector { height: 5; min-height: 5; }
 
+/* ===== WIDGET: ImageGenDemoScreen (UI/Screens/image_gen_demo_screen.py) ===== */
+
+ImageGenDemoScreen #imagegen-demo {
+    width: 100%;
+    height: 1fr;
+    padding: 0 1;
+}
+
+ImageGenDemoScreen .imagegen-demo-label {
+    color: $text-muted;
+}
+
+ImageGenDemoScreen #imagegen-prompt {
+    height: 3;
+    min-height: 3;
+}
+
+ImageGenDemoScreen #imagegen-negative {
+    height: 2;
+    min-height: 2;
+}
+
+ImageGenDemoScreen #imagegen-status {
+    height: auto;
+    margin-top: 1;
+}
+
+ImageGenDemoScreen #imagegen-image {
+    height: auto;
+    min-height: 12;
+    margin-top: 1;
+}
+
+ImageGenDemoScreen #imagegen-meta {
+    height: auto;
+    color: $text-muted;
+    margin-top: 1;
+}
+
 /* ===== WIDGET: LabModeStrip (UI/Screens/lab_mode_strip.py) ===== */
 
 LabModeStrip {
@@ -2594,6 +2633,37 @@ PersonasDictionaryDetailWidget #personas-dict-attachments-table {
     height: auto;
     max-height: 8;
 }
+PersonasDictionaryDetailWidget .personas-work-form-row {
+    height: auto;
+    align-vertical: middle;
+}
+PersonasDictionaryDetailWidget .personas-work-form-label {
+    width: auto;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-work-form-control {
+    width: 1fr;
+    min-width: 5;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-work-form-switch {
+    width: auto;
+    height: 1;
+    border: none;
+    padding: 0;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-work-form-btn {
+    width: auto;
+    min-width: 0;
+    padding: 0 1;
+    margin-right: 1;
+}
+PersonasDictionaryDetailWidget .personas-work-field-label {
+    width: auto;
+    height: 1;
+    color: $text-muted;
+}
 
 /* ===== WIDGET: PersonasDictionaryTryItWidget (Widgets/Persona_Widgets/personas_dictionary_tryit.py) ===== */
 
@@ -2763,6 +2833,37 @@ PersonasLoreDetailWidget #personas-lore-status {
 PersonasLoreDetailWidget #personas-lore-attachments-table {
     height: auto;
     max-height: 8;
+}
+PersonasLoreDetailWidget .personas-work-form-row {
+    height: auto;
+    align-vertical: middle;
+}
+PersonasLoreDetailWidget .personas-work-form-label {
+    width: auto;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-work-form-control {
+    width: 1fr;
+    min-width: 5;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-work-form-switch {
+    width: auto;
+    height: 1;
+    border: none;
+    padding: 0;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-work-form-btn {
+    width: auto;
+    min-width: 0;
+    padding: 0 1;
+    margin-right: 1;
+}
+PersonasLoreDetailWidget .personas-work-field-label {
+    width: auto;
+    height: 1;
+    color: $text-muted;
 }
 
 /* ===== WIDGET: PersonasLoreTryItWidget (Widgets/Persona_Widgets/personas_lore_tryit.py) ===== */

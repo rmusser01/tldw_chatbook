@@ -456,18 +456,19 @@ def test_index_status_notice_clears_on_recovery_import_and_clean_prep(
     from types import SimpleNamespace
 
     from tldw_chatbook.Library import library_ingest_jobs as jobs_mod
+    from tldw_chatbook.Library import library_ingest_state as state_mod
 
     registry = LibraryIngestJobRegistry()
     registry.set_index_status_notice("Semantic indexing failed — keyword search is ready.")
     assert registry.index_status_notice
 
     # While semantic indexing is still unavailable, submitting keeps the notice.
-    monkeypatch.setattr(jobs_mod, "_semantic_indexing_available", lambda: False)
+    monkeypatch.setattr(state_mod, "library_semantic_indexing_available", lambda: False)
     registry.submit(source_path="/tmp/first.md", origin="local")
     assert registry.index_status_notice
 
     # Once embeddings are configured, starting a new local batch clears it.
-    monkeypatch.setattr(jobs_mod, "_semantic_indexing_available", lambda: True)
+    monkeypatch.setattr(state_mod, "library_semantic_indexing_available", lambda: True)
     registry.submit(source_path="/tmp/second.md", origin="local")
     assert registry.index_status_notice == ""
 
@@ -547,3 +548,192 @@ async def test_library_screen_inline_use_in_console_button_hands_off_to_console(
         assert "Architecture Spec" in str(kwargs.get("title", "")) or (
             "Architecture Spec" in str(kwargs)
         )
+
+
+def test_index_status_notice_survives_buffered_fifo_call_from_thread_on_first_run() -> None:
+    """Critical #1: buffered FIFO call_from_thread never wipes failure/guidance notices."""
+    from tldw_chatbook.Library.library_ingest_jobs import index_preparation_notifier
+    from tldw_chatbook.app import TldwCli
+
+    for method_name, raw_msg in (
+        ("_notify_rag_indexing_failure", "Embedding download failed"),
+        ("_notify_rag_indexing_guidance", "Configure an embedding model in Settings"),
+    ):
+        registry = LibraryIngestJobRegistry()
+        fifo: list[tuple] = []
+
+        class _BufferedApp:
+            library_ingest_jobs = registry
+            _note_ingest_index_status_notice_queued = (
+                TldwCli._note_ingest_index_status_notice_queued
+            )
+            _record_ingest_index_status_notice = (
+                TldwCli._record_ingest_index_status_notice
+            )
+            _notify_rag_indexing_failure = TldwCli._notify_rag_indexing_failure
+            _notify_rag_indexing_guidance = TldwCli._notify_rag_indexing_guidance
+
+            def notify(self, *_args, **_kwargs) -> None:
+                pass
+
+            def call_from_thread(self, fn, *args, **kwargs) -> None:
+                fifo.append((fn, args, kwargs))
+
+        fake_app = _BufferedApp()
+        notify_prep = index_preparation_notifier(fake_app)
+
+        # Background indexer thread runs start -> failure/guidance -> clean finally(None)
+        # before the UI event loop drains any queued callbacks.
+        notify_prep("Downloading embedding model…")
+        getattr(fake_app, method_name)(raw_msg)
+        notify_prep(None)
+
+        for fn, args, kwargs in fifo:
+            fn(*args, **kwargs)
+
+        assert raw_msg in registry.index_status_notice
+        assert "keyword search is ready" in registry.index_status_notice
+
+
+@pytest.mark.asyncio
+async def test_search_rag_retrieval_notice_renders_bracketed_why_without_markup_error() -> None:
+    """Important #4: bracketed Why text like [Errno 61] renders literally with markup=False."""
+    recovery_copy = (
+        "Retrieval failed: Library Search/RAG retrieval\n"
+        "Why: [Errno 61] Connection refused\n"
+        "Next: Check Settings > Library & RAG\n"
+    )
+    state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="architecture",
+        mode="rag",
+        provider_name="openai",
+        retrieval_status="failed",
+        recovery_copy=recovery_copy,
+    )
+
+    class _Host(ConsolidatedCSSApp):
+        def compose(self):
+            yield LibrarySearchRagPanel(state, id="library-search-rag-panel")
+
+    async with _Host().run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        notice = pilot.app.query_one("#library-rag-retrieval-notice", Static)
+        assert notice.display is True
+        assert "[Errno 61] Connection refused" in str(notice.content)
+
+
+@pytest.mark.asyncio
+async def test_use_library_rag_result_row_ignores_out_of_range_index() -> None:
+    """Important #3: stale/out-of-range row click never stages a previously selected row."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, Mock
+
+    from tldw_chatbook.UI.Library_Modules.library_rag_search_controller import (
+        LibraryRagSearchController,
+    )
+
+    panel_state = LibraryRagPanelState.from_values(
+        source_counts={"notes": 1},
+        query="architecture",
+        mode="search",
+        results=[
+            {
+                "document_title": "Architecture Spec",
+                "source_id": "note-1",
+                "source_type": "notes",
+                "snippet": "Modular architecture notes.",
+            }
+        ],
+    )
+    existing_id = panel_state.results[0].result_id
+
+    rag_state = SimpleNamespace(selected_result_id=existing_id)
+
+    class _FakeController(LibraryRagSearchController):
+        def __init__(self) -> None:
+            self._rag_search_state_accessor = lambda: rag_state
+            self._trailing_index_fn = lambda wid: int(str(wid).rsplit("-", 1)[-1])
+            self._apply_library_rag_selection_in_place = AsyncMock(return_value=True)
+            self._stage_library_rag_result_in_console = Mock()
+
+        def _library_rag_panel_state(self):
+            return panel_state
+
+        async def _refresh_search_rag_panel_state_widgets(self) -> None:
+            pass
+
+    controller = _FakeController()
+    stale_event = SimpleNamespace(
+        button=SimpleNamespace(id="library-rag-use-result-99"),
+        stop=Mock(),
+    )
+    await controller.use_library_rag_result_row_in_console(stale_event)
+
+    assert controller._library_rag_selected_result_id == existing_id
+    controller._stage_library_rag_result_in_console.assert_not_called()
+
+    valid_event = SimpleNamespace(
+        button=SimpleNamespace(id="library-rag-use-result-0"),
+        stop=Mock(),
+    )
+    await controller.use_library_rag_result_row_in_console(valid_event)
+    controller._stage_library_rag_result_in_console.assert_called_once()
+
+
+def test_failed_persist_required_preserves_index_status_notice(monkeypatch) -> None:
+    """Important #7: failing _persist_required leaves index_status_notice intact."""
+    from tldw_chatbook.Library import library_ingest_state as state_mod
+
+    class _FailingStore:
+        def upsert_job(self, _job) -> None:
+            raise OSError("disk full")
+
+        def delete_job(self, _job_id: str) -> None:
+            pass
+
+    monkeypatch.setattr(state_mod, "library_semantic_indexing_available", lambda: True)
+    registry = LibraryIngestJobRegistry()
+    registry.attach_store(_FailingStore())
+    registry.set_index_status_notice("Semantic indexing failed — keyword search is ready.")
+
+    with pytest.raises(OSError, match="disk full"):
+        registry.submit(
+            source_path="/tmp/doc.md",
+            origin="local",
+            require_persisted=True,
+        )
+
+    assert (
+        registry.index_status_notice
+        == "Semantic indexing failed — keyword search is ready."
+    )
+
+
+def test_post_import_receipt_distinguishes_duplicate_match_and_server_origin() -> None:
+    """Minor #10: duplicate match says Matched; server origin omits local keyword claim."""
+    from tldw_chatbook.Library.library_ingest_jobs import INGEST_DUPLICATE_PROGRESS_PREFIX
+
+    dup_job = LibraryIngestJob(
+        job_id="ingest-job-1",
+        source_path="/tmp/dup.md",
+        state=IngestJobState.DONE,
+        submitted_at=100.0,
+        origin="local",
+        progress={"message": f"{INGEST_DUPLICATE_PROGRESS_PREFIX} (id 42)"},
+    )
+    dup_state = build_library_ingest_state((dup_job,), form=LibraryIngestFormState())
+    assert "Matched dup.md" in dup_state.post_import_receipt_line
+    assert "keyword search" in dup_state.post_import_receipt_line
+
+    server_job = LibraryIngestJob(
+        job_id="ingest-job-2",
+        source_path="/tmp/remote.pdf",
+        state=IngestJobState.DONE,
+        submitted_at=200.0,
+        origin="server",
+    )
+    server_state = build_library_ingest_state(
+        (server_job,), form=LibraryIngestFormState(), ingest_backend="server"
+    )
+    assert server_state.post_import_receipt_line == "✓ Imported remote.pdf"

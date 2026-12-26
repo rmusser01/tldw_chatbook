@@ -55,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import time
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
@@ -555,18 +556,6 @@ def is_cancellable_queued_member(job: LibraryIngestJob, batch_id: str | None) ->
     )
 
 
-def _semantic_indexing_available() -> bool:
-    """Cheap probe for whether local post-ingest semantic indexing is available."""
-    try:
-        from tldw_chatbook.RAG_Search.ingestion_indexing import (
-            semantic_indexing_available,
-        )
-
-        return bool(semantic_indexing_available())
-    except (ImportError, OSError, RuntimeError, ValueError):
-        return False
-
-
 def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
     """Build the indexer-thread callback that shows ``app``'s preparation line.
 
@@ -594,21 +583,20 @@ def index_preparation_notifier(app: Any) -> Callable[[str | None], None]:
         set_line = getattr(registry, "set_index_preparation", None)
         if not callable(set_line):
             return
-        set_notice = getattr(registry, "set_index_status_notice", None)
-        clear_notice = (lambda: set_notice("")) if callable(set_notice) else None
-        should_clear_notice = False
+        clear_if_seq = getattr(registry, "clear_index_status_notice_if_seq", None)
+        expected_seq: int | None = None
         current_seq = int(getattr(registry, "index_status_notice_seq", 0))
         if line:
             start_seq[0] = current_seq
-            should_clear_notice = True
+            expected_seq = current_seq
         else:
             if start_seq[0] is not None and current_seq == start_seq[0]:
-                should_clear_notice = True
+                expected_seq = start_seq[0]
             start_seq[0] = None
         try:
             app.call_from_thread(set_line, line)
-            if should_clear_notice and callable(clear_notice):
-                app.call_from_thread(clear_notice)
+            if expected_seq is not None and callable(clear_if_seq):
+                app.call_from_thread(clear_if_seq, expected_seq)
         except Exception as exc:
             logger.debug(f"Index preparation line not shown: {type(exc).__name__}")
 
@@ -642,6 +630,7 @@ class LibraryIngestJobRegistry:
         # and never persisted.
         self._index_preparation: str = ""
         self._index_status_notice: str = ""
+        self._index_status_notice_lock = threading.Lock()
         self._index_status_notice_seq: int = 0
         self._notifying_preparation_only = False
 
@@ -788,8 +777,15 @@ class LibraryIngestJobRegistry:
 
     @property
     def index_status_notice_seq(self) -> int:
-        """Monotonic counter bumped whenever a non-empty notice is recorded."""
-        return self._index_status_notice_seq
+        """Monotonic counter bumped whenever a non-empty notice is queued or recorded."""
+        with self._index_status_notice_lock:
+            return self._index_status_notice_seq
+
+    def note_index_status_notice_queued(self) -> int:
+        """Synchronously advance the notice sequence before queueing a UI-thread notice."""
+        with self._index_status_notice_lock:
+            self._index_status_notice_seq += 1
+            return self._index_status_notice_seq
 
     @property
     def notifying_preparation_only(self) -> bool:
@@ -820,7 +816,8 @@ class LibraryIngestJobRegistry:
         """Record (or clear) a post-ingest semantic indexing status/failure notice."""
         value = (line or "").strip()
         if value:
-            self._index_status_notice_seq += 1
+            with self._index_status_notice_lock:
+                self._index_status_notice_seq += 1
         if value == self._index_status_notice:
             return
         self._index_status_notice = value
@@ -829,6 +826,13 @@ class LibraryIngestJobRegistry:
             self._notify_listeners()
         finally:
             self._notifying_preparation_only = False
+
+    def clear_index_status_notice_if_seq(self, expected_seq: int) -> None:
+        """Clear ``index_status_notice`` on the UI thread iff seq still matches."""
+        with self._index_status_notice_lock:
+            if self._index_status_notice_seq != expected_seq:
+                return
+        self.set_index_status_notice("")
 
     # -- listeners -----------------------------------------------------
 
@@ -993,15 +997,18 @@ class LibraryIngestJobRegistry:
             research_source_operation_id=operation_id,
             dispatch_held=dispatch_held,
         )
-        if origin == "local" and self._index_status_notice and _semantic_indexing_available():
-            self._index_status_notice = ""
         if require_persisted:
             self._persist_required(job)
-            self._jobs.append(job)
-            self._notify_listeners()
-        else:
-            self._jobs.append(job)
-            self._notify_listeners()
+        if origin == "local" and self._index_status_notice:
+            from tldw_chatbook.Library.library_ingest_state import (
+                library_semantic_indexing_available,
+            )
+
+            if library_semantic_indexing_available():
+                self._index_status_notice = ""
+        self._jobs.append(job)
+        self._notify_listeners()
+        if not require_persisted:
             self._persist(job)
         return _copy_job(job)
 
@@ -1688,12 +1695,13 @@ class LibraryIngestJobRegistry:
                     f"ingest retry persist failed: {source.job_id}"
                 )
                 return None
-        if (
-            source.origin == "local"
-            and self._index_status_notice
-            and _semantic_indexing_available()
-        ):
-            self._index_status_notice = ""
+        if source.origin == "local" and self._index_status_notice:
+            from tldw_chatbook.Library.library_ingest_state import (
+                library_semantic_indexing_available,
+            )
+
+            if library_semantic_indexing_available():
+                self._index_status_notice = ""
         self._next_id += 1
         self._jobs[index] = superseded_source
         self._jobs.append(new_job)

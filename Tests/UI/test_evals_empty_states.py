@@ -2065,10 +2065,9 @@ def test_run_group_row_label_glyphs_are_single_cell_width():
     app's terminal, a repeated past defect. Verify with Rich's own cell
     width, not just "looks like one character to the eye".
 
-    The all-cells-failed state (TASK-1480 amendment) renders as TWO
-    single-width glyphs (`✓✗`), never one double-width character -- so
-    that state is checked as a 2-cell-wide pair, each character checked
-    individually, rather than asserting the combined string is 1-wide.
+    The all-cells-failed state (TASK-1480 amendment / WF13) renders as the
+    single-width ballot-X glyph (`✗`), never a double-width character or
+    contradictory check+cross pair.
     """
     from rich.cells import cell_len
 

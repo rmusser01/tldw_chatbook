@@ -1070,3 +1070,14 @@ async def test_inactive_authority_focus_does_not_impersonate_active_selection(
         assert server.has_class("is-active")
         assert not local.has_class("is-active")
         assert server.styles.background != local.styles.background
+
+
+def test_research_routes_register_screen_owned_research_css() -> None:
+    """Both research and research_workspace routes load screen_feature_research.tcss."""
+    from tldw_chatbook.UI.Navigation.screen_registry import _SCREEN_OWNED_ROUTE_CSS
+
+    assert "screen_feature_research.tcss" in _SCREEN_OWNED_ROUTE_CSS["research"]
+    assert (
+        "screen_feature_research.tcss"
+        in _SCREEN_OWNED_ROUTE_CSS["research_workspace"]
+    )

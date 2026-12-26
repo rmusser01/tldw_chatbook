@@ -69,10 +69,13 @@ def _active_detail_settings_save_button(screen: "PersonasScreen") -> Button | No
         if tabs.active != settings_tab_id:
             continue
         try:
-            return view.query_one(button_id, Button)
+            button = view.query_one(button_id, Button)
         except QueryError:
             logger.warning(f"Save button {button_id} is not mounted.")
             return None
+        if button.disabled:
+            return None
+        return button
     return None
 
 
@@ -96,9 +99,12 @@ def trigger_personas_save(screen: "PersonasScreen") -> None:
                 continue
             if view.display:
                 try:
-                    view.query_one(button_id, Button).press()
+                    button = view.query_one(button_id, Button)
                 except QueryError:
                     logger.warning(f"Save button {button_id} is not mounted.")
+                    return
+                if not button.disabled:
+                    button.press()
                 return
     button = _active_detail_settings_save_button(screen)
     if button is not None:
@@ -132,17 +138,21 @@ def focus_in_text_input(screen: "PersonasScreen") -> bool:
 
 
 def focus_is_library_list(screen: "PersonasScreen") -> bool:
-    """True when focus is on the library's RoleplayItemList."""
+    """True when focus is on the visible library RoleplayItemList."""
     if not screen.is_attached:
         return False
     focused = screen.app.focused
     return (
-        isinstance(focused, RoleplayItemList) and focused.id == "personas-library-rows"
+        isinstance(focused, RoleplayItemList)
+        and focused.id == "personas-library-rows"
+        and widget_effectively_displayed(screen, focused)
     )
 
 
 def focus_steal_blocked(screen: "PersonasScreen") -> bool:
     """True when focus sits in an active, visible text input outside editors."""
+    if not screen.is_attached:
+        return False
     focused = screen.app.focused
     if not isinstance(focused, (Input, TextArea)):
         return False

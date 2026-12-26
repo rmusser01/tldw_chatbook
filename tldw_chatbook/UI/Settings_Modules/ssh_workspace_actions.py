@@ -257,6 +257,7 @@ def handle_workspace_ssh_reprobe(
     )
     if current is None:
         return
+    event.button.disabled = True
     screen._set_workspace_ssh_result("Probing host…", binding_id)
     screen._probe_settings_workspace_ssh_binding(
         workspace_id,

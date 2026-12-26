@@ -225,3 +225,90 @@ async def test_console_workflow_setup_shows_local_worker_tip_only_without_preset
     async with with_preset.run_test(size=(120, 36)) as pilot:
         await pilot.pause()
         assert not with_preset.screen.query("#workflow-targets-tip")
+
+
+def test_onboarding_recovery_skips_base_url_required_without_endpoint_and_unkeyed_keyed_family(
+    monkeypatch,
+) -> None:
+    """Important #6: base_url_required without endpoint & unkeyed custom endpoint on keyed family."""
+    from tldw_chatbook.Chat.console_onboarding_state import (
+        configured_ready_other_providers,
+        env_keyed_provider_for_recovery,
+    )
+    from tldw_chatbook.Chat.custom_endpoint_registry import CustomEndpointEntry
+
+    # 1. base_url_required provider (azure) with API key but no endpoint is skipped
+    #    in both env-keyed and config-keyed recovery paths.
+    azure_key = "az-" + "x" * 32
+    config_missing_endpoint = {
+        "chat_defaults": {"provider": "openai"},
+        "api_settings": {
+            "openai": {"api_key": ""},
+            "azure": {"api_key": azure_key, "api_base_url": ""},
+        },
+    }
+    assert (
+        env_keyed_provider_for_recovery(
+            config_missing_endpoint,
+            "openai",
+            environ={"AZURE_OPENAI_API_KEY": azure_key},
+        )
+        is None
+    )
+    assert (
+        env_keyed_provider_for_recovery(
+            config_missing_endpoint,
+            "openai",
+            environ={},
+        )
+        is None
+    )
+
+    # Once an endpoint is configured, azure becomes eligible for recovery.
+    config_with_endpoint = {
+        "chat_defaults": {"provider": "openai"},
+        "api_settings": {
+            "openai": {"api_key": ""},
+            "azure": {
+                "api_key": azure_key,
+                "api_base_url": "https://example.openai.azure.com",
+            },
+        },
+    }
+    assert (
+        env_keyed_provider_for_recovery(
+            config_with_endpoint,
+            "openai",
+            environ={},
+        )
+        == "azure"
+    )
+
+    # 2. Unkeyed custom endpoint riding a keyed family whose family readiness is not ready
+    #    is skipped by configured_ready_other_providers.
+    fake_entry = CustomEndpointEntry(
+        slug="keyed-ep",
+        display_name="Keyed Endpoint",
+        family="anthropic",
+        base_url="https://api.example.com/v1",
+        api_key=None,
+        api_key_env=None,
+    )
+    monkeypatch.setattr(
+        "tldw_chatbook.Chat.custom_endpoint_registry.load_custom_endpoints",
+        lambda _cfg: {"keyed-ep": fake_entry},
+    )
+    ready_without_key = configured_ready_other_providers(
+        {"api_settings": {"openai": {"api_key": ""}, "anthropic": {"api_key": ""}}},
+        "openai",
+        environ={},
+    )
+    assert all(c.provider_key != "custom-ep:keyed-ep" for c in ready_without_key)
+
+    # When the keyed family IS ready (e.g. via env var), the endpoint qualifies.
+    ready_with_family_key = configured_ready_other_providers(
+        {"api_settings": {"openai": {"api_key": ""}, "anthropic": {"api_key": ""}}},
+        "openai",
+        environ={"ANTHROPIC_API_KEY": _ANTHROPIC_KEY},
+    )
+    assert any(c.provider_key == "custom-ep:keyed-ep" for c in ready_with_family_key)

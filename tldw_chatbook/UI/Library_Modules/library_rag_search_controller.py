@@ -1486,7 +1486,7 @@ class LibraryRagSearchController:
 
     async def _select_library_rag_result_by_index(
         self, result_index: int | None
-    ) -> None:
+    ) -> bool:
         """Shared select-evidence implementation (Task 12).
 
         Used by the "Select evidence" button handler above AND by the
@@ -1505,8 +1505,8 @@ class LibraryRagSearchController:
         row actually shown at that card.
         """
         rows = self._library_rag_panel_state().results
-        if result_index is None or result_index >= len(rows):
-            return
+        if result_index is None or not (0 <= result_index < len(rows)):
+            return False
         self._library_rag_selected_result_id = rows[result_index].result_id
         # TASK-34000.34 L-17 (AC#4): show the selection in place. The full
         # refresh remounted every card, so focus fell off the pressed control
@@ -1514,8 +1514,9 @@ class LibraryRagSearchController:
         # next Enter flipped that source. It stays only as the fallback for a
         # mounted card set that no longer matches the results.
         if await self._apply_library_rag_selection_in_place():
-            return
+            return True
         await self._refresh_search_rag_panel_state_widgets()
+        return True
 
     async def _apply_library_rag_selection_in_place(self) -> bool:
         """Update the evidence cards for a new selection without remounting them.
@@ -1685,7 +1686,8 @@ class LibraryRagSearchController:
         index = self._trailing_index(event.button.id)
         if index is None:
             return
-        await self._select_library_rag_result_by_index(index)
+        if not await self._select_library_rag_result_by_index(index):
+            return
         self._stage_library_rag_result_in_console()
 
     async def action_library_rag_use_in_console(self) -> None:
@@ -1693,8 +1695,8 @@ class LibraryRagSearchController:
         if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
             return
         index = self._focused_library_rag_result_card_index()
-        if index is not None:
-            await self._select_library_rag_result_by_index(index)
+        if index is not None and not await self._select_library_rag_result_by_index(index):
+            return
         self._stage_library_rag_result_in_console()
 
     def _use_library_rag_result_in_console(self, event: Button.Pressed) -> None:

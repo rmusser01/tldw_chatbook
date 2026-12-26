@@ -12,6 +12,7 @@ from rich.markup import escape as escape_markup
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
+from textual.css.query import NoMatches, QueryError
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_session_settings import (
@@ -19,6 +20,10 @@ from tldw_chatbook.Chat.console_session_settings import (
     build_default_console_session_settings,
 )
 from tldw_chatbook.Chat.provider_test_evidence import shared_connection_evidence
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 from tldw_chatbook.config import (
     get_cli_setting,
     load_settings,
@@ -436,76 +441,55 @@ class HomeScreen(BaseAppScreen):
         """Keep the main region's horizontal/stacked layout synced to width."""
         self._sync_home_responsive_layout()
 
-    def _first_focusable_in_pane(
-        self,
-        container_selector: str,
-        preferred_selectors: Sequence[str] = (),
-        *,
-        focus_chain: Sequence[Any] = (),
-        focus_set: set[Any] | None = None,
-    ) -> tuple[Any, Any] | None:
-        """Return ``(container, focus_target)`` for a visible Home pane."""
+    def _preferred_ids_in_pane(
+        self, container_selector: str, selectors: Sequence[str]
+    ) -> tuple[str, ...]:
+        """Collect focusable widget IDs matching ``selectors`` inside ``container_selector``."""
         try:
             container = self.query_one(container_selector)
-        except Exception:
-            return None
-        if not container.display or container.styles.display == "none":
-            return None
-        allowed = focus_set if focus_set is not None else set(focus_chain)
-        for selector in preferred_selectors:
+        except (NoMatches, QueryError):
+            return ()
+        ids: list[str] = []
+        for selector in selectors:
             for candidate in container.query(selector):
-                if candidate in allowed:
-                    return (container, candidate)
-        for widget in focus_chain:
-            if widget is container or container in getattr(widget, "ancestors", ()):
-                return (container, widget)
-        return None
+                cid = getattr(candidate, "id", None)
+                if cid and cid not in ids:
+                    ids.append(cid)
+        return tuple(ids)
 
     def action_focus_next_workbench_pane(self) -> None:
         """Cycle F6 across Home panes: rail -> canvas -> kanban -> calendar."""
-        focus_chain = tuple(self.focus_chain)
-        focus_set = set(focus_chain)
-        pane_specs: tuple[tuple[str, tuple[str, ...]], ...] = (
-            ("#home-rail", ("Button.home-rail-row-selected", "Button.home-rail-row")),
-            (
-                "#home-canvas",
-                (f"#{HOME_PRIMARY_ACTION_ID}", "Button.home-canvas-action"),
-            ),
-            (
-                "#home-kanban-widget",
-                (
-                    "#home-kanban-card-0",
-                    "#home-kanban-open-board",
-                    "#home-kanban-configure",
+        targets = (
+            WorkbenchPaneTarget(
+                "home-rail",
+                self._preferred_ids_in_pane(
+                    "#home-rail",
+                    ("Button.home-rail-row-selected", "Button.home-rail-row", "Button"),
                 ),
             ),
-            (
-                "#home-calendar-upcoming",
-                ("#home-calendar-row-0", "#home-calendar-open-btn"),
+            WorkbenchPaneTarget(
+                "home-canvas",
+                (
+                    HOME_PRIMARY_ACTION_ID,
+                    *self._preferred_ids_in_pane(
+                        "#home-canvas", ("Button.home-canvas-action",)
+                    ),
+                ),
+            ),
+            WorkbenchPaneTarget(
+                "home-kanban-widget",
+                (
+                    "home-kanban-card-0",
+                    "home-kanban-open-board",
+                    "home-kanban-configure",
+                ),
+            ),
+            WorkbenchPaneTarget(
+                "home-calendar-upcoming",
+                ("home-calendar-row-0", "home-calendar-open-btn"),
             ),
         )
-        resolved: list[tuple[Any, Any]] = []
-        for container_selector, preferred in pane_specs:
-            pair = self._first_focusable_in_pane(
-                container_selector,
-                preferred,
-                focus_chain=focus_chain,
-                focus_set=focus_set,
-            )
-            if pair is not None:
-                resolved.append(pair)
-        if not resolved:
-            return
-        focused = self.focused
-        current_index = -1
-        if focused is not None:
-            ancestors = getattr(focused, "ancestors", ())
-            for idx, (container, _target) in enumerate(resolved):
-                if focused is container or container in ancestors:
-                    current_index = idx
-                    break
-        next_target = resolved[(current_index + 1) % len(resolved)][1]
-        self.set_focus(next_target)
+        focus_relative_workbench_pane(self, targets, direction=1)
 
     def _sync_home_responsive_layout(self) -> None:
         """Toggle ``.home-main-stacked`` when viewport width is below 110 cols."""

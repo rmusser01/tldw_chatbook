@@ -3,12 +3,15 @@
 from typing import TYPE_CHECKING
 
 from textual.app import ComposeResult
-from textual.widget import Widget
 
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Logs_Window import LogsWindow
 from ..Workbench.workbench_state import WorkbenchHeaderState
 from ..Workbench.workbench_widgets import DestinationHeader
+from ...Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
@@ -51,41 +54,15 @@ class LogsScreen(BaseAppScreen):
 
     def action_focus_next_workbench_pane(self) -> None:
         """Cycle F6 across Logs panes: filter -> log view -> copy action bar."""
-        pane_specs: tuple[tuple[str, str], ...] = (
-            ("#logs-filter-bar", "#logs-filter-text"),
-            ("#app-log-display", "#app-log-display"),
-            ("#logs-action-bar", "#copy-visible-logs-button"),
+        focus_relative_workbench_pane(
+            self,
+            (
+                WorkbenchPaneTarget("logs-filter-bar", ("logs-filter-text",)),
+                WorkbenchPaneTarget("app-log-display", ("app-log-display",)),
+                WorkbenchPaneTarget("logs-action-bar", ("copy-visible-logs-button",)),
+            ),
+            direction=1,
         )
-        focus_set = set(self.focus_chain)
-        resolved: list[tuple[Widget, Widget]] = []
-        for container_sel, target_sel in pane_specs:
-            try:
-                container = self.query_one(container_sel)
-                target = self.query_one(target_sel)
-            except Exception:  # noqa: BLE001
-                continue
-            if (
-                container.display
-                and target.display
-                and target in focus_set
-            ):
-                resolved.append((container, target))
-        if not resolved:
-            return
-        focused = self.focused
-        current_index = -1
-        if focused is not None:
-            ancestors = getattr(focused, "ancestors", ())
-            for idx, (container, target) in enumerate(resolved):
-                if (
-                    focused is target
-                    or focused is container
-                    or container in ancestors
-                ):
-                    current_index = idx
-                    break
-        next_target = resolved[(current_index + 1) % len(resolved)][1]
-        self.set_focus(next_target)
 
     def compose_content(self) -> ComposeResult:
         """Compose the logs window content with its destination header."""

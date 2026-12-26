@@ -186,7 +186,7 @@ class STTSScreen(LabScreen):
 
     def _refresh_footer_for_focus(self) -> None:
         """Keep single-letter footer hints honest when focus enters/leaves an editor."""
-        if not self.is_mounted or self.stts_window is None:
+        if not self.is_mounted or not self.is_current or self.stts_window is None:
             return
         source, shortcuts = self._lab_footer_registration()
         self.register_footer_shortcuts(source=source, shortcuts=shortcuts)

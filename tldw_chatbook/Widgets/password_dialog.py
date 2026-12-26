@@ -307,7 +307,12 @@ class PasswordDialog(ModalScreen):
 
                 # Error message container (dialog-scoped class; see the
                 # DEFAULT_CSS comment for why not .error-message).
-                yield Static("", id="error-message", classes="password-dialog-error")
+                yield Static(
+                    "",
+                    id="error-message",
+                    classes="password-dialog-error",
+                    markup=False,
+                )
 
             # Pinned footer outside the scroll container so buttons never clip.
             with Vertical(classes="dialog-footer"):
@@ -573,7 +578,7 @@ class EncryptionSetupDialog(ModalScreen):
                     api_key_list = "\n".join(
                         f"• {provider}" for provider in self.detected_providers
                     )
-                    yield Static(api_key_list, classes="api-key-list")
+                    yield Static(api_key_list, classes="api-key-list", markup=False)
 
                 # Warning section
                 with Vertical(classes="warning-section"):

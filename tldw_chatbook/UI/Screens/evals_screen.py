@@ -1319,8 +1319,8 @@ class EvalsScreen(LabScreen):
             group="evals-sample-bench",
         )
 
-    def _run_group_failure_summary(self, run_group_id: str) -> tuple[bool, int, str]:
-        return _wf13.run_group_failure_summary(self._view_model.db, run_group_id)
+    async def _run_group_failure_summary(self, run_group_id: str) -> tuple[bool, int, str]:
+        return await _wf13.async_run_group_failure_summary(self._view_model.db, run_group_id)
 
     async def _create_sample_bench_worker(self) -> None:
         """Creates and runs the one-click sample bench (see
@@ -1398,7 +1398,7 @@ class EvalsScreen(LabScreen):
             all_failed, total_cells, failure_reason = (
                 (False, 0, "")
                 if was_cancelled
-                else self._run_group_failure_summary(result.run_group_id)
+                else await self._run_group_failure_summary(result.run_group_id)
             )
             auto_nav = self._selection_unmoved_since_launch(
                 self._sample_bench_launch_selection, result.task_id
@@ -1705,7 +1705,7 @@ class EvalsScreen(LabScreen):
             all_failed, total_cells, failure_reason = (
                 (False, 0, "")
                 if was_cancelled
-                else self._run_group_failure_summary(result.run_group_id)
+                else await self._run_group_failure_summary(result.run_group_id)
             )
             launch_selection = EvalsSelection(kind="bench", id=task_id)
             auto_nav = self._selection_unmoved_since_launch(launch_selection, task_id)

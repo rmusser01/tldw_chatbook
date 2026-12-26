@@ -5537,6 +5537,11 @@ class SchedulesWorkbench(BaseAppScreen):
                     "Local only — no scheduling server connected (nothing to sync).",
                     severity="information",
                 )
+            elif getattr(service, "server_reachable", True) is None:
+                self.app_instance.notify(
+                    "Checking sync status — try again in a moment.",
+                    severity="information",
+                )
             else:
                 self.app_instance.notify(
                     "Server configured but not reachable — nothing to sync.",

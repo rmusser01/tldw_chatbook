@@ -102,6 +102,18 @@ def test_chip_text_when_none_are_running():
     assert servers_chip_text(rows) == "Servers: none running"
 
 
+def test_all_six_running_chip_and_transformers_stays_static_stopped():
+    app = _FakeApp(
+        **{attr: _FakeProc(True) for attr, _name in LAB_SERVER_SOURCES},
+        transformers_server_process=_FakeProc(True),
+    )
+    rows = read_server_rows(app)
+    by_name = {row.name: row.running for row in rows}
+    assert by_name["Transformers"] is False
+    assert all(by_name[name] is True for _attr, name in LAB_SERVER_SOURCES)
+    assert servers_chip_text(rows) == "Servers: 6 running"
+
+
 @pytest.mark.unit
 def test_every_lifecycle_tracked_server_is_reported_by_the_lab_status_list():
     """The Lab status list must not silently omit a tracked provider.

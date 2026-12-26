@@ -193,6 +193,7 @@ class SkillEvalPanel(Widget):
         #: screen persists every SubjectChanged the moment it posts).
         self._subject_ref: str = ""
         self._subject_kind: str = ""
+        self._has_real_targets: bool = False
 
     def compose(self) -> ComposeResult:
         with VerticalScroll(
@@ -249,11 +250,17 @@ class SkillEvalPanel(Widget):
         if name and name != self._NO_SUBJECT_DISPLAY:
             self._subject_ref = name
             self._subject_kind = source
+            label_text = f"Subject: {name} ({source})"
         else:
             self._subject_ref = ""
             self._subject_kind = ""
+            label_text = (
+                f"Subject: {name} ({source})"
+                if name == self._NO_SUBJECT_DISPLAY and source
+                else "No subject selected."
+            )
         widget = self.query_one("#skill-eval-subject", Static)
-        widget.update(f"Subject: {name} ({source})")
+        widget.update(label_text)
         self.refresh_run_readiness()
 
     def set_subjects(self, rows: List[dict]) -> None:
@@ -291,6 +298,7 @@ class SkillEvalPanel(Widget):
              f"({r.get('provider')}/{r.get('model_id')})", r["id"])
             for r in rows
         ]
+        self._has_real_targets = bool(options)
         for picker_id, prompt in (
             ("skill-eval-generator", "generator model"),
             ("skill-eval-judge", "judge model"),
@@ -368,8 +376,14 @@ class SkillEvalPanel(Widget):
                 (picker.value is Select.NULL or not picker.value)
                 and self._subject_kind != "store"
             ):
+                had_subject = bool(self._subject_ref)
                 self._subject_ref = ""
                 self._subject_kind = ""
+                self.query_one("#skill-eval-subject", Static).update(
+                    "No subject selected."
+                )
+                if had_subject:
+                    self.post_message(self.SubjectChanged("", ""))
             self.refresh_run_readiness()
             return
         # TASK-32883: immediate inline feedback instead of a failed run
@@ -412,13 +426,9 @@ class SkillEvalPanel(Widget):
             or gen == _NO_TARGETS_SENTINEL
             or jud == _NO_TARGETS_SENTINEL
         ):
-            has_real_options = any(
-                value is not Select.NULL and value != _NO_TARGETS_SENTINEL
-                for _label, value in generator._options
-            )
             return (
                 _NO_TARGETS_RUN_TOAST
-                if not has_real_options
+                if not self._has_real_targets
                 else "Pick generator and judge models first."
             )
         return None
@@ -478,13 +488,8 @@ class SkillEvalPanel(Widget):
                 # TASK-32884: teach the way out when the pickers are empty
                 # because no eval models exist at all -- "pick one first"
                 # strands a user with nothing to pick from.
-                generator = self.query_one("#skill-eval-generator", Select)
-                has_real_options = any(
-                    value is not Select.NULL and value != _NO_TARGETS_SENTINEL
-                    for _label, value in generator._options
-                )
                 self.notify(
-                    _NO_TARGETS_RUN_TOAST if not has_real_options
+                    _NO_TARGETS_RUN_TOAST if not self._has_real_targets
                     else "Pick generator and judge models first.",
                     severity="warning",
                 )

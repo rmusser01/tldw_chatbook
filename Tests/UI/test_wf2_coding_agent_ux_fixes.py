@@ -737,3 +737,137 @@ def test_effective_access_degraded_ssh_filters_import_review_fingerprint_and_ded
         == ()
     )
 
+
+def test_change_review_untracked_writable_skips_unapproved_and_non_ready_rw_bindings(
+    tmp_path, monkeypatch
+) -> None:
+    """Important #2: blocked/import_review_required/missing rw bindings emit no banner."""
+    from tldw_chatbook.UI.Screens.change_review_loading import (
+        _collect_untracked_writable_banners,
+    )
+
+    unapproved_dir = tmp_path / "unapproved"
+    missing_dir = tmp_path / "missing"
+    blocked_dir = tmp_path / "blocked"
+    ready_dir = tmp_path / "ready"
+    for folder in (unapproved_dir, missing_dir, blocked_dir, ready_dir):
+        folder.mkdir()
+
+    monkeypatch.setattr(
+        "tldw_chatbook.config.get_cli_setting",
+        lambda section, key, default=None: (
+            "" if (section, key) == ("console", "workspace_root") else default
+        ),
+    )
+
+    bindings = [
+        NS(
+            binding_kind="local-filesystem",
+            locator=str(unapproved_dir),
+            status="ready",
+            import_review_required=True,
+            metadata={"access": "rw"},
+        ),
+        NS(
+            binding_kind="local-filesystem",
+            locator=str(missing_dir),
+            status="missing",
+            import_review_required=False,
+            metadata={"access": "rw"},
+        ),
+        NS(
+            binding_kind="local-filesystem",
+            locator=str(blocked_dir),
+            status=NS(value="blocked"),
+            import_review_required=False,
+            metadata={"access": "rw"},
+        ),
+        NS(
+            binding_kind="local-filesystem",
+            locator=str(ready_dir),
+            status=NS(value="ready"),
+            import_review_required=False,
+            metadata={"access": "rw"},
+        ),
+    ]
+    registry = NS(
+        db=None,
+        get_active_workspace=lambda: NS(workspace_id="ws-active"),
+        list_folder_bindings=lambda _ws: bindings,
+    )
+    app = NS(workspace_registry_service=registry)
+
+    banners = _collect_untracked_writable_banners(app, ())
+    assert len(banners) == 1
+    assert str(ready_dir.resolve()) in banners[0]
+    assert "unapproved" not in banners[0]
+    assert "missing" not in banners[0]
+    assert "blocked" not in banners[0]
+
+
+def test_degraded_ssh_statuses_no_toctou_ready_bleed_and_workspace_match(
+    monkeypatch,
+) -> None:
+    """Important #5: cache flipping to READY mid-read never reports 'SSH ready'."""
+    import tldw_chatbook.Chat.console_chat_controller as controller
+    from tldw_chatbook.Chat.console_effective_access import (
+        _degraded_ssh_statuses,
+        _degraded_ssh_summary,
+    )
+    from tldw_chatbook.Tools.remote_binding_status import BindingState, CachedStatus
+
+    calls = 0
+
+    class _FlippingCache:
+        def status(self, _binding_id: str) -> CachedStatus:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                return CachedStatus(
+                    state=BindingState.BLOCKED, reason="unreachable or auth failed"
+                )
+            return CachedStatus(state=BindingState.READY)
+
+    monkeypatch.setattr(
+        controller, "_app_remote_binding_status_cache", lambda: _FlippingCache()
+    )
+    rows = [
+        NS(
+            binding_id="ssh-other-ws",
+            workspace_id="ws-other",
+            locator="ssh://dev@127.0.0.1:2/srv/other",
+            binding_kind="ssh-filesystem",
+            import_review_required=False,
+            metadata={},
+        ),
+        NS(
+            binding_id="ssh-flip",
+            workspace_id="ws-1",
+            locator="ssh://dev@127.0.0.1:2/srv/a",
+            binding_kind="ssh-filesystem",
+            import_review_required=False,
+            metadata={},
+        ),
+    ]
+    registry = NS(list_runtime_bindings=lambda _ws: rows)
+    state_all = NS(
+        project_instructions_enabled=False,
+        working_folder_binding_id=None,
+        working_folder_locator_fingerprint=None,
+    )
+    statuses = _degraded_ssh_statuses(
+        AccessRequest("chat-1", "ws-1", state_all), registry
+    )
+    assert calls == 1
+    assert statuses == ("unreachable or auth failed",)
+    assert _degraded_ssh_summary(statuses) != "SSH ready"
+
+
+def test_elide_folder_locator_caps_single_overlong_basename_at_max_len() -> None:
+    """Minor #11: >44-char single basename still fits within max_len=44."""
+    overlong = "/Users/dev/projects/" + ("x" * 60)
+    elided = _elide_folder_locator(overlong, max_len=44)
+    assert len(elided) <= 44
+    assert elided.startswith("…/")
+    assert elided.count("…") == 2
+

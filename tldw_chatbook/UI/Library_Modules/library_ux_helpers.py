@@ -102,11 +102,12 @@ def sync_mounted_notes_subcanvas(
         child.compact = compact
     callback = canvas._post_recompose_callback
     canvas._post_recompose_callback = None
-    child.queue_after_recompose(callback)
+    if callback is not None:
+        child.queue_after_recompose(callback)
     child.sync_state(snapshot)
     if not getattr(child, "_recompose_required", False):
-        child.queue_after_recompose(None)
         if callback is not None:
+            child.queue_after_recompose(None)
             canvas.call_after_refresh(callback)
     return True
 

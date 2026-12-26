@@ -486,7 +486,16 @@ class MeetingsScreen(BaseAppScreen):
         self, action: str, parameters: tuple[object, ...]
     ) -> bool | None:
         if action in ("toggle_recording", "toggle_pause"):
-            return not self._is_text_input_focused()
+            if self._is_text_input_focused():
+                return False
+            try:
+                if action == "toggle_recording":
+                    start_enabled = not self.query_one("#meetings-start", Button).disabled
+                    stop_enabled = not self.query_one("#meetings-stop", Button).disabled
+                    return start_enabled or stop_enabled
+                return not self.query_one("#meetings-pause", Button).disabled
+            except NoMatches:
+                return False
         return super().check_action(action, parameters)
 
     def action_toggle_recording(self) -> None:

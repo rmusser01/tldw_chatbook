@@ -2040,7 +2040,6 @@ class LibraryNotesSyncController:
             return
         if not self._lifecycle_is_current(root_id, epoch):
             return
-        self._notes_changed()
         local_receipts = self._remove_local_receipt(operation_id)
         generation = self._start_receipt_request(root_id)
         unavailable = False

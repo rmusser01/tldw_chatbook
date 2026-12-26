@@ -399,3 +399,44 @@ async def test_wf16_07_skill_editor_hints_follow_focus_and_ctrl_s_availability(
             == SKILL_EDITOR_ESCAPE_ONLY_HINTS,
             message="unfocused skill editor must not advertise ctrl+s Save",
         )
+
+
+async def test_wf16_03_is_keyring_unavailable_error_does_not_overmatch_generic_keyring():
+    """Only explicit secure-plugin-marker-unavailable errors map to keyring unavailable."""
+    from tldw_chatbook.UI.Screens.plugins_screen import PluginsScreen
+
+    assert PluginsScreen._is_keyring_unavailable_error(
+        RuntimeError("Secure plugin marker unavailable: backend locked")
+    )
+    assert not PluginsScreen._is_keyring_unavailable_error(
+        RuntimeError("Plugin marker mismatch in keyring store")
+    )
+
+
+async def test_wf16_02_hooks_whitespace_and_non_string_name_fallback(hook_file):
+    """Whitespace-only or non-string hook names fall back to event · command label."""
+    hook_file.write_text(
+        "[hooks]\n"
+        "enabled = true\n"
+        "[[hooks.hook]]\n"
+        'name = "   "\n'
+        'event = "PreToolUse"\n'
+        'command = ["/usr/bin/check-hook"]\n'
+        "[[hooks.hook]]\n"
+        "name = 123\n"
+        'event = "PostToolUse"\n'
+        'command = ["/usr/bin/audit-hook"]\n',
+        encoding="utf-8",
+    )
+    host = DestinationHarness(_build_test_app(), "settings")
+    async with host.run_test(size=(120, 40)) as pilot:
+        screen = _active_destination_screen(host)
+        screen.apply_navigation_context({"category": "hooks"})
+        await _wait_for_selector(screen, pilot, "#settings-hooks-list")
+        listing = screen.query_one("#settings-hooks-list", OptionList)
+        first = str(listing.get_option_at_index(0).prompt)
+        second = str(listing.get_option_at_index(1).prompt)
+        assert "PreToolUse · check-hook" in first
+        assert "PostToolUse · audit-hook" in second
+        assert "123" not in second
+

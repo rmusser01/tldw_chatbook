@@ -506,13 +506,14 @@ def _probe_sd_cpp_video(form_values: Mapping[str, str]) -> VideoGenProbeResult:
 def _probe_comfyui_video(base_url: str) -> VideoGenProbeResult:
     from tldw_chatbook.UI.Settings_Modules.settings_image_gen_defaults import (
         _guarded_get,
+        normalize_comfyui_image_origin,
     )
-    from tldw_chatbook.Utils.input_validation import validate_url
 
-    cleaned = base_url.strip().rstrip("/")
-    if not cleaned or not validate_url(cleaned):
-        return VideoGenProbeResult(ok=False, badge="Unreachable: invalid URL")
-    status_code, blocked_badge = _guarded_get(f"{cleaned}/object_info")
+    try:
+        origin = normalize_comfyui_image_origin(base_url)
+    except ValueError:
+        return VideoGenProbeResult(ok=False, badge="Unreachable: invalid origin")
+    status_code, blocked_badge = _guarded_get(f"{origin}/object_info")
     if blocked_badge is not None:
         return VideoGenProbeResult(ok=False, badge=blocked_badge)
     if status_code is not None and 200 <= status_code < 300:

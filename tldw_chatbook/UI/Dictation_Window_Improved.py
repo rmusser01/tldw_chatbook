@@ -81,6 +81,7 @@ class ImprovedDictationWindow(Widget):
         Binding("x", "clear_transcript", "Clear Transcript", show=False),
         Binding("y", "copy_transcript", "Copy Transcript", show=False),
         Binding("e", "export_transcript", "Export Transcript", show=False),
+        Binding("question_mark", "show_help", "Help", show=False),
     ]
 
     DEFAULT_CSS = """
@@ -268,7 +269,7 @@ class ImprovedDictationWindow(Widget):
             # Header
             with Horizontal(classes="dictation-header"):
                 yield Label(
-                    "🎤 Live Dictation · d start/stop · p pause",
+                    "🎤 Live Dictation · d start/stop · p pause · x clear · y copy · e export · ? help",
                     classes="section-title",
                     id="dictation-header-title",
                 )
@@ -452,16 +453,20 @@ class ImprovedDictationWindow(Widget):
         self._sync_responsive_layout()
 
     def on_resize(self, _event: Resize) -> None:
-        """Hide the sidebar below 100 terminal columns to prevent a 7-col strip."""
+        """Hide the sidebar when the pane is narrow to prevent a 7-col strip."""
         self._sync_responsive_layout()
 
     def _sync_responsive_layout(self) -> None:
-        """Toggle compact layout when the terminal is narrower than 100 columns."""
-        try:
-            width = self.app.size.width
-        except NoActiveAppError:
-            width = 0
-        narrow = 0 < width < 100
+        """Toggle compact layout when the widget pane (or terminal fallback) is narrow."""
+        pane_w = self.size.width
+        if pane_w > 0:
+            narrow = pane_w < 72
+        else:
+            try:
+                app_w = self.app.size.width
+            except NoActiveAppError:
+                app_w = 0
+            narrow = 0 < app_w < 100
         self.set_class(narrow, "dictation-narrow")
         if narrow:
             try:

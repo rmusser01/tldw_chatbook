@@ -39,12 +39,31 @@ def _is_loopback_url(url: str) -> bool:
     host = (parsed.hostname or "").strip().lower()
     if not host:
         return False
-    if host in {"localhost", "0.0.0.0"} or host.endswith(".localhost"):
+    if host == "localhost" or host.endswith(".localhost"):
         return True
     try:
         return ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def _display_origin(url: str) -> str:
+    """Format ``url`` as ``scheme://hostname[:port]`` without userinfo, path, query, or fragment."""
+    raw = (url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw if "://" in raw else f"http://{raw}")
+    host = (parsed.hostname or "").strip()
+    if not host:
+        return ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    scheme = (parsed.scheme or "http").lower()
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    return f"{scheme}://{host}:{port}" if port is not None else f"{scheme}://{host}"
 
 
 def _is_local_backend(backend: str, url: str) -> bool:
@@ -103,13 +122,14 @@ def friendly_image_generation_error(
         return None
     backend_name = (backend or "the image backend").strip()
     url = _configured_backend_url(backend_name, cfg=cfg)
+    display_url = _display_origin(url)
     guidance = (
         "Start the local server or pick another backend in Settings ▸ Image Generation (F4)."
         if _is_local_backend(backend_name, url)
         else "Check your network connection and backend URL, or pick another backend in Settings ▸ Image Generation (F4)."
     )
-    if url:
-        return f"Could not reach {backend_name} at {url}. {guidance}"
+    if display_url:
+        return f"Could not reach {backend_name} at {display_url}. {guidance}"
     return f"Could not reach {backend_name}. {guidance}"
 
 

@@ -282,15 +282,17 @@ class HooksSettingsPanel(Vertical):
                 if self.snapshot and unchanged
                 else "Unsaved"
             )
+            raw_name = raw.get("name") if isinstance(raw, dict) else None
+            name = raw_name.strip() if isinstance(raw_name, str) else ""
             label = (
-                raw.get("name") or raw.get("event", "Invalid")
+                name or raw.get("event", "Invalid")
                 if isinstance(raw, dict)
                 else "Invalid entry"
             )
             if (
                 inventory.rows[index].spec
                 and isinstance(raw, dict)
-                and not raw.get("name")
+                and not name
             ):
                 label += " · " + raw["command"][0].rsplit("/", 1)[-1]
             issue = inventory.rows[index].error

@@ -568,6 +568,16 @@ def resolve_child_reasoning_replay(
     if not supports_local_reasoning(execution, model):
         return None
     endpoint = base_url
+    if endpoint is None:
+        from tldw_chatbook.Chat.custom_endpoint_registry import (
+            entry_for,
+            split_custom_endpoint_id,
+        )
+
+        if split_custom_endpoint_id(provider):
+            entry = entry_for(app_config, provider)
+            if entry is not None:
+                endpoint = entry.base_url
     if not endpoint:
         try:
             endpoint = freeze_spawn_target(

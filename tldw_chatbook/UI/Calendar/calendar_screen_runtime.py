@@ -84,8 +84,9 @@ def sync_responsive_panes(
     )
     if crossed_narrow:
         screen._filter_rail_open = False
+        if screen._inspector_open and not screen._inspector_user_toggled:
+            screen._inspector_auto_collapsed_for_grid = True
         screen._inspector_open = False
-        screen._inspector_auto_collapsed_for_grid = False
     elif (
         resolved_width < _GRID_VIEW_INSPECTOR_COLLAPSE_WIDTH
         and screen._view_mode in _GRID_VIEW_MODES

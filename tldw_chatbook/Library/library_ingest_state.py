@@ -3866,7 +3866,13 @@ def _build_post_import_receipt_line(
         job = members[0]
         name = _basename(job.source_path)
         if job.state is IngestJobState.DONE:
-            return f"✓ Imported {name} — ready for keyword search"
+            is_duplicate = str(
+                (job.progress or {}).get("message", "")
+            ).startswith(INGEST_DUPLICATE_PROGRESS_PREFIX)
+            verb = "Matched" if is_duplicate else "Imported"
+            if job.origin == "local":
+                return f"✓ {verb} {name} — ready for keyword search"
+            return f"✓ {verb} {name}"
         if job.state is IngestJobState.FAILED:
             return f"✕ Import failed: {name} — see queue below"
         if job.state is IngestJobState.SKIPPED:

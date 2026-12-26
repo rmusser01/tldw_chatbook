@@ -494,9 +494,6 @@ async def test_modal_actions_and_suspend_dismiss_mounted_conversation_action_men
         def _console_setup_modal_blocking(self) -> bool:
             return False
 
-        def _open_console_composer_menu_action(self, action_id: str) -> None:
-            opened_actions.append(action_id)
-
     app = ConsolidatedCSSApp()
     async with app.run_test(size=(100, 30)) as pilot:
         screen = _ConsoleHostScreen()
@@ -530,3 +527,112 @@ async def test_modal_actions_and_suspend_dismiss_mounted_conversation_action_men
 
         assert opened_actions == [ACTION_SIDE_QUESTION]
         assert not conversation_action_menus_on_screen(screen)
+
+
+@pytest.mark.asyncio
+async def test_export_and_rewind_action_wrappers_dismiss_menu_and_dispatch() -> None:
+    """F5/F12: /export and /rewind ChatScreen wrappers dismiss menus and dispatch cleanly."""
+    from unittest.mock import Mock, patch
+
+    from tldw_chatbook.Chat.console_command_grammar import REWIND_COMMAND_NAME
+    from tldw_chatbook.Chat.console_conversation_actions import ConversationMenuTarget
+    from tldw_chatbook.Widgets.Console.console_conversation_action_menu import (
+        ConsoleConversationActionMenu,
+        conversation_action_menus_on_screen,
+    )
+
+    dispatched: list[tuple[str, object]] = []
+    notifications: list[tuple[str, str]] = []
+    active_session = SimpleNamespace(
+        id="sess-1", conversation_id="conv-1", title="Release planning"
+    )
+
+    class _ActionHostScreen(Screen):
+        _dismiss_console_conversation_action_menus = (
+            ChatScreen._dismiss_console_conversation_action_menus
+        )
+        action_export_console_conversation_markdown = (
+            ChatScreen.action_export_console_conversation_markdown
+        )
+        action_open_console_rewind = ChatScreen.action_open_console_rewind
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._session = SimpleNamespace(
+                _active_native_console_session=lambda: active_session
+            )
+            self.app_instance = SimpleNamespace(
+                notify=lambda msg, severity="information": notifications.append(
+                    (msg, severity)
+                )
+            )
+
+        def _console_setup_modal_blocking(self) -> bool:
+            return False
+
+        def _console_may_open_dialog(self) -> bool:
+            return True
+
+        def _console_target_has_messages(self, _sid: str, _cid: str) -> bool:
+            return True
+
+        def _console_command_rewind(self, parsed):
+            dispatched.append(("rewind", parsed))
+            return Mock()
+
+        def run_worker(self, coro, *, exclusive: bool = False, group: str = ""):
+            dispatched.append((group, coro))
+            return Mock()
+
+    def _make_menu() -> ConsoleConversationActionMenu:
+        return ConsoleConversationActionMenu(
+            target=ConversationMenuTarget(
+                conversation_id="conv-1",
+                title="Release planning",
+                native_session_id="sess-1",
+                has_messages=True,
+            ),
+            opener_id="row-menu-0",
+            screen_x=4,
+            screen_y=4,
+        )
+
+    app = ConsolidatedCSSApp()
+    async with app.run_test(size=(100, 30)) as pilot:
+        screen = _ActionHostScreen()
+        await app.push_screen(screen)
+        await pilot.pause()
+
+        # 1. /export dismisses action menu and dispatches markdown export worker.
+        await screen.mount(_make_menu())
+        await pilot.pause()
+        assert len(conversation_action_menus_on_screen(screen)) == 1
+        with patch(
+            "tldw_chatbook.UI.Console_Modules.markdown_export.save_conversation_markdown",
+            new=lambda _s, target: ("export_target", target),
+        ):
+            screen.action_export_console_conversation_markdown()
+        await pilot.pause()
+        assert not conversation_action_menus_on_screen(screen)
+        assert dispatched[-1][1][0] == "export_target"
+        assert dispatched[-1][1][1].conversation_id == "conv-1"
+
+        # 2. /export with no active session warns cleanly.
+        screen._session = SimpleNamespace(_active_native_console_session=lambda: None)
+        screen.action_export_console_conversation_markdown()
+        assert notifications == [
+            ("Open a conversation to export it as Markdown.", "warning")
+        ]
+
+        # 3. /rewind dismisses action menu and schedules rewind command worker.
+        await screen.mount(_make_menu())
+        await pilot.pause()
+        assert len(conversation_action_menus_on_screen(screen)) == 1
+        screen.action_open_console_rewind()
+        await pilot.pause()
+        assert not conversation_action_menus_on_screen(screen)
+        assert any(
+            kind == "rewind" and getattr(payload, "name", None) == REWIND_COMMAND_NAME
+            for kind, payload in dispatched
+        )
+        assert any(group == "console-rewind" for group, _ in dispatched)

@@ -2073,7 +2073,7 @@ class STTSWindow(Container):
         elif new_view == "voice-cloning":
             from tldw_chatbook.UI.Voice_Cloning_Window import VoiceCloningWindow
 
-            await content_container.mount(VoiceCloningWindow())
+            await content_container.mount(VoiceCloningWindow(embedded=True))
         elif new_view == "effects":
             await content_container.mount(SpeechEffectsPane(id="speech-effects-pane"))
         elif new_view == "audiobook":

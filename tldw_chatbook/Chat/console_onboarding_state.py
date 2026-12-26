@@ -229,13 +229,18 @@ def configured_ready_other_providers(
     )
     from tldw_chatbook.Chat.custom_endpoint_registry import (
         CUSTOM_ENDPOINT_ID_PREFIX,
+        family_execution_key,
         load_custom_endpoints,
     )
-    from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
+    from tldw_chatbook.Chat.provider_readiness import (
+        custom_endpoint_family_readiness,
+        get_provider_readiness,
+    )
     from tldw_chatbook.config import (
         DEFAULT_CONFIG_FROM_TOML,
         ProviderSettingsError,
         provider_settings_for_key,
+        resolve_provider_api_key,
     )
 
     if not isinstance(app_config, Mapping):
@@ -318,11 +323,27 @@ def configured_ready_other_providers(
         ep_id = f"{CUSTOM_ENDPOINT_ID_PREFIX}{slug}"
         if ep_id == current:
             continue
+        family_key = family_execution_key(ep_entry.family)
         if (
-            custom_endpoint_missing_key_readiness(ep_entry, ep_entry.family, env)
+            custom_endpoint_missing_key_readiness(ep_entry, family_key, env)
             is not None
         ):
             continue
+        has_entry_key = bool(resolve_provider_api_key(ep_entry.api_key)) or bool(
+            (ep_entry.api_key_env or "").strip()
+        )
+        if not has_entry_key:
+            try:
+                family_readiness = custom_endpoint_family_readiness(
+                    family_key,
+                    app_config,
+                    environ=env,
+                    background_credentials=True,
+                )
+            except (TypeError, ValueError):
+                continue
+            if not family_readiness.ready:
+                continue
         choices.append(
             ConsoleReadyProviderChoice(
                 provider_key=ep_id,
@@ -451,12 +472,17 @@ def env_keyed_provider_for_recovery(
     """
     import os
 
+    from tldw_chatbook.Chat.console_provider_endpoints import first_configured_endpoint
     from tldw_chatbook.Chat.console_provider_support import (
         resolve_console_provider_identity,
     )
     from tldw_chatbook.Chat.console_session_settings import settings_provider_catalog
     from tldw_chatbook.Chat.provider_readiness import get_provider_readiness
-    from tldw_chatbook.config import is_valid_provider_api_key
+    from tldw_chatbook.config import (
+        ProviderSettingsError,
+        is_valid_provider_api_key,
+        provider_settings_for_key,
+    )
 
     environ = os.environ if environ is None else environ
     try:
@@ -468,19 +494,26 @@ def env_keyed_provider_for_recovery(
         return None
     if readiness.ready or not readiness.requires_api_key:
         return None
+    api_settings = app_config.get("api_settings")
+
+    def _has_required_endpoint(readiness_key: str) -> bool:
+        if not isinstance(api_settings, Mapping):
+            return False
+        try:
+            section = provider_settings_for_key(api_settings, readiness_key)
+        except ProviderSettingsError:
+            return False
+        return bool(first_configured_endpoint(section))
+
     for entry in settings_provider_catalog():
         facts = entry.setup_facts
         if entry.readiness_key == current or facts.legacy or not entry.requires_api_key:
             continue
+        if facts.base_url_required and not _has_required_endpoint(entry.readiness_key):
+            continue
         if facts.env_var and is_valid_provider_api_key(environ.get(facts.env_var)):
             return entry.readiness_key
-    api_settings = app_config.get("api_settings")
     if isinstance(api_settings, Mapping):
-        from tldw_chatbook.config import (
-            ProviderSettingsError,
-            provider_settings_for_key,
-        )
-
         for entry in settings_provider_catalog():
             facts = entry.setup_facts
             if (
@@ -492,6 +525,8 @@ def env_keyed_provider_for_recovery(
             try:
                 section = provider_settings_for_key(api_settings, entry.readiness_key)
             except ProviderSettingsError:
+                continue
+            if facts.base_url_required and not first_configured_endpoint(section):
                 continue
             if is_valid_provider_api_key(section.get("api_key")):
                 return entry.readiness_key

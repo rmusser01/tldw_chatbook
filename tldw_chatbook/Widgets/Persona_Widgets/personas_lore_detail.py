@@ -114,6 +114,37 @@ class PersonasLoreDetailWidget(Vertical):
         height: auto;
         max-height: 8;
     }
+    PersonasLoreDetailWidget .personas-work-form-row {
+        height: $ds-height-auto;
+        align-vertical: middle;
+    }
+    PersonasLoreDetailWidget .personas-work-form-label {
+        width: $ds-width-auto;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-form-control {
+        width: $ds-width-fill;
+        min-width: $ds-size-5;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-form-switch {
+        width: $ds-width-auto;
+        height: $ds-size-1;
+        border: none;
+        padding: $ds-space-0;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-form-btn {
+        width: $ds-width-auto;
+        min-width: $ds-size-0;
+        padding: $ds-space-0 $ds-space-1;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-field-label {
+        width: $ds-width-auto;
+        height: $ds-size-1;
+        color: $ds-text-muted;
+    }
     """
 
     def __init__(self, **kwargs: Any) -> None:

@@ -498,3 +498,156 @@ async def test_logs_no_duplicate_first_line_live_next_error_and_empty_height() -
         screen.action_focus_next_workbench_pane()
         await pilot.pause(0.05)
         assert screen.focused is win.query_one("#copy-visible-logs-button", Button)
+
+
+@pytest.mark.asyncio
+async def test_calendar_inspector_auto_collapse_restores_across_140_120_100_140_and_manual_toggle_overrides(
+    tmp_path: Path,
+) -> None:
+    """Widening back 140->120->100->140 restores an auto-collapsed Inspector; manual 'i' overrides auto-restore."""
+    local = LocalCalendarService(db_path=tmp_path / "cal_resize.db")
+    try:
+        await local.ensure_default_calendar(timezone="UTC")
+        scope = CalendarScopeService(
+            local_service=local,
+            server_service=None,
+            active_source_provider=lambda: "local",
+        )
+        app = _CalendarStyledHarness(scope)
+        async with app.run_test(size=(140, 40)) as pilot:
+            await pilot.pause(0.2)
+            screen = app.cal_screen
+            assert screen is not None
+
+            await pilot.press("4")  # Month view (grid mode)
+            await pilot.pause(0.2)
+            assert screen.view_mode == "month"
+            assert screen.inspector_open is True
+
+            await pilot.resize_terminal(120, 40)
+            await pilot.pause(0.1)
+            assert screen.inspector_open is False
+
+            await pilot.resize_terminal(100, 40)
+            await pilot.pause(0.1)
+            assert screen.inspector_open is False
+            assert screen.filter_rail_open is False
+
+            await pilot.resize_terminal(140, 40)
+            await pilot.pause(0.1)
+            assert screen.inspector_open is True
+
+            # Explicit manual 'i' toggle closes Inspector and prevents auto-restore on resize.
+            await pilot.press("i")
+            await pilot.pause(0.1)
+            assert screen.inspector_open is False
+            await pilot.resize_terminal(120, 40)
+            await pilot.pause(0.1)
+            await pilot.resize_terminal(140, 40)
+            await pilot.pause(0.1)
+            assert screen.inspector_open is False
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+async def test_logs_multiline_max_lines_eviction_error_y_offset_and_visible_total_across_maxlen_pause(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-line records stay aligned with RichLog(max_lines) for _error_row_indices and _visible_total tracks maxlen/pause."""
+    from tldw_chatbook.UI import Logs_Window as logs_window_mod
+
+    monkeypatch.setattr(logs_window_mod, "MAX_RENDERED_LINES", 6)
+    app = _LogsScreenHarness()
+    async with app.run_test(size=(120, 36)) as pilot:
+        await pilot.pause(0.15)
+        screen = app.logs_screen
+        assert screen is not None
+        win = screen.logs_window
+        assert isinstance(win, LogsWindow)
+        log_display = win.query_one("#app-log-display", RichLog)
+
+        # 3 lines + 2 lines + 2-line ERROR = 7 lines -> trims 1 line from head; ERROR starts at y=4.
+        win.append_record("INFO", "a", "r0-a\nr0-b\nr0-c")
+        win.append_record("INFO", "b", "r1-a\nr1-b")
+        win.append_record("ERROR", "c", "err2-a\nerr2-b")
+        await pilot.pause(0.05)
+
+        assert len(log_display.lines) == 6
+        assert win._error_row_indices() == [4]
+        assert "err2-a" in log_display.lines[4].text
+
+        # Append 3 more lines -> trims 3 lines from head (all 2 remaining of r0 + 1 of r1); ERROR shifts to y=1.
+        win.append_record("INFO", "d", "r3-a\nr3-b\nr3-c")
+        await pilot.pause(0.05)
+
+        assert len(log_display.lines) == 6
+        assert win._error_row_indices() == [1]
+        assert "err2-a" in log_display.lines[1].text
+
+        # _visible_total eviction across maxlen and pause/resume.
+        win._level_chip = "info"
+        win._records = deque(maxlen=4)
+        win._level_counts.clear()
+        win._render_view()
+        for i in range(4):
+            win.append_record("INFO", "m", f"info-{i}")
+        assert win._visible_total == 4
+        # Appending an INFO at maxlen keeps _visible_total at 4.
+        win.append_record("INFO", "m", "info-4")
+        assert win._visible_total == 4
+        # Appending a DEBUG (filtered out by default 'info' chip) evicts an INFO -> drops to 3.
+        win.append_record("DEBUG", "m", "dbg-5")
+        assert win._visible_total == 3
+
+        # Pause, overflow maxlen, then resume -> _visible_total matches buffer exactly.
+        win._set_paused(True)
+        win.append_record("INFO", "m", "paused-6")
+        win.append_record("INFO", "m", "paused-7")
+        assert win._pending_while_paused == 2
+        win._set_paused(False)
+        await pilot.pause(0.05)
+        assert win._pending_while_paused == 0
+        assert win._visible_total == len(win._visible_records()) == 3
+
+
+@pytest.mark.asyncio
+async def test_writing_resize_collapsing_focused_outline_or_agent_returns_focus(
+    tmp_path: Path,
+) -> None:
+    """Resizing narrow while Outline or Agent holds focus moves focus off the hidden pane."""
+    local_svc = LocalWritingService(db_path=tmp_path / "writing_resize.db")
+    proj = local_svc.create_project(title="Novel")
+    ms = local_svc.create_manuscript(proj["id"], title="Book 1")
+    ch = local_svc.create_chapter(proj["id"], title="Ch 1", manuscript_id=ms["id"])
+    local_svc.create_scene(ch["id"], title="Scene 1", content_markdown="Hello world.")
+    scope = WritingScopeService(local_service=local_svc, server_service=None)
+    app = _WritingStyledHarness(scope)
+    async with app.run_test(size=(130, 36)) as pilot:
+        screen = app.writing_screen
+        assert screen is not None
+        await _wait_until(pilot, lambda: screen._initial_load_done)
+
+        # Focus Agent panel, then shrink narrow so Agent collapses -> focus leaves Agent.
+        agent = screen.query_one("#writing-agent-panel")
+        agent.focus()
+        await pilot.pause(0.05)
+        assert screen.focused is agent or agent in getattr(screen.focused, "ancestors", ())
+
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause(0.1)
+        assert screen.focused is not agent
+        assert agent not in getattr(screen.focused, "ancestors", ())
+
+        # Re-widen, focus Outline rail, then shrink narrow -> focus leaves Outline.
+        await pilot.resize_terminal(130, 36)
+        await pilot.pause(0.1)
+        outline = screen.query_one("#writing-outline-rail")
+        outline.focus()
+        await pilot.pause(0.05)
+        assert screen.focused is outline or outline in getattr(screen.focused, "ancestors", ())
+
+        await pilot.resize_terminal(80, 24)
+        await pilot.pause(0.1)
+        assert screen.focused is not outline
+        assert outline not in getattr(screen.focused, "ancestors", ())

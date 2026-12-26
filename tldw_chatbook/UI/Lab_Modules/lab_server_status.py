@@ -86,16 +86,23 @@ def read_server_rows(app: Any) -> tuple[LabServerRow, ...]:
 
     Returns:
         One row per entry in :data:`LAB_SERVER_SOURCES`, plus a static stopped
-        row for Transformers (model-list only; no managed server subprocess).
+        row for Transformers (model-list only; no managed server subprocess)
+        placed explicitly after ONNX.
     """
-    rows = [
-        LabServerRow(name=name, running=_is_running(getattr(app, attribute, None)))
-        for attribute, name in LAB_SERVER_SOURCES
-    ]
-    # Transformers pane is model-list only (no managed subprocess in
-    # SERVER_PROCESS_ATTRS); emit a static stopped row without adding an
-    # app-attribute lookup.
-    rows.insert(-1, LabServerRow(name="Transformers", running=False))
+    rows: list[LabServerRow] = []
+    inserted_transformers = False
+    for attribute, name in LAB_SERVER_SOURCES:
+        rows.append(
+            LabServerRow(name=name, running=_is_running(getattr(app, attribute, None)))
+        )
+        if name == "ONNX":
+            # Transformers pane is model-list only (no managed subprocess in
+            # SERVER_PROCESS_ATTRS); emit a static stopped row without adding an
+            # app-attribute lookup.
+            rows.append(LabServerRow(name="Transformers", running=False))
+            inserted_transformers = True
+    if not inserted_transformers:
+        rows.append(LabServerRow(name="Transformers", running=False))
     return tuple(rows)
 
 
