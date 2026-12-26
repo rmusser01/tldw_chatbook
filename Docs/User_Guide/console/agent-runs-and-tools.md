@@ -1188,7 +1188,8 @@ marker stays the durable pointer to what finished.
   you to choose **Retry response** (or **Retry anyway**) or **Discard**. You get
   one toast, "Agent in <tab> (<workspace>) needs you to retry or discard its
   response.", and its tab shows `✗` until you visit it. A chat that is already
-  open shows its recovery card and no toast.
+  open shows its recovery card and no toast. If you leave the chat and its
+  Retry or Discard is then refused, the warning starts with the chat's name.
 - The left rail pins a fleet summary line whenever other tabs are busy:
   "N other agents running, M waiting for approval."
 - Open session tabs show `Qn`, and open conversation rows show `Queue n`,
