@@ -415,10 +415,11 @@ def _video_extension(container: object) -> str:
 def _sources(screen: Any, store: ConsoleChatStore) -> OutputsSources:
     """Collect the owners the app already has open; opens none itself."""
     from ...Chat.console_outputs_reader import OutputsSources
+    from .side_chat_retention import _app_value
     from .wiring import _review_selection_agent_runs_db
 
     app = screen.app_instance
-    notes = getattr(app, "notes_scope_service", None)
+    notes = _app_value(lambda: app.notes_scope_service)
     return OutputsSources(
         chat_db=getattr(store.persistence, "db", None),
         # Not ``notes_db()``, which can open a handle.
@@ -427,7 +428,7 @@ def _sources(screen: Any, store: ConsoleChatStore) -> OutputsSources:
         ),
         runs_db=_review_selection_agent_runs_db(screen),
         canvas=screen._console_runtime().canvas_controller,
-        video_store=getattr(app, "generated_video_store", None),
-        chatbooks=getattr(app, "local_chatbook_service", None),
-        registry=getattr(app, "workspace_registry_service", None),
+        video_store=_app_value(lambda: app.generated_video_store),
+        chatbooks=_app_value(lambda: app.local_chatbook_service),
+        registry=_app_value(lambda: app.workspace_registry_service),
     )
