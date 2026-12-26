@@ -95,7 +95,7 @@ class _SavedSessionOperation:
     ready: bool = False
     published: bool = False
     # Openers that may still undo this row. None: published or never provisional;
-    # empty: every opener gave up, so the row is abandoned.
+    # empty: nobody holds a claim, so the row goes once nobody waits for it.
     cleanup_owners: list[object] | None = None
     native_producer: bool = False
     waiters: int = 0

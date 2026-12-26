@@ -38,14 +38,14 @@ Two parts of the app can open the same saved chat while it is still loading, and
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-A saved-session operation now records its cleanup custody as a list of live openers (`cleanup_owners`) in place of one creator (`cleanup_owner`) and an `abandoned` flag. `None` means published or never provisional; an empty list means every opener gave up. Joining an unpublished load adds a claim, cancelling or failing releases only that claim, and the row is rolled back when the last claim goes and nobody is still waiting for it. Moving the single owner to the newest opener was not enough: whichever opener was cancelled second could still take the row from the other.
+A saved-session operation now records its cleanup custody as a list of live openers (`cleanup_owners`) in place of one creator (`cleanup_owner`) and an `abandoned` flag. `None` means published or never provisional; an empty list means nobody holds a claim. Joining an unpublished load adds a claim, cancelling or failing releases only that claim, and the row is rolled back when the last claim goes and nobody is still waiting for it. Moving the single owner to the newest opener was not enough: whichever opener was cancelled second could still take the row from the other.
 
 - `workspace_activation.py`: a character open cancelled before it returns its handle releases its claim. Before, only the creator could hold one.
 - `workspace.py`: reopening a row found after the tree load keeps the caller's claim instead of publishing the row early.
 - `buddy_conversation.py`: a cancelled Buddy restore releases its claim.
 - `Docs/Architecture/console.md`: states the shared-claim rule. ADR-244 is unchanged; the store still owns the load.
 
-Reachability: a character activation cannot be the cancelled opener, because it is shielded once it commits and activations are serialized. The cancelled opener is the Console's own saved-chat resume, which `retire_resume_navigation_startup` cancels just before a Roleplay activation. `test_character_open_survives_the_cancelled_console_resume_it_joined` drives both real openers; before the fix it ended in `KeyError: Unknown Console chat session` and the resume-failure notice.
+Reachability: a character activation cannot be the cancelled opener, because it is shielded once it commits and activations are serialized. The cancelled opener is the Console's own saved-chat resume, which `retire_resume_navigation_startup` cancels just before a Roleplay activation. `test_character_open_survives_the_cancelled_console_resume_it_joined` drives the real Console resume and the real saved-chat open a character activation uses; before the fix it ended in `KeyError: Unknown Console chat session` and the resume-failure notice.
 
 Tests are in `Tests/Chat/test_console_shared_saved_owner.py`. `test_switcher_reuse_decisions.py` gained the claim assertion and the `_screen` stand-in that its reuse test had been missing.
 <!-- SECTION:NOTES:END -->
