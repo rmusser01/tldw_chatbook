@@ -3249,11 +3249,21 @@ class ConsoleMessageController:
                 )
         return None, None
 
+    async def _plugins_answered(
+        self, controller: ConsoleChatController
+    ) -> bool | None:
+        """TASK-49360: a reply waits while the plugins enabled here are locked."""
+        from .plugin_lock_hold import plugins_answered
+
+        return await plugins_answered(self._screen, controller.store.active_session_id)
+
     async def _retry_console_message(
         self,
         controller: ConsoleChatController,
         message_id: str,
     ) -> None:
+        if not await self._plugins_answered(controller):
+            return
         # TASK-343: without the sync timer these awaits run the whole
         # generation with zero on-screen feedback (the timer self-stops
         # when the run leaves an active status).
@@ -3289,6 +3299,8 @@ class ConsoleMessageController:
         """
         from ...Chat.console_turn_resend import resend_turn
 
+        if not await self._plugins_answered(controller):
+            return
         try:
             refused_echo = is_refused_echo(controller.store.get_message(message_id))
         except KeyError:
@@ -3307,6 +3319,8 @@ class ConsoleMessageController:
         controller: ConsoleChatController,
         message_id: str,
     ) -> None:
+        if not await self._plugins_answered(controller):
+            return
         self._start_console_transcript_sync_timer()
         result = await controller.continue_from_message(message_id)
         if result.visible_copy and not result.accepted:
@@ -3320,6 +3334,8 @@ class ConsoleMessageController:
         controller: ConsoleChatController,
         message_id: str,
     ) -> None:
+        if not await self._plugins_answered(controller):
+            return
         self._start_console_transcript_sync_timer()
         result = await controller.regenerate_message(message_id)
         if result.visible_copy and not result.accepted:
@@ -3332,6 +3348,22 @@ class ConsoleMessageController:
         message_id: str,
         new_content: str,
     ) -> None:
+        answer = await self._plugins_answered(controller)
+        if answer is None:  # Leaving Console: a dialog reopened now would be lost.
+            from . import sent_draft
+
+            await sent_draft._keep_refused_text(
+                self._screen,
+                new_content,
+                controller.store.active_session_id,
+                what="edited message",
+            )
+            return
+        if not answer:
+            await self._open_console_message_edit_modal(
+                message_id=message_id, content=new_content
+            )
+            return
         # TASK-343: without the sync timer these awaits run the whole
         # generation with zero on-screen feedback (the timer self-stops
         # when the run leaves an active status).

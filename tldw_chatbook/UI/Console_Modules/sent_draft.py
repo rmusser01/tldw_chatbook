@@ -62,8 +62,8 @@ REFUSED_FOR_OTHER_CHAT = (
     "Not sent: your message in “{chat}” is still being sent. This text stays "
     "in the composer; send it again in a moment."
 )
-#: Refused feedback kept in the draft of a chat that is not on screen.
-FEEDBACK_KEPT_IN = "Not sent. Your feedback is in “{chat}”'s draft."
+#: Refused text kept in the draft of a chat that is not on screen.
+REFUSED_TEXT_KEPT_IN = "Not sent. Your {what} is in “{chat}”'s draft."
 #: How much of a chat's title a notice names.
 _LABEL_CHARACTERS = 60
 
@@ -97,9 +97,15 @@ async def dispatch_feedback(screen: Any, text: str) -> None:
         screen: The Console ``ChatScreen``.
         text: The composed feedback.
     """
+    from .plugin_lock_hold import NOT_SENT_NOTICE, plugins_answered
     from .prompt_queue import _preparation_refusal_detail
 
     session_id = screen._ensure_console_chat_store().active_session_id
+    if not await plugins_answered(  # TASK-49360
+        screen, session_id, notice=NOT_SENT_NOTICE
+    ):
+        await _keep_refused_text(screen, text, session_id)
+        return
     try:
         result = await screen._prompt_queue.dispatch(text)
     except (RuntimeError, ValueError) as error:
@@ -113,7 +119,9 @@ async def dispatch_feedback(screen: Any, text: str) -> None:
     await _keep_refused_text(screen, text, session_id)
 
 
-async def _keep_refused_text(screen: Any, text: str, session_id: str | None) -> None:
+async def _keep_refused_text(
+    screen: Any, text: str, session_id: str | None, *, what: str = "feedback"
+) -> None:
     """Keep refused text where its chat's user finds it.
 
     It becomes the chat's draft when that is empty. A draft is never replaced
@@ -134,16 +142,18 @@ async def _keep_refused_text(screen: Any, text: str, session_id: str | None) -> 
     )
     if session is None or draft.startswith("! "):
         screen.app.copy_to_clipboard(text)
-        notice = "Not sent. Your feedback was copied to the clipboard."
+        notice = f"Not sent. Your {what} was copied to the clipboard."
     elif not draft.strip():
         if composer is not None:
             composer.load_draft(text)
         store.set_session_draft(session_id, text)
         if visible:
             return
-        notice = FEEDBACK_KEPT_IN.format(chat=chat_label(store, session_id))
+        notice = REFUSED_TEXT_KEPT_IN.format(
+            what=what, chat=chat_label(store, session_id)
+        )
     elif not session.ephemeral and await _shelved(screen, text):
-        notice = "Not sent. Your feedback is on the Draft Shelf (in Prompts)."
+        notice = f"Not sent. Your {what} is on the Draft Shelf (in Prompts)."
     else:
         if composer is not None:
             composer.move_cursor_end()  # also clears a selection
@@ -153,9 +163,11 @@ async def _keep_refused_text(screen: Any, text: str, session_id: str | None) -> 
             draft = f"{draft}\n\n{text}"
         store.set_session_draft(session_id, draft)
         notice = (
-            "Not sent. Your feedback was added after this chat's draft."
+            f"Not sent. Your {what} was added after this chat's draft."
             if visible
-            else FEEDBACK_KEPT_IN.format(chat=chat_label(store, session_id))
+            else REFUSED_TEXT_KEPT_IN.format(
+                what=what, chat=chat_label(store, session_id)
+            )
         )
     screen.app_instance.notify(notice, severity="warning")
 

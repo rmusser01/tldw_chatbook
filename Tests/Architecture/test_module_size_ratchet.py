@@ -131,7 +131,9 @@ _BUDGETS: dict[str, int] = {
     # 1631 -> 1632 (+1). An accepted send ends prompt recall.
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 1,634 and 1,632 were each
     # raised from 1,631; the merged file measures 1,635 (sum of both changes 1,635).
-    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1635,
+    # 2026-12-25, TASK-49360 (owner rule: raise by the change's own lines):
+    # 1635 -> 1639 (+4). A Send asks first while installed plugins are locked.
+    "tldw_chatbook/UI/Console_Modules/composer_run_controls.py": 1639,
     # 2026-11-05, rebased onto dev 29592ecc9b: 1314 -> 1330 (polish-1b's
     # own +16; same owner decision: expand limits, don't contort code).
     # 2026-11-06, rebased onto dev 2684e5453f: 1314 -> 1330 (polish-1b's
@@ -1982,7 +1984,9 @@ _BUDGETS: dict[str, int] = {
     # 4007 -> 4008 (+1), exact measurement.
     # 2026-12-09, PR #4035 (controlled audio ownership console wiring): +41 -> 4,049.
     # TASK-38931 adds the skill report callback (+2).
-    "tldw_chatbook/UI/Console_Modules/wiring.py": 4062,
+    # 2026-12-25, TASK-49360 (owner rule: raise by the change's own lines):
+    # 4062 -> 4069 (+7). Queue and recovery actions get the locked-plugin question.
+    "tldw_chatbook/UI/Console_Modules/wiring.py": 4069,
     # 2026-10-31, PR #3293: explicit user size-limit waiver; final review entry
     # credential/readiness repair, exact integrated measurement (8181 -> 8183).
     # PR3304, 2026-11-01: user size waiver; exact integration measurement.

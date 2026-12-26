@@ -869,8 +869,27 @@ async def test_reset_after_restore_sets_plugins_aside_and_kept_data_reattaches(
             # TASK-41107: package files move aside too, out of plugin storage.
             assert "move there too and stop counting against plugin storage" in consequence
             assert "unlock instead: that keeps every plugin" in consequence
+            # TASK-49360: a reset makes Console ask about plugins again, even one
+            # that fails: plugins are locked by then.
+            app._console_plugin_hold_cleared = True
+            real_reset = plugins.reset_authority
+
+            async def fails(_review):
+                raise ValueError("plugin marker reset incomplete")
+
+            plugins.reset_authority = fails
+            reset.query_one("#plugin-reset-confirm", Button).press()
+            await _until(
+                lambda: "Reset unavailable" in str(status.render()), "failed reset"
+            )
+            assert not hasattr(app, "_console_plugin_hold_cleared")
+            plugins.reset_authority = real_reset
+            reset.query_one("#plugin-reset-review", Button).press()
+            await _until(lambda: "Namespace" in str(status.render()), "second review")
+            app._console_plugin_hold_cleared = True
             reset.query_one("#plugin-reset-confirm", Button).press()
             await _until(lambda: "reset." in str(status.render()), "reset")
+            assert not hasattr(app, "_console_plugin_hold_cleared")
             done = str(status.render())
             assert "Press Authority… to set it up again with a new passphrase" in done
             assert "Use Authority to set up again" not in done

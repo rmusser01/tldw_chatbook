@@ -1098,7 +1098,11 @@ async def _dispatch_console_draft_send(
         if stash is None and draft:  # An image-only send has no draft.
             composer = self._console_composer_or_none()
             stash = composer.capture_draft_for_send() if composer else None
+        from ..Console_Modules.plugin_lock_hold import NOT_SENT_NOTICE, plugins_answered
         from ..Console_Modules.wiring import receive_console_visible_intent
+
+        if session_id and not await plugins_answered(self, session_id, notice=NOT_SENT_NOTICE):  # TASK-49360
+            return False
 
         try:
             # TASK-41904: a Send pressed while the one-time first-send save

@@ -420,6 +420,13 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
                     self.query("#goal-start").first(Button).label = "Start"
                     self.query("#goal-selected-checks").first().scroll_visible()
                     return
+            from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import (
+                require_plugins_answered,
+            )
+
+            await require_plugins_answered(  # TASK-49360
+                self, self._submitted.binding.workspace_id
+            )
             result = await self._start(self._submitted, self.launch_id)
             if self.is_mounted:
                 self._launch_result = result
