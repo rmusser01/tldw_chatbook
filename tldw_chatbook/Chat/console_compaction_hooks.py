@@ -132,7 +132,10 @@ def _release_compaction_submission(self, operation):
         return
     lifecycle, scope, session_id = reservation
     if self.run_state_for(session_id) is owned_state:
-        self._set_run_state(prior_state, session_id=session_id)
+        from .console_prompt_queue_coordinator import known_recovery
+
+        with known_recovery(self, session_id):
+            self._set_run_state(prior_state, session_id=session_id)
     submissions.pop(task)
     if lifecycle is not None:
         if lifecycle.turn_scope == scope:

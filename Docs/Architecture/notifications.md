@@ -154,7 +154,9 @@ existing once-guarded boundaries: `ConsoleChatController._set_run_state`
 (non-terminal `previous_status` excluding `BLOCKED`, `COMPLETED`, `FAILED`, and
 `STOPPED`, and requiring `terminal_notification_eligible`, transitioning into
 `COMPLETED`/`FAILED`), `_publish_queue_chain_terminal`
-(coalesced queued chains), `console_interrupt_rounds.py::on_pending_rounds_changed`
+(coalesced queued chains), `publish_background_recovery` (`run_failed`, once
+per visit, when a chat that is not open is blocked until its response is
+retried or discarded), `console_interrupt_rounds.py::on_pending_rounds_changed`
 (`ask_user` for `CONSOLE_PENDING_QUESTION_KIND`, `needs_approval` for approvals,
 confirmations, and `request_chat_create_confirm`), and
 `console_hook_review_host.py::begin_hook_review` (marshalling a live-checked

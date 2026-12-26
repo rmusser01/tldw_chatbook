@@ -7,7 +7,8 @@ import os
 import sys
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from threading import Event
 from typing import TYPE_CHECKING, Any, Protocol
@@ -213,6 +214,10 @@ class ConsolePromptQueueCoordinator:
         self._queue_snapshots: dict[str, PromptQueueSnapshot] = {}
         self._dispatch_recoveries: dict[str, _RecoveredQueueOwner] = {}
         self._recovered_logical_outcomes: dict[str, str] = {}
+        #: The reply whose recovery each chat's unvisited marker announced.
+        self.announced_recoveries: dict[str, str] = {}
+        #: Chats whose recovery the user already knows of (``known_recovery``).
+        self.known_recoveries: set[str] = set()
         self._settled_dispatch_recoveries: OrderedDict[tuple[str, str, str], None] = (
             OrderedDict()
         )
@@ -2469,6 +2474,7 @@ class ConsolePromptQueueCoordinator:
         )
         self._chains.pop(session_id, None)
         self._queue_snapshots.pop(session_id, None)
+        self.announced_recoveries.pop(session_id, None)
         self._changed(session_id)
         return result
 
@@ -2625,6 +2631,78 @@ def notify_terminal_audio_event(
         )
 
 
+@contextmanager
+def known_recovery(controller: Any, session_id: str) -> Iterator[None]:
+    """Announce no recovery for ``session_id`` inside this block (TASK-49402).
+
+    A Library search and a compaction put the blocked state back when they
+    end, and Discard restores its owner before it settles it. The user started
+    each from the open chat, so its recovery is not news if they have left; a
+    Retry or Discard that is then refused raises its own warning. Any new code
+    that hands a blocked state back needs this too.
+    """
+    known = controller.prompt_queue_coordinator.known_recoveries
+    known.add(session_id)
+    try:
+        yield
+    finally:
+        known.discard(session_id)
+
+
+def _recovery_announced(controller: Any, session_id: str) -> bool:
+    """Whether the chat's unvisited marker already stands for this recovery."""
+    recovery = controller.store.dispatch_recovery_for_session(session_id)
+    return bool(
+        recovery is not None
+        and recovery.recovery_needed
+        and controller.run_state_for(session_id).status is ConsoleRunStatus.BLOCKED
+        and controller._unvisited_outcomes.get(session_id)
+        is ConsoleRunMarker.FINISHED_FAILED
+        and controller.prompt_queue_coordinator.announced_recoveries.get(session_id)
+        == recovery.assistant_message_id
+    )
+
+
+def publish_background_recovery(
+    controller: Any,
+    session_id: str,
+    status: ConsoleRunStatus,
+) -> None:
+    """Announce a chat that is not open and waits for Retry or Discard (TASK-49402).
+
+    Called on every run-state change, because many exits block a chat for its
+    recovery. It uses the failed turn's marker, toast and sound, once until the
+    chat is opened. It adds no activity receipt: one would still say "Failed"
+    after the response was recovered.
+    """
+    if (
+        status is not ConsoleRunStatus.BLOCKED
+        or session_id == (controller.store.active_session_id or "")
+        or session_id in controller.prompt_queue_coordinator.known_recoveries
+        or _setup_probe_in_flight(session_id)
+    ):
+        return
+    recovery = controller.store.dispatch_recovery_for_session(session_id)
+    if recovery is None or not recovery.recovery_needed:
+        return
+    if _recovery_announced(controller, session_id):
+        return
+    controller._unvisited_outcomes[session_id] = ConsoleRunMarker.FINISHED_FAILED
+    controller.prompt_queue_coordinator.announced_recoveries[session_id] = (
+        recovery.assistant_message_id
+    )
+    if controller.notify_run_outcome is not None:
+        try:
+            controller.notify_run_outcome(session_id, status)
+        except Exception as exc:  # noqa: BLE001 -- the recovery steps after it must run
+            logger.warning(
+                "Console recovery notice failed (error={})", type(exc).__name__
+            )
+    notify_terminal_audio_event(
+        controller.notify_audio_event, session_id, ConsoleRunStatus.FAILED, None
+    )
+
+
 def publish_queue_chain_terminal(
     controller: Any,
     session_id: str,
@@ -2637,6 +2715,8 @@ def publish_queue_chain_terminal(
     if not controller.activity_for(session_id).terminal_notification_eligible:
         return
     active_id = controller.store.active_session_id or ""
+    if session_id != active_id and _recovery_announced(controller, session_id):
+        return
     if (
         session_id != active_id or controller._interrupt_host.view_visible is False
     ) and logical_outcome_id:

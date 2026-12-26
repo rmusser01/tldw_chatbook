@@ -330,6 +330,7 @@ from ...Chat.console_prefill import (
     parse_prefill_args,
 )
 from ...Chat.console_chat_models import (
+    CONSOLE_RUN_OUTCOME_VERBS,
     ConsoleChatMessage,
     ConsoleContextSnapshot,
     ConsoleMessageRole,
@@ -23840,8 +23841,8 @@ class ChatScreen(BaseAppScreen):
     def _notify_console_run_outcome(
         self, session_id: str, status: ConsoleRunStatus
     ) -> None:
-        """Task 10 (background completion toasts): one toast for a
-        NON-viewed session's run finishing (COMPLETED) or failing (FAILED).
+        """Task 10 (background completion toasts): one toast for a NON-viewed
+        session's run finishing, failing, or needing response recovery (BLOCKED).
 
         UI-thread bridge target for ``ConsoleChatController.
         notify_run_outcome``, invoked DIRECTLY (never via ``app_instance.
@@ -23860,8 +23861,7 @@ class ChatScreen(BaseAppScreen):
 
         Args:
             session_id: The run's OWNING session (non-active at call time).
-            status: ``ConsoleRunStatus.COMPLETED`` or ``.FAILED`` -- the
-                only two statuses ``_set_run_state`` ever calls this with.
+            status: A key of ``CONSOLE_RUN_OUTCOME_VERBS``.
         """
         controller = self._console_chat_controller
         if controller is None:
@@ -23882,7 +23882,7 @@ class ChatScreen(BaseAppScreen):
         workspace_name = escape_markup(
             sanitize_character_display_label(workspace_name, max_characters=500)
         )
-        verb = "finished" if status is ConsoleRunStatus.COMPLETED else "failed"
+        verb = CONSOLE_RUN_OUTCOME_VERBS[status]
         self.app_instance.notify(f"Agent in {session_title} ({workspace_name}) {verb}.")
         self._fire_console_os_notification(
             "run_finished" if status is ConsoleRunStatus.COMPLETED else "run_failed",

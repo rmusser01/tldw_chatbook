@@ -52,6 +52,8 @@ from tldw_chatbook.Chat.console_prompt_queue import (
     QueueMutationStatus,
     make_prompt_preview,
 )
+from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
+from tldw_chatbook.Utils.input_validation import escape_markup
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from tldw_chatbook.Chat.console_turn_context import ConsoleTurnConfigurationSnapshot
@@ -599,6 +601,15 @@ class ConsolePromptQueueRegion(Widget):
                 )
 
 
+def _named_if_left(store: Any, session_id: str, text: str) -> str:
+    """Name the chat a warning is about when it is not open (TASK-49402)."""
+    if store.active_session_id == session_id:
+        return text
+    title = next((row.title for row in store.sessions() if row.id == session_id), "")
+    title = escape_markup(sanitize_character_display_label(title, max_characters=500))
+    return f"{title}: {text}" if title else text
+
+
 class ConsolePromptQueueUIController:
     """Join queue admission and normal chain launch behind one dispatcher."""
 
@@ -730,7 +741,12 @@ class ConsolePromptQueueUIController:
                 )
                 if not result.accepted:
                     self._notify(
-                        result.visible_copy or "That recovery action is unavailable.",
+                        _named_if_left(
+                            controller.store,
+                            session_id,
+                            result.visible_copy
+                            or "That recovery action is unavailable.",
+                        ),
                         "warning",
                     )
                 elif result.queue_notice:
