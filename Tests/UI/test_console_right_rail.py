@@ -3124,12 +3124,16 @@ async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
         held_runs.append(held)
         return held
 
-    monkeypatch.setattr(agent_module, "_paints_held", counting)
+    # Counted from the reveal's request, so a late first run could use it up
+    # inside the hold; the test above covers the cap itself.
+    monkeypatch.setattr(agent_module, "FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS", 60.0)
     async with make_console_pilot(size=(190, 40)) as pilot:
         screen = pilot.app.screen
         await _start_fleet_with_staged_tray(pilot, screen, tray_rows=CAPPED_TRAY_ROWS)
-        # A hold like `hold_paints`'; `counting` ends it.
+        # A hold like `hold_paints`'; `counting` ends it, so it is installed
+        # only now: a hold during setup is not its to end.
         pilot.app._begin_batch()
+        monkeypatch.setattr(agent_module, "_paints_held", counting)
         screen._sync_console_rail_visibility_if_changed(
             screen._current_console_rail_state()
         )

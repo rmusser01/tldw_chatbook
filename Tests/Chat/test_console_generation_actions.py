@@ -1067,9 +1067,17 @@ async def test_real_handler_stop_order_settles_and_notifies_once():
     screen._message._console_speech_owner = lifecycle
     assert lifecycle.report("playing") is True
     handler = TTSEventHandler()
-    handler._prepare_output(
+    attempt = handler._prepare_output(
         message.id, lifecycle, ticket=screen.app_instance.audio_output.begin_intent()
     )
+    states_at_retirement: list[str] = []
+
+    async def retire() -> bool:
+        states_at_retirement.append(lifecycle.state)
+        attempt.run.retirement_confirmed = True
+        return True
+
+    attempt.run = SimpleNamespace(lease=None, retirement_confirmed=False, retire=retire)
     screen.app_instance.control_tts_playback = handler.handle_tts_playback
     notified: list[tuple[tuple, dict]] = []
     screen.app_instance.notify = lambda *args, **kwargs: notified.append((args, kwargs))
@@ -1077,6 +1085,8 @@ async def test_real_handler_stop_order_settles_and_notifies_once():
 
     assert await screen.handle_console_message_action(Button.Pressed(button)) is True
 
+    # The audio ends first; only then does the message show as stopped.
+    assert states_at_retirement == ["playing"]
     assert lifecycle.state == "stopped"
     assert screen._console_speech_states[message.id] == "stopped"
     assert screen._console_speaking_message_id is None
