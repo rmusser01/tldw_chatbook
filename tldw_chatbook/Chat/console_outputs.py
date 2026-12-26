@@ -30,7 +30,7 @@ OUTPUTS_SECTION_ID = "outputs"
 MAX_OUTPUT_ROWS = 50
 
 #: Where every title starts, and every status under it: "Chatbook" and one space.
-#: ``_console_panels.tcss`` repeats this number for the status.
+#: ``_console_goals_tools.tcss`` repeats this number for the status.
 TITLE_COLUMN = 9
 
 _MAX_TITLE_CHARS = 80
