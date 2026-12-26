@@ -1969,7 +1969,10 @@ _BUDGETS: dict[str, int] = {
     # writes and reads and the browser's local list run through run_finite_local_worker
     # (9,230 -> 9,238, measured).
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9195,
+    # 2026-12-25, TASK-49363 (owner rule 2026-10-04: a fix over a size ratchet
+    # raises the row): 9195 -> 9197, measured. Reopening a row found after the
+    # tree load passes the caller's cleanup claim along.
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9197,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision

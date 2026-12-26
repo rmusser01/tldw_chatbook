@@ -63,7 +63,7 @@ _HYDRATION_NOT_PREPARED = object()
 
 @dataclass(frozen=True)
 class ConsoleSavedSessionCleanup:
-    """Exact presentation handle; only its creator token authorizes cleanup."""
+    """Exact presentation handle; only its own opener token authorizes cleanup."""
 
     session: ConsoleChatSession
     owner: object
@@ -94,10 +94,11 @@ class _SavedSessionOperation:
     session: ConsoleChatSession | None = None
     ready: bool = False
     published: bool = False
-    cleanup_owner: object | None = None
+    # Openers that may still undo this row. None: published or never provisional;
+    # empty: nobody holds a claim, so the row goes once nobody waits for it.
+    cleanup_owners: list[object] | None = None
     native_producer: bool = False
     waiters: int = 0
-    abandoned: bool = False
     error: BaseException | None = None
 
 
@@ -3315,7 +3316,7 @@ class ConsoleChatStore(
         cleanup_owner: object | None = None,
         _operation: _SavedSessionOperation | None = None,
     ) -> bool:
-        """Remove only an unpublished runtime under exact creator cleanup custody."""
+        """Release one opener's cleanup claim; remove the runtime with the last one."""
         from . import console_saved_sessions
 
         return console_saved_sessions.rollback_restored_session(

@@ -6884,7 +6884,9 @@ class ConsoleWorkspaceController:
                         matches[0],
                     )
                     return await self.open_console_workspace_conversation(
-                        f"native:{session.id}", resume_if=resume_if
+                        f"native:{session.id}",
+                        resume_if=resume_if,
+                        restore_cleanup_owner=restore_cleanup_owner,
                     )
 
             conversation = tree.get("conversation")

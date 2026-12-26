@@ -20,6 +20,36 @@ shared_mobile_case = _shared_fixture
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.loopback_network]
 
 
+#: Only guards against a hang: a send ends the wait itself, whatever its outcome.
+#: The random splash card stays on. ``digital_rain`` held one send for 29 s, but
+#: without a splash the Library screen mounts and saves its rail state, and a
+#: config write during a send can make it fail.
+COLD_SEND_SECONDS = 60.0
+
+
+async def _send_reaches(case, receipt, reached, missed):
+    """Wait until an accepted send sets ``reached``; if it ends first, say how.
+
+    Returns the send's own task, still running, for the caller to await.
+    """
+    turn = asyncio.create_task(
+        case.app.console_runtime.wait_for_turn(receipt.native_id)
+    )
+    arrival = asyncio.create_task(asyncio.to_thread(reached.wait, COLD_SEND_SECONDS))
+    await asyncio.wait({turn, arrival}, return_when=asyncio.FIRST_COMPLETED)
+    arrived = reached.is_set()
+    reached.set()  # Frees the waiting thread when the send ended first.
+    await arrival
+    if arrived:
+        return turn
+    ended = "still running"
+    if turn.done():
+        [ended] = await asyncio.gather(turn, return_exceptions=True)
+        if isinstance(ended, KeyError):  # It ended before this wait began.
+            ended = await case.service.query_command(receipt.command_id)
+    pytest.fail(f"{missed}; the send: {ended!r} {getattr(ended, 'reason', '')}")
+
+
 async def _native_hydrate(case, conversation_id, **kwargs):
     tree = await load_console_conversation_tree(case.app, conversation_id)
     settings = hydrate_console_generation_settings(
@@ -390,8 +420,8 @@ async def test_terminal_presentation_cleanup_preserves_adopted_native_turn(
                 )
                 submitted = await case.service.submit_command(ticket["ticket"], payload)
                 assert submitted.state == "pending"
-                assert await asyncio.to_thread(provider_entered.wait, 5), (
-                    "Native provider did not enter"
+                turn = await _send_reaches(
+                    case, submitted, provider_entered, "Native provider did not enter"
                 )
             if fault == "supersede":
                 current[0] = False
@@ -417,12 +447,11 @@ async def test_terminal_presentation_cleanup_preserves_adopted_native_turn(
             release_provider.set()
             await asyncio.gather(terminal, return_exceptions=True)
         if shared:
-            async with asyncio.timeout(5):
-                while not any(
-                    "shared accepted turn survives" in str(m.content)
-                    for m in store.messages_for_session(opened.id)
-                ):
-                    await asyncio.sleep(0.01)
+            await asyncio.wait_for(turn, COLD_SEND_SECONDS)
+            assert any(
+                "shared accepted turn survives" in str(m.content)
+                for m in store.messages_for_session(opened.id)
+            )
             assert store.active_session_id == prior.id
 
 
@@ -736,7 +765,7 @@ async def test_durable_first_send_bridge_preserves_original_live_target(
         assert sent.state == "pending"
         phone = None
         try:
-            assert await asyncio.to_thread(committed.wait, 5)
+            turn = await _send_reaches(case, sent, committed, "Send did not commit")
             phone = asyncio.create_task(
                 case.app.console_runtime.open_remote_conversation(ids[0])
             )
@@ -758,16 +787,15 @@ async def test_durable_first_send_bridge_preserves_original_live_target(
         finally:
             release.set()
             if phone is not None:
-                opened = await asyncio.wait_for(phone, 5)
+                opened = await asyncio.wait_for(phone, COLD_SEND_SECONDS)
         assert opened is live
         assert live.id != live.persisted_conversation_id == ids[0]
         assert len(store.sessions()) == 1
-        async with asyncio.timeout(5):
-            while not any(
-                m.content == "durable first Send finished"
-                for m in store.messages_for_session(live.id)
-            ):
-                await asyncio.sleep(0.01)
+        await asyncio.wait_for(turn, COLD_SEND_SECONDS)
+        assert any(
+            m.content == "durable first Send finished"
+            for m in store.messages_for_session(live.id)
+        )
         assert store.active_session_id is None
 
 
@@ -998,3 +1026,353 @@ async def test_character_shared_handle_rejects_changed_owner_identity(field):
         controller._commit_character_conversation_activation(handle)
     assert not await controller._rollback_character_conversation_activation(handle)
     assert store._sessions[session.id] is session
+
+
+def _held_saved_load(conversation_id="saved-two-owners"):
+    """Return a store, a load held after its row exists, and its open call."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    store = ConsoleChatStore()
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def load(operation):
+        session = store.restore_persisted_session(
+            title="Provisional",
+            workspace_id=None,
+            persisted_conversation_id=conversation_id,
+            all_nodes=[],
+            activate=False,
+            _operation=operation,
+        )
+        entered.set()
+        await release.wait()
+        return session
+
+    def open_as(owner):
+        return asyncio.create_task(
+            store.resolve_saved_session(conversation_id, load, cleanup_owner=owner)
+        )
+
+    return store, entered, release, open_as
+
+
+async def _join(store, open_as, owner):
+    """Start one more opener and return once it waits on the shared load."""
+    (operation,) = store._saved_session_operations.values()
+    waiting = operation.waiters
+    task = open_as(owner)
+    async with asyncio.timeout(5):
+        while operation.waiters == waiting:
+            await asyncio.sleep(0.001)
+    return task
+
+
+async def _cancel(task):
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+def _roll_back(store, session, owner):
+    return store.rollback_restored_session(
+        session.id,
+        expected_session=session,
+        prior_active_session_id=None,
+        cleanup_owner=owner,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", ["first_before_join", "first", "second"])
+async def test_cancelled_owner_leaves_the_load_to_the_other_owner(cancelled):
+    store, entered, release, open_as = _held_saved_load()
+    first_owner, second_owner = object(), object()
+    first = open_as(first_owner)
+    await asyncio.wait_for(entered.wait(), 5)
+    if cancelled == "first_before_join":
+        await _cancel(first)
+        second = await _join(store, open_as, second_owner)
+    else:
+        second = await _join(store, open_as, second_owner)
+        await _cancel(first if cancelled == "first" else second)
+    release.set()
+
+    survivor, live, gone = (
+        (first, first_owner, second_owner)
+        if cancelled == "second"
+        else (second, second_owner, first_owner)
+    )
+    opened = await asyncio.wait_for(survivor, 5)
+
+    assert store.sessions() == [opened]
+    assert not _roll_back(store, opened, gone)
+    assert store.sessions() == [opened]
+    # Returning is not publication: the survivor can still undo its own open.
+    assert not store.saved_session_ready(opened)
+    assert _roll_back(store, opened, live)
+    assert not store.sessions() and not store._saved_session_operations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overlap", [False, True])
+async def test_every_owner_cancelled_rolls_the_load_back(overlap):
+    store, entered, release, open_as = _held_saved_load()
+    first = open_as(object())
+    await asyncio.wait_for(entered.wait(), 5)
+    if not overlap:
+        await _cancel(first)
+    second = await _join(store, open_as, object())
+    (operation,) = store._saved_session_operations.values()
+    if overlap:
+        await _cancel(first)
+    await _cancel(second)
+    assert store.sessions()  # The store's own load is still running.
+    load = operation.task
+    release.set()
+    await asyncio.wait_for(load, 5)
+
+    assert not store.sessions() and not store._saved_session_operations
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_commits", [False, True])
+async def test_live_owner_failure_keeps_the_other_owners_session(second_commits):
+    store, entered, release, open_as = _held_saved_load()
+    first_owner, second_owner = object(), object()
+    first = open_as(first_owner)
+    await asyncio.wait_for(entered.wait(), 5)
+    second = await _join(store, open_as, second_owner)
+    release.set()
+    opened = await asyncio.wait_for(first, 5)
+    assert await asyncio.wait_for(second, 5) is opened
+
+    if second_commits:
+        store.publish_restored_session(opened, cleanup_owner=second_owner)
+        assert store.saved_session_ready(opened)
+    assert not _roll_back(store, opened, first_owner)
+    assert store.sessions() == [opened]
+    assert _roll_back(store, opened, second_owner) is not second_commits
+    assert store.sessions() == ([opened] if second_commits else [])
+
+
+@pytest.mark.asyncio
+async def test_owner_failing_before_a_joined_phone_wakes_keeps_the_session():
+    """The phone holds no claim, but the finished load is already promised to it."""
+    store, entered, release, open_as = _held_saved_load()
+    owner = object()
+    loader = open_as(object())
+    await asyncio.wait_for(entered.wait(), 5)
+
+    async def fail_on_wake():
+        # Nothing suspends between the wake-up and this failure.
+        session = await store.resolve_saved_session(
+            "saved-two-owners", cleanup_owner=owner
+        )
+        return _roll_back(store, session, owner)
+
+    await _cancel(loader)
+    failing = asyncio.create_task(fail_on_wake())
+    (operation,) = store._saved_session_operations.values()
+    async with asyncio.timeout(5):
+        while not operation.waiters:
+            await asyncio.sleep(0.001)
+    phone = await _join(store, open_as, None)
+    release.set()
+
+    assert await asyncio.wait_for(failing, 5) is False
+    opened = await asyncio.wait_for(phone, 5)
+    assert store.sessions() == [opened]
+    assert store.saved_session_ready(opened)
+
+
+@pytest.mark.asyncio
+async def test_owner_joining_an_ownerless_load_gains_no_cleanup_custody():
+    store, entered, release, open_as = _held_saved_load()
+    phone = open_as(None)
+    await asyncio.wait_for(entered.wait(), 5)
+    owner = object()
+    terminal = await _join(store, open_as, owner)
+    await _cancel(terminal)
+    release.set()
+    opened = await asyncio.wait_for(phone, 5)
+
+    assert store.saved_session_ready(opened)
+    assert not _roll_back(store, opened, owner)
+    assert store.sessions() == [opened]
+
+
+@pytest.mark.asyncio
+async def test_character_open_cancelled_after_joining_releases_its_custody():
+    """The joined row must not outlive every opener as an unpublished orphan."""
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        LocalCharacterConversationTarget,
+        ResolvedLocalCharacterKey,
+    )
+    from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
+
+    store, entered, release, open_as = _held_saved_load()
+    first = open_as(object())
+    await asyncio.wait_for(entered.wait(), 5)
+    await _cancel(first)
+    presenting = asyncio.Event()
+
+    async def open_joined(conversation_id, *, restore_cleanup_owner=None):
+        release.set()
+        await store.resolve_saved_session(
+            conversation_id, cleanup_owner=restore_cleanup_owner
+        )
+        presenting.set()
+        await asyncio.Event().wait()
+
+    controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
+    controller._chat_store_accessor = lambda: store
+    controller.open_console_workspace_conversation = open_joined
+    opening = asyncio.create_task(
+        controller._open_character_conversation_activation(
+            LocalCharacterConversationTarget(
+                ResolvedLocalCharacterKey("authority-A", 7), "saved-two-owners"
+            )
+        )
+    )
+    await asyncio.wait_for(presenting.wait(), 5)
+    assert store.sessions()
+    await _cancel(opening)
+
+    assert not store.sessions() and not store._saved_session_operations
+
+
+@pytest.mark.asyncio
+async def test_character_open_survives_the_cancelled_console_resume_it_joined(
+    shared_mobile_case, monkeypatch
+):
+    """Roleplay cancels a still-loading Console resume, then opens the same chat."""
+    from tldw_chatbook.Chat.console_launch_wake import _ensure_launch_runtime
+    from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
+
+    case = shared_mobile_case
+    controller = _ensure_launch_runtime(case.app)
+    store = controller.store
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = store.hydrate_session_library_policy
+
+    async def policy(identity):
+        entered.set()
+        await release.wait()
+        await original(identity)
+
+    monkeypatch.setattr(store, "hydrate_session_library_policy", policy)
+    presented = []
+
+    async def prepare(_screen, target_store, session_id):
+        presented.append(any(s.id == session_id for s in target_store.sessions()))
+
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Console_Modules.conversation_token_preparation.prepare_conversation_tokens",
+        prepare,
+    )
+
+    async def nothing(*args, **kwargs):
+        pass
+
+    notices = []
+    host = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            notify=lambda text, **kwargs: notices.append(text),
+            chachanotes_db=case.app.chachanotes_db,
+            local_chat_conversation_service=(case.app.local_chat_conversation_service),
+            chat_conversation_scope_service=getattr(
+                case.app, "chat_conversation_scope_service", None
+            ),
+        ),
+        _screen=SimpleNamespace(
+            _session=SimpleNamespace(
+                conversation_activation_window=contextlib.nullcontext
+            )
+        ),
+        _console_chat_store=store,
+        _ensure_console_chat_store=lambda: store,
+        _ensure_chat_controller_fn=lambda: controller,
+        _begin_manual_read_visit=None,
+        _complete_manual_read_visit=None,
+        _capture_console_draft_switch_snapshot=lambda: None,
+        _console_session_settings_for_resume=lambda row: (
+            hydrate_console_generation_settings(case.app.app_config, row)
+        ),
+        _restore_console_session_after_failed_open=nothing,
+        _bind_composer_after_switch=lambda: None,
+        _set_active_workspace_for_console_session=lambda session_id: None,
+        _refresh_console_effective_scope_and_sync=nothing,
+        _sync_console_chat_core_state=lambda: None,
+        _sync_native_console_chat_ui_fn=lambda: None,
+        _sync_temporary_chip_fn=lambda: None,
+        _focus_composer_if_needed_fn=lambda **kwargs: None,
+        _refresh_console_conversation_browser_after_selection=nothing,
+    )
+    host._console_session_id_for_workspace_conversation = lambda target: (
+        ConsoleWorkspaceController._console_session_id_for_workspace_conversation(
+            host, target
+        )
+    )
+    resume = asyncio.create_task(
+        ConsoleWorkspaceController._resume_console_workspace_conversation(
+            host, case.conversation_id
+        )
+    )
+    await asyncio.wait_for(entered.wait(), 5)
+    await _cancel(resume)
+
+    owner = object()
+    (operation,) = store._saved_session_operations.values()
+    opening = asyncio.create_task(
+        ConsoleWorkspaceController.open_console_workspace_conversation(
+            host, case.conversation_id, restore_cleanup_owner=owner
+        )
+    )
+    async with asyncio.timeout(5):
+        while not operation.waiters:
+            await asyncio.sleep(0.001)
+    release.set()
+
+    assert await asyncio.wait_for(opening, 10) is True, notices
+    assert presented == [True] and not notices
+    (session,) = store.sessions()
+    assert store.active_session_id == session.id
+    store.publish_restored_session(session, cleanup_owner=owner)
+    assert store.saved_session_ready(session)
+
+
+@pytest.mark.asyncio
+async def test_buddy_restore_cancelled_before_publication_releases_its_custody(
+    shared_mobile_case, monkeypatch
+):
+    from tldw_chatbook.Chat.console_launch_wake import _ensure_launch_runtime
+    from tldw_chatbook.Persona_Buddy.interaction import BuddyBinding
+    from tldw_chatbook.UI.Navigation.buddy_conversation import (
+        BuddyConversationCoordinator,
+    )
+
+    case = shared_mobile_case
+    store = _ensure_launch_runtime(case.app).store
+    buddy = BuddyConversationCoordinator(case.app)
+    final_check = asyncio.Event()
+
+    async def available(_conversation_id):
+        if store.sessions():  # Only the check after the load finds the row.
+            final_check.set()
+            await asyncio.Event().wait()
+        return True
+
+    monkeypatch.setattr(buddy, "_read_saved_availability", available)
+    restoring = asyncio.create_task(
+        buddy._restore_saved(
+            BuddyBinding(
+                "conversation",
+                case.conversation_id,
+                conversation_id=case.conversation_id,
+            )
+        )
+    )
+    await asyncio.wait_for(final_check.wait(), 10)
+    await _cancel(restoring)
+
+    assert not store.sessions() and not store._saved_session_operations
