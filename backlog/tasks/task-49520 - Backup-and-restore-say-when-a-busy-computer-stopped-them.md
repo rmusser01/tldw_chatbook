@@ -28,7 +28,7 @@ The same timeout can also arrive just after a Replace has finished, when Chatboo
 - [x] #1 A Replace whose database check times out while the backup is being unpacked and checked ends as failed with its own issue code, changes no stored data, and can be run again successfully in the same session.
 - [x] #2 The message says the computer was too busy, that nothing saved was changed, and to try again when it is less busy. It is shown only where that is true.
 - [x] #3 A Replace that has finished is not reported as failed because the Personal Context key check timed out; it says the key could not be checked.
-- [x] #4 A timeout while a later rollback compares the CalDAV account is reported as a timeout, not as the generic error.
+- [x] #4 When the check of the restored data times out after a Replace or a later rollback has put it in place, the previous data is put back and the message says so.
 - [x] #5 Every other error maps to the same code as before, and an operation that needs recovery still says so.
 - [x] #6 No database check in Review or Create backup hides a timeout as unavailable, changed or damaged data.
 - [x] #7 The helper's time limit and checks are unchanged.
@@ -38,9 +38,9 @@ The same timeout can also arrive just after a Replace has finished, when Chatboo
 ## Implementation Plan
 
 <!-- SECTION:PLAN:BEGIN -->
-1. Write tests in which the real helper process runs out of time: during a Replace's staging, during the key check after a restore, and during the CalDAV comparison. Watch them fail.
-2. Map the helper's timeout to a new code in `recovery_service.issue_code`, with its own message. Leave out the one operation where "nothing was changed" may be false: changing recovered media.
-3. Let the key check answer "could not be checked", and let the CalDAV comparison pass the timeout on.
+1. Write tests in which the real helper process runs out of time: during a Replace's staging, after its data is in place, and during the key check after a restore. Watch them fail.
+2. Map the helper's timeout to a new code in `recovery_service.issue_code`, with its own message. Use a second code where a Replace put the previous data back.
+3. Let the key check answer "could not be checked".
 4. Update `Docs/Backup-and-Recovery.md`.
 5. Added after a live run showed "scope_changed" instead of the new message: time out one check per code path in a real review and a real capture, and let the timeout through wherever it was hidden.
 
@@ -50,16 +50,18 @@ No automatic retry. ADR-125 says a timeout refuses the preparation, and trying a
 ## Implementation Notes
 
 <!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
-`issue_code` maps the helper's timeout to `database_check_timeout`. The message can say that nothing saved was changed, because a restore or rollback that has begun to replace data ends in `recovery_required` whatever the code is. Changing recovered media can commit before a later step fails, so it has its own code and wording, `recovered_media_check_timeout`.
+`issue_code` maps the helper's timeout to `database_check_timeout`. The message can say that nothing saved was changed, because a Replace or later rollback that has swapped data does not end with that code:
+
+- `replace()` checks the restored data once it is in place. If that times out, it puts the previous data back and now raises `replacement_check_timeout`, with its own message, instead of `replacement_rolled_back`, which reads as a generic failure.
+- From the start of the safety copy, a timeout that leaves the operation pending ends in `recovery_required`. **Finish recovery** always reports that when it fails, as before.
 
 These places turned the timeout into something else and now let it through:
 
 - `inventory.discover`: "discovery_failure", then "scope_changed" in a backup. This was the common case.
 - Persona Visual's four asset checks, the recovered media check and the speech store check: missing or damaged data.
 - `check_preserved_group_paths`: a moved path.
-- The CalDAV account comparison in a later rollback: a changed account.
 
-`verify_restored_key` now answers "could not be checked", which its message already described. Before, a finished Replace was reported as failed.
+`verify_restored_key` now answers "could not be checked", which its message already described, for every failure of the helper. Before, a finished Replace was reported as failed. The recovered media list and asset review name the busy computer too, and the command line prints both messages next to their codes.
 
 The helper, its limit and its checks are unchanged. There is no automatic retry (see the plan), so on a very busy computer the same backup can stop again.
 

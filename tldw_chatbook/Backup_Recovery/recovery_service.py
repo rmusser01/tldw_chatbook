@@ -217,14 +217,14 @@ _ISSUE_MESSAGES = {
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
     # TASK-49520: the private SQLite helper ran out of time on a loaded computer.
     "database_check_timeout": (
-        "The computer was too busy: checking a database took too long, so Chatbook "
+        "The computer was too busy: checking a database took too long, so this was "
         "stopped. Nothing you have saved was changed. Try again when the computer "
         "is less busy."
     ),
-    "recovered_media_check_timeout": (
-        "The computer was too busy: checking the recovered media database took too "
-        "long, so Chatbook stopped. When the computer is less busy, list recovered "
-        "media again to see its current state, then try again."
+    "replacement_check_timeout": (
+        "The computer was too busy: checking the restored data took too long, so "
+        "Chatbook put your previous data back. When the computer is less busy, "
+        "review it again and start again."
     ),
     # TASK-43700: the app refused to pause; the line above names what it is.
     "needs_user_save_discard": "Chatbook cannot pause while work may be unsaved. Save or discard it, or close any open dialog, then try again.",
@@ -416,6 +416,10 @@ def _retention_installs_keys(candidate, plan) -> bool:
         return False
 
 
+#: TASK-49520: the command line prints these in words, not only as a code.
+BUSY_COMPUTER_CODES = ("database_check_timeout", "replacement_check_timeout")
+
+
 def issue_message(code: str) -> str:
     """Explain bounded local failures without rendering arbitrary exception text."""
     if code == "password_required":
@@ -452,14 +456,10 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
     if isinstance(error, AdmissionTimeout):
         return "admission_timeout"
     if isinstance(error, HelperTimeoutError):
-        # TASK-49520. "Nothing was changed" holds because a restore or rollback that
-        # began to replace data ends in recovery_required, whatever this returns.
-        # Only a recovered media change can commit first.
-        return (
-            "recovered_media_check_timeout"
-            if kind == "recovered_media"
-            else "database_check_timeout"
-        )
+        # TASK-49520. "Nothing was changed" holds: once a Replace or later rollback
+        # has swapped data, replace() puts it back and raises
+        # replacement_check_timeout, or the operation ends in recovery_required.
+        return "database_check_timeout"
     if type(error) is RecoveryRequired and error.args in (
         ("needs_user_save_discard",),
         ("speech_model_in_use",),

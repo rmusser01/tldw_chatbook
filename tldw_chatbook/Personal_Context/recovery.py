@@ -588,7 +588,6 @@ def verify_restored_key(path: Path) -> str | None:
     the database stays in place and Personal Context is locked.
     """
     from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
-    from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 
     from .repository_keys import profile_key_authenticates
 
@@ -614,7 +613,8 @@ def verify_restored_key(path: Path) -> str | None:
                 if value is None
                 else profile_key_authenticates(connection, account, value)
             )
-    except (OSError, ValueError, sqlite3.Error, HelperTimeoutError):
+    # RuntimeError: the database helper ran out of time or failed (TASK-49520).
+    except (OSError, ValueError, sqlite3.Error, RuntimeError):
         return KEY_CHECK_UNAVAILABLE
     if verdict is None:
         return KEY_CHECK_UNAVAILABLE  # could not tell: keep the entry

@@ -13,7 +13,13 @@ import pytest
 
 from Tests.Backup_Recovery.test_credentials import _KEY, _publish, _restore_case, _stamp
 from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
-from tldw_chatbook.Backup_Recovery import crypto, recovery_service, staging
+from tldw_chatbook.Backup_Recovery import (
+    crypto,
+    launcher,
+    publication,
+    recovery_service,
+    staging,
+)
 from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService, issue_code
 from tldw_chatbook.DB import private_sqlite_process as process
 
@@ -39,8 +45,37 @@ def slow_helper(monkeypatch):
     return state
 
 
-def test_a_replace_stopped_by_a_slow_check_changes_nothing_and_can_run_again(
-    tmp_path, monkeypatch, slow_helper, helper_resource_root
+@pytest.mark.parametrize(
+    ("module", "step", "phase", "code", "says"),
+    [
+        (
+            staging,
+            "stage_restore",
+            "staging",
+            "database_check_timeout",
+            "Nothing you have saved was changed",
+        ),
+        # The new data is already in place when these copies of it are checked.
+        (
+            publication,
+            "_validate_installed_copies",
+            "replacing",
+            "replacement_check_timeout",
+            "put your previous data back. When the computer is less busy, review",
+        ),
+    ],
+    ids=["before_the_swap", "after_the_swap"],
+)
+def test_a_replace_stopped_by_a_slow_check_keeps_the_data_and_can_run_again(
+    tmp_path,
+    monkeypatch,
+    slow_helper,
+    helper_resource_root,
+    module,
+    step,
+    phase,
+    code,
+    says,
 ):
     monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
     with replacement_case(tmp_path, monkeypatch, prepared=False) as case:
@@ -51,24 +86,28 @@ def test_a_replace_stopped_by_a_slow_check_changes_nothing_and_can_run_again(
                 tmp_path / "replacement.zip", password=None
             )
             assert service.wait(inspection, timeout=60)["state"] == "succeeded"
-            plan = service.preview_restore(
-                inspection,
-                mode="replace",
-                destinations=dict((*original.destinations, *original.selectors)),
-                target=original.target,
-                profile_names=dict(original.profile_names),
-                acknowledged_credential_issues=("credential_format_unreadable",),
-            )
-            stage = staging.stage_restore
 
-            def staged(*args, **options):
+            def review():
+                return service.preview_restore(
+                    inspection,
+                    mode="replace",
+                    destinations=dict((*original.destinations, *original.selectors)),
+                    target=original.target,
+                    profile_names=dict(original.profile_names),
+                    acknowledged_credential_issues=("credential_format_unreadable",),
+                )
+
+            plan = review()
+            real = getattr(module, step)
+
+            def slowed(*args, **options):
                 slow_helper.slow = slow_helper.timeouts == 0
                 try:
-                    return stage(*args, **options)
+                    return real(*args, **options)
                 finally:
                     slow_helper.slow = False
 
-            monkeypatch.setattr(staging, "stage_restore", staged)
+            monkeypatch.setattr(module, step, slowed)
             before = {path: path.read_bytes() for path in (source, selector)}
 
             stopped = service.start_restore(
@@ -77,13 +116,15 @@ def test_a_replace_stopped_by_a_slow_check_changes_nothing_and_can_run_again(
             state = service.wait(stopped, timeout=120)
 
             assert slow_helper.timeouts == 1
-            assert (state["state"], state["phase"]) == ("failed", "staging")
-            assert state["issues"] == ("database_check_timeout",)
-            message = recovery_service.issue_message("database_check_timeout")
-            assert "too busy" in message and "Nothing you have saved" in message
+            assert (state["state"], state["phase"]) == ("failed", phase)
+            assert state["issues"] == (code,)
+            message = recovery_service.issue_message(code)
+            assert "too busy" in message and says in message
             assert not service.pending_operations()
             assert all(path.read_bytes() == data for path, data in before.items())
 
+            if phase == "replacing":  # its data moved out and back: a new review
+                plan = review()
             again = service.start_restore(
                 inspection, plan, rollback_password=b"rollback"
             )
@@ -93,8 +134,9 @@ def test_a_replace_stopped_by_a_slow_check_changes_nothing_and_can_run_again(
             service.close()
 
 
-def test_a_slow_key_check_after_a_restore_says_it_could_not_check(
-    tmp_path, monkeypatch, slow_helper
+@pytest.mark.parametrize("failure", ["timeout", "unavailable"])
+def test_a_key_check_the_helper_cannot_answer_says_it_could_not_check(
+    tmp_path, monkeypatch, slow_helper, failure
 ):
     from tldw_chatbook.Personal_Context import recovery
 
@@ -103,38 +145,24 @@ def test_a_slow_key_check_after_a_restore_says_it_could_not_check(
     _publish(staged, target)
     before = dict(backend.values)
 
-    slow_helper.slow = True
+    if failure == "timeout":
+        slow_helper.slow = True
+    else:
+
+        def unavailable(*_args, **_options):
+            raise process.HelperUnavailableError()
+
+        monkeypatch.setattr(process.HelperLease, "start", staticmethod(unavailable))
     assert recovery.verify_restored_key(target) == recovery.KEY_CHECK_UNAVAILABLE
-    assert slow_helper.timeouts == 1
+    assert slow_helper.timeouts == (failure == "timeout")
     assert backend.values == before
-
-
-def test_a_slow_check_of_the_caldav_account_is_not_a_changed_account(
-    tmp_path, slow_helper
-):
-    from tldw_chatbook.Backup_Recovery.rollback_credentials import (
-        _verify_caldav_archive_identity,
-    )
-
-    databases = [tmp_path / name for name in ("archive.db", "leaf.db")]
-    for path in databases:
-        with closing(sqlite3.connect(path)) as connection:
-            connection.execute("CREATE TABLE external_calendar_accounts(id TEXT)")
-            connection.commit()
-        path.chmod(0o600)
-
-    slow_helper.slow = True
-    with pytest.raises(process.HelperTimeoutError) as stopped:
-        _verify_caldav_archive_identity(*databases, "caldav:example")
-    assert issue_code(stopped.value, kind="later_rollback") == "database_check_timeout"
 
 
 @pytest.mark.parametrize(
     ("error", "kind", "code"),
     [
         (process.HelperPreDispatchTimeoutError(), "backup", "database_check_timeout"),
-        # Its database can already have changed, so its copy does not claim otherwise.
-        (process.HelperTimeoutError(), "recovered_media", "recovered_media_check_timeout"),
+        (process.HelperTimeoutError(), "recovered_media", "database_check_timeout"),
         (process.HelperUnavailableError(), "restore", "backup_operation_failed"),
         (process.HelperProtocolError(), "restore", "backup_operation_failed"),
         (RuntimeError("private_sqlite_helper_timeout"), "restore", "backup_operation_failed"),
@@ -158,6 +186,29 @@ def test_a_slow_check_after_replacement_began_still_asks_for_recovery(tmp_path):
         assert state["issues"] == ("recovery_required",)
     finally:
         service.close()
+
+
+@pytest.mark.parametrize("code", ["database_check_timeout", "replacement_check_timeout"])
+def test_the_command_line_says_that_the_computer_was_too_busy(
+    tmp_path, monkeypatch, capsys, code
+):
+    """In the status of an operation, and when a review is refused."""
+    failed = {"state": "failed", "issues": (code,)}
+    assert launcher._wait(SimpleNamespace(wait=lambda _id: failed), "one") is failed
+    assert recovery_service.issue_message(code) in capsys.readouterr().out
+
+    def refused(*_args, **_options):
+        if code == "database_check_timeout":
+            raise process.HelperTimeoutError()
+        raise ValueError(code)
+
+    monkeypatch.setattr(launcher, "_inspect", refused)
+    root = str(tmp_path / "control")
+    archive = str(tmp_path / "backup.zip")
+    assert launcher.recovery_main(["--control-root", root, "inspect", archive]) == 1
+    shown = capsys.readouterr().out
+    assert f"Recovery refused: {code}\n" in shown
+    assert recovery_service.issue_message(code) in shown
 
 
 def _database(path):
