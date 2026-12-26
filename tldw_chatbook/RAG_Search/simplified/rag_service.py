@@ -2354,7 +2354,7 @@ class RAGService:
 
         path = self._resolve_chachanotes_db_path()
         if path is None:
-            return set()
+            return ids
         try:
             with closing(self._connect_chacha_readonly(path)) as conn:
                 conn.execute("BEGIN")
@@ -2365,12 +2365,9 @@ class RAGService:
                 scope = conn.execute(
                     "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='note_sync_purge_scopes'"
                 ).fetchone()
-                if (
-                    not scope
-                    or not conn.execute(
-                        "SELECT 1 FROM note_sync_purge_scopes LIMIT 1"
-                    ).fetchone()
-                ):
+                if not scope or not conn.execute(
+                    "SELECT 1 FROM note_sync_purge_scopes LIMIT 1"
+                ).fetchone():
                     return ids
                 return {
                     row[0]
@@ -2379,7 +2376,8 @@ class RAGService:
                         (json.dumps(sorted(ids)),),
                     )
                 }
-        except (sqlite3.Error, ValueError, OSError):
+        except (sqlite3.Error, ValueError, OSError) as exc:
+            logger.warning("Failed to verify readable note IDs (error_type={})", type(exc).__name__)
             return set()
 
     def _chacha_fts_rows(

@@ -52,6 +52,22 @@ from .config import validate_chroma_persist_directory
 MIN_SYSTEM_MEMORY_MB = 500  # Minimum system memory to avoid pressure
 MEMORY_PRESSURE_REDUCTION = 0.2  # Fraction to reduce on memory pressure
 
+
+def _get_cached_process_memory_mb(memory_cache: Dict[str, Any]) -> float:
+    """Return process RSS in MB using a short TTL cache to reduce psutil overhead."""
+    current_time = time.time()
+    if (
+        memory_cache["value"] is not None
+        and current_time - memory_cache["timestamp"] < memory_cache["ttl"]
+    ):
+        return memory_cache["value"]
+
+    process = psutil.Process()
+    memory_mb = process.memory_info().rss / (1024 * 1024)
+    memory_cache["value"] = memory_mb
+    memory_cache["timestamp"] = current_time
+    return memory_mb
+
 #: Maximum document ids per ``$in`` where-delete in
 #: ``ChromaVectorStore.delete_documents``. Chroma's where-delete is a linear
 #: metadata scan over the collection, so N changed documents cost N scans
@@ -280,32 +296,13 @@ class ChromaVectorStore:
             "ttl": 5.0,  # Cache for 5 seconds
         }
 
-    def _get_cached_memory_info(self):
-        """
-        Get memory info with caching to reduce psutil overhead.
+    def _get_cached_memory_info(self) -> float:
+        """Get memory info with caching to reduce psutil overhead.
 
         Returns:
             Memory usage in MB
         """
-        current_time = time.time()
-
-        # Check if cache is valid
-        if (
-            self._memory_cache["value"] is not None
-            and current_time - self._memory_cache["timestamp"]
-            < self._memory_cache["ttl"]
-        ):
-            return self._memory_cache["value"]
-
-        # Get fresh memory info
-        process = psutil.Process()
-        memory_mb = process.memory_info().rss / (1024 * 1024)
-
-        # Update cache
-        self._memory_cache["value"] = memory_mb
-        self._memory_cache["timestamp"] = current_time
-
-        return memory_mb
+        return _get_cached_process_memory_mb(self._memory_cache)
 
     @property
     @store_operation
@@ -1116,6 +1113,11 @@ class InMemoryVectorStore:
         # Memory monitoring
         self._last_memory_check = time.time()
         self._memory_check_interval = 10.0  # Check every 10 seconds
+        self._memory_cache = {
+            "value": None,
+            "timestamp": 0,
+            "ttl": 5.0,  # Cache for 5 seconds
+        }
 
         # Track embedding dimension
         self._embedding_dim: Optional[int] = None
@@ -1124,6 +1126,14 @@ class InMemoryVectorStore:
             f"InMemoryVectorStore initialized with max_documents={max_documents}, "
             f"max_collections={max_collections}, memory_threshold_mb={memory_threshold_mb}"
         )
+
+    def _get_cached_memory_info(self) -> float:
+        """Get memory info with caching to reduce psutil overhead.
+
+        Returns:
+            Memory usage in MB
+        """
+        return _get_cached_process_memory_mb(self._memory_cache)
 
     def _check_memory_pressure(self) -> bool:
         """

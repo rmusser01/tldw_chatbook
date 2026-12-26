@@ -8740,6 +8740,10 @@ def _resolve_user_data_dir() -> Path:
     configured_data_dir = get_cli_setting("paths", "data_dir", None)
     if configured_data_dir is None:
         configured_data_dir = get_cli_setting("Paths", "data_dir", None)
+    if not configured_data_dir:
+        configured_data_dir = profile_paths.custom_user_db_base_dir(
+            get_cli_setting("database", "USER_DB_BASE_DIR", None)
+        )
     with ExitStack() as stack:
         if configured_data_dir:
             base_data_dir = lexical_path(configured_data_dir)

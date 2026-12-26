@@ -2767,6 +2767,10 @@ def run_web_server(
         logger.error("Install with: pip install tldw_chatbook[web]")
         sys.exit(1)
 
+    if not coerce_bool_setting(get_cli_setting("web_server", "enabled", True), True):
+        logger.error("Web server is disabled in configuration ([web_server] enabled = false).")
+        sys.exit(1)
+
     from tldw_chatbook.Chat.console_semantic_revision import install_semantic_coordination
     from tldw_chatbook.Sync_Interop.chat_sync_source import install_chat_sync_hashing
     from tldw_chatbook.DB.transaction_observer import install_safe_capture_trimmer

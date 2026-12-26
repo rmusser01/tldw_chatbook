@@ -1857,7 +1857,7 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "computes a cache path (Dreams/cycle_service.py _pc_distillate_cache_path)"),
     ("Dreams/cycle_service.py", "run_cycle", "interest_profile.snapshot"): (
         OTHER_STORE_OUT_OF_SCOPE, "reads the Dreams DB, another finite-worker store; TASK-34100.16.1.5.5 wraps it (Dreams/cycle_service.py run_cycle)"),
-    ("MCP/tools.py", "MCPTools.chat_with_character", "chat_with_provider"): (
+    ("MCP/tools.py", "MCPTools.chat_with_character", "chat_api_call"): (
         NO_STORE_HANDLE, "calls a chat provider (MCP/tools.py chat_with_character)"),
     ("Media/media_reading_scope_service.py", "MediaReadingScopeService._call_local_leaf", "fn"): (
         NO_STORE_HANDLE, "runs only when the service is not the local MediaDatabase reader; the local branch above it is wrapped (Media/media_reading_scope_service.py _call_local_leaf)"),

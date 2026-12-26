@@ -361,6 +361,50 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     return build_launch_parser()
 
 
+def _run_startup_migrations_and_metrics() -> None:
+    """Run pending config migration and opt-in metrics initialization once at boot."""
+    # TASK-26040: persist any pending forward config migration once at boot.
+    # No lock and no file read unless the load above found a migration that
+    # changes more than the version stamp (review r18-rev1).
+    try:
+        from tldw_chatbook.config import migrate_config_file_if_needed
+
+        migrate_config_file_if_needed()
+    except Exception as e_cfg_migrate:
+        logging.error(
+            f"Config schema migration failed; the original file was left "
+            f"untouched: {e_cfg_migrate}",
+            exc_info=True,
+        )
+
+    # --- Initialize Metrics Systems ---
+    # Initialize Prometheus metrics server
+    try:
+        # Opt-in only: init_metrics_server checks [metrics] enabled before it
+        # binds anything, and resolves port/bind address itself (TASK-25914).
+        # It previously read METRICS_PORT here with a "8000" fallback, which
+        # meant the env default silently overrode a configured port.
+        init_metrics_server()
+    except Exception as exc:
+        loguru_logger.warning(
+            "Prometheus metrics initialization failed (exception_type={}).",
+            type(exc).__name__,
+        )
+        # Continue without metrics server - metrics are still collected
+
+    # Initialize OpenTelemetry metrics
+    try:
+        # Initialize OpenTelemetry for advanced metrics collection
+        # This complements the existing Prometheus metrics
+        init_otel_metrics()
+    except Exception as exc:
+        loguru_logger.warning(
+            "OpenTelemetry metrics initialization failed (exception_type={}).",
+            type(exc).__name__,
+        )
+        # Continue without OpenTelemetry - the app still has Prometheus metrics
+
+
 # --- Main execution block ---
 def _run_module_main() -> None:
     # Record the launch directory first, before anything can chdir -- the
@@ -399,45 +443,7 @@ def _run_module_main() -> None:
             exc_info=True,
         )
 
-    # TASK-26040: persist any pending forward config migration once at boot.
-    # No lock and no file read unless the load above found a migration that
-    # changes more than the version stamp (review r18-rev1).
-    try:
-        from tldw_chatbook.config import migrate_config_file_if_needed
-        migrate_config_file_if_needed()
-    except Exception as e_cfg_migrate:
-        logging.error(
-            f"Config schema migration failed; the original file was left "
-            f"untouched: {e_cfg_migrate}",
-            exc_info=True,
-        )
-
-    # --- Initialize Metrics Systems ---
-    # Initialize Prometheus metrics server
-    try:
-        # Opt-in only: init_metrics_server checks [metrics] enabled before it
-        # binds anything, and resolves port/bind address itself (TASK-25914).
-        # It previously read METRICS_PORT here with a "8000" fallback, which
-        # meant the env default silently overrode a configured port.
-        init_metrics_server()
-    except Exception as exc:
-        loguru_logger.warning(
-            "Prometheus metrics initialization failed (exception_type={}).",
-            type(exc).__name__,
-        )
-        # Continue without metrics server - metrics are still collected
-
-    # Initialize OpenTelemetry metrics
-    try:
-        # Initialize OpenTelemetry for advanced metrics collection
-        # This complements the existing Prometheus metrics
-        init_otel_metrics()
-    except Exception as exc:
-        loguru_logger.warning(
-            "OpenTelemetry metrics initialization failed (exception_type={}).",
-            type(exc).__name__,
-        )
-        # Continue without OpenTelemetry - the app still has Prometheus metrics
+    _run_startup_migrations_and_metrics()
 
     # --- Emoji Check ---
     emoji_is_supported = supports_emoji()  # Call it once
@@ -608,9 +614,9 @@ def get_app() -> TldwCli:
 
 
 def main_cli_runner() -> object:
-    """Entry point for the tldw-chatbook command.
+    """Entry point for the tldw-cli command.
 
-    This function is referenced in pyproject.toml as the entry point for the tldw-chatbook command.
+    This function is referenced in pyproject.toml as the entry point for the tldw-cli command.
     It initializes logging early and then runs the TldwCli app.
 
     Returns:
@@ -676,6 +682,8 @@ def main_cli_runner() -> object:
             f"Could not ensure creation of effective config file: {e_cfg_main}",
             exc_info=True,
         )
+
+    _run_startup_migrations_and_metrics()
 
     # --- Emoji Check ---
     emoji_is_supported = supports_emoji()  # Call it once
