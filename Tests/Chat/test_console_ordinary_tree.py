@@ -20,9 +20,10 @@ from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bo
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
 #: How long a test waits for its own pytest child. The child bounds each step
-#: itself (``until``), so this only has to outlast its cold start: 7 s of CPU
-#: took over 35 s on a machine at load 60-110. Under the 300 s test timeout.
-PEER_SECONDS = 240
+#: itself (``until``), so this only has to outlast its cold start: 8-12 s of CPU
+#: took up to 74 s on a machine at load 70. Well under the 300 s test timeout, so
+#: that a hang still reports the child's output.
+PEER_SECONDS = 180
 
 
 @pytest.fixture

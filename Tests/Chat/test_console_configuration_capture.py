@@ -222,7 +222,7 @@ def test_shared_producer_captures_complete_detached_snapshot(
     review_calls, skill_calls, character_calls, policy_calls = [], [], [], []
 
     # 11d71e5db5 (TASK-39147): a capture reads folders only from the stock
-    # consent service, and only as metadata; it starts no initialization.
+    # consent service.
     monkeypatch.setenv("TLDW_CHANGE_REVIEW_ENABLED", "true")
     reviews = LocalWorkspaceRegistryService(WorkspaceDB(tmp_path / "reviews.db"))
     release_pending = threading.Event()
@@ -461,9 +461,9 @@ def test_shared_producer_captures_complete_detached_snapshot(
     assert character_calls == [("character", 7)] * 3
 
     # Both folders that become ready later stay out of the frozen snapshot.
-    later = bind_folder("later")
+    late_folder = bind_folder("later")
     release_pending.set()
-    until_ready(ready, pending, later)
+    until_ready(ready, pending, late_folder)
     allowed["tags"].append("later")
     plugin["definition_digest"] = "later"
     graph["assets"][0]["id"] = 99

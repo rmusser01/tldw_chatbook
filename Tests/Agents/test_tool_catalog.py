@@ -1,6 +1,8 @@
 # Tests/Agents/test_tool_catalog.py
 """Catalog registry + real builtin tools (no network, no DB)."""
 
+import inspect
+import re
 from dataclasses import FrozenInstanceError
 from pathlib import Path
 
@@ -721,19 +723,21 @@ def test_operation_is_exact_optional_owner_identity(monkeypatch):
 
 
 @pytest.mark.bootstrap_profile
-def test_every_local_tool_operation_has_a_hook_definition(monkeypatch):
+def test_every_local_tool_operation_has_a_hook_definition(monkeypatch, tmp_path):
     """A child run and a hooked call resolve every tool on offer by name.
 
     An operation the local provider declares and the catalog does not know
     ends the run with "tool operation unavailable".
     """
-    from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
+    from tldw_chatbook.Agents import local_tool_provider
     from tldw_chatbook.Tools import external_file_scan
 
     monkeypatch.setattr(
         external_file_scan, "external_file_worker_available", lambda: True
     )
-    provider = LocalToolProvider(workspace_root=Path("."), external_files=object())
+    provider = local_tool_provider.LocalToolProvider(
+        workspace_root=tmp_path, allow_write=True, external_files=object()
+    )
     reg = ToolCatalogRegistry()
     reg.register_provider(provider)
 
@@ -746,3 +750,8 @@ def test_every_local_tool_operation_has_a_hook_definition(monkeypatch):
     assert operations["search_external_files"] == "file.external_search"
     assert operations["read_external_match"] == "file.external_read"
     assert operations["propose_workspace_folder"] == "workspace.pin_folder"
+    # A new operation this provider does not put on offer must be added above.
+    declared = re.findall(
+        r'operation="([a-z_.]+)"', inspect.getsource(local_tool_provider)
+    )
+    assert set(declared) == set(operations.values()) - {None}
