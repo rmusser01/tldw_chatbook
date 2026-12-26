@@ -15,14 +15,19 @@ from tldw_chatbook.Chatbooks.local_chatbook_service import ChatbookRevisionConfl
 from tldw_chatbook.Workspaces.registry_service import DuplicateWorkspace
 
 from .contracts import QualifiedWorkspaceRef, require_capability
+from .copy_adapters import CopyTextArtifact, chatbook_call
+from .copy_service import CopyOwnerActionError
 from .quick_notes import ResearchNoteConflictError, ResearchNoteSaveRequest
+from .workspace_export import (
+    MAX_BUNDLE_CONTENT_BYTES as _MAX_BYTES,
+    MAX_BUNDLE_FILES as _MAX_FILES,
+    MAX_BUNDLE_MANIFEST_BYTES as _MAX_MANIFEST,
+)
 
 
-_MAX_BYTES = 32 * 1024 * 1024
-_MAX_FILES = 1024
 _MEMBER = re.compile(r"items/([1-9][0-9]*)-(note|artifact)\.md")
 _MANIFEST_ENTRY = re.compile(
-    r"^- Export content · (note|artifact) `[^`\n]+`(?: · version \d+)? · `(items/[^`\n]+)`$",
+    r"^- Export content · (note|artifact) `[^`\n]+`(?: · version \d+)?(?: · kind `([a-z_]+)`)? · `(items/[^`\n]+)`$",
     re.MULTILINE,
 )
 
@@ -33,6 +38,7 @@ class WorkspaceBundleItem:
     kind: Literal["note", "artifact"]
     title: str
     body: str = field(repr=False)
+    artifact_kind: str = "report"  # Bundles from before the kind was listed.
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,13 +47,22 @@ class PreparedWorkspaceImport:
     items: tuple[WorkspaceBundleItem, ...]
 
 
+@dataclass(slots=True)
+class WorkspaceImportOutcome:
+    """What an import did, readable even when it paused part way."""
+
+    ref: QualifiedWorkspaceRef | None = None
+    name: str = ""
+    already_existed: bool = False
+    left_alone: int = 0  # Entries changed or removed here since an earlier import.
+
+
 def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
     """Read only the declared text files and never extract an archive to disk."""
-    _max_manifest = 1024 * 1024
     try:
         if not path.is_file() or path.suffix.lower() != ".zip":
             raise ValueError("Choose a Research Workspace .zip bundle.")
-        if path.stat().st_size > _MAX_BYTES + _max_manifest:
+        if path.stat().st_size > _MAX_BYTES + _MAX_MANIFEST:
             raise ValueError("Workspace bundle exceeds the import size limit.")
         with ZipFile(path) as archive:
             members = archive.infolist()
@@ -63,13 +78,11 @@ def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
             if (
                 "manifest.md" not in names
                 or sum(
-                    item.file_size
-                    for item in members
-                    if item.filename != "manifest.md"
+                    item.file_size for item in members if item.filename != "manifest.md"
                 )
                 > _MAX_BYTES
                 or any(
-                    item.file_size > _max_manifest
+                    item.file_size > _MAX_MANIFEST
                     for item in members
                     if item.filename == "manifest.md"
                 )
@@ -98,20 +111,20 @@ def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
                     remaining = budget
                 return b"".join(chunks)
 
-            manifest = _read_bounded("manifest.md", limit=_max_manifest)
+            manifest = _read_bounded("manifest.md", limit=_MAX_MANIFEST)
             text = manifest.decode("utf-8")
             if not text.startswith("# Research workspace bundle\n\nLocal workspace `"):
                 raise ValueError(
                     "Choose a bundle exported from a Local Research Workspace."
                 )
             declared = _MANIFEST_ENTRY.findall(text)
-            if len({filename for _, filename in declared}) != len(declared) or {
-                name for _, name in declared
+            if len({name for _, _, name in declared}) != len(declared) or {
+                name for _, _, name in declared
             } != names - {"manifest.md"}:
                 raise ValueError("Workspace bundle files do not match its manifest.")
             digest = sha256(manifest)
             items = []
-            for kind, filename in declared:
+            for kind, artifact_kind, filename in declared:
                 match = _MEMBER.fullmatch(filename)
                 if not match or match[2] != kind:
                     raise ValueError(
@@ -129,8 +142,18 @@ def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
                     or any(ord(char) < 32 for char in title)
                 ):
                     raise ValueError("A workspace bundle entry is missing its title.")
+                body = body.removesuffix("\n")
+                artifact_kind = artifact_kind or "report"
+                if kind == "artifact":
+                    try:
+                        CopyTextArtifact(title, artifact_kind, body)
+                    except CopyOwnerActionError:
+                        raise ValueError(
+                            "An artifact in this bundle has an unsupported type, title, "
+                            "or size."
+                        ) from None
                 items.append(
-                    WorkspaceBundleItem(filename, kind, title, body.removesuffix("\n"))
+                    WorkspaceBundleItem(filename, kind, title, body, artifact_kind)
                 )
     except (
         BadZipFile,
@@ -146,9 +169,16 @@ def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
 
 
 async def publish_workspace_bundle(
-    prepared: PreparedWorkspaceImport, name: str, port, registry, chatbooks
+    prepared: PreparedWorkspaceImport,
+    name: str,
+    port,
+    registry,
+    chatbooks,
+    *,
+    outcome: WorkspaceImportOutcome | None = None,
 ) -> QualifiedWorkspaceRef:
     """Import canonical Notes and Chatbooks with an ID that survives a partial retry."""
+    outcome = outcome or WorkspaceImportOutcome()
     if not prepared.items:
         raise ValueError("This bundle contains no text entries to import.")
     if any(item.kind == "artifact" for item in prepared.items) and chatbooks is None:
@@ -164,6 +194,7 @@ async def publish_workspace_bundle(
     if any(item.kind == "note" for item in prepared.items):
         require_capability(await port.capabilities(ref), "save_note")
     workspace = await owner_call(registry.get_workspace, workspace_id)
+    outcome.already_existed = workspace is not None
     if workspace is None:
         try:
             workspace = await owner_call(
@@ -179,6 +210,7 @@ async def publish_workspace_bundle(
         raise ValueError(
             "Restore the previous import from Archived workspaces to resume it."
         )
+    outcome.ref, outcome.name = ref, workspace.name
     for item in prepared.items:
         key = sha256(f"{prepared.fingerprint}/{item.filename}".encode()).hexdigest()
         try:
@@ -198,24 +230,27 @@ async def publish_workspace_bundle(
                     )
             else:
                 try:
-                    chatbook_id = (await chatbooks.create_chatbook(
+                    saved = await chatbook_call(
+                        chatbooks.create_chatbook,
                         name=item.title,
                         description="Imported Research Workspace artifact",
                         tags=["research", "artifact"],
                         categories=["Research", "Artifacts"],
                         metadata={
                             "artifact_source": "research_import",
-                            "artifact_kind": "report",
+                            "artifact_kind": item.artifact_kind,
                             "content": item.body,
                         },
                         copy_operation_key=key,
-                    ))["chatbook_id"]
+                    )
+                    chatbook_id = saved["chatbook_id"]
                 except ChatbookRevisionConflict as exc:
                     # Edited since an earlier import. Keep the edit, and link it in
                     # case that import stopped before it could.
                     if exc.chatbook_id is None:
                         raise
                     chatbook_id = exc.chatbook_id
+                    outcome.left_alone += 1
                 await owner_call(
                     registry.link_membership,
                     workspace_id,
@@ -226,7 +261,8 @@ async def publish_workspace_bundle(
                     transfer_policy="copy",
                 )
         except ResearchNoteConflictError:
-            # An earlier import saved this note; it was edited or deleted since.
+            # An earlier import saved this note; it was edited or removed since.
+            outcome.left_alone += 1
             continue
         except Exception as exc:
             raise ValueError(

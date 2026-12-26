@@ -18,8 +18,10 @@ from .copy_models import CopyItemKind, CopyOwnerRef
 _BIBTEX_ESCAPE = str.maketrans(
     {
         "\\": r"\textbackslash{}",
-        "{": r"\{",
-        "}": r"\}",
+        # BibTeX counts a backslash-escaped brace too, so one lone brace in a title
+        # would end the entry early.
+        "{": r"\textbraceleft{}",
+        "}": r"\textbraceright{}",
         "#": r"\#",
         "$": r"\$",
         "%": r"\%",
@@ -32,7 +34,9 @@ _BIBTEX_ESCAPE = str.maketrans(
 
 
 def _safe_url(value: object) -> str:
-    if not isinstance(value, str) or any(char.isspace() for char in value):
+    if not isinstance(value, str) or any(
+        char.isspace() or char in "{}\\" for char in value
+    ):
         return ""
     try:
         parsed = urlsplit(value)
@@ -88,7 +92,12 @@ def render_bibtex(
             fields["note"] = "Incomplete metadata"
         lines = [f"@misc{{{cite_key},"]
         for key, value in fields.items():
-            escaped = " ".join(value.split()).translate(_BIBTEX_ESCAPE)
+            # The url field is verbatim: an escaped character would break the link.
+            escaped = (
+                value
+                if key == "url"
+                else " ".join(value.split()).translate(_BIBTEX_ESCAPE)
+            )
             lines.append(f"  {key} = {{{escaped}}},")
         entries.append("\n".join((*lines, "}")))
     return "\n\n".join(entries) + ("\n" if entries else "")

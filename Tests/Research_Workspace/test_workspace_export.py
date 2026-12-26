@@ -204,3 +204,78 @@ async def test_exported_report_survives_two_round_trips_beside_unsupported_outpu
     )
     [kept] = (await studio.list_outputs(ref)).items
     assert (await studio.resolve_output(kept))["metadata"]["content"] == "Edited"
+
+
+@pytest.mark.asyncio
+async def test_export_writes_no_bundle_that_import_would_refuse(tmp_path):
+    from tldw_chatbook.Research_Workspace.workspace_import import (
+        read_workspace_bundle,
+    )
+
+    class Port(_LocalOwner):
+        def __init__(self, count):
+            super().__init__()
+            self.notes = tuple(
+                ResearchQuickNote(self.ref, f"n{index}", "Title", "Body", 1)
+                for index in range(count)
+            )
+            self.policy = {
+                note.note_id: WorkspaceTransferPolicy.COPY for note in self.notes
+            }
+
+        async def list_notes(self, ref, request):
+            page = self.notes[request.offset : request.offset + 100]
+            end = request.offset + len(page)
+            return BoundedPageResult(
+                page, 100, request.offset, len(self.notes), end < len(self.notes)
+            )
+
+    port = Port(1023)
+    prepared = await prepare_workspace_export(port.ref, port, port, chatbooks=None)
+    bundle = tmp_path / "full.zip"
+    bundle.write_bytes(prepared.bundle_bytes())
+    assert len(read_workspace_bundle(bundle).items) == 1023
+
+    port = Port(1024)
+    with pytest.raises(ValueError, match="at most 1,023"):
+        await prepare_workspace_export(port.ref, port, port, chatbooks=None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_a_bundle_keeps_the_kind_of_each_artifact(local_studio, tmp_path):
+    from Tests.Research_Workspace.test_studio_generation import request
+    from tldw_chatbook.Research_Workspace.studio_generation import (
+        StudioGeneratedOutput,
+    )
+    from tldw_chatbook.Research_Workspace.workspace_import import (
+        publish_workspace_bundle,
+        read_workspace_bundle,
+    )
+
+    class Port(_LocalOwner):
+        async def list_notes(self, ref, _request):
+            return BoundedPageResult((), 100, 0, 0, False)
+
+        async def list_outputs(self, ref, **kwargs):
+            return await local_studio.adapter.list_outputs(ref, **kwargs)
+
+    port, turn = Port(), request("summary")
+    await local_studio.adapter.save(
+        turn, StudioGeneratedOutput("complete", text="Short body")
+    )
+    exported = await prepare_workspace_export(
+        turn.workspace, port, local_studio.registry, chatbooks=local_studio.artifacts
+    )
+    bundle = tmp_path / "export.zip"
+    bundle.write_bytes(exported.bundle_bytes())
+    ref = await publish_workspace_bundle(
+        read_workspace_bundle(bundle),
+        "Imported",
+        port,
+        local_studio.registry,
+        local_studio.artifacts,
+    )
+    [link] = local_studio.registry.list_workspace_memberships(ref.workspace_id)
+    record = await local_studio.artifacts.get_chatbook(link.item_id)
+    assert record["metadata"]["artifact_kind"] == "summary"

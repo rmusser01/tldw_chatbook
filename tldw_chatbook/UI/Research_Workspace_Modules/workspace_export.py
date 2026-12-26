@@ -8,6 +8,7 @@ from ...app_services import read_workspace_registry
 from ...Research_Workspace.bibtex_export import prepare_workspace_bibtex
 from ...Research_Workspace.workspace_export import prepare_workspace_export
 from ...Research_Workspace.workspace_import import (
+    WorkspaceImportOutcome,
     publish_workspace_bundle,
     read_workspace_bundle,
 )
@@ -131,13 +132,44 @@ async def import_local_workspace(screen, current) -> None:
         or not current()
     ):
         return
-    ref = await publish_workspace_bundle(
-        prepared, title, port, registry, app.local_chatbook_service
-    )
+    outcome = WorkspaceImportOutcome()
+    try:
+        ref = await publish_workspace_bundle(
+            prepared,
+            title,
+            port,
+            registry,
+            app.local_chatbook_service,
+            outcome=outcome,
+        )
+    except ValueError as exc:
+        if outcome.ref is None or not current():
+            raise
+        # The workspace holds what was saved so far, so list it.
+        await screen._refresh_workspace_catalog()
+        screen.notify(str(exc), severity="warning", markup=False)
+        return
     if current():
         await screen._refresh_workspace_catalog(ref)
         await screen.remember_workspace_visit(ref)
-        screen.notify("Workspace bundle imported into Local Library.")
+        screen.notify(_import_message(outcome, title), markup=False)
+
+
+def _import_message(outcome: WorkspaceImportOutcome, typed_name: str) -> str:
+    if not outcome.already_existed:
+        return "Workspace bundle imported into Local Library."
+    message = (
+        f"This bundle was imported before, so its missing entries went into the "
+        f"existing workspace “{outcome.name}”."
+    )
+    if typed_name != outcome.name:
+        message += " The name you typed was not used."
+    if outcome.left_alone:
+        message += (
+            " Entries you changed or removed since then were left as they are "
+            f"({outcome.left_alone})."
+        )
+    return message
 
 
 async def _export_destination(

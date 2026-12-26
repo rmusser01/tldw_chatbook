@@ -16,7 +16,10 @@ from .copy_models import CopyItemKind, CopyTreatment
 from .copy_receipts import CopyReceiptFailure
 from .copy_service import CopyOwnerActionError
 
-_MAX_BUNDLE_CONTENT_BYTES = 32 * 1024 * 1024
+# Import refuses a bundle above any of these limits, so export must stay inside them.
+MAX_BUNDLE_CONTENT_BYTES = 32 * 1024 * 1024
+MAX_BUNDLE_MANIFEST_BYTES = 1024 * 1024
+MAX_BUNDLE_FILES = 1024  # The manifest counts as one.
 _TREATMENT_LABELS = {
     CopyTreatment.CONTENT: "Export content",
     CopyTreatment.REFERENCE: "Reference only",
@@ -32,6 +35,7 @@ class _ExportEntry:
     policy: WorkspaceTransferPolicy
     treatment: CopyTreatment
     document: bytes | None = field(default=None, repr=False)
+    artifact_kind: str = ""
 
     def manifest_line(self, file_name: str | None) -> str:
         item = self.candidate.source
@@ -39,8 +43,9 @@ class _ExportEntry:
         if self.treatment is CopyTreatment.OMIT:
             return label
         revision = f" · version {item.version}" if item.version is not None else ""
+        kind = f" · kind `{self.artifact_kind}`" if self.artifact_kind else ""
         path = f" · `{file_name}`" if file_name else ""
-        return f"{label} `{item.owner_id}`{revision}{path}"
+        return f"{label} `{item.owner_id}`{revision}{kind}{path}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,9 +71,8 @@ class PreparedWorkspaceExport:
                     "A workspace transfer policy changed. Review a new export."
                 )
 
-    def bundle_bytes(self) -> bytes:
-        """Serialize the reviewed files and a readable manifest."""
-        output = BytesIO()
+    def _files(self) -> dict[str, bytes]:
+        """Name the reviewed files, a readable manifest first."""
         manifest = [
             "# Research workspace bundle",
             "",
@@ -77,7 +81,7 @@ class PreparedWorkspaceExport:
             "Device preferences, folders, annotations, and drafts are excluded.",
             "",
         ]
-        files = []
+        files = {}
         for index, entry in enumerate(self.entries, start=1):
             kind = entry.candidate.source.kind.value.replace("_", "-")
             file_name = (
@@ -85,10 +89,26 @@ class PreparedWorkspaceExport:
             )
             manifest.append(entry.manifest_line(file_name))
             if file_name is not None:
-                files.append((file_name, entry.document))
+                files[file_name] = entry.document
+        text = "\n".join(manifest) + "\n"
+        return {"manifest.md": text.encode("utf-8"), **files}
+
+    def require_importable(self) -> None:
+        """Refuse a workspace whose bundle could not be imported again."""
+        files = self._files()
+        if len(files) > MAX_BUNDLE_FILES:
+            raise ValueError(
+                f"A bundle holds at most {MAX_BUNDLE_FILES - 1:,} notes and artifacts. "
+                f"This workspace has {len(files) - 1:,}."
+            )
+        if len(files["manifest.md"]) > MAX_BUNDLE_MANIFEST_BYTES:
+            raise ValueError("This workspace has too many items to list in one bundle.")
+
+    def bundle_bytes(self) -> bytes:
+        """Serialize the reviewed files."""
+        output = BytesIO()
         with ZipFile(output, "w", compression=ZIP_DEFLATED) as archive:
-            archive.writestr("manifest.md", "\n".join(manifest) + "\n")
-            for file_name, data in files:
+            for file_name, data in self._files().items():
                 archive.writestr(file_name, data)
         return output.getvalue()
 
@@ -115,7 +135,7 @@ async def prepare_workspace_export(
     for candidate in candidates:
         policy = await get_local_copy_policy(registry, candidate)
         treatment = copy_treatment(policy)
-        document = None
+        document, artifact_kind = None, ""
         if treatment is CopyTreatment.CONTENT:
             source = candidate.source
             if source.kind is CopyItemKind.NOTE:
@@ -144,15 +164,20 @@ async def prepare_workspace_export(
                             "A workspace artifact changed. Review a new export."
                         )
                     body = snapshot.body
+                    artifact_kind = body.artifact_type
                     safe_title = _safe_bundle_title(body.title, "Untitled artifact")
                     document = f"# {safe_title}\n\n{body.content}\n".encode("utf-8")
             else:
                 treatment = CopyTreatment.BLOCKED
         if document is not None:
             content_bytes += len(document)
-            if content_bytes > _MAX_BUNDLE_CONTENT_BYTES:
+            if content_bytes > MAX_BUNDLE_CONTENT_BYTES:
                 raise ValueError(
                     "The selected workspace exceeds the 32 MiB export size limit."
                 )
-        entries.append(_ExportEntry(candidate, policy, treatment, document))
-    return PreparedWorkspaceExport(ref, tuple(entries), content_bytes)
+        entries.append(
+            _ExportEntry(candidate, policy, treatment, document, artifact_kind)
+        )
+    prepared = PreparedWorkspaceExport(ref, tuple(entries), content_bytes)
+    prepared.require_importable()
+    return prepared

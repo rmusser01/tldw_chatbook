@@ -702,11 +702,11 @@ class LocalResearchWorkspaceAdapter:
             owner_proof=receipt.owner_proof,
             user_id=self._notes_user_id,
         )
-        if is_workspace_note and receipt.state == "pending" and not has_proof:
+        if receipt.state == "pending" and not has_proof:
             # An earlier run finished this create. A blocked receipt here would make
             # every later Quick Notes read of the workspace fail.
             await self._discard_settled_receipt(receipt)
-            if not self._note_matches_request(note, request):
+            if not is_workspace_note or not self._note_matches_request(note, request):
                 raise ResearchNoteConflictError(ref, note_id)
             return note
         if (

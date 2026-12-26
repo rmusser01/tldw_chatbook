@@ -32,7 +32,7 @@ def test_bibtex_escapes_text_preserves_published_date_and_deduplicates_native_it
         ref, [(source, good), (replace(source, source_id="link-2"), {})]
     )
     assert bibliography.count("@misc{") == 1
-    assert r"Estuary \{samples\} \& 90\%" in bibliography
+    assert r"Estuary \textbraceleft{}samples\textbraceright{} \& 90\%" in bibliography
     assert "author = {A. Reader}" in bibliography
     assert "year = {2022}" in bibliography
     assert "url = {https://example.invalid/reports/42}" in bibliography
@@ -98,3 +98,15 @@ async def test_local_bibliography_reads_real_media_and_omits_device_only_items(
     finally:
         media.close()
         workspace_db.close()
+
+
+def test_bibtex_keeps_a_url_as_it_is_and_a_lone_brace_balanced():
+    ref = QualifiedWorkspaceRef("local", "field")
+    source = ResearchSourceSummary(ref, "link-1", "Open { brace", "article", "42")
+    url = "https://example.invalid/Large_language%20model~x"
+    bibliography = render_bibtex(ref, [(source, {"url": url})])
+    assert f"url = {{{url}}}," in bibliography
+    assert r"Open \textbraceleft{} brace" in bibliography
+    assert bibliography.count("{") == bibliography.count("}")
+    for unsafe in ("https://example.invalid/{a", "https://example.invalid/a}"):
+        assert "url =" not in render_bibtex(ref, [(source, {"url": unsafe})])

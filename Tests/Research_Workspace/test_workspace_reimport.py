@@ -17,6 +17,7 @@ from tldw_chatbook.Research_Workspace.quick_notes import (
 from tldw_chatbook.Research_Workspace.workspace_import import (
     PreparedWorkspaceImport,
     WorkspaceBundleItem,
+    WorkspaceImportOutcome,
     publish_workspace_bundle,
     read_workspace_bundle,
 )
@@ -49,7 +50,7 @@ def local_notes(tmp_path):
     db.close_connection()
 
 
-@pytest.mark.parametrize("change", ["edit", "delete"])
+@pytest.mark.parametrize("change", ["edit", "delete", "unlink"])
 async def test_importing_again_keeps_a_changed_note_and_the_notes_list_working(
     local_notes, tmp_path, change
 ):
@@ -78,8 +79,12 @@ async def test_importing_again_keeps_a_changed_note_and_the_notes_list_working(
                 expected_version=note.version,
             ),
         )
-    else:
+    elif change == "delete":
         await adapter.delete_note(ref, note.note_id, expected_version=note.version)
+    else:
+        assert registry.unlink_membership(
+            ref.workspace_id, item_type="note", item_id=note.note_id, role="note"
+        )
 
     for _ in range(2):
         assert (
@@ -122,3 +127,55 @@ async def test_importing_again_links_an_edited_artifact_that_was_never_linked(
     rows = await chatbooks.list_chatbooks()
     [kept] = rows["chatbooks"] if isinstance(rows, dict) else rows
     assert kept["name"] == "Renamed"
+
+
+async def test_importing_again_reports_what_it_kept(local_studio):
+    registry, chatbooks = local_studio.registry, local_studio.artifacts
+    prepared = PreparedWorkspaceImport(
+        "b" * 64,
+        tuple(
+            WorkspaceBundleItem(f"items/{index}-artifact.md", "artifact", name, "body")
+            for index, name in enumerate(("One", "Two"), start=1)
+        ),
+    )
+
+    async def publish(name):
+        outcome = WorkspaceImportOutcome()
+        await publish_workspace_bundle(
+            prepared, name, None, registry, chatbooks, outcome=outcome
+        )
+        return outcome
+
+    first = await publish("Reading")
+    assert (first.name, first.already_existed, first.left_alone) == (
+        "Reading",
+        False,
+        0,
+    )
+    saved = (await chatbooks.list_chatbooks())[0]
+    await chatbooks.update_chatbook(saved["id"], name="Renamed")
+    again = await publish("Another name")
+    assert (again.name, again.already_existed, again.left_alone) == ("Reading", True, 1)
+
+
+async def test_import_writes_artifacts_away_from_the_event_loop(
+    local_studio, monkeypatch
+):
+    import threading
+
+    chatbooks, threads = local_studio.artifacts, []
+    create = chatbooks.create_chatbook
+
+    async def observed(**kwargs):
+        threads.append(threading.get_ident())
+        return await create(**kwargs)
+
+    monkeypatch.setattr(chatbooks, "create_chatbook", observed)
+    prepared = PreparedWorkspaceImport(
+        "c" * 64,
+        (WorkspaceBundleItem("items/1-artifact.md", "artifact", "One", "body"),),
+    )
+    await publish_workspace_bundle(
+        prepared, "Reading", None, local_studio.registry, chatbooks
+    )
+    assert threads and threading.get_ident() not in threads
