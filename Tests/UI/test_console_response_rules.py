@@ -1133,7 +1133,7 @@ _MOUNT_REBUILD_STARTS = {
 @pytest.mark.asyncio
 @pytest.mark.parametrize("start", list(_MOUNT_REBUILD_STARTS))
 async def test_console_mount_refreshes_never_wait_for_a_config_rebuild(
-    tmp_path, start, monkeypatch, request
+    tmp_path, start, monkeypatch
 ):
     """TASK-35836: the refreshes a Console mount schedules never wait for a rebuild.
 
