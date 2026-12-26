@@ -56,3 +56,4 @@
 - **Do not trust idle single-shard timings as universal lane budgets (TASK-40724, TASK-36532).** Check current CI job durations and time reclaim/cleanup cost as well as steady-state leaks (TASK-33620.15.3).
 - **Never batch fixture DDL via `with conn:` alone (TASK-40726).** Python's `sqlite3` connection context commits/rolls back DML; it does not batch implicit DDL commits.
 - **A sleeping loopback server handler is paid in full on `async with server` exit (TASK-38965).** Abort or unblock sleeping handlers before closing the test server.
+- **Compare a late result with the code's own retry steps before blaming a slow runner (TASK-49012).** A render came 3.26 s after its trigger with a 1.6 s backoff pending, which looked like slowness. The next backoff step is 3.2 s, so a lock held for an instant had probably sent the sync to it (inferred: the CI log records no refusal). A forced 2 s delay failed the same line, but only a forced lock landed on 3.25 s.

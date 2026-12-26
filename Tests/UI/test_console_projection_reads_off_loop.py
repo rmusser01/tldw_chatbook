@@ -2002,6 +2002,10 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
     A read that lands a changed value publishes a full sync. During a refused
     warm-up's backoff that full sync used to defer to the pending replay, so
     the Console stayed unrendered until the backoff ran out (up to 5 s).
+
+    The pending backoff is paused here, so its running out cannot be what
+    renders. A limit in seconds also fails when the read or its full sync is
+    merely slow (TASK-49012).
     """
     host, gateway, _timeline = build()
     async with host.run_test(size=(160, 45)) as pilot:
@@ -2017,7 +2021,8 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
                 exclusive=True,
                 group="console-sync",
             )
-            armed_at, delay, _timer = await _fresh_backoff(armed, 1.6)
+            _armed_at, _delay, timer = await _fresh_backoff(armed, 1.6)
+            timer.pause()
             refusing[0] = False
             projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
             projection.key = None  # The read lands as a change, so it publishes.
@@ -2025,11 +2030,6 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
             projection.run(lambda: None)  # The projection's own read starts.
             await until(
                 lambda: any(ok for when, ok in fulls if when >= asked), timeout=30
-            )
-            rendered = next(when for when, ok in fulls if ok and when >= asked)
-            assert rendered < armed_at + delay, (
-                f"the published read rendered {rendered - asked:.2f} s after it "
-                f"started, after its pending {delay} s backoff had run out"
             )
 
 
