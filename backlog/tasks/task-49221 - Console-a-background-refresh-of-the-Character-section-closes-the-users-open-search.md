@@ -37,6 +37,7 @@ A second defect wipes the query even when it is kept: every render rebuilds and 
 - [x] #8 A search costs one full-text lookup, not one per indexed chat, so rerunning it stays cheap on a large library
 - [x] #9 Groups read at an older revision are reloaded, and are not actionable as newer ones, after a search over moved data
 - [x] #10 Focus moves to the search box when the focused result disappears, and Escape clears a box holding only spaces
+- [x] #11 Switching character while the panel is reading reloads it for the new character, without another action
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,6 +48,7 @@ A second defect wipes the query even when it is kept: every render rebuilds and 
 3. Stop the rebuilt search box from selecting its text on focus.
 4. Run the Character suites and preflight, and confirm in the running app.
 5. Fix what the code review of PR #4438 found (AC #6 to #10), each with a test.
+6. Fix the missed reload that failed this PR's CI (AC #11), with a test for each route into it.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -61,6 +63,7 @@ A reload now reruns the open query and publishes its rows together with the grou
 - Rerunning was chosen over keeping the old rows: activation compares the published revision exactly, so old rows under the new revision would pass a check they should fail.
 - `Widgets/Console/console_character_context.py`: the rebuilt search box no longer selects its text on focus, and it is rebuilt from the text as typed, because the controller's query is trimmed ("lantern " plus a refresh plus "x" gave "lanternx").
 - Opening a chat from the results also reloads, so the search now stays open there too. The navigation design ends a search only on clear or Escape. The User Guide says so.
+- A character, chat or database switch during a read discarded that read and left the reload to the next check, but the screen had already dropped the request for that check because a read was running. The panel then kept the old character until something else asked. `_read_until_scope_holds` reads again when the scope moved, for a passive check and for a return to Console. It compares those three values only: a read discarded for another reason, such as a settings change, still waits for the next Console sync, and so does a switch made while a search is running. This bug predates the task; it is fixed here because `test_character_header_names_only_the_current_character` hit it twice in this PR's CI.
 
 Measured on a loaded Mac with 3,000 chats, one changing before each check: applying it to the index took 73 ms (median; 217 ms at most) and the search 26 ms (126 ms at most). A second connection writing throughout waited 5.8 ms (median) and 193 ms at worst.
 
