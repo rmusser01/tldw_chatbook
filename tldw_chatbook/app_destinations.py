@@ -798,6 +798,9 @@ async def _complete_character_conversation_post_commit(
                     TAB_CHAT, runtime_identity, candidate
                 )
             app.current_tab = TAB_CHAT
+            # A kept Console's bar still highlights the tab clicked to leave
+            # it, so it would ignore the next click there (CE-007).
+            TldwCli._resync_navigation_bar_active(app, candidate)
             return result
         if getattr(app, "screen", None) is candidate:
             await app.pop_screen()
