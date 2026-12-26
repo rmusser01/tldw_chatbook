@@ -1728,6 +1728,8 @@ MINIMUM_FILES = 3391
 MINIMUM_FILES = 3473
 # TASK-47538 (2026-12-25): three Chunking Lab unhandled-input nodes; 3473 + 3.
 MINIMUM_FILES = 3476
+# TASK-47541 (2026-12-25): four Chunking Lab late-edit nodes; 3476 + 4.
+MINIMUM_FILES = 3480
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

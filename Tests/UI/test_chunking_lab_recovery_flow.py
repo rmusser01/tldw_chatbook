@@ -11,7 +11,6 @@ from unittest.mock import patch
 import pytest
 
 from Tests.UI.app_factory import _build_test_app
-from Tests.UI.removal_window import until
 from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
 
 # TASK-47511: building the full app reads config, which fails closed under the
@@ -505,14 +504,7 @@ async def test_typing_during_delayed_edit_and_completion_preserves_inputs(lab_ap
             # A notifier render may finish while the first edit is still off-loop.
             await screen._refresh_session()
             assert screen.query_one("#lab-max-size").value == "3"
-            overlap = screen.query_one("#lab-overlap")
-            overlap.value = "1"
-            # drain_edits() below only waits for edits the screen already has.
-            handled = screen._editor_input_revisions
-            await until(
-                lambda: handled.get(overlap.id) == overlap.revision,
-                "the overlap edit never reached the Lab",
-            )
+            screen.query_one("#lab-overlap").value = "1"
             await screen.coordinator._accept(
                 await asyncio.to_thread(outcome, requests[0])
             )

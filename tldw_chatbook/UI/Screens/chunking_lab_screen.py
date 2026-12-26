@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import stat
+import time
 from collections import deque
 from functools import partial
 from typing import ClassVar
@@ -208,6 +209,14 @@ def _inspection_runs(session, candidate_id: str) -> tuple[str | None, str | None
     return current, previous
 
 
+# 10 ms turns to wait for a change still on its way here: about 3 s, where a change
+# normally needs a few milliseconds. Turns, so a stalled loop cannot use them up.
+EDIT_WAIT_TURNS = 300
+# A leave this soon after a refused one was asked for before the user could read why,
+# for example by a second Escape that had to queue. It is refused too.
+REFUSAL_READ_SECONDS = 1
+
+
 class ChunkingLabScreen(BaseAppScreen):
     """Compose native sample, authoring and captured-result regions."""
 
@@ -255,6 +264,8 @@ class ChunkingLabScreen(BaseAppScreen):
         self._sample_load_generation = 0
         self._sample_input_revision = 0
         self._editor_input_revisions = {}
+        self._late_changes = {}
+        self._late_told = float("-inf")
         self._rendered_session = None
         self._results_cache = {}
         self._result_epoch = None
@@ -443,7 +454,7 @@ class ChunkingLabScreen(BaseAppScreen):
 
     def queue_edit(self, operation, *args, applicable=None, **kwargs) -> None:
         """Queue a delta, never a stale whole-session computation."""
-        if self._initializing or self._leaving or self.coordinator is None:
+        if self._initializing or self.coordinator is None:
             return
         self._observe_result_revisions()
         self._input_generation += 1
@@ -478,8 +489,43 @@ class ChunkingLabScreen(BaseAppScreen):
             if not self._edits:
                 return
 
-    async def drain_edits(self) -> None:
-        """Drain deltas before taking any Run/Save/export/navigation snapshot."""
+    def _unhandled_changes(self) -> dict[str, int]:
+        """The newest change of each field that this screen has not handled yet.
+
+        A change crosses several message queues on its way here. Until it arrives
+        the draft lacks it, so renders leave the fields alone and drains wait.
+        """
+        handled = {
+            "lab-sample-text": self._sample_input_revision,
+            **self._editor_input_revisions,
+        }
+        return {
+            field.id: field.revision
+            for field in self.query("RevisionInput, RevisionSelect, RevisionTextArea")
+            if field.revision != handled.get(field.id, 0)
+        }
+
+    async def drain_edits(self, told: dict[str, int] | None = None) -> None:
+        """Apply all edits made so far, before any Run/Save/export/leave snapshot.
+
+        Args:
+            told: Late changes the user was told about and now leaves without.
+
+        Raises:
+            TimeoutError: If another change is still on its way when the wait runs out.
+        """
+        for _ in range(EDIT_WAIT_TURNS):
+            # Sleep first: a field may not have handled its last key itself yet.
+            await asyncio.sleep(0.01)
+            if self._unhandled_changes().items() <= (told or {}).items():
+                return await self._settle_edits()
+        raise TimeoutError(
+            "Your last change has not reached the draft yet, so nothing was done. "
+            "Try again. If this repeats, edit that field once more."
+        )
+
+    async def _settle_edits(self) -> None:
+        """Apply the edits this screen already has, without waiting for others."""
         while self._edits or (
             self._edit_task is not None and not self._edit_task.done()
         ):
@@ -607,15 +653,9 @@ class ChunkingLabScreen(BaseAppScreen):
         }
         # Never replace visible newer keystrokes with a delayed preparation.
         editing = self._edit_task is not None and not self._edit_task.done()
-        sample_editor = self.query_one("#lab-sample-text", RevisionTextArea)
-        fields = self.query_one(EditorRegion).query("Input, Select, TextArea")
         if (
             inputs == self._input_generation
-            and sample_editor.revision == self._sample_input_revision
-            and all(
-                field.revision == self._editor_input_revisions.get(field.id, 0)
-                for field in fields
-            )
+            and not self._unhandled_changes()
             and not self._edits
             and (edit_complete or not editing)
         ):
@@ -628,7 +668,6 @@ class ChunkingLabScreen(BaseAppScreen):
             with self.query_one(SampleRegion).prevent(TextArea.Changed):
                 if editor.text != sample:
                     editor.load_text(sample)
-                    self._sample_input_revision = sample_editor.revision
             self.query_one(EditorRegion).present(draft, validation, document)
         self.query_one(SampleRegion).disabled = (
             self.coordinator.guarded or self._leaving
@@ -899,7 +938,7 @@ class ChunkingLabScreen(BaseAppScreen):
         self.queue_edit(
             lambda session: lab_state.pin_baseline(session, replace=replace)
         )
-        await self.drain_edits()
+        await self._settle_edits()
 
     async def _dialog(self, dialog: LabDialog) -> dict | None:
         future = asyncio.get_running_loop().create_future()
@@ -1035,7 +1074,7 @@ class ChunkingLabScreen(BaseAppScreen):
                     captured_generation=generation,
                 )
             )
-            await self.drain_edits()
+            await self._settle_edits()
         self.post_message(ChunkingTemplatesChanged(record["id"], record["version"]))
         self._message(
             f"Saved local template: {record['name']}. Available in Library ingest."
@@ -1085,7 +1124,7 @@ class ChunkingLabScreen(BaseAppScreen):
                 "end": end,
             }
         self.queue_edit(lambda session: lab_state.replace_sample(session, text, source))
-        await self.drain_edits()
+        await self._settle_edits()
 
     @on(Select.Changed, "#lab-menu")
     def menu_changed(self, event: Select.Changed) -> None:
@@ -1145,7 +1184,7 @@ class ChunkingLabScreen(BaseAppScreen):
                         },
                     )
                 )
-                await self.drain_edits()
+                await self._settle_edits()
                 self._active_region = "configure"
         else:
             fields = {"path": ("Absolute file path", "")}
@@ -1244,7 +1283,7 @@ class ChunkingLabScreen(BaseAppScreen):
                 lambda session: lab_state.replace_sample(session, text, source),
                 applicable=applicable,
             )
-            await self.drain_edits()
+            await self._settle_edits()
         elif action in {"export-recovery", "export-template"}:
             if action == "export-recovery":
                 payload = await asyncio.to_thread(
@@ -1310,7 +1349,7 @@ class ChunkingLabScreen(BaseAppScreen):
                         expected_record=None,
                     )
                 )
-                await self.drain_edits()
+                await self._settle_edits()
                 self._active_region = "configure"
             else:
                 raise ValueError("Unknown file operation")
@@ -1372,13 +1411,13 @@ class ChunkingLabScreen(BaseAppScreen):
             if self.coordinator is None:
                 await self._load()
             else:
-                await self.drain_edits()
+                await self._settle_edits()
                 await self.coordinator.cancel()
                 await self._refresh_session()
         elif identity in {"lab-run", "lab-both"}:
             await self.run_candidates(identity == "lab-both")
         elif identity == "lab-cancel":
-            await self.drain_edits()
+            await self._settle_edits()
             await self.coordinator.cancel()
         elif identity == "lab-pin":
             await self._pin()
@@ -1406,22 +1445,43 @@ class ChunkingLabScreen(BaseAppScreen):
         self.run_worker(self._safe(self.run_candidates(True)), exit_on_error=False)
 
     async def confirm_navigation(self) -> bool:
-        """Cancel and commit before route teardown; failures retain visible recovery."""
+        """Cancel and commit before route teardown; failures retain visible recovery.
+
+        A change that does not reach the draft in time refuses the leave and tells the
+        user. A leave after ``REFUSAL_READ_SECONDS`` goes without it, so a stuck change
+        cannot keep them here.
+        """
+        if time.monotonic() - self._late_told < REFUSAL_READ_SECONDS:
+            return False
         self._leaving = True
         self._refresh_action_support()
         try:
-            await self.drain_edits()
+            try:
+                await self.drain_edits(self._late_changes)
+            except TimeoutError:
+                self._late_changes = self._unhandled_changes()
+                self._late_told = time.monotonic()
+                return self._stay(
+                    "Your last change has not reached the draft yet, so the Lab stays "
+                    "open. Edit that field once more to keep it, or leave again to go "
+                    "without it."
+                )
             if self.coordinator is not None:
                 await self.coordinator.cancel()
             return True
         except Exception:  # noqa: BLE001 - any failed checkpoint must veto navigation.
-            self._message(
+            return self._stay(
                 "Could not save local recovery. Stay here to Retry or Export recovery before leaving."
             )
-            return False
         finally:
             self._leaving = False
             self._refresh_action_support()
+
+    def _stay(self, reason: str) -> bool:
+        """Refuse to leave: say why, and unlock fields a render locked meanwhile."""
+        self._message(reason)
+        self._coordinator_changed(None)
+        return False
 
     async def confirm_quit(self) -> bool:
         return await self.confirm_navigation()
@@ -1432,6 +1492,6 @@ class ChunkingLabScreen(BaseAppScreen):
     async def on_unmount(self) -> None:
         if self._unsubscribe is not None:
             self._unsubscribe()
-        await self.drain_edits()
+        await self._settle_edits()
         if self.coordinator is not None and self.coordinator.busy:
             await self.coordinator.cancel()
