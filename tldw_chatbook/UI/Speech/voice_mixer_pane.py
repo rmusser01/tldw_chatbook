@@ -326,13 +326,12 @@ class VoiceMixerPane(Vertical):
             if terms:
                 await rows.mount_all(self._row(i, t, percents[i]) for i, t in enumerate(terms))
             else:
-                await rows.mount(
-                    Static(
-                        "Add a voice, paste a recipe, or duplicate a starter below.",
-                        classes="voice-mixer-hint",
-                        markup=False,
-                    )
+                hint = Static(
+                    "Add a voice, paste a recipe, or duplicate a starter below.",
+                    classes="voice-mixer-hint",
+                    markup=False,
                 )
+                await rows.mount_all([hint])  # Unlike mount(), quiet as the app exits.
 
     async def _apply(self, draft: model.MixerDraft, **kwargs: bool) -> None:
         self.draft = draft

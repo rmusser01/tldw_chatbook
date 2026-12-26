@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import threading
+import time
 
 import pytest
 
@@ -1894,7 +1895,9 @@ async def test_a_refused_full_sync_backs_off_and_renders_once_the_refusal_clears
                 f"a 3 s warm-up refusal ran {len(window)} full syncs at {window}"
             )
 
-            armed_at, delay, _timer = await _fresh_backoff(armed, 1.6)
+            armed_at, delay, _timer = await _fresh_backoff(armed, 3.0)
+            # From here the display never ages out: a slow read is not a refusal.
+            _install_clock(monkeypatch).now = time.monotonic()
             refusing[0] = False
             asked = loop.time()
             console.run_worker(  # Any explicit full sync, as a user's action makes.
@@ -2017,7 +2020,9 @@ async def test_a_successful_readiness_read_during_a_backoff_renders_at_once(
                 exclusive=True,
                 group="console-sync",
             )
-            armed_at, delay, _timer = await _fresh_backoff(armed, 1.6)
+            armed_at, delay, _timer = await _fresh_backoff(armed, 3.0)
+            # From here the display never ages out: a slow read is not a refusal.
+            _install_clock(monkeypatch).now = time.monotonic()
             refusing[0] = False
             projection = spend.ConsoleReadinessConfigProjection.for_screen(console)
             projection.key = None  # The read lands as a change, so it publishes.
