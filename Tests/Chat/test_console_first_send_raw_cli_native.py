@@ -37,7 +37,7 @@ def _raw_publication_script():
         else:
             accepted_during_publication = True
             assert call in raw_source.pending and call.owner.is_admitted
-            assert call.config_generation == before[0]
+            assert call.config_identity == config.config_source_identity()
             call.cancel_unstarted()
             assert call.retired.is_set() and call not in raw_source.pending
         print('FIX2_RAW_ADMITTED_DURING_SAVE', accepted_during_publication, flush=True)

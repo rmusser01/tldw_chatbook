@@ -188,6 +188,9 @@ async def exercise():
         assert 'first_send_completed' not in original_config.read_text()
         print('FIX1_SOURCE_RETAINED', flush=True)
         os._exit(0)
+    if sys.argv[2] == 'rail_saved':
+        assert await asyncio.to_thread(config.save_setting_to_cli_config, 'console.rail_state', 'k', {'right_open': True})
+        assert config.current_config_identity() != before
     writer_calls = []
     if sys.argv[2] == 'writer_wrapped':
         import functools
@@ -279,6 +282,11 @@ except BaseException:
 
 def test_runtime_first_send_keeps_original_surviving_child(tmp_path):
     _run(tmp_path, "fix1_survivor", "native", script=_SCRIPT, timeout=150)
+
+
+def test_runtime_first_send_saves_after_a_rail_was_toggled(tmp_path):
+    """TASK-48853: view state saved while the child runs does not drop the save."""
+    _run(tmp_path, "fix1_survivor", "rail_saved", script=_SCRIPT, timeout=150)
 
 
 def test_runtime_first_send_waits_for_late_subagent_stop(tmp_path):

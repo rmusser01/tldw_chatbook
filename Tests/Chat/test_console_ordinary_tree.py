@@ -2714,6 +2714,38 @@ async def test_mounted_stock_mcp_checks_live_deny_before_read(
     )
 
 
+@pytest.mark.parametrize("saved", ["rail", "tool-gate"])
+async def test_a_setting_saved_while_the_mounted_turn_is_captured(
+    snapshot_case, native_ordinary_host, mounted_stock_mcp, saved
+):
+    """TASK-49160: view state is no source of the capture; any other setting is."""
+    from tldw_chatbook.config import save_setting_to_cli_config
+    from tldw_chatbook.UI.Console_Modules.wiring import _precapture_turn_authority
+
+    setting = {
+        "rail": ("console.rail_state", "k", {"right_open": True}),
+        "tool-gate": ("tools", "calculator_enabled", False),
+    }[saved]
+    case, h = snapshot_case, native_ordinary_host
+    screen, _, _ = mounted_stock_mcp
+    probe = snapshot_controls._MaximumProbe(case.source, case.permissions, hold=True)
+    with probe.installed():
+        task = asyncio.create_task(_precapture_turn_authority(screen, h.session.id))
+        try:
+            await snapshot_controls.catalog_controls._worker_entered(probe, task)
+            assert await asyncio.to_thread(save_setting_to_cli_config, *setting)
+            probe.release.set()
+            if saved == "rail":
+                prepared = await task
+                with prepared():
+                    pass
+            else:
+                with pytest.raises(RuntimeError, match="changed"):
+                    await task
+        finally:
+            await snapshot_controls.catalog_controls._settle(task, probe)
+
+
 @pytest.mark.parametrize(
     "change", ["enforcer", "engine", "registry", "permission", "cancel"]
 )

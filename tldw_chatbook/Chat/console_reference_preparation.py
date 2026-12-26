@@ -71,8 +71,9 @@ class ReferenceAuthority:
         from tldw_chatbook.Tools.file_operation_tools import _sandbox_config_path
 
         self.scope = _run_scope()
+        # Taken before the read: a setting saved during it must refuse.
+        self.config_identity = config.config_source_identity()
         snapshot = config.get_runtime_config_snapshot()
-        self.config_generation = snapshot.generation
         self.config_path = config._get_effective_config_path()
         self.sandbox = self.scope[3] or _sandbox_config_path(snapshot.values)
         self.factory = roots_api._registry_factory
@@ -151,7 +152,7 @@ class ReferenceAuthority:
         if (
             roots_api._registry_factory is not self.factory
             or _run_scope() != self.scope
-            or config.get_runtime_config_generation() != self.config_generation
+            or config.config_source_identity() != self.config_identity
             or getattr(self.registry, "db", None) is not self.database
             or registry
             and getattr(self.registry, "_mutation_generation", None)

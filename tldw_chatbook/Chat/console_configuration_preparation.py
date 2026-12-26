@@ -1134,7 +1134,7 @@ def finish_native_skill_trust_publication(marker, winner):
             or vars(source.app).get("_local_skill_trust_service") is not expected
             or vars(source.local).get("_trust_service") is not winner
             or not _skill_publisher_guard_current(source, marker.guard)
-            or vars(preparation.config).get("_CONFIG_GENERATION")
+            or vars(preparation.config).get("_CONFIG_SOURCE_GENERATION")
             != preparation.config_identity[0]
         ):
             return
@@ -1206,7 +1206,7 @@ def capture_console_received_configuration_preparation(
             session,
             _configuration_session_identity(session),
             config,
-            config.current_config_identity(),
+            config.config_source_identity(),
             refs,
             trust_source,
             trust_initial,
@@ -1237,7 +1237,7 @@ def require_received_configuration_preparation(
             preparation.session_identity, preparation.session
         )
         or sys.modules.get("tldw_chatbook.config") is not preparation.config
-        or preparation.config.current_config_identity() != preparation.config_identity
+        or preparation.config.config_source_identity() != preparation.config_identity
     ):
         raise RecoveryRequired("console_snapshot_owner_changed")
     source = preparation.trust_source
@@ -1688,7 +1688,7 @@ async def capture_console_turn_configuration_owned(
     session = next(item for item in store.sessions() if item.id == session_id)
     refs = _source_references(app, store, creator, session, _unused_trust=unused_trust)
     identity = _configuration_session_identity(session)
-    config_identity = config.current_config_identity()
+    config_identity = config.config_source_identity()
     runtime = getattr(creator, "_hooks_v2_runtime", None)
     runtime_store = getattr(runtime, "_chat_store", None)
     runtime_controller = getattr(runtime, "_chat_controller", None)
@@ -1744,7 +1744,7 @@ async def capture_console_turn_configuration_owned(
             or getattr(creator, "_disposed", False)
             or getattr(creator, "store", store) is not store
             or getattr(creator, "app", app) is not app
-            or config.current_config_identity() != config_identity
+            or config.config_source_identity() != config_identity
             or (
                 runtime is not None
                 and (
@@ -1952,7 +1952,7 @@ async def capture_console_turn_configuration_owned(
                 store,
                 session,
                 _configuration_session_identity(session),
-                config.current_config_identity(),
+                config.config_source_identity(),
                 refs,
                 result.mcp_definition_maximum,
                 result.mcp_definition_sources,
@@ -2119,7 +2119,7 @@ def original_mcp_capture_matches(
         or store is not controller.store
         or captured_session is not session
         or not _same_configuration_session(identity, session)
-        or config_identity != config.current_config_identity()
+        or config_identity != config.config_source_identity()
     ):
         return False
     try:
@@ -2288,7 +2288,7 @@ def remember_pending_mcp_capture(controller, session, configuration):
             store,
             session,
             _configuration_session_identity(session),
-            config.current_config_identity(),
+            config.config_source_identity(),
             refs,
             configuration.mcp_definition_maximum,
             configuration.mcp_definition_sources,
@@ -2694,7 +2694,7 @@ async def capture_received_configuration_owned(
     app_config = getattr(app, "app_config", None)
     scratch, provider_config = controller._scratch_spaces, controller._provider_config
     identity = _configuration_session_identity(session)
-    config_identity = config.current_config_identity()
+    config_identity = config.config_source_identity()
 
     def current():
         if (
@@ -2708,7 +2708,7 @@ async def capture_received_configuration_owned(
             or getattr(app, "app_config", None) is not app_config
             or getattr(app, "unified_mcp_service", None) is not service
             or sys.modules.get("tldw_chatbook.config") is not config
-            or config.current_config_identity() != config_identity
+            or config.config_source_identity() != config_identity
         ):
             raise RecoveryRequired("console_snapshot_owner_changed")
         if prepared_skills is not None:
@@ -2796,7 +2796,7 @@ async def _controller_capture_turn_configuration_snapshot(
     runtime = getattr(self, "_hooks_v2_runtime", None)
     scratch = self._scratch_spaces
     provider_config = self._provider_config
-    configuration_identity = config.current_config_identity()
+    configuration_identity = config.config_source_identity()
     revision = store.session_settings_revision(session_id)
     workspace_id = store.session_workspace_id(session_id)
     selection = self._provider_selection_for_session(session_id)
@@ -2843,7 +2843,7 @@ async def _controller_capture_turn_configuration_snapshot(
             or self._provider_config is not provider_config
             or getattr(app, "unified_mcp_service", None) is not service
             or sys.modules.get("tldw_chatbook.config") is not config
-            or config.current_config_identity() != configuration_identity
+            or config.config_source_identity() != configuration_identity
             or store.session_settings_revision(session_id) != revision
             or store.session_workspace_id(session_id) != workspace_id
         ):

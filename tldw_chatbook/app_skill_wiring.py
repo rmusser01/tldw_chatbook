@@ -65,6 +65,38 @@ def _read_app_disabled_builtin_skills(app: object) -> frozenset[str]:
     return _source_wiring._disabled_builtin_skills(getattr(app, "app_config", None))
 
 
+def _config_settings_current(config_module):
+    """Return a check that the settings in force now are still in force later.
+
+    Every save installs a new mapping, so the check compares what it holds: a
+    rail save passes, an outside edit that a read took up does not. While
+    another thread saves, the mapping is empty and nobody has read newer
+    settings yet, so that passes too; a mapping emptied any other way is a
+    change. A check made on an empty one starts from the first installed: the
+    work it guards has read nothing yet, and may install it by its own read.
+    """
+    installed = config_module._CONFIG_CACHE
+
+    def current():
+        nonlocal installed
+        now = config_module._CONFIG_CACHE
+        if installed is None:
+            installed = now
+            return True
+        if now is None:
+            this = _source_wiring.threading.current_thread()
+            holders = tuple(config_module._CONFIG_WRITE_LOCK_HOLDERS.values())
+            if any(holder is not this for holder in holders):
+                return True
+            now = config_module._CONFIG_CACHE  # the save may just have ended
+        if now is None or now is installed:
+            return now is installed
+        settings = config_module._without_view_state
+        return settings(now) == settings(installed)
+
+    return current
+
+
 def _capture_console_skill_trust_source(app, service):
     """Capture resident service sources without a UI scheduling dependency.
 
@@ -224,9 +256,8 @@ def _capture_console_skill_trust_source(app, service):
         local_fields.get("store_dir"),
         local_fields.get("skills_dir"),
     )
-    identity = config_module.current_config_identity()
-    cache = vars(config_module).get("_SETTINGS_CACHE")
-    posture = vars(config_module).get("_SETTINGS_CACHE_POSTURE")
+    identity = config_module.config_source_identity()
+    settings_current = _config_settings_current(config_module)
     selector = tuple(
         _source_wiring.os.environ.get(key)
         for key in (
@@ -251,9 +282,8 @@ def _capture_console_skill_trust_source(app, service):
             and sys.modules.get("tldw_chatbook.app") is app_module
             and app_namespace.get("_CONSOLE_SKILL_APP_SOURCE") is app_record
             and app_namespace.get("TldwCli") is app_type
-            and config_module.current_config_identity() == identity
-            and vars(config_module).get("_SETTINGS_CACHE") is cache
-            and vars(config_module).get("_SETTINGS_CACHE_POSTURE") is posture
+            and config_module.config_source_identity() == identity
+            and settings_current()
             and tuple(
                 _source_wiring.os.environ.get(key)
                 for key in (

@@ -45,6 +45,7 @@
 - **Distinguish internal markers from real network/usage outcomes (TASK-35582):**
   - `provider_started` does not count physical HTTP requests.
   - HTTP `200` does not prove automatic-work usage settlement.
+  - A scripted streaming server must send a `usage` chunk. Without one the automatic-work budget stops the turn that reports a sub-agent's result ("Failed" although the answer arrived; `automatic_work_chains` says `usage_unknown`), which looked like the bug under test (TASK-48853).
   - Model-name metadata readiness does not validate generation options.
   - Structured reasoning capability is separate from native tool capability (TASK-33164).
   - A local-model probe can still download embeddings implicitly through a tool.

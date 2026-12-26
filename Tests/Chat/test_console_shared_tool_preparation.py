@@ -419,6 +419,34 @@ async def test_plugin_maximum_even_empty_keeps_ordinary_route(snapshot_case):
     assert len(probe.read_threads) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("saved", ["rail", "tool-gate"])
+async def test_a_setting_saved_while_the_run_tools_are_read(snapshot_case, saved):
+    """TASK-49160: view state is no source of the read; any other setting is."""
+    from tldw_chatbook.config import save_setting_to_cli_config
+
+    setting = {
+        "rail": ("console.rail_state", "k", {"right_open": True}),
+        "tool-gate": ("tools", "calculator_enabled", False),
+    }[saved]
+    case = snapshot_case
+    _loop_projection(case)
+    probe = _PermissionProbe(case.source, case.permissions)
+    with probe.installed():
+        pending = asyncio.create_task(_compose(case, _context(case)))
+        try:
+            await catalog_controls._worker_entered(probe, pending)
+            assert await asyncio.to_thread(save_setting_to_cli_config, *setting)
+            probe.release.set()
+            if saved == "rail":
+                mcp, _, local, _ = await pending
+                assert mcp.list_catalog() and local is not None
+            else:
+                with pytest.raises(RecoveryRequired, match="owner_changed"):
+                    await pending
+        finally:
+            await catalog_controls._settle(pending, probe)
+
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("all_created_tasks", [False, True])

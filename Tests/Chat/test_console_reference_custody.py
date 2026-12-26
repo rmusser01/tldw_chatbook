@@ -416,6 +416,39 @@ async def test_changed_original_source_discards_read_body(
     assert h.runtime.execution_capacity.snapshot().executions == ()
 
 
+@pytest.mark.parametrize(
+    ("section", "key", "value", "kept"),
+    [
+        ("console.rail_state", "k", {"right_open": True}, True),
+        ("tools", "calculator_enabled", False, False),
+    ],
+    ids=["rail", "tool-gate"],
+)
+async def test_a_setting_saved_while_a_reference_is_read(
+    reference_host, section, key, value, kept
+):
+    """View state is no source of a reference; any other setting still is."""
+    from Tests.Chat.test_console_received_native_preparation import _HeldOriginal
+    from tldw_chatbook.config import save_setting_to_cli_config
+
+    h = reference_host
+    held = _HeldOriginal(refs._expand_path)
+    with held.installed():
+        task = asyncio.create_task(
+            h.controller.submit_draft("read @visible.txt", session_id=h.session.id)
+        )
+        h.tasks.append(task)
+        await until(lambda: held.entered.is_set() or task.done())
+        assert held.entered.is_set()
+        assert await asyncio.to_thread(save_setting_to_cli_config, section, key, value)
+        held.release.set()
+        await task
+    assert ("VISIBLE-REFERENCE" in str(h.gateway.payloads)) is kept
+    rows = h.store.messages_for_session(h.session.id)
+    refused = any("reference source unavailable" in row.content for row in rows)
+    assert refused is not kept
+
+
 async def test_exclusion_removal_does_not_widen_frozen_resolver(reference_host):
     h = reference_host
     resolve = refs.build_console_reference_resolver()
