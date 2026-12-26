@@ -1,0 +1,54 @@
+---
+id: TASK-50613
+title: Roleplay keeps the selected character after Resume chat
+status: Done
+assignee:
+  - '@claude'
+created_date: '2026-12-26 18:45'
+labels:
+  - roleplay
+  - console
+  - navigation
+  - bug
+dependencies: []
+priority: medium
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+In Roleplay, a user selects a character and presses Resume chat on one of its saved chats. On going back to Roleplay, the character is no longer selected: the screen shows the selection from the last normal tab change, or the first row of the list. Leaving Roleplay by any other route keeps the selection, so Resume chat should too.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 After Resume chat opens a chat in Console, going back to Roleplay shows the character that was selected
+- [x] #2 An open that fails and is rolled back returns to the same live Roleplay screen with its selection
+- [x] #3 The selection survives in the real app
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reproduce the loss with a real-app test that also covers a rolled-back open.
+2. Move the snapshot save out of normal navigation into one method and call it from both paths.
+3. Repeat the flow in the real app on a scratch profile.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Cause.** Roleplay is built anew on each visit and gets its selection from the snapshot saved when it was left. `_complete_screen_navigation` made that save. Resume chat does not go through it: it pushes Console and removes the Roleplay screen itself, so nothing was saved.
+
+**Fix.** The save is now `NavigationMixin._save_outgoing_screen_snapshot` in `tldw_chatbook/app_navigation.py`. Normal navigation calls it as before. `_complete_character_conversation_post_commit` in `tldw_chatbook/app_destinations.py` calls it once the chat is proved open, just before the Roleplay screen is removed, and only while Roleplay is still the screen under Console. The test-chat preview is kept as well, since it is in the same snapshot. The method uses early returns so that the file stays within its size limit of 1219 lines.
+
+**Rollback.** An open that fails earlier saves nothing. If removing the Roleplay screen itself fails, the snapshot stays in the store, but the live screen returns and its next departure overwrites it.
+
+**Test.** `test_roleplay_selection_survives_resume_chat` in `Tests/UI/test_home_console_resume.py` boots the real app, rolls one open back, lets the next succeed and returns to Roleplay. Without the fix the last step finds the first row selected. It also checks that leaving Console still counts as a departure, which no test did.
+
+**Other test files.** The hand-built app in `Tests/UI/test_library_inspection_admission.py` binds navigation methods one by one, so it now binds the new one. Its 20 `switcher_waits` cases still fail as they do on `dev`, because it also lacks `_run_admitted_screen_navigation`. Two rollback tests in `Tests/UI/test_personas_workbench.py` (`promotion_fault`, `named_post_commit_cancellation`) fail the same way with and without the fix.
+
+**Diagnostic inventory.** Regenerated for `app_navigation.py`: one debug line now fits on a single line, with the same text and argument.
+
+**Checked in the real app** on 2026-12-26, on `dev` at 183d6a5712 with the fix, on a scratch profile: select the last character, Resume chat, Home, Roleplay. The character was selected, with its card and chats loaded. The return went through Home because the nav bar ignores a direct click on Roleplay until PR 4503 lands.
+<!-- SECTION:NOTES:END -->

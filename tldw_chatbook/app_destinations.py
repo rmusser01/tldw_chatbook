@@ -776,6 +776,10 @@ async def _complete_character_conversation_post_commit(
 
     async def finalize_visible() -> None:
         nonlocal transferred
+        # Only while Roleplay is still the screen being replaced; the transfer
+        # refuses any other stack.
+        if app._screen_stack[-2:] == [caller, candidate]:
+            TldwCli._save_outgoing_screen_snapshot(app, caller, runtime_identity)
         await TldwCli._transfer_pushed_console_to_content(
             app, candidate, caller
         )

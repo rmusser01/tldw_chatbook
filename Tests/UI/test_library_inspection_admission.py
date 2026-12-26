@@ -402,6 +402,7 @@ async def test_switcher_waits_for_real_library_admission_and_cancellation(
         _screen_navigation_lock = TldwCli._screen_navigation_lock
         _handle_screen_navigation_locked = TldwCli._handle_screen_navigation_locked
         _complete_screen_navigation = TldwCli._complete_screen_navigation
+        _save_outgoing_screen_snapshot = TldwCli._save_outgoing_screen_snapshot
         _navigation_outgoing_screen = TldwCli._navigation_outgoing_screen
         _dismiss_navigation_overlays = TldwCli._dismiss_navigation_overlays
         _navigation_target_owns_stack = TldwCli._navigation_target_owns_stack
