@@ -1194,6 +1194,40 @@ async def test_the_identity_a_notes_repaint_restores(
     assert (restored.stage, restored.semantic_role, restored.scroll_offset) == expected
 
 
+@pytest.mark.parametrize(
+    ("clicked", "on_top", "sent"),
+    [
+        pytest.param(False, True, ["enter"], id="sent"),
+        pytest.param(True, True, [], id="clicked-elsewhere"),
+        # It could press a button in the dialog that opened meanwhile.
+        pytest.param(False, False, [], id="under-a-dialog"),
+    ],
+)
+async def test_a_key_that_waited_for_a_notes_repaint(clicked, on_top, sent) -> None:
+    """TASK-49587: when ``key_waits_for_notes_repaint`` sends its key again."""
+    from tldw_chatbook.Widgets.Library.library_canvas_sync import (
+        key_waits_for_notes_repaint,
+    )
+
+    after_repaint, posted = [], []
+    canvas = SimpleNamespace(_recompose_required=True, call_next=after_repaint.append)
+    screen = SimpleNamespace(
+        focused=object(),  # the neighbour
+        focus_place=object(),
+        _library_input_focus=None,
+        is_active=True,
+        query=lambda selector: [canvas],
+        app=SimpleNamespace(post_message=posted.append),
+    )
+    assert key_waits_for_notes_repaint(screen, events.Key("enter", None))
+    assert not posted
+    if clicked:
+        screen._library_input_focus = object()
+    screen.is_active = on_top
+    after_repaint[0]()
+    assert [event.key for event in posted] == sent
+
+
 async def test_a_notes_canvas_sync_still_restores_a_grip_the_user_did_not_choose() -> None:
     """TASK-41600: only a click or Tab keeps a grip through a Notes sync.
 
