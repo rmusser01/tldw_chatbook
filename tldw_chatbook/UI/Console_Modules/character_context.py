@@ -8,7 +8,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Iterable
 from concurrent.futures import Future
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from types import CodeType, FunctionType, MethodType
 from typing import TYPE_CHECKING, Any
@@ -264,6 +264,8 @@ class _CharacterRefreshReaders:
     #: TASK-33620.15.6: a display check's settled fingerprint. When the
     #: batch's first scope read still matches it, the batch ends there.
     unchanged_from: ConsoleCharacterScopeFingerprint | None = None
+    #: The open search at capture; the generation fence discards a changed one.
+    query: str = ""
 
     def require_current(self) -> None:
         controller = self.controller
@@ -442,6 +444,7 @@ def _build_character_refresh_readers(
             if name != "cancelled"
         ),
         unchanged_from,
+        controller.state.query,
     )
 
 
@@ -565,6 +568,8 @@ class _CharacterRecentRead:
     load_failed: bool
     scope_current: bool
     unchanged: bool = False
+    #: State changes from rerunning an open search in the same read.
+    search: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -657,6 +662,14 @@ class ConsoleCharacterContextState:
             ),
             None,
         )
+
+
+def _default_expanded_key(
+    groups: tuple[CharacterConversationGroup, ...],
+) -> CharacterConversationKey | None:
+    """The group to open when the expanded one is gone: current, else first."""
+    current = next((group.key for group in groups if group.is_current), None)
+    return current or (groups[0].key if groups else None)
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -756,6 +769,11 @@ class ConsoleCharacterContextController:
         self._generation = 0
         self._preparation_reads: set[Any] = set()
         self._presentation_scope_lock = asyncio.Lock()
+        # TASK-49281: one typed search at a time. The first may build the
+        # Keyword index; one run beside it would only be told BUILDING. The
+        # scope is captured inside, so a long wait cannot make it stale.
+        self._keyword_search_lock = asyncio.Lock()
+        self._interrupted_query = ""
         self._presentation_scope_key: tuple | None = None
         self._presentation_scope_at = 0.0
         self._successful_refresh_generation: int | None = None
@@ -1043,6 +1061,8 @@ class ConsoleCharacterContextController:
 
         if _supersede:
             self._generation += 1
+            if self.state.phase is ConsoleCharacterOperationPhase.SEARCHING:
+                self._interrupted_query = self.state.query
         self._scope_invalidations += 1
         self._scope_checked = None
         self._publish(replace(
@@ -1539,7 +1559,12 @@ class ConsoleCharacterContextController:
     def _read_recent_scope_sync(
         self, readers: _CharacterRefreshReaders
     ) -> _CharacterRecentRead:
-        """Only the inner pair/groups/pair share this existing finite interval."""
+        """Only the inner pair/groups/pair share this existing finite interval.
+
+        An open search reruns between the groups and the final pair, on the same
+        handle. It writes only when a conversation changed: it applies those to
+        the Keyword index, and never builds or fully reconciles it.
+        """
         readers.require_current()
         snapshot = readers.scope.__func__(
             readers.controller, readers, settled=readers.unchanged_from
@@ -1551,13 +1576,19 @@ class ConsoleCharacterContextController:
             # A settled display check ends after its first scope read.
             readers.require_current()
             return _CharacterRecentRead(snapshot, (), (), False, True, unchanged=True)
-        groups, details = (), ()
+        groups, details, search = (), (), {}
         load_failed = False
         try:
             readers.require_current()
             groups, details = readers.recent(
                 readers.database,
                 snapshot.fingerprint,
+                _reader_check=readers.require_current,
+            )
+            search = readers.controller._open_search_sync(
+                readers.database,
+                snapshot.fingerprint,
+                readers.query,
                 _reader_check=readers.require_current,
             )
         except _ConsoleCharacterReaderChanged:
@@ -1581,7 +1612,7 @@ class ConsoleCharacterContextController:
             )
         readers.require_current()
         return _CharacterRecentRead(
-            snapshot, groups, details, load_failed, scope_current
+            snapshot, groups, details, load_failed, scope_current, search=search
         )
 
     async def _check_recent_batch(
@@ -1771,7 +1802,10 @@ class ConsoleCharacterContextController:
                 )
                 return True
             self._publish_recent_groups(
-                result.snapshot.fingerprint, result.groups, result.details
+                result.snapshot.fingerprint,
+                result.groups,
+                result.details,
+                result.search,
             )
             try:
                 readers.require_current()
@@ -1851,7 +1885,10 @@ class ConsoleCharacterContextController:
                 )
                 return
             self._publish_recent_groups(
-                result.snapshot.fingerprint, result.groups, result.details
+                result.snapshot.fingerprint,
+                result.groups,
+                result.details,
+                result.search,
             )
             return True
         try:
@@ -1868,12 +1905,10 @@ class ConsoleCharacterContextController:
         except _ConsoleCharacterReaderChanged:
             return
 
-    def _publish_recent_groups(self, fingerprint, groups, details) -> None:
+    def _publish_recent_groups(self, fingerprint, groups, details, search) -> None:
         expanded = self.state.expanded_key
-        keys = {group.key for group in groups}
-        if expanded not in keys:
-            expanded = next((g.key for g in groups if g.is_current), None)
-            expanded = expanded or (groups[0].key if groups else None)
+        if expanded not in {group.key for group in groups}:
+            expanded = _default_expanded_key(groups)
         selected = self.state.selected_unavailable_row_key
         row_keys = {detail.row_key for detail in details}
         if selected not in row_keys:
@@ -1886,6 +1921,7 @@ class ConsoleCharacterContextController:
                 scope_fingerprint=fingerprint,
                 unavailable_details=details,
                 selected_unavailable_row_key=selected,
+                **search,
             )
         )
 
@@ -1960,6 +1996,12 @@ class ConsoleCharacterContextController:
                     groups, details = await self._await_database_work(
                         database, self._load_recent_sync, database, fingerprint
                     )
+                    search = {}
+                    if self.state.query:
+                        search = await self._await_database_work(
+                            database, self._open_search_sync,
+                            database, fingerprint, self.state.query,
+                        )
                 except Exception:  # noqa: BLE001 - DB boundary becomes visible recovery
                     if generation != self._generation or not presentation_is_current():
                         return
@@ -1982,25 +2024,7 @@ class ConsoleCharacterContextController:
                     continue
                 if not presentation_is_current():
                     return
-                expanded = self.state.expanded_key
-                keys = {group.key for group in groups}
-                if expanded not in keys:
-                    expanded = next((g.key for g in groups if g.is_current), None)
-                    expanded = expanded or (groups[0].key if groups else None)
-                selected = self.state.selected_unavailable_row_key
-                row_keys = {detail.row_key for detail in details}
-                if selected not in row_keys:
-                    selected = ""
-                self._publish(
-                    ConsoleCharacterContextState(
-                        groups=groups,
-                        expanded_key=expanded,
-                        data_revision=fingerprint.data_revision,
-                        scope_fingerprint=fingerprint,
-                        unavailable_details=details,
-                        selected_unavailable_row_key=selected,
-                    )
-                )
+                self._publish_recent_groups(fingerprint, groups, details, search)
                 self._successful_refresh_generation = generation
                 return
             if generation == self._generation and presentation_is_current():
@@ -2089,7 +2113,12 @@ class ConsoleCharacterContextController:
         database: Any,
         fingerprint: ConsoleCharacterScopeFingerprint,
         query: str,
-    ) -> tuple[tuple[CharacterConversationRow, ...], CharacterKeywordIndexStatus]:
+        *,
+        passive: bool = False,
+        _reader_check: Callable[[], None] = lambda: None,
+    ) -> tuple[
+        tuple[CharacterConversationRow, ...], CharacterKeywordIndexStatus | None
+    ]:
         current = (
             ResolvedLocalCharacterKey(
                 fingerprint.data_authority_id,
@@ -2098,11 +2127,76 @@ class ConsoleCharacterContextController:
             if fingerprint.current_character_id is not None
             else None
         )
+        _reader_check()
         service = self._service_factory(database, current_character=current)
-        status = service.ensure_keyword_index()
+        _reader_check()
+        status = (
+            service.maintain_keyword_index()
+            if passive
+            else service.ensure_keyword_index()
+        )
+        _reader_check()
+        if passive and status is CharacterKeywordIndexStatus.FAILED:
+            return (), status
         page = service.keyword_search(query, limit=CONSOLE_CHARACTER_SEARCH_LIMIT)
+        _reader_check()
         rows = tuple(replace(row, selected_excerpt="") for row in page.rows)
         return rows, page.keyword_status or status
+
+    def _open_search_sync(
+        self,
+        database: Any,
+        fingerprint: ConsoleCharacterScopeFingerprint,
+        query: str,
+        *,
+        _reader_check: Callable[[], None] = lambda: None,
+    ) -> dict[str, Any]:
+        """Rerun the open search, if any, for a reload's own scope read.
+
+        Activation admits a row by the exact published data revision, so a
+        reload never republishes the previous rows under the new one. A query
+        changed meanwhile moved the generation, which discards this read. A
+        search that fails keeps the loaded groups and offers its own Retry.
+
+        Returns:
+            The state changes that keep the search open; empty when none is.
+        """
+        if not query:
+            return {}
+        try:
+            rows, status = self._search_sync(
+                database, fingerprint, query,
+                passive=True, _reader_check=_reader_check,
+            )
+        except _ConsoleCharacterReaderChanged:
+            raise
+        except Exception:  # noqa: BLE001 - DB boundary becomes visible recovery
+            return {
+                "query": query,
+                "error": "Could not search local character chats · Retry",
+            }
+        return {"query": query, **self._search_changes(rows, status)}
+
+    @staticmethod
+    def _search_changes(
+        rows: tuple[CharacterConversationRow, ...],
+        status: CharacterKeywordIndexStatus | None,
+    ) -> dict[str, Any]:
+        """Present one Keyword read: its rows, or why it has none to trust."""
+        error = {
+            CharacterKeywordIndexStatus.ABSENT: "Character source changed · Retry",
+            CharacterKeywordIndexStatus.BUILDING: (
+                "Character chat search is rebuilding · Retry"
+            ),
+            CharacterKeywordIndexStatus.FAILED: (
+                "Character chat index needs repair · Retry"
+            ),
+        }.get(status, "")
+        return {
+            "search_rows": () if error else rows[:CONSOLE_CHARACTER_SEARCH_LIMIT],
+            "error": error,
+            "keyword_status": status,
+        }
 
     def _keyword_page_sync(
         self,
@@ -2148,29 +2242,30 @@ class ConsoleCharacterContextController:
         """
 
         query = validate_console_character_query(query)
-        for _attempt in range(_SCOPE_CAPTURE_ATTEMPTS):
-            try:
-                snapshot = await self._capture_scope()
-            except _ConsoleCharacterScopeChanged:
-                continue
-            except _ConsoleCharacterScopeReadError:
-                return CharacterConversationPage(
-                    (), 0, None, 0, CharacterKeywordIndexStatus.ABSENT
+        async with self._keyword_search_lock:
+            for _attempt in range(_SCOPE_CAPTURE_ATTEMPTS):
+                try:
+                    snapshot = await self._capture_scope()
+                except _ConsoleCharacterScopeChanged:
+                    continue
+                except _ConsoleCharacterScopeReadError:
+                    return CharacterConversationPage(
+                        (), 0, None, 0, CharacterKeywordIndexStatus.ABSENT
+                    )
+                if snapshot.database is None:
+                    return CharacterConversationPage(
+                        (), 0, None, 0, CharacterKeywordIndexStatus.ABSENT
+                    )
+                page = await self._await_database_work(
+                    snapshot.database, self._keyword_page_sync,
+                    snapshot.database,
+                    snapshot.fingerprint,
+                    query,
+                    offset,
+                    limit,
                 )
-            if snapshot.database is None:
-                return CharacterConversationPage(
-                    (), 0, None, 0, CharacterKeywordIndexStatus.ABSENT
-                )
-            page = await self._await_database_work(
-                snapshot.database, self._keyword_page_sync,
-                snapshot.database,
-                snapshot.fingerprint,
-                query,
-                offset,
-                limit,
-            )
-            if await self._scope_is_current(snapshot):
-                return page
+                if await self._scope_is_current(snapshot):
+                    return page
         return CharacterConversationPage(
             (), 0, None, 0, CharacterKeywordIndexStatus.ABSENT
         )
@@ -2188,24 +2283,36 @@ class ConsoleCharacterContextController:
         from ...Utils.input_validation import validate_console_switcher_query
 
         normalized = validate_console_switcher_query(query).strip()
+        self._interrupted_query = ""
         if not normalized:
             self._generation += 1
             snapshot = self._browse_snapshot
             self._browse_snapshot = None
+            expanded = (
+                snapshot.expanded_key
+                if snapshot is not None
+                else self.state.expanded_key
+            )
+            if expanded is not None and expanded not in {
+                group.key for group in self.state.groups
+            }:  # A reload under the search can retire the group it left open.
+                expanded = _default_expanded_key(self.state.groups)
+            scope = self.state.scope_fingerprint
             self._publish(
                 replace(
                     self.state,
+                    # Back to the revision the listed groups were read at: a
+                    # search may have published its own rows at a later one.
+                    data_revision=(
+                        scope.data_revision if scope else self.state.data_revision
+                    ),
                     query="",
                     search_rows=(),
                     phase=ConsoleCharacterOperationPhase.IDLE,
                     loading=False,
                     error="",
                     operation_row_key="",
-                    expanded_key=(
-                        snapshot.expanded_key
-                        if snapshot is not None
-                        else self.state.expanded_key
-                    ),
+                    expanded_key=expanded,
                     restore_focus=(snapshot.focus if snapshot else None),
                     restore_scroll_offset=(
                         snapshot.scroll_offset if snapshot else None
@@ -2221,106 +2328,95 @@ class ConsoleCharacterContextController:
             restore_scroll_offset=None,
         )
         try:
-            for _attempt in range(_SCOPE_CAPTURE_ATTEMPTS):
-                try:
-                    snapshot = await self._capture_scope()
-                except _ConsoleCharacterScopeChanged:
-                    continue
-                except _ConsoleCharacterScopeReadError as error:
+            async with self._keyword_search_lock:
+                for _attempt in range(_SCOPE_CAPTURE_ATTEMPTS):
                     if generation != self._generation:
-                        return
-                    if not self._ambient_scope_matches(
-                        error.database, error.current, error.open_conversation_id
-                    ):
+                        return  # Replaced, cleared or invalidated while it waited.
+                    try:
+                        snapshot = await self._capture_scope()
+                    except _ConsoleCharacterScopeChanged:
                         continue
-                    self._publish(
-                        replace(
-                            self.state,
-                            phase=ConsoleCharacterOperationPhase.IDLE,
-                            loading=False,
-                            operation_row_key="",
-                            error="Could not search local character chats · Retry",
-                            scope_fingerprint=None,
-                        )
-                    )
-                    return
-                if snapshot.database is None:
-                    if (
-                        generation == self._generation
-                        and await self._operation_scope_is_current(snapshot, generation)
-                    ):
+                    except _ConsoleCharacterScopeReadError as error:
+                        if generation != self._generation:
+                            return
+                        if not self._ambient_scope_matches(
+                            error.database, error.current, error.open_conversation_id
+                        ):
+                            continue
                         self._publish(
                             replace(
                                 self.state,
                                 phase=ConsoleCharacterOperationPhase.IDLE,
                                 loading=False,
-                                error="Local character search is unavailable · Retry",
-                                scope_fingerprint=snapshot.fingerprint,
+                                operation_row_key="",
+                                error="Could not search local character chats · Retry",
+                                scope_fingerprint=None,
                             )
                         )
-                    return
-                try:
-                    rows, status = await self._await_database_work(
-                        snapshot.database, self._search_sync,
-                        snapshot.database,
-                        snapshot.fingerprint,
-                        normalized,
-                    )
-                except Exception:  # noqa: BLE001 - DB boundary becomes visible recovery
+                        return
+                    if snapshot.database is None:
+                        if (
+                            generation == self._generation
+                            and await self._operation_scope_is_current(snapshot, generation)
+                        ):
+                            self._publish(
+                                replace(
+                                    self.state,
+                                    phase=ConsoleCharacterOperationPhase.IDLE,
+                                    loading=False,
+                                    error="Local character search is unavailable · Retry",
+                                    scope_fingerprint=snapshot.fingerprint,
+                                )
+                            )
+                        return
+                    try:
+                        rows, status = await self._await_database_work(
+                            snapshot.database, self._search_sync,
+                            snapshot.database,
+                            snapshot.fingerprint,
+                            normalized,
+                        )
+                    except Exception:  # noqa: BLE001 - DB boundary becomes visible recovery
+                        if generation != self._generation:
+                            return
+                        if not await self._operation_scope_is_current(snapshot, generation):
+                            continue
+                        self._publish(
+                            replace(
+                                self.state,
+                                phase=ConsoleCharacterOperationPhase.IDLE,
+                                loading=False,
+                                error="Could not search local character chats · Retry",
+                            )
+                        )
+                        return
                     if generation != self._generation:
                         return
                     if not await self._operation_scope_is_current(snapshot, generation):
                         continue
+                    fingerprint = snapshot.fingerprint
                     self._publish(
                         replace(
                             self.state,
                             phase=ConsoleCharacterOperationPhase.IDLE,
                             loading=False,
-                            error="Could not search local character chats · Retry",
+                            data_revision=fingerprint.data_revision,
+                            # The groups were not reloaded: a moved scope keeps its
+                            # old fingerprint, so the next check still reloads them.
+                            **self._search_changes(rows, status),
                         )
                     )
                     return
-                if generation != self._generation:
-                    return
-                if not await self._operation_scope_is_current(snapshot, generation):
-                    continue
-                fingerprint = snapshot.fingerprint
-                keyword_error = {
-                    CharacterKeywordIndexStatus.ABSENT: "Character source changed · Retry",
-                    CharacterKeywordIndexStatus.BUILDING: (
-                        "Character chat search is rebuilding · Retry"
-                    ),
-                    CharacterKeywordIndexStatus.FAILED: (
-                        "Character chat index needs repair · Retry"
-                    ),
-                }.get(status, "")
-                self._publish(
-                    replace(
-                        self.state,
-                        search_rows=(
-                            rows[:CONSOLE_CHARACTER_SEARCH_LIMIT]
-                            if not keyword_error
-                            else ()
-                        ),
-                        phase=ConsoleCharacterOperationPhase.IDLE,
-                        loading=False,
-                        error=keyword_error,
-                        data_revision=fingerprint.data_revision,
-                        scope_fingerprint=fingerprint,
-                        keyword_status=status,
+                if generation == self._generation:
+                    self._publish(
+                        replace(
+                            self.state,
+                            phase=ConsoleCharacterOperationPhase.IDLE,
+                            loading=False,
+                            error="Local character chats changed · Retry",
+                            scope_fingerprint=None,
+                        )
                     )
-                )
-                return
-            if generation == self._generation:
-                self._publish(
-                    replace(
-                        self.state,
-                        phase=ConsoleCharacterOperationPhase.IDLE,
-                        loading=False,
-                        error="Local character chats changed · Retry",
-                        scope_fingerprint=None,
-                    )
-                )
         finally:
             # TASK-42468: cancelled, raised, or returned because the scope
             # moved, without publishing: offer Retry for the same query.
@@ -2329,6 +2425,24 @@ class ConsoleCharacterContextController:
                 ConsoleCharacterOperationPhase.SEARCHING,
                 error="Could not search local character chats · Retry",
             )
+
+    async def resume_interrupted_search(self) -> bool:
+        """Run the typed search again that ``invalidate_scope`` interrupted.
+
+        TASK-49281: choosing a character drops the running search but keeps its
+        query open. A passive reload never builds the Keyword index, so it could
+        only offer Retry. A query typed or cleared since then wins.
+
+        Returns:
+            True when a search ran.
+        """
+        if self.state.phase is not ConsoleCharacterOperationPhase.IDLE:
+            return False
+        query, self._interrupted_query = self._interrupted_query, ""
+        if not query or query != self.state.query:
+            return False
+        await self.search(query)
+        return True
 
     async def activate(
         self,
@@ -2809,7 +2923,7 @@ _CHARACTER_REFRESH_READERS = (*_CHARACTER_SCOPE_READERS, *tuple(
         "_begin", "_publish", "_current_character_identity", "_open_conversation_identity",
         "_capture_scope", "_scope_is_current", "_operation_scope_is_current", "_unavailable_rows",
         "_read_refresh_scope_sync", "_read_recent_scope_sync", "_refresh_recent_batch", "_publish_recent_groups",
-        "_check_recent_batch",
+        "_check_recent_batch", "_search_sync", "_open_search_sync", "_search_changes",
     )
     for descriptor in (vars(_CHARACTER_SCOPE_OWNER)[name],)
     for function in (descriptor.__func__ if isinstance(descriptor, staticmethod) else descriptor,)
@@ -2846,10 +2960,36 @@ _CHARACTER_PRESENTATION_OWNER_CODE = next(
 )
 
 
+async def _read_until_scope_holds(
+    controller: Any, read: Callable[[], Awaitable[bool]]
+) -> bool:
+    """Read again when the character, chat or database moved during ``read``.
+
+    Such a read publishes nothing and leaves the reload to the next check, but
+    the screen's request for that check coalesced into this running one.
+
+    TASK-49281: a typed search that such a move interrupted runs again too.
+    Returns the last read's result.
+    """
+    while True:
+        scope = (
+            controller._database_accessor(),
+            controller._current_character_identity(),
+            controller._open_conversation_identity(),
+        )
+        ran = await read()
+        if await controller.resume_interrupted_search():
+            continue
+        if controller._ambient_scope_matches(*scope):
+            return ran
+
+
 async def character_presentation_work(controller: Any, screen: Any) -> bool:
     """Use the stock display facade while retaining custom no-argument callers."""
     if type(controller) is _CHARACTER_SCOPE_OWNER:
-        return await controller.refresh_presentation_if_scope_changed(screen)
+        return await _read_until_scope_holds(
+            controller, lambda: controller.refresh_presentation_if_scope_changed(screen)
+        )
     return await controller.refresh_if_scope_changed()
 
 
@@ -3007,7 +3147,9 @@ async def _resume_stock_character_view(controller, screen, selected):
         actual is not expected for actual, expected in zip(current, selected)
     ):
         return
-    await selected[-1](controller, screen, force_fresh=True)
+    await _read_until_scope_holds(
+        controller, lambda: selected[-1](controller, screen, force_fresh=True)
+    )
 
 
 def character_view_resume_work(

@@ -12,6 +12,7 @@ from textual.containers import VerticalScroll
 from textual.widgets import Button, Input, Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+from Tests.UI.test_console_character_context import held_index_build  # noqa: F401
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     CharacterConversationPage,
     CharacterConversationRow,
@@ -263,6 +264,116 @@ async def test_character_sqlite_rank_survives_visible_page_projection(tmp_path):
             assert "Ranked chat 50" in frame
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_character_query_typed_during_the_first_index_build_shows_results(
+    held_index_build,  # noqa: F811
+):
+    """TASK-49281: entering this mode starts the build the typed query overlaps."""
+    held = held_index_build
+    app = _CharacterSwitcherApp(character_loader=held.controller.keyword_page)
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        modal = app.screen
+        await pilot.press("shift+f3", "shift+f3")
+        await pilot.pause()
+        assert modal._mode is SwitcherMode.CHARACTER_CHATS
+        assert await asyncio.to_thread(held.started.wait, 20)
+        modal.query_one("#console-switcher-query", Input).value = "lantern"
+        await pilot.pause(SEARCH_DEBOUNCE_SECONDS + 0.5)
+        held.release.set()
+        for _ in range(100):
+            if modal._rendered_query == "lantern":
+                break
+            await pilot.pause(0.1)
+        assert modal._rendered_query == "lantern"
+        assert modal._character_search_error == ""
+        assert [entry.target.conversation_id for entry in modal._entries] == ["lit"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("entered", ["typed", "opened"])
+async def test_the_dialog_stays_usable_while_a_search_waits_for_the_index_build(
+    held_index_build,  # noqa: F811
+    entered,
+):
+    """TASK-49281: Enter, or opening on a query, held Escape until the build ended."""
+    held = held_index_build
+    opened = entered == "opened"
+    app = _CharacterSwitcherApp(
+        character_loader=held.controller.keyword_page,
+        initial_mode=SwitcherMode.CHARACTER_CHATS if opened else SwitcherMode.ACTIVE,
+        initial_character_query="lantern" if opened else "",
+    )
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        modal = app.screen
+        if not opened:
+            await pilot.press("shift+f3", "shift+f3")
+            await pilot.pause()
+        assert modal._mode is SwitcherMode.CHARACTER_CHATS
+        assert await asyncio.to_thread(held.started.wait, 20)
+        if not opened:
+            modal.query_one("#console-switcher-query", Input).value = "lantern"
+            await pilot.press("enter")
+        await pilot.press("escape")
+        await pilot.pause()
+        assert app.screen is not modal
+        assert not held.expired.is_set()  # closed during the build, not after it
+        held.release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["nothing", "list update", "typing", "mode change"])
+async def test_enter_during_the_index_build_opens_the_match_unless_it_was_withdrawn(
+    held_index_build,  # noqa: F811
+    then,
+):
+    held = held_index_build
+    opened = []
+
+    async def activate(request, _cancellation):
+        opened.append(request.target.conversation_id)
+        return ConsoleConversationActivationResult(
+            ConsoleActivationResultKind.FAILED, request.target, False
+        )
+
+    app = _CharacterSwitcherApp(
+        character_loader=held.controller.keyword_page, character_activate=activate
+    )
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        modal = app.screen
+        await pilot.press("shift+f3", "shift+f3")
+        await pilot.pause()
+        assert await asyncio.to_thread(held.started.wait, 20)
+        box = modal.query_one("#console-switcher-query", Input)
+        box.value = "lantern"
+        await pilot.press("enter")
+        if then == "list update":
+            modal.reconcile_active_results(
+                (),
+                profile_authority="profile-a",
+                authority_token="runtime-a",
+                projection_generation=modal._active_projection_generation + 1,
+            )
+        elif then == "typing":
+            box.value = "lanterns"
+        elif then == "mode change":
+            await pilot.press("shift+f3", "shift+f3", "shift+f3")
+            assert modal._mode is SwitcherMode.CHARACTER_CHATS
+        await pilot.pause()
+        assert opened == []
+        held.release.set()
+        for _ in range(200):
+            if opened or (then in {"typing", "mode change"} and not modal._query_pending):
+                break
+            await pilot.pause(0.1)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert opened == (["lit"] if then in {"nothing", "list update"} else [])
+        assert modal._rendered_query == box.value
 
 
 @pytest.mark.asyncio

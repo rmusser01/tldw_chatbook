@@ -285,6 +285,91 @@ async def test_pending_character_read_cannot_memo_or_publish_for_changed_owner(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("route", "moved"),
+    [
+        ("check", "character"),
+        ("resume", "character"),
+        ("check", "conversation"),
+        ("check", "database"),
+    ],
+)
+async def test_character_switch_during_a_read_reads_again_for_the_new_one(
+    tmp_path, monkeypatch, route, moved
+):
+    """TASK-49221: no later check is due, as the screen's request coalesced."""
+    from tldw_chatbook.UI.Console_Modules import character_context as module
+
+    database = CharactersRAGDB(tmp_path / "switched.db", "switched")
+    second = CharactersRAGDB(tmp_path / "second.db", "second")
+    controller, screen, active, current, conversation = _character(database)
+    entered, release = threading.Event(), threading.Event()
+    blocked = False
+
+    def barrier(_frame, name):
+        nonlocal blocked
+        if name == "pairs" and not blocked:
+            blocked = True
+            entered.set()
+            assert release.wait(10)
+
+    def shown():
+        scope = controller.state.scope_fingerprint
+        return (
+            scope.data_authority_id,
+            scope.current_character_id,
+            scope.open_conversation_id,
+        )
+
+    def work():
+        if route == "check":
+            return module.character_presentation_work(controller, screen)
+
+        def select(*_args):  # only a mounted Console qualifies as stock
+            return (type(controller).refresh_presentation_if_scope_changed,)
+
+        monkeypatch.setattr(module, "_stock_character_view_resume", select)
+        monkeypatch.setattr(module, "_CHARACTER_VIEW_SELECTOR", select)
+        monkeypatch.setattr(module, "_CHARACTER_VIEW_SELECTOR_CODE", select.__code__)
+        return module.character_view_resume_work(controller, screen)
+
+    pending = None
+    try:
+        character_id = database.add_character_card({"name": "Dungeon Master"})
+        authority = database.get_local_authority_id()
+        await controller.refresh()
+        assert shown() == (authority, None, "")
+        with _actual_calls(barrier=barrier) as observed:
+            pending = asyncio.create_task(work())
+            assert await asyncio.to_thread(entered.wait, 10)
+            if moved == "character":
+                current[0] = (character_id, "Dungeon Master")
+                expected = (authority, character_id, "")
+            elif moved == "conversation":
+                conversation[0] = "opened-chat"
+                expected = (authority, None, "opened-chat")
+            else:
+                active[0] = screen.app_instance.chachanotes_db = second
+                expected = (second.get_local_authority_id(), None, "")
+            release.set()
+            await pending
+        assert observed["pairs"] > 1, "the discarded read was the only one"
+        assert shown() == expected
+        assert controller.state.phase is ConsoleCharacterOperationPhase.IDLE
+        with _actual_calls() as settled:
+            await work()
+        # The display memo answers a check; a resume always reads, but once.
+        assert settled["pairs"] == (1 if route == "resume" else 0)
+        assert not worker_leases(database) and not worker_leases(second)
+    finally:
+        release.set()
+        if pending is not None:
+            await asyncio.gather(pending, return_exceptions=True)
+        database.close()
+        second.close()
+
+
+@pytest.mark.asyncio
 async def test_character_waiter_recaptures_owner_after_lock_acquisition(tmp_path):
     database = CharactersRAGDB(tmp_path / "waiters.db", "waiters")
     controller, screen, *_ = _character(database)

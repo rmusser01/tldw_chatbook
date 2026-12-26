@@ -110,6 +110,9 @@ class _Service:
     def ensure_keyword_index(self):
         return CharacterKeywordIndexStatus.READY
 
+    def maintain_keyword_index(self):
+        return None
+
     def keyword_search(self, query: str, *, limit: int):
         self.search_calls.append((query, limit))
         rows = tuple(_resolved(1, f"search-{n}") for n in range(12))
@@ -643,7 +646,10 @@ async def test_identity_line_uses_only_owner_current_and_exact_open_state(
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_production_avatar_repaint_never_overwrites_identity_variants() -> None:
+async def test_production_avatar_repaint_never_overwrites_identity_variants(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.UI.Console_Modules import wiring
 
     variants = (
         (None, "", "No current character · Local · No open chat"),
@@ -659,6 +665,14 @@ async def test_production_avatar_repaint_never_overwrites_identity_variants() ->
             from Tests.UI.test_console_left_rail import _click_rail_toggle
 
             await _click_rail_toggle(pilot, "character")
+        # A background check would rightly replace each pushed scope with the
+        # Console's real one: hold new checks and let a running one finish.
+        monkeypatch.setattr(
+            wiring, "request_console_character_context_refresh", lambda *_a, **_k: None
+        )
+        for worker in list(screen.workers):
+            if worker.group == "console-character-context-refresh":
+                await worker.wait()
         for current, open_id, expected in variants:
             character_id = None if current is None else current[0]
             character_label = "" if current is None else current[1]
@@ -1776,3 +1790,520 @@ async def test_pointer_selects_then_double_click_and_enter_activate_exact_row() 
         await pilot.press("space")
         await pilot.pause()
         assert opened[-1] == second.character_row.target
+
+
+def _revisioned_controller(**overrides):
+    """A controller whose fake database revision a test can move."""
+    revision = [7]
+    database = SimpleNamespace(
+        get_local_authority_id=lambda: "authority",
+        get_character_conversation_search_revision=lambda: revision[0],
+    )
+    return _controller(database_accessor=lambda: database, **overrides), revision
+
+
+@pytest.mark.asyncio
+async def test_background_refresh_reruns_the_open_search_and_keeps_browse_position() -> (
+    None
+):
+    """A reload while a finished search shows used to drop query and rows."""
+    controller, revision = _revisioned_controller()
+    await controller.refresh()
+    key = _groups()[1].key
+    controller.toggle_group(key)
+    focus = ConsoleCharacterFocusIdentity("group", group_key=key)
+    controller.capture_browse(focus=focus, scroll_offset=6)
+    await controller.search("needle")
+    _Service.search_calls.clear()
+
+    revision[0] = 8
+    assert await controller.refresh_if_scope_changed()
+
+    assert controller.state.query == "needle"
+    assert len(controller.state.search_rows) == 8
+    # Read again for the new revision: activation admits a row by this exact
+    # revision, so older rows must never be published under it.
+    assert _Service.search_calls == [("needle", CONSOLE_CHARACTER_SEARCH_LIMIT)]
+    assert controller.state.data_revision == 8
+    assert controller.state.phase is ConsoleCharacterOperationPhase.IDLE
+
+    await controller.search("")
+    assert controller.state.search_rows == ()
+    assert controller.state.expanded_key == key
+    assert controller.state.restore_focus == focus
+    assert controller.state.restore_scroll_offset == 6
+
+
+@pytest.mark.asyncio
+async def test_background_refresh_offers_retry_while_the_keyword_index_rebuilds() -> (
+    None
+):
+    status = [CharacterKeywordIndexStatus.READY]
+
+    class RebuildingService(_Service):
+        def keyword_search(self, query, *, limit):
+            return replace(
+                super().keyword_search(query, limit=limit), keyword_status=status[0]
+            )
+
+    controller, revision = _revisioned_controller(service_factory=RebuildingService)
+    await controller.refresh()
+    await controller.search("needle")
+
+    status[0] = CharacterKeywordIndexStatus.BUILDING
+    revision[0] = 8
+    assert await controller.refresh_if_scope_changed()
+
+    assert controller.state.query == "needle"
+    assert controller.state.search_rows == ()
+    assert controller.state.error == "Character chat search is rebuilding · Retry"
+
+
+@pytest.mark.asyncio
+async def test_background_refresh_keeps_the_search_box_text_focus_and_cursor() -> None:
+    controller, revision = _revisioned_controller()
+    app = _CharacterIdentityApp(controller)
+
+    async def settled(query: str) -> None:
+        for _ in range(100):
+            await pilot.pause(0.02)
+            state = controller.state
+            widget = app.screen.query_one(ConsoleCharacterContext)
+            if (
+                state.query == query
+                and state.phase is ConsoleCharacterOperationPhase.IDLE
+                and state.groups
+                and not widget._render_tasks
+                and app.focused in widget.query(Input)
+            ):
+                return
+        raise AssertionError(
+            f"did not settle on {query!r}: query={controller.state.query!r} "
+            f"phase={controller.state.phase} focused={app.focused!r}"
+        )
+
+    async with app.run_test(size=(80, 45)) as pilot:
+        await settled("")  # the mount focuses the search box
+        await pilot.press("n")
+        await settled("n")
+        await pilot.press("e")
+        await settled("ne")
+        await pilot.press("space")  # the query is trimmed; the box is not
+        await settled("ne")
+
+        revision[0] = 8
+        assert await controller.refresh_if_scope_changed()
+        await settled("ne")
+        await pilot.pause()
+
+        assert app.screen.query_one("#console-character-search", Input).value == "ne "
+        assert len(app.screen.query(".console-character-search-row")) == 8
+
+        await pilot.press("e")
+        await settled("ne e")
+
+
+@pytest.mark.asyncio
+async def test_a_failed_search_rerun_keeps_the_reloaded_groups_and_its_own_retry() -> (
+    None
+):
+    broken = [False]
+
+    class LockedService(_Service):
+        def keyword_search(self, query, *, limit):
+            if broken[0]:
+                raise RuntimeError("database is locked")
+            return super().keyword_search(query, limit=limit)
+
+        def recent_groups(self, *, group_limit, row_limit):
+            groups = super().recent_groups(group_limit=group_limit, row_limit=row_limit)
+            return groups[:2] if broken[0] else groups
+
+    controller, revision = _revisioned_controller(service_factory=LockedService)
+    await controller.refresh()
+    await controller.search("needle")
+
+    broken[0] = True
+    revision[0] = 8
+    assert await controller.refresh_if_scope_changed()
+
+    assert len(controller.state.groups) == 2  # the groups that did load
+    assert controller.state.query == "needle"
+    assert controller.state.search_rows == ()
+    assert controller.state.error == "Could not search local character chats · Retry"
+
+    broken[0] = False
+    await controller.search(controller.state.query)  # what Retry runs
+    assert len(controller.state.search_rows) == 8
+    assert controller.state.error == ""
+
+
+@pytest.mark.asyncio
+async def test_a_search_over_moved_data_still_lets_the_next_check_reload_groups() -> (
+    None
+):
+    controller, revision = _revisioned_controller()
+    await controller.refresh()
+    revision[0] = 8  # a chat is saved before the next check
+    await controller.search("needle")
+    assert controller.state.data_revision == 8
+    _Service.recent_calls.clear()
+
+    assert await controller.refresh_if_scope_changed()
+
+    assert len(_Service.recent_calls) == 1
+    assert controller.state.query == "needle"
+    assert len(controller.state.search_rows) == 8
+    assert not await controller.refresh_if_scope_changed()
+
+
+@pytest.mark.asyncio
+async def test_clearing_a_search_over_moved_data_keeps_the_groups_own_revision() -> (
+    None
+):
+    controller, revision = _revisioned_controller()
+    await controller.refresh()
+    revision[0] = 8
+    await controller.search("needle")
+
+    await controller.search("")
+
+    # The groups were read at 7; activation must not admit them as 8.
+    assert controller.state.data_revision == 7
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("query", ["", "other"])
+async def test_a_query_changed_during_the_rerun_discards_the_reload(query) -> None:
+    entered, release = threading.Event(), threading.Event()
+    hold = [False]
+
+    class SlowService(_Service):
+        def keyword_search(self, query, *, limit):
+            if hold[0] and query == "needle":
+                entered.set()
+                assert release.wait(10)
+            return super().keyword_search(query, limit=limit)
+
+    controller, revision = _revisioned_controller(service_factory=SlowService)
+    await controller.refresh()
+    await controller.search("needle")
+    hold[0] = True
+    revision[0] = 8
+    reload = asyncio.create_task(controller.refresh_if_scope_changed())
+    try:
+        assert await asyncio.to_thread(entered.wait, 10)
+        await controller.search(query)
+        newer = controller.state
+    finally:
+        release.set()
+    await reload
+
+    assert controller.state is newer
+    assert controller.state.query == query
+
+
+@pytest.mark.asyncio
+async def test_a_revision_moved_during_the_rerun_is_searched_again() -> None:
+    revision = [7]
+
+    class MovingService(_Service):
+        def keyword_search(self, query, *, limit):
+            if revision[0] == 8:
+                revision[0] = 9
+            return super().keyword_search(query, limit=limit)
+
+    controller, moved = _revisioned_controller(service_factory=MovingService)
+    revision = moved
+    await controller.refresh()
+    await controller.search("needle")
+    _Service.search_calls.clear()
+
+    revision[0] = 8
+    assert await controller.refresh_if_scope_changed()
+
+    assert len(_Service.search_calls) == 2
+    assert controller.state.data_revision == 9
+    assert len(controller.state.search_rows) == 8
+
+
+@pytest.mark.asyncio
+async def test_opening_a_result_keeps_the_search_open() -> None:
+    controller, _revision = _revisioned_controller()
+    await controller.refresh()
+    await controller.search("needle")
+    row = controller.state.search_rows[0]
+
+    result = await controller.activate(row.target, row_key=row.row_key)
+
+    assert result.kind is ConsoleActivationResultKind.OPENED
+    assert controller.state.query == "needle"
+    assert len(controller.state.search_rows) == 8
+
+
+@pytest.mark.asyncio
+async def test_clearing_opens_a_live_group_when_the_expanded_one_left() -> None:
+    kept = [4]
+
+    class ShrinkingService(_Service):
+        def recent_groups(self, *, group_limit, row_limit):
+            return super().recent_groups(group_limit=kept[0], row_limit=row_limit)
+
+    controller, revision = _revisioned_controller(service_factory=ShrinkingService)
+    await controller.refresh()
+    controller.toggle_group(_groups()[3].key)
+    controller.capture_browse(focus=None, scroll_offset=0)
+    await controller.search("needle")
+
+    kept[0] = 2
+    revision[0] = 8
+    assert await controller.refresh_if_scope_changed()
+    await controller.search("")
+
+    assert controller.state.expanded_key == _groups()[0].key
+
+
+@pytest.mark.asyncio
+async def test_a_vanished_result_returns_focus_and_escape_clears_spaces() -> None:
+    rows = tuple(_resolved(1, f"search-{index}") for index in range(2))
+    state = ConsoleCharacterContextState(
+        groups=_groups(), query="needle", search_rows=rows, data_revision=7
+    )
+    controller = _controller()
+    app = _CharacterApp(controller, state)
+    async with app.run_test(size=(80, 45)) as pilot:
+        widget = app.screen.query_one(ConsoleCharacterContext)
+
+        async def rendered(state: ConsoleCharacterContextState) -> None:
+            controller._publish(state)
+            widget.sync_state(state)
+            for _ in range(100):
+                await pilot.pause(0.02)
+                if not widget._render_tasks:
+                    return
+            raise AssertionError("the browser did not finish rendering")
+
+        await rendered(replace(state, data_revision=8))
+        row = app.screen.query_one(f"#{widget.row_dom_id(rows[1].row_key)}")
+        row.focus()
+        await pilot.pause()
+
+        await rendered(replace(state, search_rows=rows[:1], data_revision=9))
+        search = app.screen.query_one("#console-character-search", Input)
+        assert app.focused is search
+
+        search.value = "   "
+        await pilot.pause(0.1)
+        await rendered(replace(state, query="", search_rows=(), data_revision=10))
+        search = app.screen.query_one("#console-character-search", Input)
+        assert search.value == "   "
+        search.focus()
+        await pilot.press("escape")
+        await pilot.pause(0.1)
+        assert app.screen.query_one("#console-character-search", Input).value == ""
+
+
+@pytest.mark.asyncio
+async def test_a_search_refreshed_while_hidden_shows_its_results_on_opening() -> None:
+    controller, revision = _revisioned_controller()
+    app = _CharacterIdentityApp(controller)
+    async with app.run_test(size=(80, 45)) as pilot:
+        widget = app.screen.query_one(ConsoleCharacterContext)
+        await controller.search("needle")
+        widget.display = False
+        revision[0] = 8
+        assert await controller.refresh_if_scope_changed()
+        widget.display = True
+        for _ in range(100):
+            await pilot.pause(0.02)
+            if not widget._render_tasks and not widget._render_deferred:
+                break
+        assert app.screen.query_one("#console-character-search", Input).value == (
+            "needle"
+        )
+        assert len(app.screen.query(".console-character-search-row")) == 8
+
+
+@pytest.fixture
+def held_index_build(tmp_path, monkeypatch):
+    """A real one-chat profile whose first Keyword build waits for a release."""
+    from Tests.DB.test_character_conversation_search_projection import _card, _chat
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        CharacterConversationNavigationService,
+    )
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.DB.character_conversation_search import (
+        CharacterConversationSearchRepository as Repository,
+    )
+
+    db = CharactersRAGDB(tmp_path / "held.sqlite", client_id="held")
+    _chat(
+        db,
+        conversation_id="lit",
+        character_id=_card(db, "Keeper"),
+        title="Lighthouse",
+        content="the lantern is lit",
+        modified="2026-09-01T00:00:00Z",
+    )
+    started, release, expired = (threading.Event() for _ in range(3))
+    reads: list[str] = []
+    store = Repository._replace_documents
+    find = CharacterConversationNavigationService.keyword_search
+
+    def held_store(self, *args, **kwargs):
+        started.set()
+        if not release.wait(60):
+            expired.set()
+            raise AssertionError("the held build was never released")
+        return store(self, *args, **kwargs)
+
+    def recorded_find(self, query, **kwargs):
+        reads.append(query)
+        return find(self, query, **kwargs)
+
+    monkeypatch.setattr(Repository, "_replace_documents", held_store)
+    monkeypatch.setattr(
+        CharacterConversationNavigationService, "keyword_search", recorded_find
+    )
+    current = [(1, "Character 1")]
+    controller = _controller(
+        database_accessor=lambda: db,
+        current_character_accessor=lambda: current[0],
+        service_factory=CharacterConversationNavigationService,
+    )
+    try:
+        yield SimpleNamespace(
+            controller=controller,
+            started=started,
+            release=release,
+            expired=expired,
+            reads=reads,
+            current=current,
+            database=db,
+        )
+    finally:
+        release.set()
+        db.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("latest", ["lantern", ""])
+async def test_the_last_query_settles_after_the_index_build_it_overlapped(
+    held_index_build, latest
+) -> None:
+    """TASK-49281: it stayed on "rebuilding · Retry" once the index was ready."""
+    held = held_index_build
+    controller = held.controller
+    first = asyncio.create_task(controller.search("l"))
+    assert await asyncio.to_thread(held.started.wait, 20)
+    waiting = asyncio.create_task(controller.search("lan"))
+    await asyncio.wait({waiting}, timeout=0.5)
+    last = asyncio.create_task(controller.search(latest))
+    await asyncio.wait({last}, timeout=0.5)
+    held.release.set()
+    await asyncio.gather(first, waiting, last)
+
+    state = controller.state
+    assert (state.query, state.error) == (latest, "")
+    assert state.phase is ConsoleCharacterOperationPhase.IDLE
+    assert [row.title for row in state.search_rows] == (
+        ["Lighthouse"] if latest else []
+    )
+    # The query replaced while it waited is never read.
+    assert held.reads == (["l", "lantern"] if latest else ["l"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancelled", ["building", "waiting"])
+async def test_a_cancelled_search_lets_the_next_one_run_after_the_build(
+    held_index_build, cancelled
+) -> None:
+    held = held_index_build
+    controller = held.controller
+    building = asyncio.create_task(controller.search("l"))
+    assert await asyncio.to_thread(held.started.wait, 20)
+    waiting = asyncio.create_task(controller.search("lan"))
+    await asyncio.wait({waiting}, timeout=0.5)
+    (building if cancelled == "building" else waiting).cancel()
+    last = asyncio.create_task(controller.search("lantern"))
+    await asyncio.wait({last}, timeout=0.5)
+    # A cancelled build still owns the database until its thread returns.
+    assert not last.done()
+    held.release.set()
+    await asyncio.gather(building, waiting, return_exceptions=True)
+    await asyncio.wait_for(last, 20)
+
+    assert controller.state.error == ""
+    assert [row.title for row in controller.state.search_rows] == ["Lighthouse"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["rail", "switcher"])
+async def test_a_waiting_search_reads_only_the_scope_it_finds_after_the_build(
+    held_index_build, route
+) -> None:
+    held = held_index_build
+    controller = held.controller
+    building = asyncio.create_task(controller.search("l"))
+    assert await asyncio.to_thread(held.started.wait, 20)
+    waiting = asyncio.create_task(
+        controller.search("lantern")
+        if route == "rail"
+        else controller.keyword_page(query="lantern", offset=0, limit=8)
+    )
+    for _ in range(400):  # until it queues behind the build
+        if controller._keyword_search_lock._waiters:
+            break
+        await asyncio.sleep(0.05)
+    assert controller._keyword_search_lock._waiters
+    held.current[0] = (2, "Character 2")
+    held.release.set()
+    page = (await asyncio.gather(building, waiting))[1]
+
+    rows = controller.state.search_rows if route == "rail" else page.rows
+    assert [row.title for row in rows] == ["Lighthouse"]
+    # A read for the scope from before the wait would only be thrown away.
+    assert held.reads.count("lantern") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("greeting_saved", [False, True])
+async def test_choosing_a_character_during_the_build_keeps_the_search(
+    held_index_build, greeting_saved
+) -> None:
+    """TASK-49281: the refresh met the build and left "rebuilding · Retry"."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.UI.Console_Modules.character_context import (
+        character_presentation_work,
+    )
+
+    held = held_index_build
+    controller = held.controller
+    store = ConsoleChatStore()
+    store.create_session(session_id="session", workspace_id="workspace")
+    screen = SimpleNamespace(
+        app_instance=SimpleNamespace(chachanotes_db=held.database, app_config={}),
+        _console_chat_store=store,
+        _console_chat_tearing_down=False,
+    )
+    search = asyncio.create_task(controller.search("lantern"))
+    assert await asyncio.to_thread(held.started.wait, 20)
+    controller.invalidate_scope()  # what the character picker does first
+    if greeting_saved:  # moves the revision, so the running build is refused
+        await asyncio.to_thread(
+            held.database.add_message,
+            {"conversation_id": "lit", "sender": "Keeper", "content": "Welcome"},
+        )
+    refresh = asyncio.create_task(character_presentation_work(controller, screen))
+    for _ in range(400):
+        if controller.state.groups:
+            break
+        await asyncio.sleep(0.05)
+    assert controller.state.groups  # the panel does not wait for the build
+    held.release.set()
+    await asyncio.wait_for(asyncio.gather(search, refresh), 20)
+
+    state = controller.state
+    assert (state.query, state.error) == ("lantern", "")
+    assert state.phase is ConsoleCharacterOperationPhase.IDLE
+    assert [row.title for row in state.search_rows] == ["Lighthouse"]
