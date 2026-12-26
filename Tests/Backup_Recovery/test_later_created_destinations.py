@@ -108,6 +108,31 @@ def created_destinations(complete_builtin_case, tmp_path, request):
         created[root_key] = manual_parent / (
             "inactive-artwork" if owner.startswith("persona") else "inactive-eval"
         )
+    # The app makes this folder at start, so a backup often holds it empty.
+    dictionaries = "profile:profile:chat.dictionaries"
+    document["directories"].append(
+        {
+            "logical_id": dictionaries,
+            "root_id": dictionaries,
+            "parent_id": None,
+            "relative_path": "",
+            "metadata": {"version": 1, "mode": 0o700, "mtime_ns": 0},
+        }
+    )
+    document["owners"].append(
+        {"owner_id": "chat.dictionaries", "schema_version": 1, "capabilities": []}
+    )
+    document["producer_inventory"].append(
+        {
+            "logical_id": dictionaries,
+            "owner_id": "chat.dictionaries",
+            "status": "included_directory",
+            "dependencies": ["profile:profile:config"],
+            "shared_group": None,
+        }
+    )
+    document["dependency_groups"][0]["members"].append(dictionaries)
+    created[dictionaries] = manual_parent / "chat_dicts"
     source = tmp_path / "created-input.zip"
     with zipfile.ZipFile(source, "w") as packed:
         packed.writestr("manifest.json", json.dumps(document))
@@ -344,3 +369,31 @@ def test_created_root_requires_exact_members_and_current_local_history(
             cancel=Event(),
         )
     assert root.exists()
+
+
+@pytest.mark.parametrize("change", ["added", "replaced"])
+def test_a_created_empty_dictionary_folder_stays_when_it_changed(
+    created_destinations, tmp_path, change
+):
+    """TASK-49612: only the exact folder the restore made is removed again."""
+    operation, created, _ = created_destinations
+    root = created["profile:profile:chat.dictionaries"]
+    if change == "added":
+        (root / "names.md").write_text("added after the restore")
+    else:
+        root.rename(tmp_path / "old-dictionaries")
+        root.mkdir(mode=0o700)
+    with pytest.raises(
+        ValueError,
+        match="local_snapshot_created_"
+        + ("members" if change == "added" else "root")
+        + "_changed",
+    ):
+        preview_rollback(
+            operation,
+            control_root=tmp_path / "control",
+            old_password=b"old",
+            target=_current(tmp_path),
+            cancel=Event(),
+        )
+    assert root.is_dir()

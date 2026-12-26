@@ -1,7 +1,8 @@
-"""A later rollback works after a Replace restored agent run files.
+"""A later rollback works after a Replace restored agent run or voice files.
 
-A restored run file goes to an ``inert-...`` review folder outside the profile,
-and restored legacy mobile history creates the profile's ``mobile`` folder.
+A restored run or voice file goes to an ``inert-...`` review folder outside the
+profile. Restored legacy mobile history creates the profile's ``mobile`` folder,
+and restored dictionaries its ``chat_dicts`` folder (TASK-49612).
 """
 
 import pytest
@@ -79,6 +80,8 @@ os._exit(0)
 GROUPS = ("conversations", "workspaces")
 LEAVES = {"chat.db", "runs.db", "workspaces.db"}
 case = sys.argv[1]
+if case == "voice-files":
+    GROUPS = ("audio", *GROUPS)
 control = Path.home() / "recovery-control"
 service = RecoveryService(control)
 
@@ -93,10 +96,18 @@ def profile(name, config):
         + "\n"
     )
     config.chmod(0o600)
-    # A used profile has this folder. A later rollback does not yet remove one
-    # that a restore created, which is not what these cases are about.
-    (data / "fixture" / "chat_dicts").mkdir(parents=True, mode=0o700)
     return config
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path.write_text(text)
+    path.chmod(0o600)
+    return path
+
+
+def chat_dicts(config):
+    return user_data_dir(read_profile_config(config)) / "chat_dicts"
 
 
 def seed(config, *kinds):
@@ -134,7 +145,28 @@ try:
         source = profile("other", Path.home() / "other-config" / "config.toml")
         seed(target, "profile")
     # "selected" and "run-files" back up a profile without legacy history.
-    seed(source, "profile", "runs" if case in {"selected", "run-files"} else "mobile")
+    history = {"selected": "runs", "run-files": "runs", "voice-files": "voices"}
+    seed(source, "profile", history.get(case, "mobile"))
+    voices = {}
+    if case == "voice-files":
+        # A folder and a single file beside the config, and the shared folder.
+        voices = {
+            write(path, "saved voice"): "saved voice"
+            for path in (
+                source.parent / "kokoro_voice_blends" / "warm.json",
+                source.parent / "kokoro_voice_blends.json",
+                Path.home() / ".config/tldw_cli/chatterbox_voices/voice.wav",
+            )
+        }
+    created = case in {"new-computer", "other-profile"}
+    if created:
+        # The app may leave this folder empty, and seeding can make it in both
+        # profiles. A restore creates it only where the target has none.
+        chat_dicts(source).mkdir(mode=0o700, exist_ok=True)
+        if case == "other-profile":
+            write(chat_dicts(source) / "names.md", "saved dictionary")
+            if chat_dicts(target).exists():
+                chat_dicts(target).rmdir()
     options = {"data_groups": GROUPS}
     preview = service.preview_backup((source,), options=options)
     archive = Path.home() / "saved.tldw-backup.zip"
@@ -183,18 +215,28 @@ try:
         service.start_restore(inspection, plan, rollback_password=b"safety-password")
     )
     assert "after backup" not in titles(chat)
-    created = case in {"new-computer", "other-profile"}
+    if created:
+        assert [path.name for path in chat_dicts(target).iterdir()] == (
+            ["names.md"] if case == "other-profile" else []
+        )
     assert databases(mobile) == (LEAVES if created else set())
     if case == "selected":
         assert {path for _, path in plan.retire} >= {mobile / leaf for leaf in LEAVES}
 
-    (review,) = setup.glob("inert-*")
-    (log,) = review.rglob("events.jsonl")
+    reviews = sorted(setup.glob("inert-*"))
+    restored = [path for path in setup.rglob("*") if path.is_file()]
+    assert len(reviews) == (3 if voices else 1)
+    assert {path.name for path in restored} == (
+        {path.name for path in voices} or {"events.jsonl"}
+    )
     if case == "other-profile":
-        shutil.rmtree(review)  # The user has finished with the restored run files.
+        # The user has finished with the restored run files.
+        shutil.rmtree(reviews[0])
     else:
-        log.write_text("changed by the user")
-        (review / "user-note.txt").write_text("added by the user")
+        for path in restored:
+            path.write_text("changed by the user")
+        for review in reviews:
+            (review / "user-note.txt").write_text("added by the user")
 
     if case == "new-computer":
         subprocess.run([sys.executable, "-c", CRASH, mobile / "chat.db"], check=True)
@@ -219,12 +261,15 @@ try:
     assert databases(mobile) == (LEAVES if case == "selected" else set())
     if case == "selected":
         assert titles(mobile / "chat.db") == {"after backup"}
+    assert not (created and chat_dicts(target).exists())
+    assert {path: path.read_text() for path in voices} == voices
     if case == "other-profile":
-        assert not review.exists()
+        assert not list(setup.iterdir())
     else:
-        assert log.read_text() == "changed by the user"
-        assert (review / "user-note.txt").read_text() == "added by the user"
-        shutil.rmtree(review)
+        assert {path.read_text() for path in restored} == {"changed by the user"}
+        for review in reviews:
+            assert (review / "user-note.txt").read_text() == "added by the user"
+            shutil.rmtree(review)
     # The profile is whole again and can be backed up without the review folder.
     final = service.preview_backup((target,), options=options)
     assert final.complete, final.issues
@@ -257,7 +302,7 @@ print("retired and reopened")
 # outlast it.
 @pytest.mark.timeout(2000)
 @pytest.mark.parametrize(
-    "case", ["run-files", "new-computer", "other-profile", "selected"]
+    "case", ["run-files", "voice-files", "new-computer", "other-profile", "selected"]
 )
-def test_a_replacement_with_restored_run_files_can_be_undone(tmp_path, case):
+def test_a_replacement_with_restored_review_files_can_be_undone(tmp_path, case):
     _run(tmp_path, case, "success", script=_SCRIPT, timeout=450)

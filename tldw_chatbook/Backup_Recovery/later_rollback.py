@@ -780,8 +780,15 @@ _CREATED_TREE_ROOT_OWNERS = frozenset(
         "persona.actor_packs",
         "persona.visual_identity",
         "chatbooks.archives",
+        "chat.dictionaries",
     }
 )
+# The app makes this folder at start, so a backup often holds it without files
+# (TASK-49612). Every other created root must hold at least one.
+_CREATED_EMPTY_ROOT_OWNERS = frozenset({"chat.dictionaries"})
+# Restored for review into an "inert-..." folder outside the profile, which a
+# later rollback leaves to the user (TASK-48975, TASK-49612 for the voices).
+_REVIEW_FOLDER_OWNERS = frozenset({"agents.history", "tts.voices"})
 # Single-file owners whose file a restore may create, and a later rollback may
 # retire after the same proof as a created root (TASK-41113 for the persona
 # store, TASK-41521 for the rest). A SQLite owner's -wal/-shm sidecars retire
@@ -837,6 +844,7 @@ _CREATED_OWNER_CLASSES = {
     "eval.definitions": ("Evals.recovery", "_DefinitionsAdapter"),
     "personas": ("Backup_Recovery.config_adapter", "_Definition"),
     "audio.history": ("Backup_Recovery.config_adapter", "_AudioHistory"),
+    "chat.dictionaries": ("Backup_Recovery.config_adapter", "_Definition"),
     "chat.dictionary_history": ("Backup_Recovery.config_adapter", "_Definition"),
     "chat.grammars": ("Backup_Recovery.config_adapter", "_Definition"),
     "chat.prompt_history": ("Backup_Recovery.config_adapter", "_Definition"),
@@ -1788,8 +1796,8 @@ def _created_persona_subtree(
 def _rollback_publications(journal, original, prepared, rows, target):
     """Return the evidence with two restored folders that no inventory row names.
 
-    The review folder of restored run files stays: it lies outside the profile,
-    for the user to read, change or remove. A created ``mobile`` folder was
+    The review folder of restored run or voice files stays: it lies outside the
+    profile, for the user to read, change or remove. A created ``mobile`` folder was
     published as one unit, so its databases are named one by one here, each with
     the identity recorded when it was installed, and then meet the checks for
     created files.
@@ -1833,8 +1841,9 @@ def _rollback_publications(journal, original, prepared, rows, target):
         ):
             continue
         if (
-            artifact.logical_id not in synthetic
-            and all(item.owner == "agents.history" for item in members)
+            # A saved single file has a synthetic root, and its own folder too.
+            root.owner in _REVIEW_FOLDER_OWNERS
+            and all(item.owner == root.owner for item in members)
             # Separate roots of one shared folder take the first root's name.
             and path.name
             in {
@@ -2009,8 +2018,9 @@ def _created_destination_target(
             or active_persona
             and (row.path == item.path or item.path in row.path.parents)
         ]
-        if any(row.owner != item.owner for row in members) or not any(
-            row.status == "included" for row in members
+        if any(row.owner != item.owner for row in members) or not (
+            item.owner in _CREATED_EMPTY_ROOT_OWNERS
+            or any(row.status == "included" for row in members)
         ):
             raise ValueError("local_snapshot_created_members_changed")
         pending = [row.logical_id for row in members]
@@ -2920,17 +2930,18 @@ def execute_rollback(
                     )
                     needs_preview = True
                 else:
+                    stage_sources = _stage_read_sources(current)
                     sources = tuple(
-                        item.path
-                        for item in _stage_read_sources(current)
-                        if item.status == "included"
+                        item.path for item in stage_sources if item.status == "included"
                     )
                     source_context = (
                         session.capture_scope(sources, work, limits=ArchiveLimits())
                         if sources
                         else nullcontext()
                     )
-                    needs_preview = bool(sources or current.effective_groups)
+                    # An empty created folder has no file to read, but is proved
+                    # again under the held session like the others (TASK-49612).
+                    needs_preview = bool(stage_sources or current.effective_groups)
                 if needs_preview:
                     with source_context:
                         held = _preview(

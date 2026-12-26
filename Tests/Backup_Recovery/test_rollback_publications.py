@@ -1,5 +1,7 @@
 """Which restored folders a later rollback leaves alone or takes apart (TASK-48975).
 
+TASK-49612 added the review folder of restored voice files.
+
 Pure classification over small stand-ins; the real service runs are in
 ``test_rollback_restored_run_files.py``. A folder that stays unchanged in the
 evidence meets the rollback's existing refusals.
@@ -15,8 +17,6 @@ from tldw_chatbook.Backup_Recovery import later_rollback, staging
 from tldw_chatbook.Backup_Recovery.destinations import hashlib_root
 from tldw_chatbook.Backup_Recovery.journal import _Artifact
 from tldw_chatbook.Backup_Recovery.models import StorageItem
-
-_ROOT = "profile:one:agents.history:tree"
 
 
 def _artifact(key, path, info=None):
@@ -94,27 +94,33 @@ def _classify(
 @pytest.mark.parametrize(
     "change", [None, "removed", "shared", "name", "owner", "member", "used", "earlier"]
 )
-def test_only_the_review_folder_of_run_files_is_left_alone(
-    tmp_path, monkeypatch, change
+@pytest.mark.parametrize(
+    ("review", "single"),
+    [("agents.history", False), ("tts.voices", False), ("tts.voices", True)],
+)
+def test_only_the_review_folder_of_run_or_voice_files_is_left_alone(
+    tmp_path, monkeypatch, review, single, change
 ):
+    # A saved single file (kokoro_voice_blends.json) has a synthetic root.
+    root = "root:one" if single else f"profile:one:{review}:tree"
     # Several roots can share one folder, which then has the first root's name.
-    name = "other" if change in {"name", "shared"} else _ROOT
+    name = "other" if change in {"name", "shared"} else root
     path = tmp_path / ("inert-" + hashlib_root(name))
     if change != "removed":
         path.mkdir()
-    owner = "eval.definitions" if change == "owner" else "agents.history"
+    owner = "eval.definitions" if change == "owner" else review
     items = [
-        StorageItem(owner, _ROOT, path, "included_directory", ()),
+        StorageItem(owner, root, path, "included_directory", ()),
         StorageItem(
             "db.agent_runs" if change == "member" else owner,
-            _ROOT + ":log",
-            path / "events.jsonl",
+            f"profile:one:{review}:file",
+            path / "saved-file",
             "included",
             (),
         ),
     ]
-    used = [StorageItem("agents.history", "now", path / ".agent-runs", "included", ())]
-    artifact = _artifact(_ROOT, path)
+    used = [StorageItem(review, "now", path / "current", "included", ())]
+    artifact = _artifact(root, path)
     others = [
         _artifact("published", tmp_path / "published").model_copy(
             update={"action": "retire"}
@@ -125,6 +131,7 @@ def test_only_the_review_folder_of_run_files_is_left_alone(
         monkeypatch,
         artifact,
         items,
+        synthetic=(root,) if single else (),
         current=used if change == "used" else (),
         earlier=used if change == "earlier" else (),
         shared=("other",) if change == "shared" else (),

@@ -307,15 +307,21 @@ Files and databases the restore created where the profile had none are removed
 again by later rollback (a database with its `-wal` and `-shm` files). The review
 refuses instead, and leaves the file, when such a file was replaced after the
 restore or sits beside a configuration file that another profile's configuration
-now shares. The files of agent runs that the restore put into an `inert-…` folder
-under **Files needing setup** stay there: later rollback neither reads nor removes
-that folder, and you may change, move or delete it before or after. Keep the setup
-folder itself, even empty: the restore registered it, and backups, rollbacks and the
-next start stop while it is missing.
+now shares. A chat dictionaries folder (`chat_dicts`) that the restore created is
+removed again as well, also an empty one. Edited dictionaries are kept in the undo's
+own safety copy, but the review refuses, and leaves the folder, when files were added
+to it or removed from it after the restore, or when the folder itself was replaced.
+
+The files of agent runs and the voice files that the restore put into an `inert-…`
+folder under **Files needing setup** stay there: later rollback neither reads nor
+removes that folder, and you may change, move or delete it before or after. Keep the
+setup folder itself, even empty: the restore registered it, and backups, rollbacks and
+the next start stop while it is missing.
 
 Two kinds of created data are not removed yet, so the review refuses when a restore
-created them: a Personal Context database, and Saved chatbook archives the restore
-added to an existing chatbooks folder.
+created them: a Personal Context database, and Saved chatbook archives or chat
+dictionaries the restore added to a `chatbooks` or `chat_dicts` folder that the
+profile already had.
 
 ## Manage recovered media
 
