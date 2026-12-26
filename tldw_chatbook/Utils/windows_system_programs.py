@@ -27,7 +27,7 @@ import os
 import re
 import subprocess
 
-__all__ = ["system_program", "taskkill_process_tree"]
+__all__ = ["system_program", "taskkill_process_tree", "windows_program"]
 
 #: One path component, nothing Win32 would reinterpret (a separator, a drive or
 #: stream colon, a trailing dot or space), and only the kind of file
@@ -96,6 +96,39 @@ def system_program(name: str) -> str:
     path = os.path.join(directory, name)
     if not os.path.isfile(path):
         raise FileNotFoundError(errno.ENOENT, "no such Windows system program", path)
+    return path
+
+
+def windows_program(name: str) -> str:
+    """Return the absolute path of a program in the Windows directory.
+
+    Derives the Windows directory from :func:`_system_directory` (Win32
+    ``GetSystemDirectoryW``) rather than trusting ``%SystemRoot%`` or
+    ``%windir%``.
+
+    Args:
+        name: The program's file name, such as ``"explorer.exe"``: one plain
+            component ending in ``.exe``, with no directory part.
+
+    Returns:
+        The path of that file inside the Windows directory.
+
+    Raises:
+        ValueError: ``name`` is not a plain ``.exe`` file name.
+        OSError: The Windows directory could not be determined, or holds no
+            such file.
+    """
+    if not isinstance(name, str) or not _PLAIN_EXE_NAME.fullmatch(name):
+        raise ValueError("a Windows program is named by a plain .exe file name")
+    system_dir = _system_directory()
+    if not os.path.isabs(system_dir):
+        raise OSError(errno.ENOENT, "the Windows system directory is not absolute")
+    directory = os.path.dirname(os.path.normpath(system_dir))
+    if not directory or not os.path.isabs(directory):
+        raise OSError(errno.ENOENT, "the Windows directory is not absolute")
+    path = os.path.join(directory, name)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(errno.ENOENT, "no such Windows program", path)
     return path
 
 

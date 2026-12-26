@@ -321,3 +321,44 @@ async def test_unknown_file_citation_is_not_shown_as_an_answer(wire):
     answer = await _ask({"api_settings": {"llama_cpp": LOCAL}})
     assert answer.status != "ready"
     assert "[S2]" not in answer.text
+
+
+@pytest.mark.asyncio
+async def test_file_answers_applies_app_tls_trust_policy(monkeypatch):
+    import ssl
+    from tldw_chatbook.Utils import tls_trust
+    from tldw_chatbook.Workspaces.project_index import file_answers
+
+    sentinel_ctx = ssl.create_default_context()
+    monkeypatch.setattr(tls_trust, "httpx_verify", lambda: sentinel_ctx)
+    captured_options: list[dict[str, object]] = []
+    original_client = httpx.AsyncClient
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "model": json.loads(request.content)["model"],
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "The files are archived after six days [S1].",
+                        }
+                    }
+                ],
+            },
+        )
+
+    def _recording_client(**options):
+        captured_options.append(dict(options))
+        return original_client(transport=httpx.MockTransport(_handler), **options)
+
+    monkeypatch.setattr(file_answers.httpx, "AsyncClient", _recording_client)
+    answer = await _ask({"api_settings": {"llama_cpp": LOCAL}})
+    assert answer.status == "ready"
+    assert len(captured_options) == 1
+    assert captured_options[0].get("trust_env") is False
+    assert captured_options[0].get("follow_redirects") is False
+    assert captured_options[0].get("verify") is sentinel_ctx
+

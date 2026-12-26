@@ -378,11 +378,11 @@ def caldav_request(
         if not is_same_origin:
             egress.strip_cross_origin_request_headers(request.headers)
 
-        send_kwargs: dict[str, Any] = {"stream": True, "follow_redirects": False}
-        if not is_same_origin:
-            send_kwargs["auth"] = None
-        elif auth is not None:
-            send_kwargs["auth"] = auth
+        send_kwargs: dict[str, Any] = {
+            "stream": True,
+            "follow_redirects": False,
+            "auth": auth if (is_same_origin and auth is not None) else None,
+        }
 
         try:
             response = client.send(request, **send_kwargs)

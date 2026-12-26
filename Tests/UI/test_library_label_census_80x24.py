@@ -313,8 +313,8 @@ async def test_the_reveal_action_is_painted_whole_at_80x24(monkeypatch, platform
     monkeypatch.setattr(file_manager_reveal, "sys", SimpleNamespace(platform=platform))
     monkeypatch.setattr(
         file_manager_reveal,
-        "shutil",
-        SimpleNamespace(which=lambda _name: "/usr/bin/gdbus"),
+        "find_path_program",
+        lambda _name: "/usr/bin/gdbus",
     )
     monkeypatch.setattr(
         file_manager_reveal,

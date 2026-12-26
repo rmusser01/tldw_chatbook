@@ -1334,3 +1334,123 @@ async def test_local_service_skips_dormant_transfer_states_and_reads_local_proje
         }
     finally:
         svc.close()
+
+
+@pytest.mark.parametrize(
+    "bad_rrule",
+    [
+        "FREQ=DAILY;INTERVAL=10001",
+        "FREQ=DAILY;INTERVAL=999999999999999",
+        "FREQ=WEEKLY;INTERVAL=999999999",
+        "FREQ=MONTHLY;INTERVAL=" + "9" * 5000,
+    ],
+)
+def test_rrule_excessive_interval_raises_validation_error(bad_rrule: str) -> None:
+    with pytest.raises(CalendarValidationError):
+        LocalRecurrenceRule.from_rrule(bad_rrule, strict=True)
+    with pytest.raises(CalendarValidationError):
+        LocalRecurrenceRule.from_rrule(bad_rrule, strict=False)
+
+
+def test_rrule_to_rrule_rejects_excessive_interval() -> None:
+    with pytest.raises(CalendarValidationError):
+        LocalRecurrenceRule(freq="DAILY", interval=100_000).to_rrule()
+
+
+def test_recurrence_expansion_guards_date_and_timedelta_overflow() -> None:
+    # DAILY near date.max must stop cleanly rather than raising OverflowError
+    daily = expand_recurrence_set(
+        item_start="9999-12-30",
+        item_end="9999-12-31",
+        all_day=True,
+        timezone_name="UTC",
+        rrule="FREQ=DAILY;INTERVAL=10",
+        rdate=None,
+        exdate=None,
+        window_start="9999-12-25",
+        window_end="9999-12-31",
+    )
+    assert [o.start_at.isoformat() for o in daily.occurrences] == ["9999-12-30"]
+
+    # MONTHLY near year 9999 must stop cleanly rather than raising ValueError
+    monthly = expand_recurrence_set(
+        item_start="9999-11-01",
+        item_end=None,
+        all_day=True,
+        timezone_name="UTC",
+        rrule="FREQ=MONTHLY;INTERVAL=6",
+        rdate=None,
+        exdate=None,
+        window_start="9999-10-01",
+        window_end="9999-12-31",
+    )
+    assert [o.start_at.isoformat() for o in monthly.occurrences] == ["9999-11-01"]
+
+    # WEEKLY near date.max must stop cleanly rather than raising OverflowError
+    weekly = expand_recurrence_set(
+        item_start="9999-12-25",
+        item_end=None,
+        all_day=True,
+        timezone_name="UTC",
+        rrule="FREQ=WEEKLY;INTERVAL=2",
+        rdate=None,
+        exdate=None,
+        window_start="9999-12-20",
+        window_end="9999-12-31",
+    )
+    assert [o.start_at.isoformat() for o in weekly.occurrences] == ["9999-12-25"]
+
+    # Huge duration_days underflowing target_date (L510) must not raise OverflowError
+    huge_span = expand_recurrence_set(
+        item_start="0001-01-01",
+        item_end="9999-01-01",
+        all_day=True,
+        timezone_name="UTC",
+        rrule="FREQ=DAILY;INTERVAL=10000;COUNT=1",
+        rdate=None,
+        exdate=None,
+        window_start="2026-01-01",
+        window_end="2026-01-10",
+    )
+    assert len(huge_span.occurrences) == 1
+
+
+@pytest.mark.asyncio
+async def test_view_service_degrades_cleanly_on_malformed_or_overflowing_stored_rrule(
+    tmp_path,
+) -> None:
+    db = LocalCalendarDB(tmp_path / "malformed_rrule.db")
+    try:
+        cal = db.create_calendar(name="Work", timezone="UTC")
+        good = db.create_item(
+            calendar_id=cal.id,
+            kind="event",
+            title="Good Event",
+            start_at="2026-12-08T10:00:00+00:00",
+            end_at="2026-12-08T11:00:00+00:00",
+        )
+        bad = db.create_item(
+            calendar_id=cal.id,
+            kind="event",
+            title="Bad Stored Rule",
+            start_at="2026-12-08T12:00:00+00:00",
+            end_at="2026-12-08T13:00:00+00:00",
+        )
+        # Simulate a malformed / huge-interval RRULE persisted directly in SQLite
+        db.upsert_recurrence(
+            bad.id,
+            rrule="FREQ=DAILY;INTERVAL=999999999999999",
+            timezone="UTC",
+        )
+        svc = CalendarViewService(db=db)
+        agenda = await svc.agenda(
+            "2026-12-01T00:00:00+00:00",
+            "2026-12-31T00:00:00+00:00",
+        )
+        assert agenda.partial is True
+        assert any(str(bad.id) in w for w in agenda.warnings)
+        titles = {item.title for item in agenda.items}
+        assert good.title in titles
+    finally:
+        db.close()
+

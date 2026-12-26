@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from tldw_chatbook.Calendar_Interop.constants import (
     MAX_EXPANDED_OCCURRENCES,
     MAX_QUERY_WINDOW_DAYS,
+    MAX_RRULE_INTERVAL,
 )
 from tldw_chatbook.Calendar_Interop.errors import CalendarValidationError
 
@@ -156,9 +157,16 @@ class LocalRecurrenceRule:
                 raise CalendarValidationError(
                     f"Invalid RRULE INTERVAL: {parts['INTERVAL']}"
                 )
-            interval = int(parts["INTERVAL"])
-            if interval < 1:
-                raise CalendarValidationError("RRULE INTERVAL must be >= 1")
+            try:
+                interval = int(parts["INTERVAL"])
+            except ValueError as exc:
+                raise CalendarValidationError(
+                    f"Invalid RRULE INTERVAL: {parts['INTERVAL']}"
+                ) from exc
+            if interval < 1 or interval > MAX_RRULE_INTERVAL:
+                raise CalendarValidationError(
+                    f"RRULE INTERVAL must be between 1 and {MAX_RRULE_INTERVAL}"
+                )
 
         count: int | None = None
         if "COUNT" in parts:
@@ -166,7 +174,12 @@ class LocalRecurrenceRule:
                 raise CalendarValidationError(
                     f"Invalid RRULE COUNT: {parts['COUNT']}"
                 )
-            count = int(parts["COUNT"])
+            try:
+                count = int(parts["COUNT"])
+            except ValueError as exc:
+                raise CalendarValidationError(
+                    f"Invalid RRULE COUNT: {parts['COUNT']}"
+                ) from exc
             if count < 1:
                 raise CalendarValidationError("RRULE COUNT must be >= 1")
 
@@ -239,8 +252,10 @@ class LocalRecurrenceRule:
         freq = self.freq.strip().upper()
         if freq not in _SUPPORTED_FREQS:
             raise CalendarValidationError(f"Unsupported RRULE FREQ: {self.freq}")
-        if self.interval < 1:
-            raise CalendarValidationError("RRULE INTERVAL must be >= 1")
+        if self.interval < 1 or self.interval > MAX_RRULE_INTERVAL:
+            raise CalendarValidationError(
+                f"RRULE INTERVAL must be between 1 and {MAX_RRULE_INTERVAL}"
+            )
         if self.count is not None and self.count < 1:
             raise CalendarValidationError("RRULE COUNT must be >= 1")
 
@@ -311,8 +326,11 @@ def validate_query_window(
     """Validate and parse a query window bounded by ``MAX_QUERY_WINDOW_DAYS``."""
     start_dt = resolve_timed_temporal(start_at, timezone.utc)
     end_dt = resolve_timed_temporal(end_at, timezone.utc)
-    start_utc = start_dt.astimezone(timezone.utc)
-    end_utc = end_dt.astimezone(timezone.utc)
+    try:
+        start_utc = start_dt.astimezone(timezone.utc)
+        end_utc = end_dt.astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise CalendarValidationError("Query window timestamp is out of range") from exc
     if end_utc <= start_utc:
         raise CalendarValidationError("Query window end_at must be after start_at")
     if (end_utc - start_utc) > timedelta(days=max_days):
@@ -332,7 +350,13 @@ def all_day_overlaps_window(
     date_only_bounds: tuple[date, date] | None = None,
 ) -> bool:
     """Check whether an all-day civil range overlaps ``[win_start, win_end)``."""
-    eff_end = occ_end if (occ_end is not None and occ_end > occ_start) else (occ_start + timedelta(days=1))
+    if occ_end is not None and occ_end > occ_start:
+        eff_end = occ_end
+    else:
+        try:
+            eff_end = occ_start + timedelta(days=1)
+        except OverflowError:
+            eff_end = date.max
     if date_only_bounds is not None:
         win_start_date, win_end_date = date_only_bounds
         return occ_start < win_end_date and eff_end > win_start_date
@@ -507,7 +531,10 @@ def _expand_rrule_dates(
         else:
             until_date = rule.until
 
-    target_date = win_start_local_date - timedelta(days=duration_days + 2)
+    try:
+        target_date = win_start_local_date - timedelta(days=duration_days + 2)
+    except OverflowError:
+        target_date = date.min
     collected: list[tuple[int, date | datetime]] = []
     highest_idx = -1
 
@@ -535,7 +562,10 @@ def _expand_rrule_dates(
     def _overlaps_window(cand_val: date | datetime) -> bool:
         if all_day:
             assert isinstance(cand_val, date)
-            occ_end = (cand_val + end_date_duration) if end_date_duration is not None else None
+            try:
+                occ_end = (cand_val + end_date_duration) if end_date_duration is not None else None
+            except OverflowError:
+                occ_end = date.max
             return all_day_overlaps_window(
                 cand_val,
                 occ_end,
@@ -545,11 +575,14 @@ def _expand_rrule_dates(
                 date_only_bounds=date_only_bounds,
             )
         assert isinstance(cand_val, datetime)
-        occ_end_dt = (
-            _add_elapsed_duration(cand_val, timed_duration, cand_val.tzinfo or tz)
-            if timed_duration is not None
-            else None
-        )
+        try:
+            occ_end_dt = (
+                _add_elapsed_duration(cand_val, timed_duration, cand_val.tzinfo or tz)
+                if timed_duration is not None
+                else None
+            )
+        except OverflowError:
+            occ_end_dt = datetime.max.replace(tzinfo=timezone.utc)
         return timed_overlaps_window(cand_val, occ_end_dt, win_start_dt, win_end_dt)
 
     if rule.freq == "DAILY":
@@ -559,8 +592,11 @@ def _expand_rrule_dates(
         while True:
             if rule.count is not None and k >= rule.count:
                 break
-            cand_date = d0 + timedelta(days=k * rule.interval)
-            cand_val, cand_utc = _materialize(cand_date)
+            try:
+                cand_date = d0 + timedelta(days=k * rule.interval)
+                cand_val, cand_utc = _materialize(cand_date)
+            except OverflowError:
+                break
             if cand_utc >= win_end_utc:
                 break
             if not _within_until(cand_date, cand_val if isinstance(cand_val, datetime) else None):
@@ -588,9 +624,14 @@ def _expand_rrule_dates(
             m_total = total_months0 + k * rule.interval
             year, month_zero = divmod(m_total, 12)
             month = month_zero + 1
+            if year < date.min.year or year > date.max.year:
+                break
             day = min(d0.day, calendar.monthrange(year, month)[1])
-            cand_date = date(year, month, day)
-            cand_val, cand_utc = _materialize(cand_date)
+            try:
+                cand_date = date(year, month, day)
+                cand_val, cand_utc = _materialize(cand_date)
+            except (OverflowError, ValueError):
+                break
             if cand_utc >= win_end_utc:
                 break
             if not _within_until(cand_date, cand_val if isinstance(cand_val, datetime) else None):
@@ -614,7 +655,12 @@ def _expand_rrule_dates(
         else {d0.weekday()}
     )
     week_offsets = [off for off in range(7) if (wkst_idx + off) % 7 in byday_set]
-    w0_start = d0 - timedelta(days=(d0.weekday() - wkst_idx) % 7)
+    try:
+        w0_start = d0 - timedelta(days=(d0.weekday() - wkst_idx) % 7)
+    except OverflowError as exc:
+        raise CalendarValidationError(
+            f"Recurrence anchor date {d0.isoformat()} is out of supported range"
+        ) from exc
     c0 = sum(1 for off in week_offsets if (w0_start + timedelta(days=off)) >= d0)
     per_week = len(week_offsets)
 
@@ -623,11 +669,18 @@ def _expand_rrule_dates(
         w = max(0, (target_date - w0_start).days // (7 * rule.interval))
 
     while True:
-        w_start = w0_start + timedelta(days=w * 7 * rule.interval)
+        try:
+            w_start = w0_start + timedelta(days=w * 7 * rule.interval)
+        except OverflowError:
+            break
         occ_idx = 0 if w == 0 else c0 + (w - 1) * per_week
         stop = False
         for off in week_offsets:
-            cand_date = w_start + timedelta(days=off)
+            try:
+                cand_date = w_start + timedelta(days=off)
+            except OverflowError:
+                stop = True
+                break
             if w == 0 and cand_date < d0:
                 continue
             idx = occ_idx
@@ -635,7 +688,11 @@ def _expand_rrule_dates(
             if rule.count is not None and idx >= rule.count:
                 stop = True
                 break
-            cand_val, cand_utc = _materialize(cand_date)
+            try:
+                cand_val, cand_utc = _materialize(cand_date)
+            except OverflowError:
+                stop = True
+                break
             if cand_utc >= win_end_utc:
                 stop = True
                 break
@@ -802,7 +859,12 @@ def expand_recurrence_set(
     ) -> tuple[datetime, RecurrenceOccurrence, date | datetime] | None:
         if all_day:
             assert isinstance(val, date)
-            occ_end = (val + end_date_duration) if end_date_duration is not None else None
+            try:
+                occ_end = (val + end_date_duration) if end_date_duration is not None else None
+            except OverflowError as exc:
+                raise CalendarValidationError(
+                    "Recurrence occurrence end date exceeds supported range"
+                ) from exc
             if not all_day_overlaps_window(
                 val,
                 occ_end,
@@ -815,11 +877,16 @@ def expand_recurrence_set(
             sort_dt = _normalize_in_zone(val, time.min, civil_tz).astimezone(timezone.utc)
             return sort_dt, RecurrenceOccurrence(occurrence_index=idx, start_at=val, end_at=occ_end), val
         assert isinstance(val, datetime)
-        occ_end_dt = (
-            _add_elapsed_duration(val, timed_duration, val.tzinfo or effective_tz)
-            if timed_duration is not None
-            else None
-        )
+        try:
+            occ_end_dt = (
+                _add_elapsed_duration(val, timed_duration, val.tzinfo or effective_tz)
+                if timed_duration is not None
+                else None
+            )
+        except OverflowError as exc:
+            raise CalendarValidationError(
+                "Recurrence occurrence end timestamp exceeds supported range"
+            ) from exc
         if not timed_overlaps_window(val, occ_end_dt, win_start_dt, win_end_dt):
             return None
         utc_key = val.astimezone(timezone.utc)
@@ -946,7 +1013,10 @@ def count_rule_occurrences_before(
         until_local_date = until_utc.astimezone(civil_tz if all_day else tz).date()
         if until_local_date < eff_limit_date:
             eff_limit_date = until_local_date
-    safe_target_date = eff_limit_date - timedelta(days=2)
+    try:
+        safe_target_date = eff_limit_date - timedelta(days=2)
+    except OverflowError:
+        safe_target_date = date.min
 
     def _within_until(cand_date: date, cand_dt: datetime | None) -> bool:
         if until_utc is not None:
@@ -978,10 +1048,13 @@ def count_rule_occurrences_before(
         while True:
             if rule.count is not None and k >= rule.count:
                 break
-            cand_date = d0 + timedelta(days=k * rule.interval)
-            cand_dt = (
-                None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
-            )
+            try:
+                cand_date = d0 + timedelta(days=k * rule.interval)
+                cand_dt = (
+                    None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
+                )
+            except OverflowError:
+                break
             if not _within_until(cand_date, cand_dt):
                 break
             if not _is_before_split(cand_date, cand_dt):
@@ -1007,11 +1080,16 @@ def count_rule_occurrences_before(
             m_total = total_months0 + k * rule.interval
             year, month_zero = divmod(m_total, 12)
             month = month_zero + 1
+            if year < date.min.year or year > date.max.year:
+                break
             day = min(d0.day, calendar.monthrange(year, month)[1])
-            cand_date = date(year, month, day)
-            cand_dt = (
-                None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
-            )
+            try:
+                cand_date = date(year, month, day)
+                cand_dt = (
+                    None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
+                )
+            except (OverflowError, ValueError):
+                break
             if not _within_until(cand_date, cand_dt):
                 break
             if not _is_before_split(cand_date, cand_dt):
@@ -1028,13 +1106,22 @@ def count_rule_occurrences_before(
         else {d0.weekday()}
     )
     week_offsets = [off for off in range(7) if (wkst_idx + off) % 7 in byday_set]
-    w0_start = d0 - timedelta(days=(d0.weekday() - wkst_idx) % 7)
+    try:
+        w0_start = d0 - timedelta(days=(d0.weekday() - wkst_idx) % 7)
+    except OverflowError as exc:
+        raise CalendarValidationError(
+            f"Recurrence anchor date {d0.isoformat()} is out of supported range"
+        ) from exc
     c0 = sum(1 for off in week_offsets if (w0_start + timedelta(days=off)) >= d0)
     per_week = len(week_offsets)
 
     w = 0
     count_before = 0
-    if safe_target_date > w0_start + timedelta(days=7 * rule.interval):
+    try:
+        first_step_end = w0_start + timedelta(days=7 * rule.interval)
+    except OverflowError:
+        first_step_end = None
+    if first_step_end is not None and safe_target_date > first_step_end:
         safe_w = max(0, (safe_target_date - w0_start).days // (7 * rule.interval) - 1)
         if safe_w >= 1:
             occ_before_safe_w = c0 + (safe_w - 1) * per_week
@@ -1044,11 +1131,18 @@ def count_rule_occurrences_before(
             count_before = occ_before_safe_w
 
     while True:
-        w_start = w0_start + timedelta(days=w * 7 * rule.interval)
+        try:
+            w_start = w0_start + timedelta(days=w * 7 * rule.interval)
+        except OverflowError:
+            break
         occ_idx = 0 if w == 0 else c0 + (w - 1) * per_week
         stop = False
         for off in week_offsets:
-            cand_date = w_start + timedelta(days=off)
+            try:
+                cand_date = w_start + timedelta(days=off)
+            except OverflowError:
+                stop = True
+                break
             if w == 0 and cand_date < d0:
                 continue
             idx = occ_idx
@@ -1056,9 +1150,13 @@ def count_rule_occurrences_before(
             if rule.count is not None and idx >= rule.count:
                 stop = True
                 break
-            cand_dt = (
-                None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
-            )
+            try:
+                cand_dt = (
+                    None if all_day else _normalize_in_zone(cand_date, anchor_time, tz)
+                )
+            except OverflowError:
+                stop = True
+                break
             if not _within_until(cand_date, cand_dt):
                 stop = True
                 break
