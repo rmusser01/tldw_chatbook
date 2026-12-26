@@ -225,7 +225,7 @@ from ...Library.library_media_reader_state import (
     MediaReaderLayoutPreferences,
     resolve_media_reader_layout,
 )
-from ...Library.library_media_state import MediaBrowseScope, MediaTrashScope
+from ...Library.library_media_state import MediaBrowseScope
 from ...Library.row_selection import RowSelection
 from ...Widgets.Library.library_media_canvas import LibraryMediaRowScroll
 from .screen_support_types import (
@@ -543,7 +543,6 @@ class LibraryMediaState:
     trash_type_choices_visible: bool = False
     trash_focus_identity: str = "#library-media-trash-row-0"
     trash_focus_authority_generation: int = 0
-    trash_focus_request_key: tuple[MediaTrashScope, str] | None = None
     trash_mounted_authority: bool = False
     detail: Mapping[str, Any] | None = None
 

@@ -1071,6 +1071,16 @@ class _Forward:
         return getattr(owner if obj is None else obj, self.name)
 
 
+def _focus_library_pane(screen: Any, direction: int) -> None:
+    """Move to a pane at once, as the user's own move (TASK-50412)."""
+    screen._mark_library_notes_user_interaction()
+    targets = screen._library_workbench_focus_targets()
+    target = focus_relative_workbench_pane(screen, targets, direction=direction)
+    screen._library_input_focus = target
+    if target is not None:
+        screen.set_focus(target)
+
+
 class LibraryScreen(BaseAppScreen):
     """Source material, imports/exports, conversations, and Search/RAG entry."""
 
@@ -8997,12 +9007,7 @@ class LibraryScreen(BaseAppScreen):
         action is the canvas target (other canvases mount their own focus
         order and are skipped when the target is absent).
         """
-        self._mark_library_notes_user_interaction()
-        self._library_input_focus = focus_relative_workbench_pane(
-            self,
-            self._library_workbench_focus_targets(),
-            direction=1,
-        )
+        _focus_library_pane(self, 1)
 
     #: task-32052 AC#3: the Tab region. ``#screen-content`` is
     #: ``BaseAppScreen.compose``'s wrapper around every screen's own content
@@ -9189,12 +9194,7 @@ class LibraryScreen(BaseAppScreen):
         """Shift+F6: move focus to the previous Library workbench pane."""
         # A priority binding never reaches ``on_key`` (TASK-34000.28 R2-2).
         self._withdraw_library_notes_pending_focus_handoffs()
-        self._mark_library_notes_user_interaction()
-        self._library_input_focus = focus_relative_workbench_pane(
-            self,
-            self._library_workbench_focus_targets(),
-            direction=-1,
-        )
+        _focus_library_pane(self, -1)
 
     def _library_workbench_focus_targets(
         self,
@@ -10935,6 +10935,8 @@ class LibraryScreen(BaseAppScreen):
         # field will swallow) must follow focus, not just route changes.
         self._refresh_footer_typing_context(focused)
         self._remember_library_notes_authority_focus(focused)
+        if self._media_state.view == "trash" and focused is self._library_input_focus:
+            self._library_notes_programmatic_focus_target = None  # TASK-50412: theirs
         target_restore = self._library_notes_programmatic_focus_target is focused
         pending_receipt = self._library_pending_list_entry_media_return
         successful_return_focus = bool(

@@ -51,7 +51,8 @@ def note_media_reset_landing(
         owner._media_state.view == "trash"
         and owner._library_selected_row_id == browse_media_id
     ):
-        count_trash_user_focus(owner, removed)
+        if _trash_selector(removed):
+            count_trash_user_focus(owner, removed)
         # The landing is Textual's, whenever its event is handled (TASK-50412).
         owner._library_notes_programmatic_focus_target = landing
     removed_id = getattr(removed, "id", None)
@@ -224,11 +225,12 @@ def count_trash_user_focus(owner: Any, focused: Any) -> None:
     if focused is None:
         return
     media_state = owner._media_state
+    by_input = focused is owner._library_input_focus
+    by_app = focused is owner._library_notes_programmatic_focus_target
     if (
         focused is media_state.counted_focus
-        or focused is owner._library_notes_programmatic_focus_target
         or owner._notes_state.resize_settling
-        or not (_trash_selector(focused) or focused is owner._library_input_focus)
+        or not (by_input or (_trash_selector(focused) and not by_app))
     ):
         return
     media_state.counted_focus = focused

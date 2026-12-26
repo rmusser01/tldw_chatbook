@@ -3357,6 +3357,7 @@ class LibraryMediaController:
             )
         except ValueError:
             self._library_media_trash_input_error = "Search contains invalid text."
+            self._library_media_trash_focus_identity = "#library-media-trash-search"
             self._sync_library_media_trash_state("#library-media-trash-search")
             return
         self._library_media_trash_input_error = ""
@@ -3494,6 +3495,7 @@ class LibraryMediaController:
             return
         if self._library_media_trash_type_choices_visible:
             self._library_media_trash_type_choices_visible = False
+            self._library_media_trash_focus_identity = "#library-media-trash-type-filter"
             self._library_media_trash_focus_authority_generation = (
                 self._library_notes_focus_intent_generation
             )
@@ -9142,16 +9144,10 @@ class LibraryMediaController:
             newer_focus_identity = wanted_trash_focus(
                 self._media_state, focus_generation
             )
-        if focus_identity is not None:
-            request_key = (state.requested_scope, state.request_origin)
-            if (
-                state.loading
-                or focus_identity != self._media_state.trash_focus_identity
-                or request_key
-                != getattr(self._media_state, "trash_focus_request_key", None)
-            ):
-                self._media_state.trash_focus_authority_generation = focus_generation
-                self._media_state.trash_focus_request_key = request_key
+        if focus_identity is not None and state.loading:
+            # Only a new request claims: its result comes back with the same
+            # identity, and must not outrank what the user pressed meanwhile.
+            self._media_state.trash_focus_authority_generation = focus_generation
             self._media_state.trash_focus_identity = focus_identity
         if self._library_media_trash_retry_visible():
             self._media_state.trash_focus_identity = "#library-media-trash-retry"
@@ -9243,7 +9239,6 @@ class LibraryMediaController:
         self._media_state.trash_focus_authority_generation = (
             self._notes_state.focus_intent_generation
         )
-        self._media_state.trash_focus_request_key = None
         controller = self._library_media_trash_browse_controller
         controller.invalidate()
         controller.state = MediaTrashBrowseState()
@@ -9306,7 +9301,6 @@ class LibraryMediaController:
         self._media_state.trash_input_error = ""
         self._media_state.trash_type_choices_visible = False
         self._media_state.trash_focus_identity = "#library-media-trash-row-0"
-        self._media_state.trash_focus_request_key = None
         media_return = self._media_state.trash_return
         self._media_state.trash_return = None
         if self._library_media_return_candidate(media_return):
@@ -9378,6 +9372,7 @@ class LibraryMediaController:
     ) -> None:
         """Permanently delete one captured Trash item through the sole service seam."""
         target = claim.target
+        started_at = getattr(self._notes_state, "focus_intent_generation", 0)
         committed = False
         failure_copy: str | None = None
         try:
@@ -9428,14 +9423,18 @@ class LibraryMediaController:
                     self._media_state.trash_focus_identity = (
                         "#library-media-trash-delete"
                     )
-                    self._media_state.trash_focus_authority_generation = getattr(
-                        self._notes_state, "focus_intent_generation", 0
-                    )
+                    self._media_state.trash_focus_authority_generation = started_at
                     self._notify_library_media_delete_warning(failure_copy)
             elif committed:
+                moved = started_at != getattr(
+                    self._notes_state, "focus_intent_generation", 0
+                )
                 self._library_media_trash_browse_controller.request_after_mutation(
                     claim,
-                    focus_identity=f"#library-media-trash-row-{target.page_index}",
+                    # None: a control the user chose meanwhile keeps focus.
+                    focus_identity=None
+                    if moved
+                    else f"#library-media-trash-row-{target.page_index}",
                 )
 
     @on(Button.Pressed, "#library-media-trash-restore")
@@ -9495,6 +9494,7 @@ class LibraryMediaController:
                 before it fences outstanding reads.
         """
         target = claim.target
+        started_at = getattr(self._notes_state, "focus_intent_generation", 0)
         committed = False
         restored_items: tuple[Mapping[str, Any], ...] = ()
         failure_copy: str | None = None
@@ -9581,14 +9581,18 @@ class LibraryMediaController:
                     self._media_state.trash_focus_identity = (
                         "#library-media-trash-restore"
                     )
-                    self._media_state.trash_focus_authority_generation = getattr(
-                        self._notes_state, "focus_intent_generation", 0
-                    )
+                    self._media_state.trash_focus_authority_generation = started_at
                     self._notify_library_media_delete_warning(failure_copy)
             elif committed:
+                moved = started_at != getattr(
+                    self._notes_state, "focus_intent_generation", 0
+                )
                 self._library_media_trash_browse_controller.request_after_mutation(
                     claim,
-                    focus_identity=f"#library-media-trash-row-{target.page_index}",
+                    # None: a control the user chose meanwhile keeps focus.
+                    focus_identity=None
+                    if moved
+                    else f"#library-media-trash-row-{target.page_index}",
                 )
 
     # -- TASK-36952.3.5 movers (17), byte-for-byte, original file order --
