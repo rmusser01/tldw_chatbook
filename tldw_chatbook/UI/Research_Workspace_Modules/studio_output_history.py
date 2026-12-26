@@ -8,8 +8,14 @@ from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Button, Select, Static
 
-from ...Research_Workspace.studio_models import WorkspaceOutputRef
+from ...Research_Workspace.studio_models import StudioOwnerKind, WorkspaceOutputRef
 from .studio_output_card import output_label
+
+
+_READS_WHOLE_SOURCES = {
+    StudioOwnerKind.SERVER_DATA_TABLE,
+    StudioOwnerKind.SERVER_SLIDES,
+}
 
 
 def history_key(output: WorkspaceOutputRef) -> str:
@@ -32,6 +38,26 @@ class StudioHistoryRow:
         )
 
     @property
+    def owner_state(self) -> str:
+        """Say why the record is not the saved item; empty when it is."""
+        return str(self.record.get("owner_state") or "") if self.record else "missing"
+
+    @property
+    def evidence(self) -> str:
+        """Say how much was read when Studio itself chose the excerpts."""
+        count = len(self.output.source_snapshot)
+        record = self.record or {}
+        generation = (record.get("producer_metadata") or {}).get(
+            "research_generation"
+        ) or {}
+        imported = (record.get("metadata") or {}).get(
+            "research_run_ref"
+        ) or generation.get("research_run_ref")
+        if not count or imported or self.output.owner_kind in _READS_WHOLE_SOURCES:
+            return ""
+        return f"Based on excerpts from {count} source{'' if count == 1 else 's'}"
+
+    @property
     def content(self) -> str:
         record = self.record or {}
         metadata = record.get("metadata")
@@ -47,6 +73,7 @@ class ResearchStudioHistory(Vertical):
     def __init__(self) -> None:
         super().__init__(classes="research-studio-history")
         self.rows: dict[str, StudioHistoryRow] = {}
+        self.incomplete = False
 
     def compose(self) -> ComposeResult:
         yield Static("Output history", classes="research-pane-title")
@@ -73,7 +100,10 @@ class ResearchStudioHistory(Vertical):
         value = self.query_one(Select).value
         return self.rows.get(value) if isinstance(value, str) else None
 
-    def sync_page(self, rows, *, preferred="", offset=0, has_more=False) -> None:
+    def sync_page(
+        self, rows, *, preferred="", offset=0, has_more=False, incomplete=False
+    ) -> None:
+        self.incomplete = incomplete
         select = self.query_one(Select)
         previous = preferred or select.value
         self.rows = {history_key(row.output): row for row in rows}
@@ -91,12 +121,15 @@ class ResearchStudioHistory(Vertical):
         row = self.current
         detail = "No saved outputs."
         if row:
-            detail = (
-                f"Version {row.output.owner_version}"
-                if row.record
-                else "Missing canonical item"
-            )
+            detail = {
+                "": f"Version {row.output.owner_version}",
+                "missing": "Missing canonical item",
+                "changed": "Changed in its owner since generation",
+                "unreadable": "The owner could not be read",
+            }[row.owner_state]
             if row.sources_changed:
                 detail += " · Sources changed since generation"
+        if self.incomplete:
+            detail += " · Some outputs could not be loaded"
         self.query_one("#research-studio-history-detail", Static).update(detail)
         self.query_one("#research-studio-output-actions", Button).disabled = row is None

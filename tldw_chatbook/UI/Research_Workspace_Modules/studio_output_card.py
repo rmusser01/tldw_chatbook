@@ -7,6 +7,7 @@ from textual.widgets import Button, Static
 from ...Research_Workspace.action_registry import RESEARCH_ACTIONS
 from ...Research_Workspace.studio_mapping import StudioAvailability
 from ...Research_Workspace.studio_models import ResearchOutputKind, StudioOutputKind
+from ...Utils.input_validation import escape_markup
 
 
 def output_label(kind: StudioOutputKind) -> str:
@@ -45,4 +46,4 @@ class ResearchStudioOutputCard(Vertical):
                 f"{value.owner_label} · {value.user_message} {value.recovery}".strip()
             )
         self.query_one(Static).update(summary)
-        button.tooltip = summary
+        button.tooltip = escape_markup(summary)

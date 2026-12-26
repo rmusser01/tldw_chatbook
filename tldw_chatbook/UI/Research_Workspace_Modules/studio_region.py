@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from uuid import uuid4
 
 from loguru import logger
@@ -24,6 +25,10 @@ from ...Research_Workspace.egress_consent import ResearchEgressConsentService
 from ...Research_Workspace.layout_state import ResearchPanePreferences
 from ...Research_Workspace.overlay_store import OverlayConflictError
 from ...Research_Workspace.studio_generation import StudioRetryUnavailable
+from ...Research_Workspace.studio_provenance import (
+    current_source_versions,
+    sources_changed,
+)
 from ...Research_Workspace.studio_mapping import (
     SERVER_NATIVE_OWNERS,
     STUDIO_OUTPUT_MAPPINGS,
@@ -35,6 +40,7 @@ from ...Research_Workspace.studio_models import (
     ResearchStudioRequest,
     StudioOwnerKind,
 )
+from ...Research_Workspace.studio_service import ResearchStudioService
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from .chat_region import ResearchChatRegion
 from .more_outputs_dialog import ResearchMoreOutputs
@@ -43,6 +49,10 @@ from .saved_outputs_section import ResearchSavedOutputsSection
 from .studio_dialogs import ResearchStudioActions, ResearchStudioOptions
 from .studio_output_history import ResearchStudioHistory, StudioHistoryRow, history_key
 from .studio_output_card import ResearchStudioOutputCard, output_label
+
+
+# A port without a Studio service keeps nothing.
+_NO_OPERATIONS = ResearchStudioService(None, None)
 
 
 class ResearchStudioRegion(VerticalScroll):
@@ -162,9 +172,30 @@ class ResearchStudioRegion(VerticalScroll):
         self.history.sync_page(())
         for field in ("provider", "model"):
             self.query_one(f"#research-studio-{field}", Input).value = ""
-        self._status("")
+        pending = self._kept_operations(ref).pending(ref) if ref else None
+        if pending:
+            self._retry = (pending.request, pending.replace_output, pending.supersedes)
+        self._status(
+            f"{output_label(pending.request.output_kind)} was not saved. "
+            "Retry continues it. It is kept until you close the app."
+            if pending
+            else ""
+        )
         self.query_one("#research-studio-route", Static).update(self._route_label(None))
         self._sync_controls()
+
+    def _kept_operations(self, ref):
+        """Return the Studio service, whose operations outlive this screen."""
+        service = getattr(self._port(ref), "studio", None) if self.controller else None
+        return service or _NO_OPERATIONS
+
+    @property
+    def has_unsaved_result(self) -> bool:
+        """Whether quitting would lose a finished result in any workspace."""
+        return self.controller is not None and any(
+            getattr(port, "studio", None) is not None and port.studio.has_unsaved_result
+            for port in map(self.controller.port_for_data_source, WorkspaceDataSource)
+        )
 
     def _status(self, text: str) -> None:
         self.query_one("#research-studio-status", Static).update(text)
@@ -247,6 +278,21 @@ class ResearchStudioRegion(VerticalScroll):
             and self.ref == capture.ref
             and self.controller.is_current_request(capture)
         )
+
+    def _showing(self, ref) -> bool:
+        """Whether this workspace is still on screen, however often it was reapplied."""
+        return (
+            self.is_mounted and self.ref == ref and self.controller.selected_ref == ref
+        )
+
+    async def _changed_outputs(self, port, ref, outputs, selected) -> set:
+        """Find outputs whose sources have a new version. Flag none when unknown."""
+        try:
+            current = await current_source_versions(port, ref, outputs, selected)
+        except Exception as exc:
+            logger.debug("Studio source versions unavailable ({})", type(exc).__name__)
+            return set()
+        return {row for row in outputs if sources_changed(row, current, selected)}
 
     def refresh_studio(self, *, preferred="") -> None:
         if self.ref is None or self.controller.selected_ref != self.ref:
@@ -342,7 +388,11 @@ class ResearchStudioRegion(VerticalScroll):
                     await port.list_outputs(capture.ref, offset=self._offset),
                     None,
                 )
-            current_sources = {row.source_id: row for row in sources or ()}
+            changed = (
+                await self._changed_outputs(port, capture.ref, page.items, sources)
+                if sources is not None
+                else set()
+            )
             rows = []
             for output in page.items:
                 if output.workspace != capture.ref:
@@ -352,17 +402,14 @@ class ResearchStudioRegion(VerticalScroll):
                     if records is not None
                     else await port.resolve_output(output)
                 )
-                changed = sources is not None and any(
-                    current_sources.get(source.source_id) != source
-                    for source in output.source_snapshot
-                )
-                rows.append(StudioHistoryRow(output, record, changed))
+                rows.append(StudioHistoryRow(output, record, output in changed))
             if self._current(capture) and self._refresh_revision == revision:
                 history.sync_page(
                     rows,
                     preferred=preferred,
                     offset=self._offset,
                     has_more=page.has_more,
+                    incomplete=callable(list_records) and page.total is None,
                 )
         except Exception as exc:
             if self._current(capture) and self._refresh_revision == revision:
@@ -430,14 +477,19 @@ class ResearchStudioRegion(VerticalScroll):
     def create(self, event: Button.Pressed) -> None:
         self._configure(event.button.parent.kind)
 
-    def _configure(self, kind, *, replace_output=None, supersedes=None) -> None:
+    def _configure(
+        self, kind, *, replace_output=None, supersedes=None, title=""
+    ) -> None:
         if self.is_busy or self._dialog_open or not self._can_generate(kind):
             return
         self._dialog_open = True
         self._sync_controls()
         self.run_worker(
             self._configure_and_generate(
-                kind, replace_output=replace_output, supersedes=supersedes
+                kind,
+                replace_output=replace_output,
+                supersedes=supersedes,
+                title=title,
             ),
             group="research-studio-generation",
             exit_on_error=False,
@@ -454,7 +506,7 @@ class ResearchStudioRegion(VerticalScroll):
         )
 
     async def _configure_and_generate(
-        self, kind, *, replace_output, supersedes
+        self, kind, *, replace_output, supersedes, title
     ) -> None:
         capture = None
         try:
@@ -496,6 +548,7 @@ class ResearchStudioRegion(VerticalScroll):
             if not self._current(capture):
                 return
             preview_owner = getattr(port, "preview_studio_voice", None) if speech_choices else None
+            previous = replace_output or supersedes
 
             async def preview_voice(choice, speed):
                 if not self._current(capture):
@@ -515,6 +568,10 @@ class ResearchStudioRegion(VerticalScroll):
                     slide_styles=styles,
                     speech_choices=speech_choices,
                     speech_preview=preview_voice if callable(preview_owner) else None,
+                    title=" ".join(title.split())[:120],
+                    initial=self._kept_operations(capture.ref).options_for(previous)
+                    if previous
+                    else None,
                 )
             )
             if (
@@ -535,7 +592,7 @@ class ResearchStudioRegion(VerticalScroll):
             if not await self._approve_route(request) or not self._current(capture):
                 return
             self._retry = (request, replace_output, supersedes)
-            await self._generate(capture, request, replace_output, supersedes)
+            await self._generate(request, replace_output, supersedes)
         except Exception as exc:
             if self.is_mounted and (capture is None or self._current(capture)):
                 self._show_error(exc)
@@ -588,14 +645,15 @@ class ResearchStudioRegion(VerticalScroll):
         self.post_message(ResearchChatRegion.OverlayUpdated(saved))
         return True
 
-    async def _generate(self, capture, request, replace_output, supersedes) -> None:
+    async def _generate(self, request, replace_output, supersedes) -> None:
+        ref = request.workspace
         self._cancel = asyncio.Event()
         self._sync_controls()
         label = output_label(request.output_kind)
         route = self._route_label(request.processing_route)
         self._status(f"Generating {label} · {route}")
         try:
-            port = self._port(request.workspace)
+            port = self._port(ref)
             output = await port.generate_output(
                 request,
                 lambda _chunk: None,
@@ -603,33 +661,48 @@ class ResearchStudioRegion(VerticalScroll):
                 replace_output=replace_output,
                 supersedes=supersedes,
             )
-            if not self._current(capture):
+            if not self._showing(ref):
                 return
             if output.status == "complete":
                 record = await port.resolve_output(output)
-                if not self._current(capture):
+                changed = await self._changed_outputs(port, ref, (output,), ())
+                if not self._showing(ref):
                     return
                 if not record:
                     raise ValueError(
                         "The canonical owner could not reopen the saved result."
                     )
-                self._last_saved = StudioHistoryRow(output, record, False)
+                row = StudioHistoryRow(output, record, bool(changed))
+                self._last_saved = row
                 self._retry = None
                 self._offset = 0
                 owner = STUDIO_OUTPUT_MAPPINGS[
-                    request.workspace.data_source, request.output_kind
+                    ref.data_source, request.output_kind
                 ].owner_label
-                self._status(f"Saved to {owner} · {route}")
+                notes = [f"Saved to {owner}"]
+                if row.evidence:
+                    notes.append(
+                        f"Excerpts from {len(output.source_snapshot)} of "
+                        f"{len(request.source_snapshot)} selected sources"
+                    )
+                attempt = self._kept_operations(ref).attempt(request)
+                if attempt and attempt.truncated:
+                    notes.append(
+                        "Cut off at the Max output tokens limit. Raise it and generate again"
+                    )
+                if changed:
+                    notes.append("Sources changed since generation")
+                self._status(" · ".join((*notes, route)))
                 self.refresh_studio(preferred=history_key(output))
             else:
                 self._status(
                     "Stopped waiting for Server Speech. Retry reconnects to the same job if queued."
                     if request.output_kind is ResearchOutputKind.AUDIO_SUMMARY
-                    and request.workspace.data_source.value == "server"
+                    and ref.data_source.value == "server"
                     else f"{label} generation stopped. Retry is available."
                 )
         except Exception as exc:
-            if self._current(capture):
+            if self._showing(ref):
                 self._show_error(exc)
         finally:
             self._cancel = None
@@ -667,9 +740,8 @@ class ResearchStudioRegion(VerticalScroll):
             return
         capture = self.controller.capture_request()
         request, target, previous = self._retry
-        if not request.is_current(
-            workspace=capture.ref, context_revision=capture.context_revision
-        ):
+        # The request keeps its own source versions, and the generator checks them.
+        if request.workspace != capture.ref:
             self._retry = None
             self._sync_controls()
             self._status("The workspace changed. Start a new generation.")
@@ -677,14 +749,14 @@ class ResearchStudioRegion(VerticalScroll):
         self._dialog_open = True
         self._sync_controls()
         self.run_worker(
-            self._retry_generation(capture, request, target, previous),
+            self._retry_generation(request, target, previous),
             group="research-studio-generation",
             exit_on_error=False,
         )
 
-    async def _retry_generation(self, capture, request, target, previous) -> None:
+    async def _retry_generation(self, request, target, previous) -> None:
         try:
-            await self._generate(capture, request, target, previous)
+            await self._generate(request, target, previous)
         finally:
             self._dialog_open = False
             if self.is_mounted:
@@ -731,9 +803,9 @@ class ResearchStudioRegion(VerticalScroll):
         key, row = action
         output = row.output
         if key == "replace":
-            self._configure(output.output_kind, replace_output=output)
+            self._configure(output.output_kind, replace_output=output, title=row.title)
         elif key == "new-version":
-            self._configure(output.output_kind, supersedes=output)
+            self._configure(output.output_kind, supersedes=output, title=row.title)
         elif key == "deep-research":
             self.post_message(self.LaunchResearch(row))
         else:
@@ -761,11 +833,24 @@ class ResearchStudioRegion(VerticalScroll):
             return
         if not self._current(capture):
             return
+        version = record.get(owner.version_field) if record else None
+        if type(version) is int and version != output.owner_version:
+            # The dialog shows this record, so its actions apply to this version.
+            output = replace(output, owner_version=version)
         row = StudioHistoryRow(output, record, row.sources_changed)
         if reopen and record and owner.reopen_destination != "research_workspace":
             return "reopen", row
         actions = {}
-        if record:
+        if row.owner_state in {"changed", "unreadable"}:
+            limits = (
+                f"This item changed in {owner.owner_label} since generation. "
+                "Open it there to view the current version."
+                if row.owner_state == "changed"
+                else f"{owner.owner_label} could not be read. The item may still exist."
+            )
+            if self._can_generate(output.output_kind):
+                actions["new-version"] = "Regenerate as new version"
+        elif record:
             if owner.reopen_destination != "research_workspace":
                 actions["reopen"] = f"Open in {owner.reopen_destination.title()}"
             replace_capability = self._capabilities.get(owner.replace_capability)

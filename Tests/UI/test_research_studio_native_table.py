@@ -3,7 +3,7 @@ from uuid import UUID
 
 import pytest
 from textual.app import App
-from textual.widgets import Button, DataTable, Input
+from textual.widgets import Button, DataTable, Input, Static
 
 from Tests.Research_Workspace.test_studio_models import SERVER, SOURCE
 from tldw_chatbook.Research_Workspace.studio_models import (
@@ -71,3 +71,51 @@ async def test_data_table_options_and_native_preview_have_working_controls():
         await pilot.press("enter")
         await pilot.pause()
         assert submissions[-1] == "export-csv"
+
+
+async def test_audio_summary_covers_the_selection_and_says_so():
+    from tldw_chatbook.Research_Workspace.studio_models import StudioSpeechChoice
+
+    app = App()
+    submissions = []
+    choice = StudioSpeechChoice("audio_cpp", "narrator", "voice-a", "wav", True)
+    async with app.run_test(size=(90, 30)) as pilot:
+        options = ResearchStudioOptions(
+            ResearchOutputKind.AUDIO_SUMMARY,
+            "Local Speech history",
+            "ollama · orchid",
+            9,
+            speech_choices=(choice,),
+        )
+        await app.push_screen(options, submissions.append)
+        coverage = options.query_one("#research-studio-coverage", Static)
+        assert "up to 9 of 9 selected sources" in str(coverage.render())
+        options.query_one("#research-studio-generate", Button).press()
+        await pilot.pause()
+    [submitted] = submissions
+    assert submitted.retrieval.top_k == 9 and submitted.retrieval.citations
+
+
+async def test_output_actions_show_bracketed_owner_text_literally():
+    output = WorkspaceOutputRef(
+        SERVER,
+        "audio_summary",
+        "server_audio",
+        "17:51",
+        1,
+        (replace(SOURCE, ref=SERVER),),
+        "a" * 64,
+        "complete",
+    )
+    row = StudioHistoryRow(output, {"title": "Field [/b]", "format": "[/i]"}, False)
+    app = App()
+    async with app.run_test(size=(78, 22)) as pilot:
+        actions = ResearchStudioActions(
+            row, {"export-audio": "Download [/I] audio"}, "", "Server Speech"
+        )
+        await app.push_screen(actions)
+        await pilot.pause()
+        button = actions.query_one("#research-studio-action-export-audio", Button)
+        assert str(button.label) == "Download [/I] audio"
+        text = "\n".join(str(item.render()) for item in actions.query(Static))
+        assert "Field [/b]" in text and "Saved audio · [/I]" in text

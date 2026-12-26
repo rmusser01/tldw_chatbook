@@ -1090,6 +1090,15 @@ class ResearchWorkspaceScreen(BaseAppScreen):
         ):
             # Typed or sent while the other one was saving.
             return await self.confirm_quit()
+        if studio.has_unsaved_result and not await confirm_quit_discarding_edits(
+            self,
+            "A finished Studio output could not be saved. Quitting loses it. "
+            "Retry output in Studio tries the save again.",
+            title="Quit without saving the Studio output?",
+            confirm_label="Quit without saving",
+            cancel_label="Stay",
+        ):
+            return False
         if note_saved:
             return True
         return await confirm_quit_discarding_edits(

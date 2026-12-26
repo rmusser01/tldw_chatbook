@@ -33,6 +33,7 @@ from ...Research_Workspace.studio_models import (
     StudioSpeechChoice,
 )
 from ...Research_Workspace.work_product_templates import TEXT_WORK_PRODUCT_TEMPLATES
+from ...Utils.input_validation import escape_markup
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from .chat_message import UnsavedTextGuard
 from .studio_output_history import StudioHistoryRow
@@ -79,8 +80,14 @@ class ResearchStudioOptions(
         slide_styles: tuple[tuple[str, tuple[str, str]], ...] = (),
         speech_choices: tuple[StudioSpeechChoice, ...] = (),
         speech_preview: Callable[[StudioSpeechChoice, float], Awaitable[bytes]] | None = None,
+        title: str = "",
+        initial: ResearchGenerationConfig | None = None,
     ) -> None:
         super().__init__()
+        self.initial_title = title
+        self.initial = initial or ResearchGenerationConfig(
+            retrieval=ResearchRetrievalSettings(top_k=8, history_limit=0)
+        )
         self.kind = kind
         self.owner = owner
         self.route = route
@@ -95,53 +102,131 @@ class ResearchStudioOptions(
     def is_study(self) -> bool:
         return self.kind in {ResearchOutputKind.FLASHCARDS, ResearchOutputKind.QUIZ}
 
+    def _coverage(self, top_k: str) -> str:
+        """Say how much of the selection the provider gets to read."""
+        if self.kind in SERVER_TABLE_KINDS or self.kind is ResearchOutputKind.SLIDES:
+            return ""
+        used = min(self.source_count, int(top_k)) if top_k.isdecimal() else 0
+        text = f"Uses excerpts, not the full text, from up to {used} of {self.source_count} selected sources."
+        if (
+            used < self.source_count
+            and self.kind is not ResearchOutputKind.AUDIO_SUMMARY
+        ):
+            text += " Raise Top K in Advanced options to include more."
+        return text
+
+    @property
+    def _audio_top_k(self) -> int:
+        # Every selected source shares the same evidence budget.
+        return max(1, min(self.source_count, 50))
+
+    @on(Input.Changed, "#research-studio-top-k")
+    def top_k_changed(self, event: Input.Changed) -> None:
+        self.query_one("#research-studio-coverage", Static).update(
+            self._coverage(event.value)
+        )
+
     def compose(self) -> ComposeResult:
+        initial, retrieval = self.initial, self.initial.retrieval
         with VerticalScroll(id="research-studio-dialog", classes="research-wide-dialog"):
             yield Static(output_label(self.kind), classes="research-pane-title")
             yield Static(
                 f"{self.source_count} selected sources · Save to {self.owner}\n{self.route}",
                 markup=False,
             )
+            coverage = Static(
+                self._coverage(
+                    str(
+                        self._audio_top_k
+                        if self.kind is ResearchOutputKind.AUDIO_SUMMARY
+                        else retrieval.top_k
+                    )
+                ),
+                id="research-studio-coverage",
+                markup=False,
+            )
+            coverage.display = bool(self._coverage("1"))
+            yield coverage
             yield Static("Title")
-            yield Input(placeholder=output_label(self.kind), id="research-studio-title")
+            yield Input(
+                self.initial_title,
+                placeholder=output_label(self.kind),
+                id="research-studio-title",
+            )
             if self.kind in SERVER_TABLE_KINDS:
                 yield Static("Table focus (optional)")
-                yield Input(placeholder="What should the table extract?", id="research-studio-focus")
+                yield Input(
+                    initial.focus,
+                    placeholder="What should the table extract?",
+                    id="research-studio-focus",
+                )
                 if self.kind is ResearchOutputKind.DATA_TABLE:
                     yield Static("Column names (optional)")
-                    yield Input(placeholder="Comma-separated column names", id="research-studio-columns")
+                    yield Input(
+                        ", ".join(initial.table_columns),
+                        placeholder="Comma-separated column names",
+                        id="research-studio-columns",
+                    )
                 yield Static("Maximum rows (optional)")
-                yield Input(placeholder="Maximum rows", type="integer", id="research-studio-max-rows")
+                yield Input(
+                    str(initial.table_max_rows or ""),
+                    placeholder="Maximum rows",
+                    type="integer",
+                    id="research-studio-max-rows",
+                )
             elif self.kind is ResearchOutputKind.SLIDES:
                 yield Static("Visual style")
                 yield Select(
                     [("Server default", "default"), *((Text(name), i) for i, (name, _) in enumerate(self.slide_styles))],
-                    value="default", allow_blank=False, id="research-studio-visual-style",
+                    value=next(
+                        (
+                            i
+                            for i, (_, style) in enumerate(self.slide_styles)
+                            if style == initial.slides_visual_style
+                        ),
+                        "default",
+                    ),
+                    allow_blank=False,
+                    id="research-studio-visual-style",
                 )
             elif self.kind is ResearchOutputKind.AUDIO_SUMMARY:
+                known = initial.speech in self.speech_choices
+                selected = self.speech_choices.index(initial.speech) if known else 0
                 yield Static("Summary focus (optional)")
-                yield Input(placeholder="What should the summary cover?", id="research-studio-focus")
+                yield Input(
+                    initial.focus,
+                    placeholder="What should the summary cover?",
+                    id="research-studio-focus",
+                )
                 yield Static("Speech provider, model, voice and format")
                 yield Select(
                     [
                         (Text(f"{route.provider} · {route.model} · {route.voice} · {route.format.upper()}"), i)
                         for i, route in enumerate(self.speech_choices)
                     ],
-                    value=0, allow_blank=False, id="research-studio-speech",
+                    value=selected,
+                    allow_blank=False,
+                    id="research-studio-speech",
                 )
                 yield Static("Speech speed")
                 yield Input(
-                    "1.0", type="number", id="research-studio-speech-speed",
-                    disabled=not self.speech_choices[0].supports_speed,
+                    str(float(initial.speech_speed)) if known else "1.0",
+                    type="number",
+                    id="research-studio-speech-speed",
+                    disabled=not self.speech_choices[selected].supports_speed,
                 )
                 if self.speech_preview is not None:
                     yield Button("Preview voice", id="research-studio-voice-preview", compact=True)
             else:
                 yield Static("Retrieval focus (optional for FTS)")
-                yield Input(id="research-studio-focus")
+                yield Input(initial.focus, id="research-studio-focus")
                 if self.is_study:
                     yield Static("Study items")
-                    yield Input("8", type="integer", id="research-studio-items")
+                    yield Input(
+                        str(initial.item_count),
+                        type="integer",
+                        id="research-studio-items",
+                    )
                 yield Static("Detail")
                 yield Select(
                     [
@@ -149,7 +234,7 @@ class ResearchStudioOptions(
                         ("Standard", "standard"),
                         ("Detailed", "detailed"),
                     ],
-                    value="standard",
+                    value=initial.detail,
                     allow_blank=False,
                     id="research-studio-detail",
                 )
@@ -157,29 +242,49 @@ class ResearchStudioOptions(
                     yield Static("Retrieval method")
                     yield Select(
                         [("FTS", "fts"), ("Vector", "semantic"), ("Hybrid", "hybrid")],
-                        value="fts",
+                        value=retrieval.mode.value,
                         allow_blank=False,
                         id="research-studio-retrieval",
                     )
                     yield Static("Top K")
-                    yield Input("8", type="integer", id="research-studio-top-k")
+                    yield Input(
+                        str(retrieval.top_k), type="integer", id="research-studio-top-k"
+                    )
                     yield Static("Score threshold (optional)")
-                    yield Input(type="number", id="research-studio-threshold")
-                    yield Checkbox("Rerank evidence", id="research-studio-rerank")
+                    yield Input(
+                        "" if retrieval.threshold is None else str(retrieval.threshold),
+                        type="number",
+                        id="research-studio-threshold",
+                    )
+                    yield Checkbox(
+                        "Rerank evidence",
+                        value=retrieval.rerank,
+                        id="research-studio-rerank",
+                    )
                     yield Checkbox(
                         "Source citations required"
                         if self.kind in TEXT_WORK_PRODUCT_TEMPLATES
                         else "Include source citations",
-                        value=True,
+                        value=retrieval.citations,
                         id="research-studio-citations",
                         disabled=self.kind in TEXT_WORK_PRODUCT_TEMPLATES,
                     )
                     yield Static("Temperature")
-                    yield Input("0.3", type="number", id="research-studio-temperature")
+                    yield Input(
+                        str(initial.temperature),
+                        type="number",
+                        id="research-studio-temperature",
+                    )
                     yield Static("Top P")
-                    yield Input("1.0", type="number", id="research-studio-top-p")
+                    yield Input(
+                        str(initial.top_p), type="number", id="research-studio-top-p"
+                    )
                     yield Static("Max output tokens")
-                    yield Input("4096", type="integer", id="research-studio-tokens")
+                    yield Input(
+                        str(initial.max_tokens),
+                        type="integer",
+                        id="research-studio-tokens",
+                    )
             yield Static("", id="research-studio-options-status", markup=False)
             yield Button(
                 self.action_label,
@@ -251,6 +356,7 @@ class ResearchStudioOptions(
                 choice = self.query_one("#research-studio-speech", Select).value
                 options = ResearchGenerationConfig(
                     title=self._input("title"), focus=self._input("focus"),
+                    retrieval=ResearchRetrievalSettings(top_k=self._audio_top_k, history_limit=0),
                     speech=self.speech_choices[choice], speech_speed=float(self._input("speech-speed")),
                 )
             else:
@@ -305,7 +411,13 @@ class ResearchStudioActions(SafeModalDismissMixin, ModalScreen[str | None]):
                 yield Static(self.owner, markup=False)
                 if self.row.sources_changed:
                     yield Static("Sources changed since generation")
-                if self.row.output.owner_kind is StudioOwnerKind.SERVER_DATA_TABLE and self.row.record:
+                if self.row.evidence:
+                    yield Static(self.row.evidence)
+                saved = not self.row.owner_state
+                if (
+                    self.row.output.owner_kind is StudioOwnerKind.SERVER_DATA_TABLE
+                    and saved
+                ):
                     record = self.row.record
                     preview = DataTable(id="research-studio-native-table", cursor_type="row")
                     columns = record.get("columns", ())
@@ -320,7 +432,10 @@ class ResearchStudioActions(SafeModalDismissMixin, ModalScreen[str | None]):
                         preview.add_row(*(Text(str(cell)[:120]) for cell in cells[:len(columns)]))
                     yield Static(f"Showing {preview.row_count} of {record['table']['row_count']} rows")
                     yield preview
-                if self.row.output.owner_kind is StudioOwnerKind.SERVER_SLIDES and self.row.record:
+                if (
+                    self.row.output.owner_kind is StudioOwnerKind.SERVER_SLIDES
+                    and saved
+                ):
                     slides = self.row.record["slides"]
                     yield Static(f"Showing {min(5, len(slides))} of {len(slides)} slides")
                     for index, slide in enumerate(slides[:5], 1):
@@ -328,15 +443,24 @@ class ResearchStudioActions(SafeModalDismissMixin, ModalScreen[str | None]):
                             f"{slide.get('title') or f'Slide {index}'}\n{slide.get('content', '')[:700]}",
                             markup=False,
                         )
-                if self.row.output.owner_kind in {StudioOwnerKind.SERVER_AUDIO, StudioOwnerKind.LOCAL_AUDIO} and self.row.record:
-                    yield Static(f"Saved audio · {self.row.record['format'].upper()}")
+                if (
+                    self.row.output.owner_kind
+                    in {StudioOwnerKind.SERVER_AUDIO, StudioOwnerKind.LOCAL_AUDIO}
+                    and saved
+                ):
+                    yield Static(
+                        f"Saved audio · {self.row.record['format'].upper()}",
+                        markup=False,
+                    )
                 if self.row.content:
                     yield Static(self.row.content, markup=False)
                 if self.limits:
                     yield Static(self.limits, markup=False)
                 for action, label in self.actions.items():
                     yield Button(
-                        label, id=f"research-studio-action-{action}", compact=True
+                        escape_markup(label),
+                        id=f"research-studio-action-{action}",
+                        compact=True,
                     )
             yield Button("Close", id="research-studio-actions-close", compact=True)
 

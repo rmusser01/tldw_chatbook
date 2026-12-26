@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
+from weakref import WeakKeyDictionary
 
 from .Research_Workspace import (
     LocalResearchWorkspaceAdapter,
@@ -27,6 +29,19 @@ if TYPE_CHECKING:
     from .Research_Workspace.local_chat import LocalResearchChat
     from .UI.Screens.research_workspace_screen import ResearchWorkspaceScreen
     from .Workspaces.registry_service import LocalWorkspaceRegistryService
+
+
+@dataclass(slots=True)
+class _StudioOperations:
+    """Studio work that Retry can continue, kept while screens come and go."""
+
+    local: dict = field(default_factory=dict)
+    server: dict = field(default_factory=dict)
+    speech_jobs: dict = field(default_factory=dict)
+
+
+# Each visit to Research builds a new screen and new adapters.
+_STUDIO_OPERATIONS: WeakKeyDictionary[Any, _StudioOperations] = WeakKeyDictionary()
 
 
 def _optional_service[T](read: Callable[[], T]) -> T | None:
@@ -68,6 +83,7 @@ def create_research_workspace_screen(
 ) -> ResearchWorkspaceScreen:
     """Construct a fresh Research screen with the currently active services."""
     ports = {}
+    studio_operations = _STUDIO_OPERATIONS.setdefault(app, _StudioOperations())
     local_service = read_workspace_registry(app)
     media_scope_service = _optional_service(lambda: app.media_reading_scope_service)
     operation_store = _optional_service(lambda: app.research_source_operation_store)
@@ -98,6 +114,7 @@ def create_research_workspace_screen(
             )
             if chat
             else None,
+            studio_attempts=studio_operations.local,
         )
     server_service = _optional_service(lambda: app.server_notes_workspace_service)
     server_context_provider = read_server_context_provider(app)
@@ -110,6 +127,8 @@ def create_research_workspace_screen(
             association_scheduler=association_scheduler,
             chat_overlay=overlay_store,
             chat_policy_enforcer=policy_enforcer,
+            studio_attempts=studio_operations.server,
+            speech_jobs=studio_operations.speech_jobs,
         )
     copy_workspace = None
     if WorkspaceDataSource.LOCAL in ports and WorkspaceDataSource.SERVER in ports:

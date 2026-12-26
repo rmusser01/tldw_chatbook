@@ -1,9 +1,11 @@
+from dataclasses import replace
 from uuid import UUID
 
 import pytest
 from textual.app import App
 from textual.widgets import Button, Input, Select, Static
 
+from Tests.Research_Workspace.test_studio_models import SERVER
 from Tests.UI.library_quit_guard_support import _settings_without_splash, _until
 from Tests.UI.test_research_chat_region import build_research_app, open_chat
 from Tests.UI.test_research_studio_pane import prepare_studio
@@ -21,6 +23,9 @@ from tldw_chatbook.Research_Workspace.studio_models import ResearchWorkProductKi
 from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
 from tldw_chatbook.Research_Workspace.work_product_templates import (
     TEXT_WORK_PRODUCT_TEMPLATES,
+)
+from tldw_chatbook.UI.Research_Workspace_Modules.studio_dialogs import (
+    ResearchStudioActions,
 )
 from tldw_chatbook.UI.Research_Workspace_Modules.studio_output_history import history_key
 from tldw_chatbook.UI.Research_Workspace_Modules.studio_region import (
@@ -356,3 +361,157 @@ async def test_more_outputs_dispatches_work_product_to_canonical_artifact(
                 lambda: history.value == history_key(output),
                 "selected output history",
             )
+
+
+class _HistoryPort(_NativeServerPort):
+    """Read outputs through the real Server adapter and a small fake Server."""
+
+    def __init__(self, server):
+        super().__init__(1)
+        self.owner = ServerStudioAdapter(lambda _ref: server)
+        self.list_output_records = self.owner.list_output_records
+        self.list_outputs = self.owner.list_outputs
+        self.resolve_output = self.owner.resolve_output
+        self.export_output = self.owner.export_output
+        self.unlink_output = self.owner.unlink_output
+
+    async def studio_capabilities(self, workspace):
+        ready = ResearchCapability(True, "available", "Ready", "server")
+        return self.owner.capabilities(ready, writable=True, study_supported=None)
+
+
+async def _show_history(app, pilot, port):
+    controller = ResearchWorkspaceController({port.ref.data_source: port})
+    controller.select_workspace(port.ref)
+    studio = ResearchStudioRegion(controller=controller)
+    await app.mount(studio)
+    studio.set_workspace(port.ref)
+    studio.refresh_studio()
+    await _until(
+        pilot, lambda: studio.history.current is not None, "saved output in history"
+    )
+    return studio
+
+
+def _server_turn(port, kind):
+    from tldw_chatbook.Research_Workspace.studio_models import (
+        ResearchGenerationConfig,
+        ResearchStudioRequest,
+    )
+
+    return ResearchStudioRequest(
+        "output-1",
+        port.ref,
+        kind,
+        port.sources,
+        ResearchGenerationConfig(title="Station output"),
+        port.route,
+        1,
+    )
+
+
+async def test_reopen_uses_the_accepted_version_for_export():
+    from Tests.Research_Workspace.test_server_studio import _ArtifactServer
+    from tldw_chatbook.Research_Workspace.studio_generation import StudioGeneratedOutput
+
+    class Server(_ArtifactServer):
+        async def list_workspace_artifacts(self, _workspace_id):
+            return list(self.saved.values())
+
+    server = Server()
+    port = _HistoryPort(server)
+    port.ref = SERVER
+    port.sources = tuple(replace(row, ref=SERVER) for row in port.sources)
+    exported = []
+
+    class Host(App):
+        async def on_research_studio_region_owner_action(self, event):
+            if event.action == "accept":
+                await port.owner.accept_output(event.row.output)
+            else:
+                exported.append(await port.export_output(event.row.output, "markdown"))
+
+    app = Host()
+    async with app.run_test(size=(120, 40)) as pilot:
+        saved = await port.owner.save(
+            _server_turn(port, "summary"),
+            StudioGeneratedOutput("complete", text="Station summary"),
+        )
+        studio = await _show_history(app, pilot, port)
+        studio._last_saved = studio.history.current
+        assert studio._last_saved.output == saved
+        studio._sync_controls()
+        reopen = studio.query_one("#research-studio-reopen-last", Button)
+        for action in ("accept", "export"):
+            reopen.press()
+            await _until(
+                pilot,
+                lambda action=action: bool(
+                    app.screen.query(f"#research-studio-action-{action}")
+                ),
+                f"{action} action",
+            )
+            app.screen.query_one(f"#research-studio-action-{action}", Button).press()
+            await _until(pilot, lambda: not studio._dialog_open, "closed dialog")
+            await pilot.pause()
+        await _until(pilot, lambda: bool(exported), "exported Markdown")
+    assert exported == [b"Reviewed report"]
+
+
+async def test_history_marks_a_changed_table_and_an_unread_study_list():
+    from Tests.Research_Workspace.test_server_studio import _ArtifactServer
+    from tldw_chatbook.Research_Workspace.studio_generation import StudioGeneratedOutput
+    from tldw_chatbook.tldw_api.exceptions import APIResponseError
+
+    table_id = str(UUID(int=60))
+
+    class Server(_ArtifactServer):
+        version = 1
+
+        async def _request(self, method, path, **_kwargs):
+            if path.endswith("/study-outputs"):
+                raise APIResponseError(503, "Unavailable")
+            assert path.endswith(f"/data-tables/{table_id}")
+            return {
+                "table": {
+                    "uuid": table_id,
+                    "name": "Edited table",
+                    "prompt": "Extract",
+                    "version": self.version,
+                    "status": "ready",
+                    "row_count": 0,
+                    "workspace_tag": f"workspace:{SERVER.workspace_id}",
+                },
+                "columns": [],
+                "rows": [],
+                "sources": [],
+                "rows_limit": 12,
+                "rows_offset": 0,
+            }
+
+    server = Server()
+    port = _HistoryPort(server)
+    port.ref = SERVER
+    port.sources = tuple(replace(row, ref=SERVER) for row in port.sources)
+    app = App()
+    async with app.run_test(size=(120, 40)) as pilot:
+        await port.owner.save(
+            _server_turn(port, "data_table"),
+            StudioGeneratedOutput("complete", native_owner=(table_id, 1)),
+        )
+        server.version = 2
+        studio = await _show_history(app, pilot, port)
+        detail = str(
+            studio.query_one("#research-studio-history-detail", Static).render()
+        )
+        assert "Some outputs could not be loaded" in detail
+        studio.query_one("#research-studio-output-actions", Button).press()
+        await _until(
+            pilot,
+            lambda: isinstance(app.screen, ResearchStudioActions),
+            "output dialog",
+        )
+        text = "\n".join(str(row.render()) for row in app.screen.query(Static))
+        assert "changed in Server Data Tables" in text
+        assert not app.screen.query("#research-studio-action-unlink")
+        assert not app.screen.query("#research-studio-action-export-csv")
