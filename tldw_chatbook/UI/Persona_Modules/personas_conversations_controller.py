@@ -1226,6 +1226,8 @@ class PersonasConversationsController:
             if character_id is not None:
                 self.request_conversation_focus(target_id)
                 await self.load_conversations(character_id)
+                # The refresh closed the preview; its Resume button is dead.
+                self.screen._return_to_conversations()
                 self.screen._notify(
                     "Conversation results refreshed. Open the conversation and retry.",
                     "warning",

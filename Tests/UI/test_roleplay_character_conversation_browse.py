@@ -705,6 +705,7 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
         queued = []
         callbacks = []
         notifications = []
+        returned = []
         inspector = _Inspector()
 
         class _Screen:
@@ -740,6 +741,9 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
             def _notify(self, message, severity):
                 notifications.append((message, severity))
 
+            def _return_to_conversations(self):
+                returned.append(True)
+
         controller = PersonasConversationsController(_Screen())
         controller._list_character_id = str(character_id)
         controller._conversation_rows = {"resume-target": "Resume target"}
@@ -751,6 +755,7 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
 
         assert activation_requests == [stale_request]
         assert queued, "FAILED recovery must start a fresh results generation"
+        assert returned, "the refresh closed the preview, so its button is dead"
         assert all(
             "character is unavailable" not in message for message, _ in notifications
         )

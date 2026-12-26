@@ -831,6 +831,76 @@ async def test_cancelled_transcript_publication_removes_only_owned_cold_runtime(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ("own_leaf", ConsoleActivationResultKind.OPENED),
+        ("unrelated_chat", ConsoleActivationResultKind.OPENED),
+        ("target_deleted", ConsoleActivationResultKind.NOT_FOUND),
+        ("card_deleted", ConsoleActivationResultKind.CHARACTER_UNAVAILABLE),
+    ],
+)
+async def test_recheck_after_opening_judges_the_exact_chat_not_the_revision(
+    tmp_path, change, expected
+) -> None:
+    """Losing the opened chat or its character undoes the open; other writes do not."""
+
+    db = CharactersRAGDB(tmp_path / "post-open.sqlite", client_id="activation")
+    try:
+        character_id = db.add_character_card({"name": "Actor"})
+        authority = db.get_local_authority_id()
+        for conversation_id in ("conversation-X", "conversation-Y"):
+            assert db.add_conversation(
+                {
+                    "id": conversation_id,
+                    "character_id": character_id,
+                    "assistant_kind": "character",
+                    "assistant_id": str(character_id),
+                    "assistant_authority_id": authority,
+                    "title": conversation_id,
+                }
+            )
+        leaf = db.add_message(
+            {"conversation_id": "conversation-X", "sender": "user", "content": "hi"}
+        )
+        request = CharacterConversationActivationRequest(
+            LocalCharacterConversationTarget(
+                ResolvedLocalCharacterKey(authority, character_id), "conversation-X"
+            ),
+            authority,
+            db.get_character_conversation_search_revision(),
+        )
+
+        async def open_target(_request):
+            if change == "own_leaf":
+                db.set_conversation_active_leaf("conversation-X", leaf)
+            elif change == "card_deleted":
+                card = db.get_character_card_by_id(character_id)
+                assert db.soft_delete_character_card(character_id, card["version"])
+            else:
+                name = "X" if change == "target_deleted" else "Y"
+                row = db.get_conversation_by_id(f"conversation-{name}")
+                assert db.soft_delete_conversation(row["id"], row["version"])
+            return ConsoleActivationCommit(True, None)
+
+        controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
+        controller.app_instance = SimpleNamespace(chachanotes_db=db)
+        controller._chat_store_accessor = ConsoleChatStore
+        controller._open_character_conversation_activation = open_target
+        controller._restore_character_conversation_prior_session = AsyncMock()
+        controller._character_conversation_target_visible = lambda _request: True
+
+        result = await controller.activate_character_conversation_after_commit(request)
+
+        assert db.get_character_conversation_search_revision() > request.data_revision
+        assert result.kind is expected
+    finally:
+        from Tests.conftest import _close_database_instance
+
+        _close_database_instance(db)
+
+
+@pytest.mark.asyncio
 async def test_workspace_final_screen_transfer_failure_rolls_back_exact_owned_session() -> (
     None
 ):

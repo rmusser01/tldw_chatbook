@@ -7524,6 +7524,39 @@ class TestConversationsPanel:
             assert str(resume.label) == "Retry"
             assert app.activation_requests == [request]
 
+    async def test_resume_failed_after_finishing_returns_to_a_list_that_can_retry(
+        self, mock_app_instance, stub_characters, stub_conversations
+    ):
+        """An open rolled back after commit must not strand "Finishing…"."""
+        app = _RoleplayActivationApp(mock_app_instance)
+        app.activation_release.set()
+        request = CharacterConversationActivationRequest(
+            LocalCharacterConversationTarget(
+                ResolvedLocalCharacterKey("authority", 1), "conv-1"
+            ),
+            "authority",
+            4,
+        )
+        async with app.run_test(size=(120, 50)) as pilot:
+            screen = await self._open_conversation(pilot)
+            resume = screen.query_one("#personas-conversation-resume", Button)
+            for attempts in (1, 2):
+                assert resume.region
+                assert str(resume.label) == "Resume chat"
+                screen.conversations._conversation_activation_requests["conv-1"] = (
+                    request
+                )
+
+                await pilot.click("#personas-conversation-resume")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
+                assert app.activation_requests == [request] * attempts
+                assert not resume.region
+                await pilot.click("#personas-conversation-row-conv-1")
+                await app.workers.wait_for_complete()
+                await pilot.pause()
+
     async def test_resume_exception_releases_exact_attempt_and_offers_retry(
         self, mock_app_instance, stub_characters, stub_conversations
     ):
