@@ -76,12 +76,23 @@ All 20 reds were test problems: doubles left behind by two deliberate changes. C
 **Tests.**
 - The workspace cases use a real consent service, with approved, pending and later folders in the owning workspace and a ready folder in another. They assert the exact roots and that nothing was deferred.
 - `_reached()` replaces the bare `event.wait()`, so a dead turn raises its own error at once.
-- `test_captured_agent_route_survives_the_live_switch_moving_before_dispatch` covers both directions of the switch.
-- Mutations: leaking the other workspace's folder fails all six workspace cases; restoring the live-switch read fails both new cases; losing the recovered attachments fails both restore cases.
+- `test_captured_agent_route_survives_the_live_switch_moving_before_dispatch` covers both directions of the switch: the prepared sources, the admitted route and the number of agent replies.
+- Mutations: leaking the other workspace's folder fails all six workspace cases; restoring the live-switch read, at admission or at dispatch, fails both new cases; losing the recovered attachments fails both restore cases.
 
-**In the app.** With a scratch profile and a local fake model: queue a message with agents on, pause the queue, turn agents off in Settings, resume. On dev the turn is blocked and the model gets no request. With this change it gets its reply.
+**In the app** (2026-12-25, dev 03ada2ae09 against this branch). With a scratch profile and a local fake model: queue a message with agents on, pause the queue, turn agents off in Settings, resume. On dev the turn is blocked and the model gets no request. With this change it gets its reply.
 
-**CI (AC #3).** The result cannot be shown today. No PR lane names either file. `nightly-deep.yml` collects all of `Tests/`, but its last listed runs (2026-09-22 to 2026-09-27) failed at collection. `test.yml`'s last direct runs (2026-10-03) failed or were cancelled, and its last run through `publish-pypi.yml` (44549304009, 2026-11-19) failed in shards that stop at their first failure. The evidence here is local.
+**Neighbouring reds, not from this change.** Each fails on dev 03ada2ae09 too; all but the last were run side by side:
+- `test_console_ordinary_tree.py`: 9 of 96, mostly timeouts on a loaded machine;
+- `test_console_agent_storage_sources.py::test_original_console_mcp_context_reaches_child_model`: 6 cases;
+- `test_console_runtime_lifetime.py::test_leaving_console_preserves_stream_queue_and_controller_state`;
+- `test_console_ordinary_tree_widening.py::test_other_chat_send_reaches_provider_while_first_reply_is_held[agent]`;
+- `test_console_configuration_capture.py`: 5 of 15, measured on dev only. One, `test_shared_producer_captures_complete_detached_snapshot`, is the same stale consent double.
+
+**Also seen, not fixed here.**
+- Saving any setting while a turn runs changes the config identity that turn holds. Its host return is then refused (`OriginalSourceChanged`), and the next queued message stops at "Start refused". Reproduced in the app on dev. It limits AC #4 in practice: agents turned off while the first turn is still running hit this refusal, which keeps the message queued; the check above avoided it by pausing the queue first.
+- With a response prefill, admission reads the live reasoning-prefill preview while dispatch reads the turn's frozen one, so the two can still disagree. Found by reading the code, not reproduced.
+
+**CI (AC #3).** The result cannot be shown today. No PR lane names either file. `nightly-deep.yml` collects all of `Tests/`, but its last listed runs (2026-09-22 to 2026-09-27) all failed. `test.yml`'s last direct runs (2026-10-03) failed or were cancelled, and its last run through `publish-pypi.yml` (44549304009, 2026-11-19) failed in shards that stop at their first failure. The evidence here is local.
 
 Files: `Chat/console_chat_controller.py`, `Chat/console_preparation_reads.py`, the two test files.
 <!-- SECTION:NOTES:END -->
