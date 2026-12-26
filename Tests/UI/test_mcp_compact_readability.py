@@ -107,7 +107,7 @@ async def test_purpose_and_both_source_labels_are_fully_painted(
             # ADR-240's pane renamed the retired screen's #mcp-purpose line.
             purpose = app.screen.query_one("#tools-hub-purpose")
             assert _compact(
-                "most people never need to change anything here."
+                "then bind it in Settings ▸ Workspaces."
             ) in _compact(_paint(app.screen, purpose.content_region))
             for value, label in [("server", "Server"), ("local", "Local")]:
                 source = app.screen.query_one("#mcp-rail-source", Select)

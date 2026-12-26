@@ -63,8 +63,7 @@ refused as not permitted and nothing runs.
 
 To turn more on:
 
-- **Full agent tools** — **Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸
-  Tool gates**, or
+- **Full agent tools** — **Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates**, or
   setup's Tools step (`[tools] full_agent_tools_enabled`). It brings back
   everything this page describes: sub-agents and the fleet, skills, the
   local workspace, web and Watchlists tools, character tools, Canvas, chat
@@ -3378,7 +3377,7 @@ Enter). Tab-fleet keys (Ctrl+T, Alt+1…9, Ctrl+K) are covered in
     off in [Settings ▸ Tools & MCP](../mcp.md) ▸ Servers, then send again.
   - Any other name is one of Chatbook's own tools, so the rejection is a
     Chatbook bug; please report it. If the tool's group has a switch in
-    Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates (for built-in
+    Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates (for built-in
     local tools, **Local workspace, web, and Watchlists tools**), turning it
     off lets you send meanwhile.
   - If the provider blames a tool without naming it, the message says "one
@@ -3404,7 +3403,7 @@ disabled presets need attention; duplicate destinations are shown explicitly.
 Per-run provider/model choices use existing routing permission and consent and do
 not change the saved team. `[tools] code_review_enabled` controls the feature
 (on by default); its switch is **Multi-model code review** under
-Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates. With it off, no
+Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates. With it off, no
 review tools are offered and review wording is ordinary chat; a review already in
 progress keeps its accepted automatic continuations.
 

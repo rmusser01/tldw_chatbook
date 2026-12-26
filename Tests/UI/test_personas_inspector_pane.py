@@ -672,6 +672,19 @@ async def test_disabled_tts_checkbox_stays_legible():
         # ...and the glyph box paints a real surface, not a dark gap.
         glyph_styles = checkbox.get_component_styles("toggle--button")
         assert glyph_styles.background == Color.parse(variables["surface"])
+        # TASK-47898 review r1: unchecked and disabled, its X takes the box's
+        # own fill (an empty box).
+        assert checkbox.value is False
+        glyph = checkbox.get_visual_style("toggle--button")
+        assert glyph.foreground == glyph.background
+        # Review r2: unsaved edits disable the box but keep its tick, so a
+        # checked, disabled box still shows its X in the success tone.
+        checkbox.value = True
+        await pilot.pause()
+        assert checkbox.disabled is True
+        glyph = checkbox.get_visual_style("toggle--button")
+        assert glyph.foreground == Color.parse(variables["text-success"])
+        assert glyph.foreground != glyph.background
 
 
 async def test_tts_checkbox_hidden_until_a_profile_is_assigned():

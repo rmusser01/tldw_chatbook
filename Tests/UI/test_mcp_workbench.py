@@ -117,6 +117,12 @@ def _default_advanced_open(monkeypatch):
     file for every workbench test that isn't specifically exercising T12's
     disclosure/persistence behavior itself.
     """
+    stub_workbench_settings(monkeypatch)
+
+
+def stub_workbench_settings(monkeypatch) -> None:
+    """The settings stubs above, for modules that borrow WorkbenchApp (an
+    autouse fixture does not follow an import)."""
     monkeypatch.setattr(mcp_inspector_module, "get_cli_setting", lambda *a, **k: True)
     monkeypatch.setattr(
         mcp_inspector_module, "save_setting_to_cli_config", lambda *a, **k: True

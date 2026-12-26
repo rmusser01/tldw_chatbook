@@ -157,7 +157,6 @@ class PersonasInspectorPane(VerticalScroll):
 
     PersonasInspectorPane #personas-export-include-tts:disabled .toggle--button {
         background: $surface;
-        color: $text;
     }
     """
 

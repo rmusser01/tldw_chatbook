@@ -18,8 +18,8 @@ Use Console when an agent needs to read or summarize a complete briefing on your
 
 MCP is not a screen of its own: **Settings ▸ Tools & MCP**, a Settings
 category, manages MCP servers, scoped tools, permissions, and history
-(on-screen subtitle: "What your agents can use, what asks first, and what
-they did — most people never need to change anything here."). It's
+(on-screen subtitle: "To build in a folder, turn on Full agent tools in
+Servers ▸ Tool gates, then bind it in Settings ▸ Workspaces."). It's
 organized into four modes: Servers, Tools, Permissions, and History.
 
 ## Getting there
@@ -259,9 +259,15 @@ decide MCP availability independently.
 
 ## Other registration gates (Servers mode ▸ Tool gates)
 
-Select the built-in server's row in Servers mode; its detail pane has a
-**Tool gates** group under the existing enable/expose checkboxes (a checkbox
-whose change cannot be saved says so and goes back to what is saved). Each gate
+Press **Tool gates** in the Servers overview's toolbar, beside **Add server**:
+it opens the built-in server's detail with focus on the first gate. The gates
+belong to the Local source, so with Source on Server the button switches to
+Local first. These
+switches decide what your chats and agents can use; they are separate from the
+built-in server's enable/expose checkboxes above them, which only decide what
+outside MCP apps can launch, so the server's "Off (opt-in)" badge does not
+turn them off. (Selecting the built-in row reaches the same group.) A
+checkbox whose change cannot be saved says so and goes back to what is saved. Each gate
 is a button that spells its own state out in text — `Read file (next
 chat): off ▸`, `Read file (next chat): on ▸` — with the parenthesized
 suffix naming when the gate takes effect (next chat, or restart to apply
@@ -302,8 +308,9 @@ subheadings:
   mirroring the direct Tools-mode control. `web_deep_search` (multi-query
   web research that may cost real money on paid providers) has an
   additional individual gate underneath it, as does `ask_user`. This
-  control and `ask_user` are on by default; every `Agent built-ins` gate
-  and `web_deep_search` default to off. Plain chat gets this group's
+  control and `ask_user` are on by default; `web_deep_search` and every
+  `Agent built-ins` gate but **Multi-model code review** default to off
+  (see [Defaults](#defaults-and-the-two-ways-to-write-files)). Plain chat gets this group's
   workspace, web and Watchlists tools (and the character tools) only with
   **Full agent tools** on; `ask_user` and an opted-in `web_deep_search`
   need this control either way.
@@ -312,6 +319,23 @@ This control governs the **Console/agent path only**. It does *not*
 control whether an enabled tool (e.g. `web_deep_search`) is exposed to
 *external* MCP clients connecting to chatbook's own server — that is a
 separate switch, `[mcp] expose_local_tools`, unrelated to this pane.
+
+### Defaults, and the two ways to write files
+
+A fresh profile starts with these gates on: **Multi-model code review** (its
+guide tool alone starts no paid work), **Ask you a question** (it touches only
+your attention), **Character cards** (each save still asks) and the local
+workspace, web and Watchlists master. Everything else starts off, Read file
+and List directory included: each file, note or document tool is a new way
+for a model to reach your data, so you turn it on. **Full agent tools** starts
+off, so plain chat keeps its light set.
+
+Two switches let a chat write files. **Write file** gives plain chat one tool,
+`write_file`, which creates or overwrites a file in your read-write local
+Workspace folders or the chat scratch area. **Full agent tools** adds the
+workspace tools, among them `fs_write`, which also edits and patches files and
+addresses a bound folder by name. Both ask before each write unless you
+approve a longer scope.
 
 Every gate here saves immediately and reads back the real config value
 after saving — the label you end up looking at is what is really stored,
@@ -333,7 +357,7 @@ If the local master is off, both the Permissions matrix's legend and the
 Tools-mode empty state explicitly name `web_search`, `web_fetch`, and
 `web_crawl` and point to the direct Tools-mode control. Other disabled gates
 still report the total number of gates that are off, and the legend names
-where they live: **Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool
+where they live: **Settings ▸ Tools & MCP ▸ Servers ▸ Tool
 gates**.
 
 ### `expand_document` and the Library consent boundary
@@ -565,7 +589,7 @@ cycle and every marker it can show:
 > Allow → Ask → Off
 
 When any registration gate is off, a second legend line names where the gates
-live — **Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates** —
+live — **Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates** —
 since a gate-off tool
 has no row here to find.
 

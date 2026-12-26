@@ -2252,7 +2252,7 @@ def wizard_config_sections(
     Review F8 (TASK-34100.13): ``COMPREHENSIVE_CONFIG_RAW`` is the TOML as it
     was at launch, and ``app_config``'s own tables are launch-time copies too
     (the MCP hub's gate switches write only the file). A same-session re-run
-    after changing a gate in MCP ▸ Tool gates or a setting in Settings ▸
+    after changing a gate in MCP ▸ Servers ▸ Tool gates or a setting in Settings ▸
     Splash Screen showed the launch state. Under the app's own wizard
     (``reads_live_config``) a step reads ``load_cli_config_and_ensure_
     existence()``: a warm cache every in-app save refreshes and an external

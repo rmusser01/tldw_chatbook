@@ -214,21 +214,27 @@ page links to each backend's setup guide and displays these restrictions.
 
 ### The category map
 
+Hover a category, or Tab to it (Settings repeats the focused control's tooltip
+in a help line), for its one-line description. The other rows in **Data & Privacy** add the group's purpose:
+where your data lives and what may reach it. Its **Privacy & Security**
+category covers secrets, redaction and what may leave this machine, and its
+description says how it differs from the group.
+
 | Group | Category | What it configures | Save model |
 |---|---|---|---|
 | Core | **Overview** (view) | Readiness, storage, privacy, Console behavior, diagnostics. | Read-only |
 | Core | **Providers & Models** | Default provider, model, and readiness shared with Console. | Draft — save with s |
 | Core | **Web Search** | Shared basic/deep search default, backend credentials, local setup checks, and explicit saved-settings test. | Draft — save with s |
 | Core | **Speech & TTS** | Application-wide TTS provider, model, voice, format, speed, and per-provider setup. | Draft — save with s (leave prompts) |
-| Interface | **Appearance** | Density and visual defaults shared with the app shell, plus a read-only theme row that links to the Theme picker. | Draft — save with s |
-| Interface | **Theme** | A filterable picker of every theme (yours, shipped, built-in) with live preview, Use/Try/Revert, Edit/Rename/Delete/Export for your own, and an editor behind Clone/New/Edit. | Applies immediately |
+| Interface | **Appearance** | Density, motion and layout defaults shared with the app shell, plus a read-only theme row that links to the Theme picker. Its description says the theme is picked in Theme. | Draft — save with s |
+| Interface | **Theme** | A filterable picker of every theme (yours, shipped, built-in) with live preview, Use/Try/Revert, Edit/Rename/Delete/Export for your own, and an editor behind Clone/New/Edit. Its description says layout is in Appearance. | Applies immediately |
 | Interface | **Splash Screen** | Startup splash card selection, defaults, and preview gallery. | Auto-saved |
 | Interface | **Console Behavior** | Rail presentation, composer behavior, and chat-flow defaults. | Draft — save with s |
 | Data & Privacy | **Storage** | Config path, local databases, and file locations. | Draft — save with s |
 | Data & Privacy | **Workspaces** | Create, rename, archive, and bind folders for agent file tools. | Immediate actions |
 | Data & Privacy | **Tool Profiles** | Import, export, review, bind, and remove portable tool permission profiles (Tool Packs). | Immediate actions |
 | Data & Privacy | **My Profile** → [own page](settings/personal-context-profile.md) | Personal and workspace context, interviews, agent proposals, authority, export, and removal. | Applies immediately |
-| Data & Privacy | **Privacy & Security** | Secrets, encryption, redaction, local privacy boundaries, and the raw CLI host-access gate. | Draft — save with s |
+| Data & Privacy | **Privacy & Security** | Secrets, encryption, redaction, local privacy boundaries, and the raw CLI host-access gate: what may leave this machine. Where data lives is in the group's other categories. | Draft — save with s |
 | Data & Privacy | **Network** | TLS trust for outbound API traffic (corporate DPI networks). | Pending — save with s |
 | Troubleshooting | **Diagnostics** (view) | Config validation, logs, and troubleshooting signals. | Read-only |
 | Troubleshooting | **About** (view) | Version, license, and project links. | Read-only |
@@ -258,6 +264,13 @@ Providers & Models edits". **Open Providers & Models**, **Open Storage**,
 and **Open Privacy & Security** take you to the corresponding settings. Use
 **Tab** to reach each action; the detail pane scrolls to the focused control,
 and paired actions stack at compact widths.
+
+With Source on Local and no server connected (a fresh local profile), the sync
+line reads "Sync: off (local only) · to sync: Advanced / Diagnostics ▸ Switch
+Source / Server", and the manual-sync status is **local only**: nothing is
+wrong, there is nothing to sync. **Blocked** is kept for a real problem, such
+as Source set to Server with no server connected, or a server that refused
+sync setup.
 
 **Advanced / Diagnostics** holds server, workspace, handoff and manual-sync
 details. **Where changes happen** explains which destination owns each change.
@@ -1458,7 +1471,8 @@ and scrolling** holds **Character expressions**, an **Animations** checkbox,
 and **Reduce motion**, **ASCII glyphs**, and **Smooth scrolling** toggles. **ASCII glyphs**
 swaps the app's own markers (status glyphs, expand chevrons, the staged-attachment 📎) for
 plain-text stand-ins such as `[x]`, `>` and `[+]`; file, branch, task and agent names keep
-their own characters. **Shared Library rail**
+their own characters. Throughout the app an unchecked checkbox is an empty box and a checked
+one shows its mark in the theme's success colour. **Shared Library rail**
 remembers whether the rail and destination Items panes are open. **Automatic
 width** follows the 3:13 Library-to-canvas proportion plus five cells, bounded to 29–39 cells
 when space allows.
@@ -1938,7 +1952,7 @@ outside this Console authority path and never grants a Console Chat access.
 Those file tools are off in plain chat until you turn them on: the local
 `fs_*` and Git tools come with **Full agent tools**, and each built-in file
 tool (Read file, List directory, …) has its own switch, both under **Settings
-▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates** (see
+▸ Tools & MCP ▸ Servers ▸ Tool gates** (see
 [Agent runs and tools](console/agent-runs-and-tools.md#what-plain-chat-offers--the-light-tool-surface)).
 
 | Control | What it does |
@@ -1949,6 +1963,14 @@ tool (Read file, List directory, …) has its own switch, both under **Settings
 | **Unarchive** | Returns an archived workspace to the list. It does *not* activate it. |
 | **Add folder** / **Remove** | Bind a folder for agent file tools (new bindings are read-only), or unbind it. |
 | **Allow write** / **Read-only** | Flips a bound folder's access; the button is labelled with the state you would move to. |
+
+Below the default assistant and tool profile pickers, the card previews what
+that choice lets the assistant do, one line per state: **Can use without
+asking**, **Asks you first**, **Limited per turn** and **Off**. Each line gives
+a count, the layer that decides it when one layer decides the whole group
+(permissions or persona policy), and up to three tool names, for example
+"Asks you first (4, permissions): read file, write file, search notes and 1
+more". The per-tool rows are folded under **Tool ids**.
 
 The built-in **Default** workspace has no controls at all: "Chats in the
 built-in Default workspace use private scratch. Create a named Workspace only
@@ -2084,14 +2106,13 @@ this page writes config.
 
 Named sub-agent definitions the Console supervisor can spawn (Ctrl+2 ▸ ask it
 to delegate). The supervisor delegates only with **Full agent tools** on
-(Settings ▸ Tools & MCP ▸ Servers ▸ built-in row ▸ Tool gates), or for one
+(Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates), or for one
 turn whose message names a skill (`$skill`); plain chat's light tool surface
 has no sub-agents. A definition is a reusable persona: a name, a one-line
 description the supervisor reads when deciding who to delegate to, and
 instructions — plus optional narrowing of tools and model. It opens with a
 scope note: "Named sub-agents the Console supervisor can spawn. Plain chat
-spawns them only with Full agent tools on (Settings ▸ Tools & MCP ▸ Servers ▸
-built-in row ▸ Tool gates), or for one turn that names a skill. Changes apply
+spawns them only with Full agent tools on (Settings ▸ Tools & MCP ▸ Servers ▸ Tool gates), or for one turn that names a skill. Changes apply
 immediately (stored in agent_runs.db, not config.toml) and take effect on the
 next reply."
 
@@ -2349,9 +2370,9 @@ hints as "Esc, s" while a field has focus. Only then do the letters work.
 | r | Revert this category — the same ones, plus Advanced Config's raw TOML draft and Image Gen's draft. On Theme, Splash Screen, Internal Prompts, and Workspaces it answers "Use the editor's own buttons for this category" |
 | t | Run this category's check. The footer names the real verb: **test provider**, **validate config**, **check storage**, **check privacy**, **preview appearance**, **check index**. Only Providers & Models, Diagnostics, Storage, Privacy & Security, Appearance, and RAG have one. On Providers & Models it lists models without generating: a cloud provider's listing checks the API key, a local server's shows it answers |
 | Ctrl+L | Providers & Models only, and the one key here that works *only* inside a field: with the cursor in **API key** (no **Esc** first), clear the saved key. An unsaved edit until **s**; **r** puts the key back |
-| / | Focus the category filter from anywhere on the screen. Pressing it again while the filter has focus re-selects the text rather than typing a slash |
+| / | Focus the category filter from the rail, a button, or with nothing focused. In a text field it types a slash. Pressing it again while the filter has focus re-selects the text rather than typing a slash |
 | Esc | Release a focused field; or, when the filter has text, clear the filter |
-| Tab | From the nav bar, drop focus into the rail at **Overview**; then walk on into the detail pane |
+| Tab | From the nav bar, drop focus into the rail at **Overview**; then walk on into the detail pane. Right after **Esc** released a field, Tab puts focus back in that field |
 | ↑ / ↓ | Move up and down the rail (while a category row has focus) |
 | j / k | Move up and down the rail — while the rail has focus, or with nothing focused. Inert in the detail and inspector panes, so they never pull focus out of an editor (task-32944) |
 | Enter | Open the focused category; in the filter, jump to the top match; on an action button, press it |

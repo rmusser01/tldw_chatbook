@@ -1213,7 +1213,7 @@ _GATEABLE_BUILTINS: tuple[GateableTool, ...] = (
         "WriteFileTool",
         "write_file",
         "Write file",
-        "⚠ Creates or overwrites files in your read-write local Workspace folders or the chat scratch area. Asks before running unless you approve a longer scope.",
+        "⚠ Plain chat's file writer: creates or overwrites files in your read-write local Workspace folders or the chat scratch area (Full agent tools adds fs_write, which also edits). Asks before running unless you approve a longer scope.",
         worktree_effect='write',
     ),
     GateableTool(
