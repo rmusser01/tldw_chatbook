@@ -184,7 +184,7 @@ class WorkspaceTreeContextChanged(Message):
 
 
 class WorkspaceTreeFocusRecoveryRequested(Message):
-    """The Tree became empty and focus must return to its owning section."""
+    """A focused Tree lost its row and focus must return to its owning section."""
 
 
 class WorkspaceTreeMenuRequested(Message):
@@ -659,7 +659,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         ):
             self._pressed_node_key = None
             self._last_pointer_click_key = None
-            self.post_message(WorkspaceTreeFocusRecoveryRequested())
+            self._request_focus_recovery()
         if hovered_key is not None:
             current_hovered_node = self.get_node_at_line(self.hover_line)
             current_hovered_data = (
@@ -885,10 +885,25 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
                             reversed(top_level[:owner_index])
                         )
             if target is None:
-                self.post_message(WorkspaceTreeFocusRecoveryRequested())
+                self._request_focus_recovery()
             else:
                 self.move_cursor(target)
         node.remove()
+
+    def _request_focus_recovery(self) -> None:
+        """Ask the rail to rehome focus, but only focus this tree holds.
+
+        TASK-49220: a search empties the tree while the user types in the box.
+        Checked here because focus can move before the rail handles the message.
+        """
+        if not self.is_attached:
+            return
+        focused = self.screen.focused
+        if focused is None:
+            # In a background terminal window, Textual parks the focus here.
+            focused = getattr(self.app, "_last_focused_on_app_blur", None)
+        if focused is self:
+            self.post_message(WorkspaceTreeFocusRecoveryRequested())
 
     def _node_for_stable_key(
         self, key: str | None
@@ -1089,7 +1104,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
             if node is None:
                 self._last_pointer_click_key = None
                 if pressed_key is not None:
-                    self.post_message(WorkspaceTreeFocusRecoveryRequested())
+                    self._request_focus_recovery()
                 return
             data = node.data
             if data is None or not data.selectable:
@@ -1169,6 +1184,12 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
                 screen_y=anchor_y,
             )
         )
+
+    def action_toggle_node(self) -> None:
+        """Toggle the cursor's branch; Textual reads "no cursor" as the last row."""
+
+        if self.cursor_node is not None:
+            super().action_toggle_node()
 
     def action_select_cursor(self) -> None:
         """Activate the current row from the keyboard Enter binding."""
