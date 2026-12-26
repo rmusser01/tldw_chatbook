@@ -760,10 +760,7 @@ class ConsoleSessionSwitcherModal(
         # query, selection, and request generation until that attempt settles.
         if self._activation_in_flight:
             return
-        if (
-            self._activation_phase is ConsoleActivationPhase.FAILURE_VISIBLE
-            and self._activation_interrupted_by_quit
-        ):
+        if self._activation_phase is ConsoleActivationPhase.FAILURE_VISIBLE:
             self._sync_candidate_labels()
             self._update_hints(self._committed_character_result)
             return
@@ -1139,14 +1136,16 @@ class ConsoleSessionSwitcherModal(
         self._update_selected_detail()
 
         if retained_disappeared:
-            self._selection_feedback = RESULT_DISAPPEARED_COPY
             if self._entries:
                 buttons = self._result_buttons()
                 self._focus_candidate(buttons)
             else:
                 self.query_one("#console-switcher-query", Input).focus()
-            self._set_status(self._selection_feedback)
-            self.notify(RESULT_DISAPPEARED_COPY, severity="warning")
+            # A failed reload says so itself; it proves nothing about the row.
+            if not self._character_search_error:
+                self._selection_feedback = RESULT_DISAPPEARED_COPY
+                self._set_status(self._selection_feedback)
+                self.notify(RESULT_DISAPPEARED_COPY, severity="warning")
         elif restore_visit is not None:
             if restore_visit.focused_result:
                 restored = self._button_for_key(retained_key)
@@ -2391,7 +2390,7 @@ class ConsoleSessionSwitcherModal(
         if self._activation_in_flight or self._query_pending:
             return
         if (
-            self._activation_interrupted_by_quit
+            self._activation_failure_kind is ConsoleActivationResultKind.FAILED
             and self._committed_character_result is not None
             and self._committed_character_result.target == entry.target
         ):
@@ -2402,8 +2401,11 @@ class ConsoleSessionSwitcherModal(
                 self._request_generation,
             )
             self._set_results_pending("Loading local chats…")
+            # The reload keeps this row, or says that it is gone.
+            self._pending_retained_key = entry.stable_result_key
+            self._pending_retained_index = self._index_for_key(entry.stable_result_key)
             self._activation_task = asyncio.create_task(
-                self._retry_interrupted_character_activation(entry, query, owner)
+                self._retry_failed_character_activation(entry, query, owner)
             )
             return
         self._activation_interrupted_by_quit = False
@@ -2444,14 +2446,15 @@ class ConsoleSessionSwitcherModal(
     def _record_screen_change(self, _screen: object) -> None:
         self._screen_change_epoch += 1
 
-    async def _retry_interrupted_character_activation(
+    async def _retry_failed_character_activation(
         self,
         entry: ConsoleSwitcherCharacterResult,
         query: str,
         owner: tuple[int, int, int],
     ) -> None:
         """Refresh explicit Retry/Enter/click without substituting its target."""
-        # Cold hydration may persist settings and advance the search revision.
+        # Any write since the page loaded, even the failed open's own, moved the
+        # search revision: the loaded one would be refused on every Retry.
         if not await self._refresh_results(query):
             return
         if (
@@ -2477,12 +2480,12 @@ class ConsoleSessionSwitcherModal(
             None,
         )
         if refreshed is None:
-            self._selection_feedback = RESULT_DISAPPEARED_COPY
-            self._set_status(RESULT_DISAPPEARED_COPY)
-            return
+            return  # _commit_entries has already said why.
         payload = self._committed_payload_for_key(refreshed.stable_result_key)
         if payload is None or not self._payload_is_current(payload):
             return
+        # A reload highlights the first match; Enter must stay on this chat.
+        self._candidate_index = self._entries.index(refreshed)
         self._begin_character_activation(refreshed)
         # The scheduled refresh attempt settles only after its exact open does.
         attempt = self._activation_task
@@ -2707,7 +2710,7 @@ class ConsoleSessionSwitcherModal(
     @on(Button.Pressed, "#console-switcher-recovery")
     async def _recover_character_activation(self, event: Button.Pressed) -> None:
         event.stop()
-        if self._activation_in_flight:
+        if self._activation_in_flight or self._query_pending:
             return
         recovery = event.button
         failure = self._activation_failure_kind
@@ -2730,8 +2733,7 @@ class ConsoleSessionSwitcherModal(
             return
         recovery.display = False
         if (
-            self._activation_interrupted_by_quit
-            and failure is ConsoleActivationResultKind.FAILED
+            failure is ConsoleActivationResultKind.FAILED
             and retry_entry is not None
             and retry_entry.target is not None
         ):
@@ -2742,13 +2744,6 @@ class ConsoleSessionSwitcherModal(
         self._activation_phase = ConsoleActivationPhase.IDLE
         self._committed_character_result = None
         self._set_activation_controls_disabled(False)
-        if (
-            failure is ConsoleActivationResultKind.FAILED
-            and retry_entry is not None
-            and retry_entry.target is not None
-        ):
-            self._begin_character_activation(retry_entry)
-            return
         self._load_current_page()
 
     async def _run_character_library_recovery(
