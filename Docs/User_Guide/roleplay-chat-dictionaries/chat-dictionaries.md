@@ -17,11 +17,14 @@ For lore that is *injected* rather than substituted, see the parent
 ## Getting there
 
 Press **Ctrl+4** to open **Roleplay & Chat Dictionaries**, then click
-**Dictionaries** in the "Modes:" strip — or press **d**, which picks that
-mode while this screen is open (the mode keys are the single letters
-**c / p / d / l**; a focused text box types the letter instead, so press
-**Escape** first if a field has focus). The descriptor above the rail reads
-"Dictionaries — text find/replace rules."
+**Dictionaries** in the "Kind:" strip — or press **d**, which picks that
+mode from a list, a kind chip or a pane handle (the mode keys are the
+single letters **c / p / d / l**; a text box types the letter and a button
+ignores it, so from a field press **Shift+F6** to the Library's list (or
+**F6** until focus reaches it) or **Escape** in the search box, or click
+the chip; Escape from a field can stop on a button, where the letters do
+nothing). The descriptor above the
+rail reads "Dictionaries — text find/replace rules."
 
 The Library rail lists your dictionaries; before you have any it reads "No
 chat dictionaries yet - use New or Import to add one." Each row shows the
@@ -211,16 +214,14 @@ marker, not the rule above), and Console's **Attach dictionary…** /
 
 | Key | Action |
 |---|---|
-| d | Switch to Dictionaries mode (while this screen is open, focus outside a text box) |
+| d | Switch to Dictionaries mode, from a list, a kind chip or a pane handle (a text box types the letter; a button ignores it) |
 | Ctrl+N | Open the **New** chooser on "Chat dictionary" (Enter creates it) |
 | Ctrl+F | Focus the rail's search box |
 | Space | Turn the highlighted dictionary row on/off |
 | Ctrl+Enter | Run the substitution preview (from the "Try it" box) |
 
 **Ctrl+S does not save a dictionary.** Use **Save settings**; entry edits save
-the moment you press **Add**, **Update**, **Delete** or a move button. Elsewhere
-on this screen Ctrl+Enter is the attach-to-Console shortcut, a no-op for a
-dictionary.
+the moment you press **Add**, **Update**, **Delete** or a move button.
 
 ## Related settings & docs
 

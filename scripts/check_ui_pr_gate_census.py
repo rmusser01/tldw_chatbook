@@ -1726,6 +1726,15 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# 2026-11-26, TASK-33910.5 (Roleplay frame B3, R16 & RC-9): the save-in-place
+# pins and test_roleplay_guide_keys.py enter at the tail as whole files. The
+# floor is the measured entry count (re-counted 2026-12-20 after rebasing onto
+# dev a67d951e7c: 3335 + 2, and 2026-12-21 after rebasing onto dev
+# ab2772b7c2: 3338 + 2, and 2026-12-24 after rebasing onto dev
+# a594361877: 3391 + 2, and 2026-12-25 after rebasing onto dev
+# 7c141bbab4: 3473 + 2).
+MINIMUM_FILES = 3475
+
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

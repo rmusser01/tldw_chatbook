@@ -25,6 +25,9 @@
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
+- **Run every file a change newly puts into a CI lane the way that lane runs it, new or old (TASK-33910.5).** No local plugin, conftest shim or profile helper the lane does not load: a local `-p` plugin hid a missing `bootstrap_profile` marker until CI failed the newly laned file. Sweep every newly laned file. ([archive](lessons-archive/lessons-testing-evidence-archive.md))
+- **Map a CI job's display name to its workflow job id before reasoning about which tests it ran (TASK-33910.5).** Two jobs whose names differ only by a suffix run different suites; `gh run view --json jobs` plus the workflow's job keys settle it. ([archive](lessons-archive/lessons-testing-evidence-archive.md))
+- **For long local runs of mounted Textual suites, pass `-o timeout_method=thread` (TASK-33910.5).** A hung test can outlast the default `signal` method; `thread` ends it but kills the process, so treat a worker crash as "re-run before judging". CI stays as TASK-22062 set it. ([archive](lessons-archive/lessons-testing-evidence-archive.md))
 
 ## UI, Layout & State Evidence
 

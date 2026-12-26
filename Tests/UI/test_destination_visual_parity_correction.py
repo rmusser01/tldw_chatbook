@@ -1839,7 +1839,8 @@ async def test_personas_workbench_exposes_approved_three_column_ia():
             "Library",
             "Inspector",
         ]
-        assert "Modes:" in visible_text
+        # Frame slice B3 (RC-10): the strip's label reads "Kind:" (dev "Modes:").
+        assert "Kind:" in visible_text
         assert "Column 1:" not in visible_text
         assert "Column 2:" not in visible_text
         assert "Column 3:" not in visible_text
@@ -3075,7 +3076,6 @@ VISIBLE_FOCUS_TARGETS = {
 #: adding Writing and Calendar to the nav bar.
 TAB_ORDER_ATTEMPTS = {
     "watchlists_collections": 40,
-    "personas": 29,
 }
 
 
