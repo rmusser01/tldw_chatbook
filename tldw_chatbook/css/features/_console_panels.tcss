@@ -1348,12 +1348,6 @@ Button.console-inspector-action:disabled {
     text-overflow: ellipsis;
 }
 
-/* TASK-38935: Outputs puts each status under its title, on every wrapped line.
-   `TITLE_COLUMN` in Chat/console_outputs.py is the same number. */
-#console-outputs-section .console-inspector-section-row-secondary {
-    padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-size-9;
-}
-
 /* Status-colored variants of the row's PRIMARY line only -- the secondary
    (dimmed detail) line stays muted regardless of status. Class names are
    built via f-string interpolation in console_inspector_section.py, which
