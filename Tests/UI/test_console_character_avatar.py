@@ -36,7 +36,7 @@ import tldw_chatbook.UI.Console_Modules.session as session_module
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
 from Tests.UI.console_fixture_ownership import owned_console_apps  # noqa: F401
 from Tests.UI.console_rail_section_helpers import open_rail_section
-from Tests.UI.pump_probe import completed_console_sync
+from Tests.UI.pump_probe import completed_console_sync, until
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
@@ -2164,10 +2164,22 @@ async def test_character_geometry_epoch_consumes_only_one_followup(
     await pilot.pause()
 
     left_rail = screen.query_one("#console-left-rail", ConsoleLeftRail)
-    if left_rail.character_avatar_box is None:
+
+    def geometry():
+        return (
+            left_rail.character_avatar_box,
+            left_rail._character_avatar_controls_geometry,
+        )
+
+    def settled() -> bool:
+        """One more pass finds nothing left to fit."""
+        before = geometry()
         left_rail._reconcile_character_avatar_geometry()
-        await pilot.pause()
-        await pilot.pause()
+        return before[0] is not None and geometry() == before
+
+    # A resize still due counts as a new source: the passes below would apply
+    # it. Nothing awaits between this last pass and them.
+    assert await until(settled, 10), geometry()
     settled_box = left_rail.character_avatar_box
     assert settled_box is not None
     feedback_box = (max(1, settled_box[0] - 1), settled_box[1])

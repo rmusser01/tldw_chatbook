@@ -13,7 +13,7 @@ from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from textual.widgets import Button, Markdown, Static
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.pump_probe import pump_runs
+from Tests.UI.pump_probe import pump_runs, until
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -292,6 +292,24 @@ class EmptyTranscriptHarness(ConsolidatedCSSApp):
 class MutableTranscriptHarness(ConsolidatedCSSApp):
     def compose(self) -> ComposeResult:
         yield ConsoleTranscript(id="console-native-transcript")
+
+
+async def _fits_without_sideways_scroll(transcript, buttons) -> None:
+    """Assert the laid-out transcript needs no horizontal scroll.
+
+    The vertical scrollbar takes its column in one layout pass and the content
+    narrows in the next, so between the two the transcript is a column too wide.
+    """
+    assert await until(
+        lambda: (
+            all(button.region.width for button in buttons)
+            and transcript.max_scroll_x == 0
+        ),
+        10,
+    ), (
+        f"max_scroll_x={transcript.max_scroll_x}, "
+        f"buttons={[button.region for button in buttons]}"
+    )
 
 
 def _assistant_turn_messages() -> list[ConsoleChatMessage]:
@@ -2657,7 +2675,7 @@ async def test_console_selected_action_rows_fit_reference_terminals(
         buttons = list(transcript.query(".console-transcript-action-button"))
 
         assert tuple(button.console_action_id for button in buttons) == expected_actions
-        assert transcript.max_scroll_x == 0
+        await _fits_without_sideways_scroll(transcript, buttons)
         assert all(
             0 <= button.region.x < button.region.right <= size[0] for button in buttons
         )
@@ -2735,7 +2753,7 @@ async def test_console_media_card_actions_fit_reference_terminals(size, media_ki
                 "View",
                 "Save",
             )
-        assert transcript.max_scroll_x == 0
+        await _fits_without_sideways_scroll(transcript, buttons)
         assert action_row.region.height == 1
         assert all(button.region.height == 1 for button in buttons)
         assert all(
@@ -2775,7 +2793,7 @@ async def test_console_hidden_generation_card_keeps_view_reachable_at_80_columns
         assert [button.label.plain for button in buttons] == ["View"]
         assert not card.query(f"#console-generation-card-image-{message.id}")
         assert not card.query(f"#console-generation-card-details-{message.id}")
-        assert transcript.max_scroll_x == 0
+        await _fits_without_sideways_scroll(transcript, buttons)
         assert all(
             0 <= button.region.x < button.region.right <= 80 for button in buttons
         )
