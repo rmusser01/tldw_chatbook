@@ -116,8 +116,10 @@ def test_assistant_turn_stylesheet_contract_in_source_and_bundle() -> None:
             "width: 9;",
             "min-width: 9;",
             "max-width: 9;",
+            "color: $ds-text-primary;",
             "text-align: right;",
         ),
+        ".console-activity-status:ansi": ("color: $ds-text-primary;",),
         ".console-activity-header:focus": (
             "background: $ds-focus-bg;",
             "color: $ds-focus-fg;",
@@ -160,7 +162,8 @@ def test_assistant_turn_stylesheet_contract_in_source_and_bundle() -> None:
         ".console-activity-status-stopped": "$ds-status-warning 12%",
         ".console-activity-status-unavailable": "$ds-status-warning 12%",
     }
-    # Their tints need full-strength ink to reach 4.5:1 in every theme.
+    # Their tints need full-strength ink to reach 4.5:1 in every theme; the
+    # others take the base rule's colour.
     full_ink = {
         ".console-activity-status-success",
         ".console-activity-status-stopped",
@@ -188,8 +191,10 @@ def test_assistant_turn_stylesheet_contract_in_source_and_bundle() -> None:
         for selector, token in status_contract.items():
             block = _css_block(text, selector)
             assert f"background: {token};" in block
-            ink = "auto 100%" if selector in full_ink else "$ds-text-primary"
-            assert f"color: {ink};" in block
+            if selector in full_ink:
+                assert "color: auto 100%;" in block
+            else:
+                assert " color:" not in block
         for selector, width in status_width_contract.items():
             block = _css_block(text, selector)
             for declaration in ("width", "min-width", "max-width"):

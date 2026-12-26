@@ -1599,6 +1599,7 @@ Button.console-inspector-action:disabled {
     max-width: $ds-size-9;
     height: $ds-size-1;
     min-height: $ds-size-1;
+    color: $ds-text-primary;
     text-align: right;
     text-style: bold;
 }
@@ -1612,7 +1613,6 @@ Button.console-inspector-action:disabled {
 
 .console-activity-status-blocked {
     background: $ds-status-blocked 16%;
-    color: $ds-text-primary;
 }
 
 /* task-32279: the three narrowed refusal states. They share the blocked
@@ -1622,7 +1622,6 @@ Button.console-inspector-action:disabled {
 .console-activity-status-denied,
 .console-activity-status-blocked_off {
     background: $ds-status-blocked 16%;
-    color: $ds-text-primary;
     width: $ds-size-15;
     min-width: $ds-size-15;
     max-width: $ds-size-15;
@@ -1630,7 +1629,6 @@ Button.console-inspector-action:disabled {
 
 .console-activity-status-blocked_kill_switch {
     background: $ds-status-blocked 16%;
-    color: $ds-text-primary;
     width: $ds-size-23;
     min-width: $ds-size-23;
     max-width: $ds-size-23;
@@ -1638,17 +1636,14 @@ Button.console-inspector-action:disabled {
 
 .console-activity-status-failed {
     background: $ds-status-error 16%;
-    color: $ds-text-primary;
 }
 
 .console-activity-status-done {
     background: $ds-surface-panel;
-    color: $ds-text-primary;
 }
 
 .console-activity-status-live {
     background: $ds-status-running 12%;
-    color: $ds-text-primary;
 }
 
 .console-activity-status-stopped,
@@ -1659,9 +1654,7 @@ Button.console-inspector-action:disabled {
 
 /* An ANSI palette entry takes no tint, and `auto` would force white on it:
    keep the terminal's own text colour there. */
-.console-activity-status-success:ansi,
-.console-activity-status-stopped:ansi,
-.console-activity-status-unavailable:ansi {
+.console-activity-status:ansi {
     color: $ds-text-primary;
 }
 
