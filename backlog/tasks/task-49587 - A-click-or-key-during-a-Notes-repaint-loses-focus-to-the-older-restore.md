@@ -13,7 +13,7 @@ labels:
 dependencies: []
 references:
   - tldw_chatbook/UI/Library_Modules/canvas_sync.py
-  - tldw_chatbook/UI/Library_Modules/screen_helpers.py
+  - tldw_chatbook/Widgets/Library/library_canvas_sync.py
   - tldw_chatbook/UI/Navigation/base_app_screen.py
   - Tests/UI/test_library_notes_move_never_false_conflicts.py
 priority: medium
@@ -30,10 +30,11 @@ It happens in normal use. With nothing slowed down, Tab from the Notes list's Ne
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 After a click, Tab, Shift+Tab, / or F6 that comes once a Notes repaint has been asked for and before its focus restore, focus stays where the user moved it
-- [ ] #2 Tab or Shift+Tab pressed while the repaint has removed the focused control goes on from that control
-- [ ] #3 A repaint in which nobody moves focus restores it as before, and the neighbour Textual picks when the focused control is removed, hidden or disabled does not count as the user's move
+- [ ] #2 A key pressed while the repaint has removed the focused control acts on that control after the repaint, not on the neighbour Textual parks focus on. Several keys keep their order, and a click in the meantime wins
+- [ ] #3 A repaint in which nobody moves focus puts it back on the control that had it, and the neighbour Textual picks when the focused control is removed, hidden or disabled does not count as the user's move
 - [ ] #4 With a late repaint forced just before it sets focus, `test_a_genuine_conflict_offers_a_working_refresh` passes; on the code before the fix it fails that way
-- [ ] #5 A test with real keys and clicks covers #1 to #3 and is red on the code before the fix
+- [ ] #5 The list keeps its scroll position, and the control that ends up with focus is in view
+- [ ] #6 A test with real keys and clicks covers #1 to #3 and #5 and is red on the code before the fix
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -42,6 +43,6 @@ It happens in normal use. With nothing slowed down, Tab from the Notes list's Ne
 1. Reproduce the CI failure, then check with real keys and clicks during a repaint, held and at natural timing, whether users are affected.
 2. Write the failing test on dev's code.
 3. Let the screen keep the control focus was last put on, apart from Textual's own moves, and let the Notes restore follow it.
-4. Let Tab and Shift+Tab wait for the repaint that has focus parked.
+4. Let keys wait for the repaint that has focus parked.
 5. Run the Notes and Library suites, the gates and a code review.
 <!-- SECTION:PLAN:END -->

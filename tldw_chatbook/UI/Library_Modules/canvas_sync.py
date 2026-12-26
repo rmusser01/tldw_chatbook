@@ -56,8 +56,7 @@ from ...Widgets.Library import (
     LibrarySkillsListCanvas,
     LibraryStudyHandoffCanvas,
 )
-from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback
-from .screen_helpers import follow_notes_focus
+from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback, follow_notes_focus
 from .screen_constants import (
     LIBRARY_NOTES_SOURCE_FILES,
     _LIBRARY_LIST_ROW_CLASSES,

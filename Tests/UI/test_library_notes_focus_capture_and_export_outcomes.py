@@ -151,7 +151,8 @@ async def test_a_capture_in_a_prune_keeps_the_pruned_control_only_on_textuals_la
        names Export Markdown, so the replay puts focus back there and
        Shift+Tab (a real key) walks on to Copy.
     2. The same window, but the user's own move lands on a control with no
-       portable role first: the capture does not claim Export Markdown.
+       portable role first: the capture does not claim Export Markdown, and
+       the replay leaves focus where the user put it (TASK-49587).
     3. A recompose that no replay follows: focus left on Textual's landing
        goes to the same-id replacement, but a move the user made inside the
        window is left where it is.
@@ -210,9 +211,15 @@ async def test_a_capture_in_a_prune_keeps_the_pruned_control_only_on_textuals_la
         )
         assert role_target is console
 
-        # 3. No replay follows a bare recompose of the work pane.
         await _focus_settles_on(
-            host, screen, pilot, EXPORT_MD, "export Markdown", after="the replay"
+            host, screen, pilot, "library-notes-source-database", "back to note",
+            after="the replay",
+        )
+
+        # 3. No replay follows a bare recompose of the work pane.
+        screen.set_focus(screen.query_one(f"#{EXPORT_MD}"))
+        await _focus_settles_on(
+            host, screen, pilot, EXPORT_MD, "export Markdown", after="focusing it"
         )
         replaced = await _bare_recompose(screen, pilot, monkeypatch)
         assert screen.focused is not replaced

@@ -27,10 +27,12 @@ anywhere else goes stale the moment a widget is replaced.
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, Callable, Optional
 
 from loguru import logger
 from textual.css.query import NoMatches
+from textual.events import Key
 from textual.widgets import Button
 
 
@@ -214,6 +216,94 @@ class PostRecomposeCallback:
             callback()
         except Exception:
             logger.debug("Library post-recompose callback failed")
+
+
+def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
+    """Return a function that moves a Notes focus identity along with the focus.
+
+    TASK-49587: a Notes repaint captures an identity when it is asked for and
+    puts focus back there when it is done, which undid a click or key that came
+    in between. Call this when the repaint is asked for, and the result right
+    before the restore. If focus was put elsewhere since, the identity then
+    names that control or, once the repaint has replaced it, its successor: by
+    role, or by id for a control that has no role.
+
+    Args:
+        screen: The Library screen, or a controller that holds it.
+
+    Returns:
+        A function from the captured identity to the one to restore. It returns
+        the captured one if nobody moved, or if the newer control is gone or
+        cannot take focus.
+    """
+    owner = getattr(screen, "_screen", screen)
+    asked_on = getattr(owner, "focus_place", None)
+
+    def follow(identity: Any) -> Any:
+        place = getattr(owner, "focus_place", None)
+        moved = place is not asked_on
+        # Nobody moved. An identity without a role goes on, to be completed:
+        # its control has none, or focus was parked when it was captured.
+        if place is None or (
+            not moved and (place.is_attached or identity.semantic_role)
+        ):
+            return identity
+        role = owner._library_notes_semantic_role(place)
+        if place.id and (not role or place is owner.focused):
+            role = f"context-action:{place.id}"  # resolved by id, on any pane
+        newer = dataclasses.replace(
+            identity,
+            semantic_role=role,
+            note_id=getattr(place, "note_id", None) or identity.note_id,
+        )
+        if identity.stage == "rail" and place is not owner.focused:
+            # The offset is the rail's: scroll to the control instead.
+            newer = dataclasses.replace(newer, stage="notes", scroll_offset=None)
+        target = owner._library_notes_role_target(newer)
+        if target is None or not target.focusable:
+            return identity
+        if moved:
+            # Behind the restore's own scroll: the old offset may hide it.
+            owner.call_later(
+                owner.call_after_refresh, target.scroll_visible, animate=False
+            )
+        return newer
+
+    return follow
+
+
+def key_waits_for_notes_repaint(screen: Any, event: Key) -> bool:
+    """Hold a key back while a Notes repaint has focus parked.
+
+    TASK-49587: such a key is meant for the control the repaint gives focus
+    back to, not for the neighbour Textual parked focus on. So it is sent again
+    once the repaint is done, unless the user clicked something in the
+    meantime. Every key waits, or the next one would overtake a waiting Tab.
+
+    Args:
+        screen: The Library screen, from its ``on_key``.
+        event: The key. It is stopped if it has to wait.
+
+    Returns:
+        Whether the key waits; ``False`` leaves it to the caller.
+    """
+    if screen.focused is screen.focus_place:
+        return False
+    clicked = screen._library_input_focus
+
+    def send_again() -> None:
+        if screen.is_active and screen._library_input_focus in (None, clicked):
+            # From the app, as the driver does it: a message stops bubbling at
+            # its sender, and here that would be the canvas.
+            screen.app.post_message(event.copy().set_sender(screen.app))
+
+    for canvas in screen.query("#library-note-work-pane, #library-notes-canvas"):
+        if canvas._recompose_required or getattr(canvas, "recompose_in_flight", False):
+            canvas.call_next(send_again)
+            event.stop()
+            event.prevent_default()
+            return True
+    return False
 
 
 def library_row_button(*args: Any, **kwargs: Any) -> Button:

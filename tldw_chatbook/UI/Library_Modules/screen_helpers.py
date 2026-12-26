@@ -7,8 +7,7 @@ See Docs/superpowers/specs/2026-09-01-library-screen-decomposition-design.md.
 """
 from __future__ import annotations
 
-import dataclasses
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -412,75 +411,6 @@ def study_handoff_ready_copy(self: Any, *, source: Mapping[str, Any]) -> str:
     if self._runtime_active_source() == "server":
         return source["LIBRARY_STUDY_HANDOFF_READY_COPY"]
     return source["LIBRARY_STUDY_HANDOFF_LOCAL_MODE_COPY"]
-
-
-def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
-    """Return a function that moves a Notes focus identity along with the focus.
-
-    TASK-49587: a Notes repaint captures an identity when it is asked for and
-    puts focus back there when it is done, which undid a click or key that came
-    in between. Call this when the repaint is asked for, and the result right
-    before the restore. If focus was put elsewhere since, the identity then
-    names that control or, once the repaint has replaced it, its successor: by
-    role, or by id for a control that has no role.
-
-    Args:
-        screen: The Library screen, or a controller that holds it.
-
-    Returns:
-        A function from the captured identity to the one to restore. It returns
-        the captured one if nobody moved, or if the newer control is gone or
-        cannot take focus.
-    """
-    owner = getattr(screen, "_screen", screen)
-    asked_on = getattr(owner, "focus_place", None)
-
-    def follow(identity: Any) -> Any:
-        place = getattr(owner, "focus_place", None)
-        # Nobody moved. An identity without a role goes on, to be completed:
-        # its control has none, or focus was parked when it was captured.
-        if place is None or (
-            place is asked_on and (place.is_attached or identity.semantic_role)
-        ):
-            return identity
-        role = owner._library_notes_semantic_role(place)
-        if place.id and (not role or place is owner.focused):
-            role = f"context-action:{place.id}"  # resolved by id, on any pane
-        newer = dataclasses.replace(
-            identity,
-            semantic_role=role,
-            note_id=getattr(place, "note_id", None) or identity.note_id,
-        )
-        if identity.stage == "rail" and place is not owner.focused:
-            # The offset is the rail's: scroll to the control instead.
-            newer = dataclasses.replace(newer, stage="notes", scroll_offset=None)
-        target = owner._library_notes_role_target(newer)
-        return newer if target is not None and target.focusable else identity
-
-    return follow
-
-
-def run_after_notes_repaint(screen: Any, action: Callable[[], Any]) -> bool:
-    """Queue ``action`` behind the Notes repaint that has focus parked, if any.
-
-    TASK-49587: Tab goes on from the focused control, so while a repaint has
-    focus parked on a neighbour it waits for the control it gives focus back to.
-    ``call_next`` puts it behind a second repaint that is waiting already.
-
-    Args:
-        screen: The Library screen.
-        action: What to run once the repaint is done.
-
-    Returns:
-        Whether ``action`` was queued; ``False`` leaves it to the caller.
-    """
-    if screen.focused is screen.focus_place:
-        return False
-    for canvas in screen.query("#library-note-work-pane, #library-notes-canvas"):
-        if canvas._recompose_required or getattr(canvas, "recompose_in_flight", False):
-            canvas.call_next(action)
-            return True
-    return False
 
 
 def land_stage_pick(

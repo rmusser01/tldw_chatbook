@@ -459,6 +459,7 @@ from ...Widgets.Library.library_file_notes_events import (
     FileNotesRootChanged,
     FileNotesSaveStateChanged,
 )
+from ...Widgets.Library.library_canvas_sync import key_waits_for_notes_repaint
 from ...Widgets.Library.library_media_content import LibraryMediaContentBody
 from ...Widgets.Library.library_media_canvas import (
     LibraryMediaRowGeometry,
@@ -804,7 +805,6 @@ from ..Library_Modules.canvas_sync import (
 )
 from ..Library_Modules.screen_helpers import (
     land_stage_pick,
-    run_after_notes_repaint,
     _library_screen_is_current,
     library_note_persisted_title,
     refresh_library_onboarding_evidence,
@@ -8730,6 +8730,8 @@ class LibraryScreen(BaseAppScreen):
         settle-window timer is only ever the LAST resort for a
         still-armed, still-idle request.
         """
+        if key_waits_for_notes_repaint(self, event):
+            return
         # TASK-34000.11: an open follow-mode link picker over the focused
         # Preview claims Up/Down/Enter/Escape before any binding sees them
         # (ADR-299: routed, not bound) -- the same overlay-first rule the
@@ -9160,11 +9162,11 @@ class LibraryScreen(BaseAppScreen):
 
         Returns the newly focused widget, which the emergency-stage Tab path
         in ``on_key`` hands to
-        ``_advance_library_ordinary_emergency_user_interaction``. ``None``
-        while the key waits for a Notes repaint to give focus back.
+        ``_advance_library_ordinary_emergency_user_interaction``.
         """
-        again = self.action_focus_next if direction >= 0 else self.action_focus_previous
-        if run_after_notes_repaint(self, again):
+        # Again after ``on_key``: focus can be parked in between.
+        key = Key("tab" if direction >= 0 else "shift+tab", None)
+        if key_waits_for_notes_repaint(self, key):
             return None
         focused = self.focused
         if self._library_note_work_pane_owns_tab(focused):

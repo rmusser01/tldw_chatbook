@@ -1644,7 +1644,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
     def _tree_pager_authority_is_current(
         self, guard: Callable[[], bool] | None, generation: int, pager_id: str | None
     ) -> bool:
-        """Return whether one sync still owns semantic pager focus."""
+        """Return whether one sync still owns the focus of the pager ``pager_id``."""
         if generation != self._tree_pager_focus_generation:
             return False
         if guard is not None:
