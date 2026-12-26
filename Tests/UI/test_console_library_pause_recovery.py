@@ -51,6 +51,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     ConsoleRunStatus,
 )
+from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
 from tldw_chatbook.Chat.console_turn_preparation import (
     ConsolePreparationPauseKind,
     ConsoleTurnPreparationState,
@@ -614,3 +615,49 @@ async def test_a_card_retry_whose_failed_commit_pauses_and_cancel_send_frees_the
             assert not notices, notices
             await until(lambda: REPLY in _screen_text(host))
             assert not _shelf_offers_unsent_turn(console)
+
+
+@pytest.mark.asyncio
+async def test_a_raw_command_during_a_paused_first_send_keeps_one_chat():
+    """A `! ` command saves the chat; cancelling the held send keeps it saved.
+
+    The command is refused (the held message is no saved anchor) after the chat
+    was stored. Cancel then unbound the tab, so its next save made a second chat.
+    """
+    host = _build_with(_Gateway())
+    library = _StalledLibrary()
+    host.app_instance.library_rag_search_service = library
+    raw = host.app_instance.raw_cli_runtime = RawCliRuntime(lambda: True)
+    assert raw.arm().armed
+    try:
+        async with host.run_test(size=(120, 40)) as pilot:
+            with eager_tasks():
+                console, controller, composer = await _timed_out_send(
+                    host, pilot, library
+                )
+                store = controller.store
+                session = store._session_or_raise(store.active_session_id)
+                assert session.persisted_conversation_id is None
+
+                composer.load_draft("")
+                await pilot.pause()
+                for char in "! pwd":
+                    press(
+                        host, {"!": "exclamation_mark", " ": "space"}.get(char, char), char
+                    )
+                await until(lambda: composer.draft_text() == "! pwd")
+                press(host, "enter", "\r")
+                await until(
+                    lambda: session.persisted_conversation_id is not None, timeout=60
+                )
+                saved_id = session.persisted_conversation_id
+                source = console._console_runtime().raw_cli_source
+                await until(lambda: not source.pending, timeout=60)
+
+                console.query_one(_CARD_ACTIONS["Cancel send"], Button).press()
+                await until(lambda: store.preparation_for_session(session.id) is None)
+
+                assert store.persist_session_if_needed(session.id) == saved_id
+                library.release.set()
+    finally:
+        raw.shutdown()

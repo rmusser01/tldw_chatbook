@@ -191,7 +191,9 @@ def test_restored_missing_policy_is_fail_closed_and_write_free_until_explicit_sa
     assert result.snapshot.policy_revision == 1
 
 
-def test_committed_save_publishes_to_sibling_holders_and_close_unregisters(tmp_path):
+def test_committed_save_publishes_to_open_session_and_close_unregisters(tmp_path):
+    # A saved chat has one open session per store, so no sibling holder exists here.
+    # test_console_library_policy_coordinator.py covers publishing to several holders.
     db = CharactersRAGDB(tmp_path / "policy-publication.db", "policy-test")
     service = ChatPersistenceService(db)
     conversation_id = service.create_conversation(conversation_title="Shared")
@@ -206,35 +208,28 @@ def test_committed_save_publishes_to_sibling_holders_and_close_unregisters(tmp_p
         is ConsoleLibraryPolicyWriteStatus.COMMITTED
     )
     store = ConsoleChatStore(persistence=service, library_policy_defaults=_defaults())
-    first = store.restore_persisted_session(
+    session = store.restore_persisted_session(
         title="Shared",
         workspace_id=None,
         persisted_conversation_id=conversation_id,
         all_nodes=(),
     )
-    second = store.restore_persisted_session(
-        title="Shared again",
-        workspace_id=None,
-        persisted_conversation_id=conversation_id,
-        all_nodes=(),
-    )
-    asyncio.run(store.hydrate_session_library_policy(first.id))
-    asyncio.run(store.hydrate_session_library_policy(second.id))
+    asyncio.run(store.hydrate_session_library_policy(session.id))
     store.stage_session_library_policy(
-        first.id,
+        session.id,
         ConsoleLibraryPolicyCandidate(
             ConsoleAutoRetrieve.AUTOMATIC,
             ConsoleAssistantLibraryAccess.ALLOWED,
         ),
     )
 
-    result = asyncio.run(store.save_session_library_policy(first.id))
+    result = asyncio.run(store.save_session_library_policy(session.id))
 
     assert result.status is ConsoleLibraryPolicyWriteStatus.COMMITTED
-    assert second.library_policy_holder.snapshot == result.snapshot
-    store.close_session(first.id)
-    assert first.id not in store.library_policy_coordinator._holders
-    assert second.id in store.library_policy_coordinator._holders
+    assert session.library_policy_holder.snapshot == result.snapshot
+    assert session.id in store.library_policy_coordinator._holders
+    store.close_session(session.id)
+    assert session.id not in store.library_policy_coordinator._holders
 
 
 def test_every_store_creation_reads_current_defaults_without_mutating_existing():
@@ -471,3 +466,82 @@ def test_blocked_hydration_yields_event_loop_and_rebinds_without_stale_publicati
         assert current.library_policy_hydrated is False
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("rollback", ["preparation", "optimistic"])
+def test_undoing_a_first_send_keeps_the_chat_saved_meanwhile(tmp_path, rollback):
+    """A save during a preparing first send survives Cancel and echo rollback.
+
+    Unbinding it stored the next save as a second conversation, and left this
+    session's holder publishing with the first one (ADR-079).
+    """
+    from Tests.Chat.test_console_turn_preparation import _preparation_values
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparation
+
+    db = CharactersRAGDB(tmp_path / "saved-meanwhile.db", "policy-test")
+    store = ConsoleChatStore(
+        persistence=ChatPersistenceService(db),
+        library_policy_defaults=_defaults(automatic=False, allowed=False),
+    )
+    session = store.create_session(title="Chat 1")
+    echo = store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="draft", persist=False
+    )
+    values = _preparation_values(session_id=session.id)
+    values.update(pre_send_title="Chat 1", transient_user_message_id=echo.id)
+    preparation = ConsoleTurnPreparation(**values)
+    if rollback == "preparation":
+        store.begin_preparation(preparation)
+
+    saved_id = store.persist_session_if_needed(session.id)
+    store.publish_conversation_title(saved_id, "Renamed")
+    if rollback == "preparation":
+        assert store.cancel_preparation(
+            session.id, preparation.preparation_id, expected_state=preparation.state
+        )
+    else:
+        store.rollback_transient_send(
+            session.id, echo.id, title="Chat 1", persisted_conversation_id=None
+        )
+
+    assert echo.id not in store._message_session_index
+    assert session.title == "Renamed"
+    assert store.persist_session_if_needed(session.id) == saved_id
+    assert (
+        db.get_connection().execute("SELECT COUNT(*) FROM conversations").fetchone()[0]
+        == 1
+    )
+
+
+def test_rebinding_a_session_moves_its_policy_holder(tmp_path):
+    """A policy saved for the chat a session left never reaches that session."""
+    db = CharactersRAGDB(tmp_path / "rebound-policy.db", "policy-test")
+    store = ConsoleChatStore(
+        persistence=ChatPersistenceService(db),
+        library_policy_defaults=_defaults(automatic=False, allowed=False),
+    )
+    moved = store.create_session(title="Chat 1")
+    saved_id = store.persist_session_if_needed(moved.id)
+    store.rebind_persisted_conversation(moved.id, None)
+    reopened = store.restore_persisted_session(
+        title="Chat 1",
+        workspace_id=None,
+        persisted_conversation_id=saved_id,
+        all_nodes=(),
+    )
+    asyncio.run(store.hydrate_session_library_policy(reopened.id))
+    store.stage_session_library_policy(
+        reopened.id,
+        ConsoleLibraryPolicyCandidate(
+            ConsoleAutoRetrieve.AUTOMATIC, ConsoleAssistantLibraryAccess.ALLOWED
+        ),
+    )
+
+    result = asyncio.run(store.save_session_library_policy(reopened.id))
+
+    assert result.status is ConsoleLibraryPolicyWriteStatus.COMMITTED
+    assert (
+        moved.library_policy_holder.snapshot.assistant_access
+        is ConsoleAssistantLibraryAccess.BLOCKED
+    )

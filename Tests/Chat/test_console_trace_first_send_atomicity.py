@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from dataclasses import replace
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -24,12 +26,17 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleSubmissionOrigin,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+from tldw_chatbook.Chat.console_context_policy import ConsoleContextPolicyOverrides
 from tldw_chatbook.Chat.console_endpoint_provenance import (
     EPHEMERAL_SESSION_ENDPOINT_OMITTED,
     ConsoleEndpointProvenance,
 )
 from tldw_chatbook.Chat.console_exchange_capture import capture_from_blob
 from tldw_chatbook.Chat.console_library_destination import resolve_console_destination
+from tldw_chatbook.Chat.console_library_policy import (
+    ConsoleAssistantLibraryAccess,
+    ConsoleLibraryPolicyCandidate,
+)
 from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderGateway,
     ConsoleProviderResolution,
@@ -40,6 +47,12 @@ from tldw_chatbook.Chat.console_session_endpoint_policy import (
     ConsoleEphemeralEndpointPolicy,
 )
 from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+from tldw_chatbook.Chat.console_settings_apply import (
+    ConsoleSettingsAction,
+    ConsoleSettingsDraftState,
+    ConsoleSettingsSubmission,
+    ConsoleSettingsSurface,
+)
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
@@ -625,7 +638,9 @@ async def test_postcommit_trace_provenance_cancel_retires_all_durable_owners(
     db, store, controller, _gateway = _controller(tmp_path)
     _force_capture_on(monkeypatch)
     entries = _record_provider_entries(controller, monkeypatch)
-    _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
+    restore_failure = _fail_trace_request_once(
+        "missing_repository", store=store, monkeypatch=monkeypatch
+    )
 
     first = await controller.submit_draft("secret durable body", session_id="session-1")
     paused = store.preparation_for_session("session-1")
@@ -652,6 +667,89 @@ async def test_postcommit_trace_provenance_cancel_retires_all_durable_owners(
     assert db.get_message_by_id(first.assistant_message_id) is None
     restarted = ConsoleChatStore(persistence=ChatPersistenceService(db))
     assert restarted.dispatch_recovery_for_session("session-1") is None
+    # TASK-49213: the accepted send saved this chat, so the next one stays in it.
+    saved_id = continuation.commit.identity.conversation_id
+    assert store.sessions()[0].persisted_conversation_id == saved_id
+    restore_failure()
+    second = await controller.submit_draft("next body", session_id="session-1")
+    assert second.accepted is True, second.visible_copy
+    rows = db.get_connection().execute("SELECT id FROM conversations").fetchall()
+    assert [row[0] for row in rows] == [saved_id]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "library_error, settings_saved",
+    [(None, True), (RuntimeError("policy"), True), (asyncio.CancelledError(), False)],
+    ids=["saved", "library-save-fails", "task-cancelled"],
+)
+async def test_cancel_saves_edits_made_while_the_trace_card_was_up(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    library_error: BaseException | None,
+    settings_saved: bool,
+) -> None:
+    """Edits staged before the session learned it was saved outlive Cancel.
+
+    A failed Library save must not cost the settings; a cancelled task just stops.
+    """
+    db, store, controller, _gateway = _controller(tmp_path)
+    _force_capture_on(monkeypatch)
+    _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
+    await controller.submit_draft("secret durable body", session_id="session-1")
+    paused = store.preparation_for_session("session-1")
+    assert paused is not None
+
+    settings = ConsoleSessionSettings(
+        provider="llama_cpp", model="test-model", temperature=0.33, streaming=False
+    )
+    commit = store.commit_console_settings_live(
+        ConsoleSettingsSubmission(
+            submission_id="while-paused",
+            action=ConsoleSettingsAction.APPLY_TO_CHAT,
+            surface=ConsoleSettingsSurface.FULL_SETTINGS,
+            origin=store.capture_console_settings_origin("session-1"),
+            draft=ConsoleSettingsDraftState(
+                settings=settings,
+                context_policy_overrides=ConsoleContextPolicyOverrides(),
+                field_drafts=(),
+                model_drafts=(),
+                endpoint_draft=None,
+            ),
+            user_display_name_override=None,
+            default_field_mask=frozenset(),
+        )
+    )
+    await store.persist_console_settings_commit_serialized(commit)
+    before = store.session_library_policy_candidate("session-1")
+    edited = ConsoleLibraryPolicyCandidate(
+        before.auto_retrieve,
+        ConsoleAssistantLibraryAccess.BLOCKED
+        if before.assistant_access is ConsoleAssistantLibraryAccess.ALLOWED
+        else ConsoleAssistantLibraryAccess.ALLOWED,
+    )
+    store.stage_session_library_policy("session-1", edited)
+
+    if library_error is not None:
+        monkeypatch.setattr(
+            store, "save_session_library_policy", AsyncMock(side_effect=library_error)
+        )
+    controller.cancel_library_preparation(paused.preparation_id)
+    assert store.session_library_policy_candidate("session-1") == edited
+    (outcome,) = await asyncio.gather(
+        *controller._maintenance_background, return_exceptions=True
+    )
+    assert type(outcome) is type(library_error)
+
+    saved_id = store.sessions()[0].persisted_conversation_id
+    service = ChatPersistenceService(db)
+    durable = service.get_conversation_generation_settings(saved_id)
+    temperature = durable.snapshot and durable.snapshot.temperature
+    assert (temperature == 0.33) is settings_saved
+    if library_error is not None:
+        return
+    policy = service.console_library_policy_repository.read(saved_id).durable_policy
+    assert policy.assistant_access is edited.assistant_access
 
 
 @pytest.mark.asyncio

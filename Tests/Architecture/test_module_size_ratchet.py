@@ -613,7 +613,10 @@ _BUDGETS: dict[str, int] = {
     # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28980,
+    # 2026-12-25, TASK-49213 (owner decision 2026-10-04, expand limits): +15, Cancel on a
+    # trace-provenance pause tells the session its chat is saved and saves the edits
+    # staged until then; both steps live in console_store_first_persistence: 28,995, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28995,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
