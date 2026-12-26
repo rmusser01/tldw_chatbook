@@ -6,6 +6,7 @@ from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
 _SCRIPT = r"""
 import hashlib,sqlite3,sys
+from contextlib import closing
 from pathlib import Path
 from threading import Event
 from Tests.network_guard import install,blocked_attempts
@@ -41,7 +42,7 @@ if case=='corrupt':
  assert owner.validate(path)==('invalid_sqlite_integrity',),owner.validate(path)
  assert validate_candidate(owner,path,Event(),migrate=False)==('invalid_sqlite_integrity',)
 elif case=='custom':
- with sqlite3.connect(path) as connection:
+ with closing(sqlite3.connect(path)) as connection, connection:
   connection.execute('CREATE VIEW untrusted_canvas AS SELECT canvas_revision_payload_valid(x,y,z) FROM imported_payload')
  before=path.read_bytes()
  assert owner.validate(path)==('unsupported_schema',)

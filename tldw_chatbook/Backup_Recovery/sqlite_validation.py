@@ -4,6 +4,7 @@ Cross-owner file locators require the executor's staged dependency map. This
 entry checks SQLite content and owned BLOBs; it never opens those external paths.
 """
 
+import os
 import sqlite3
 from collections.abc import Iterator
 from contextlib import ExitStack, closing, contextmanager
@@ -11,7 +12,7 @@ from contextvars import ContextVar
 from functools import partial
 from pathlib import Path
 from threading import Event
-from time import monotonic
+from time import thread_time
 from typing import Any
 
 from .models import OwnerAdapter
@@ -24,8 +25,18 @@ from tldw_chatbook.DB.recovery_sqlite import (
 )
 
 _PROGRESS_INTERVAL = 1000
+# A candidate is allowed a fixed amount of work plus a rate per byte of its file
+# length, so a valid file is not refused for being large and a hostile one is
+# stopped in time proportional to its size. The densest shapes measured (link
+# tables, rows of 30 CHECKed flags) needed 2.6 steps and 60 ns per byte for one
+# check; real databases need far less. The steps are for one check, the time for
+# a whole validation, which is up to 17 checks when an old file is upgraded.
 _STEP_BUDGET = 5_000_000
+_STEPS_PER_BYTE = 8
+# Processor time of the thread that opened the connection, the only one SQLite
+# lets use it. Waiting for a processor, the disk or a lock does not count.
 _SECONDS = 30.0
+_SECONDS_PER_BYTE = 1e-6
 
 
 _active_restrictions = ContextVar("recovery_sqlite_restrictions", default=None)
@@ -126,10 +137,42 @@ _EVALS_VERSION_COLUMN_TABLES = frozenset(
 )
 
 
+def _refuse_sidecar(candidate, suffix):
+    """Refuse a file SQLite would act on when it opens the candidate to write.
+
+    A rollback journal can stretch the candidate and can name any other file for
+    SQLite to delete. An empty file does nothing, and reading a WAL-mode database
+    leaves an empty WAL behind.
+    """
+    sidecar = f"{candidate}{suffix}"
+    if os.path.lexists(sidecar) and os.lstat(sidecar).st_size:
+        raise ValueError("sqlite_sidecar_unsupported")
+
+
+def _candidate_bytes(connection):
+    """Return the candidate's size, and never more than the length of its files.
+
+    SQLite refuses a header that claims more pages than the file holds, but it
+    believes any size recorded in a WAL.
+    """
+    try:
+        (pages,) = connection.execute("PRAGMA page_count").fetchone()
+        (page_size,) = connection.execute("PRAGMA page_size").fetchone()
+        path = connection.execute("PRAGMA database_list").fetchone()[2]
+        size = pages * page_size
+        if path and os.path.exists(f"{path}-wal"):
+            stored = os.path.getsize(path) + os.path.getsize(f"{path}-wal")
+            size = min(size, stored)
+    except (sqlite3.Error, OSError):
+        return 0  # The first validation query reports what is wrong with it.
+    return size
+
+
 class _Restrictions:
     def __init__(self, connection, cancel=None):
         self.cancel = cancel
-        self.deadline = monotonic() + _SECONDS
+        self.deadline = thread_time() + _SECONDS
+        self.step_limit = _STEP_BUDGET
         self.steps = 0
         self.migrating = False
         self.migration_owner = None
@@ -169,6 +212,9 @@ class _Restrictions:
         self.reading_fts_metadata = False
         connection.set_authorizer(self.authorize)
         connection.set_progress_handler(self.progress, _PROGRESS_INTERVAL)
+        size = _candidate_bytes(connection)
+        self.step_limit += size * _STEPS_PER_BYTE
+        self.deadline += size * _SECONDS_PER_BYTE
 
     def progress(self):
         self.steps += _PROGRESS_INTERVAL
@@ -177,8 +223,8 @@ class _Restrictions:
     def expired(self):
         return (
             (self.cancel is not None and self.cancel.is_set())
-            or self.steps > _STEP_BUDGET
-            or monotonic() >= self.deadline
+            or self.steps > self.step_limit
+            or thread_time() >= self.deadline
         )
 
     def _evals_drop_column_step(self, action, first, second, database):
@@ -468,6 +514,9 @@ class _Restrictions:
                 "quick_check",
                 "foreign_key_check",
                 "data_version",
+                "page_count",
+                "page_size",
+                "database_list",
             }
             metadata = {
                 "table_xinfo",
@@ -2101,6 +2150,9 @@ def _check_details(connection, owner, policy, restrictions):
 
     if restrictions.expired():
         raise ValueError("sqlite_resource_limit")
+    # An upgrade scans the whole file at every step, so each check gets its own
+    # step allowance. The time limit still covers the whole validation.
+    restrictions.steps = 0
     actual = (
         _catalog(connection, _schemas=policy.schema_sql)
         if current() is not None
@@ -2299,6 +2351,8 @@ def _validate_candidate(
         policy = installed.schema_policy()
         if owner.schema_policy() != policy:
             return (("unsupported_schema_policy",), None)
+        if migrate:  # Only a detached source may bring its own vetted WAL.
+            _refuse_sidecar(candidate, "-wal")
         with open_recovery_validation(
             installed.owner_id,
             candidate,
@@ -2665,6 +2719,7 @@ def _validate_candidate(
         if isinstance(error, ValueError) and str(error) in {
             "sqlite_security_unavailable",
             "sqlite_resource_limit",
+            "sqlite_sidecar_unsupported",
             "unsupported_sqlite_owner",
         }:
             from .qualification import SQLITE_VERSION_UNSUPPORTED, sqlite_supported
@@ -2897,6 +2952,8 @@ def _open_recovery_validation(
     from tldw_chatbook.DB import private_sqlite as _sqlite
 
     _installed_owner(owner_id)
+    if writable:
+        _refuse_sidecar(candidate, "-journal")
     with _sqlite.contextlib.ExitStack() as resources:
         if _custody is None:
             connection = resources.enter_context(
