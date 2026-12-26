@@ -355,8 +355,8 @@ transcript:
   start**, and **Send without capture** sends it. **Resend** of a broken turn
   that starts again from your message is captured the same way, also when the
   turn's last request may have been answered (you discarded it after a crash, or
-  stopped it), but not for a skill with `context: fork` once the trace holds
-  earlier rows (see below). An action that follows the chat's Capture setting,
+  stopped it), but not for a skill with `context: fork` in a chat with earlier
+  messages, once anything in it was captured (see below). An action that follows the chat's Capture setting,
   captured or not, uses up the one-time **Next send** choice as a send does. After a Regenerate sent with Capture off
   (a one-time **Next send** choice, or the chat's Capture turned off for it),
   in a chat with project instructions on the agent path, your next message may
@@ -429,7 +429,7 @@ transcript:
   request is sent), when a plugin's hook adds its own input to the request (a
   run hook's context is sent and captured; see [Run
   hooks](agent-runs-and-tools.md#run-hooks--your-own-commands-at-session-lifecycle-points)),
-  when it retries a skill with `context: fork` after earlier recorded messages,
+  when it retries a skill with `context: fork` in a chat with earlier messages,
   when the Retry would replace more than 256 recorded trace rows (those of
   history that Compact now or another branch changed count too), and in a chat
   whose provider replays its own reasoning checkpoints (Kimi) unless the
@@ -459,8 +459,8 @@ transcript:
   way, with project instructions (AGENTS.md) or a prompt hook's context too, and
   so is the message after it. These are still not sent with capture on, so
   choose **Send without capture** or turn Capture off for that send (TASK-49610):
-  - Regenerate, Edit & resend, Resend and Retry of such a message, once the
-    trace holds earlier rows;
+  - Regenerate, Edit & resend, Resend and Retry of such a message in a chat with
+    earlier messages, once anything in it was captured, that message included;
   - one sent with a prompt mix-in *and* project instructions or a hook's
     context;
   - one without either, once the chat holds more than 256 recorded rows;

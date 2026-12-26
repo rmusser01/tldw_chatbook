@@ -654,10 +654,15 @@ async def test_replaying_a_fork_skills_message_is_still_refused(
 
 @pytest.mark.parametrize("agent", [True, False], ids=["agent", "direct"])
 @pytest.mark.parametrize("source_name", ["NOTES.md", "AGENTS.md"])
+@pytest.mark.parametrize("captured", [True, False], ids=["captured", "first captured"])
 async def test_retrying_a_failed_fork_skill_message_is_still_refused(
-    tmp_path, monkeypatch, source_name, agent
+    tmp_path, monkeypatch, source_name, agent, captured
 ):
-    """Retry is a replay too (TASK-49610)."""
+    """Retry is a replay too (TASK-49610).
+
+    Also when no message before the fork skill's was captured: its own failed
+    call is what the Retry would have to replace.
+    """
     import httpx
 
     down = []
@@ -685,12 +690,14 @@ async def test_retrying_a_failed_fork_skill_message_is_still_refused(
         for draft, status in (("plain one", "completed"), ("$own-fork a", "failed")):
             if status == "failed":
                 down.append(1)
+            _one_time_capture(app, captured or status == "failed")
             await app.controller.submit_draft(draft, session_id=app.session.id)
             run = app.controller.run_state_for(app.session.id)
             assert run.status.value == status, run
         assert app.reservation_errors == []
         before = len(app.attempts)
         down.clear()
+        _one_time_capture(app, True)
         await app.controller.retry_message(_last(app, "assistant").id)
         run = app.controller.run_state_for(app.session.id)
         assert run.status.value == "blocked", run
