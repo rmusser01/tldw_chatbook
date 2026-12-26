@@ -572,6 +572,7 @@ class PluginAuthorityDialog(PasswordDialog):
                 else "Unlock plugin authority"
             ),
             message="Plugin authority uses its own passphrase and protected marker. This does not change config encryption or standalone skill trust.",
+            on_cancel=self._on_own_cancel,  # Runs for the button and for Escape.
         )
         self.service = service
         self._submitting = False
@@ -641,10 +642,9 @@ class PluginAuthorityDialog(PasswordDialog):
         else:
             await self.on_submit()
 
-    def on_cancel(self):
+    def _on_own_cancel(self):
         self._clear()
         self.cancelled = True
-        self.dismiss(None)
 
 
 def reset_consequence(review) -> str:

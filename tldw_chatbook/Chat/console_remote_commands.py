@@ -8,7 +8,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from .console_chat_models import ConsoleWorkspaceContext
-from .console_remote_models import ConsoleHostIdentity, ConsoleTarget
+from .console_remote_models import (
+    PLUGINS_LOCKED,
+    PLUGINS_UNAVAILABLE,
+    ConsoleHostIdentity,
+    ConsoleTarget,
+)
 
 if TYPE_CHECKING:
     from .console_runtime import ConsoleRuntime
@@ -21,11 +26,6 @@ REVISION_FIELDS = (
     "identity_revision",
     "conversation_binding_revision",
 )
-
-
-#: Refusals a phone may name (``static/mobile/app.js`` holds their words).
-PLUGINS_LOCKED = "plugins_locked"
-PLUGINS_UNAVAILABLE = "plugins_unavailable"
 
 
 class ConsoleRemoteCommands:

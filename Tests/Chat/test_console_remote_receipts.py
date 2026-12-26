@@ -11,7 +11,11 @@ import pytest
 
 from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook import Web_Server as served
-from tldw_chatbook.Chat.console_remote_models import ConsoleHostIdentity, ConsoleTarget
+from tldw_chatbook.Chat.console_remote_models import (
+    NAMED_REFUSALS,
+    ConsoleHostIdentity,
+    ConsoleTarget,
+)
 from tldw_chatbook.Chat.console_remote_receipts import (
     ConsoleRemoteReceipts,
     ExpiredConsoleCommand,
@@ -871,8 +875,7 @@ async def test_prior_owner_unknown_discovery_preserves_current_native_decision(
 @pytest.mark.parametrize(
     ("reason", "stored"),
     [
-        ("plugins_locked", "plugins_locked"),
-        ("plugins_unavailable", "plugins_unavailable"),
+        *((reason, reason) for reason in sorted(NAMED_REFUSALS)),
         ("Unknown chat body text", "command_refused"),
     ],
 )

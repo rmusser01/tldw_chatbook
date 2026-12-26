@@ -17,9 +17,6 @@ from typing import Any, NamedTuple
 
 from loguru import logger
 
-#: App attribute: true once this app run may start replies without asking.
-CLEARED = "_console_plugin_hold_cleared"
-
 
 class UnavailablePlugins(NamedTuple):
     """The plugins a reply would lose, and whether an unlock would help."""
@@ -27,6 +24,15 @@ class UnavailablePlugins(NamedTuple):
     names: tuple[str, ...]
     can_unlock: bool
     service: Any  # ``None`` when it could not be built; never when ``can_unlock``.
+
+
+def plugins_settled(app: Any) -> bool:
+    """Whether replies may start in this app run without asking about plugins."""
+    try:
+        can_run = callable(app._build_plugin_service)
+    except AttributeError:
+        can_run = False
+    return not can_run or vars(app).get("_console_plugin_hold_cleared", False)
 
 
 def enabled_plugins(root: Path | None, workspace_id: str) -> tuple[str, ...] | None:
@@ -54,7 +60,7 @@ def enabled_plugins(root: Path | None, workspace_id: str) -> tuple[str, ...] | N
 async def unavailable_plugins(app: Any, workspace_id: str) -> UnavailablePlugins | None:
     """Read what a reply in ``workspace_id`` would lose; ``None`` for nothing.
 
-    Read again for every reply until ``CLEARED``: another running Chatbook that
+    Read again for every reply until ``plugins_settled``: another running Chatbook that
     owns the plugins can enable one at any time.
 
     Args:
@@ -64,8 +70,7 @@ async def unavailable_plugins(app: Any, workspace_id: str) -> UnavailablePlugins
     Returns:
         The enabled plugins that cannot run, or None when the reply may start.
     """
-    build = getattr(app, "_build_plugin_service", None)
-    if not callable(build) or vars(app).get(CLEARED):
+    if plugins_settled(app):
         return None
     root = getattr(vars(app).get("_plugin_service"), "profile_root", None)
     names = await asyncio.to_thread(enabled_plugins, root, workspace_id)
@@ -75,16 +80,16 @@ async def unavailable_plugins(app: Any, workspace_id: str) -> UnavailablePlugins
     try:
         # Heavy to import, so not on the UI loop, where the next line runs.
         await asyncio.to_thread(import_module, "tldw_chatbook.Plugins.service")
-        service = build()
+        service = app._build_plugin_service()
         posture = await service.authority_status()
     except Exception as error:  # noqa: BLE001 - unknown is not usable
         logger.warning("Plugin authority state unavailable ({})", type(error).__name__)
     if posture in {"ready", "ready_reduced"}:
-        setattr(app, CLEARED, True)
+        app._console_plugin_hold_cleared = True
         return None
     if names is None:  # The owner has now brought an older schema up to date.
         names = await asyncio.to_thread(enabled_plugins, root, workspace_id)
-    if names == () or vars(app).get(CLEARED):  # Answered while this one was reading.
+    if names == () or plugins_settled(app):  # Answered while this one was reading.
         return None
     return UnavailablePlugins(names or (), posture == "locked", service)
 
@@ -98,9 +103,9 @@ async def authority_locked(service: Any) -> bool:
 
 
 __all__ = [
-    "CLEARED",
     "UnavailablePlugins",
     "authority_locked",
     "enabled_plugins",
+    "plugins_settled",
     "unavailable_plugins",
 ]

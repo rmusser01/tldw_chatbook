@@ -34,8 +34,8 @@ from textual.widgets import Button, Label, Static
 from textual.worker import WorkerCancelled, WorkerFailed
 
 from tldw_chatbook.Plugins.availability import (
-    CLEARED,
     UnavailablePlugins,
+    plugins_settled,
     unavailable_plugins,
 )
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
@@ -57,8 +57,6 @@ NOT_STARTED_NOTICE = "Not started: plugins are not available yet."
 RUN_NOT_STARTED = f"{NOT_STARTED_NOTICE} See the Plugins screen (F8)."
 ALREADY_ASKING_NOTICE = "Answer the open question about plugins first."
 
-#: App attribute: true while the question is open.
-_ASKING = "_console_plugin_hold_asking"
 _NAMES_SHOWN = 3
 _VANISHED = object()  # The question left the screen unanswered.
 
@@ -165,9 +163,7 @@ async def plugins_answered(
         opened: the user is leaving the screen, or the question is already open.
     """
     app = getattr(screen, "app_instance", None) or screen.app
-    if vars(app).get(CLEARED) or not callable(
-        getattr(app, "_build_plugin_service", None)
-    ):
+    if plugins_settled(app):
         return True
     if workspace_id is None:
         try:
@@ -175,14 +171,22 @@ async def plugins_answered(
             workspace_id = store.session_workspace_id(session_id)
         except KeyError:
             return True  # The chat is gone; the send's own checks say so.
-    lost = await unavailable_plugins(app, workspace_id)
+    # Until a question is open to say so, the quit and close-tab warnings count this.
+    held = vars(screen).setdefault("_console_text_on_hold", [])
+    if unsent:
+        held.append(session_id)
+    try:
+        lost = await unavailable_plugins(app, workspace_id)
+    finally:
+        if unsent:
+            held.remove(session_id)
     if lost is None:
         return True
     answer = None
-    if vars(app).get(_ASKING):
+    if vars(app).get("_console_plugin_hold_asking"):  # The question is open.
         notice = notice and ALREADY_ASKING_NOTICE
     elif screen.is_attached:
-        setattr(app, _ASKING, True)
+        app._console_plugin_hold_asking = True
         try:
             answer = await screen.run_worker(
                 _ask(screen, lost, can_leave, unsent),
@@ -194,9 +198,9 @@ async def plugins_answered(
             if isinstance(error, WorkerCancelled):  # The screen it was about is gone.
                 notice = None
         finally:
-            setattr(app, _ASKING, False)
+            app._console_plugin_hold_asking = False
     if answer:
-        setattr(app, CLEARED, True)
+        app._console_plugin_hold_cleared = True
     elif notice:
         app.notify(notice, severity="warning", markup=False)
     return answer
@@ -214,7 +218,7 @@ async def require_plugins_answered(
 
 def ask_again(app: Any) -> None:
     """Forget this app run's answer, once plugin authority was reset."""
-    vars(app).pop(CLEARED, None)
+    vars(app).pop("_console_plugin_hold_cleared", None)
 
 
 async def _ask(

@@ -3267,21 +3267,18 @@ class ConsoleMessageController:
 
     async def recover_provider_continuation(
         self, action: str, message_id: str, version: int
-    ) -> bool:
-        """Run a recovery card's action; the two that resume a reply ask first."""
+    ) -> bool | None:
+        """Run a recovery card's action; the two that resume a reply ask first.
+
+        Returns:
+            Whether it worked, or None when that question was declined. The notice
+            says so, and the card keeps its own text.
+        """
         controller = self._screen._ensure_console_chat_controller()
         if action in {"resume", "take_over"} and not await self._plugins_answered(
-            controller, message_id, notice=None
+            controller, message_id
         ):
-            from .plugin_lock_hold import NOT_STARTED_NOTICE
-
-            try:  # The card says why, in place of its own "did not complete".
-                controller.store.set_provider_continuation_warning(
-                    message_id, NOT_STARTED_NOTICE
-                )
-            except KeyError:
-                pass  # The message went away while the question was open.
-            return False
+            return None
         return await controller.recover_provider_continuation(
             action, message_id, version
         )

@@ -913,6 +913,67 @@ async def _open_unlock(host) -> None:
     )
 
 
+@pytest.mark.parametrize("way", ["button", "escape"])
+async def test_cancelling_the_unlock_dialog_reopens_the_edit(
+    way, restarted, monkeypatch
+):
+    service = await restarted.install()
+    host = ConsoleHarness(_app(service))
+    reopened = []
+    try:
+        async with host.run_test(size=(160, 45)):
+            console = host.screen
+            store = console._ensure_console_chat_store()
+
+            async def reopen(*args, **kwargs):
+                reopened.append((args, kwargs))
+
+            monkeypatch.setattr(
+                console._message, "_open_console_message_edit_modal", reopen
+            )
+            worker = _start_with_text(console, "edit")
+            await _open_unlock(host)
+            field = host.screen.query_one("#password-input", Input)
+            field.value = "typed passphrase"
+            if way == "button":
+                await _choose(host, "cancel-button")
+            else:
+                _key(host, "escape")
+            assert await _until(lambda: worker.is_finished, 10)
+            assert len(reopened) == 1
+            assert field.value == ""
+            assert not store.session_draft(store.active_session_id)
+    finally:
+        await restarted.close()
+
+
+@pytest.mark.parametrize("start", ["edit", "feedback"])
+async def test_quitting_before_the_question_opens_counts_the_text(
+    start, restarted, monkeypatch
+):
+    """Only the worker holds it then, so no dialog can ask about it."""
+    from tldw_chatbook.UI.Console_Modules.loss_inventory import console_quit_impact
+
+    service = await restarted.install()
+    host = ConsoleHarness(_app(service))
+    try:
+        async with host.run_test(size=(160, 45)):
+            console = host.screen
+            runtime = console.app_instance.console_runtime
+            assert not console_quit_impact(runtime).tabs
+            reading, release = _hold_the_read(monkeypatch)
+            worker = _start_with_text(console, start)
+            assert await _until(reading.is_set, 20)
+            assert [impact.has_draft for _tab, impact in console_quit_impact(runtime).tabs] == [True]
+            release.set()
+            assert await _until(lambda: _asked(host), 20)
+            assert not console._console_text_on_hold
+            worker.cancel()
+            assert await _until(lambda: worker.is_finished, 10)
+    finally:
+        await restarted.close()
+
+
 async def test_navigation_closing_the_unlock_dialog_keeps_the_edit_as_a_draft(
     restarted, monkeypatch
 ):
@@ -1094,6 +1155,7 @@ async def test_resuming_an_interrupted_tool_run_waits_too(
             console = host.screen
             controller = console._ensure_console_chat_controller()
             calls, warnings = [], []
+            notices = _record_notices(console.app_instance)
 
             async def recover(*args):
                 calls.append(args)
@@ -1118,8 +1180,10 @@ async def test_resuming_an_interrupted_tool_run_waits_too(
             assert len(calls) == 1
             _key(host, "escape")
             assert await _until(lambda: worker.is_finished, 10)
-            assert worker.result is False and len(calls) == 1
-            assert warnings and "plugins are not available" in warnings[0][1]
+            # The notice says why; the card's own text, a safety warning, stays.
+            assert worker.result is None and len(calls) == 1
+            assert not warnings
+            assert [n for n in notices if "plugins are not available" in n]
             press(action)
             assert await _until(lambda: _asked(host), 20)
             await _choose(host, "send-without-button")
@@ -1132,18 +1196,18 @@ async def test_a_phone_send_is_refused_until_plugins_are_answered(
     intent_case, restarted
 ):
     """Nobody is at the terminal to ask, so the phone is told instead."""
+    from Tests.Chat.console_controller_factory import bind_app
     from Tests.Chat.test_console_remote_commands import _commands
-    from tldw_chatbook.Chat.console_remote_commands import (
-        PLUGINS_LOCKED,
-        REVISION_FIELDS,
-    )
+    from tldw_chatbook.Chat.console_remote_commands import REVISION_FIELDS
+    from tldw_chatbook.Chat.console_remote_models import PLUGINS_LOCKED
 
     service = await restarted.install()
     commands, target = _commands(intent_case)
     commands._configuration_metadata_loader = lambda: None
     runtime, _store, session, _request = intent_case
-    runtime._chat_controller.app = SimpleNamespace(
-        _plugin_service=service, _build_plugin_service=lambda: service
+    bind_app(
+        runtime._chat_controller,
+        SimpleNamespace(_plugin_service=service, _build_plugin_service=lambda: service),
     )
     payload = {
         "text": "from the phone",
