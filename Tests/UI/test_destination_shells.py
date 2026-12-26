@@ -1290,10 +1290,14 @@ async def test_primary_destination_wrappers_mount(route, title_id, purpose_text)
         assert title
         if route != "library":
             assert title.has_class("ds-destination-header")
-        assert (
-            purpose_text
-            in _static_text(screen.query_one(".destination-purpose", Static)).lower()
-        )
+        # Library drops this line for a moment each time it rebuilds the landing
+        # page as its sources load, so a fixed pause can land in the gap. Read it
+        # with no await after finding it: a second rebuild can follow the first.
+        for _ in range(500):
+            await pilot.pause(0.02)
+            if purpose := screen.query(".destination-purpose"):
+                break
+        assert purpose_text in _static_text(purpose.first(Static)).lower()
         assert screen.query_one(".ds-panel")
 
 
