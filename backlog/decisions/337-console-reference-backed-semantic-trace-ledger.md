@@ -2800,5 +2800,16 @@ the model's window, so its whole history was trimmed (TASK-45922), when it is
 the first call captured in the chat. The saved message is short, so the next
 request can carry the whole chat again. The owner was asked whether the lift may
 also cover the message after it: "Yes, cover that case too". Its rows are proven
-the same way. The approval covers this one case; any other call the lift is
-found to reach needs a new decision.
+the same way.
+
+The ledger stores every change Chatbook makes to the current user's text as the
+same kind of row, so this case cannot be told from the same trimmed send whose
+text a plugin rule, a plugin command or a dictionary changed. Asked about those
+the same day, the owner said: "Cover those too". Asked in the coordinating
+session, "Is it OK for the lifted 256-row limit to apply in the trimmed-history
+case when a plugin rule, a plugin command or a chat dictionary changed the
+message, and not only a skill?", the owner said: "yes".
+
+The approvals cover those kinds only, and only when the message's whole history
+was trimmed and it was the first message captured in the chat. Any other call the
+lift is found to reach needs a new decision.
