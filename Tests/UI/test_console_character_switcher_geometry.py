@@ -10,6 +10,10 @@ from textual.containers import Vertical, VerticalScroll
 from textual.widgets import Button, Input
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
+
+# Here, not in a test: this import loads the app config, which is refused once a
+# test's own config path differs from collection's.
+from Tests.UI.test_console_character_context import _controller
 from tldw_chatbook.Character_Chat.character_conversation_navigation import (
     CharacterConversationPage,
     CharacterConversationRow,
@@ -196,7 +200,6 @@ async def test_tab_focus_moves_the_painted_activation_marker() -> None:
 
 @pytest.mark.asyncio
 async def test_context_handoff_is_contained_and_transfers_exact_query():
-    from Tests.UI.test_console_character_context import _controller
     from tldw_chatbook.UI.Console_Modules.character_context import (
         ConsoleCharacterQueryHandoffCapability,
     )
