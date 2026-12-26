@@ -8,6 +8,7 @@ import pytest
 from Tests.Chat.test_reasoning_prefill_bridge import (
     native_harness,
     ready_preview_runtime,
+    record_routes,
     wire_reply,
 )
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
@@ -115,6 +116,34 @@ def test_native_input_can_cross_ask_threshold_before_commit(tmp_path, large_seed
         assert messages[-1]["reasoning_content"] == _SEED.text
         assert sum(m["content"] == "Answer: " for m in messages) == 1
         assert state.next_value == replacement
+
+
+def test_resumed_turn_is_admitted_on_the_route_of_its_reserved_seed(
+    tmp_path, monkeypatch
+):
+    """TASK-49483: a held turn's lease hides its seed when it is admitted again."""
+    with native_harness(tmp_path, False, _reply) as h:
+        sid, controller = _controller(h, 6400, agent=True)
+        admitted, dispatched = record_routes(monkeypatch, controller)
+        h.store.set_session_project_instruction_state(
+            sid,
+            replace(
+                h.session.project_instruction_state, project_instructions_enabled=False
+            ),
+        )
+        # Enough old turns to be held, in a window the agent request still fits.
+        for _ in range(8):
+            _saved_history(h, sid)
+        ready_preview_runtime(h, monkeypatch)
+        state = h.store.reasoning_prefill_state(sid)
+        state.set_next(_SEED)
+        held = asyncio.run(controller.submit_draft("Go on.", session_id=sid))
+        assert controller.context_compaction_hold(held.preparation_id) is not None
+        assert state.inspect()["next_leased"]
+        result = asyncio.run(controller.send_without_compacting(held.preparation_id))
+        assert result.accepted and len(h.posted) == 1
+        assert admitted == ["agent", "agent"]
+        assert dispatched == ["agent"]
 
 
 @pytest.mark.parametrize("ephemeral", [False, True])
