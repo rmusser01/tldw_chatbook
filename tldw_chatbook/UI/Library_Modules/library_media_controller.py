@@ -2846,12 +2846,15 @@ class LibraryMediaController:
         if (
             self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
             or self._library_media_view != "trash"
-            or self._library_media_trash_focus_authority_generation
-            != self._library_notes_focus_intent_generation
+        ):
+            return
+        generation = self._library_notes_focus_intent_generation
+        if (
+            self._library_media_trash_focus_authority_generation != generation
+            and self._library_focus_is_held()
         ):
             return
         identity = self._library_media_trash_focus_identity
-        generation = self._library_media_trash_focus_authority_generation
         if self._resolve_library_media_trash_focus_target(identity) is None:
             return
         self.call_after_refresh(
@@ -2875,11 +2878,14 @@ class LibraryMediaController:
         self, identity: str, generation: int
     ) -> None:
         """Reacquire immediately before focusing after compositor paint."""
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import count_trash_user_focus
+
+        count_trash_user_focus(self._screen)
         if (
             self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
             or self._library_media_view != "trash"
             or identity != self._library_media_trash_focus_identity
-            or generation != self._library_media_trash_focus_authority_generation
             or generation != self._library_notes_focus_intent_generation
         ):
             return
@@ -9104,6 +9110,10 @@ class LibraryMediaController:
             or self._media_state.view != "trash"
         ):
             return
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import count_trash_user_focus
+
+        count_trash_user_focus(getattr(self, "_screen", self))
         state = self._library_media_trash_browse_controller.state
         focus_generation = getattr(self._notes_state, "focus_intent_generation", 0)
         authority_generation = getattr(
