@@ -198,7 +198,8 @@ streams the reply into the same pending response. Pressing **Retry anyway** or
 "Discarding…") until the outcome arrives. **Discard** keeps your user message
 and settles the interrupted response without replaying the request. A failed
 recovery leaves the available controls usable so you can address the reported
-problem and try again or discard. Once recovery settles, the composer clears
+problem and try again or discard. The log names the type of error and where in
+Chatbook it happened, without your text. Once recovery settles, the composer clears
 this blocker. After **Discard**, your user message offers **Resend** to ask
 again without forking, including after you reopen the conversation — see
 [Resend a broken turn](#resend-a-broken-turn).

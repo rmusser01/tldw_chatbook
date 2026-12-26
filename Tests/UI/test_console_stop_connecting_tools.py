@@ -71,6 +71,7 @@ TURN_READY_SECONDS = 60 if sys.platform == "win32" else 20
 FAILURE_LOGS = (
     "turn ended with exception_type",
     "settlement failed",
+    "event=accepted_turn_",
     "Durable turn commit failed",
 )
 
@@ -92,7 +93,7 @@ def _painted(host) -> str:
     ids=["composing-tools", "after-dispatch-checkpoint"],
 )
 async def test_stop_while_connecting_tools_lets_the_next_send_reach_the_provider(
-    monkeypatch, window
+    monkeypatch, caplog, window
 ):
     logged = []
     sink = logger.add(lambda message: logged.append(message.record["message"]))
@@ -323,7 +324,8 @@ async def test_stop_while_connecting_tools_lets_the_next_send_reach_the_provider
     finally:
         logger.remove(sink)
     # AC1: nothing logged the Stop as a failure.
-    assert not [line for line in logged if any(sign in line for sign in FAILURE_LOGS)]
+    lines = [*logged, *caplog.messages]
+    assert not [line for line in lines if any(sign in line for sign in FAILURE_LOGS)]
     assert not [stage for stage in stages if stage[1] == "failed"]
 
 

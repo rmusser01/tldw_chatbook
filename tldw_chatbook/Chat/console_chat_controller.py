@@ -12,6 +12,7 @@ import functools
 import hashlib
 import inspect
 import json
+import logging
 import os
 import re
 import stat
@@ -566,6 +567,7 @@ from tldw_chatbook.Tools.watchlists_tool_service import (
 from tldw_chatbook.Tools.watchlists_command_service import (
     WatchlistsCommandService as WatchlistsCommandService,
 )
+from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
 from tldw_chatbook.Utils.input_validation import validate_console_draft
 from tldw_chatbook.Chat.provider_failures import (  # noqa: F401  (re-export: tests and callers import describe_stream_failure from here)
@@ -13827,6 +13829,7 @@ class ConsoleChatController:
                 continuation=continuation,
             )
         except ConsoleDispatchSettlementError as exc:
+            persist_failure("console", "accepted_turn_held", exc, level=logging.WARNING)
             if held_gate is not None and not held_gate.started:
                 # Its press ended (a Stop) while its start ran: its card follows
                 # what its write left (review round 3).
@@ -13865,10 +13868,7 @@ class ConsoleChatController:
             from .console_unproven_cleanup import explain_pre_run_stop  # TASK-41307
 
             if not isinstance(exc, asyncio.CancelledError):
-                logger.error(
-                    "Console accepted-turn settlement failed | exception_type={}",
-                    type(exc).__name__,
-                )
+                persist_failure("console", "accepted_turn_failed", exc)
             if native_owner is not None:
                 if not self._ordinary_native_commit_current(native_owner):
                     return self._retain_original_native_commit_recovery(
@@ -14533,8 +14533,10 @@ class ConsoleChatController:
                 claimed.assistant_message_id,
                 generation_token=generation_token,
             )
+            persist_failure("console", "recovery_refused", exc, level=logging.WARNING)
             return ConsoleSubmitResult(False, False, str(exc))
-        except Exception:
+        except Exception as exc:
+            persist_failure("console", "recovery_failed", exc)
             visible_copy = self._preflight_block_copies.get(
                 claimed.assistant_message_id,
                 "Response recovery failed. Try again or discard.",
@@ -14557,11 +14559,7 @@ class ConsoleChatController:
                     ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
                     session_id=session_id,
                 )
-            return ConsoleSubmitResult(
-                False,
-                False,
-                visible_copy,
-            )
+            return ConsoleSubmitResult(False, False, visible_copy)
         self._retire_live_recovery_continuation(claimed)
         notice = await self._settle_recovered_queue_owner(session_id, claimed, result)
         return replace(
@@ -14672,6 +14670,7 @@ class ConsoleChatController:
                         )
                     claimed = reclaimed
             except _DispatchRecoveryRefusal as exc:
+                persist_failure("console", "recovery_refused", exc, level=logging.WARNING)
                 return ConsoleSubmitResult(False, False, str(exc))
             if not self.store.settle_dispatch_recovery(
                 session_id,

@@ -93,7 +93,9 @@ does not rewind chat history or delete the newer revision.
 
 Canvas revisions created by an assistant commit atomically with that assistant
 turn. Cancelling or failing the turn discards its staged changes and leaves the
-last committed preview available.
+last committed preview available. The same holds for a reply that stopped at a
+recovery card: what it staged is discarded, and **Retry anyway** or **Retry
+response** makes its own revisions.
 
 Source acceptance is independent of preview success. The toolbar distinguishes
 **Preview pending**, **Preview ready**, **Preview failed** and **Source only**.

@@ -6176,6 +6176,8 @@ async def test_real_canvas_controller_allows_exact_failed_assistant_retry(
         uses_canvas = (
             failed_run_uses_canvas if attempt == 1 else successful_retry_uses_canvas
         )
+        if inject_generation_db_failure and attempt == 2:
+            uses_canvas = True  # staged by the attempt whose closing write fails
         if uses_canvas:
             with use_run_id(run_id), use_tool_call_id("retry-canvas-call"):
                 invoked = provider.invoke(
@@ -6252,7 +6254,8 @@ async def test_real_canvas_controller_allows_exact_failed_assistant_retry(
                 RuntimeError, match="injected generation transaction failure"
             ):
                 await controller.retry_message(assistant.id)
-            assert canvas.settlement_for_assistant(assistant.id).state.value == "ready"
+            # The run ended with its reply, so the next Retry can register its own.
+            assert canvas.settlement_for_assistant(assistant.id) is None
             assert marks.list_console_unseen_marks() == first_marks
             uncommitted_row = db.get_message_by_id(assistant.persisted_message_id)
             assert [
@@ -6268,15 +6271,17 @@ async def test_real_canvas_controller_allows_exact_failed_assistant_retry(
             monkeypatch.setattr(
                 db, "replace_assistant_generation_projection", generation_writer
             )
-            completed_after_retry = store.mark_message_complete(assistant.id)
-            assert completed_after_retry.status == "complete"
-        else:
-            retried = await controller.retry_message(assistant.id)
-            assert retried.accepted is True
-            assert store.get_message(assistant.id).status == "complete"
+            # The run state stays at STREAMING here, a separate fault: see the
+            # notes of TASK-49707.
+            controller._set_run_state(
+                ConsoleRunState(ConsoleRunStatus.FAILED, ""), session_id=session.id
+            )
+        retried = await controller.retry_message(assistant.id)
+        assert retried.accepted is True
+        assert store.get_message(assistant.id).status == "complete"
 
-        assert len(bound_runs) == 2
-        assert bound_runs[0][1] != bound_runs[1][1]
+        assert len(bound_runs) == (3 if inject_generation_db_failure else 2)
+        assert len({run_id for _, run_id in bound_runs}) == len(bound_runs)
         settlement = canvas.settlement_for_assistant(assistant.id)
         assert settlement is not None
         assert settlement.state.value == "committed"

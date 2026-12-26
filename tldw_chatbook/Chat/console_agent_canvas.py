@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import ExitStack
 from typing import Any
 
 from . import console_chat_controller as host
@@ -14,8 +15,25 @@ def register_canvas_turn(
     conversation_id: str | None,
     assistant_message_id: str,
     session: Any,
+    reply_end: ExitStack,
 ) -> tuple[Any, Any]:
-    """Advertise Canvas only after the existing enabled and native-scope checks."""
+    """Advertise Canvas only after the existing enabled and native-scope checks.
+
+    The run belongs to this reply alone (TASK-49707): it ends with the reply,
+    so the next attempt at the same reply can register its own.
+
+    Args:
+        self: The Console controller running the reply.
+        session_id: The reply's chat.
+        conversation_id: The chat's saved id, or None.
+        assistant_message_id: The reply that owns the run.
+        session: The live chat session, or None once it is gone.
+        reply_end: Runs its callbacks when the reply ends.
+
+    Returns:
+        The Canvas tool provider and its registration authority, or Nones when
+        the reply gets no Canvas tools.
+    """
     canvas_provider = None
     canvas_authority = None
     canvas_controller = getattr(self.store, "canvas_turn_controller", None)
@@ -43,6 +61,7 @@ def register_canvas_turn(
             assistant_message_id=assistant_message_id,
             temporary=session.ephemeral,
         )
+        reply_end.callback(canvas_controller.end_reply, canvas_run_id)
         canvas_provider = CanvasToolProvider(
             canvas_run,
             scope=canvas_scope,
