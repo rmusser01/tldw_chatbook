@@ -3,7 +3,7 @@ name: Self-hosted runner qualification
 on:
   workflow_dispatch:
   push:
-    branches: [codex/self-hosted-ci]
+    branches: [dev]
     paths:
       - .github/workflows/self-hosted-runner-qualification.yml
       - scripts/ci/self_hosted/**
@@ -110,17 +110,24 @@ jobs:
               )
           PY
       - name: Verify test worker tools and private network isolation
+        env:
+          CI_HOST_LAN_IP: ${{ vars.CI_HOST_LAN_IP }}
         run: |
           set -euo pipefail
           python --version
           test ! -e /etc/github-qemu-runner/app-key.pem
           python - <<'PY'
+          import os
           import socket
           import urllib.request
 
           with urllib.request.urlopen('https://api.github.com/', timeout=15) as response:
               assert response.status == 200
-          for address in ('10.0.2.2', '192.168.2.236'):
+          addresses = ['10.0.2.2']
+          host_lan_ip = os.environ.get('CI_HOST_LAN_IP', '').strip()
+          if host_lan_ip:
+              addresses.append(host_lan_ip)
+          for address in addresses:
               with socket.socket() as connection:
                   connection.settimeout(2)
                   try:

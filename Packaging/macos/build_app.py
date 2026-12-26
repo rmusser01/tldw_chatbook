@@ -95,6 +95,7 @@ class MacOSBuilder:
         # Include packages
         include_packages = [
             "tldw_chatbook",
+            "tldw_profile_core",
             "textual",
             "rich",
             "httpx",
@@ -108,12 +109,29 @@ class MacOSBuilder:
             args.append(f"--include-package={package}")
 
         # Nuitka does not consume setuptools package-data declarations. Keep
-        # the runtime loader's package-relative immutable cache intact.
-        tiktoken_cache = (
-            self.project_root / "tldw_chatbook" / "assets" / "tiktoken_cache"
+        # all package-relative runtime data directories intact.
+        profile_core_root = (
+            self.project_root / "packages" / "tldw_profile_core" / "src" / "tldw_profile_core"
         )
-        args.append(
-            f"--include-data-dir={tiktoken_cache}=tldw_chatbook/assets/tiktoken_cache"
+        data_dirs = [
+            (self.project_root / "tldw_chatbook" / "css", "tldw_chatbook/css"),
+            (self.project_root / "tldw_chatbook" / "Config_Files", "tldw_chatbook/Config_Files"),
+            (self.project_root / "tldw_chatbook" / "DB" / "migrations", "tldw_chatbook/DB/migrations"),
+            (self.project_root / "tldw_chatbook" / "Canvas" / "static", "tldw_chatbook/Canvas/static"),
+            (self.project_root / "tldw_chatbook" / "Web_Server" / "static", "tldw_chatbook/Web_Server/static"),
+            (
+                self.project_root / "tldw_chatbook" / "assets" / "tiktoken_cache",
+                "tldw_chatbook/assets/tiktoken_cache",
+            ),
+            (profile_core_root / "schemas", "tldw_profile_core/schemas"),
+            (profile_core_root / "fixtures" / "v1", "tldw_profile_core/fixtures/v1"),
+        ]
+        args.extend(
+            [
+                "--include-package-data=tldw_chatbook",
+                "--include-package-data=tldw_profile_core",
+                *(f"--include-data-dir={source}={target}" for source, target in data_dirs),
+            ]
         )
 
         # Entry point
