@@ -1,7 +1,7 @@
 # Console folder mode: build in a folder the way Claude Code and Codex do
 
 Date: 2026-12-19
-Status: Approved by the owner 2026-12-19. In the same message the owner asked for a review of the design before work continued; it was revised after that review and the owner then said to continue. Revised again 2026-12-26 after the merge-gate review (secret files hidden by name on every workspace-confined read path in every folder workspace; instructions never re-enabled behind the user's back; the trust prompt names later instruction files).
+Status: Approved by the owner 2026-12-19. In the same message the owner asked for a review of the design before work continued; it was revised after that review and the owner then said to continue. Revised again 2026-12-26 after the merge-gate review (secret files hidden by name from runs that can reach a model on another machine, with a warning on switching, per owner decision 9; instructions never re-enabled behind the user's back; the trust prompt names later instruction files).
 Related task: TASK-47903 (Design the Build view and one-step folder setup)
 Related ADRs:
 - ADR-071 (focus mode)
@@ -46,6 +46,7 @@ Nothing in the Console offered any of these steps. The empty Console gave no sta
    - fix the four local-model runtime P0s first (TASK-47843..47846).
 7. **Trust is remembered per folder + provider.** The first time a folder is used with a provider it hasn't been trusted for, the trust prompt shows again; later switches to that provider don't ask. This is the same rule as the project-instruction consent.
 8. **`tldw-cli <folder>` while another copy of Chatbook is running on the same profile** prints a message and exits. Handing the folder to the running copy automatically is a possible follow-up, not part of this project.
+9. **Secret files are hidden only from a model on another machine** (2026-12-26), with a warning when a chat that holds one's contents is switched to such a model.
 
 Decision 2 is read strictly. **An edit goes through without asking only when Chatbook can prove this turn can undo it.** Everything else asks, and its card says why. The review found several ways today's Change review can miss an edit (§4.2), so "every change can be undone" is enforced per call rather than assumed per folder.
 
@@ -184,9 +185,11 @@ It is the only question before the first send.
 - When none exist, it reads "If this folder gets AGENTS.md files, they're sent to ‹provider› as project guidance."
 
 **Secrets.**
-- Every folder workspace hides well-known secret files from the assistant: `.env` and its usual variants, plus private-key files. They are matched **by name**, in the check every workspace-confined read path already makes (reading, listing, searching file contents, the git tools), so a secret file created after the prompt is hidden too. It writes no ADR-174 exclusions, so the user's own exclusions keep their meaning.
-- The hiding does not depend on the provider. A file read on a local provider stays in the chat's history and would reach a remote provider after a later switch, a fallback or a sub-agent. Slice 1 has no way to give the assistant one of them, and it cannot write them either: "create .env from .env.example" is refused, so the user does that step.
-- The prompt lists the ones that exist now, under "Hidden from the assistant", and says later ones are hidden too. Manage (slice 3) turns the hiding off for this folder. The exact name list is left to the builder; it is a list of names, so a secret file under another name stays visible.
+- A folder workspace hides well-known secret files (`.env` and its usual variants, plus private-key files) from any run that can reach a model **on another machine**: its own model, a fallback model or a sub-agent's model (owner decision 9). They are matched **by name**, in the check every workspace-confined read path already makes (reading, listing, searching file contents, the git tools), so a secret file created after the prompt is hidden too. It writes no ADR-174 exclusions, so the user's own exclusions keep their meaning. Such a run cannot write them either.
+- A run whose every model is on this machine reads and writes them normally.
+- **Switching models warns.** When a chat that holds a secret file's contents (read earlier on a model on this machine) is switched to a model on another machine, the switch asks first: "Send .env to OpenAI? This chat includes the contents of .env, read while using a model on this machine. If you switch, they're sent to OpenAI with the rest of the chat. To leave them behind, start a new chat." [Switch anyway] [Cancel]. The same warning comes before a send reaches such a model another way. A fallback to such a model is skipped with a reason rather than asked mid-run, and so is a sub-agent on such a model started by a run that has read one, because the run could quote it in the task. Accepting is remembered for that chat and model until Chatbook restarts.
+- Routes that don't say where their model runs (workflows, goals, scheduled and mobile runs) hide them whatever the model.
+- When the folder is trusted for a model on another machine, the prompt lists the ones that exist now, under "Hidden from the assistant", and says later ones are hidden too. Manage (slice 3) turns the hiding off for this folder. The exact name list is left to the builder; it is a list of names, so a secret file under another name stays visible.
 - Today `.env` is deliberately readable (`Utils/sensitive_paths.py:104-106`), so this is new, scoped to folder workspaces.
 - Folder workspaces are local. Adding an SSH folder makes the workspace an ordinary one, because the remote worker has no copy of the rule.
 - Not covered: an armed `shell_exec`, which is not confined to the workspace and can read anything the user can.
@@ -332,7 +335,7 @@ Before the first message, the folder screen shows:
 - **Folder admission** uses the existing rules (`_validate_folder_path_rules`: real path, not root or home, not app data, no symlink escape) before the UI starts.
 - **Trust** is keyed per folder + provider + endpoint. Fallback candidates and sub-agent providers can't bypass it.
 - **Accept edits** lets an edit through only when this turn can undo it (§4.2). Grants can't skip that check (§4.3), and Undo never deletes a pre-existing file (§4.4). Every edit decision is logged.
-- **Secrets.** In every folder workspace, well-known secret files are hidden by name on every workspace-confined read path (not an armed `shell_exec`), and the prompt says so.
+- **Secrets.** In a folder workspace, well-known secret files are hidden by name, on every workspace-confined read path (not an armed `shell_exec`), from any run that can reach a model on another machine. Switching a chat that holds one's contents to such a model warns first.
 - **Scope.** Nothing in folder mode affects another workspace's permissions or tool gates, or flips a global setting. External MCP clients never get folder modes.
 
 ### 10. Accessibility
@@ -361,7 +364,7 @@ Before the first message, the folder screen shows:
 - the derived edit-tool set;
 - the Git capability and size fallbacks;
 - trust keying, including refusing an untrusted fallback provider and an untrusted sub-agent provider;
-- secret files hidden by name on every workspace-confined read path in every folder workspace;
+- secret files hidden from runs that can reach a model on another machine, and the switch warning;
 - startup jobs skipping folder workspaces;
 - the `tldw-cli` cases: refused path, already running, `--serve`, first-run deferral;
 - find-or-create, including nested and named-workspace overlap, conversion and name clashes;
@@ -407,7 +410,7 @@ They are grouped into three slices. Each slice is useful on its own.
 2. **The folder tool surface:** the named set, the built-in file tools hidden, the promotion fields trimmed, and the measured minimum window. Depends on TASK-47843.
 3. **The trust prompt:**
    - keyed per folder + provider, merged with the TASK-47859 consent;
-   - secret files hidden in every folder workspace (one name rule in the shared sensitive-path check);
+   - secret files hidden from runs that can reach a model on another machine (one name rule in the shared sensitive-path check), with a warning before a chat holding one is switched to such a model (plan Task 3b);
    - fallback and sub-agent trust enforcement.
 4. **Reads without prompts** in a trusted folder workspace (new ADR, "permissions by folder trust"; resolves TASK-47901 for folder workspaces). Edits ask with the TASK-47887 preview. Palette "Open folder…".
 
