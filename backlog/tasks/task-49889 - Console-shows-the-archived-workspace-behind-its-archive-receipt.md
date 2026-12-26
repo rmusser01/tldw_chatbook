@@ -1,7 +1,7 @@
 ---
 id: TASK-49889
 title: Console shows the archived workspace behind its archive receipt
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-26 17:45'
 updated_date: '2026-12-26 17:45'
