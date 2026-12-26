@@ -26,6 +26,10 @@ from tldw_chatbook.Chat.console_library_policy import (
 from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
 )
+from .console_subagent_summary import (  # noqa: F401
+    CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID, CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_LABEL,
+    append_subagent_inspector_entries as _append_subagent_inspector_entries, subagent_routing_inspector_summary,
+)
 from tldw_chatbook.Chat.provider_catalog import provider_display_name
 from tldw_chatbook.Chat.rag_scope import EffectiveScope, RagScope
 from tldw_chatbook.RAG_Search.local_citation_capture import (
@@ -241,11 +245,7 @@ def _mcp_inspector_row(
     normalized_not_connected_count = coerce_non_negative_int(not_connected_count)
     if normalized_not_connected_count > 0:
         server_word = "server" if normalized_not_connected_count == 1 else "servers"
-        return ConsoleDisplayRow(
-            "MCP",
-            f"{normalized_not_connected_count} {server_word} enabled, not connected",
-            status="blocked",
-        )
+        return ConsoleDisplayRow("MCP", f"{normalized_not_connected_count} {server_word} enabled, not connected", status="blocked")
     if normalized_tool_count > 0:
         tool_word = "tool" if normalized_tool_count == 1 else "tools"
         return ConsoleDisplayRow("MCP", f"{normalized_tool_count} {tool_word} ready")
@@ -947,8 +947,8 @@ class ConsoleLibraryPolicyDisplayState:
         cls,
         snapshot: ConsoleLibraryPolicySnapshot,
         *,
-        provider_intent_label: str = "Library tool mode: Direct",
-        resolved_destination_label: str = "Resolved destination: not used yet",
+        provider_intent_label: str = "Agent search method: Direct Library tools (change in Settings ▸ RAG)",
+        resolved_destination_label: str = "Last external destination: none used in this chat yet",
         feedback: Literal[
             "idle", "saving", "saved", "conflict", "unavailable", "error"
         ] = "idle",
@@ -1880,6 +1880,8 @@ class ConsoleInspectorState:
         mcp_tool_count: int | None = None,
         mcp_not_connected_count: int = 0,
         mcp_unavailable_reason: str = "",
+        subagent_routing_summary: Any = None,
+        subagent_routing_status: Any = "ready",
         can_save_chatbook: bool = False,
         scope_item_count: int | None = None,
         run_active: bool = False,
@@ -2089,6 +2091,7 @@ class ConsoleInspectorState:
                 ),
             ),
         ]
+        _append_subagent_inspector_entries(rows, actions, _clean(subagent_routing_summary, ""), _clean(subagent_routing_status, "ready"), row_cls=ConsoleDisplayRow, action_cls=ConsoleInspectorAction)
         return cls(
             rows=tuple(rows),
             actions=tuple(actions),

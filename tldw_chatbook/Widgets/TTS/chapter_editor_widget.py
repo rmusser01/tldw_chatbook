@@ -61,12 +61,14 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
 
     DEFAULT_CSS = """
     ChapterEditorWidget {
-        height: 100%;
+        height: auto;
+        min-height: 20;
         width: 100%;
     }
     
     .chapter-editor-container {
-        height: 100%;
+        height: auto;
+        min-height: 20;
         layout: horizontal;
     }
     
@@ -88,12 +90,31 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
     
     .chapter-controls {
         height: auto;
-        layout: horizontal;
+        layout: vertical;
         margin: 1 0;
+    }
+
+    .chapter-controls-row {
+        height: auto;
+        margin-bottom: 0;
     }
     
     .chapter-controls Button {
-        margin: 0 1;
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
+        margin: 0 1 0 0;
+    }
+
+    #chapter-pattern-input {
+        width: 1fr;
+        min-width: 10;
+    }
+
+    #detect-chapters-btn {
+        width: auto;
+        min-width: 0;
+        padding: 0 1;
     }
     
     .chapter-preview {
@@ -159,12 +180,15 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
             with Vertical(classes="chapter-list-section"):
                 yield Label("📖 Chapter Editor", classes="section-title")
 
-                # Chapter controls
-                with Horizontal(classes="chapter-controls"):
-                    yield Button("➕ Add", id="add-chapter-btn", variant="default")
-                    yield Button("✂️ Split", id="split-chapter-btn", variant="default")
-                    yield Button("🔗 Merge", id="merge-chapter-btn", variant="default")
-                    yield Button("🗑️ Delete", id="delete-chapter-btn", variant="warning")
+                # Chapter controls (two compact rows so Split/Merge/Delete
+                # stay visible inside the 50% pane at 120x40 and 80x24)
+                with Vertical(classes="chapter-controls"):
+                    with Horizontal(classes="chapter-controls-row"):
+                        yield Button("➕ Add", id="add-chapter-btn", variant="default")
+                        yield Button("✂️ Split", id="split-chapter-btn", variant="default")
+                    with Horizontal(classes="chapter-controls-row"):
+                        yield Button("🔗 Merge", id="merge-chapter-btn", variant="default")
+                        yield Button("🗑️ Delete", id="delete-chapter-btn", variant="warning")
 
                 # Chapter table
                 chapter_table = DataTable(
@@ -179,9 +203,9 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
                 )
                 yield chapter_table
 
-                # Auto-detect controls
+                # Auto-detect controls (label above row so Input + Detect fit in 50% pane)
+                yield Label("Chapter Pattern:")
                 with Horizontal(classes="form-row"):
-                    yield Label("Chapter Pattern:")
                     yield Input(
                         id="chapter-pattern-input",
                         value="Chapter \\d+",

@@ -331,7 +331,7 @@
  */
 .watchlists-tab-strip Button.watchlists-tab {
     width: auto;
-    min-width: $ds-size-10;
+    min-width: $ds-size-0;
     height: $ds-size-1;
     padding: $ds-space-0 $ds-space-1;
     border: none;

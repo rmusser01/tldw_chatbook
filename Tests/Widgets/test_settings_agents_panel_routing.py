@@ -50,6 +50,8 @@ _AGENTS_ENV_KEYS = (
     "TLDW_AGENTS_SUBAGENT_DEFAULT_MODEL",
     "TLDW_AGENTS_SPAWN_OVERRIDE_ENABLED",
     "TLDW_AGENTS_SPAWN_OVERRIDE_ALLOWLIST",
+    "TLDW_AGENTS_MAX_LIVE_SUBAGENTS",
+    "TLDW_AGENTS_CHILD_MAX_WALL_SECONDS",
 )
 
 #: Readiness fake: every provider resolves as ready (the resolver's own
@@ -230,7 +232,7 @@ async def test_test_routing_reports_readiness(runs_db, isolated_config):
         report = _static_text(panel.query_one("#agents-routing-report", Static))
     lines = report.splitlines()
     alpha_line = next(line for line in lines if line.startswith("alpha"))
-    assert alpha_line == "alpha -> custom-ep:qwen-local / qwen3.8-27b — ready"
+    assert alpha_line == "alpha -> custom-ep:qwen-local / qwen3.8-27b — configured (unverified)"
     beta_line = next(line for line in lines if line.startswith("beta"))
     assert "[unknown_endpoint_slug] (preset)" in beta_line
     # The configured default is always reported too (nothing configured here).
@@ -278,3 +280,428 @@ def test_routing_report_names_the_failing_level(monkeypatch, level):
     assert f"({level})" in report
     if level != "inherit":
         assert "[provider_not_ready]" in report
+
+
+@pytest.mark.asyncio
+async def test_save_routing_only_persists_without_preset_form(runs_db, isolated_config):
+    """B1 regression: routing defaults save cleanly even when no preset form is filled."""
+    panel = _make_panel(runs_db)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        panel.query_one("#agents-default-provider-select", Select).value = "llama_cpp"
+        panel.query_one("#agents-default-model-input", Input).value = "qwen3-coder"
+        panel.query_one("#agents-override-enabled-checkbox").value = True
+        panel.query_one("#agents-override-allowlist-area", TextArea).text = (
+            "llama_cpp\ncustom-ep:qwen-local"
+        )
+        btn = panel.query_one("#agents-save-routing-button", Button)
+        btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-save-routing-button")
+        await pilot.pause()
+        status = _static_text(panel.query_one("#agents-status", Static))
+        assert "Saved routing settings." in status
+    assert runs_db.list_agent_definitions() == []
+    raw = tomllib.loads(isolated_config.read_text())
+    assert raw["agents"]["subagent_default_provider"] == "llama_cpp"
+    assert raw["agents"]["subagent_default_model"] == "qwen3-coder"
+    assert raw["agents"]["spawn_override_enabled"] is True
+    assert raw["agents"]["spawn_override_allowlist"] == [
+        "llama_cpp",
+        "custom-ep:qwen-local",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_test_routing_displays_inherit_not_blank_slashes(runs_db, isolated_config):
+    """F3 regression: unset default renders (inherit) rather than blank '/ — ready'."""
+    panel = _make_panel(runs_db, routing_readiness=READY)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        btn = panel.query_one("#agents-test-routing-button", Button)
+        btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-test-routing-button")
+        await pilot.pause()
+        report = _static_text(panel.query_one("#agents-routing-report", Static))
+    default_line = next(
+        line for line in report.splitlines() if line.startswith("(default)")
+    )
+    assert default_line == "(default) -> (inherit) parent's endpoint is resolved at spawn"
+
+
+@pytest.mark.asyncio
+async def test_full_agent_tools_toggle_persists_immediately(runs_db, isolated_config):
+    """Prerequisites toggle enables [tools] full_agent_tools_enabled in place."""
+    app_cfg = {**APP_CONFIG, "tools": {"full_agent_tools_enabled": False}}
+    panel = _make_panel(runs_db, app_config=app_cfg)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        summary_before = _static_text(
+            panel.query_one("#agents-prerequisites-summary", Static)
+        )
+        assert "Full agent tools: Off" in summary_before
+        cb = panel.query_one("#agents-full-tools-checkbox")
+        cb.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-full-tools-checkbox")
+        await pilot.pause()
+        summary_after = _static_text(
+            panel.query_one("#agents-prerequisites-summary", Static)
+        )
+        assert "Full agent tools: On" in summary_after
+    raw = tomllib.loads(isolated_config.read_text())
+    assert raw["tools"]["full_agent_tools_enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_quick_local_worker_setup_wires_routing_tools_and_implementer_preset(
+    runs_db, isolated_config
+):
+    """One-click orchestrator + local worker setup configures routing, tools, and preset."""
+    app_cfg = {
+        **APP_CONFIG,
+        "tools": {"full_agent_tools_enabled": False},
+    }
+    panel = _make_panel(runs_db, app_config=app_cfg, routing_readiness=READY)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        panel.query_one("#agents-quick-setup").collapsed = False
+        await pilot.pause()
+        panel.query_one("#agents-quick-local-provider", Select).value = "llama_cpp"
+        await pilot.pause()
+        # Auto-filled from api_settings.llama_cpp.model
+        assert (
+            panel.query_one("#agents-quick-local-model", Input).value == "llama-3-8b"
+        )
+        apply_btn = panel.query_one("#agents-quick-apply-button", Button)
+        apply_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-quick-apply-button")
+        await pilot.pause()
+        quick_status = _static_text(panel.query_one("#agents-quick-status", Static))
+        assert "llama_cpp / llama-3-8b" in quick_status
+        assert "Full agent tools On" in quick_status
+        report = _static_text(panel.query_one("#agents-routing-report", Static))
+        assert "implementer -> llama_cpp / llama-3-8b — configured (unverified)" in report
+    raw = tomllib.loads(isolated_config.read_text())
+    assert raw["agents"]["subagent_default_provider"] == "llama_cpp"
+    assert raw["agents"]["subagent_default_model"] == "llama-3-8b"
+    assert raw["agents"]["spawn_override_enabled"] is True
+    assert "llama_cpp" in raw["agents"]["spawn_override_allowlist"]
+    assert raw["tools"]["full_agent_tools_enabled"] is True
+    rows = runs_db.list_agent_definitions()
+    assert len(rows) == 1
+    loaded = definition_from_row(rows[0])
+    assert loaded.name == "implementer"
+    assert loaded.provider == "llama_cpp"
+    assert loaded.model == "llama-3-8b"
+    assert "fs_write" in loaded.tool_allowlist and "fs_edit" in loaded.tool_allowlist
+
+
+@pytest.mark.asyncio
+async def test_save_routing_persists_max_live_and_child_wall_seconds(
+    runs_db, isolated_config
+):
+    """[agents] concurrency and wall-clock caps persist via Save routing."""
+    panel = _make_panel(runs_db)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        panel.query_one("#agents-max-live-input", Input).value = "6"
+        panel.query_one("#agents-child-wall-seconds-input", Input).value = "420"
+        btn = panel.query_one("#agents-save-routing-button", Button)
+        btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-save-routing-button")
+        await pilot.pause()
+        status = _static_text(panel.query_one("#agents-status", Static))
+        assert "Saved routing settings." in status
+        prereqs = _static_text(panel.query_one("#agents-prerequisites-summary", Static))
+        assert "Concurrent: 6" in prereqs
+    raw = tomllib.loads(isolated_config.read_text())
+    assert raw["agents"]["max_live_subagents"] == 6
+    assert raw["agents"]["child_max_wall_seconds"] == 420.0
+
+
+@pytest.mark.asyncio
+async def test_preset_provider_select_uses_friendly_labels_and_updates_model_placeholder(
+    runs_db, isolated_config
+):
+    """Provider dropdown groups local/cloud with friendly labels and updates Model placeholder."""
+    panel = _make_panel(runs_db)
+    options = panel._provider_select_options()
+    labels_by_value = {value: label for label, value in options}
+    values_in_order = [value for _label, value in options]
+    assert labels_by_value["custom-ep:qwen-local"] == "Qwen Local (custom-ep:qwen-local)"
+    assert labels_by_value["llama_cpp"] == "llama.cpp (llama_cpp)"
+    assert labels_by_value["anthropic"] == "Anthropic"
+    # Custom endpoints come before local providers, which come before cloud providers.
+    assert values_in_order.index("custom-ep:qwen-local") < values_in_order.index("llama_cpp")
+    assert values_in_order.index("llama_cpp") < values_in_order.index("anthropic")
+
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        model_input = panel.query_one("#agents-model-input", Input)
+        assert "configured model (or parent)" in model_input.placeholder
+
+        provider_select = panel.query_one("#agents-provider-select", Select)
+        provider_select.value = "llama_cpp"
+        await pilot.pause()
+        assert "llama-3-8b" in model_input.placeholder
+
+        provider_select.value = "custom-ep:qwen-local"
+        await pilot.pause()
+        assert "custom endpoint" in model_input.placeholder
+
+
+@pytest.mark.asyncio
+async def test_check_live_endpoints_reports_ok_and_offline_local_targets(
+    runs_db, isolated_config
+):
+    """Check live endpoints probes local targets via injectable prober."""
+    probed: list[tuple[str, str]] = []
+
+    def fake_prober(provider: str, url: str) -> tuple[bool, str]:
+        probed.append((provider, url))
+        if "8080" in url:
+            return True, "HTTP 200"
+        return False, "connection refused"
+
+    runs_db.create_agent_definition(
+        AgentDefinition(
+            name="local-ok",
+            instructions="Work.",
+            provider="custom-ep:qwen-local",
+            model="qwen3",
+        )
+    )
+    panel = _make_panel(
+        runs_db,
+        routing_readiness=READY,
+        endpoint_prober=fake_prober,
+    )
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        panel.query_one("#agents-default-provider-select", Select).value = "llama_cpp"
+        panel.query_one("#agents-default-model-input", Input).value = "llama-3-8b"
+        save_btn = panel.query_one("#agents-save-routing-button", Button)
+        save_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-save-routing-button")
+        await pilot.pause()
+        btn = panel.query_one("#agents-probe-routing-button", Button)
+        btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-probe-routing-button")
+        await panel.app.workers.wait_for_complete()
+        await pilot.pause()
+        report = _static_text(panel.query_one("#agents-routing-report", Static))
+    assert any("local-ok" in line and "OK: HTTP 200" in line for line in report.splitlines())
+    assert any(
+        "(default)" in line and "OFFLINE: connection refused" in line
+        for line in report.splitlines()
+    )
+    assert any(url == "http://127.0.0.1:8080" for _p, url in probed)
+
+
+@pytest.mark.asyncio
+async def test_agents_form_remains_usable_at_80x24(runs_db, isolated_config):
+    """80x24 geometry regression: #agents-form keeps >= 5 rows instead of collapsing."""
+    panel = _make_panel(runs_db)
+    async with PanelHarness(panel).run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        form = panel.query_one("#agents-form")
+        assert form.region.height >= 5
+
+
+@pytest.mark.asyncio
+async def test_nng_ux_layout_readiness_banner_field_order_and_inline_validation(
+    runs_db, isolated_config
+):
+    """Verify NN/g UX upgrades: readiness banner, Routing above Presets, Provider above Model,
+    example tools placeholder, inline routing validation, and two-step delete safeguard."""
+    seeded_id = runs_db.create_agent_definition(
+        AgentDefinition(name="helper", instructions="Help.")
+    )
+    app_cfg = {
+        **APP_CONFIG,
+        "chat_defaults": {"provider": "anthropic", "model": "claude-opus-5-5"},
+        "api_settings": {
+            **APP_CONFIG["api_settings"],
+            "anthropic": {"api_key": "sk-ant-test-123456"},
+        },
+        "tools": {"full_agent_tools_enabled": False},
+    }
+    panel = _make_panel(runs_db, app_config=app_cfg, routing_readiness=READY)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        # 1. Readiness banner shows orchestrator, workers, and workspace status.
+        banner = _static_text(panel.query_one("#agents-readiness-banner", Static))
+        assert "anthropic/claude-opus-5-5" in banner
+        assert "Workspace:" in banner
+
+        # 2. Routing sits ABOVE Presets, and Provider sits ABOVE Model override.
+        routing_h = panel.query_one("#agents-routing-heading")
+        presets_h = panel.query_one("#agents-presets-heading")
+        provider_sel = panel.query_one("#agents-provider-select", Select)
+        model_inp = panel.query_one("#agents-model-input", Input)
+        assert routing_h.region.y < presets_h.region.y
+        assert provider_sel.region.y < model_inp.region.y
+
+        # 3. Tools input has actionable example placeholder (Recognition over Recall).
+        tools_inp = panel.query_one("#agents-tools-input", Input)
+        assert "fs_read" in tools_inp.placeholder
+
+        # 4. Inline routing validation error renders beside Routing buttons.
+        panel.query_one("#agents-max-live-input", Input).value = "0"
+        save_routing = panel.query_one("#agents-save-routing-button", Button)
+        save_routing.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-save-routing-button")
+        await pilot.pause()
+        inline_warn = _static_text(panel.query_one("#agents-allowlist-warning", Static))
+        assert "integer >= 1" in inline_warn
+
+        # 5. Two-step delete confirmation prevents accidental preset loss.
+        lv = panel.query_one("#agents-definition-list")
+        lv.index = 0
+        lv.action_select_cursor()
+        await pilot.pause()
+        assert panel._selected_id == seeded_id
+        del_btn = panel.query_one("#agents-delete-button", Button)
+        del_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-delete-button")
+        await pilot.pause()
+        assert str(del_btn.label) == "Confirm delete"
+        assert len(runs_db.list_agent_definitions()) == 1
+        # Deliberate second click completes deletion and resets label.
+        await pilot.pause(0.35)
+        del_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-delete-button")
+        await pilot.pause()
+        assert str(del_btn.label) == "Delete"
+        assert runs_db.list_agent_definitions() == []
+
+
+@pytest.mark.asyncio
+async def test_default_probe_enforces_egress_for_zero_addr_and_sanitizes_urls(
+    monkeypatch,
+):
+    """0.0.0.0 is non-loopback (egress-checked); probe output drops userinfo/query/fragment."""
+    import httpx
+    from tldw_chatbook.Utils import egress
+
+    assert AgentsSettingsPanel._is_loopback_url("http://0.0.0.0:8080") is False
+    assert AgentsSettingsPanel._is_loopback_url("http://127.0.0.1:8080") is True
+
+    egress_checked: list[str] = []
+
+    async def fake_block(url: str):
+        egress_checked.append(url)
+        raise egress.EgressBlockedError(url, "unspecified address blocked")
+
+    monkeypatch.setattr(egress, "check_url_or_raise_async", fake_block)
+    ok, detail = await AgentsSettingsPanel._default_probe_endpoint(
+        "llama_cpp", "http://user:secret@0.0.0.0:8080/v1?api_key=tok#frag"
+    )
+    assert ok is False
+    assert egress_checked == ["http://user:secret@0.0.0.0:8080/v1/models"]
+    assert "blocked by egress policy" in detail
+    assert "http://0.0.0.0:8080" in detail
+    for secret_part in ("user", "secret", "api_key", "tok", "frag"):
+        assert secret_part not in detail
+
+    client_kwargs: list[dict[str, object]] = []
+    requested_urls: list[str] = []
+
+    class _FakeAsyncClient:
+        def __init__(self, **kwargs):
+            client_kwargs.append(kwargs)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def get(self, url: str):
+            requested_urls.append(url)
+            return SimpleNamespace(status_code=200)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _FakeAsyncClient)
+    ok, detail = await AgentsSettingsPanel._default_probe_endpoint(
+        "llama_cpp", "http://user:secret@127.0.0.1:8080/v1?api_key=tok#frag"
+    )
+    assert ok is True
+    assert client_kwargs and client_kwargs[-1]["trust_env"] is False
+    assert requested_urls == ["http://user:secret@127.0.0.1:8080/v1/models"]
+    assert detail == "reachable (http://127.0.0.1:8080, HTTP 200)"
+
+
+@pytest.mark.asyncio
+async def test_quick_setup_preserves_glob_surfaces_allowlist_warning_and_reloads_selected_implementer(
+    runs_db, isolated_config
+):
+    """Quick setup keeps provider/glob allowlists, warns on invalid lines, and refreshes selected implementer."""
+    existing_id = runs_db.create_agent_definition(
+        AgentDefinition(
+            name="implementer",
+            instructions="Existing implementer.",
+            provider="ollama",
+            model="old-model",
+        )
+    )
+    app_cfg = {
+        **APP_CONFIG,
+        "tools": {"full_agent_tools_enabled": False},
+    }
+    panel = _make_panel(runs_db, app_config=app_cfg, routing_readiness=READY)
+    async with PanelHarness(panel).run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+
+        # Select existing 'implementer' in the form before running Quick setup.
+        lv = panel.query_one("#agents-definition-list")
+        lv.index = 0
+        lv.action_select_cursor()
+        await pilot.pause()
+        assert panel._selected_id == existing_id
+        assert panel.query_one("#agents-model-input", Input).value == "old-model"
+
+        # Seed a model-glob for llama_cpp plus a stale custom-ep entry.
+        panel.query_one("#agents-override-allowlist-area", TextArea).text = (
+            "llama_cpp/qwen3.8-*\ncustom-ep:deleted-slug"
+        )
+        panel.query_one("#agents-quick-setup").collapsed = False
+        await pilot.pause()
+        panel.query_one("#agents-quick-local-provider", Select).value = "llama_cpp"
+        await pilot.pause()
+        apply_btn = panel.query_one("#agents-quick-apply-button", Button)
+        apply_btn.scroll_visible(animate=False)
+        await pilot.pause()
+        assert await pilot.click("#agents-quick-apply-button")
+        await pilot.pause()
+
+        # 1. Existing provider/glob preserved without appending bare provider.
+        allowlist_lines = [
+            line.strip()
+            for line in panel.query_one(
+                "#agents-override-allowlist-area", TextArea
+            ).text.splitlines()
+            if line.strip()
+        ]
+        assert "llama_cpp/qwen3.8-*" in allowlist_lines
+        assert "llama_cpp" not in allowlist_lines
+
+        # 2. Invalid allowlist surfaces warning instead of claiming "Applied: ...".
+        quick_status = _static_text(panel.query_one("#agents-quick-status", Static))
+        assert not quick_status.startswith("Applied:")
+        assert "Warning:" in quick_status
+        assert "custom-ep:deleted-slug" in quick_status
+
+        # 3. Selected 'implementer' form reloaded so stale inputs cannot overwrite it.
+        assert panel._selected_id == existing_id
+        assert panel.query_one("#agents-provider-select", Select).value == "llama_cpp"
+        assert panel.query_one("#agents-model-input", Input).value == "llama-3-8b"
+

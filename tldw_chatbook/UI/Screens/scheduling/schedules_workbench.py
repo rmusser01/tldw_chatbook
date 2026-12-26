@@ -436,22 +436,22 @@ class SchedulesWorkbench(BaseAppScreen):
     # Single letters are safe: focused inputs consume printable keys
     # before screen bindings fire.
     SCHEDULES_SHORTCUTS = (
+        ("n", "create"),
+        ("/", "search"),
+        ("e", "edit"),
+        ("space", "toggle"),
+        ("d", "delete"),
+        ("p", "pause/resume"),
+        ("f", "filter"),
+        ("s", "sync"),
+        ("m", "move owner"),
+        ("r", "mark read"),
+        ("a", "mark all read"),
+        ("x", "mark"),
         ("1", "all"),
         ("2", "active"),
         ("3", "paused"),
         ("4", "completed"),
-        ("f", "cycle filter"),
-        ("/", "search"),
-        ("n", "create"),
-        ("p", "pause/resume"),
-        ("m", "move owner"),
-        ("r", "mark read"),
-        ("e", "edit"),
-        ("space", "toggle"),
-        ("d", "delete"),
-        ("x", "mark"),
-        ("s", "sync"),
-        ("a", "mark all read"),
     )
 
     def __init__(
@@ -585,6 +585,17 @@ class SchedulesWorkbench(BaseAppScreen):
             and bool(active_server_id)
             and service.server_client.notifications_service is not None
             and getattr(service, "server_reachable", True)
+        )
+
+    @classmethod
+    def _is_local_only_sync_state(
+        cls, service: Any, active_server_id: str | None
+    ) -> bool:
+        """Return True when Schedules has no usable configured server connection."""
+        if not cls._server_configured(service, active_server_id):
+            return True
+        return getattr(service, "server_reachable", True) is None and bool(
+            getattr(service, "server_permission_denied", False)
         )
 
     @staticmethod
@@ -4708,27 +4719,10 @@ class SchedulesWorkbench(BaseAppScreen):
             # a negative fact nothing has established -- the same class of
             # dishonesty ruling 4 targeted, inverted, root-causes.md #5) /
             # "configured, confirmed unreachable".
-            if not active_server_id:
+            if self._is_local_only_sync_state(service, active_server_id):
                 self._sync_header_status("empty", "Local only — no server connection")
             elif getattr(service, "server_reachable", True) is None:
-                # task-31798: `server_reachable` stays `None` ONLY after the
-                # mount-time probe hit `ServerClientPolicyError` -- the local
-                # runtime policy refused the capabilities round trip before it
-                # ever reached the wire (a fresh LOCAL profile whose
-                # placeholder `[tldw_api]` URL makes `active_server_id` truthy).
-                # That path always sets `server_permission_denied`, so it is
-                # the exact signal for "the probe COMPLETED and could not
-                # establish a usable server connection" as opposed to "a probe
-                # is still genuinely in flight". Left un-distinguished, the
-                # header sat on the transient "Checking sync status…" copy
-                # forever while the footer correctly read local-only; resolve
-                # it to the same local-only status the footer shows.
-                if getattr(service, "server_permission_denied", False):
-                    self._sync_header_status(
-                        "empty", "Local only — no server connection"
-                    )
-                else:
-                    self._sync_header_status("loading", "Checking sync status…")
+                self._sync_header_status("loading", "Checking sync status…")
             else:
                 self._sync_header_status("empty", "Server configured but not reachable")
         elif service.owner_id.startswith("server:"):
@@ -5538,14 +5532,19 @@ class SchedulesWorkbench(BaseAppScreen):
             # own split (`:4272`-ish, "Server configured but not
             # reachable" vs "Local only") and `transfer_refusal`'s own
             # distinct reason (`scheduling_service.py`).
-            if active_server_id:
+            if self._is_local_only_sync_state(service, active_server_id):
                 self.app_instance.notify(
-                    "Server configured but not reachable — nothing to sync.",
+                    "Local only — no scheduling server connected (nothing to sync).",
+                    severity="information",
+                )
+            elif getattr(service, "server_reachable", True) is None:
+                self.app_instance.notify(
+                    "Checking sync status — try again in a moment.",
                     severity="information",
                 )
             else:
                 self.app_instance.notify(
-                    "Local only — nothing to sync (no server connection).",
+                    "Server configured but not reachable — nothing to sync.",
                     severity="information",
                 )
             return

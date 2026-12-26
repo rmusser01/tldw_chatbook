@@ -36,6 +36,10 @@ from ..Lab_Modules.lab_workbench import LabWorkbench
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Workbench.workbench_state import WorkbenchHeaderState
 from ..Workbench.workbench_widgets import DestinationHeader
+from ...Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 from .lab_mode_strip import LAB_MODE_CHIP_IDS, LabModeStrip
 
 if TYPE_CHECKING:
@@ -95,15 +99,12 @@ class LabScreen(BaseAppScreen):
     BINDINGS = [
         Binding("left_square_bracket", "lab_mode_focus(-1)", "Prev mode", show=False),
         Binding("right_square_bracket", "lab_mode_focus(1)", "Next mode", show=False),
-        # TASK-32887: arrows as aliases for the bracket walk. Screen-level
-        # fallbacks only -- widgets that bind arrows for their own
-        # navigation (Select dropdowns, DataTables, inputs) take priority
-        # in Textual's key dispatch, so this never steals arrow behavior
-        # from a focused list; it gives chip focus the keys users try
-        # first when focus sits on non-arrow-consuming widgets (buttons,
-        # the rail). show=False: the footer advertises the combined form.
-        Binding("left", "lab_mode_focus(-1)", "Prev mode", show=False),
-        Binding("right", "lab_mode_focus(1)", "Next mode", show=False),
+        # WF6-04: arrows cycle the mode strip ONLY while focus sits inside
+        # `#lab-mode-strip`, so pressing Left/Right on body buttons or rail
+        # rows never hijacks focus up to the mode strip. `[` / `]` remain
+        # global outside text inputs.
+        Binding("left", "lab_mode_focus_arrow(-1)", "Prev mode", show=False),
+        Binding("right", "lab_mode_focus_arrow(1)", "Next mode", show=False),
     ]
 
     #: Rail collapse state for a first run only -- once the user toggles
@@ -135,6 +136,11 @@ class LabScreen(BaseAppScreen):
         """
         super().__init__(app_instance, screen_name, **kwargs)
         self.rail_layout: LabRailLayout = load_rail_layout(self.LAB_FIRST_RUN_RAILS)
+        #: Rails temporarily collapsed for narrow terminal widths without
+        #: mutating or persisting the user's ``rail_layout`` preference.
+        self._ephemeral_collapsed_rails: frozenset[str] = frozenset()
+        #: Rails the user explicitly reopened while narrow.
+        self._ephemeral_rail_overrides: set[str] = set()
         #: Ids this screen has already warned about missing, so a 2-second
         #: refresh timer logs a stale/unknown chip or row once rather than
         #: forever.
@@ -275,7 +281,7 @@ class LabScreen(BaseAppScreen):
         # per-mode property, and Speech's emoji rows need more cells than
         # Models' plain ones (see `.lab-mode-stts #lab-rail` in _lab.tcss).
         workbench = LabWorkbench(
-            rail_layout=self.rail_layout,
+            rail_layout=self._effective_rail_layout(),
             id="lab-workbench",
             classes=f"lab-mode-{self.screen_name}",
         )
@@ -356,6 +362,149 @@ class LabScreen(BaseAppScreen):
         self._last_header_state = None
         self._populate_regions()
         self.call_after_refresh(self._mount_lab_body)
+
+    def _focus_in_lab_mode_strip(self) -> bool:
+        """Return True when focus is currently inside ``#lab-mode-strip``."""
+        focused = self.focused
+        if focused is None:
+            return False
+        if getattr(focused, "id", None) in LAB_MODE_CHIP_IDS:
+            return True
+        try:
+            strip = self.query_one("#lab-mode-strip")
+        except QueryError:
+            return False
+        return strip in focused.ancestors_with_self
+
+    def action_lab_mode_focus_arrow(self, delta: int) -> None:
+        """Move mode-strip focus with arrow keys only when already on the strip.
+
+        Prevents pressing Left/Right on body or rail controls from ripping
+        focus up to the mode strip (WF6-04). Global ``[`` / ``]`` stay
+        available through :meth:`action_lab_mode_focus`.
+
+        Args:
+            delta: ``-1`` for the previous chip, ``1`` for the next.
+        """
+        if not self._focus_in_lab_mode_strip():
+            return
+        self.action_lab_mode_focus(delta)
+
+    def _lab_workbench_pane_targets(self) -> tuple[WorkbenchPaneTarget, ...]:
+        """Build ordered F6 pane focus targets for the visible Lab regions."""
+        targets: list[WorkbenchPaneTarget] = []
+        chain = list(self.focus_chain)
+
+        def _focusable_ids_in(region: Widget) -> tuple[str, ...]:
+            ids: list[str] = []
+            seen: set[str] = set()
+            for widget in chain:
+                widget_id = getattr(widget, "id", None)
+                if (
+                    widget_id
+                    and widget_id not in seen
+                    and not getattr(widget, "disabled", False)
+                    and region in widget.ancestors
+                ):
+                    seen.add(widget_id)
+                    ids.append(widget_id)
+            return tuple(ids)
+
+        try:
+            rail = self.query_one("#lab-rail")
+        except QueryError:
+            rail = None
+        if rail is not None:
+            active_rows = [
+                row.id
+                for row in rail.query(".lab-rail-row.is-active").results(Button)
+                if row.id and not row.disabled
+            ]
+            other_rows = [
+                row.id
+                for row in rail.query(".lab-rail-row").results(Button)
+                if row.id and not row.disabled and row.id not in active_rows
+            ]
+            rail_ids = tuple(
+                dict.fromkeys((*active_rows, *other_rows, *_focusable_ids_in(rail)))
+            )
+            targets.append(WorkbenchPaneTarget("lab-rail", rail_ids))
+        targets.append(WorkbenchPaneTarget("lab-rail-handle", ("lab-rail-open",)))
+
+        try:
+            body = self.query_one("#lab-body")
+        except QueryError:
+            body = None
+        if body is not None:
+            targets.append(WorkbenchPaneTarget("lab-body", _focusable_ids_in(body)))
+
+        try:
+            inspector = self.query_one("#lab-inspector")
+        except QueryError:
+            inspector = None
+        if inspector is not None:
+            inspector_ids = _focusable_ids_in(inspector)
+            non_collapse = tuple(
+                wid for wid in inspector_ids if wid != "lab-inspector-collapse"
+            )
+            ordered_inspector = tuple(
+                dict.fromkeys((*non_collapse, "lab-inspector-collapse", *inspector_ids))
+            )
+            targets.append(WorkbenchPaneTarget("lab-inspector", ordered_inspector))
+        targets.append(
+            WorkbenchPaneTarget("lab-inspector-handle", ("lab-inspector-open",))
+        )
+        return tuple(targets)
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle focus across visible Lab workbench panes via F6."""
+        target = focus_relative_workbench_pane(
+            self,
+            self._lab_workbench_pane_targets(),
+            direction=1,
+        )
+        if target is not None:
+            target.scroll_visible(animate=False)
+
+    def _focus_initial_lab_target_if_stranded(self) -> bool:
+        """Move focus off top nav/None onto the active Lab rail row or body."""
+        if not self.is_mounted or not self.is_active:
+            return False
+        focused = self.focused
+        focused_id = getattr(focused, "id", None) or ""
+        if focused is not None and not focused_id.startswith("nav-"):
+            return False
+        try:
+            rail = self.query_one("#lab-rail")
+        except QueryError:
+            rail = None
+        if rail is not None and rail.display:
+            for selector in (".lab-rail-row.is-active", ".lab-rail-row"):
+                for row in rail.query(selector).results(Button):
+                    if row.can_focus and not row.disabled and row.display:
+                        row.focus()
+                        return True
+        try:
+            body = self.query_one("#lab-body")
+        except QueryError:
+            body = None
+        if body is not None and body.display:
+            for widget in self.focus_chain:
+                if (
+                    body in widget.ancestors
+                    and widget.can_focus
+                    and not getattr(widget, "disabled", False)
+                ):
+                    widget.focus()
+                    return True
+        try:
+            rail_open = self.query_one("#lab-rail-open", Button)
+        except QueryError:
+            return False
+        if rail_open.display and not rail_open.disabled:
+            rail_open.focus()
+            return True
+        return False
 
     def action_lab_mode_focus(self, delta: int) -> None:
         """Move focus to an adjacent mode chip, wrapping at both ends.
@@ -441,6 +590,7 @@ class LabScreen(BaseAppScreen):
                 )
                 raise
         self.on_lab_body_ready()
+        self.call_after_refresh(self._focus_initial_lab_target_if_stranded)
 
     # -- status ----------------------------------------------------------
 
@@ -533,8 +683,45 @@ class LabScreen(BaseAppScreen):
         event.stop()
         self.toggle_lab_rail(LAB_RAIL_INSPECTOR)
 
+    def _effective_rail_layout(self) -> LabRailLayout:
+        """Return persisted rail state merged with ephemeral narrow collapses."""
+        collapsed = (
+            self.rail_layout.collapsed | self._ephemeral_collapsed_rails
+        ) - self._ephemeral_rail_overrides
+        return LabRailLayout(collapsed=collapsed)
+
+    def _apply_effective_rail_layout(self) -> None:
+        """Apply the effective rail layout to the mounted workbench in place."""
+        try:
+            self.query_one(LabWorkbench).apply_rail_layout(
+                self._effective_rail_layout()
+            )
+        except QueryError:
+            logger.warning("Lab workbench missing; rail layout not applied.")
+
+    def set_ephemeral_rail_collapsed(self, rail: str, collapsed: bool) -> None:
+        """Temporarily collapse or restore a rail without persisting to config.
+
+        Args:
+            rail: ``LAB_RAIL_LEFT`` or ``LAB_RAIL_INSPECTOR``.
+            collapsed: ``True`` to collapse ephemerally (unless the user
+                explicitly reopened it while narrow); ``False`` to clear
+                ephemeral collapse and restore persisted preference.
+        """
+        if collapsed:
+            if rail in self._ephemeral_rail_overrides:
+                return
+            updated = self._ephemeral_collapsed_rails | {rail}
+        else:
+            self._ephemeral_rail_overrides.discard(rail)
+            updated = self._ephemeral_collapsed_rails - {rail}
+        if updated == self._ephemeral_collapsed_rails:
+            return
+        self._ephemeral_collapsed_rails = updated
+        self._apply_effective_rail_layout()
+
     def toggle_lab_rail(self, rail: str) -> None:
-        """Collapse or expand one rail and persist the new state.
+        """Collapse or expand one rail and persist explicit user changes.
 
         Applies the new layout to the existing workbench in place via
         ``apply_rail_layout`` rather than ``self.refresh(recompose=True)``:
@@ -544,12 +731,32 @@ class LabScreen(BaseAppScreen):
         deferred ``_mount_lab_body()`` would never run again and the mode's
         entire content would vanish for the life of the screen.
 
+        When a rail was only ephemerally collapsed for a narrow terminal,
+        opening or re-collapsing it honors the user's action without mutating
+        the persisted ``rail_layout``.
+
         Args:
             rail: ``LAB_RAIL_LEFT`` or ``LAB_RAIL_INSPECTOR``.
         """
+        effective = self._effective_rail_layout()
+        if (
+            effective.is_collapsed(rail)
+            and rail in self._ephemeral_collapsed_rails
+            and not self.rail_layout.is_collapsed(rail)
+        ):
+            self._ephemeral_rail_overrides.add(rail)
+            self._apply_effective_rail_layout()
+            return
+        if (
+            not effective.is_collapsed(rail)
+            and rail in self._ephemeral_rail_overrides
+            and not self.rail_layout.is_collapsed(rail)
+        ):
+            self._ephemeral_rail_overrides.discard(rail)
+            self._apply_effective_rail_layout()
+            return
+        self._ephemeral_rail_overrides.discard(rail)
+        self._ephemeral_collapsed_rails = self._ephemeral_collapsed_rails - {rail}
         self.rail_layout = self.rail_layout.toggle(rail)
         save_rail_layout(self.rail_layout)
-        try:
-            self.query_one(LabWorkbench).apply_rail_layout(self.rail_layout)
-        except QueryError:
-            logger.warning("Lab workbench missing; rail toggle not applied.")
+        self._apply_effective_rail_layout()

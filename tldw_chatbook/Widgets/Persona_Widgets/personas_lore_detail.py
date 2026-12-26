@@ -95,15 +95,13 @@ class PersonasLoreDetailWidget(Vertical):
         height: 1fr;
         min-height: 0;
     }
-    PersonasLoreDetailWidget #personas-lore-entries-scroll {
+    PersonasLoreDetailWidget #personas-lore-entries-scroll,
+    PersonasLoreDetailWidget #personas-lore-settings-scroll {
         height: 1fr;
     }
     PersonasLoreDetailWidget #personas-lore-entries-table {
         min-height: 6;
         max-height: 12;
-    }
-    PersonasLoreDetailWidget .personas-lore-form-row {
-        height: auto;
     }
     PersonasLoreDetailWidget #personas-lore-entry-content,
     PersonasLoreDetailWidget #personas-lore-description {
@@ -115,6 +113,37 @@ class PersonasLoreDetailWidget(Vertical):
     PersonasLoreDetailWidget #personas-lore-attachments-table {
         height: auto;
         max-height: 8;
+    }
+    PersonasLoreDetailWidget .personas-work-form-row {
+        height: $ds-height-auto;
+        align-vertical: middle;
+    }
+    PersonasLoreDetailWidget .personas-work-form-label {
+        width: $ds-width-auto;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-form-control {
+        width: $ds-width-fill;
+        min-width: $ds-size-5;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-form-switch {
+        width: $ds-width-auto;
+        height: $ds-size-1;
+        border: none;
+        padding: $ds-space-0;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-form-btn {
+        width: $ds-width-auto;
+        min-width: $ds-size-0;
+        padding: $ds-space-0 $ds-space-1;
+        margin-right: $ds-space-1;
+    }
+    PersonasLoreDetailWidget .personas-work-field-label {
+        width: $ds-width-auto;
+        height: $ds-size-1;
+        color: $ds-text-muted;
     }
     """
 
@@ -142,95 +171,182 @@ class PersonasLoreDetailWidget(Vertical):
             with TabPane("Entries", id="personas-lore-tab-entries"):
                 with VerticalScroll(id="personas-lore-entries-scroll"):
                     yield DataTable(id="personas-lore-entries-table", cursor_type="row")
-                    with Horizontal(classes="personas-lore-form-row"):
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Keys",
+                            classes="personas-work-form-label",
+                            markup=False,
+                        )
                         yield Input(
                             placeholder="Keys (comma-separated)",
                             id="personas-lore-entry-keys",
+                            classes="personas-work-form-control",
                         )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
                         yield Select(
                             [(label, value) for value, label in POSITIONS],
                             id="personas-lore-entry-position",
                             value="before_char",
                             allow_blank=False,
+                            classes="personas-work-form-control",
+                        )
+                        yield Static(
+                            "Pri",
+                            classes="personas-work-form-label",
+                            markup=False,
                         )
                         yield Input(
                             placeholder="Priority",
                             id="personas-lore-entry-priority",
                             value="0",
+                            classes="personas-work-form-control",
+                        )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Enabled",
+                            classes="personas-work-form-label",
+                            markup=False,
                         )
                         yield Switch(
                             value=True,
                             id="personas-lore-entry-enabled",
+                            classes="personas-work-form-switch",
                             tooltip="Entry enabled",
                         )
-                    with Horizontal(classes="personas-lore-form-row"):
-                        yield Static("Case-sensitive", markup=False)
-                        yield Switch(
-                            value=False, id="personas-lore-entry-case-sensitive"
+                        yield Static(
+                            "Selective",
+                            classes="personas-work-form-label",
+                            markup=False,
                         )
-                        yield Static("Selective", markup=False)
-                        yield Switch(value=False, id="personas-lore-entry-selective")
-                    with Horizontal(classes="personas-lore-form-row"):
-                        yield Static("Regex", markup=False)
-                        yield Switch(value=False, id="personas-lore-entry-regex")
+                        yield Switch(
+                            value=False,
+                            id="personas-lore-entry-selective",
+                            classes="personas-work-form-switch",
+                        )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Case-sensitive",
+                            classes="personas-work-form-label",
+                            markup=False,
+                        )
+                        yield Switch(
+                            value=False,
+                            id="personas-lore-entry-case-sensitive",
+                            classes="personas-work-form-switch",
+                        )
+                        yield Static(
+                            "Regex",
+                            classes="personas-work-form-label",
+                            markup=False,
+                        )
+                        yield Switch(
+                            value=False,
+                            id="personas-lore-entry-regex",
+                            classes="personas-work-form-switch",
+                        )
                     yield Input(
                         placeholder="Secondary keys (comma-separated)",
                         id="personas-lore-entry-secondary-keys",
                     )
+                    yield Static(
+                        "Content",
+                        classes="personas-lore-field-label personas-work-field-label",
+                        markup=False,
+                    )
                     yield TextArea(id="personas-lore-entry-content")
-                    with Horizontal(classes="personas-lore-form-row"):
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
                         yield Button(
                             "Add",
                             id="personas-lore-entry-add",
-                            classes="console-action-secondary",
+                            classes="console-action-secondary personas-work-form-btn",
                         )
                         yield Button(
                             "Update",
                             id="personas-lore-entry-update",
-                            classes="console-action-secondary",
+                            classes="console-action-secondary personas-work-form-btn",
                         )
                         yield Button(
                             "Delete",
                             id="personas-lore-entry-delete",
-                            classes="console-action-secondary",
+                            classes="console-action-secondary personas-work-form-btn",
                         )
                         yield Button(
                             "Move up",
                             id="personas-lore-entry-move-up",
-                            classes="console-action-secondary",
+                            classes="console-action-secondary personas-work-form-btn",
                         )
                         yield Button(
                             "Move down",
                             id="personas-lore-entry-move-down",
-                            classes="console-action-secondary",
+                            classes="console-action-secondary personas-work-form-btn",
                         )
             with TabPane("Settings", id="personas-lore-tab-settings"):
-                yield Input(placeholder="Name", id="personas-lore-name")
-                yield TextArea(id="personas-lore-description")
-                yield Input(
-                    placeholder="Scan depth", id="personas-lore-scan-depth", value="3"
-                )
-                yield Input(
-                    placeholder="Token budget",
-                    id="personas-lore-token-budget",
-                    value="500",
-                )
-                with Horizontal(classes="personas-lore-form-row"):
-                    yield Static("Recursive scanning", markup=False)
-                    yield Switch(value=False, id="personas-lore-recursive")
-                with Horizontal(classes="personas-lore-form-row"):
-                    yield Static("Enabled", markup=False)
-                    yield Switch(value=True, id="personas-lore-enabled")
-                yield Button(
-                    "Save settings",
-                    id="personas-lore-settings-save",
-                    classes="console-action-secondary",
-                )
-                yield Button(
-                    "Export",
-                    id="personas-lore-export",
-                    classes="console-action-secondary",
-                )
+                with VerticalScroll(id="personas-lore-settings-scroll"):
+                    yield Static(
+                        "Name",
+                        classes="personas-lore-field-label personas-work-field-label",
+                        markup=False,
+                    )
+                    yield Input(placeholder="Name", id="personas-lore-name")
+                    yield Static(
+                        "Description",
+                        classes="personas-lore-field-label personas-work-field-label",
+                        markup=False,
+                    )
+                    yield TextArea(id="personas-lore-description")
+                    yield Static(
+                        "Scan depth",
+                        classes="personas-lore-field-label personas-work-field-label",
+                        markup=False,
+                    )
+                    yield Input(
+                        placeholder="Scan depth",
+                        id="personas-lore-scan-depth",
+                        value="3",
+                    )
+                    yield Static(
+                        "Token budget",
+                        classes="personas-lore-field-label personas-work-field-label",
+                        markup=False,
+                    )
+                    yield Input(
+                        placeholder="Token budget",
+                        id="personas-lore-token-budget",
+                        value="500",
+                    )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Recursive scanning",
+                            classes="personas-work-form-label",
+                            markup=False,
+                        )
+                        yield Switch(
+                            value=False,
+                            id="personas-lore-recursive",
+                            classes="personas-work-form-switch",
+                        )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Static(
+                            "Enabled",
+                            classes="personas-work-form-label",
+                            markup=False,
+                        )
+                        yield Switch(
+                            value=True,
+                            id="personas-lore-enabled",
+                            classes="personas-work-form-switch",
+                        )
+                    with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
+                        yield Button(
+                            "Save settings",
+                            id="personas-lore-settings-save",
+                            classes="console-action-secondary personas-work-form-btn",
+                        )
+                        yield Button(
+                            "Export",
+                            id="personas-lore-export",
+                            classes="console-action-secondary personas-work-form-btn",
+                        )
             with TabPane("Attachments", id="personas-lore-tab-attachments"):
                 yield Static(
                     "Not attached to any conversation yet.",
@@ -238,16 +354,16 @@ class PersonasLoreDetailWidget(Vertical):
                     markup=False,
                 )
                 yield DataTable(id="personas-lore-attachments-table", cursor_type="row")
-                with Horizontal(classes="personas-lore-form-row"):
+                with Horizontal(classes="personas-lore-form-row personas-work-form-row"):
                     yield Button(
                         "Attach to conversation…",
                         id="personas-lore-attach-add",
-                        classes="console-action-secondary",
+                        classes="console-action-secondary personas-work-form-btn",
                     )
                     yield Button(
                         "Detach",
                         id="personas-lore-attach-detach",
-                        classes="console-action-secondary",
+                        classes="console-action-secondary personas-work-form-btn",
                     )
         yield Static("", id="personas-lore-status", markup=False)
 

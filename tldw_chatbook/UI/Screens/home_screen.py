@@ -12,6 +12,7 @@ from rich.markup import escape as escape_markup
 from textual import on, work
 from textual.app import ComposeResult
 from textual.containers import Container, Horizontal
+from textual.css.query import NoMatches, QueryError
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_session_settings import (
@@ -19,6 +20,10 @@ from tldw_chatbook.Chat.console_session_settings import (
     build_default_console_session_settings,
 )
 from tldw_chatbook.Chat.provider_test_evidence import shared_connection_evidence
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 from tldw_chatbook.config import (
     get_cli_setting,
     load_settings,
@@ -435,6 +440,56 @@ class HomeScreen(BaseAppScreen):
     def on_resize(self, _event: Any = None) -> None:
         """Keep the main region's horizontal/stacked layout synced to width."""
         self._sync_home_responsive_layout()
+
+    def _preferred_ids_in_pane(
+        self, container_selector: str, selectors: Sequence[str]
+    ) -> tuple[str, ...]:
+        """Collect focusable widget IDs matching ``selectors`` inside ``container_selector``."""
+        try:
+            container = self.query_one(container_selector)
+        except (NoMatches, QueryError):
+            return ()
+        ids: list[str] = []
+        for selector in selectors:
+            for candidate in container.query(selector):
+                cid = getattr(candidate, "id", None)
+                if cid and cid not in ids:
+                    ids.append(cid)
+        return tuple(ids)
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across Home panes: rail -> canvas -> kanban -> calendar."""
+        targets = (
+            WorkbenchPaneTarget(
+                "home-rail",
+                self._preferred_ids_in_pane(
+                    "#home-rail",
+                    ("Button.home-rail-row-selected", "Button.home-rail-row", "Button"),
+                ),
+            ),
+            WorkbenchPaneTarget(
+                "home-canvas",
+                (
+                    HOME_PRIMARY_ACTION_ID,
+                    *self._preferred_ids_in_pane(
+                        "#home-canvas", ("Button.home-canvas-action",)
+                    ),
+                ),
+            ),
+            WorkbenchPaneTarget(
+                "home-kanban-widget",
+                (
+                    "home-kanban-card-0",
+                    "home-kanban-open-board",
+                    "home-kanban-configure",
+                ),
+            ),
+            WorkbenchPaneTarget(
+                "home-calendar-upcoming",
+                ("home-calendar-row-0", "home-calendar-open-btn"),
+            ),
+        )
+        focus_relative_workbench_pane(self, targets, direction=1)
 
     def _sync_home_responsive_layout(self) -> None:
         """Toggle ``.home-main-stacked`` when viewport width is below 110 cols."""

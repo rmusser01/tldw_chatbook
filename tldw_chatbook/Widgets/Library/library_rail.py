@@ -1025,9 +1025,9 @@ class LibraryRail(PostRecomposeCallback, RecomposeCaptureGuard, Vertical):
         heading_row.add_class("h-1")
         heading_row.styles.min_height = 1
         with heading_row:
-            heading = Static("Navigation", id="library-rail-heading-label")
+            heading = Static("Library", id="library-rail-heading-label")
             # TASK-34000.32 S-16 (AC#8): an ellipsized label names its full text.
-            heading.tooltip = "Navigation"
+            heading.tooltip = "Library navigation"
             heading.add_class("h-1")
             heading.add_class("w-fill")
             yield heading

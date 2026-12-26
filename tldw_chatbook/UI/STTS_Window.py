@@ -103,9 +103,6 @@ from tldw_chatbook.Widgets.enhanced_file_picker import (
     EnhancedFileSave as FileSave,
 )
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
-from tldw_chatbook.UI.Dictation_Window_Improved import (
-    ImprovedDictationWindow as DictationWindow,
-)
 # Note: Not using form_components due to generator/widget incompatibility
 
 
@@ -264,6 +261,11 @@ class AudioBookGenerationWidget(Widget):
     .audiobook-container {
         padding: 1;
         height: 100%;
+    }
+
+    #content-preview {
+        height: 6;
+        min-height: 4;
     }
     
     .chapter-list {
@@ -2076,12 +2078,16 @@ class STTSWindow(Container):
         elif new_view == "voice-cloning":
             from tldw_chatbook.UI.Voice_Cloning_Window import VoiceCloningWindow
 
-            await content_container.mount(VoiceCloningWindow())
+            await content_container.mount(VoiceCloningWindow(embedded=True))
         elif new_view == "effects":
             await content_container.mount(SpeechEffectsPane(id="speech-effects-pane"))
         elif new_view == "audiobook":
             await content_container.mount(AudioBookGenerationWidget())
         elif new_view == "dictation":
+            from tldw_chatbook.UI.Dictation_Window_Improved import (
+                ImprovedDictationWindow as DictationWindow,
+            )
+
             await content_container.mount(DictationWindow())
 
         if new_view == "playground":

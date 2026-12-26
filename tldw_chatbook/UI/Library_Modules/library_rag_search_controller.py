@@ -392,6 +392,7 @@ from ...Widgets.Library.library_search_rag_panel import (
     LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
     LibraryRagLandingButton,
     library_rag_rail_ask_prompt_text,
+    library_rag_retrieval_shows_settings_action,
     library_rag_select_evidence_label,
     library_rag_use_in_console_button,
 )
@@ -1485,7 +1486,7 @@ class LibraryRagSearchController:
 
     async def _select_library_rag_result_by_index(
         self, result_index: int | None
-    ) -> None:
+    ) -> bool:
         """Shared select-evidence implementation (Task 12).
 
         Used by the "Select evidence" button handler above AND by the
@@ -1504,8 +1505,8 @@ class LibraryRagSearchController:
         row actually shown at that card.
         """
         rows = self._library_rag_panel_state().results
-        if result_index is None or result_index >= len(rows):
-            return
+        if result_index is None or not (0 <= result_index < len(rows)):
+            return False
         self._library_rag_selected_result_id = rows[result_index].result_id
         # TASK-34000.34 L-17 (AC#4): show the selection in place. The full
         # refresh remounted every card, so focus fell off the pressed control
@@ -1513,8 +1514,9 @@ class LibraryRagSearchController:
         # next Enter flipped that source. It stays only as the fallback for a
         # mounted card set that no longer matches the results.
         if await self._apply_library_rag_selection_in_place():
-            return
+            return True
         await self._refresh_search_rag_panel_state_widgets()
+        return True
 
     async def _apply_library_rag_selection_in_place(self) -> bool:
         """Update the evidence cards for a new selection without remounting them.
@@ -1674,25 +1676,27 @@ class LibraryRagSearchController:
         """Stage selected evidence from the center results lane."""
         self._use_library_rag_result_in_console(event)
 
-    async def action_library_rag_use_in_console(self) -> None:
-        """Keyboard shortcut for staging selected Search/RAG evidence in Console.
+    @on(Button.Pressed, ".library-rag-result-use-console")
+    async def use_library_rag_result_row_in_console(
+        self,
+        event: Button.Pressed,
+    ) -> None:
+        """Select and stage a result row directly in Console (WF3-05)."""
+        event.stop()
+        index = self._trailing_index(event.button.id)
+        if index is None:
+            return
+        if not await self._select_library_rag_result_by_index(index):
+            return
+        self._stage_library_rag_result_in_console()
 
-        Task 12/RAG-36 focused-card fast path: when a `.library-rag-result-
-        card` currently holds keyboard focus, `u` selects THAT evidence
-        (same as Enter would) and then stages it, in one keystroke --
-        instead of requiring the user to Tab to the card, press Enter to
-        select, then press `u` to stage. This does not change `u`'s
-        meaning when no card is focused (still stages whatever evidence
-        was already selected, unchanged from before this task); it only
-        adds a shortcut for the case where the user is looking straight at
-        the evidence they want staged but hasn't explicitly selected it
-        yet -- the same "act on what's focused" idiom Enter/`o` use.
-        """
+    async def action_library_rag_use_in_console(self) -> None:
+        """Keyboard shortcut for staging Search/RAG evidence in Console (Task 12/RAG-36)."""
         if self._library_selected_row_id != LIBRARY_ROW_BROWSE_SEARCH:
             return
         index = self._focused_library_rag_result_card_index()
-        if index is not None:
-            await self._select_library_rag_result_by_index(index)
+        if index is not None and not await self._select_library_rag_result_by_index(index):
+            return
         self._stage_library_rag_result_in_console()
 
     def _use_library_rag_result_in_console(self, event: Button.Pressed) -> None:
@@ -2277,18 +2281,14 @@ class LibraryRagSearchController:
         notice_text = library_rag_retrieval_notice_text(panel_state)
         notice.update(notice_text)
         notice.display = bool(notice_text)
+        for btn in owner.query("#library-rag-open-rag-settings"):
+            btn.display = library_rag_retrieval_shows_settings_action(panel_state)
 
     async def _refresh_library_rag_query_status_widgets(
         self,
         panel_state: LibraryRagPanelState,
     ) -> None:
-        """Sync the Run button and the query region's conditional status block.
-
-        Keep the always-present quiet line mounted: snapshot sync can run
-        during the conditional callout's awaited remove/mount below. Both
-        paths write the disclosure and gate together, before yielding, so
-        this refresh cannot overwrite a newer snapshot's pair (task-2530).
-        """
+        """Sync the Run button and the query region's conditional status block."""
         owner = getattr(self, "_active_rag_refresh_panel", None) or self
         query_controls = owner.query_one("#library-rag-query-controls", Vertical)
         query_controls.set_class(
@@ -2302,7 +2302,6 @@ class LibraryRagSearchController:
         for widget_id in (
             "library-rag-query-blocked-callout",
             "library-rag-query-recovery",
-            # Remove the blocked callout's action too (task-32236).
             "library-rag-open-provider-settings",
         ):
             for widget in list(query_controls.query(f"#{widget_id}")):
@@ -2310,6 +2309,7 @@ class LibraryRagSearchController:
         kept = {
             "library-rag-query-quiet-line",
             "library-rag-retrieval-notice",
+            "library-rag-open-rag-settings",
             LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
         }
         callouts = [

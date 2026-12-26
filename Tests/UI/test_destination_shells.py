@@ -2743,8 +2743,9 @@ async def test_tools_hub_labels_server_first_workbench_columns(request):
 
         purpose = pane.query_one("#tools-hub-purpose", Static)
         assert (
-            "What your agents can use, what asks first, and what they did — "
-            "most people never need to change anything here." in _static_text(purpose)
+            "What agents can use, what asks first, what they did · "
+            "Full agent tools: Off (Servers ▸ built-in ▸ Tool gates)."
+            in _static_text(purpose)
         )
 
 

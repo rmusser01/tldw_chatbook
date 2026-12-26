@@ -323,7 +323,8 @@
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
-.library-rag-result-action {
+.library-rag-result-action,
+.library-rag-result-use-console {
     width: auto;
     min-width: $ds-size-16;
     height: $ds-size-1;

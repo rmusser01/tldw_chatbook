@@ -57,6 +57,11 @@ from tldw_chatbook.Library.library_shell_state import (
     library_selection_count_line,
 )
 from tldw_chatbook.Widgets.Library.library_rail import LibraryRailSearchInput
+from tldw_chatbook.UI.Library_Modules.library_ux_helpers import (
+    build_notes_transfer_action_specs,
+    focus_initial_notes_subcanvas,
+    sync_mounted_notes_subcanvas,
+)
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
     PostRecomposeCallback,
     library_row_button,
@@ -2411,6 +2416,13 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             self.preserve_same_id_focus_after_recompose()
             self.refresh(recompose=True)
 
+    def clear_filter_draft(self) -> None:
+        """Clear any unsubmitted filter draft and sync the mounted input value."""
+        self._filter_draft = None
+        for box in self.query("#library-notes-filter").results(Input):
+            box.value = self.filter_value
+            box._library_applied_filter = self.filter_value
+
     def sync_state(
         self,
         *,
@@ -2526,45 +2538,19 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         if previous_mode != mode:
             self.remove_class(f"library-notes-mode-{previous_mode}")
             self.add_class(f"library-notes-mode-{mode}")
-        import_canvases = self.query("#library-note-import-canvas")
-        if (
-            previous_mode == mode == "import"
-            and import_snapshot is not None
-            and import_canvases
-        ):
-            try:
-                self.query_one(f"#{self.authority_id}", Static).update(
-                    self._authority_copy()
-                )
-            except NoMatches:
-                pass
-            child = import_canvases.first(LibraryNoteImportCanvas)
-            child.compact = compact
-            callback = self._post_recompose_callback
-            self._post_recompose_callback = None
-            child.queue_after_recompose(callback)
-            child.sync_state(import_snapshot)
-            if not getattr(child, "_recompose_required", False):
-                child.queue_after_recompose(None)
-                if callback is not None:
-                    self.call_after_refresh(callback)
-            return
-        lasting_canvases = self.query("#library-notes-lasting-add-canvas")
-        if (
-            previous_mode == mode == "lasting_add"
-            and lasting_sync_snapshot is not None
-            and lasting_canvases
-        ):
-            try:
-                self.query_one(f"#{self.authority_id}", Static).update(
-                    self._authority_copy()
-                )
-            except NoMatches:
-                pass
-            lasting_canvases.first(LibraryNotesAddFromFilesCanvas).sync_state(
-                lasting_sync_snapshot
-            )
-            return
+        if previous_mode == mode:
+            if mode == "import" and sync_mounted_notes_subcanvas(
+                self, "#library-note-import-canvas", LibraryNoteImportCanvas, import_snapshot, compact=compact
+            ):
+                return
+            if mode == "lasting_add" and sync_mounted_notes_subcanvas(
+                self, "#library-notes-lasting-add-canvas", LibraryNotesAddFromFilesCanvas, lasting_sync_snapshot
+            ):
+                return
+            if mode == "lasting_roots" and sync_mounted_notes_subcanvas(
+                self, "#library-notes-lasting-roots-canvas", LibraryNotesSyncRootsCanvas, lasting_sync_snapshot
+            ):
+                return
         if previous_mode == mode and self.editor_has_focus():
             # task-32062: a Notes refresh (a save landing, the first note
             # reaching the list, an evidence-driven reload) recomposed the
@@ -2979,35 +2965,27 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                         ),
                         active_value=self.sort_mode,
                     )
-                import_label = (
-                    self.import_snapshot.reopen_label
-                    or ("View import" if self.import_snapshot.phase == "importing" else "")
-                    if self.import_snapshot is not None
-                    else ""
+                export_empty, transfer_specs = build_notes_transfer_action_specs(
+                    list_state,
+                    self.import_snapshot,
+                    rendered_count=rendered_count,
+                    filter_value=self.filter_value,
+                    tree_rows_loading=self._tree_rows_loading(),
+                    running_tooltip=running_tooltip,
                 )
                 transfer_actions = (Vertical if stacked else Horizontal)(
                     id="library-notes-transfer-actions", classes="ds-toolbar"
                 )
                 transfer_actions.add_class("h-auto")
                 with transfer_actions:
-                    for label, button_id in (
-                        ("Add from files…", "library-notes-add-from-files"),
-                        ("Export", "library-notes-export"),
-                    ):
-                        view_import = (
-                            button_id == "library-notes-add-from-files"
-                            and bool(import_label)
-                        )
-                        disabled = list_state.operation_running and not view_import
+                    for label, button_id, disabled, tooltip in transfer_specs:
                         yield Button(
-                            library_disabled_action_label(
-                                import_label if view_import else label, disabled
-                            ),
+                            label,
                             id=button_id,
                             classes="library-canvas-action",
                             compact=True,
                             disabled=disabled,
-                            tooltip=running_tooltip if disabled else None,
+                            tooltip=tooltip,
                         )
                     if self.lasting_sync_snapshot is not None and (
                         self.lasting_sync_snapshot.roots
@@ -3028,6 +3006,15 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                             compact=True,
                             disabled=list_state.operation_running,
                         )
+                if export_empty and not list_state.operation_running and not self.compact:
+                    yield Static(
+                        library_disabled_reason_line(
+                            "Export", "create or import a note first"
+                        ),
+                        id="library-notes-export-disabled-reason",
+                        classes="library-disabled-reason",
+                        markup=False,
+                    )
             if self.tree_projection is not None:
                 yield from self._compose_tree_actions(
                     operation_running=list_state.operation_running
@@ -4460,17 +4447,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         """Apply initial visibility after the stable editor subtree mounts."""
         self._children_ready = True
         self._apply_post_compose_state()
-        if self.mode == "lasting_add":
-            # Children are mounted; establish the action before the first frame
-            # instead of leaving Textual's default focus on the scroll body.
-            self._focus_initial_lasting_sync_control()
-
-    def _focus_initial_lasting_sync_control(self) -> None:
-        """Focus the safe first control once, after the wrapper initially mounts."""
-
-        canvases = self.query("#library-notes-lasting-add-canvas")
-        if canvases:
-            canvases.first(LibraryNotesAddFromFilesCanvas).focus_first_safe_control()
+        focus_initial_notes_subcanvas(self, self.mode)
 
     def _apply_post_compose_state(self) -> None:
         """Post-compose wiring shared by ``on_mount`` and ``_after_recompose``.

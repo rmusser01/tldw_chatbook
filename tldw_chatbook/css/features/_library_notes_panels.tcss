@@ -87,6 +87,33 @@
     background: $surface-darken-1;
 }
 
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-summary,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-scope,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-group-heading,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-run {
+    display: none;
+}
+
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row.library-notes-has-open-comparison {
+    display: block;
+    margin: $ds-space-0;
+}
+
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row.library-notes-has-open-comparison > .library-notes-sync-review-line,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row.library-notes-has-open-comparison > .library-notes-sync-conflict-title {
+    display: none;
+}
+
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-comparison {
+    margin: $ds-space-0;
+}
+
+#library-shell-grid.library-notes-compact .library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-comparison-diff {
+    min-height: $ds-size-6;
+    max-height: $ds-size-9;
+}
+
 .notes-sync-conflict-view,
 .library-notes-sync-attention-actions > .notes-sync-conflict-choice {
     width: $ds-width-full;

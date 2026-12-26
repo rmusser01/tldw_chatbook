@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from typing import TYPE_CHECKING, Any, get_args
 from uuid import uuid4
 
@@ -53,6 +54,71 @@ class HooksSettingsPanel(Vertical):
         self.snapshot = snapshot
         self.selected = 0
         self._display: dict[str, object] = {}
+        self._pending_focus_ids: tuple[str, ...] = ()
+        self._confirm_remove_index: int | None = None
+
+    async def recompose(self) -> None:
+        await super().recompose()
+        self._apply_pending_focus()
+
+    def restore_focus(self, *widget_ids: str) -> None:
+        """Schedule focus restoration onto the first enabled control in widget_ids."""
+        self._pending_focus_ids = tuple(widget_ids)
+        if self.is_mounted and not self.disabled:
+            self.call_after_refresh(self._apply_pending_focus)
+
+    def _apply_pending_focus(self) -> None:
+        target_ids = self._pending_focus_ids
+        if (
+            not target_ids
+            or not self.is_mounted
+            or self.disabled
+            or self._recompose_required
+            or self.app.screen is not self.screen
+        ):
+            return
+        self._pending_focus_ids = ()
+        for target_id in target_ids:
+            matches = self.query(f"#{target_id}")
+            if matches and not matches.first().disabled and matches.first().focusable:
+                target = matches.first()
+                self.screen.set_focus(target)
+                target.scroll_visible(animate=False)
+                return
+
+    def show_save_error(
+        self, status_message: str, validation_message: str | None = None
+    ) -> None:
+        """Render save/validation feedback inline inside the Hooks panel."""
+        if not self.is_mounted:
+            return
+        for status in self.query("#settings-hooks-status").results(Static):
+            status.update(status_message)
+        if validation_message is not None:
+            for validation in self.query("#settings-hooks-validation").results(Static):
+                validation.update(validation_message)
+                validation.scroll_visible(animate=False)
+
+    def restore_focus_after_save(self, focused: object) -> None:
+        """Keep keyboard focus inside the Hooks panel when save finishes."""
+        focused_id = getattr(focused, "id", None) or ""
+        if focused_id == "settings-category-list":
+            return
+        ancestors = getattr(focused, "ancestors", ()) if focused is not None else ()
+        if focused is None or focused_id.startswith("nav-") or self not in ancestors:
+            self.restore_focus(
+                "settings-hooks-list",
+                "settings-hooks-save",
+                "settings-hooks-add",
+                "settings-hooks-review",
+            )
+
+    def _disarm_remove_confirmation(self) -> None:
+        if self._confirm_remove_index is None:
+            return
+        self._confirm_remove_index = None
+        for button in self.query("#settings-hooks-remove").results(Button):
+            button.label = "Remove selected"
 
     def on_mount(self) -> None:
         self.post_message(self.Requested("load"))
@@ -64,6 +130,7 @@ class HooksSettingsPanel(Vertical):
     def load(self, snapshot: HookReviewSnapshot, *, reset: bool = False) -> None:
         if not reset and "section" in self.draft.values and self.snapshot == snapshot:
             return
+        self._confirm_remove_index = None
         self.snapshot = snapshot
         if reset or not self.draft.is_dirty or "section" not in self.draft.values:
             section = (
@@ -183,7 +250,9 @@ class HooksSettingsPanel(Vertical):
                 "Add hook", id="settings-hooks-add", classes="settings-hooks-action"
             )
             yield Button(
-                "Remove selected",
+                "Confirm remove"
+                if self._confirm_remove_index == self.selected and self._rows()
+                else "Remove selected",
                 id="settings-hooks-remove",
                 disabled=not self._rows(),
                 classes="settings-hooks-action",
@@ -213,20 +282,23 @@ class HooksSettingsPanel(Vertical):
                 if self.snapshot and unchanged
                 else "Unsaved"
             )
+            raw_name = raw.get("name") if isinstance(raw, dict) else None
+            name = raw_name.strip() if isinstance(raw_name, str) else ""
             label = (
-                raw.get("name") or raw.get("event", "Invalid")
+                name or raw.get("event", "Invalid")
                 if isinstance(raw, dict)
                 else "Invalid entry"
             )
             if (
                 inventory.rows[index].spec
                 and isinstance(raw, dict)
-                and not raw.get("name")
+                and not name
             ):
                 label += " · " + raw["command"][0].rsplit("/", 1)[-1]
             issue = inventory.rows[index].error
+            safe_label = re.sub(r"[\x00-\x1f\x7f]+", " ", str(label))
             labels.append(
-                f"{index + 1}. {json.dumps(str(label), ensure_ascii=True)} · {state}{' · Invalid' if issue else ''}"
+                f"{index + 1}. {safe_label} · {state}{' · Invalid' if issue else ''}"
             )
         self.selected = min(self.selected, max(0, len(rows) - 1))
         options = OptionList(*labels, id="settings-hooks-list", markup=False)
@@ -248,6 +320,7 @@ class HooksSettingsPanel(Vertical):
             )
             return
         self._display = {
+            "name": str(raw.get("name", "")) if isinstance(raw.get("name"), str) else "",
             "event": str(raw.get("event", "")),
             "command": json.dumps(raw.get("command", []), ensure_ascii=True, indent=2),
             "matcher": str(raw.get("matcher", "")),
@@ -260,6 +333,13 @@ class HooksSettingsPanel(Vertical):
                 "Enable hook",
                 value=self._display["enabled"],
                 id="settings-hooks-row-enabled",
+            )
+            yield Static("Name · optional label", classes="settings-hooks-copy")
+            yield Input(
+                str(self._display["name"]),
+                placeholder="Optional display name",
+                id="settings-hooks-name",
+                classes="settings-hooks-field",
             )
             options = [(event, event) for event in sorted(HOOK_EVENTS)]
             if self._display["event"] not in HOOK_EVENTS:
@@ -308,6 +388,7 @@ class HooksSettingsPanel(Vertical):
         ):
             return None
         return {
+            "name": self.query_one("#settings-hooks-name", Input).value,
             "event": self.query_one("#settings-hooks-event", Select).value,
             "command": self.query_one("#settings-hooks-command", TextArea).text,
             "matcher": self.query_one("#settings-hooks-matcher", Input).value,
@@ -349,6 +430,8 @@ class HooksSettingsPanel(Vertical):
                 except ValueError:
                     raw[key] = value
             elif key == "matcher" and value == "":
+                raw.pop(key, None)
+            elif key == "name" and str(value).strip() == "":
                 raw.pop(key, None)
             else:
                 raw[key] = value
@@ -415,7 +498,9 @@ class HooksSettingsPanel(Vertical):
     def select_row(self, event: OptionList.OptionSelected) -> None:
         event.stop()
         self.capture()
+        self._disarm_remove_confirmation()
         self.selected = event.option_index
+        self._pending_focus_ids = ("settings-hooks-list",)
         self.refresh(recompose=True)
 
     @on(Checkbox.Changed)
@@ -424,6 +509,7 @@ class HooksSettingsPanel(Vertical):
     @on(TextArea.Changed)
     def edited(self, event: Message) -> None:
         event.stop()
+        self._disarm_remove_confirmation()
         if (
             getattr(getattr(event, "control", None), "id", None)
             == "settings-hooks-enabled"
@@ -442,6 +528,7 @@ class HooksSettingsPanel(Vertical):
             self.capture()
             section = self.section
             if action == "add":
+                self._disarm_remove_confirmation()
                 section.setdefault("hook", []).append(
                     {
                         "id": str(uuid4()),
@@ -453,11 +540,36 @@ class HooksSettingsPanel(Vertical):
                 )
                 self.draft.values["origins"].append(None)
                 self.selected = len(self._rows()) - 1
-            elif self._rows():
+                self._pending_focus_ids = ("settings-hooks-event", "settings-hooks-list")
+                self.refresh(recompose=True)
+                self.post_message(self.Requested("edited"))
+                return
+            if self._rows():
+                origins = self.draft.values.get("origins", [])
+                is_saved = (
+                    self.selected < len(origins)
+                    and origins[self.selected] is not None
+                )
+                if is_saved and self._confirm_remove_index != self.selected:
+                    self._confirm_remove_index = self.selected
+                    event.button.label = "Confirm remove"
+                    for status in self.query("#settings-hooks-status").results(Static):
+                        status.update(
+                            "Press Confirm remove again to stage removing this saved hook (applied on Save)."
+                        )
+                    self.screen.set_focus(event.button)
+                    return
+                self._confirm_remove_index = None
                 self._rows().pop(self.selected)
                 self.draft.values["origins"].pop(self.selected)
                 self.selected = min(self.selected, max(0, len(self._rows()) - 1))
+                self._pending_focus_ids = (
+                    ("settings-hooks-list", "settings-hooks-add")
+                    if self._rows()
+                    else ("settings-hooks-add", "settings-hooks-review")
+                )
             self.refresh(recompose=True)
             self.post_message(self.Requested("edited"))
         else:
+            self._disarm_remove_confirmation()
             self.post_message(self.Requested(action))

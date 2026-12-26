@@ -570,7 +570,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("5", "switch_section('notifications')", "Notifications"),
         ("6", "switch_section('artifacts')", "Briefings"),
         ("7", "switch_section('overview')", "Overview"),
-        ("question", "show_help", "Help"),
+        ("question_mark", "show_help", "Help"),
         ("n", "new_source", "New source"),
         # Round 2, O3: the label names BOTH verbs because the key performs
         # both. On a source/run/rule it deletes, after a confirmation dialog;
@@ -609,6 +609,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         ("left_square_bracket", "toggle_left_rail", "Navigation"),
         ("right_square_bracket", "toggle_right_rail", "Inspector"),
     ]
+
+    WATCHLISTS_SHORTCUTS = (("1-7", "sections"), ("n", "new"), ("/", "search"), ("c", "check"), ("?", "help"))
 
     active_section = reactive("items")
     runtime_backend = reactive("local")
@@ -1242,6 +1244,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         # future caller) still gets the persistence reconciliation pass
         # `_apply_layout` performs for anything that genuinely did change.
         self._rendered_section = self.active_section
+        self._register_baseline_footer_shortcuts()
         self._recompute_effective_layout(cause="initial")
         # TASK-34967 (review revert): the revisit-TTL gate shipped here
         # stranded fresh screen instances in a permanent loading state --
@@ -5293,9 +5296,13 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if region := self._widget_region(event.widget):
             self.focused_region = region
 
+    def _register_baseline_footer_shortcuts(self) -> None:
+        self.register_footer_shortcuts(source="watchlists", shortcuts=self.WATCHLISTS_SHORTCUTS)
+
     @on(events.DescendantBlur, "#sources-table")
     def _clear_selection_hints(self) -> None:
         self.clear_footer_shortcuts(source="sources-table")
+        self._register_baseline_footer_shortcuts()
 
     def watch_active_section(self) -> None:
         self._item_detail_generation += 1
@@ -5314,16 +5321,12 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                     # recovery for a management tab.
                     self._refresh_local_wc_snapshot()
                     self._load_tree_data()
-                    self.set_timer(
-                        WC_SNAPSHOT_TIMEOUT_SECONDS,
-                        self._apply_snapshot_timeout_if_still_loading,
-                    )
+                    self.set_timer(WC_SNAPSHOT_TIMEOUT_SECONDS, self._apply_snapshot_timeout_if_still_loading)
         self._recompute_effective_layout(cause="explicit", request_workbench=False)
         if self.active_section == "overview":
             self.selected_entity = None
         if self.active_section != WATCHLISTS_SECTION_RUNS:
-            self._pending_navigation_run_id = None
-            self._pending_navigation_run_backend = None
+            self._pending_navigation_run_id = self._pending_navigation_run_backend = None
         if self.active_section not in {"artifacts", "sources", "items", "runs"}:
             self._briefing_setup = None
         if self.active_section != "artifacts":
@@ -5331,6 +5334,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         if self.active_section != "items":
             self._pending_citation_item = None
         if self.is_mounted:
+            if self.active_section != "sources":
+                self._clear_selection_hints()
             self._sync_tree_navigation_authority()
             if self.active_section == "items" and self.runtime_backend != "local":
                 self._enter_server_read_recovery()

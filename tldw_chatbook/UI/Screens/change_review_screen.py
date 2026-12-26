@@ -15,8 +15,6 @@ line by line with diff coloring, never markup-parsed: file content is data
 
 from __future__ import annotations
 
-import os
-
 import asyncio
 from typing import TYPE_CHECKING, Callable, Sequence
 
@@ -891,7 +889,9 @@ class ChangeReviewScreen(Screen):
             # forbids. `_land_git_detection` lands the real empty copy if
             # detection finds nothing.
             self._show_empty(CHECKING_FOR_CHANGES_COPY)
-        self._refresh_untracked_writable_banner()
+        from . import change_review_loading
+
+        change_review_loading._dispatch_untracked_writable_banner(self)
         self._update_banner()
         self._refresh_mode_affordances()
         # TASK-16801 arc B: the `current` mode is OFFERED (never opened on)
@@ -1201,10 +1201,12 @@ class ChangeReviewScreen(Screen):
         # pre-revert content.
         from . import change_review_loading
 
-        return change_review_loading._load_turn(
+        result = change_review_loading._load_turn(
             self,
             turn,
         )
+        self._refresh_mode_affordances()
+        return result
 
     def _populate_tree(
         self,
@@ -1444,8 +1446,18 @@ class ChangeReviewScreen(Screen):
         except Exception:  # noqa: BLE001 -- screen dismissed / not composed
             return
         current = self._current_mode_active()
-        comment_btn.disabled = current
-        comment_btn.tooltip = CURRENT_MODE_COMMENT_REFUSAL if current else None
+        has_commentable_file = (
+            not current
+            and self._active_turn is not None
+            and 0 <= self._focused_leaf < len(self._leaves)
+        )
+        comment_btn.disabled = not has_commentable_file
+        if current:
+            comment_btn.tooltip = CURRENT_MODE_COMMENT_REFUSAL
+        elif not has_commentable_file:
+            comment_btn.tooltip = "Select a recorded turn and file to comment"
+        else:
+            comment_btn.tooltip = None
         footer.update(FOOTER_CURRENT_MODE if current else FOOTER_TURN_MODE)
         commit_btn.display = current
         push_btn.display = current
@@ -2483,73 +2495,10 @@ class ChangeReviewScreen(Screen):
         return label
 
     def _refresh_untracked_writable_banner(self) -> None:
-        """Disclose an agent-writable root that change review cannot see.
+        """Disclose an agent-writable root that change review cannot see."""
+        from . import change_review_loading
 
-        TASK-19702 AC #3. The agent's file tools confine to
-        `tool_configuration["workspace_root"]` or `[console]
-        workspace_root`, and **fall back to the process CWD when neither is
-        set** (`Chat/console_chat_controller.py`), while change tracking
-        follows the workspace's BOUND folders. Nothing keeps those in
-        agreement, so an agent can edit files this screen will never show —
-        a silent gap exactly where the user comes to check what it did.
-
-        Qodo #3 (PR #1941): the first version returned early when the
-        config key was unset, which is PRECISELY when the CWD fallback
-        applies — omitting the disclosure in the case that needed it most.
-        The effective root is resolved the same way the controller resolves
-        it, so the two cannot drift.
-
-        Rather than paper the gap over by treating that root as reviewable
-        (AC #2 forbids it: that would offer confirmed commit and push
-        against a repository the workspace never bound), the mismatch is
-        stated.
-        """
-        self._untracked_writable_banners = []
-        try:
-            from tldw_chatbook.config import get_cli_setting
-
-            configured = str(
-                get_cli_setting("console", "workspace_root", "") or ""
-            ).strip()
-        except Exception as exc:  # noqa: BLE001 -- a bad config never breaks review
-            # Qodo #4 (PR #1941): a swallowed failure here silently drops a
-            # disclosure, which is the same masking class this screen is
-            # meant to prevent. Log it rather than vanish.
-            logger.debug(
-                "change_review: could not read [console] workspace_root for "
-                "the untracked-writable disclosure operation=untracked-writable "
-                "exception_type={}",
-                type(exc).__name__,
-            )
-            return
-
-        # Mirrors the controller's own resolution, CWD fallback included.
-        raw = configured or os.getcwd()
-        try:
-            # Qodo #2 (PR #1941): route through the shared boundary rather
-            # than an ad-hoc `Path(...).resolve()`. `validate_path_simple`
-            # is the base-less member of that family -- there is no
-            # confinement root to check against here (the whole point is
-            # that this directory may legitimately sit anywhere), only a
-            # path to normalise safely before comparing.
-            from tldw_chatbook.Utils.path_validation import validate_path_simple
-
-            target = validate_path_simple(raw)
-            tracked = {validate_path_simple(root) for root in self._workspace_roots}
-        except (ValueError, OSError, RuntimeError) as exc:
-            logger.debug(
-                "change_review: skipping untracked-writable disclosure "
-                "operation=untracked-writable root_sha256={} exception_type={}",
-                content_fingerprint(raw),
-                type(exc).__name__,
-            )
-            return
-        if any(target == root or root in target.parents for root in tracked):
-            return
-        self._untracked_writable_banners = [
-            f"⚠ agents can write in {target} — it is not tracked here, so "
-            f"changes made there will not appear in this review"
-        ]
+        change_review_loading._refresh_untracked_writable_banner(self)
 
     def _empty_history_copy(self) -> str:
         """What an empty history actually means, distinguished (TASK-19702).
@@ -2600,7 +2549,9 @@ class ChangeReviewScreen(Screen):
         )
 
     def _show_empty(self, copy: str) -> None:
-        self.query_one("#change-review-diff-content", Static).update(copy)
+        content = self.query_one("#change-review-diff-content", Static)
+        content.add_class("-empty-copy")
+        content.update(copy)
 
     # -- file focus / diff pane -------------------------------------------
 
@@ -2648,6 +2599,7 @@ class ChangeReviewScreen(Screen):
         # choke point — every leaf focus (a fresh selection, j/k, or a
         # mouse click) shows exactly the newly-focused file's notes.
         self._refresh_notes_strip(leaf_notes)
+        self._refresh_mode_affordances()
 
     def _move_diff_cursor(self, delta: int) -> None:
         """Move the diff-pane line cursor by ``delta`` and re-render.
@@ -3476,6 +3428,7 @@ class ChangeReviewScreen(Screen):
     def _render_diff(self, row: dict, change: ChangedFile) -> None:
         content = self.query_one("#change-review-diff-content", Static)
         if change.binary:
+            content.add_class("-empty-copy")
             content.update(
                 Text(
                     f"{change.path}\nBinary file changed.",
@@ -3486,8 +3439,10 @@ class ChangeReviewScreen(Screen):
         try:
             diff = self._diff_text_for(row, change)
         except ChangeTrackingError as exc:
+            content.add_class("-empty-copy")
             content.update(Text(f"diff unavailable: {exc}"))
             return
+        content.remove_class("-empty-copy")
         cap = self._provider.diff_display_max_lines
         lines = diff.splitlines()
         hidden = max(0, len(lines) - cap)

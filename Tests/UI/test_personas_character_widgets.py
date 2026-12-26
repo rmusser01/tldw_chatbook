@@ -507,7 +507,7 @@ class TestCharacterEditor:
             pilot.app.query_one("#personas-char-editor-save", Button).press()
             await pilot.pause()
             validation = pilot.app.query_one("#personas-char-editor-validation", Static)
-            assert "name: required" in str(validation.renderable)
+            assert "Name: required" in str(validation.renderable)
         assert received == []
 
     async def test_cancel_posts_legacy_message(self):

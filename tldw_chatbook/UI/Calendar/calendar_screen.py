@@ -22,6 +22,10 @@ from textual.widgets import Button
 
 from tldw_chatbook.Constants import TAB_CALENDAR
 from tldw_chatbook.UI.Navigation.base_app_screen import BaseAppScreen
+from tldw_chatbook.Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.UI.Calendar.calendar_models import (
@@ -41,6 +45,8 @@ if TYPE_CHECKING:
 SnapshotLoader = Callable[[], Awaitable["CalendarSnapshot"]]
 
 _NARROW_FILTER_COLLAPSE_WIDTH = 110
+_GRID_VIEW_INSPECTOR_COLLAPSE_WIDTH = 130
+_GRID_VIEW_MODES: frozenset[str] = frozenset({"month", "week"})
 _AGENDA_WINDOW_DAYS = 14
 _ROUTE_DISABLED_RECOVERY_MESSAGE = (
     "Server Calendar API is disabled (/api/v1/calendar returned 404). "
@@ -163,6 +169,8 @@ class CalendarScreen(BaseAppScreen):
         self._filter_state = CalendarFilterState()
         self._filter_rail_open = True
         self._inspector_open = True
+        self._inspector_user_toggled = False
+        self._inspector_auto_collapsed_for_grid = False
         self._last_width = 0
         self._source_mode_override: str | None = None
         self._runtime_identity_key: tuple[str, str | None] | None = None
@@ -208,6 +216,7 @@ class CalendarScreen(BaseAppScreen):
     @inspector_open.setter
     def inspector_open(self, value: bool) -> None:
         self._inspector_open = bool(value)
+        self._inspector_auto_collapsed_for_grid = False
         if self.is_mounted:
             self._sync_pane_visibility()
 
@@ -410,6 +419,7 @@ class CalendarScreen(BaseAppScreen):
         self._sync_footer_shortcuts()
 
     def action_toggle_inspector(self) -> None:
+        self._inspector_user_toggled = True
         self.inspector_open = not self._inspector_open
         self._sync_footer_shortcuts()
 
@@ -418,6 +428,27 @@ class CalendarScreen(BaseAppScreen):
 
     def action_focus_main_pane(self) -> None:
         _view().focus_main_pane(self)
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across visible Calendar panes: filter rail -> main pane -> inspector."""
+        targets: list[WorkbenchPaneTarget] = []
+        if self._filter_rail_open and self._view_mode != "sync":
+            targets.append(
+                WorkbenchPaneTarget("calendar-filter-rail", ("calendar-filter-query",))
+            )
+        targets.append(
+            WorkbenchPaneTarget("calendar-main-pane", ("calendar-main-pane",))
+        )
+        if self._inspector_open and self._view_mode != "sync":
+            targets.append(
+                WorkbenchPaneTarget("calendar-inspector", ("calendar-inspector",))
+            )
+        if len(targets) < 2:
+            targets.insert(
+                0, WorkbenchPaneTarget("calendar-header", ("calendar-btn-agenda",))
+            )
+        if focus_relative_workbench_pane(self, targets, direction=1) is not None:
+            self._sync_footer_shortcuts()
 
     def action_refresh_calendar(self) -> None:
         self.refresh_calendar()

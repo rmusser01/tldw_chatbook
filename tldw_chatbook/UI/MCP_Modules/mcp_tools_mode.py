@@ -200,7 +200,7 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
     #mcp-tools-local-config {
         height: auto;
         min-height: 0;
-        padding: 0 1 1 1;
+        padding: 0 1;
         background: $surface;
     }
     #mcp-tools-workspace-row {
@@ -358,14 +358,17 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
                     "switch. Calls still follow Ask, Allow, or Off permissions."
                 ),
             )
-            yield Static(
+            local_status = Static(
                 "",
                 id="mcp-tools-local-config-status",
                 classes="h-auto ds-text-muted",
                 markup=False,
             )
+            local_status.display = False
+            yield local_status
             yield Static(
-                "Available by default. Calls still follow Ask, Allow, or Off permissions.",
+                "Ask/Allow/Off permissions apply. Enable Full agent tools in "
+                "Servers → built-in for coding & sub-agent tools.",
                 id="mcp-tools-local-config-help",
                 markup=False,
             )
@@ -373,6 +376,7 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
                 yield Input(
                     placeholder="Local MCP / Hub test root",
                     id="mcp-tools-workspace-root",
+                    compact=True,
                 )
                 yield Button(
                     "Save root",
@@ -384,25 +388,33 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
                         "Blank uses the serving process's current folder."
                     ),
                 )
-            yield Static(
+            workspace_status = Static(
                 "",
                 id="mcp-tools-workspace-status",
                 classes="h-auto ds-text-muted",
                 markup=False,
             )
+            workspace_status.display = False
+            yield workspace_status
             yield Static(
-                "Root: local MCP serving and Hub tests. Blank uses the serving "
-                "process's current folder. Console uses Chat scratch and "
-                "admitted Workspace folders.",
+                "Root for local MCP & Hub tests (blank = cwd); Console uses "
+                "Chat scratch and Workspace folders.",
                 id="mcp-tools-workspace-help",
                 classes="h-auto ds-text-muted",
                 markup=False,
             )
         with Horizontal(id="mcp-tools-filter-bar", classes="ds-toolbar"):
-            yield Input(placeholder="Filter tools…", id="mcp-tools-filter-text")
+            yield Input(
+                placeholder="Filter tools…",
+                id="mcp-tools-filter-text",
+                compact=True,
+            )
             with Vertical(id="mcp-tools-filter-server-slot"):
                 yield MCPToolsServerSelect(
-                    [], id="mcp-tools-filter-server", prompt="All servers"
+                    [],
+                    id="mcp-tools-filter-server",
+                    prompt="All servers",
+                    compact=True,
                 )
         table = MCPToolsTable(id="mcp-tools-table")
         table.cursor_type = "row"
@@ -643,6 +655,7 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
         """Keep root outcomes independent of the local-tool master switch."""
         status = self.query_one("#mcp-tools-workspace-status", Static)
         status.update(message)
+        status.display = bool(message.strip())
         status.set_class(error, "is-error", "ds-text-error")
         status.set_class(not error, "ds-text-muted")
 
@@ -724,6 +737,7 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
         """
         status = self.query_one("#mcp-tools-local-config-status", Static)
         status.update(message)
+        status.display = bool(message.strip())
         status.set_class(error, "is-error", "ds-text-error")
         status.set_class(not error, "ds-text-muted")
 

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from rich.text import Text
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
 from textual.binding import Binding
@@ -250,7 +251,9 @@ class MCPServerMutationsPanel(Vertical):
             id="mcp-slot-add",
             classes="console-action-secondary",
             compact=True,
-            tooltip=f"Add a new credential slot for {escape_markup(server_id) or 'this server'}.",
+            tooltip=Text(
+                f"Add a new credential slot for {server_id or 'this server'}."
+            ),
         )
 
     # -- payload builders --------------------------------------------------

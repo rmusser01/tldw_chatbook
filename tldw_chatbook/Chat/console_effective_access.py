@@ -200,6 +200,104 @@ def _folders(request, registry):
     return tuple(current[key] for key in sorted(current)), upcoming
 
 
+def _degraded_ssh_statuses(request, registry) -> tuple[str, ...]:
+    """Read-only degraded SSH binding status words for ``request.workspace_id``.
+
+    Reads the process-wide remote-binding status cache only (never probes) and
+    returns bounded display words (never hostnames, paths, or binding labels)
+    for any ``ssh-filesystem`` binding whose cached state is degraded.
+    """
+    from ..Tools.remote_binding_locator import locator_string, parse_remote_locator
+    from ..Tools.remote_binding_status import (
+        BindingState,
+        format_cached_status_display,
+    )
+    from .console_chat_controller import _app_remote_binding_status_cache
+    from .console_project_instructions import fingerprint_canonical_locator
+
+    if request.workspace_id in {CONSOLE_GLOBAL_WORKSPACE_ID, DEFAULT_WORKSPACE_ID}:
+        return ()
+    if registry is None or not request.workspace_id:
+        return ()
+    cache = _app_remote_binding_status_cache()
+    if cache is None:
+        return ()
+    bindings = registry.list_runtime_bindings(request.workspace_id)
+    degraded_states = {
+        str(BindingState.BLOCKED),
+        str(BindingState.MISSING),
+        str(BindingState.STALE_IDENTITY),
+    }
+    state_filter = request.project_instruction_state
+    selected_id = (
+        state_filter.working_folder_binding_id
+        if state_filter.project_instructions_enabled
+        and state_filter.working_folder_binding_id
+        else None
+    )
+    statuses: list[str] = []
+    for binding in bindings:
+        if getattr(binding, "workspace_id", request.workspace_id) != request.workspace_id:
+            continue
+        if getattr(binding, "import_review_required", False):
+            continue
+        kind = getattr(getattr(binding, "binding_kind", None), "value", None) or str(
+            getattr(binding, "binding_kind", "")
+        )
+        if kind != "ssh-filesystem":
+            continue
+        binding_id = str(getattr(binding, "binding_id", "") or "")
+        if not binding_id:
+            continue
+        if selected_id is not None:
+            if binding_id != selected_id:
+                continue
+            try:
+                parsed = parse_remote_locator(str(binding.locator))
+                locator = locator_string(parsed)
+            except (ValueError, TypeError, AttributeError):
+                continue
+            recorded = (getattr(binding, "metadata", None) or {}).get(
+                "canonical_fingerprint"
+            )
+            fingerprint_source = (
+                f"ssh-destination:{recorded}" if recorded else locator
+            )
+            if (
+                fingerprint_canonical_locator(fingerprint_source)
+                != state_filter.working_folder_locator_fingerprint
+            ):
+                continue
+        cached = cache.status(binding_id)
+        cached_state = (
+            cached
+            if isinstance(cached, str)
+            else str(getattr(cached, "state", "") or BindingState.READY)
+        )
+        if cached_state in degraded_states:
+            statuses.append(format_cached_status_display(cached))
+    return tuple(statuses)
+
+
+def _degraded_ssh_summary(degraded_ssh: tuple[str, ...]) -> str:
+    if not degraded_ssh:
+        return ""
+    if len(degraded_ssh) == 1:
+        return f"SSH {degraded_ssh[0]}"
+    return f"{len(degraded_ssh)} SSH folders degraded"
+
+
+def _degraded_ssh_details(degraded_ssh: tuple[str, ...]) -> str:
+    if not degraded_ssh:
+        return ""
+    noun = "binding" if len(degraded_ssh) == 1 else "bindings"
+    unique_reasons = tuple(dict.fromkeys(degraded_ssh))
+    return (
+        f"SSH folders degraded · {len(degraded_ssh)} {noun} "
+        f"({', '.join(unique_reasons)})"
+    )
+
+
 def _profile(registry, workspace_id):
     if workspace_id in {CONSOLE_GLOBAL_WORKSPACE_ID, DEFAULT_WORKSPACE_ID}:
         return "default"
@@ -273,6 +371,36 @@ def _local_enabled() -> bool:
     return coerce_bool_setting(
         get_cli_setting("console", "local_tools_enabled", False), False
     )
+
+
+def _full_agent_tools_enabled() -> bool:
+    from ..Agents.plain_chat_tool_surface import full_agent_tools_enabled
+
+    return full_agent_tools_enabled()
+
+
+def _profile_display_label(
+    profile: str | None,
+    payload: Mapping[str, Any] | None,
+    workspace_id: str | None = None,
+) -> str:
+    """Resolve a human-readable profile label without leaking auto-provisioned slugs."""
+    if not profile:
+        return UNKNOWN
+    if isinstance(payload, Mapping):
+        profiles = payload.get("profiles")
+        if isinstance(profiles, Mapping):
+            entry = profiles.get(profile)
+            if isinstance(entry, Mapping):
+                for key in ("display_name", "label", "name"):
+                    raw = entry.get(key)
+                    if isinstance(raw, str) and raw.strip():
+                        return _name(raw)
+    if (workspace_id and profile == f"ws-{workspace_id}") or profile.startswith(
+        "ws-workspace-"
+    ):
+        return "workspace policy"
+    return _name(profile)
 
 
 class AccessPolicyReader:
@@ -397,7 +525,9 @@ def _comparison(pairs) -> str:
     return f"Current run\n{compare(1)}\n\nNext run\n{compare(2)}"
 
 
-def _grants(service, runtime, profile, request) -> list[str]:
+def _grants(
+    service, runtime, profile, request, *, profile_label: str | None = None
+) -> list[str]:
     details = ["Temporary grants"]
     grants = (
         _read(lambda: service.list_session_approvals(profile_id=profile))
@@ -407,8 +537,9 @@ def _grants(service, runtime, profile, request) -> list[str]:
     if grants is None:
         details.append("Profile grants unavailable")
     elif grants:
+        shown_profile = profile_label or _name(profile)
         details.append(
-            f"All chats using profile {_name(profile)} · until revoked or Chatbook exits"
+            f"All chats using profile {shown_profile} · until revoked or Chatbook exits"
         )
         details.extend(f"• {_name(server)} / {_name(tool)}" for server, tool in grants)
         details.append(
@@ -447,6 +578,7 @@ def read_access(
     with operation_owned_connection(getattr(registry, "db", None)):
         upcoming_profile = _read(lambda: _profile(registry, request.workspace_id))
         folders, upcoming = _read(lambda: _folders(request, registry)) or (None, None)
+        degraded_ssh = _read(lambda: _degraded_ssh_statuses(request, registry)) or ()
     profile = run.profile if run else upcoming_profile
     killed, payload = _read(lambda: _permissions(service, policy_reader)) or (
         None,
@@ -455,9 +587,11 @@ def read_access(
     armed = _read(lambda: runtime.armed)
     permitted = armed and _read(lambda: runtime.permitted)
     local_setting = request.agent_enabled and _read(_local_enabled)
+    full_agent_tools = _read(_full_agent_tools_enabled)
     enabled = False if killed else None if killed is None else local_setting
     if request.agent_enabled is False:
         upcoming = ()
+        degraded_ssh = ()
         if not run:
             folders = ()
     next_virtual = enabled and (None if upcoming is None else bool(upcoming))
@@ -481,7 +615,13 @@ def read_access(
         if run and killed is False
         else next_shell
     )
-    summary = ["Access", _name(profile or UNKNOWN), _file_summary(folders)]
+    profile_label = _profile_display_label(profile, payload, request.workspace_id)
+    upcoming_profile_label = _profile_display_label(
+        upcoming_profile, payload, request.workspace_id
+    )
+    summary = ["Access", profile_label, _file_summary(folders)]
+    if degraded_ssh:
+        summary.append(_degraded_ssh_summary(degraded_ssh))
     if armed:
         summary.append("Host shell armed")
     if killed:
@@ -492,24 +632,31 @@ def read_access(
     if payload and profile and profile not in payload["profiles"]:
         source = "workspace profile missing, using default policy"
         summary[1] = "default"
+    full_tools_line = (
+        "Full agent tools · off (plain chat mode — workspace file/git tools locked)"
+        if full_agent_tools is False
+        else f"Full agent tools · {_on(full_agent_tools)}"
+    )
     details = [
-        f"Permission profile · {_name(profile)} ({source})"
+        f"Permission profile · {profile_label} ({source})"
         if profile
         else "Permission profile unavailable",
         "Private scratch · temporary, separate for this chat",
         _folder_details(folders),
+        *([_degraded_ssh_details(degraded_ssh)] if degraded_ssh else ()),
         f"Local tools · {_on(local)}",
+        full_tools_line,
         f"Virtual CLI · {_on(virtual)} · structured, read only",
         f"Host shell · {UNKNOWN if armed is None else 'armed' if armed else 'disarmed'} · model access {_on(shell)}",
         "Raw CLI commands can reach beyond workspace folders with your OS permissions. Individual tool rules still apply.",
         f"Model-tool kill switch · {_on(killed)}",
-        *_grants(service, runtime, profile, request),
+        *_grants(service, runtime, profile, request, profile_label=profile_label),
         *_request_tools(request, killed),
     ]
     changes = (
         _comparison(
             [
-                ("Profile", profile, upcoming_profile),
+                ("Profile", profile_label if profile else None, upcoming_profile_label if upcoming_profile else None),
                 ("Folders", folders, upcoming),
                 ("Local tools", local, enabled),
                 ("Virtual CLI", virtual, next_virtual),
@@ -527,6 +674,12 @@ def read_access(
         short.append(f"{len(folders) - writable} RO {writable} RW")
     else:
         short.append("scratch" if folders == () else UNKNOWN)
+    if degraded_ssh:
+        short.append(
+            "SSH degraded"
+            if len(degraded_ssh) == 1
+            else f"SSH {len(degraded_ssh)} degraded"
+        )
     if armed:
         short.append("Shell armed")
     if killed:

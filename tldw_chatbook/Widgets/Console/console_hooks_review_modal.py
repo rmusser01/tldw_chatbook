@@ -365,6 +365,22 @@ class ConsoleHooksReviewModal(SafeModalDismissMixin, ModalScreen[HookReviewResul
         for notice in self.query("#console-hooks-notice").results(Static):
             notice.update(self._notice())
         self._sync_actions()
+        if self.app.focused is None:
+            self._restore_focus()
+
+    def _restore_focus(self) -> None:
+        """Keep keyboard focus on the first visible row or active tab."""
+        region = self.query_one("#console-hooks-list", VerticalScroll)
+        for control in region.query("Checkbox, Button"):
+            if not control.disabled and control.focusable:
+                self.set_focus(control)
+                return
+        tab_id = "#console-hooks-all" if self._all else "#console-hooks-needs"
+        for selector in (tab_id, "#console-hooks-cancel"):
+            matches = self.query(selector)
+            if matches and not matches.first().disabled:
+                self.set_focus(matches.first())
+                return
 
     def _sync_actions(self) -> None:
         for button in self.query(Button):

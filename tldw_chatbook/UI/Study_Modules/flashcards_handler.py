@@ -882,17 +882,23 @@ class StudyFlashcardsController:
         self._update_lifecycle_controls()
 
     @_quiet_when_swapped_out
-    async def delete_selected_card(self) -> None:
+    async def delete_selected_card(
+        self, *, expected_card_id: Optional[str] = None
+    ) -> None:
         service = self._scope_service()
         self._reconcile_live_selection_state()
         selected_card = self.selected_card_record
         if service is None or selected_card is None or not self._scope_is_available():
             return
+        card_id = str(selected_card.get("backing_id") or "")
+        if expected_card_id is not None and card_id != expected_card_id:
+            self._notify("Selected flashcard changed; deletion cancelled.")
+            return
 
         try:
             await service.delete_flashcard(
                 mode=self._current_mode(),
-                card_id=str(selected_card.get("backing_id") or ""),
+                card_id=card_id,
                 expected_version=selected_card.get("version"),
                 hard_delete=False,
             )
@@ -958,7 +964,9 @@ class StudyFlashcardsController:
             self._restore_review_panel_state(review_snapshot)
 
     @_quiet_when_swapped_out
-    async def delete_selected_deck(self) -> None:
+    async def delete_selected_deck(
+        self, *, expected_deck_id: Optional[str] = None
+    ) -> None:
         service = self._scope_service()
         self._reconcile_live_selection_state()
         selected_deck = self.selected_deck_record
@@ -966,11 +974,15 @@ class StudyFlashcardsController:
             return
         if self._current_mode() == "server":
             return
+        deck_id = str(selected_deck.get("backing_id") or "")
+        if expected_deck_id is not None and deck_id != expected_deck_id:
+            self._notify("Selected deck changed; deletion cancelled.")
+            return
 
         try:
             await service.delete_deck(
                 mode=self._current_mode(),
-                deck_id=str(selected_deck.get("backing_id") or ""),
+                deck_id=deck_id,
                 expected_version=selected_deck.get("version"),
                 hard_delete=False,
             )
@@ -992,6 +1004,86 @@ class StudyFlashcardsController:
         )
         self.reset_review_panel(message)
 
+    def confirm_delete_selected_card_target(self) -> Optional[tuple[str, str]]:
+        """Validate card deletion pre-conditions and return ``(card_id, label)``."""
+        service = self._scope_service()
+        if service is None:
+            self._notify("Study flashcards backend is unavailable.")
+            return None
+        if not self._scope_is_available():
+            self._notify(self._scope_unavailable_message())
+            return None
+        self._reconcile_live_selection_state()
+        selected_card = self.selected_card_record
+        if selected_card is None:
+            self._notify(FLASHCARD_SELECT_CARD_DELETE_TOOLTIP)
+            return None
+        card_id = str(selected_card.get("backing_id") or "")
+        if not card_id:
+            self._notify("Selected flashcard is missing an identifier.")
+            return None
+        front = str(selected_card.get("front") or "").strip()
+        if len(front) > 80:
+            front = f"{front[:77]}..."
+        return card_id, front or "this flashcard"
+
+    def confirm_delete_selected_deck_target(self) -> Optional[tuple[str, str]]:
+        """Validate deck deletion pre-conditions and return ``(deck_id, name)``."""
+        service = self._scope_service()
+        if service is None:
+            self._notify("Study flashcards backend is unavailable.")
+            return None
+        if not self._scope_is_available():
+            self._notify(self._scope_unavailable_message())
+            return None
+        if self._current_mode() == "server":
+            self._notify(FLASHCARD_DELETE_DECK_SERVER_TOOLTIP)
+            return None
+        self._reconcile_live_selection_state()
+        selected_deck = self.selected_deck_record
+        if selected_deck is None:
+            self._notify(FLASHCARD_SELECT_DECK_DELETE_TOOLTIP)
+            return None
+        deck_id = str(selected_deck.get("backing_id") or "")
+        if not deck_id:
+            self._notify("Selected deck is missing an identifier.")
+            return None
+        name = str(selected_deck.get("name") or "").strip()
+        return deck_id, name or "this deck"
+
+    def can_reveal_answer(self) -> bool:
+        """Return True when an active review card's answer can be revealed."""
+        if not self.current_review_card or not self._review_panel_is_live():
+            return False
+        try:
+            show_button = self.window.query_one("#show-answer-button", Button)
+            back_widget = self.window.query_one("#review-back", Static)
+        except NoMatches:
+            return False
+        return not show_button.disabled and not back_widget.display
+
+    def can_submit_rating(self) -> bool:
+        """Return True when the active review card's answer is revealed and ratable."""
+        if not self.current_review_card or not self._review_panel_is_live():
+            return False
+        try:
+            back_widget = self.window.query_one("#review-back", Static)
+            rating_button = self.window.query_one("#review-rating-0", Button)
+        except NoMatches:
+            return False
+        return bool(back_widget.display) and not rating_button.disabled
+
+    def _record_flashcards_study_session(self) -> None:
+        screen = getattr(self.window, "screen", None)
+        start_session = getattr(screen, "start_study_session", None)
+        if not callable(start_session):
+            return
+        deck_record = self._selected_deck_record()
+        deck_name = (
+            str((deck_record or {}).get("name") or "").strip() or "Flashcards review"
+        )
+        start_session(deck_name, section="flashcards")
+
     async def start_review(self) -> None:
         if not self._scope_is_available():
             return
@@ -1007,6 +1099,8 @@ class StudyFlashcardsController:
             self._notify("Select a deck before starting review.")
             return
         await self._load_next_review_candidate(deck_id=deck_id)
+        if self.current_review_card is not None:
+            self._record_flashcards_study_session()
 
     def show_answer(self) -> None:
         if not self.current_review_card:

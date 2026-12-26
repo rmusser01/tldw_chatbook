@@ -66,7 +66,7 @@ BACKEND_IDS: tuple[str, ...] = (
 BACKEND_LABELS: dict[str, str] = {
     "stable_diffusion_cpp": "SD.cpp (local)",
     "swarmui": "SwarmUI (local)",
-    "comfyui": "ComfyUI (H3 image edit)",
+    "comfyui": "ComfyUI (image edit)",
     "openrouter": "OpenRouter",
     "novita": "Novita",
     "together": "Together",

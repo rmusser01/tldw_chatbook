@@ -1,6 +1,7 @@
 """Thin canonical backup view over the application's recovery service."""
 
 import sqlite3
+import time
 from dataclasses import asdict
 from pathlib import Path
 from types import MappingProxyType
@@ -23,9 +24,12 @@ from tldw_chatbook.Third_Party.textual_fspicker import (
 )
 from tldw_chatbook.UI.Navigation.base_app_screen import repaint_static
 from tldw_chatbook.Widgets.backup_group_selector import BackupDataGroupSelector
+from tldw_chatbook.Widgets.state_checkbox import StateCheckbox
 
 from .backup_restore_state import (
     ARCHIVE_FORMAT_HINT,
+    CREATE_FINISHED_FAILED,
+    CREATE_FINISHED_OK,
     CREATE_NEEDS_REVIEW,
     CREATE_STARTED,
     ENTRY_TITLES,
@@ -34,6 +38,89 @@ from .backup_restore_state import (
     result_label,
     typed_path,
 )
+
+MIN_BACKUP_PASSWORD_LENGTH = 8
+_PASSWORD_INPUT_IDS = frozenset(
+    {
+        "backup-password",
+        "backup-password-confirm",
+        "backup-inspect-password",
+        "backup-rollback-password",
+        "backup-rollback-confirm",
+        "backup-copy-password",
+        "backup-safety-password",
+        "backup-safety-confirm",
+    }
+)
+_SHOW_PASSWORD_GROUPS = MappingProxyType(
+    {
+        "backup-show-passwords": (
+            "backup-password",
+            "backup-password-confirm",
+        ),
+        "backup-inspect-show-passwords": (
+            "backup-inspect-password",
+            "backup-rollback-password",
+            "backup-rollback-confirm",
+        ),
+        "backup-later-show-passwords": (
+            "backup-copy-password",
+            "backup-safety-password",
+            "backup-safety-confirm",
+        ),
+    }
+)
+_COMPACT_HEIGHT_THRESHOLD = 26
+
+
+_TRANSIENT_CONTROL_OWNERS = frozenset({"recovery.control", "sqlite.transient"})
+_TRANSIENT_FILENAME_OWNER_PREFIXES = (
+    "db.",
+    "runtime.",
+    "recovery.",
+    "sqlite.",
+    "notes.",
+    "tts.",
+    "agents.",
+    "rag.",
+    "mcp.",
+    "sync.",
+)
+_TRANSIENT_FILENAME_EXACT_OWNERS = frozenset(
+    {
+        "config",
+        "plugins",
+        "writing.local",
+        "calendar.local",
+        "kanban.local",
+        "research.local",
+        "study.local",
+        "quiz.local",
+        "audio.history",
+        "notifications.client",
+        "recovered.media",
+        "personal_context.repository",
+    }
+)
+
+
+def _is_transient_or_control_exclusion(item) -> bool:
+    """Return True when an inventory item is an automatic lock/transient exclusion."""
+    if item.status != "intentionally_excluded":
+        return False
+    owner = str(getattr(item, "owner", "") or "")
+    if owner in _TRANSIENT_CONTROL_OWNERS:
+        return True
+    if item.path is not None and (
+        owner in _TRANSIENT_FILENAME_EXACT_OWNERS
+        or owner.startswith(_TRANSIENT_FILENAME_OWNER_PREFIXES)
+    ):
+        name = Path(item.path).name
+        if name.startswith(".mobile-consolidation-") or name.endswith(
+            (".lock", "-wal", "-shm")
+        ):
+            return True
+    return False
 
 _RETAINED_CREDENTIAL_REVIEW = "credential_isolated_retention_required"
 # TASK-40139: the only path that re-prepares Sync v2 (settings_screen
@@ -73,6 +160,11 @@ class BackupRestoreScreen(Screen):
     BackupRestoreScreen #backup-message { height: auto; padding: 0 2; max-height: 4; }
     BackupRestoreScreen #backup-footer-actions { height: auto; padding: 0 1; }
     BackupRestoreScreen #backup-footer-actions Button.backup-restore-screen-button { min-width: 10; width: 1fr; }
+    BackupRestoreScreen.-compact-height #backup-title { padding: 0 2; }
+    BackupRestoreScreen.-compact-height #backup-actions { height: 2; }
+    BackupRestoreScreen.-compact-height #backup-actions Button.backup-restore-screen-button { height: 1; border: none; }
+    BackupRestoreScreen.-compact-height #backup-body { padding: 0 2; }
+    BackupRestoreScreen.-compact-height #backup-footer-actions Button.backup-restore-screen-button { height: 1; border: none; }
     """
 
     def __init__(
@@ -133,6 +225,8 @@ class BackupRestoreScreen(Screen):
         self._later_retention_accepted = False
         self._media_review = None
         self._media_offset = 0
+        self._running_operation_id = None
+        self._running_started_monotonic = None
 
     def compose(self) -> ComposeResult:
         yield Static(ENTRY_TITLES[self._initial_mode], id="backup-title")
@@ -225,7 +319,7 @@ class BackupRestoreScreen(Screen):
                 )
                 yield Checkbox("Encrypt this backup", id="backup-encrypted")
                 yield Input(
-                    placeholder="Password",
+                    placeholder="Password (at least 8 characters)",
                     password=True,
                     id="backup-password",
                     classes="backup-restore-screen-input",
@@ -236,6 +330,7 @@ class BackupRestoreScreen(Screen):
                     id="backup-password-confirm",
                     classes="backup-restore-screen-input",
                 )
+                yield StateCheckbox("Show passwords", id="backup-show-passwords")
                 yield Static(
                     "Review coverage before creating the backup.",
                     id="backup-coverage",
@@ -260,6 +355,9 @@ class BackupRestoreScreen(Screen):
                     password=True,
                     id="backup-inspect-password",
                     classes="backup-restore-screen-input",
+                )
+                yield StateCheckbox(
+                    "Show passwords", id="backup-inspect-show-passwords"
                 )
                 yield Static(
                     "Inspect first. Restore controls require a verified archive and a reviewed local destination plan.",
@@ -315,7 +413,7 @@ class BackupRestoreScreen(Screen):
                         classes="backup-restore-screen-input",
                     )
                     yield Input(
-                        placeholder="Replacement rollback password",
+                        placeholder="Replacement rollback password (at least 8 characters)",
                         password=True,
                         id="backup-rollback-password",
                         classes="backup-restore-screen-input",
@@ -390,6 +488,9 @@ class BackupRestoreScreen(Screen):
                     id="backup-copy-password",
                     classes="backup-restore-screen-input",
                 )
+                yield StateCheckbox(
+                    "Show passwords", id="backup-later-show-passwords"
+                )
                 yield Vertical(id="backup-list", classes="backup-form")
                 yield Static("", id="backup-delete-preview", markup=False)
                 yield Checkbox(
@@ -436,7 +537,7 @@ class BackupRestoreScreen(Screen):
                         id="backup-later-credential-review", classes="backup-form"
                     )
                     yield Input(
-                        placeholder="New safety-copy password",
+                        placeholder="New safety-copy password (at least 8 characters)",
                         password=True,
                         id="backup-safety-password",
                         classes="backup-restore-screen-input",
@@ -530,7 +631,7 @@ class BackupRestoreScreen(Screen):
             yield Button(
                 "Back", id="backup-back", classes="backup-restore-screen-button"
             )
-        yield Footer()
+        yield Footer(show_command_palette=False)
 
     def _profile_text(self):
         if self.include_known_profiles:
@@ -563,8 +664,17 @@ class BackupRestoreScreen(Screen):
             )
             self.query_one("#backup-restore-mode", Select).value = "replace"
         self._sync_replacement_host()
+        self._sync_compact_height()
         self._poller = self.set_interval(0.2, self._refresh_status)
         self._refresh_status()
+
+    def _sync_compact_height(self) -> None:
+        self.set_class(
+            self.size.height <= _COMPACT_HEIGHT_THRESHOLD, "-compact-height"
+        )
+
+    def on_resize(self) -> None:
+        self._sync_compact_height()
 
     def on_screen_suspend(self) -> None:
         """Pause the 5 Hz status poll while this screen is covered.
@@ -597,19 +707,24 @@ class BackupRestoreScreen(Screen):
         self._clear_passwords()
 
     def _clear_passwords(self):
-        for field in (
-            "backup-password",
-            "backup-password-confirm",
-            "backup-inspect-password",
-            "backup-rollback-password",
-            "backup-rollback-confirm",
-            "backup-copy-password",
-            "backup-safety-password",
-            "backup-safety-confirm",
-        ):
+        for field in _PASSWORD_INPUT_IDS:
             for widget in self.query("#" + field):
                 with widget.prevent(Input.Changed):
                     widget.value = ""
+                    widget.password = True
+        for toggle_id in _SHOW_PASSWORD_GROUPS:
+            for toggle in self.query("#" + toggle_id):
+                with toggle.prevent(Checkbox.Changed):
+                    toggle.value = False
+
+    @on(StateCheckbox.Changed, "#backup-show-passwords")
+    @on(StateCheckbox.Changed, "#backup-inspect-show-passwords")
+    @on(StateCheckbox.Changed, "#backup-later-show-passwords")
+    def _toggle_passwords(self, event: StateCheckbox.Changed) -> None:
+        event.stop()
+        for field_id in _SHOW_PASSWORD_GROUPS.get(event.control.id or "", ()):
+            for widget in self.query("#" + field_id).results(Input):
+                widget.password = not event.value
 
     def action_back(self):
         self._clear_passwords()
@@ -901,6 +1016,7 @@ class BackupRestoreScreen(Screen):
         )
         for identifier in (
             "backup-copy-password",
+            "backup-later-show-passwords",
             "backup-delete-confirm",
             "backup-delete-copy",
         ):
@@ -1431,6 +1547,11 @@ class BackupRestoreScreen(Screen):
                 "Confirm the reviewed consequences, re-enter the old password, and enter matching new safety-copy passwords."
             )
             return
+        if len(new) < MIN_BACKUP_PASSWORD_LENGTH:
+            self.query_one("#backup-message", Static).update(
+                f"Safety-copy password must be at least {MIN_BACKUP_PASSWORD_LENGTH} characters."
+            )
+            return
         operation_id, plan = self._rollback_copy_id, self._rollback_plan
         self._rollback_selection = self._later_selection()
         self._invalidate()
@@ -1589,6 +1710,10 @@ class BackupRestoreScreen(Screen):
             raise ValueError("Passwords must match.")
         if options["encrypted"] and not password:
             raise ValueError("Enter and confirm an encryption password.")
+        if options["encrypted"] and len(password) < MIN_BACKUP_PASSWORD_LENGTH:
+            raise ValueError(
+                f"Encryption password must be at least {MIN_BACKUP_PASSWORD_LENGTH} characters."
+            )
         if password and not options["encrypted"]:
             raise ValueError("Select encryption to use this password.")
 
@@ -1625,6 +1750,7 @@ class BackupRestoreScreen(Screen):
                 "backup-safety-confirm",
                 "backup-later-confirm",
                 "backup-media-confirm",
+                *_SHOW_PASSWORD_GROUPS,
             }:
                 return
             identifier = event.control.id or ""
@@ -1641,17 +1767,21 @@ class BackupRestoreScreen(Screen):
             if event.control.id == "backup-later-target":
                 self._forget_later_credential_review()
             control = event.control
-            if not control.has_class("backup-acknowledge-credential") and not (
-                isinstance(control, Input) and control.password
+            is_password_input = (
+                isinstance(control, Input) and control.id in _PASSWORD_INPUT_IDS
+            )
+            if (
+                not control.has_class("backup-acknowledge-credential")
+                and not is_password_input
             ):
                 self._forget_credential_review()
-            if not control.has_class("backup-acknowledge-restore-credential") and not (
-                isinstance(control, Input) and control.password
+            if (
+                not control.has_class("backup-acknowledge-restore-credential")
+                and not is_password_input
             ):
                 self._forget_restore_credential_review()
             if control.has_class("backup-restore-data-group") or (
-                isinstance(control, (Input, Select))
-                and not (isinstance(control, Input) and control.password)
+                isinstance(control, (Input, Select)) and not is_password_input
             ):
                 self._forget_safety_scope()
 
@@ -1815,10 +1945,19 @@ class BackupRestoreScreen(Screen):
             for item in preview.items
         ):
             rows.append(self.service.issue_message("personal_context_backup_key_excluded"))
-        rows.extend(
-            f"{item.owner}: {item.status}" + (f" — {item.path}" if item.path else "")
-            for item in preview.items
-        )
+        excluded_control_count = 0
+        for item in preview.items:
+            if _is_transient_or_control_exclusion(item):
+                excluded_control_count += 1
+                continue
+            rows.append(
+                f"{item.owner}: {item.status}" + (f" — {item.path}" if item.path else "")
+            )
+        if excluded_control_count:
+            noun = "file" if excluded_control_count == 1 else "files"
+            rows.append(
+                f"Excluded automatically: {excluded_control_count} transient/control {noun}"
+            )
         rows.extend(
             # TASK-40132/40134: refused live plugins and a Personal Context first
             # link in flight say why and what to do.
@@ -1872,9 +2011,10 @@ class BackupRestoreScreen(Screen):
                 if options["encrypted"]
                 else None
             )
-        except ValueError:
+        except ValueError as error:
             self.query_one("#backup-message", Static).update(
-                "Backup could not start. Review the source selection and output path again."
+                str(error)
+                or "Backup could not start. Review the source selection and output path again."
             )
             self._clear_passwords()
             return
@@ -2012,10 +2152,25 @@ class BackupRestoreScreen(Screen):
         phase = current["phase"].replace("_", " ")
         if current["state"] == "succeeded" and result.get("inert_extracted"):
             label = "Inert files extracted"
+        if current["state"] == "running":
+            if self._running_operation_id != current["operation_id"]:
+                self._running_operation_id = current["operation_id"]
+                self._running_started_monotonic = time.monotonic()
+            started = (
+                time.monotonic()
+                if self._running_started_monotonic is None
+                else self._running_started_monotonic
+            )
+            elapsed = max(0, int(time.monotonic() - started))
+            header = f"{current['state'].capitalize()}: {phase} ({elapsed}s)"
+        else:
+            self._running_operation_id = None
+            self._running_started_monotonic = None
+            header = f"{current['state'].capitalize()}: {phase}"
         text = (
             label
             if current["state"] == "succeeded" and label != "Not verified"
-            else f"{current['state'].capitalize()}: {phase}"
+            else header
         )
         if result.get("path"):
             text += "\n" + str(result["path"])
@@ -2100,6 +2255,18 @@ class BackupRestoreScreen(Screen):
             and self._last_terminal != current["operation_id"]
         ):
             self._last_terminal = current["operation_id"]
+            if self._mode == "create" and current["kind"] == "backup":
+                message_widget = self.query_one("#backup-message", Static)
+                shown = str(message_widget.content)
+                if shown in (
+                    CREATE_STARTED,
+                    "Cancellation requested; waiting for a safe stopping point.",
+                ):
+                    message_widget.update(
+                        CREATE_FINISHED_OK
+                        if current["state"] == "succeeded"
+                        else CREATE_FINISHED_FAILED
+                    )
             if self._mode in ("copies", "profiles"):
                 self._refresh_list(self.app, self._revision, self._mode)
             elif self._mode == "media" and current["kind"] == "recovered_media":
@@ -2883,6 +3050,11 @@ class BackupRestoreScreen(Screen):
             if not password or password != self._input("backup-rollback-confirm"):
                 self.query_one("#backup-message", Static).update(
                     "Enter and confirm the rollback password before replacement."
+                )
+                return
+            if len(password) < MIN_BACKUP_PASSWORD_LENGTH:
+                self.query_one("#backup-message", Static).update(
+                    f"Rollback password must be at least {MIN_BACKUP_PASSWORD_LENGTH} characters."
                 )
                 return
             password = password.encode()

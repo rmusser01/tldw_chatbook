@@ -1,7 +1,7 @@
 from tldw_chatbook.Agents.agent_models import AgentDefinition
 from tldw_chatbook.Agents.agent_routing import (
     AgentsRoutingConfig, RoutingError, _strict_bool, allowlist_matches,
-    load_agents_routing_config, resolve_child_params, resolve_spawn_target,
+    load_agents_routing_config, resolve_spawn_target,
 )
 
 READY = lambda cfg, provider: None                      # readiness fake: ready
@@ -305,3 +305,449 @@ def test_spawn_admission_refusal_type_is_shared_with_service():
     from tldw_chatbook.Agents import agent_models, agent_service
     assert (agent_service.SpawnAdmissionRefusal
             is agent_models.SpawnAdmissionRefusal)
+
+
+# --- Bug 1: cross-provider subagent_default_model leak ---
+
+def test_subagent_default_model_does_not_leak_to_different_preset_provider():
+    cfg = AgentsRoutingConfig(
+        subagent_default_provider="ollama",
+        subagent_default_model="qwen3-coder:30b",
+    )
+    preset = AgentDefinition(name="local", instructions="i", provider="llama_cpp")
+    t = resolve_spawn_target(
+        APP_CFG,
+        parent_provider="anthropic",
+        parent_model="claude-sonnet-4",
+        preset=preset,
+        routing=cfg,
+        readiness=READY,
+    )
+    assert (t.provider, t.model, t.source) == ("llama_cpp", "llama-3-8b", "preset")
+
+
+def test_subagent_default_model_does_not_leak_to_custom_ep_preset():
+    cfg = AgentsRoutingConfig(
+        subagent_default_provider="ollama",
+        subagent_default_model="qwen3-coder:30b",
+    )
+    preset = AgentDefinition(
+        name="local-ep", instructions="i", provider="custom-ep:qwen-local"
+    )
+    try:
+        resolve_spawn_target(
+            APP_CFG,
+            parent_provider="anthropic",
+            parent_model="claude-sonnet-4",
+            preset=preset,
+            routing=cfg,
+            readiness=READY,
+        )
+        assert False, "expected no_model_resolved"
+    except RoutingError as e:
+        assert e.code == "no_model_resolved" and e.level == "preset"
+
+
+def test_subagent_default_model_applies_when_preset_matches_default_provider():
+    cfg = AgentsRoutingConfig(
+        subagent_default_provider="ollama",
+        subagent_default_model="qwen3-coder:30b",
+    )
+    preset = AgentDefinition(name="coder", instructions="i", provider="ollama")
+    t = resolve_spawn_target(
+        APP_CFG,
+        parent_provider="anthropic",
+        parent_model="claude-sonnet-4",
+        preset=preset,
+        routing=cfg,
+        readiness=READY,
+    )
+    assert (t.provider, t.model, t.source) == ("ollama", "qwen3-coder:30b", "preset")
+
+
+def test_subagent_default_model_applies_only_to_inherit_when_no_default_provider():
+    cfg = AgentsRoutingConfig(
+        subagent_default_provider="",
+        subagent_default_model="claude-haiku-4-5",
+    )
+    inherited = resolve_spawn_target(
+        APP_CFG,
+        parent_provider="anthropic",
+        parent_model="claude-sonnet-4",
+        routing=cfg,
+        readiness=READY,
+    )
+    assert (inherited.provider, inherited.model, inherited.source) == (
+        "anthropic",
+        "claude-haiku-4-5",
+        "inherit",
+    )
+    preset = AgentDefinition(name="local", instructions="i", provider="llama_cpp")
+    routed = resolve_spawn_target(
+        APP_CFG,
+        parent_provider="anthropic",
+        parent_model="claude-sonnet-4",
+        preset=preset,
+        routing=cfg,
+        readiness=READY,
+    )
+    assert (routed.provider, routed.model, routed.source) == (
+        "llama_cpp",
+        "llama-3-8b",
+        "preset",
+    )
+
+
+# --- Bug 2: freeze_spawn_target honors configured llama_cpp endpoint ---
+
+def test_freeze_spawn_target_honors_configured_llamacpp_api_base_url():
+    from tldw_chatbook.Agents.agent_routing import SpawnTarget, freeze_spawn_target
+
+    cfg = {
+        "api_settings": {
+            "llama_cpp": {"api_base_url": "http://127.0.0.1:8080/v1"}
+        }
+    }
+    frozen = freeze_spawn_target(
+        cfg, SpawnTarget("llama_cpp", "qwen3.8-27b", None, (), "default")
+    )
+    assert frozen.base_url == "http://127.0.0.1:8080"
+    assert frozen.execution_provider == "llama_cpp"
+
+    fallback_default = freeze_spawn_target(
+        {"api_settings": {}},
+        SpawnTarget("llama_cpp", "qwen3.8-27b", None, (), "default"),
+    )
+    assert fallback_default.base_url == "http://127.0.0.1:9099"
+
+    # Refused and unparseable configured llama_cpp URLs fail closed.
+    for bad_url in ("http://127.1:8080", "http://[::1"):
+        try:
+            freeze_spawn_target(
+                {"api_settings": {"llama_cpp": {"api_base_url": bad_url}}},
+                SpawnTarget("llama_cpp", "qwen3.8-27b", None, (), "default"),
+            )
+            assert False, f"expected RoutingError for {bad_url}"
+        except RoutingError as e:
+            assert e.code == "provider_not_ready" and e.level == "default"
+
+
+# --- Bug 3: resolve_child_reasoning_replay for local targets ---
+
+def test_resolve_child_reasoning_replay_honors_console_overrides():
+    from tldw_chatbook.Agents.agent_routing import resolve_child_reasoning_replay
+    from tldw_chatbook.Agents.native_tools import provider_supports_native_tools
+    from tldw_chatbook.Chat.local_reasoning import reasoning_override_key
+
+    ollama_key = reasoning_override_key("ollama", "http://127.0.0.1:11434", "qwen3-coder:30b")
+    llama_key = reasoning_override_key("llama_cpp", "http://127.0.0.1:8080", "qwen3.8-27b")
+    cfg = {
+        "api_settings": {
+            "ollama": {"api_url": "http://127.0.0.1:11434/v1/chat/completions"},
+            "llama_cpp": {"api_base_url": "http://127.0.0.1:8080/v1"},
+        },
+        "custom_endpoints": {
+            "qwen-local": {
+                "display_name": "Qwen Local",
+                "family": "llama_cpp",
+                "base_url": "http://127.0.0.1:8080",
+            }
+        },
+        "console": {
+            "reasoning_history": "current",
+            "reasoning_native_tool_overrides": {
+                ollama_key: True,
+                llama_key: True,
+            },
+        },
+    }
+
+    ollama_policy = resolve_child_reasoning_replay(
+        cfg, provider="ollama", model="qwen3-coder:30b"
+    )
+    assert ollama_policy is not None
+    assert ollama_policy.native_tools is True
+    assert ollama_policy.mode == "current"
+    assert provider_supports_native_tools("ollama", reasoning_replay=ollama_policy)
+
+    llama_policy = resolve_child_reasoning_replay(
+        cfg, provider="llama_cpp", model="qwen3.8-27b"
+    )
+    assert llama_policy is not None
+    assert llama_policy.native_tools is True
+    assert provider_supports_native_tools("llama_cpp", reasoning_replay=llama_policy)
+
+    custom_ep_policy = resolve_child_reasoning_replay(
+        cfg,
+        provider="custom-ep:qwen-local",
+        model="qwen3.8-27b",
+        base_url="http://127.0.0.1:8080",
+    )
+    assert custom_ep_policy is not None
+    assert custom_ep_policy.native_tools is True
+
+    # Cloud providers return None (they never use local reasoning replay).
+    assert (
+        resolve_child_reasoning_replay(cfg, provider="openai", model="gpt-4o")
+        is None
+    )
+
+
+# --- Bug 4: mlx_lm provider id in resolve_spawn_target ---
+
+def test_resolve_spawn_target_accepts_mlx_lm_provider_id():
+    from tldw_chatbook.Agents.agent_routing import freeze_spawn_target
+
+    cfg = {
+        "api_settings": {
+            "local_mlx_lm": {
+                "model": "mlx-community/Qwen3-8B",
+                "host": "127.0.0.1",
+                "port": 8081,
+            }
+        }
+    }
+    routing = AgentsRoutingConfig(subagent_default_provider="mlx_lm")
+    target = resolve_spawn_target(
+        cfg,
+        parent_provider="anthropic",
+        parent_model="claude-sonnet-4",
+        routing=routing,
+    )
+    assert (target.provider, target.model, target.source) == (
+        "mlx_lm",
+        "mlx-community/Qwen3-8B",
+        "default",
+    )
+    frozen = freeze_spawn_target(cfg, target)
+    assert frozen.execution_provider == "local_mlx_lm"
+    assert frozen.base_url == "http://127.0.0.1:8081/v1"
+
+
+# --- Multi-model spawn_override_targets advertisement ---
+
+
+def test_spawn_override_targets_advertises_configured_and_saved_provider_models():
+    from tldw_chatbook.Agents.agent_service import spawn_override_targets
+
+    cfg = {
+        "api_settings": {
+            "ollama": {"model": "qwen3-coder:30b"},
+            "llama_cpp": {"model": "llama-3-8b"},
+            "local_mlx_lm": {"model": "mlx-community/Qwen3-8B"},
+        },
+        "providers": {
+            "Ollama": ["qwen3-coder:30b", "qwen3:8b", "deepseek-r1:14b"],
+            "llama.cpp": ["llama-3-8b", "qwen3-14b-q4"],
+            "vLLM": ["mistral-small-24b", "qwen3-32b"],
+            "local_mlx_lm": [
+                "mlx-community/Qwen3-8B",
+                "mlx-community/Qwen3-32B",
+            ],
+            "Anthropic": ["claude-sonnet-4", "claude-haiku-4-5"],
+        },
+    }
+    routing = AgentsRoutingConfig(
+        spawn_override_enabled=True,
+        spawn_override_allowlist=("ollama", "llama_cpp", "vllm", "mlx_lm", "anthropic"),
+    )
+
+    targets = spawn_override_targets(cfg, routing)
+    assert targets == (
+        ("ollama", ("qwen3-coder:30b", "qwen3:8b", "deepseek-r1:14b")),
+        ("llama_cpp", ("llama-3-8b", "qwen3-14b-q4")),
+        ("vllm", ("mistral-small-24b", "qwen3-32b")),
+        ("mlx_lm", ("mlx-community/Qwen3-8B", "mlx-community/Qwen3-32B")),
+        ("anthropic", ("claude-sonnet-4", "claude-haiku-4-5")),
+    )
+
+    # Case-insensitive [providers] key fallback (e.g. lowercase or uppercase).
+    case_cfg = {"providers": {"OLLAMA": ["qwen3:8b", "gemma3:12b"]}}
+    assert spawn_override_targets(
+        case_cfg,
+        AgentsRoutingConfig(
+            spawn_override_enabled=True, spawn_override_allowlist=("ollama",)
+        ),
+    ) == (("ollama", ("qwen3:8b", "gemma3:12b")),)
+
+
+def test_spawn_override_targets_filters_models_against_glob_allowlist():
+    from tldw_chatbook.Agents.agent_service import spawn_override_targets
+
+    cfg = {
+        "api_settings": {
+            "ollama": {"model": "deepseek-r1:14b"},
+            "llama_cpp": {"model": "llama-3-8b"},
+        },
+        "providers": {
+            "Ollama": [
+                "qwen3-coder:30b",
+                "qwen3:8b",
+                "deepseek-r1:14b",
+                "gemma3:12b",
+            ],
+            "Llama_cpp": ["llama-3-8b"],
+        },
+    }
+
+    # Configured model deepseek-r1:14b does NOT match qwen3* and must NOT be
+    # advertised; matching saved models ARE advertised.
+    single_glob = AgentsRoutingConfig(
+        spawn_override_enabled=True,
+        spawn_override_allowlist=("ollama/qwen3*",),
+    )
+    assert spawn_override_targets(cfg, single_glob) == (
+        ("ollama", ("qwen3-coder:30b", "qwen3:8b")),
+    )
+
+    # Multiple globs for the same provider collapse once in first-allowlist
+    # order and admit models matching any allowlist entry for that provider.
+    multi_glob = AgentsRoutingConfig(
+        spawn_override_enabled=True,
+        spawn_override_allowlist=("ollama/qwen3*", "llama_cpp", "ollama/deepseek*"),
+    )
+    assert spawn_override_targets(cfg, multi_glob) == (
+        ("ollama", ("deepseek-r1:14b", "qwen3-coder:30b", "qwen3:8b")),
+        ("llama_cpp", ("llama-3-8b",)),
+    )
+
+    # When no candidate matches the glob, the provider stays listed with no
+    # models rather than advertising a disallowed configured model.
+    unmatched = AgentsRoutingConfig(
+        spawn_override_enabled=True,
+        spawn_override_allowlist=("ollama/codestral*",),
+    )
+    assert spawn_override_targets(cfg, unmatched) == (("ollama", ()),)
+
+
+def test_spawn_override_targets_filters_custom_ep_and_keeps_unknown_slug_empty():
+    from tldw_chatbook.Agents.agent_service import spawn_override_targets
+
+    cfg = {
+        "custom_endpoints": {
+            "qwen-local": {
+                "display_name": "Qwen Local",
+                "family": "llama_cpp",
+                "base_url": "http://127.0.0.1:8080",
+                "api_key": "secret-do-not-leak",
+                "models": ["qwen3.8-27b", "qwen3.8-8b", "llama-3-8b"],
+            }
+        }
+    }
+    routing = AgentsRoutingConfig(
+        spawn_override_enabled=True,
+        spawn_override_allowlist=(
+            "custom-ep:qwen-local/qwen3.8-*",
+            "custom-ep:missing",
+        ),
+    )
+    targets = spawn_override_targets(cfg, routing)
+    assert targets == (
+        ("custom-ep:qwen-local", ("qwen3.8-27b", "qwen3.8-8b")),
+        ("custom-ep:missing", ()),
+    )
+    rendered = str(targets)
+    assert "127.0.0.1" not in rendered
+    assert "secret-do-not-leak" not in rendered
+
+
+def test_spawn_override_targets_caps_after_filtering_allowlist():
+    from tldw_chatbook.Agents.agent_service import (
+        MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER,
+        spawn_override_targets,
+    )
+
+    many_models = [f"gpt-4-{i:02d}" for i in range(30)] + [
+        f"o3-mini-{i:02d}" for i in range(5)
+    ]
+    cfg = {
+        "api_settings": {"openai": {"model": "gpt-4o"}},
+        "providers": {"OpenAI": many_models},
+    }
+
+    bare_targets = spawn_override_targets(
+        cfg,
+        AgentsRoutingConfig(
+            spawn_override_enabled=True, spawn_override_allowlist=("openai",)
+        ),
+    )
+    assert len(bare_targets) == 1
+    provider, models = bare_targets[0]
+    assert provider == "openai"
+    assert len(models) == MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER
+    assert models[0] == "gpt-4o"
+    assert models[1:] == tuple(many_models[: MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER - 1])
+
+    # Filtering MUST run before capping so models later in [providers] are not
+    # truncated away before matching a glob.
+    glob_targets = spawn_override_targets(
+        cfg,
+        AgentsRoutingConfig(
+            spawn_override_enabled=True, spawn_override_allowlist=("openai/o3-*",)
+        ),
+    )
+    assert glob_targets == (
+        ("openai", tuple(f"o3-mini-{i:02d}" for i in range(5))),
+    )
+
+
+def test_spawn_override_targets_empty_allowlist_and_malformed_providers():
+    from tldw_chatbook.Agents.agent_service import spawn_override_targets
+
+    assert spawn_override_targets({}, AgentsRoutingConfig()) == ()
+
+    cfg = {
+        "providers": {
+            "Ollama": "not-a-list",
+            "vLLM": ["vllm-model-z", "real-vllm-model", 123, "  "],
+        }
+    }
+    routing = AgentsRoutingConfig(
+        spawn_override_enabled=True,
+        spawn_override_allowlist=("ollama", "vllm"),
+    )
+    assert spawn_override_targets(cfg, routing) == (
+        ("ollama", ()),
+        ("vllm", ("real-vllm-model",)),
+    )
+
+
+def test_resolve_child_reasoning_replay_custom_endpoint_with_base_url_none():
+    """resolve_child_reasoning_replay resolves entry.base_url for custom-ep: when base_url is None."""
+    from tldw_chatbook.Agents.agent_routing import resolve_child_reasoning_replay
+    from tldw_chatbook.Chat.local_reasoning import reasoning_override_key
+
+    custom_key = reasoning_override_key(
+        "llama_cpp", "http://127.0.0.1:18080", "qwen3-custom"
+    )
+    cfg = {
+        "api_settings": {
+            "llama_cpp": {"api_base_url": "http://127.0.0.1:8080/v1"},
+        },
+        "custom_endpoints": {
+            "qwen-alt": {
+                "display_name": "Qwen Alt",
+                "family": "llama_cpp",
+                "base_url": "http://127.0.0.1:18080/v1",
+            }
+        },
+        "console": {
+            "reasoning_history": "current",
+            "reasoning_native_tool_overrides": {
+                custom_key: True,
+            },
+        },
+    }
+
+    policy = resolve_child_reasoning_replay(
+        cfg,
+        provider="custom-ep:qwen-alt",
+        model="qwen3-custom",
+        base_url=None,
+    )
+    assert policy is not None
+    assert policy.native_tools is True
+    assert policy.mode == "current"
+
+
+

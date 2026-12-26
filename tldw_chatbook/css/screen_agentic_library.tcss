@@ -377,6 +377,10 @@ $ds-writing-modal-height: 88%;
     scrollbar-color-active: $ds-action-focus;
 }
 
+#library-rail-handle {
+    margin-right: $ds-space-1;
+}
+
 #library-canvas {
     border: solid $ds-column-line;
     background: $ds-surface-panel;
@@ -816,6 +820,23 @@ $ds-writing-modal-height: 88%;
     background: $ds-surface-raised;
     color: $ds-text-primary;
     border: none;
+}
+
+/* WF16-01: keep all four Skills mode tabs (Overview, Edit, Trust, Files)
+   visible inside the 48-50 column reader pane at 120x40 and 80x24 by lifting
+   Textual Button's 16-cell min-width floor. */
+#library-skill-mode-strip {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: auto;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
+
+#library-skill-mode-strip > .library-canvas-action {
+    width: auto;
+    min-width: $ds-size-0;
 }
 
 /* task-4023 AC#1 (RC-07): Legible Disabled (TASK-1801/DESIGN.md) for the
@@ -4135,6 +4156,24 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     text-overflow: ellipsis;
     text-style: bold;
 }
+
+LibraryIngestCanvas #library-ingest-post-import-receipt {
+    dock: top;
+    width: $ds-width-full;
+    height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    background: $ds-surface-raised;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+    color: $ds-status-ready-readable;
+    text-style: bold;
+}
+
+LibraryIngestCanvas #library-ingest-index-status-box {
+    width: $ds-width-full;
+    height: $ds-height-auto;
+    margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
+}
 /* Library RAG panels: the RAG search workbench (query controls, scope,
    answer, result cards, recovery, Console hand-offs and history). Carved
    verbatim from _library_panels.tcss on 2026-12-19 (ADR-161 spec 3.5's
@@ -4432,7 +4471,8 @@ LibraryIngestCanvas #library-ingest-latest-batch {
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
-.library-rag-result-action {
+.library-rag-result-action,
+.library-rag-result-use-console {
     width: auto;
     min-width: $ds-size-16;
     height: $ds-size-1;
@@ -4728,6 +4768,33 @@ StudioScoringDialog.library-studio-dialog .library-studio-answer:focus {
     margin: $ds-space-0 $ds-space-0 $ds-space-1 $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
     background: $surface-darken-1;
+}
+
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-summary,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-scope,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-group-heading,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-run {
+    display: none;
+}
+
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row.library-notes-has-open-comparison {
+    display: block;
+    margin: $ds-space-0;
+}
+
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row.library-notes-has-open-comparison > .library-notes-sync-review-line,
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-review-row.library-notes-has-open-comparison > .library-notes-sync-conflict-title {
+    display: none;
+}
+
+.library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-comparison {
+    margin: $ds-space-0;
+}
+
+#library-shell-grid.library-notes-compact .library-notes-lasting-sync-canvas.library-notes-has-comparison .library-notes-sync-comparison-diff {
+    min-height: $ds-size-6;
+    max-height: $ds-size-9;
 }
 
 .library-notes-sync-root-status {

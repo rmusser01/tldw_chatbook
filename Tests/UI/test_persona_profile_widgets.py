@@ -375,7 +375,7 @@ async def test_editor_save_with_empty_name_blocks_and_shows_error():
         await pilot.click("#personas-editor-save")
         await pilot.pause()
         validation = pilot.app.query_one("#personas-editor-validation", Static)
-        assert "name: required" in str(validation.renderable)
+        assert "Name: required" in str(validation.renderable)
     assert received == []
 
 

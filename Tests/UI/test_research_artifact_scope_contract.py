@@ -23,7 +23,7 @@ import pytest
 from textual.widgets import Button, Input, ListView, Static
 
 from Tests.private_profile import private_profile_test
-from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Research_Interop.local_research_service import LocalResearchService
 from tldw_chatbook.Research_Interop.research_scope_service import ResearchScopeService
 from tldw_chatbook.UI.Research_Modules.bundle_rendering import _MAX_TEXT_CHARS
@@ -156,7 +156,7 @@ def _text(window, selector):
 
 
 class _Harness(ConsolidatedCSSApp):
-    CSS_PATH = BUNDLED_STYLESHEET
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def __init__(self, scope, local):
         super().__init__()

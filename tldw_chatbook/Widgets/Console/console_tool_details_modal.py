@@ -16,6 +16,7 @@ from textual.widgets import Button, Collapsible, Label, Static
 
 from tldw_chatbook.Chat.console_tool_inventory import (
     ConsoleToolItem,
+    ToolLockReason,
     estimate_tool_schema_tokens,
 )
 from tldw_chatbook.Utils.input_validation import escape_markup
@@ -26,6 +27,36 @@ MAX_SCHEMA_JSON_BYTES = 16384
 ORTHOGONAL_OVERRIDE_NOTICE = (
     "Also disabled in this chat's overrides (stays off if unlocked)"
 )
+
+_LOCK_REASON_FALLBACK_COPY: dict[ToolLockReason, str] = {
+    ToolLockReason.EPHEMERAL_SESSION: "Unavailable in a temporary chat.",
+    ToolLockReason.KILL_SWITCH: "Global MCP tool kill switch is active.",
+    ToolLockReason.AGENT_TOOLS_DISABLED: "Agent tools are turned off for this mode.",
+    ToolLockReason.CONFIG_GATE_OFF: "Disabled by a tool gate in Settings ▸ Tools & MCP.",
+    ToolLockReason.NO_ADMITTED_ROOTS: "Requires an admitted workspace folder.",
+    ToolLockReason.READ_ONLY_BINDING: "Workspace folder is read-only.",
+    ToolLockReason.SHELL_NOT_ARMED: "Host shell is disarmed.",
+    ToolLockReason.LIGHT_SURFACE: (
+        "Requires Full agent tools "
+        "(Settings ▸ Tools & MCP ▸ Servers ▸ built-in ▸ Tool gates)."
+    ),
+    ToolLockReason.MCP_DISCONNECTED: "MCP server is not connected.",
+    ToolLockReason.SHADOWED_BY_PROVIDER: "Shadowed by another tool provider.",
+    ToolLockReason.PERMISSION_DENY: "Denied in Settings ▸ Tools & MCP permissions.",
+    ToolLockReason.PERSONA_POLICY_DENY: "Disallowed by this workspace's persona policy.",
+}
+
+
+def _format_lock_notice(item: ConsoleToolItem) -> str:
+    """Format a user-facing lock reason without leaking raw enum values."""
+    detail = (item.lock_detail or "").strip()
+    if not detail and item.lock_reason is not None:
+        detail = _LOCK_REASON_FALLBACK_COPY.get(
+            item.lock_reason,
+            item.lock_reason.value.replace("_", " ").capitalize() + ".",
+        )
+    return f"Locked: {detail}" if detail else "Locked"
+
 
 _AVAILABILITY_BADGE: dict[str, tuple[str, str]] = {
     "enabled": ("Enabled", "ds-text-ready"),
@@ -210,15 +241,12 @@ class ConsoleToolDetailsModal(
                         classes="ds-info-callout ctd-mb w-full h-auto",
                     )
                 if item.lock_reason is not None:
-                    lock_detail = (item.lock_detail or item.lock_reason.value).strip()
                     with VerticalGroup(
                         id="console-tool-details-lock-box",
                         classes="ds-recovery-callout ctd-mb w-full h-auto",
                     ):
                         yield Static(
-                            escape_markup(
-                                f"Locked ({item.lock_reason.value}): {lock_detail}"
-                            ),
+                            escape_markup(_format_lock_notice(item)),
                             id="console-tool-details-lock-detail",
                             classes="w-full h-auto ds-text-primary",
                         )

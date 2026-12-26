@@ -90,7 +90,8 @@ class WorkflowEditor(Vertical):
                 title="Advanced · canonical JSON",
                 collapsed=True,
                 id="workflow-section-advanced",
-            ):
+            ) as advanced:
+                advanced.display = False
                 yield Static(
                     "Preserves unknown configuration and metadata. Invalid text is recoverable; forms show the last valid structure.",
                     markup=False,
@@ -109,7 +110,9 @@ class WorkflowEditor(Vertical):
                 yield compact_button(
                     "Accept repaired whole document…", "workflow-repair-raw"
                 )
-        yield Static("Scroll form for more", id="workflow-scroll-hint")
+        scroll_hint = Static("Scroll form for more", id="workflow-scroll-hint")
+        scroll_hint.display = False
+        yield scroll_hint
 
     def capture_view(self):
         if not self.is_mounted:
@@ -205,6 +208,32 @@ class WorkflowEditor(Vertical):
         ):
             self.call_after_refresh(self._scroll_field, event.widget)
 
+    async def render_empty(self) -> None:
+        """Render the empty-library editor state with an inline New workflow button."""
+        self.draft = None
+        self.document = {"steps": []}
+        self.field_bindings = {}
+        self._raw_only_reason = None
+        self.query_one("#workflow-editor-heading", Static).update(
+            "No workflows yet · New workflow opens a named draft"
+        )
+        self.query_one("#workflow-section-advanced").display = False
+        self.query_one("#workflow-scroll-hint").display = False
+        general = self.query_one("#workflow-general", Vertical)
+        step_form = self.query_one("#workflow-step-form", Vertical)
+        await general.remove_children()
+        await step_form.remove_children()
+        await general.mount(
+            Static(
+                "Create a reusable saved local recipe, or use Import to open a JSON file. "
+                "For a chat-bound phased plan over a local workspace folder, use /workflow in Console.",
+                id="workflow-empty-guidance",
+                markup=False,
+                classes="workflow-help",
+            ),
+            compact_button("New workflow", "workflow-empty-new"),
+        )
+
     async def render_draft(
         self,
         draft: Draft,
@@ -256,6 +285,8 @@ class WorkflowEditor(Vertical):
         self._raw_only_reason = raw_only_reason
         self.draft, self.read_only = draft, read_only
         self.field_edit = field_edit
+        self.query_one("#workflow-section-advanced").display = True
+        self.query_one("#workflow-scroll-hint").display = True
         if section is not None:
             self.section = section
         raw = self.query_one("#workflow-raw-json", TextArea)

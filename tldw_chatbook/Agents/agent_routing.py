@@ -176,6 +176,9 @@ def _configured_model_for(app_config: Mapping[str, Any], provider: str) -> str:
     chain; '' when none. Deliberately narrower than the Console core, which
     reads a registry entry's first model (TASK-33004.2): a sub-agent routed
     to a ``custom-ep:`` id without a model fails ``no_model_resolved``."""
+    from tldw_chatbook.Chat.console_provider_support import (
+        resolve_console_provider_identity,
+    )
     from tldw_chatbook.Chat.console_session_settings import configured_provider_model
     from tldw_chatbook.Chat.custom_endpoint_registry import split_custom_endpoint_id
     from tldw_chatbook.Chat.provider_readiness import provider_config_key
@@ -185,10 +188,18 @@ def _configured_model_for(app_config: Mapping[str, Any], provider: str) -> str:
     api_settings = app_config.get("api_settings")
     if not isinstance(api_settings, Mapping):
         return ""
-    section = api_settings.get(provider_config_key(provider))
-    if not isinstance(section, Mapping):
-        return ""
-    return configured_provider_model(section) or ""
+    for key in dict.fromkeys(
+        (
+            provider_config_key(provider),
+            resolve_console_provider_identity(provider).readiness_key,
+        )
+    ):
+        section = api_settings.get(key)
+        if isinstance(section, Mapping):
+            model = configured_provider_model(section)
+            if model:
+                return model
+    return ""
 
 
 def _default_readiness(app_config: Mapping[str, Any], provider: str) -> str | None:
@@ -288,13 +299,13 @@ def resolve_spawn_target(
 ) -> SpawnTarget:
     """Resolve where a spawned child runs. Raises RoutingError on refusal."""
     from tldw_chatbook.Chat.console_provider_support import (
+        resolve_console_provider_identity,
         supported_console_provider_readiness_keys,
     )
     from tldw_chatbook.Chat.custom_endpoint_registry import (
         entry_for,
         split_custom_endpoint_id,
     )
-    from tldw_chatbook.Chat.provider_readiness import provider_config_key
 
     override_provider = (override_provider or "").strip()
     override_model = (override_model or "").strip()
@@ -339,17 +350,33 @@ def resolve_spawn_target(
                 f"registry has no endpoint '{provider}'",
                 level=source)
         base_url = entry.base_url
-    elif provider != parent_provider and provider_config_key(provider) not in set(
-            supported_console_provider_readiness_keys()):
-        raise RoutingError(
-            "unknown_provider",
-            f"'{provider}' is not a known provider id",
-            level=source)
+    elif provider != parent_provider:
+        identity = resolve_console_provider_identity(provider)
+        if (
+            identity.display_key.startswith("custom-ep:")
+            or identity.readiness_key
+            not in set(supported_console_provider_readiness_keys())
+        ):
+            raise RoutingError(
+                "unknown_provider",
+                f"'{provider}' is not a known provider id",
+                level=source)
 
+    # Apply [agents] subagent_default_model only when the resolved provider
+    # came from the default level, matches subagent_default_provider, or
+    # inherited the parent while no subagent_default_provider is set.
+    use_default_model = (
+        source == "default"
+        or (
+            bool(routing.subagent_default_provider)
+            and provider == routing.subagent_default_provider
+        )
+        or (not routing.subagent_default_provider and source == "inherit")
+    )
     model = (
         override_model
         or (preset.model if preset is not None else "")
-        or routing.subagent_default_model
+        or (routing.subagent_default_model if use_default_model else "")
     )
     if not model and provider == parent_provider:
         model = parent_model
@@ -443,39 +470,42 @@ def freeze_spawn_target(
     base_url = target.base_url or selected_endpoint
     if base_url is None:
         identity = resolve_console_provider_identity(execution)
-        if identity.uses_direct_llama_path:
-            # The Console direct path uses this origin when no selection is set.
-            base_url = DEFAULT_LLAMACPP_BASE_URL
-        else:
-            try:
-                settings = provider_settings_for_key(
-                    app_config.get("api_settings"), identity.readiness_key
+        try:
+            settings = provider_settings_for_key(
+                app_config.get("api_settings"), identity.readiness_key
+            )
+            if identity.uses_direct_llama_path:
+                # Honor configured [api_settings.llama_cpp] endpoint aliases
+                # before falling back to the Console direct-path default.
+                base_url = (
+                    effective_provider_endpoint(identity.readiness_key, None, settings)
+                    or DEFAULT_LLAMACPP_BASE_URL
                 )
-                if execution == "qwencloud":
-                    from tldw_chatbook.LLM_Calls.qwencloud_url import (
-                        normalize_qwencloud_base_url,
-                    )
+            elif execution == "qwencloud":
+                from tldw_chatbook.LLM_Calls.qwencloud_url import (
+                    normalize_qwencloud_base_url,
+                )
 
-                    base_url = normalize_qwencloud_base_url(settings.get("api_base_url"))
-                else:
-                    # TASK-40300 review r14ep-rev5: the endpoint a Console send
-                    # to ``execution`` uses (MLX-LM's host and port, an
-                    # adapter's own table), not only Console's table.
-                    base_url = console_own_table_endpoint(
-                        execution,
-                        app_config,
-                        effective_provider_endpoint(identity.readiness_key, None, settings),
-                        settings,
-                    )
-                    record = RECORDS_BY_KEY.get(execution)
-                    if base_url is None and record is not None:
-                        base_url = record.default_base_url
-            except ValueError as exc:
-                raise RoutingError(
-                    "provider_not_ready",
-                    "fallback endpoint settings are invalid",
-                    level=target.source,
-                ) from exc
+                base_url = normalize_qwencloud_base_url(settings.get("api_base_url"))
+            else:
+                # TASK-40300 review r14ep-rev5: the endpoint a Console send
+                # to ``execution`` uses (MLX-LM's host and port, an
+                # adapter's own table), not only Console's table.
+                base_url = console_own_table_endpoint(
+                    execution,
+                    app_config,
+                    effective_provider_endpoint(identity.readiness_key, None, settings),
+                    settings,
+                )
+                record = RECORDS_BY_KEY.get(execution)
+                if base_url is None and record is not None:
+                    base_url = record.default_base_url
+        except ValueError as exc:
+            raise RoutingError(
+                "provider_not_ready",
+                "fallback endpoint settings are invalid",
+                level=target.source,
+            ) from exc
     if base_url:
         # TASK-40300 review I1: a frozen endpoint the contract refuses would
         # otherwise reach the adapter through the run's dispatch overlay.
@@ -495,6 +525,85 @@ def freeze_spawn_target(
     return SpawnTarget(
         target.provider, target.model, base_url, target.params, target.source, execution
     )
+
+
+def resolve_child_reasoning_replay(
+    app_config: Mapping[str, Any],
+    *,
+    provider: str,
+    model: str,
+    execution_provider: str = "",
+    base_url: str | None = None,
+):
+    """Resolve a local sub-agent's reasoning and native-tool policy from config.
+
+    Mirrors the config-side lookup in
+    ``ConsoleProviderGateway._resolve_reasoning_history`` so cross-provider
+    or different-model local sub-agents honor
+    ``[console].reasoning_native_tool_overrides`` and
+    ``[console].reasoning_history*`` instead of degrading to text-fence
+    tool calling.
+
+    Args:
+        app_config: Loaded application configuration mapping.
+        provider: Target provider id or ``custom-ep:<slug>``.
+        model: Target model identifier.
+        execution_provider: Pre-resolved execution provider key, if known.
+        base_url: Target endpoint URL, if already resolved.
+
+    Returns:
+        A ``ReasoningReplayPolicy`` for supported local reasoning transports,
+        or ``None`` for non-local providers or unparseable endpoints.
+    """
+    from tldw_chatbook.Chat.local_reasoning import (
+        reasoning_mode_setting,
+        reasoning_override_key,
+        resolve_reasoning_policy,
+        supports_local_reasoning,
+    )
+
+    execution = execution_provider or execution_provider_for_target(
+        app_config, provider
+    )
+    if not supports_local_reasoning(execution, model):
+        return None
+    endpoint = base_url
+    if endpoint is None:
+        from tldw_chatbook.Chat.custom_endpoint_registry import (
+            entry_for,
+            split_custom_endpoint_id,
+        )
+
+        if split_custom_endpoint_id(provider):
+            entry = entry_for(app_config, provider)
+            if entry is not None:
+                endpoint = entry.base_url
+    if not endpoint:
+        try:
+            endpoint = freeze_spawn_target(
+                app_config,
+                SpawnTarget(provider, model, None, (), "default"),
+            ).base_url
+        except (RoutingError, ValueError):
+            endpoint = None
+    endpoint = endpoint or ""
+    raw_console = app_config.get("console")
+    console = raw_console if isinstance(raw_console, Mapping) else {}
+    try:
+        mode = reasoning_mode_setting(
+            console,
+            provider=execution,
+            endpoint=endpoint,
+            model=model,
+        )
+        key = reasoning_override_key(execution, endpoint, model)
+    except ValueError:
+        return None
+    overrides = console.get("reasoning_native_tool_overrides", {})
+    native_tools = bool(
+        isinstance(overrides, Mapping) and overrides.get(key) is True
+    )
+    return resolve_reasoning_policy(mode, template=None, native_tools=native_tools)
 
 
 def resolve_preset_fallback_targets(
@@ -551,3 +660,156 @@ def resolve_preset_fallback_targets(
                 FallbackCandidate(provider, False, False, exc.code, model, index)
             )
     return tuple(candidates)
+
+
+MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER = 16
+
+
+def _saved_provider_models_for(
+    app_config: Mapping[str, Any],
+    provider: str,
+) -> tuple[str, ...]:
+    """Return saved model ids for a non-custom-ep provider from ``[providers]``.
+
+    Resolves ``provider`` against ``app_config["providers"]`` using the
+    registry record's canonical ``config_key`` first, then provider/record
+    identities and case-insensitive / normalized key matches, deduplicated
+    in order and excluding shipped placeholder sample ids.
+    """
+    from collections.abc import Sequence
+
+    from tldw_chatbook.Chat.console_provider_support import (
+        resolve_console_provider_identity,
+    )
+    from tldw_chatbook.Chat.provider_readiness import provider_config_key
+    from tldw_chatbook.config import SHIPPED_SAMPLE_MODEL_IDS
+    from tldw_chatbook.provider_registry import RECORDS_BY_KEY
+
+    providers_table = app_config.get("providers")
+    if not isinstance(providers_table, Mapping) or not providers_table:
+        return ()
+
+    provider_stripped = provider.strip()
+    if not provider_stripped:
+        return ()
+
+    normalized = provider_config_key(provider_stripped)
+    record = (
+        RECORDS_BY_KEY.get(provider_stripped)
+        or RECORDS_BY_KEY.get(provider_stripped.lower())
+        or RECORDS_BY_KEY.get(normalized)
+    )
+    if record is None:
+        exec_key = resolve_console_provider_identity(provider_stripped).execution_key
+        record = RECORDS_BY_KEY.get(exec_key)
+
+    exact_keys: list[str] = []
+    match_tokens: set[str] = {tok for tok in (provider_stripped.lower(), normalized) if tok}
+    if record is not None:
+        for candidate_key in (
+            record.config_key,
+            provider_stripped,
+            record.key,
+            record.display_name,
+        ):
+            if candidate_key and candidate_key not in exact_keys:
+                exact_keys.append(candidate_key)
+        match_tokens.update(
+            tok
+            for tok in (
+                record.config_key.lower(),
+                record.key.lower(),
+                record.display_name.lower(),
+                provider_config_key(record.config_key),
+                provider_config_key(record.key),
+            )
+            if tok
+        )
+    else:
+        exact_keys.append(provider_stripped)
+
+    matched_table_keys: list[Any] = []
+    seen_table_keys: set[Any] = set()
+    for key in exact_keys:
+        if key in providers_table and key not in seen_table_keys:
+            seen_table_keys.add(key)
+            matched_table_keys.append(key)
+    for table_key in providers_table:
+        if table_key in seen_table_keys or not isinstance(table_key, str):
+            continue
+        table_key_stripped = table_key.strip()
+        if not table_key_stripped:
+            continue
+        if (
+            table_key_stripped.lower() in match_tokens
+            or provider_config_key(table_key_stripped) in match_tokens
+        ):
+            seen_table_keys.add(table_key)
+            matched_table_keys.append(table_key)
+
+    models: list[str] = []
+    seen_models: set[str] = set()
+    for table_key in matched_table_keys:
+        raw_models = providers_table.get(table_key)
+        if not isinstance(raw_models, Sequence) or isinstance(raw_models, (str, bytes)):
+            continue
+        for item in raw_models:
+            if not isinstance(item, str):
+                continue
+            model_name = item.strip()
+            if (
+                not model_name
+                or model_name in SHIPPED_SAMPLE_MODEL_IDS
+                or model_name in seen_models
+            ):
+                continue
+            seen_models.add(model_name)
+            models.append(model_name)
+    return tuple(models)
+
+
+def build_spawn_override_targets(
+    app_config: Mapping[str, Any],
+    routing: AgentsRoutingConfig,
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Enumerate allowlisted ``(provider, models)`` pairs for spawn overrides."""
+    from collections.abc import Sequence
+
+    from tldw_chatbook.Chat.custom_endpoint_registry import (
+        entry_for,
+        split_custom_endpoint_id,
+    )
+
+    targets: list[tuple[str, tuple[str, ...]]] = []
+    seen_providers: set[str] = set()
+    for allowlist_entry in routing.spawn_override_allowlist:
+        provider = allowlist_entry.partition("/")[0]
+        if not provider or provider in seen_providers:
+            continue
+        seen_providers.add(provider)
+        if split_custom_endpoint_id(provider):
+            registry_entry = entry_for(app_config, provider)
+            candidates: Sequence[str] = (
+                registry_entry.models if registry_entry is not None else ()
+            )
+        else:
+            configured = _configured_model_for(app_config, provider).strip()
+            saved = _saved_provider_models_for(app_config, provider)
+            candidates = (configured, *saved) if configured else saved
+
+        allowed_models: list[str] = []
+        seen_models: set[str] = set()
+        for raw_model in candidates:
+            if not isinstance(raw_model, str):
+                continue
+            model = raw_model.strip()
+            if not model or model in seen_models:
+                continue
+            if not allowlist_matches(routing.spawn_override_allowlist, provider, model):
+                continue
+            seen_models.add(model)
+            allowed_models.append(model)
+            if len(allowed_models) >= MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER:
+                break
+        targets.append((provider, tuple(allowed_models)))
+    return tuple(targets)

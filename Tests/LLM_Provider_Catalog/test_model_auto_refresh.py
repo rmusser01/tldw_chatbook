@@ -709,3 +709,46 @@ async def test_provider_fetches_overlap_and_report_keeps_request_order(tmp_path)
     assert report.disk_write_failed is False
     # The shared disk persistence still happens once, after all results.
     assert (tmp_path / "cache.json").exists()
+
+
+@pytest.mark.asyncio
+async def test_google_auto_refresh_runs_when_key_present_and_skips_when_absent(
+    tmp_path,
+):
+    saved_calls = []
+    client_calls = []
+    service_with_key = _service(
+        {"Google": _discovered("Google", "gemini-2.5-pro", "gemini-neon")},
+        saved_calls,
+        catalog_loader=lambda: {"Google": ["gemini-2.5-flash"]},
+        settings_loader=lambda: {"providers": {"Google": ["gemini-2.5-flash"]}},
+        discovery_client=_tracking_client(
+            client_calls,
+            {"Google": _discovered("Google", "gemini-2.5-pro", "gemini-neon")},
+        ),
+        environ={"GOOGLE_API_KEY": "AIza-test-key"},
+    )
+    store = ModelCatalogDiskStore(tmp_path / "google-cache.json")
+    report = await service_with_key.refresh_stale_configured_providers(
+        catalog_settings=ModelCatalogSettings(),
+        disk_store=store,
+        provider_list_keys=("Google",),
+    )
+    assert report.outcomes[0].status == "refreshed"
+    assert report.outcomes[0].new_model_ids == ("gemini-2.5-pro", "gemini-neon")
+    assert client_calls[0]["endpoint"] == "https://generativelanguage.googleapis.com/v1beta"
+    assert client_calls[0]["api_key"] == "AIza-test-key"
+
+    service_without_key = _service(
+        {},
+        saved_calls,
+        catalog_loader=lambda: {"Google": ["gemini-2.5-flash"]},
+        settings_loader=lambda: {"providers": {"Google": ["gemini-2.5-flash"]}},
+        environ={},
+    )
+    report_missing = await service_without_key.refresh_stale_configured_providers(
+        catalog_settings=ModelCatalogSettings(),
+        disk_store=ModelCatalogDiskStore(tmp_path / "google-missing.json"),
+        provider_list_keys=("Google",),
+    )
+    assert report_missing.outcomes[0].status == "skipped_not_ready"

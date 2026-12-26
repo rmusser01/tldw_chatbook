@@ -169,3 +169,158 @@ def _load_turn(self, turn: native_host.ReviewTurn) -> None:
         # (hide) any stale strip content from a previously focused
         # turn explicitly.
         self._refresh_notes_strip()
+
+
+def _collect_untracked_writable_banners(
+    app: object, workspace_roots: tuple[str, ...]
+) -> list[str]:
+    """Collect untracked agent-writable root disclosures off the UI pump.
+
+    Under ADR-082, Console chats never inherit write authority from the
+    process CWD: only explicitly configured ``[console] workspace_root``
+    (compatibility) or writable admitted local workspace bindings lacking
+    Change Review consent can create an untracked-write gap.
+    """
+    from tldw_chatbook.app_services import read_workspace_registry
+    from tldw_chatbook.config import get_cli_setting
+    from tldw_chatbook.DB.base_db import operation_owned_connection
+
+    try:
+        configured = str(
+            get_cli_setting("console", "workspace_root", "") or ""
+        ).strip()
+    except Exception as exc:  # noqa: BLE001 -- a bad config never breaks review
+        native_host.logger.debug(
+            "change_review: could not read [console] workspace_root for "
+            "the untracked-writable disclosure operation=untracked-writable "
+            "exception_type={}",
+            type(exc).__name__,
+        )
+        configured = ""
+
+    candidate_raws: list[str] = []
+    if configured:
+        candidate_raws.append(configured)
+
+    registry = read_workspace_registry(app) if app is not None else None
+    if registry is not None:
+        try:
+            from tldw_chatbook.Workspaces.models import DEFAULT_WORKSPACE_ID
+
+            with operation_owned_connection(getattr(registry, "db", None)):
+                active = registry.get_active_workspace()
+                if active is not None and active.workspace_id != DEFAULT_WORKSPACE_ID:
+                    for binding in registry.list_folder_bindings(active.workspace_id):
+                        if getattr(binding, "import_review_required", False):
+                            continue
+                        status = getattr(
+                            getattr(binding, "status", None), "value", None
+                        ) or str(getattr(binding, "status", ""))
+                        if status != "ready":
+                            continue
+                        meta = getattr(binding, "metadata", None) or {}
+                        access = str(meta.get("access", "") or "").strip().lower()
+                        if (
+                            getattr(binding, "binding_kind", "") == "local-filesystem"
+                            and access == "rw"
+                            and getattr(binding, "locator", "")
+                        ):
+                            candidate_raws.append(str(binding.locator))
+        except Exception as exc:  # noqa: BLE001 -- registry failures never break review
+            native_host.logger.debug(
+                "change_review: could not read writable workspace bindings "
+                "operation=untracked-writable exception_type={}",
+                type(exc).__name__,
+            )
+
+    if not candidate_raws:
+        return []
+
+    from tldw_chatbook.Utils.path_validation import validate_path_simple
+
+    resolved_targets: list[object] = []
+    seen_targets = set()
+    for raw in candidate_raws:
+        try:
+            target = validate_path_simple(raw)
+        except (ValueError, OSError, RuntimeError) as exc:
+            native_host.logger.debug(
+                "change_review: skipping untracked-writable disclosure "
+                "operation=untracked-writable root_sha256={} exception_type={}",
+                content_fingerprint(raw),
+                type(exc).__name__,
+            )
+            continue
+        if target in seen_targets:
+            continue
+        seen_targets.add(target)
+        resolved_targets.append(target)
+
+    if not resolved_targets:
+        return []
+
+    try:
+        tracked = {validate_path_simple(root) for root in workspace_roots}
+    except (ValueError, OSError, RuntimeError) as exc:
+        native_host.logger.debug(
+            "change_review: skipping untracked-writable disclosure "
+            "operation=untracked-writable exception_type={}",
+            type(exc).__name__,
+        )
+        return []
+
+    banners: list[str] = []
+    for target in resolved_targets:
+        if any(target == root or root in target.parents for root in tracked):
+            continue
+        banners.append(
+            f"⚠ agents can write in {target} — it is not tracked here, so "
+            f"changes made there will not appear in this review"
+        )
+    return banners
+
+
+def _refresh_untracked_writable_banner(self) -> None:
+    """Synchronous refresh path kept for direct callers and unit tests."""
+    self._untracked_writable_generation = (
+        int(getattr(self, "_untracked_writable_generation", 0)) + 1
+    )
+    try:
+        app = self.app
+    except Exception:  # noqa: BLE001 -- unmounted test screens have no app
+        app = None
+    self._untracked_writable_banners = _collect_untracked_writable_banners(
+        app, tuple(self._workspace_roots)
+    )
+
+
+def _dispatch_untracked_writable_banner(self) -> None:
+    """Collect untracked writable workspace bindings off the UI message pump."""
+    generation = int(getattr(self, "_untracked_writable_generation", 0)) + 1
+    self._untracked_writable_generation = generation
+    self._untracked_writable_banners = []
+    try:
+        app = self.app
+    except Exception:  # noqa: BLE001 -- screen dismissed before dispatch
+        return
+    workspace_roots = tuple(self._workspace_roots)
+
+    def _apply(banners: list[str]) -> None:
+        if (
+            not self.is_attached
+            or getattr(self, "_untracked_writable_generation", 0) != generation
+        ):
+            return
+        self._untracked_writable_banners = banners
+        self._update_banner()
+
+    def _run() -> None:
+        banners = _collect_untracked_writable_banners(app, workspace_roots)
+        native_host._land_on_ui(app, _apply, banners)
+
+    self.run_worker(
+        _run,
+        thread=True,
+        exclusive=True,
+        group="change-review-untracked-writable",
+    )

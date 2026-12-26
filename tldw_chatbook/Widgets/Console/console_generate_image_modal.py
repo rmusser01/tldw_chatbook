@@ -66,8 +66,8 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
     #console-generate-image-modal {
         width: 70;
         max-width: 95%;
-        height: 24;
-        max-height: 90%;
+        height: auto;
+        max-height: 92%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
@@ -76,7 +76,8 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
 
     #console-generate-image-body {
         width: 100%;
-        height: 1fr;
+        height: auto;
+        max-height: 55vh;
         min-height: 4;
     }
 
@@ -111,6 +112,7 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
         *,
         backends: Sequence[str] = (),
         styles: Mapping[str, str] | None = None,
+        backend_labels: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the modal.
@@ -119,11 +121,15 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
             backends: Selectable backend ids; the caller reads these from
                 config so this widget stays I/O free.
             styles: Mapping of style id -> display name.
+            backend_labels: Optional mapping of backend id -> display label
+                (e.g. with readiness hints like ``· ready``,
+                ``· local (unverified)``, or ``· not configured``).
             **kwargs: Forwarded to ``ModalScreen``.
         """
         super().__init__(**kwargs)
         self._backends = tuple(backends)
         self._styles = dict(styles or {})
+        self._backend_labels = dict(backend_labels or {})
 
     def compose(self) -> ComposeResult:
         with Vertical(id="console-generate-image-modal"):
@@ -136,7 +142,7 @@ class ConsoleGenerateImageModal(SafeModalDismissMixin, ModalScreen["str | None"]
                 yield Static("Backend", classes="console-generate-image-label")
                 yield Select(
                     [("Default (config)", DEFAULT_CHOICE)]
-                    + [(b, b) for b in self._backends],
+                    + [(self._backend_labels.get(b, b), b) for b in self._backends],
                     value=DEFAULT_CHOICE,
                     allow_blank=False,
                     id="console-generate-image-backend",

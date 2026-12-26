@@ -1774,7 +1774,7 @@ GOOGLE = ProviderRecord(
     api_key_env_var="GOOGLE_API_KEY",
     api_key_env_candidates=("GOOGLE_API_KEY",),
     default_base_url="https://generativelanguage.googleapis.com/v1beta",
-    native_tools=True, reasoning_effort=False, auto_refresh=False,
+    native_tools=True, reasoning_effort=False, auto_refresh=True,
 )
 HUGGINGFACE = ProviderRecord(
     key="huggingface", config_key="HuggingFace", display_name="Hugging Face", classification=_CLOUD,

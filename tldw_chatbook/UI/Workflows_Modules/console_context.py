@@ -27,9 +27,13 @@ class WorkflowConsoleContext(Vertical):
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="workflow-console-actions"):
-            yield compact_button(
+            launch = compact_button(
                 "Open in Console", "workflows-launch-in-console", disabled=True
             )
+            launch.tooltip = (
+                "Start or select a workflow run before opening it in Console."
+            )
+            yield launch
             yield Static(
                 "Console context: loading…", id="workflows-run-status", markup=False
             )
@@ -85,7 +89,12 @@ class WorkflowConsoleContext(Vertical):
     def apply_context(self, item: HomeActiveWorkItem | None) -> None:
         """Update only stable labels/buttons; draft and focus remain attached."""
         self.item = item
-        if not self.is_mounted:
+        if (
+            not self.is_mounted
+            or not self.is_attached
+            or self._pruning
+            or not self.query("#workflows-run-status")
+        ):
             return
         status = "No active workflow run"
         if item:

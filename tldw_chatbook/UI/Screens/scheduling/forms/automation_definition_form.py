@@ -156,8 +156,14 @@ class AutomationDefinitionForm(ModalScreen):
     #automation-timezone-group,
     #automation-preset-time-group,
     #automation-cron-custom-group,
-    #automation-provider-group {
+    #automation-provider-group,
+    #automation-provider-row {
         height: auto;
+    }
+
+    #automation-provider,
+    #automation-model {
+        width: 1fr;
     }
 
     #automation-form-errors {
@@ -437,7 +443,7 @@ class AutomationDefinitionForm(ModalScreen):
                     "Provider/model pin (optional — leave blank for auto):",
                     classes="form-label",
                 )
-                with Horizontal():
+                with Horizontal(id="automation-provider-row"):
                     yield Input(placeholder="provider", id="automation-provider")
                     yield Input(placeholder="model", id="automation-model")
 
@@ -482,7 +488,9 @@ class AutomationDefinitionForm(ModalScreen):
     def on_mount(self) -> None:
         self.query_one("#automation-preset-time", Input).value = DEFAULT_TIME_OF_DAY
         self.query_one("#automation-cron", Input).value = "0 9 * * *"
-        self._update_schedule_field_visibility(self._default_schedule_kind())
+        self._update_schedule_field_visibility(
+            self._default_schedule_kind(), scroll_into_view=False
+        )
         self._update_preset_field_visibility("daily")
         self._update_scope_field_visibility("all_searchable_library")
         if self._definition_row is not None:
@@ -492,6 +500,14 @@ class AutomationDefinitionForm(ModalScreen):
     def _mark_ready(self) -> None:
         self._dirty = False
         self._ready = True
+        try:
+            name_input = self.query_one("#automation-name", Input)
+            self.set_focus(name_input, scroll_visible=False)
+            self.query_one("#automation-form-box", VerticalScroll).scroll_home(
+                animate=False
+            )
+        except QueryError:
+            pass
 
     def _prefill_from_row(self, row: dict[str, Any]) -> None:
         """Reverse-map an existing definition's fields onto the form (edit mode).
@@ -568,7 +584,9 @@ class AutomationDefinitionForm(ModalScreen):
                 "#automation-schedule-kind", Select
             ).value = ScheduleKind.ONE_TIME.value
             self.query_one("#automation-run-at", Input).value = str(schedule["run_at"])
-            self._update_schedule_field_visibility(ScheduleKind.ONE_TIME.value)
+            self._update_schedule_field_visibility(
+                ScheduleKind.ONE_TIME.value, scroll_into_view=False
+            )
         # `cron` OR `expression` (final review F1 carry-forward): the
         # server sends the second key, so a cron-only read left a mirrored
         # server-only definition on the form's DEFAULT preset -- and saving
@@ -587,7 +605,9 @@ class AutomationDefinitionForm(ModalScreen):
             tz = self._stored_timezone()
             if tz:
                 self.query_one("#automation-timezone", Select).value = tz
-            self._update_schedule_field_visibility(ScheduleKind.RECURRING.value)
+            self._update_schedule_field_visibility(
+                ScheduleKind.RECURRING.value, scroll_into_view=False
+            )
 
     # -- timezone helpers (reuse reminder_form's pure functions) -------------
 
@@ -632,7 +652,9 @@ class AutomationDefinitionForm(ModalScreen):
 
     # -- field visibility ------------------------------------------------------
 
-    def _update_schedule_field_visibility(self, kind: str) -> None:
+    def _update_schedule_field_visibility(
+        self, kind: str, *, scroll_into_view: bool = True
+    ) -> None:
         run_at_group = self.query_one("#automation-run-at-group", Vertical)
         cron_group = self.query_one("#automation-cron-group", Vertical)
         tz_group = self.query_one("#automation-timezone-group", Vertical)
@@ -640,8 +662,9 @@ class AutomationDefinitionForm(ModalScreen):
         run_at_group.display = one_time
         cron_group.display = not one_time
         tz_group.display = not one_time
-        shown_group = run_at_group if one_time else cron_group
-        self.call_after_refresh(shown_group.scroll_visible)
+        if scroll_into_view:
+            shown_group = run_at_group if one_time else cron_group
+            self.call_after_refresh(shown_group.scroll_visible)
 
     def _update_preset_field_visibility(self, preset: str) -> None:
         time_group = self.query_one("#automation-preset-time-group", Vertical)

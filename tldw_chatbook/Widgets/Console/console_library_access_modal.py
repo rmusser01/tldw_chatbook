@@ -84,23 +84,24 @@ class ConsoleLibraryAccessModal(SafeModalDismissMixin, ModalScreen[None]):
     #console-library-access {
         width: 76;
         max-width: 96%;
-        height: 34;
+        height: auto;
         max-height: 96%;
         border: tall $border;
         background: $surface;
-        padding: 1 2;
+        padding: 0 2;
     }
 
     #console-library-access-body {
-        height: 1fr;
+        height: auto;
         min-height: 0;
-        max-height: 24;
+        max-height: 16;
+        border: none;
         scrollbar-gutter: stable;
     }
 
     .console-library-access-axis {
         height: auto;
-        margin: 1 0;
+        margin: 0;
     }
 
     .console-library-access-local,
@@ -110,7 +111,7 @@ class ConsoleLibraryAccessModal(SafeModalDismissMixin, ModalScreen[None]):
     }
 
     .console-library-access-local {
-        margin-bottom: 1;
+        margin-bottom: 0;
     }
 
     .console-library-access-axis-title {
@@ -190,14 +191,17 @@ class ConsoleLibraryAccessModal(SafeModalDismissMixin, ModalScreen[None]):
             )
             yield Static(
                 "Stored only on this device. This conversation policy is not synced.",
+                classes="console-library-access-local",
                 markup=False,
             )
             with VerticalScroll(id="console-library-access-body"):
                 yield Static(
                     "Automatic retrieval",
+                    classes="console-library-access-axis-title",
                 )
                 yield Static(
                     "Choose whether the app searches your Library before each send.",
+                    classes="console-library-access-axis-copy",
                     markup=False,
                 )
                 with RadioSet(
@@ -223,10 +227,11 @@ class ConsoleLibraryAccessModal(SafeModalDismissMixin, ModalScreen[None]):
                     )
                 yield Static(
                     "Agent Library access",
+                    classes="console-library-access-axis-title",
                 )
                 yield Static(
-                    "Choose whether the assistant may use the built-in Library "
-                    "capability during its work.",
+                    "Choose whether the agent may access your Library during work.",
+                    classes="console-library-access-axis-copy",
                     markup=False,
                 )
                 with RadioSet(
@@ -254,11 +259,13 @@ class ConsoleLibraryAccessModal(SafeModalDismissMixin, ModalScreen[None]):
                 yield Static(
                     self._state.provider_intent_label,
                     id="library-access-provider",
+                    classes="console-library-access-axis-copy",
                     markup=False,
                 )
                 yield Static(
                     self._state.resolved_destination_label,
                     id="library-access-destination",
+                    classes="console-library-access-axis-copy",
                     markup=False,
                 )
                 feedback = Static(
@@ -266,6 +273,7 @@ class ConsoleLibraryAccessModal(SafeModalDismissMixin, ModalScreen[None]):
                     id="library-access-feedback",
                     markup=False,
                 )
+                feedback.display = bool(self._state.feedback_copy)
                 feedback.can_focus = self._state.feedback in {
                     "conflict",
                     "unavailable",
@@ -350,6 +358,7 @@ class ConsoleLibraryAccessModal(SafeModalDismissMixin, ModalScreen[None]):
     ) -> None:
         feedback = self.query_one("#library-access-feedback", Static)
         feedback.update(copy)
+        feedback.display = bool(copy)
         feedback.can_focus = focus
         self.query_one("#library-access-reload", Button).display = conflict
         self.query_one("#library-access-compare-retry", Button).display = conflict

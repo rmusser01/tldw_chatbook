@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING, Any, Optional
 from loguru import logger
 from rich.markup import escape
 from rich.text import Text
+from textual.css.query import NoMatches
+from textual.message_pump import NoActiveAppError
 from textual.widgets import Input, Label, ListItem, ListView, Select, Static, TextArea
 
 from ...Study_Interop import LocalQuizService, QuizScopeService, ServerQuizService
@@ -35,6 +37,7 @@ class StudyQuizzesController:
         self._scope_service_cache: Optional[QuizScopeService] = None
         self.has_quizzes: bool = False
         self._suppress_quiz_change_events: bool = False
+        self._cancelled_attempt_ids: dict[str, None] = {}
 
     def _current_mode(self) -> str:
         getter = getattr(self.app_instance, "get_authoritative_runtime_source", None)
@@ -451,10 +454,14 @@ class StudyQuizzesController:
         )
         self.current_quiz_questions = list(questions)
 
+        if not list_view.is_attached:
+            return
         if not questions:
             await list_view.append(ListItem(Label("No questions in this quiz.")))
         else:
             for question in questions:
+                if not list_view.is_attached:
+                    return
                 label = str(question.get("question_text") or "Untitled question")
                 await list_view.append(ListItem(Label(label, markup=False)))
             list_view.index = 0
@@ -531,7 +538,95 @@ class StudyQuizzesController:
             history_select.value = str(options[0][1])
         self._notify_shell_state_changed()
 
-    async def delete_quiz(self) -> None:
+    def confirm_delete_quiz_target(self) -> Optional[tuple[str, str]]:
+        """Validate quiz deletion pre-conditions and return ``(quiz_id, name)``."""
+        service = self._scope_service()
+        if service is None:
+            self._notify("Study quizzes backend is unavailable.")
+            return None
+        if self._attempt_active():
+            self._notify("Finish the current attempt before changing quizzes.")
+            return None
+        if not self._scope_is_available():
+            self._notify(self._scope_unavailable_message())
+            return None
+
+        quiz_id = self._selected_quiz_id()
+        if quiz_id is None:
+            self._notify("Select a quiz before deleting it.")
+            return None
+        return str(quiz_id), self.selected_quiz_label() or "this quiz"
+
+    def confirm_delete_question_target(self) -> Optional[tuple[str, str]]:
+        """Validate question deletion pre-conditions and return ``(question_id, label)``."""
+        service = self._scope_service()
+        if service is None:
+            self._notify("Study quizzes backend is unavailable.")
+            return None
+        if self._attempt_active():
+            self._notify("Finish the current attempt before changing quizzes.")
+            return None
+        if not self._scope_is_available():
+            self._notify(self._scope_unavailable_message())
+            return None
+
+        quiz_id = self._selected_quiz_id()
+        selected_question = self._selected_question()
+        if quiz_id is None:
+            self._notify("Select a quiz before deleting a question.")
+            return None
+        if selected_question is None:
+            self._notify("Select a question before deleting it.")
+            return None
+        question_id = str(
+            selected_question.get("backing_id") or selected_question.get("id") or ""
+        )
+        if not question_id:
+            self._notify("Selected question is missing an identifier.")
+            return None
+        text = str(selected_question.get("question_text") or "").strip()
+        if len(text) > 80:
+            text = f"{text[:77]}..."
+        return question_id, text or "this question"
+
+    def _record_quiz_study_session(self) -> None:
+        screen = getattr(self.window, "screen", None)
+        start_session = getattr(screen, "start_study_session", None)
+        if not callable(start_session):
+            return
+        quiz_name = self.selected_quiz_label() or "Quiz session"
+        start_session(quiz_name, section="quizzes")
+
+    def cancel_attempt(self) -> None:
+        """Abandon the active quiz attempt and unlock quiz editing controls."""
+        if not self._attempt_active():
+            self._notify("No active quiz attempt to cancel.")
+            return
+        cancelled_id = self.current_attempt_id
+        if cancelled_id is not None:
+            self._cancelled_attempt_ids[cancelled_id] = None
+            while len(self._cancelled_attempt_ids) > 64:
+                self._cancelled_attempt_ids.pop(next(iter(self._cancelled_attempt_ids)))
+        try:
+            self.window.app.workers.cancel_group(
+                self.window, "study-submit-quiz-answer"
+            )
+        except NoActiveAppError:
+            pass
+        self.current_attempt_id = None
+        self.current_attempt_questions = []
+        self.current_attempt_answers = []
+        self.current_question_index = 0
+        try:
+            self.window.query_one("#quiz-answer-input", Input).value = ""
+        except NoMatches:
+            pass
+        self._set_attempt_question("")
+        self._set_attempt_status("Quiz attempt cancelled.")
+        self._sync_quiz_controls()
+        self._notify_shell_state_changed()
+
+    async def delete_quiz(self, *, expected_quiz_id: Optional[str] = None) -> None:
         service = self._scope_service()
         if service is None:
             self._notify("Study quizzes backend is unavailable.")
@@ -546,6 +641,9 @@ class StudyQuizzesController:
         quiz_id = self._selected_quiz_id()
         if quiz_id is None:
             self._notify("Select a quiz before deleting it.")
+            return
+        if expected_quiz_id is not None and str(quiz_id) != expected_quiz_id:
+            self._notify("Selected quiz changed; deletion cancelled.")
             return
 
         try:
@@ -569,7 +667,9 @@ class StudyQuizzesController:
             self._set_attempt_status("Quiz deleted.")
         self._notify_shell_state_changed()
 
-    async def delete_question(self) -> None:
+    async def delete_question(
+        self, *, expected_question_id: Optional[str] = None
+    ) -> None:
         service = self._scope_service()
         if service is None:
             self._notify("Study quizzes backend is unavailable.")
@@ -595,6 +695,12 @@ class StudyQuizzesController:
         )
         if not question_id:
             self._notify("Selected question is missing an identifier.")
+            return
+        if (
+            expected_question_id is not None
+            and question_id != expected_question_id
+        ):
+            self._notify("Selected question changed; deletion cancelled.")
             return
 
         try:
@@ -802,6 +908,7 @@ class StudyQuizzesController:
                 return
 
             self._show_current_question()
+            self._record_quiz_study_session()
             self._sync_quiz_controls()
             self._notify_shell_state_changed()
         finally:
@@ -884,6 +991,9 @@ class StudyQuizzesController:
             )
         except Exception:
             logger.opt(exception=True).error("Failed to submit quiz attempt")
+            if submit_attempt_id in self._cancelled_attempt_ids:
+                self._cancelled_attempt_ids.pop(submit_attempt_id, None)
+                return
             self._notify(
                 "Failed to submit quiz attempt."
                 if publication_allowed()
@@ -895,7 +1005,10 @@ class StudyQuizzesController:
             )
             return
         if not publication_allowed():
-            self._notify(previous_success, severity="information")
+            if submit_attempt_id in self._cancelled_attempt_ids:
+                self._cancelled_attempt_ids.pop(submit_attempt_id, None)
+            else:
+                self._notify(previous_success, severity="information")
             return
 
         score = submitted.get("score")
@@ -920,7 +1033,10 @@ class StudyQuizzesController:
             publication_allowed=publication_allowed,
         )
         if not publication_allowed():
-            self._notify(previous_success, severity="information")
+            if submit_attempt_id in self._cancelled_attempt_ids:
+                self._cancelled_attempt_ids.pop(submit_attempt_id, None)
+            else:
+                self._notify(previous_success, severity="information")
             return
         self._sync_quiz_controls()
         self._notify_shell_state_changed()

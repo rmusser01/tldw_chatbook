@@ -2827,14 +2827,22 @@ class ConsoleWorkspaceContextTray(
         else:
             # TASK-717: a prior open proved this record is missing.
             row_tooltip = "This conversation's record is missing and cannot be opened."
+        menu_icon = (
+            "⋯"
+            if not row.attention and not row.icon and not ascii_glyph_mode()
+            else presentation.icon
+        )
+        actions_copy = "Conversation actions (rename, export Markdown, delete)"
         return _BrowserRowPaint(
             row_tooltip=row_tooltip,
             menu_label=Text(
-                presentation.icon, style=row.color if not row.attention else ""
+                menu_icon, style=row.color if not row.attention else ""
             ),
             menu_class=presentation.css_class,
             menu_tooltip=Text(
-                f"{title} · {presentation.summary or 'Conversation'} — conversation actions"
+                f"{title} · {presentation.summary} — {actions_copy}"
+                if presentation.summary
+                else f"{title} — {actions_copy}"
             ),
         )
 

@@ -21,13 +21,24 @@ def _assert_category_support(screen, category):
     supports = SettingsScreen._category_action_supported
     assert supports(category, "save") == (
         category in GUIDED_SETTINGS_MUTATION_CATEGORIES
-        or category is SettingsCategoryId.NETWORK
+        or category
+        in (
+            SettingsCategoryId.NETWORK,
+            SettingsCategoryId.IMAGE_GENERATION,
+            SettingsCategoryId.VIDEO_GENERATION,
+        )
     )
-    # TASK-1378.1: Network is ADR-303 staged, so its panel reverts too.
+    # TASK-1378.1: Network is ADR-303 staged, so its panel reverts too;
+    # Image Gen and Video Gen wire s/r to their own save/revert handlers.
     assert supports(category, "revert") == (
         category in GUIDED_SETTINGS_MUTATION_CATEGORIES
-        or category is SettingsCategoryId.ADVANCED_CONFIG
-        or category is SettingsCategoryId.NETWORK
+        or category
+        in (
+            SettingsCategoryId.ADVANCED_CONFIG,
+            SettingsCategoryId.NETWORK,
+            SettingsCategoryId.IMAGE_GENERATION,
+            SettingsCategoryId.VIDEO_GENERATION,
+        )
     )
     assert supports(category, "test") == (
         category in SettingsScreen.TESTABLE_SETTINGS_CATEGORIES

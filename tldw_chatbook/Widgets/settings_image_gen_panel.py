@@ -78,7 +78,7 @@ _GENERATION_DEFAULT_FIELDS: tuple[tuple[str, str], ...] = (
 )
 
 _DEMO_HINT_TEXT = (
-    "Test a generation end-to-end: command palette → Image Generation demo"
+    "Test a generation end-to-end: command palette → Image Gen (dev)"
 )
 
 
@@ -271,6 +271,14 @@ class ImageGenSettingsPanel(Vertical):
                     collapsed=(backend_id != selected_backend),
                     id=f"settings-imagegen-editor-{backend_id}",
                 ):
+                    if backend_id == "comfyui":
+                        yield Static(
+                            "ComfyUI sends the source image and instruction to the configured "
+                            "server. ComfyUI retains inputs and saved outputs according to the "
+                            "server operator's policy.",
+                            id="settings-imagegen-comfyui-disclosure",
+                            classes="settings-imagegen-hint",
+                        )
                     for spec in FIELD_SCHEMA[backend_id]:
                         field_overlay_key = f"field::{backend_id}::{spec.toml_key}"
                         if spec.kind == "secret":

@@ -623,9 +623,7 @@ from ...Notes.note_import_plan_models import (
     stored_note_link,
     wikilink_completion_context,
 )
-from ...Widgets.Library.library_notes_sync_roots_canvas import (
-    LibraryNotesSyncRootsCanvas,
-)
+from ...Widgets.Library.library_notes_sync_roots_canvas import LibraryNotesSyncRootsCanvas
 from .canvas_sync import (
     _apply_library_row_toggle,
     _previous_folder_row_above,
@@ -6692,7 +6690,7 @@ class LibraryNotesController:
             _sync_library_canvas(self, "notes")
             self._push_library_note_import_picker()
             return
-        _sync_library_canvas(self, "notes")
+        _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control if route == "configure" else None)
     @on(LibraryNotesAddFromFilesCanvas.SetupChanged)
     def handle_library_notes_lasting_setup_changed(
         self, event: LibraryNotesAddFromFilesCanvas.SetupChanged
@@ -6788,7 +6786,8 @@ class LibraryNotesController:
             self._library_notes_lasting_origin = None
             self._library_notes_view = "lasting_roots"
             self._apply_library_notes_footer_context()
-            _sync_library_canvas(self, "notes")
+            from .library_ux_helpers import focus_notes_sync_roots_control
+            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ActivateRequested)
     async def handle_library_notes_lasting_activate(
         self, event: LibraryNotesAddFromFilesCanvas.ActivateRequested
@@ -6799,7 +6798,8 @@ class LibraryNotesController:
         )
         if self._library_notes_sync_controller.snapshot.phase == "roots":
             self._library_notes_view = "lasting_roots"
-            _sync_library_canvas(self, "notes")
+            from .library_ux_helpers import focus_notes_sync_roots_control
+            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.ChoiceRequested)
     def handle_library_notes_lasting_choice(
         self, event: LibraryNotesAddFromFilesCanvas.ChoiceRequested
@@ -6852,7 +6852,8 @@ class LibraryNotesController:
             self._library_notes_lasting_origin = None
             self._library_notes_view = "lasting_roots"
             self._apply_library_notes_footer_context()
-            _sync_library_canvas(self, "notes")
+            from .library_ux_helpers import focus_notes_sync_roots_control
+            _sync_library_canvas(self, "notes", then=partial(focus_notes_sync_roots_control, self))
     @on(LibraryNotesAddFromFilesCanvas.DismissRequested)
     async def handle_library_notes_lasting_dismiss(
         self, event: LibraryNotesAddFromFilesCanvas.DismissRequested
@@ -6935,12 +6936,12 @@ class LibraryNotesController:
                 self._library_notes_lasting_origin = "roots"
                 self._library_notes_view = "lasting_add"
                 self._apply_library_notes_footer_context()
-                _sync_library_canvas(self, "notes")
+                _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control)
         elif event.action in {"migration", "review"}:
             self._library_notes_lasting_origin = "roots"
             self._library_notes_view = "lasting_add"
             self._apply_library_notes_footer_context()
-            _sync_library_canvas(self, "notes")
+            _sync_library_canvas(self, "notes", then=self._focus_library_notes_lasting_control)
             if event.action == "migration":
                 await controller.check_migration(event.root_id)
             else:
@@ -7037,6 +7038,8 @@ class LibraryNotesController:
         self._supersede_library_notes_navigation()
         self._library_notes_lasting_origin = None
         self._library_notes_view = "list"
+        from .library_ux_helpers import clear_notes_filter_draft
+        clear_notes_filter_draft(self)
         _sync_library_canvas(self, "notes", then=self._land_on_library_notes_page)
         return True
     @on(Button.Pressed, "#library-notes-import-back")

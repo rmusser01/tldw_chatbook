@@ -78,6 +78,10 @@
     scrollbar-color-active: $ds-action-focus;
 }
 
+#library-rail-handle {
+    margin-right: $ds-space-1;
+}
+
 #library-canvas {
     border: solid $ds-column-line;
     background: $ds-surface-panel;
@@ -537,6 +541,23 @@
     background: $ds-surface-raised;
     color: $ds-text-primary;
     border: none;
+}
+
+/* WF16-01: keep all four Skills mode tabs (Overview, Edit, Trust, Files)
+   visible inside the 48-50 column reader pane at 120x40 and 80x24 by lifting
+   Textual Button's 16-cell min-width floor. */
+#library-skill-mode-strip {
+    width: $ds-width-full;
+    min-width: $ds-size-0;
+    height: auto;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
+
+#library-skill-mode-strip > .library-canvas-action {
+    width: auto;
+    min-width: $ds-size-0;
 }
 
 /* task-4023 AC#1 (RC-07): Legible Disabled (TASK-1801/DESIGN.md) for the

@@ -4067,7 +4067,7 @@ class MCPWorkbench(Container):
             except Exception:
                 pass
         try:
-            canvas.query_one("#mcp-perm-table", DataTable).focus()
+            canvas.focus_matrix_keeping_top()
         except NoMatches:
             pass
 
@@ -6468,20 +6468,9 @@ class MCPWorkbench(Container):
     async def _save_tool_gate(self, section: str, key: str, value: bool) -> None:
         """Persist one `[tools]`/`[console]` registration gate, then reload.
 
-        Mirrors `_save_builtin_flag()` exactly (same offload-then-resync
-        shape) except `section` is a parameter rather than hardcoded --
-        task-3240's gates include the `[tools]` `_GATEABLE_BUILTINS` rows
-        and `web_deep_search`. The local master uses the app-owned queue.
-        The resync's `_show_selected_detail()`
-        call rebuilds the gate buttons fresh from `all_tool_gates()`
-        (via `MCPServersMode._rebuild_tool_gate_buttons()`), so the rows
-        always end up showing persisted truth.
-
-        Qodo #2600 #15: the resync now runs on the FAILURE paths too. The
-        pressed Button flips its own label (and its cached `ToolGate`)
-        optimistically, so that a rapid second press can reverse the first
-        -- which means a rejected write must repaint the row rather than
-        leave the optimistic flip standing.
+        Mirrors `_save_builtin_flag()` (offload-then-resync). The resync's
+        `_show_selected_detail()` rebuilds gate buttons from `all_tool_gates()`
+        so the rows show persisted truth, including on failure paths (Qodo #2600 #15).
         """
         try:
             saved = await asyncio.to_thread(
@@ -6496,6 +6485,9 @@ class MCPWorkbench(Container):
             MCPServersMode.mirror_saved_tool_gate(self.app, section, key, value, saved=saved)
         self._snapshots = await self._collect_snapshots()
         await self._sync_children()
+        refresh = getattr(self.parent, "_refresh_purpose_copy", None)
+        if callable(refresh):
+            refresh()
 
     def on_mcp_servers_mode_delete_confirmed(
         self, event: MCPServersMode.DeleteConfirmed

@@ -26,7 +26,7 @@ from tldw_chatbook.Research_Workspace.overlay_store import ResearchSourceFolder
 from tldw_chatbook.UI.Research_Workspace_Modules.source_list import (
     ResearchSourceList,
 )
-from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 
 
 class _SourcesHarness(App[None]):
@@ -35,7 +35,7 @@ class _SourcesHarness(App[None]):
 
 
 class _StyledSourcesHarness(ConsolidatedCSSApp):
-    CSS_PATH = str(BUNDLED_STYLESHEET)
+    CSS_PATH = [str(p) for p in APP_STYLESHEETS]
 
     def compose(self) -> ComposeResult:
         with Vertical(id="research-workspace-shell"):

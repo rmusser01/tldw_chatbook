@@ -15,9 +15,10 @@ from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from textual.widgets import Button, Input, Static
+from textual.widgets import Button, Checkbox, Input, Static
 
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
+from ...Widgets.state_checkbox import StateCheckbox
 
 if TYPE_CHECKING:
     from ...Skills_Interop.recovery_activation import RecoveryReview
@@ -257,6 +258,13 @@ class SkillTrustBootstrapModal(SafeModalDismissMixin, ModalScreen[str | None]):
     BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
     SAFE_MODAL_CONTENT = "#skill-trust-bootstrap-modal"
 
+    _DEFAULT_HINT = (
+        "Use at least 8 characters. Keep it safe — forgotten passphrases cannot be recovered."
+    )
+    _SHORT_HINT = (
+        "Tip: 8+ characters recommended. Forgotten passphrases cannot be recovered."
+    )
+
     def compose(self) -> ComposeResult:
         with Vertical(id="skill-trust-bootstrap-modal"):
             yield Static("Set Up Local Skill Trust", classes="destination-section")
@@ -268,12 +276,22 @@ class SkillTrustBootstrapModal(SafeModalDismissMixin, ModalScreen[str | None]):
             yield Input(
                 password=True,
                 id="skill-trust-bootstrap-input",
-                placeholder="New trust passphrase",
+                placeholder="New trust passphrase (8+ characters recommended)",
             )
             yield Input(
                 password=True,
                 id="skill-trust-bootstrap-confirm-input",
                 placeholder="Confirm trust passphrase",
+            )
+            yield StateCheckbox(
+                "Show passphrase",
+                value=False,
+                id="skill-trust-bootstrap-show",
+            )
+            yield Static(
+                self._DEFAULT_HINT,
+                id="skill-trust-bootstrap-hint",
+                markup=False,
             )
             yield Static("", id="skill-trust-bootstrap-error", markup=False)
             with Horizontal(id="skill-trust-bootstrap-actions"):
@@ -295,9 +313,38 @@ class SkillTrustBootstrapModal(SafeModalDismissMixin, ModalScreen[str | None]):
         event.stop()
         self._submit()
 
+    @on(Checkbox.Changed, "#skill-trust-bootstrap-show")
+    def _toggle_show_passphrase(self, event: Checkbox.Changed) -> None:
+        event.stop()
+        masked = not bool(event.value)
+        for field_id in (
+            "#skill-trust-bootstrap-input",
+            "#skill-trust-bootstrap-confirm-input",
+        ):
+            self.query_one(field_id, Input).password = masked
+
+    @on(Input.Changed, "#skill-trust-bootstrap-input")
+    @on(Input.Changed, "#skill-trust-bootstrap-confirm-input")
+    def _clear_error_on_edit(self, event: Input.Changed) -> None:
+        event.stop()
+        error = self.query_one("#skill-trust-bootstrap-error", Static)
+        if str(error.content):
+            error.update("")
+        passphrase = self.query_one("#skill-trust-bootstrap-input", Input).value
+        hint = self.query_one("#skill-trust-bootstrap-hint", Static)
+        expected = (
+            self._SHORT_HINT if 0 < len(passphrase) < 8 else self._DEFAULT_HINT
+        )
+        if str(hint.content) != expected:
+            hint.update(expected)
+
     @on(Input.Submitted, "#skill-trust-bootstrap-input")
+    def _advance_to_confirm(self, event: Input.Submitted) -> None:
+        event.stop()
+        self.query_one("#skill-trust-bootstrap-confirm-input", Input).focus()
+
     @on(Input.Submitted, "#skill-trust-bootstrap-confirm-input")
-    def _submit_input(self, event: Input.Submitted) -> None:
+    def _submit_confirm(self, event: Input.Submitted) -> None:
         event.stop()
         self._submit()
 

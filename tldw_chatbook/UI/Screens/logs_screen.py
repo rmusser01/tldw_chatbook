@@ -8,6 +8,10 @@ from ..Navigation.base_app_screen import BaseAppScreen
 from ..Logs_Window import LogsWindow
 from ..Workbench.workbench_state import WorkbenchHeaderState
 from ..Workbench.workbench_widgets import DestinationHeader
+from ...Widgets.workbench_focus import (
+    WorkbenchPaneTarget,
+    focus_relative_workbench_pane,
+)
 
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
@@ -39,6 +43,26 @@ class LogsScreen(BaseAppScreen):
 
     def action_copy_visible(self) -> None:
         self.logs_window.action_copy_visible()
+
+    def action_next_error(self) -> None:
+        if self.logs_window is not None:
+            self.logs_window.action_next_error()
+
+    def action_prev_error(self) -> None:
+        if self.logs_window is not None:
+            self.logs_window.action_prev_error()
+
+    def action_focus_next_workbench_pane(self) -> None:
+        """Cycle F6 across Logs panes: filter -> log view -> copy action bar."""
+        focus_relative_workbench_pane(
+            self,
+            (
+                WorkbenchPaneTarget("logs-filter-bar", ("logs-filter-text",)),
+                WorkbenchPaneTarget("app-log-display", ("app-log-display",)),
+                WorkbenchPaneTarget("logs-action-bar", ("copy-visible-logs-button",)),
+            ),
+            direction=1,
+        )
 
     def compose_content(self) -> ComposeResult:
         """Compose the logs window content with its destination header."""

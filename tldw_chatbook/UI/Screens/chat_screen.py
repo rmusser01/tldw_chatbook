@@ -194,7 +194,9 @@ from ..Console_Modules.wiring import (
     console_view_hooks as _console_view_hooks,
 )
 from ..Console_Modules import raw_cli as raw_cli_ui
+from ..Console_Modules import console_actions
 from ..Console_Modules import composer_run_controls as run_controls
+from ..Console_Modules import local_discovery
 from ..Console_Modules import wiring
 from ..Console_Modules import config_sync  # Resident at compose (context_spend).
 from ...Canvas.config_policy import _end_canvas_poll_handoffs
@@ -393,6 +395,7 @@ from ...Chat.console_display_state import (
     ConsoleRetrievalScopeState,
     ConsoleStagedContextState,
     ConsoleStagedEvidenceStripState,
+    subagent_routing_inspector_summary,
     build_console_evidence_display_state,
     build_console_staged_evidence_strip_state,
     coerce_non_negative_int,
@@ -410,10 +413,7 @@ from ...Chat.console_onboarding_state import (
     coerce_console_first_send_completed,
     env_keyed_provider_for_recovery,
 )
-from ...Chat.local_server_discovery import (
-    DiscoveredLocalServer,
-    discover_local_servers,
-)
+from ...Chat.local_server_discovery import DiscoveredLocalServer
 from ...Chat.custom_endpoint_registry import provider_identity_key
 from ...Chat.console_provider_endpoints import with_provider_endpoint
 from ...Chat.chat_handoff_models import ChatHandoffPayload
@@ -4625,7 +4625,7 @@ class ChatScreen(BaseAppScreen):
             open_setup_card_switcher(self, self._console_detected_local_server)
         elif action_id == CONSOLE_SETUP_MODAL_LOOK_AGAIN_WORKBENCH_ACTION:
             self._console_local_discovery_started = False  # TASK-34100.6
-            self._maybe_start_console_local_discovery()
+            self._maybe_start_console_local_discovery(manual=True)
         elif action_id.startswith(CONSOLE_SETUP_ENV_KEY_WORKBENCH_ACTION_PREFIX):
             from ..Console_Modules import setup_card_offers  # AC#12; ADR-097: first use
             await setup_card_offers.apply_env_key_offer(self, action_id)
@@ -5968,6 +5968,7 @@ class ChatScreen(BaseAppScreen):
 
     def action_compact_console_context(self) -> None:
         """`/compact` and the palette entry: Compact now (TASK-33621.4)."""
+        self._dismiss_console_conversation_action_menus()
         from ..Console_Modules.compact_command import (
             capture_compact_origin,
             run_compact_command,
@@ -5977,6 +5978,12 @@ class ChatScreen(BaseAppScreen):
             run_compact_command(self, origin=capture_compact_origin(self)),
             group="console-compact",
         )
+
+    action_open_console_side_question = console_actions.open_console_side_question
+    action_export_console_conversation_markdown = (
+        console_actions.export_console_conversation_markdown
+    )
+    action_open_console_rewind = console_actions.open_console_rewind
 
     def action_open_console_new_endpoint(self) -> None:
         """Open the endpoint-template creation flow on top of session settings.
@@ -9886,6 +9893,7 @@ class ChatScreen(BaseAppScreen):
         """Open the composer overflow menu (task-1680)."""
         if not self._console_may_open_dialog():  # TASK-35902: one dialog
             return
+        self._dismiss_console_conversation_action_menus()
         store = self._ensure_console_chat_store()
         visit = store.active_session_epoch()
 
@@ -10083,31 +10091,9 @@ class ChatScreen(BaseAppScreen):
 
     async def _open_console_generate_image_modal(self) -> None:
         """Collect image options, then paste the command into the draft."""
-        from ...Widgets.Console.console_generate_image_modal import (
-            ConsoleGenerateImageModal,
-        )
+        from ..Console_Modules.image import open_generate_image_modal
 
-        backends: tuple[str, ...] = ()
-        styles: dict[str, str] = {}
-        try:
-            from ..Settings_Modules.settings_image_gen_defaults import BACKEND_IDS
-
-            backends = tuple(BACKEND_IDS)
-        except Exception:
-            logger.opt(exception=True).debug("Image modal: backend list failed.")
-        try:
-            from ...Media_Creation.generation_templates import get_all_templates
-
-            styles = {
-                sid: getattr(tpl, "name", sid)
-                for sid, tpl in (await asyncio.to_thread(get_all_templates)).items()
-            }
-        except Exception:
-            logger.opt(exception=True).debug("Image modal: style list failed.")
-        self.app.push_screen(
-            ConsoleGenerateImageModal(backends=backends, styles=styles),
-            callback=self._paste_console_generate_image_command,
-        )
+        await open_generate_image_modal(self)
 
     def _paste_console_generate_image_command(self, command: str | None) -> None:
         """Paste the composed /generate-image command into the draft."""
@@ -13131,6 +13117,9 @@ class ChatScreen(BaseAppScreen):
             if callable(has_pending) and has_pending(session_id or "")
             else ""
         )
+        subagent_routing_summary, subagent_routing_status = (
+            subagent_routing_inspector_summary(self._provider_readiness_app_config())
+        )
         inspector_state = ConsoleInspectorState.from_values(
             pending_interrupt_copy=pending_copy,
             live_work_title=pending_launch.title if pending_launch else None,
@@ -13166,6 +13155,8 @@ class ChatScreen(BaseAppScreen):
             mcp_unavailable_reason=console_mcp_unavailable_reason(
                 read_mcp_service(self.app_instance)
             ),
+            subagent_routing_summary=subagent_routing_summary,
+            subagent_routing_status=subagent_routing_status,
             can_save_chatbook=can_save_chatbook,
             scope_item_count=self._retrieval._console_retrieval_scope_run_recipe_count(),
             change_review_available=(
@@ -14071,54 +14062,17 @@ class ChatScreen(BaseAppScreen):
             if not self._resume_navigation_startup_in_progress:
                 self.call_after_refresh(modal.focus_primary_action)
 
-    def _maybe_start_console_local_discovery(self) -> None:
-        """Start the local-server discovery worker while blocked.
+    def _maybe_start_console_local_discovery(self, *, manual: bool = False) -> None:
+        """Start the local-server discovery worker while blocked."""
+        local_discovery.maybe_start_local_discovery(self, manual=manual)
 
-        Discovery runs once per visit to a blocking card with nothing found
-        (``on_screen_resume`` re-arms it, as does the card's 'Look again',
-        TASK-34100.6), in its own exclusive worker group so it can never
-        cancel (or be duplicated alongside) the Console UI sync workers.
-        Results only ever add a secondary card affordance; a quiet network
-        stays quiet.
-        """
-        if self._console_local_discovery_started:
-            return
-        self._console_local_discovery_started = True
-        self.run_worker(
-            self._discover_local_servers_for_setup_card(),
-            exclusive=True,
-            group="console-local-server-discovery",
+    async def _discover_local_servers_for_setup_card(
+        self, *, manual: bool = False
+    ) -> None:
+        """Probe localhost servers and surface the first hit on the card."""
+        await local_discovery.discover_local_servers_for_setup_card(
+            self, manual=manual
         )
-
-    async def _discover_local_servers_for_setup_card(self) -> None:
-        """Probe localhost servers and surface the first hit on the card.
-
-        Uses the ``console_local_server_discovery`` app attribute as a test
-        seam when present; otherwise probes via
-        ``local_server_discovery.discover_local_servers`` (localhost-only,
-        short timeout).
-        """
-        discover = getattr(self.app_instance, "console_local_server_discovery", None)
-        if not callable(discover):
-            discover = discover_local_servers
-        try:
-            # In its own thread and loop, as the switcher's probe: on the UI
-            # thread the recovery guard refused every plain launch's only
-            # attempt (raw_operation_provenance_invalid), so "Use detected"
-            # never appeared (TASK-33008.3).
-            servers = tuple(
-                await asyncio.to_thread(
-                    asyncio.run, discover(self._provider_readiness_app_config())
-                )
-                or ()
-            )
-        except Exception:
-            logger.debug("Console local-server discovery failed", exc_info=True)
-            return
-        if not servers:
-            return
-        self._console_detected_local_server = servers[0]
-        self._sync_console_transcript_guidance()
 
     def _console_setup_modal_blocking(self) -> bool:
         """Return True when the first-run setup modal is covering the workbench."""
@@ -18632,6 +18586,8 @@ class ChatScreen(BaseAppScreen):
         "context": "action_view_chat_context",
         "endpoint": "action_open_console_new_endpoint",
         "compact": "action_compact_console_context",
+        "side": "action_open_console_side_question",
+        "export": "action_export_console_conversation_markdown",
     }
     _CONSOLE_COMMAND_NAME_TO_HANDLER_ID = {
         command.name: command.handler_id
@@ -18701,6 +18657,7 @@ class ChatScreen(BaseAppScreen):
         handler = dispatch_map.get(handler_id)
         if handler is None:
             return
+        self._dismiss_console_conversation_action_menus()
         from ..Console_Modules.command_handoff import record_console_command_dispatch
 
         record_console_command_dispatch(self, parse, source=globals())
@@ -19340,6 +19297,7 @@ class ChatScreen(BaseAppScreen):
 
         from ...Widgets.Console.console_rewind_modal import ConsoleRewindModal
 
+        self._dismiss_console_conversation_action_menus()
         self.app.push_screen(
             ConsoleRewindModal(
                 prompts=rows,
@@ -22928,6 +22886,7 @@ class ChatScreen(BaseAppScreen):
           leave running/installed across a suspend.
         """
         self._console_sync_suspended = True
+        self._dismiss_console_conversation_action_menus()
         self._console_attach_visit_generation += 1
         _end_canvas_poll_handoffs(self)
         note_suspend_style_inputs(self)  # TASK-38950
@@ -24388,6 +24347,10 @@ class ChatScreen(BaseAppScreen):
         if button_id == "console-agent-view-full-log":
             event.stop()
             self._agent._open_console_agent_run_log_viewer()
+            return
+        if button_id == "console-inspector-configure-subagents":
+            event.stop()
+            console_actions.open_subagent_settings(self)
             return
         if button_id == "console-new-chat-tab":
             event.stop()

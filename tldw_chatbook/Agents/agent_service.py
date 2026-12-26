@@ -60,10 +60,6 @@ from tldw_chatbook.Chat.console_history_budget import (
     ProviderContinuationSidecar,
     provider_continuation_owner_groups,
 )
-from tldw_chatbook.Chat.custom_endpoint_registry import (
-    entry_for,
-    split_custom_endpoint_id,
-)
 from tldw_chatbook.Chat.console_provider_support import GENERATION_FIELD_REQUEST_KEYS  # noqa: F401 - lazy request helper compatibility seam
 from tldw_chatbook.Chat.provider_readiness import provider_config_key
 from tldw_chatbook.Chat.trajectory import contains_local_path, redact_local_paths
@@ -151,7 +147,9 @@ from .agent_routing import (
     AgentsRoutingConfig,
     # Same-package private reuse (precedent: `_setting` from .run_log): the
     # configured-model lookup must NOT grow a third copy here.
-    _configured_model_for,
+    MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER as MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER,
+    _saved_provider_models_for as _saved_provider_models_for,
+    build_spawn_override_targets,
     load_agents_routing_config,
     resolve_spawn_target,
 )
@@ -665,8 +663,11 @@ def spawn_override_targets(
     provider listed twice appears once, in first-allowlist order. A
     ``custom-ep:<slug>`` provider contributes its registry entry's
     ``models`` (empty when the slug is unknown); any other provider
-    contributes its single configured model from ``api_settings`` when one
-    is set.
+    contributes its configured model from ``api_settings`` first (when set)
+    followed by any saved models for that provider in ``[providers]``.
+    Candidate models are deduplicated (preserving order), filtered against
+    ``allowlist_matches`` so disallowed models are never advertised, and
+    capped at :data:`MAX_SPAWN_OVERRIDE_MODELS_PER_PROVIDER`.
 
     Args:
         app_config: The app-config mapping (``AgentService._app_config``).
@@ -676,21 +677,7 @@ def spawn_override_targets(
         ``(provider, models)`` pairs in allowlist order; empty when the
         allowlist is empty.
     """
-    targets: list[tuple[str, tuple[str, ...]]] = []
-    seen: set[str] = set()
-    for allowlist_entry in routing.spawn_override_allowlist:
-        provider = allowlist_entry.partition("/")[0]
-        if not provider or provider in seen:
-            continue
-        seen.add(provider)
-        if split_custom_endpoint_id(provider):
-            registry_entry = entry_for(app_config, provider)
-            models = registry_entry.models if registry_entry is not None else ()
-        else:
-            configured = _configured_model_for(app_config, provider)
-            models = (configured,) if configured else ()
-        targets.append((provider, tuple(models)))
-    return tuple(targets)
+    return build_spawn_override_targets(app_config, routing)
 
 
 class _ProjectInstructionPayloadError(RuntimeError):

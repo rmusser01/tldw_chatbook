@@ -76,6 +76,9 @@ LLMManagementWindow .section_label {
 }
 
 LLMManagementWindow .description {
+    width: 100%;
+    height: auto;
+    text-wrap: wrap;
     margin: 0 0 1 0;
     color: $text-muted;
 }
@@ -272,16 +275,33 @@ MCPAuditMode #mcp-audit-filter-bar {
     height: auto;
     min-height: 0;
 }
-MCPAuditMode #mcp-audit-filter-text,
-MCPAuditMode #mcp-audit-filter-decision-slot,
-MCPAuditMode #mcp-audit-filter-initiator-slot,
+MCPAuditMode #mcp-audit-filter-selects {
+    layout: horizontal;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+}
+MCPAuditMode #mcp-audit-filter-selects.mcp-audit-filters-stacked {
+    layout: vertical;
+}
+MCPAuditMode #mcp-audit-filter-text {
+    width: 100%;
+}
+MCPAuditMode #mcp-audit-filter-decision-slot {
+    width: 3fr;
+    height: auto;
+}
+MCPAuditMode #mcp-audit-filter-initiator-slot {
+    width: 2fr;
+    height: auto;
+}
+MCPAuditMode #mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-decision-slot,
+MCPAuditMode #mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-initiator-slot {
+    width: 100%;
+}
 MCPAuditMode #mcp-audit-filter-decision,
 MCPAuditMode #mcp-audit-filter-initiator {
     width: 100%;
-}
-MCPAuditMode #mcp-audit-filter-decision-slot,
-MCPAuditMode #mcp-audit-filter-initiator-slot {
-    height: auto;
 }
 MCPAuditMode #mcp-audit-executions-view {
     overflow-y: auto;
@@ -572,7 +592,7 @@ MCPToolsMode #mcp-tools-filter-bar {
 MCPToolsMode #mcp-tools-local-config {
     height: auto;
     min-height: 0;
-    padding: 0 1 1 1;
+    padding: 0 1;
     background: $surface;
 }
 MCPToolsMode #mcp-tools-workspace-row {
@@ -1533,13 +1553,13 @@ PersonasScreen #personas-workbench.personas-workbench-compact {
 }
 
 PersonasScreen #personas-library-pane.personas-workbench-compact-pane {
-    width: 1fr;
+    width: 2fr;
     min-width: 16;
     padding: 0 1;
 }
 
 PersonasScreen #personas-work-area.personas-workbench-compact-pane {
-    width: 3fr;
+    width: 4fr;
     min-width: 34;
     padding: 0 1;
 }
@@ -1648,8 +1668,14 @@ AutomationDefinitionForm #automation-cron-group,
 AutomationDefinitionForm #automation-timezone-group,
 AutomationDefinitionForm #automation-preset-time-group,
 AutomationDefinitionForm #automation-cron-custom-group,
-AutomationDefinitionForm #automation-provider-group {
+AutomationDefinitionForm #automation-provider-group,
+AutomationDefinitionForm #automation-provider-row {
     height: auto;
+}
+
+AutomationDefinitionForm #automation-provider,
+AutomationDefinitionForm #automation-model {
+    width: 1fr;
 }
 
 AutomationDefinitionForm #automation-form-errors {
@@ -2307,23 +2333,24 @@ ConsoleHeldToolSlotsModal .console-held-tool-slot {
 ConsoleLibraryAccessModal #console-library-access {
     width: 76;
     max-width: 96%;
-    height: 34;
+    height: auto;
     max-height: 96%;
     border: tall $border;
     background: $surface;
-    padding: 1 2;
+    padding: 0 2;
 }
 
 ConsoleLibraryAccessModal #console-library-access-body {
-    height: 1fr;
+    height: auto;
     min-height: 0;
-    max-height: 24;
+    max-height: 16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
 ConsoleLibraryAccessModal .console-library-access-axis {
     height: auto;
-    margin: 1 0;
+    margin: 0;
 }
 
 ConsoleLibraryAccessModal .console-library-access-local,
@@ -2333,7 +2360,7 @@ ConsoleLibraryAccessModal .console-library-access-axis-copy {
 }
 
 ConsoleLibraryAccessModal .console-library-access-local {
-    margin-bottom: 1;
+    margin-bottom: 0;
 }
 
 ConsoleLibraryAccessModal .console-library-access-axis-title {
@@ -2926,12 +2953,20 @@ ProjectSkillsImportModal #project-skills-actions {
 
 WorkspaceCreateModal #workspace-create-modal {
     width: 72;
+    max-width: 95%;
     height: auto;
-    max-height: 32;
+    max-height: 92%;
     border: tall $surface-lighten-2;
     background: $surface;
     color: $text;
     padding: 1 2;
+}
+
+WorkspaceCreateModal #workspace-create-body {
+    height: auto;
+    max-height: 1fr;
+    min-height: 4;
+    scrollbar-size: 1 1;
 }
 
 WorkspaceCreateModal #workspace-create-explainer {
@@ -2953,6 +2988,7 @@ WorkspaceCreateModal #workspace-create-folder-path {
 }
 
 WorkspaceCreateModal #workspace-create-actions {
+    dock: bottom;
     height: auto;
     margin: 1 0 0 0;
     align-horizontal: right;

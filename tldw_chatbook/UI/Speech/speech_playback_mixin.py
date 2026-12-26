@@ -1037,29 +1037,31 @@ class SpeechPlaybackMixin:
         self.query_one("#higgs-clear-voice-btn", Button).disabled = True
         logger.info("Higgs reference audio cleared")
 
-    def _insert_random_text(self) -> None:
+    def _insert_random_text(self, *, focus_input: bool = True) -> None:
         """Insert a random example text"""
         import random
 
         text_area = self.query_one("#tts-text-input", TextArea)
         text_area.text = random.choice(self.example_texts)
-        text_area.focus()
+        if focus_input:
+            text_area.focus()
         self.app.notify("Sample text inserted", severity="information")
 
-    def _clear_text(self) -> None:
+    def _clear_text(self, *, focus_input: bool = True) -> None:
         """Clear the text input"""
         text_area = self.query_one("#tts-text-input", TextArea)
         text_area.clear()
-        text_area.focus()
+        if focus_input:
+            text_area.focus()
         self.app.notify("Text cleared", severity="information")
 
     def action_random_text(self) -> None:
-        """Insert sample text from the keyboard shortcut."""
-        self._insert_random_text()
+        """Insert sample text from the keyboard shortcut without stealing focus."""
+        self._insert_random_text(focus_input=False)
 
     def action_clear_text(self) -> None:
-        """Keyboard shortcut action for clear text"""
-        self._clear_text()
+        """Keyboard shortcut action for clear text without stealing focus."""
+        self._clear_text(focus_input=False)
 
     def action_play_audio(self) -> None:
         """Keyboard shortcut action for play audio"""

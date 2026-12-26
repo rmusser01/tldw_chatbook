@@ -561,6 +561,21 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
             )
         )
 
+    @on(Button.Pressed, "#library-rag-open-rag-settings")
+    def _handle_open_rag_settings(self, event: Button.Pressed) -> None:
+        """Jump straight to Settings ▸ Library & RAG after retrieval failure (WF3-01)."""
+        event.stop()
+        if self._stray_press_absorbed(event):
+            return
+        from ...UI.Navigation.main_navigation import NavigateToScreen
+        from ...state.settings_config_models import SettingsCategoryId
+
+        self.post_message(
+            NavigateToScreen(
+                "settings", {"category": SettingsCategoryId.LIBRARY_RAG}
+            )
+        )
+
     def on_mount(self) -> None:
         run = get_library_rechunk_run(self.app)
         run.changed.subscribe(self, self._sync_rechunk_feedback, immediate=True)
@@ -628,6 +643,8 @@ class LibrarySearchRagPanel(PostRecomposeCallback, VerticalScroll):
                 id="library-rag-query-input",
             )
             for child in library_rag_query_status_children(self.state):
+                yield child
+            for child in _library_rag_retained_query_status_widgets(self.state):
                 yield child
             yield Button(
                 self.state.query_state.run_action.label,
@@ -712,6 +729,10 @@ def scope_toggle_label(option: LibraryRagSourceOption) -> str:
     concurrently with the other refresh callers -- see that method's
     docstring).
     """
+    # WF3-05: distinguish 0-item empty sources from user-excluded ☐ sources
+    # so ☐ unambiguously means an available source the user toggled off.
+    if not option.available:
+        return f"— {option.label} ({option.count})"
     # task-32235: these toggles are a selection the user makes, so they wear
     # the checkbox pair -- "○" is the disabled-action marker and nothing else.
     marker = LIBRARY_GLYPH_SELECTED if option.selected else LIBRARY_GLYPH_UNSELECTED
@@ -1168,11 +1189,45 @@ def library_rag_query_quiet_text(state: LibraryRagPanelState) -> str:
     return ""
 
 
+_GENERIC_RETRIEVAL_WHY_LINES = frozenset(
+    {
+        "Library retrieval could not complete",
+        "Library retrieval could not complete.",
+        "Library Search/RAG retrieval failed",
+        "Library Search/RAG retrieval failed.",
+    }
+)
+
+
+def _retrieval_failure_why(recovery_copy: str) -> str:
+    """Extract a concise diagnostic ``Why:`` reason from structured recovery copy."""
+    for line in str(recovery_copy or "").splitlines():
+        stripped = line.strip()
+        if stripped.startswith("Why:"):
+            reason = stripped.removeprefix("Why:").strip().rstrip(".")
+            if reason and reason not in _GENERIC_RETRIEVAL_WHY_LINES:
+                return reason
+    return ""
+
+
 def library_rag_retrieval_notice_text(state: LibraryRagPanelState) -> str:
     """Explain a settled retrieval or answer failure beside the usable query."""
     if not state.query_state.run_action.enabled:
         return ""
     if state.retrieval_status == "failed":
+        why = _retrieval_failure_why(state.recovery_copy)
+        if state.query_state.mode == "rag":
+            if why:
+                return (
+                    f"Retrieval failed: {why}. Run again to retry — "
+                    "keyword Search still works."
+                )
+            return (
+                "Retrieval failed. Run again to retry. Check RAG & "
+                "Embeddings settings (keyword Search still works)."
+            )
+        if why:
+            return f"Retrieval failed: {why}. Run again to retry."
         return "Retrieval failed. Run again to retry."
     if state.retrieval_status == "blocked":
         return f"Retrieval unavailable. {state.next_action}"
@@ -1183,6 +1238,50 @@ def library_rag_retrieval_notice_text(state: LibraryRagPanelState) -> str:
     ):
         return "Answer failed. Run again to retry."
     return ""
+
+
+def library_rag_retrieval_shows_settings_action(state: LibraryRagPanelState) -> bool:
+    """True when the retrieval-failure notice should offer RAG & Embeddings settings."""
+    return (
+        bool(library_rag_retrieval_notice_text(state))
+        and state.retrieval_status in {"failed", "blocked"}
+        and (state.query_state.mode == "rag" or state.retrieval_status == "blocked")
+    )
+
+
+def _library_rag_retained_query_status_widgets(
+    state: LibraryRagPanelState,
+) -> list[Widget]:
+    """Build retained query-region status widgets whose display toggles in place."""
+    notice_text = library_rag_retrieval_notice_text(state)
+    notice = Static(
+        notice_text,
+        id="library-rag-retrieval-notice",
+        classes="library-rag-callout is-blocked",
+        markup=False,
+    )
+    notice.display = bool(notice_text)
+    rag_settings_button = Button(
+        "RAG & Embeddings settings",
+        id="library-rag-open-rag-settings",
+        classes="library-canvas-action",
+        compact=True,
+        tooltip="Open Settings ▸ Library & RAG to check embeddings and index readiness.",
+    )
+    rag_settings_button.display = library_rag_retrieval_shows_settings_action(state)
+    # TASK-34000.34 L-13 (final review I1): the rail's two-step ask. A rail
+    # Enter that would ask while the line above is off screen asks nothing;
+    # it shows the line and fills this row. Composed hidden: the controller
+    # fills and clears it in place, and every rebuild (a mode change) starts
+    # it hidden again.
+    rail_prompt = Static(
+        "",
+        id=LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
+        classes="library-rag-quiet-line",
+        markup=False,
+    )
+    rail_prompt.display = False
+    return [notice, rag_settings_button, rail_prompt]
 
 
 def library_rag_query_status_children(state: LibraryRagPanelState) -> list[Widget]:
@@ -1226,30 +1325,7 @@ def library_rag_query_status_children(state: LibraryRagPanelState) -> list[Widge
         markup=False,
     )
     quiet_line.add_class("h-1")
-    # TASK-32712: the detailed Evidence error can be below the viewport
-    # while the user retains query focus. Keep a brief, wrapping notice
-    # beside Run without replacing its paid-provider disclosure above.
-    # Retain the node so synchronous gate refreshes can clear it on retry.
-    notice_text = library_rag_retrieval_notice_text(state)
-    notice = Static(
-        notice_text,
-        id="library-rag-retrieval-notice",
-        classes="library-rag-callout is-blocked",
-    )
-    notice.display = bool(notice_text)
-    # TASK-34000.34 L-13 (final review I1): the rail's two-step ask. A rail
-    # Enter that would ask while the line above is off screen asks nothing;
-    # it shows the line and fills this row. Composed hidden: the controller
-    # fills and clears it in place, and every rebuild (a mode change) starts
-    # it hidden again.
-    rail_prompt = Static(
-        "",
-        id=LIBRARY_RAG_RAIL_ASK_PROMPT_ID,
-        classes="library-rag-quiet-line",
-        markup=False,
-    )
-    rail_prompt.display = False
-    children: list[Widget] = [quiet_line, notice, rail_prompt]
+    children: list[Widget] = [quiet_line]
     shows_full_recovery = library_rag_query_shows_full_recovery(query_state)
     _log_query_recovery_record(query_state.recovery_copy if shows_full_recovery else "")
     if shows_full_recovery:
@@ -1491,6 +1567,14 @@ def library_rag_result_row_children(
             id=f"library-rag-select-result-{index}",
             classes="library-rag-result-action",
             tooltip="Select this evidence result for Console handoff.",
+        )
+    )
+    actions.append(
+        Button(
+            "Use in Console",
+            id=f"library-rag-use-result-{index}",
+            classes="library-rag-result-use-console",
+            tooltip="Select and send this evidence directly to Console.",
         )
     )
     card_children.append(Horizontal(*actions, classes="library-rag-result-actions"))

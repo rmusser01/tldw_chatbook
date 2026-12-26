@@ -829,6 +829,8 @@ class TestLoreModeIntegration:
             assert tryit.display is True
             run = screen.query_one("#personas-lore-tryit-run", Button)
             assert run.disabled is False
+            await pilot.click("#personas-lore-tryit-toggle")
+            await pilot.pause()
             screen.query_one(
                 "#personas-lore-tryit-sample", TextArea
             ).text = "Tell me about the Warden."

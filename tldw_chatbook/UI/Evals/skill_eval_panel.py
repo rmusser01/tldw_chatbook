@@ -6,11 +6,12 @@ from typing import Any, List
 
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Vertical
+from textual.containers import VerticalScroll
+from textual.css.query import QueryError
 from textual.message import Message
 from textual.validation import ValidationResult, Validator
 from textual.widget import Widget
-from textual.widgets import Button, Input, Select, Static
+from textual.widgets import Button, Input, Label, Select, Static
 
 from ...Evals.skill_eval.models import SkillEvalDepth
 from ...Evals.skill_eval.runner import estimate_calls, max_estimate_calls
@@ -191,9 +192,14 @@ class SkillEvalPanel(Widget):
         #: never clears it: that matches what a run would actually use (the
         #: screen persists every SubjectChanged the moment it posts).
         self._subject_ref: str = ""
+        self._subject_kind: str = ""
+        self._has_real_targets: bool = False
 
     def compose(self) -> ComposeResult:
-        with Vertical():
+        with VerticalScroll(
+            id="skill-eval-panel-scroll",
+            classes="evals-skill-eval-panel-scroll",
+        ):
             yield Static("No subject selected.",
                          id="skill-eval-subject", markup=False)
             yield SetSelect([], id="skill-eval-subject-picker",
@@ -203,13 +209,22 @@ class SkillEvalPanel(Widget):
                         validators=[SkillDirectoryValidator()])
             yield Static(_DIR_HINT_DEFAULT, id="skill-eval-subject-dir-hint",
                          markup=False)
+            yield Label("Depth", id="skill-eval-depth-label",
+                        classes="evals-bench-field-label")
             yield SetSelect(_DEPTH_OPTIONS, id="skill-eval-depth",
                              value=self._depth)
+            yield Label("Generator model", id="skill-eval-generator-label",
+                        classes="evals-bench-field-label")
             yield SetSelect([], id="skill-eval-generator",
                              prompt="generator model")
+            yield Label("Judge model", id="skill-eval-judge-label",
+                        classes="evals-bench-field-label")
             yield SetSelect([], id="skill-eval-judge", prompt="judge model")
             yield Static("", id="skill-eval-estimate", markup=False)
-            yield Button("Run", id="skill-eval-run")
+            yield Static("", id="skill-eval-readiness-hint",
+                         classes="evals-skill-eval-readiness-hint",
+                         markup=False)
+            yield Button("Run", id="skill-eval-run", disabled=True)
             # TASK-32889: "Stop run", not "Cancel" -- the old label read as
             # "close this form" while the action only cancels an in-flight
             # run (a silent no-op when idle). It mounts DISABLED; the
@@ -219,6 +234,7 @@ class SkillEvalPanel(Widget):
 
     def on_mount(self) -> None:
         self._refresh_estimate()
+        self.refresh_run_readiness()
 
     #: The screen's remount fallback for a subjectless draft bench -- the
     #: display line must say something, but it is NOT a runnable subject.
@@ -233,8 +249,19 @@ class SkillEvalPanel(Widget):
         """
         if name and name != self._NO_SUBJECT_DISPLAY:
             self._subject_ref = name
+            self._subject_kind = source
+            label_text = f"Subject: {name} ({source})"
+        else:
+            self._subject_ref = ""
+            self._subject_kind = ""
+            label_text = (
+                f"Subject: {name} ({source})"
+                if name == self._NO_SUBJECT_DISPLAY and source
+                else "No subject selected."
+            )
         widget = self.query_one("#skill-eval-subject", Static)
-        widget.update(f"Subject: {name} ({source})")
+        widget.update(label_text)
+        self.refresh_run_readiness()
 
     def set_subjects(self, rows: List[dict]) -> None:
         """Feed the store-skill picker (screen-side ``store_skill_names``).
@@ -271,6 +298,7 @@ class SkillEvalPanel(Widget):
              f"({r.get('provider')}/{r.get('model_id')})", r["id"])
             for r in rows
         ]
+        self._has_real_targets = bool(options)
         for picker_id, prompt in (
             ("skill-eval-generator", "generator model"),
             ("skill-eval-judge", "judge model"),
@@ -284,6 +312,7 @@ class SkillEvalPanel(Widget):
                 # row is rejected on pick, the prompt names the state.
                 picker.set_options([(_NO_TARGETS_ROW, _NO_TARGETS_SENTINEL)])
                 picker.prompt = _NO_TARGETS_PROMPT
+        self.refresh_run_readiness()
 
     def on_select_changed(self, event: Select.Changed) -> None:
         if event.select.id == "skill-eval-depth":
@@ -295,6 +324,7 @@ class SkillEvalPanel(Widget):
             if event.value == _NO_TARGETS_SENTINEL:
                 event.select.value = Select.NULL
                 self.notify(_NO_TARGETS_ROW, severity="information")
+                self.refresh_run_readiness()
                 return
             # TASK-32888: persist both picks in one message -- the screen
             # round-trips them exactly like the subject.
@@ -306,6 +336,7 @@ class SkillEvalPanel(Widget):
                     return ""
                 return str(value)
 
+            self.refresh_run_readiness()
             self.post_message(
                 self.TargetsPicked(_id(generator), _id(judge))
             )
@@ -316,15 +347,19 @@ class SkillEvalPanel(Widget):
             if event.value == _EMPTY_STORE_SENTINEL:
                 event.select.value = Select.NULL
                 self.notify(_EMPTY_STORE_ROW, severity="information")
+                self.refresh_run_readiness()
                 return
             # Select.NULL is a truthy sentinel (Textual 8) -- identity check,
             # the same discipline the Run guard below documents.
             if event.value is Select.NULL or not event.value:
+                self.refresh_run_readiness()
                 return
             # Last-touched wins: a store pick clears the directory path.
             directory = self.query_one("#skill-eval-subject-dir", Input)
             directory.value = ""
             self._subject_ref = str(event.value)
+            self._subject_kind = "store"
+            self.refresh_run_readiness()
             self.post_message(self.SubjectChanged(str(event.value), "store"))
 
     def on_input_changed(self, event: Input.Changed) -> None:
@@ -336,6 +371,20 @@ class SkillEvalPanel(Widget):
             # Emptying the Input is not a subject choice (and must not
             # resurrect a cleared store pick -- re-pick explicitly).
             hint.update(_DIR_HINT_DEFAULT)
+            picker = self.query_one("#skill-eval-subject-picker", Select)
+            if self._subject_kind == "directory" or (
+                (picker.value is Select.NULL or not picker.value)
+                and self._subject_kind != "store"
+            ):
+                had_subject = bool(self._subject_ref)
+                self._subject_ref = ""
+                self._subject_kind = ""
+                self.query_one("#skill-eval-subject", Static).update(
+                    "No subject selected."
+                )
+                if had_subject:
+                    self.post_message(self.SubjectChanged("", ""))
+            self.refresh_run_readiness()
             return
         # TASK-32883: immediate inline feedback instead of a failed run
         # later -- the validator mirrors subject_from_directory's contract.
@@ -354,7 +403,55 @@ class SkillEvalPanel(Widget):
         # Last-touched wins: a (valid) typed path resets the store pick.
         self.query_one("#skill-eval-subject-picker", Select).value = Select.NULL
         self._subject_ref = ref
+        self._subject_kind = "directory"
+        self.refresh_run_readiness()
         self.post_message(self.SubjectChanged(ref, "directory"))
+
+    def _run_readiness_reason(self) -> str | None:
+        """Return why Run is currently blocked, or ``None`` when ready."""
+        if not self._subject_ref:
+            return "Pick a subject skill or type a directory path first."
+        try:
+            generator = self.query_one("#skill-eval-generator", Select)
+            judge = self.query_one("#skill-eval-judge", Select)
+        except QueryError:
+            return "Pick generator and judge models first."
+        gen = generator.value
+        jud = judge.value
+        if (
+            gen is Select.NULL
+            or jud is Select.NULL
+            or not gen
+            or not jud
+            or gen == _NO_TARGETS_SENTINEL
+            or jud == _NO_TARGETS_SENTINEL
+        ):
+            return (
+                _NO_TARGETS_RUN_TOAST
+                if not self._has_real_targets
+                else "Pick generator and judge models first."
+            )
+        return None
+
+    def refresh_run_readiness(self) -> None:
+        """Keep `#skill-eval-run`'s disabled state and inline readiness hint
+        in sync with the current subject and model picks."""
+        try:
+            run_button = self.query_one("#skill-eval-run", Button)
+            cancel_button = self.query_one("#skill-eval-cancel", Button)
+            hint = self.query_one("#skill-eval-readiness-hint", Static)
+        except QueryError:
+            return
+        reason = self._run_readiness_reason()
+        if reason:
+            hint.update(reason)
+            hint.display = True
+        else:
+            hint.update("")
+            hint.display = False
+        # Do not re-enable Run while a run is actively in flight (Cancel armed).
+        if cancel_button.disabled:
+            run_button.disabled = bool(reason)
 
     def _refresh_estimate(self) -> None:
         label = self.query_one("#skill-eval-estimate", Static)
@@ -391,13 +488,8 @@ class SkillEvalPanel(Widget):
                 # TASK-32884: teach the way out when the pickers are empty
                 # because no eval models exist at all -- "pick one first"
                 # strands a user with nothing to pick from.
-                generator = self.query_one("#skill-eval-generator", Select)
-                has_real_options = any(
-                    value is not Select.NULL and value != _NO_TARGETS_SENTINEL
-                    for _label, value in generator._options
-                )
                 self.notify(
-                    _NO_TARGETS_RUN_TOAST if not has_real_options
+                    _NO_TARGETS_RUN_TOAST if not self._has_real_targets
                     else "Pick generator and judge models first.",
                     severity="warning",
                 )

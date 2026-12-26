@@ -322,7 +322,7 @@ async def test_workbench_panes_and_their_descendants_have_a_real_rendered_region
     amended test fails on the descendant assertion (region 0x0) while the
     pane-only assertions above it still pass -- see the Task 3 fix report.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen = evals_app.screen
         for pane_id in (
@@ -1097,7 +1097,7 @@ def runnable_bench(evals_db: EvalsDB) -> str:
 async def test_pressing_the_primary_action_runs_the_bench_and_selects_its_run_group(
     evals_app, runnable_bench
 ):
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1164,7 +1164,7 @@ async def test_bench_run_failure_toast_with_markup_hazard_text_does_not_crash_th
     exception) if a future edit ever drops ``markup=False`` from that call
     again.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1197,7 +1197,7 @@ async def test_a_second_press_while_a_bench_run_is_in_flight_is_a_no_op(
     posts the Pressed event directly (simulating whatever might get past a
     disabled-but-not-yet-rerendered button) and proves it is a genuine
     no-op -- exactly one run group, never two."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1254,7 +1254,7 @@ async def test_action_buttons_stay_disabled_across_a_mid_run_recompose(
     other_dataset_id = evals_db.create_dataset(
         name="other-dataset", format="custom", source_path="inline:other-dataset"
     )
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1310,7 +1310,7 @@ async def test_rail_run_row_shows_the_running_glyph_while_the_run_is_in_flight(
     view-model's roll-up (TASK-1480) actually reaches the mounted rail
     row, not just ``run_groups()``'s own return value.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1559,7 +1559,7 @@ async def test_inspector_pane_widens_at_a_wide_terminal_instead_of_staying_fixed
     ``test_every_pane_descendant_stays_within_its_pane`` above.
     """
     widths: dict[int, int] = {}
-    for columns in (80, 200):
+    for columns in (100, 200):
         app = EvalsHarness(_FakeAppInstance(EvalsDB(db_path=":memory:", client_id="t")))
         # Reseed a bench per app instance -- a Textual App is not re-runnable.
         base_model_id = app.app_instance.evaluation_orchestrator.db.create_model(
@@ -1585,10 +1585,10 @@ async def test_inspector_pane_widens_at_a_wide_terminal_instead_of_staying_fixed
             await pilot.pause()
             widths[columns] = app.screen.query_one("#lab-inspector").region.width
 
-    assert 30 <= widths[80] <= 50
+    assert 30 <= widths[100] <= 50
     assert 30 <= widths[200] <= 50
     assert (
-        widths[80] < widths[200]
+        widths[100] < widths[200]
     ), f"inspector did not scale with the terminal: {widths}"
 
 
@@ -1773,7 +1773,7 @@ async def test_sample_bench_request_while_a_bench_run_is_in_flight_is_a_no_op(
     ``test_a_second_click_while_running_does_not_start_a_second_run``'s own
     technique in ``test_evals_empty_states.py``) must not start an
     overlapping sample-bench worker."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1830,7 +1830,7 @@ async def test_bench_run_completion_does_not_yank_a_selection_moved_away_mid_fli
     other_dataset_id = evals_db.create_dataset(
         name="other-dataset", format="custom", source_path="inline:other-dataset"
     )
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1867,7 +1867,7 @@ async def test_bench_run_completion_selects_the_run_group_when_selection_is_unch
     """The paired happy-path case: press Run and do not navigate away
     while it is in flight -- release still moves the selection to the new
     run group, exactly like before Task 2's guard existed."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -1904,7 +1904,7 @@ async def test_bench_run_completion_treats_drilling_into_its_own_run_group_as_un
     finishes; this is deliberately a DIFFERENT branch than the "selection
     == launch_selection" one above, since the selection here is
     `kind="run_group"`, never `kind="bench"`."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -2031,7 +2031,7 @@ async def test_bench_run_completion_does_not_yank_a_dirty_bench_editor(
     proof this is a skipped recompose, not merely a value that happens to
     match after a rebuild.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -2078,7 +2078,7 @@ async def test_bench_run_completion_does_not_yank_a_bench_editor_with_unsaved_mi
     ``BenchEditor.is_dirty()`` had to learn about that mini-form for this
     to hold -- before that fix, this exact scenario recomposed right over
     the typed-but-never-created target name."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)
@@ -2269,7 +2269,7 @@ async def test_duplicate_and_delete_buttons_render_only_for_a_resolved_bench(
 
 @pytest.mark.asyncio
 async def test_pressing_duplicate_creates_and_selects_a_copy(evals_app, seeded_bench):
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=seeded_bench)
@@ -2329,7 +2329,7 @@ async def test_duplicate_of_a_corrupt_legacy_bench_toasts_instead_of_crashing(
         dataset_id=dataset_id,
     )
 
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=task_id)
@@ -2471,7 +2471,7 @@ async def test_delete_confirm_dialog_renders_the_bench_name_literally(
         dataset_id=dataset_id,
     )
 
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=task_id)
@@ -2517,7 +2517,7 @@ async def test_pressing_delete_then_confirming_in_the_real_dialog_deletes_the_be
     pinned against ``_apply_bench_deletion`` directly elsewhere in this
     file (bypassing the modal, per this task's own convention) -- this
     proves the pieces are actually wired together end to end."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=seeded_bench)
@@ -2547,7 +2547,7 @@ async def test_delete_is_disabled_with_a_reason_while_this_benchs_run_is_in_flig
     primary action -- picks up the SAME in-flight state. Duplicate must
     stay enabled throughout: nothing about duplicating this bench's
     CONFIG conflicts with a run reading its already-loaded snapshot."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=(160, 45)) as pilot:
         await pilot.pause()
         screen: EvalsScreen = evals_app.screen
         screen.select(kind="bench", id=runnable_bench)

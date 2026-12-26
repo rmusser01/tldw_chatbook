@@ -402,7 +402,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 yield Button("Back to Console", id="console-workspace-files-back", compact=True)
                 yield Button("Back to files", id="console-workspace-files-back-to-files", compact=True)
                 yield Button(
-                    "Exclude / Include (x)",
+                    "Exclude (x)",
                     id="console-workspace-files-toggle-exclusion",
                     compact=True,
                     disabled=True,
@@ -504,9 +504,27 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 toggle_btn.display = not (compact and self._state.compact_stage == "viewer")
             except NoMatches:
                 pass
+            self.call_after_refresh(self._sync_fold_indicator)
+
+    def _sync_fold_indicator(self) -> None:
+        """Show the overflow fold hint only when the active pane actually overflows."""
+        if not self.is_mounted or self._workspace_files_closing:
+            return
+        pane_id = (
+            "#console-workspace-files-viewer"
+            if self._state.compact and self._state.compact_stage == "viewer"
+            else "#console-workspace-files-tree"
+        )
+        overflows = False
+        try:
+            pane = self.query_one(pane_id, VerticalScroll)
+            overflows = pane.max_scroll_y > 0
+        except NoMatches:
+            overflows = False
+        self.set_class(overflows, "-list-overflow")
 
     def _sync_exclusion_button(self) -> None:
-        """Enable Exclude / Include (x) whenever an available binding path is selected."""
+        """Enable Exclude/Include (x) whenever an available binding path is selected."""
         if not self.is_attached:
             return
         try:
@@ -521,6 +539,17 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             and binding.available
         )
         button.disabled = not can_toggle
+        is_excluded = bool(
+            can_toggle
+            and binding is not None
+            and self._state.selected_tree_parts
+            and self._is_excluded(
+                "/".join(self._state.selected_tree_parts), binding.exclusions
+            )
+        )
+        target_label = "Include (x)" if is_excluded else "Exclude (x)"
+        if str(button.label) != target_label:
+            button.label = target_label
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:
         """Keep selected_tree_parts aligned with keyboard focus across tree & filter rows."""
@@ -949,6 +978,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             await more.remove()
         else:
             self._tree_more[more_id] = (parts, page.continuation)
+        self.call_after_refresh(self._sync_fold_indicator)
         return True
 
     def _focused_tree_parts(self, tree: VerticalScroll) -> tuple[bool, tuple[str, ...] | None]:
@@ -1020,6 +1050,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                     rows_by_parts={},
                 )
                 self._sync_exclusion_button()
+                self.call_after_refresh(self._sync_fold_indicator)
                 return
             filter_rows: list[Button] = []
             rows_by_parts: dict[tuple[str, ...], Button] = {}
@@ -1044,15 +1075,18 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
                 rows_by_parts=rows_by_parts,
             )
             self._sync_exclusion_button()
+            self.call_after_refresh(self._sync_fold_indicator)
             return
         page = self._page_for(())
         if page is None:
             await tree.mount(Static("Loading folder…", markup=False))
             self._sync_exclusion_button()
+            self.call_after_refresh(self._sync_fold_indicator)
             return
         if not page.entries:
             await tree.mount(Static(self._state.status_copy, markup=False))
             self._sync_exclusion_button()
+            self.call_after_refresh(self._sync_fold_indicator)
             return
         rows: list[Button] = []
         rows_by_parts: dict[tuple[str, ...], Button] = {}
@@ -1093,6 +1127,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
             rows_by_parts=rows_by_parts,
         )
         self._sync_exclusion_button()
+        self.call_after_refresh(self._sync_fold_indicator)
 
     async def _render_viewer(self) -> None:
         if self._workspace_files_closing or not self.is_mounted:
@@ -1113,6 +1148,7 @@ class ConsoleWorkspaceFilesModal(SafeModalDismissMixin, ModalScreen[None]):
         await viewer.mount(Static(result.text or self._state.status_copy, id="console-workspace-files-preview", markup=False))
         self.query_one("#console-workspace-files-previous", Button).disabled = result.previous_page_offset is None
         self.query_one("#console-workspace-files-next", Button).disabled = result.next_page_offset is None
+        self.call_after_refresh(self._sync_fold_indicator)
 
     def _sync_status(self) -> None:
         if not self.is_attached:

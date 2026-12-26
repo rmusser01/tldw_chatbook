@@ -2,7 +2,7 @@
 # Description: Study tab with Structured Learning, Anki/Flashcards, and Mindmaps
 #
 # Imports
-from typing import Any, TYPE_CHECKING
+from typing import Any, Callable, TYPE_CHECKING
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, ScrollableContainer, Container
@@ -23,6 +23,7 @@ from tldw_chatbook.UI.Study_Modules import (
     StudyFlashcardsController,
     StudyQuizzesController,
 )
+from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 from .Screens.study_scope_models import StudyScopeType
 # StudyDB import removed - using ChaChaNotes_DB instead
 
@@ -31,6 +32,16 @@ QUIZ_ATTEMPT_ACTIVE_TOOLTIP = (
     "Submit the active quiz attempt before editing quizzes or starting another attempt."
 )
 QUIZ_SUBMIT_INACTIVE_TOOLTIP = "Start a quiz attempt before submitting an answer."
+QUIZ_CANCEL_INACTIVE_TOOLTIP = "Start a quiz attempt before cancelling."
+
+FLASHCARD_RATING_SPECS: tuple[tuple[int, str, str], ...] = (
+    (0, "0 Again", "0 — Again: Complete blackout; reset card interval."),
+    (1, "1 Hard", "1 — Hard: Incorrect response, but correct answer remembered."),
+    (2, "2 Poor", "2 — Poor: Incorrect response, though correct answer seemed easy."),
+    (3, "3 Good", "3 — Good: Correct response recalled with serious difficulty."),
+    (4, "4 Great", "4 — Great: Correct response after hesitation."),
+    (5, "5 Easy", "5 — Easy: Perfect response with effortless recall."),
+)
 
 # Type checking imports
 if TYPE_CHECKING:
@@ -130,6 +141,19 @@ class AnkiFlashcardsWidget(Widget):
        scoped bare-type rules are a ratcheted cost). */
     Input.flashcard-row-input {
         width: 1fr;
+        min-width: 12;
+    }
+
+    Select.flashcard-row-select {
+        width: 1fr;
+        min-width: 12;
+    }
+
+    Button.flashcard-action-btn {
+        min-width: 0;
+        width: auto;
+        padding: 0 1;
+        margin-right: 1;
     }
 
     .deck-controls {
@@ -178,6 +202,17 @@ class AnkiFlashcardsWidget(Widget):
         height: auto;
         margin-top: 1;
     }
+
+    Button.review-rating-btn {
+        min-width: 0;
+        width: 1fr;
+        padding: 0 1;
+        margin-right: 1;
+    }
+
+    Button.review-rating-last {
+        margin-right: 0;
+    }
     """
 
     def compose(self) -> ComposeResult:
@@ -196,6 +231,7 @@ class AnkiFlashcardsWidget(Widget):
                         allow_blank=True,
                         prompt="Select deck...",
                         id="deck-select",
+                        classes="flashcard-row-select",
                     )
                 with Horizontal(classes="deck-controls"):
                     yield Input(
@@ -204,7 +240,10 @@ class AnkiFlashcardsWidget(Widget):
                         classes="flashcard-row-input",
                     )
                     yield Button(
-                        "Create Deck", id="create-deck-button", variant="primary"
+                        "Create Deck",
+                        id="create-deck-button",
+                        classes="flashcard-action-btn",
+                        variant="primary",
                     )
 
                 with Vertical(classes="deck-lifecycle-controls"):
@@ -222,13 +261,17 @@ class AnkiFlashcardsWidget(Widget):
                             allow_blank=True,
                             prompt="Select target deck...",
                             id="move-card-target-select",
+                            classes="flashcard-row-select",
                         )
                         yield Button(
-                            "Move Selected Card", id="move-selected-card-button"
+                            "Move Selected Card",
+                            id="move-selected-card-button",
+                            classes="flashcard-action-btn",
                         )
                         yield Button(
                             "Delete Selected Card",
                             id="delete-selected-card-button",
+                            classes="flashcard-action-btn",
                             variant="error",
                         )
                     yield Button(
@@ -245,7 +288,11 @@ class AnkiFlashcardsWidget(Widget):
                         id="flashcard-search-input",
                         classes="flashcard-row-input",
                     )
-                    yield Button("Refresh", id="flashcard-refresh-button")
+                    yield Button(
+                        "Refresh",
+                        id="flashcard-refresh-button",
+                        classes="flashcard-action-btn",
+                    )
 
                 yield Label("Create New Card:", classes="subsection-title")
 
@@ -284,8 +331,18 @@ class AnkiFlashcardsWidget(Widget):
                 yield Button("Show Answer", id="show-answer-button")
                 yield Button("Start Review", id="start-review-btn", variant="success")
                 with Horizontal(classes="review-actions"):
-                    for rating in range(6):
-                        yield Button(str(rating), id=f"review-rating-{rating}")
+                    for rating, label, tooltip in FLASHCARD_RATING_SPECS:
+                        classes = (
+                            "review-rating-btn review-rating-last"
+                            if rating == 5
+                            else "review-rating-btn"
+                        )
+                        yield Button(
+                            label,
+                            id=f"review-rating-{rating}",
+                            classes=classes,
+                            tooltip=tooltip,
+                        )
 
 
 class QuizzesWidget(Widget):
@@ -306,6 +363,29 @@ class QuizzesWidget(Widget):
         border: round $surface;
         padding: 1;
         margin-bottom: 1;
+        height: auto;
+    }
+
+    .form-row {
+        height: auto;
+        margin-bottom: 1;
+    }
+
+    Input.quiz-row-input {
+        width: 1fr;
+        min-width: 12;
+    }
+
+    Select.quiz-row-select {
+        width: 1fr;
+        min-width: 12;
+    }
+
+    Button.quiz-action-btn {
+        min-width: 0;
+        width: auto;
+        padding: 0 1;
+        margin-right: 1;
     }
 
     .quiz-list {
@@ -340,20 +420,33 @@ class QuizzesWidget(Widget):
                         allow_blank=True,
                         prompt="Select quiz...",
                         id="quiz-select",
+                        classes="quiz-row-select",
                     )
 
                 yield Label("Create New Quiz:", classes="subsection-title")
                 with Horizontal(classes="form-row"):
-                    yield Input(placeholder="Quiz name...", id="new-quiz-name-input")
                     yield Input(
-                        placeholder="Description...", id="new-quiz-description-input"
+                        placeholder="Quiz name...",
+                        id="new-quiz-name-input",
+                        classes="quiz-row-input",
+                    )
+                    yield Input(
+                        placeholder="Description...",
+                        id="new-quiz-description-input",
+                        classes="quiz-row-input",
                     )
                 with Horizontal(classes="quiz-actions"):
                     yield Button(
-                        "Create Quiz", id="create-quiz-button", variant="primary"
+                        "Create Quiz",
+                        id="create-quiz-button",
+                        classes="quiz-action-btn",
+                        variant="primary",
                     )
                     yield Button(
-                        "Delete Quiz", id="delete-quiz-button", variant="error"
+                        "Delete Quiz",
+                        id="delete-quiz-button",
+                        classes="quiz-action-btn",
+                        variant="error",
                     )
 
                 yield Label("Add Fill Blank Question:", classes="subsection-title")
@@ -362,17 +455,21 @@ class QuizzesWidget(Widget):
                 with Horizontal(classes="form-row"):
                     yield Label("Correct Answer:", classes="form-label")
                     yield Input(
-                        placeholder="Correct answer...", id="quiz-correct-answer-input"
+                        placeholder="Correct answer...",
+                        id="quiz-correct-answer-input",
+                        classes="quiz-row-input",
                     )
                 with Horizontal(classes="quiz-actions"):
                     yield Button(
                         "Add Question",
                         id="create-quiz-question-button",
+                        classes="quiz-action-btn",
                         variant="primary",
                     )
                     yield Button(
                         "Delete Selected Question",
                         id="delete-quiz-question-button",
+                        classes="quiz-action-btn",
                         variant="error",
                     )
 
@@ -388,6 +485,32 @@ class QuizzesWidget(Widget):
                     markup=False,
                 )
                 yield Static("", id="quiz-attempt-question", markup=False)
+                with Horizontal(classes="form-row"):
+                    yield Label("Your Answer:", classes="form-label")
+                    yield Input(
+                        placeholder="Enter your answer...",
+                        id="quiz-answer-input",
+                        classes="quiz-row-input",
+                    )
+                with Horizontal(classes="quiz-actions"):
+                    yield Button(
+                        "Start Attempt",
+                        id="start-quiz-attempt-button",
+                        classes="quiz-action-btn",
+                        variant="primary",
+                    )
+                    yield Button(
+                        "Submit Answer",
+                        id="submit-quiz-answer-button",
+                        classes="quiz-action-btn",
+                        variant="success",
+                    )
+                    yield Button(
+                        "Cancel Attempt",
+                        id="cancel-quiz-attempt-button",
+                        classes="quiz-action-btn",
+                        variant="warning",
+                    )
                 yield Label("Attempt History:", classes="subsection-title")
                 with Horizontal(classes="form-row"):
                     yield Select(
@@ -395,25 +518,14 @@ class QuizzesWidget(Widget):
                         allow_blank=True,
                         prompt="Select attempt...",
                         id="quiz-attempt-history-select",
+                        classes="quiz-row-select",
                     )
-                    yield Button("Load Attempt", id="load-quiz-attempt-history-button")
+                    yield Button(
+                        "Load Attempt",
+                        id="load-quiz-attempt-history-button",
+                        classes="quiz-action-btn",
+                    )
                 yield Static("", id="quiz-attempt-history-summary", markup=False)
-                with Horizontal(classes="form-row"):
-                    yield Label("Your Answer:", classes="form-label")
-                    yield Input(
-                        placeholder="Enter your answer...", id="quiz-answer-input"
-                    )
-                with Horizontal(classes="quiz-actions"):
-                    yield Button(
-                        "Start Attempt",
-                        id="start-quiz-attempt-button",
-                        variant="primary",
-                    )
-                    yield Button(
-                        "Submit Answer",
-                        id="submit-quiz-answer-button",
-                        variant="success",
-                    )
 
 
 class MindmapsWidget(Widget):
@@ -990,6 +1102,9 @@ class StudyWindow(Container):
             )
             start_attempt_button = self.query_one("#start-quiz-attempt-button", Button)
             submit_answer_button = self.query_one("#submit-quiz-answer-button", Button)
+            cancel_attempt_button = self.query_one(
+                "#cancel-quiz-attempt-button", Button
+            )
             load_attempt_button = self.query_one(
                 "#load-quiz-attempt-history-button", Button
             )
@@ -1019,6 +1134,7 @@ class StudyWindow(Container):
         delete_question_button.disabled = not scope_enabled or attempt_active
         start_attempt_button.disabled = not scope_enabled or attempt_active
         submit_answer_button.disabled = not scope_enabled or not attempt_active
+        cancel_attempt_button.disabled = not scope_enabled or not attempt_active
         load_attempt_button.disabled = not scope_enabled or attempt_active
         history_select.disabled = not scope_enabled or attempt_active
 
@@ -1030,6 +1146,7 @@ class StudyWindow(Container):
                 delete_question_button,
                 start_attempt_button,
                 submit_answer_button,
+                cancel_attempt_button,
                 load_attempt_button,
             ):
                 button.tooltip = QUIZ_SCOPE_UNAVAILABLE_TOOLTIP
@@ -1048,6 +1165,32 @@ class StudyWindow(Container):
         submit_answer_button.tooltip = (
             None if attempt_active else QUIZ_SUBMIT_INACTIVE_TOOLTIP
         )
+        cancel_attempt_button.tooltip = (
+            None if attempt_active else QUIZ_CANCEL_INACTIVE_TOOLTIP
+        )
+
+    def _confirm_destructive_action(
+        self,
+        *,
+        title: str,
+        message: str,
+        confirm_label: str,
+        on_confirm: Callable[[], Any],
+    ) -> None:
+        """Open a destructive confirmation modal before running a delete action."""
+        dialog = ConfirmationDialog(
+            title=title,
+            message=message,
+            confirm_label=confirm_label,
+            cancel_label="Cancel",
+            classes="destructive-confirm",
+        )
+
+        def _handle_result(confirmed: bool | None) -> None:
+            if confirmed is True:
+                on_confirm()
+
+        self.app.push_screen(dialog, _handle_result)
 
     @on(Button.Pressed, "#create-deck-button")
     def handle_create_deck(self) -> None:
@@ -1065,6 +1208,10 @@ class StudyWindow(Container):
             group="study-refresh-cards",
         )
 
+    @on(Input.Submitted, "#flashcard-search-input")
+    def handle_flashcard_search_submitted(self) -> None:
+        self.handle_refresh_cards()
+
     @on(Button.Pressed, "#create-card-btn")
     def handle_create_card(self) -> None:
         self.run_worker(
@@ -1075,7 +1222,25 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-deck-button")
     async def handle_delete_deck(self) -> None:
-        await self.flashcards_controller.delete_selected_deck()
+        target = self.flashcards_controller.confirm_delete_selected_deck_target()
+        if target is None:
+            return
+        deck_id, deck_name = target
+        self._confirm_destructive_action(
+            title="Delete Deck",
+            message=(
+                f'Delete deck "{deck_name}" and its flashcards?\n\n'
+                "This action cannot be undone."
+            ),
+            confirm_label="Delete Deck",
+            on_confirm=lambda: self.run_worker(
+                self.flashcards_controller.delete_selected_deck(
+                    expected_deck_id=deck_id
+                ),
+                exclusive=True,
+                group="study-delete-deck",
+            ),
+        )
 
     @on(Select.Changed, "#move-card-target-select")
     def handle_move_card_target_changed(self, event: Select.Changed) -> None:
@@ -1087,7 +1252,24 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-selected-card-button")
     async def handle_delete_selected_card(self) -> None:
-        await self.flashcards_controller.delete_selected_card()
+        target = self.flashcards_controller.confirm_delete_selected_card_target()
+        if target is None:
+            return
+        card_id, card_label = target
+        self._confirm_destructive_action(
+            title="Delete Flashcard",
+            message=(
+                f'Delete flashcard "{card_label}"?\n\nThis action cannot be undone.'
+            ),
+            confirm_label="Delete Card",
+            on_confirm=lambda: self.run_worker(
+                self.flashcards_controller.delete_selected_card(
+                    expected_card_id=card_id
+                ),
+                exclusive=True,
+                group="study-delete-card",
+            ),
+        )
 
     @on(ListView.Selected, "#card-list")
     async def handle_card_selected(self, event: ListView.Selected) -> None:
@@ -1105,14 +1287,8 @@ class StudyWindow(Container):
     def handle_show_answer(self) -> None:
         self.flashcards_controller.show_answer()
 
-    @on(Button.Pressed, "#review-rating-0")
-    @on(Button.Pressed, "#review-rating-1")
-    @on(Button.Pressed, "#review-rating-2")
-    @on(Button.Pressed, "#review-rating-3")
-    @on(Button.Pressed, "#review-rating-4")
-    @on(Button.Pressed, "#review-rating-5")
-    def handle_review_rating(self, event: Button.Pressed) -> None:
-        rating = int(str(event.button.id).rsplit("-", 1)[-1])
+    def submit_flashcard_rating(self, rating: int) -> None:
+        """Schedule a durable flashcard rating save without cancelling prior ratings."""
         # TASK-19559: a spaced-repetition rating is a DURABLE WRITE, so it is
         # deliberately NOT `exclusive=True`. Exclusivity cancels the previous
         # worker in the same group, and `submit_rating` awaits the review save
@@ -1127,6 +1303,16 @@ class StudyWindow(Container):
             self.flashcards_controller.submit_rating(rating),
             group="study-flashcard-rating",
         )
+
+    @on(Button.Pressed, "#review-rating-0")
+    @on(Button.Pressed, "#review-rating-1")
+    @on(Button.Pressed, "#review-rating-2")
+    @on(Button.Pressed, "#review-rating-3")
+    @on(Button.Pressed, "#review-rating-4")
+    @on(Button.Pressed, "#review-rating-5")
+    def handle_review_rating(self, event: Button.Pressed) -> None:
+        rating = int(str(event.button.id).rsplit("-", 1)[-1])
+        self.submit_flashcard_rating(rating)
 
     @on(Select.Changed, "#deck-select")
     def handle_deck_select_changed(self, event: Select.Changed) -> None:
@@ -1153,10 +1339,22 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-quiz-button")
     def handle_delete_quiz(self) -> None:
-        self.run_worker(
-            self.quizzes_controller.delete_quiz(),
-            exclusive=True,
-            group="study-delete-quiz",
+        target = self.quizzes_controller.confirm_delete_quiz_target()
+        if target is None:
+            return
+        quiz_id, quiz_name = target
+        self._confirm_destructive_action(
+            title="Delete Quiz",
+            message=(
+                f'Delete quiz "{quiz_name}" and its questions?\n\n'
+                "This action cannot be undone."
+            ),
+            confirm_label="Delete Quiz",
+            on_confirm=lambda: self.run_worker(
+                self.quizzes_controller.delete_quiz(expected_quiz_id=quiz_id),
+                exclusive=True,
+                group="study-delete-quiz",
+            ),
         )
 
     @on(Button.Pressed, "#create-quiz-question-button")
@@ -1169,10 +1367,24 @@ class StudyWindow(Container):
 
     @on(Button.Pressed, "#delete-quiz-question-button")
     def handle_delete_quiz_question(self) -> None:
-        self.run_worker(
-            self.quizzes_controller.delete_question(),
-            exclusive=True,
-            group="study-delete-quiz-question",
+        target = self.quizzes_controller.confirm_delete_question_target()
+        if target is None:
+            return
+        question_id, question_label = target
+        self._confirm_destructive_action(
+            title="Delete Question",
+            message=(
+                f'Delete question "{question_label}"?\n\n'
+                "This action cannot be undone."
+            ),
+            confirm_label="Delete Question",
+            on_confirm=lambda: self.run_worker(
+                self.quizzes_controller.delete_question(
+                    expected_question_id=question_id
+                ),
+                exclusive=True,
+                group="study-delete-quiz-question",
+            ),
         )
 
     @on(Button.Pressed, "#start-quiz-attempt-button")
@@ -1189,6 +1401,14 @@ class StudyWindow(Container):
             exclusive=True,
             group="study-submit-quiz-answer",
         )
+
+    @on(Input.Submitted, "#quiz-answer-input")
+    def handle_quiz_answer_submitted(self) -> None:
+        self.handle_submit_quiz_answer()
+
+    @on(Button.Pressed, "#cancel-quiz-attempt-button")
+    def handle_cancel_quiz_attempt(self) -> None:
+        self.quizzes_controller.cancel_attempt()
 
     @on(Button.Pressed, "#load-quiz-attempt-history-button")
     def handle_load_quiz_attempt_history(self) -> None:

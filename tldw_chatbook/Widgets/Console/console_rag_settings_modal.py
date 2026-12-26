@@ -15,6 +15,7 @@ from typing import Any, Sequence
 from textual import on
 from textual.app import ComposeResult
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
+from textual.css.query import NoMatches, QueryError
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static
 
@@ -98,38 +99,40 @@ class ConsoleRagSettingsModal(
     #console-rag-settings {
         width: 64;
         max-width: 96%;
-        height: 20;
-        max-height: 96%;
+        height: auto;
+        max-height: 92%;
         border: tall $tldw-boundary;
         background: $panel;
         color: $text;
-        padding: 1 2;
+        padding: 0 2;
     }
 
     .console-rag-settings-status {
-        margin: 0 0 1 0;
+        margin: 0;
         color: $text;
     }
 
     #console-rag-settings-body {
-        height: 1fr;
+        height: auto;
         min-height: 0;
+        max-height: 16;
+        border: none;
         scrollbar-gutter: stable;
     }
 
     #console-rag-settings-query {
-        margin: 0 0 1 0;
+        margin: 0;
     }
 
     .console-rag-settings-scope {
         color: $text-muted;
-        margin: 0 0 1 0;
+        margin: 0;
     }
 
     .console-rag-settings-item-scope {
         color: $text-muted;
         height: auto;
-        margin: 0 0 1 0;
+        margin: 0;
     }
 
     .console-rag-settings-sources {
@@ -137,7 +140,7 @@ class ConsoleRagSettingsModal(
         grid-columns: 1fr 1fr;
         grid-rows: 1 1;
         height: 2;
-        margin: 0 0 1 0;
+        margin: 0;
     }
 
     /* Selected through the container id ON PURPOSE. Textual's own Button
@@ -165,6 +168,7 @@ class ConsoleRagSettingsModal(
         height: 1;
         min-height: 1;
         max-height: 1;
+        margin-top: 1;
     }
 
     #console-rag-settings .console-rag-settings-actions Button {
@@ -180,12 +184,29 @@ class ConsoleRagSettingsModal(
 
     .console-rag-settings-hint {
         color: $text-muted;
-        margin: 1 0 0 0;
+        margin: 0;
     }
     """
 
+    AUTO_FOCUS = "#console-rag-settings-query"
     SAFE_MODAL_CONTENT = "#console-rag-settings"
     BINDINGS = [("escape", "request_safe_cancel", "Cancel")]
+
+    def on_mount(self) -> None:
+        """Focus the search query input on mount (WF3-04).
+
+        No super().on_mount(): the dispatcher invokes SafeModalDismissMixin's
+        mount handler separately.
+        """
+        self.call_after_refresh(self._focus_query_input)
+
+    def _focus_query_input(self) -> None:
+        if not self.is_attached:
+            return
+        try:
+            self.query_one("#console-rag-settings-query", Input).focus()
+        except (NoMatches, QueryError):
+            return
 
     def __init__(
         self,

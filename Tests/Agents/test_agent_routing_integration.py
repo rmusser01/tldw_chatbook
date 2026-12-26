@@ -479,3 +479,410 @@ def test_agent_top_p_reaches_real_provider_projection(
     params_map = chat_functions.PROVIDER_PARAM_MAP[provider]
     request_key = "topp" if "topp" in params_map else "maxp"
     assert provider_calls[0].get(params_map[request_key]) == 0.37
+
+
+def test_cross_provider_local_subagent_preserves_native_tools_from_console_override(
+    db, monkeypatch
+):
+    from tldw_chatbook.Chat.local_reasoning import reasoning_override_key
+
+    ollama_key = reasoning_override_key(
+        "ollama", "http://127.0.0.1:11434", "qwen3-coder:30b"
+    )
+    app_cfg = {
+        "api_settings": {
+            "ollama": {
+                "api_url": "http://127.0.0.1:11434/v1/chat/completions",
+                "model": "qwen3-coder:30b",
+            }
+        },
+        "console": {
+            "reasoning_native_tool_overrides": {ollama_key: True},
+        },
+    }
+    _pin_routing(
+        monkeypatch,
+        AgentsRoutingConfig(
+            subagent_default_provider="ollama",
+            subagent_default_model="qwen3-coder:30b",
+        ),
+    )
+
+    child_calls = []
+    parent_turn = {"n": 0}
+
+    def chat_call(**kwargs):
+        endpoint = kwargs.get("api_endpoint")
+        if endpoint == "anthropic":
+            parent_turn["n"] += 1
+            if parent_turn["n"] == 1:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_spawn",
+                                        "type": "function",
+                                        "function": {
+                                            "name": SPAWN_TOOL_NAME,
+                                            "arguments": json.dumps(
+                                                {"task": "compute 6*7"}
+                                            ),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            if parent_turn["n"] == 2:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_wait",
+                                        "type": "function",
+                                        "function": {
+                                            "name": WAIT_AGENTS_TOOL_NAME,
+                                            "arguments": "{}",
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            return {"choices": [{"message": {"content": "answer is 42"}}]}
+
+        child_calls.append(kwargs)
+        if len(child_calls) == 1:
+            return {
+                "choices": [
+                    {
+                        "message": {
+                            "content": "",
+                            "tool_calls": [
+                                {
+                                    "id": "call_calc",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "calculator",
+                                        "arguments": json.dumps({"expression": "6*7"}),
+                                    },
+                                }
+                            ],
+                        }
+                    }
+                ]
+            }
+        return {"choices": [{"message": {"content": "42"}}]}
+
+    registry = ToolCatalogRegistry()
+    registry.register_provider(BuiltinToolProvider())
+    service = AgentService(
+        db=db,
+        registry=registry,
+        chat_call=chat_call,
+        fleet_coordinator=FleetCoordinator(max_live=3, clock=time.monotonic),
+        app_config=app_cfg,
+    )
+    _run_id, outcome = service.run_turn(
+        conversation_id="c-native",
+        messages=[{"role": "user", "content": "delegate"}],
+        config=AgentConfig(
+            model="claude-sonnet-4",
+            system_prompt="You are helpful.",
+            allowed_tools=("calculator", SPAWN_TOOL_NAME),
+            budget=RunBudget(max_steps=40, max_model_turns=40, max_subagents=4),
+            native_tools=True,
+        ),
+        api_endpoint="anthropic",
+    )
+    join_fleet_children(service)
+    assert outcome.status == RUN_DONE, outcome
+    assert len(child_calls) == 2
+    assert child_calls[0]["api_endpoint"] == "ollama"
+    assert child_calls[0].get("tools"), "cross-provider local child lost native tools"
+    tool_names = [t["function"]["name"] for t in child_calls[0]["tools"]]
+    assert "calculator" in tool_names
+
+
+def test_cross_provider_local_subagent_resume_preserves_native_tools(db):
+    from tldw_chatbook.Agents.agent_models import SEND_TO_AGENT_TOOL_NAME
+    from tldw_chatbook.Chat.local_reasoning import reasoning_override_key
+
+    llama_key = reasoning_override_key(
+        "llama_cpp", "http://127.0.0.1:8080", "qwen3.8-27b"
+    )
+    app_cfg = {
+        **APP_CFG,
+        "console": {
+            "reasoning_native_tool_overrides": {llama_key: True},
+        },
+    }
+    db.create_agent_definition(IMPLEMENTER)
+
+    child_calls = []
+    parent_turn = {"n": 0}
+    service_box = {}
+
+    def chat_call(**kwargs):
+        endpoint = kwargs.get("api_endpoint")
+        if endpoint == "anthropic":
+            parent_turn["n"] += 1
+            if parent_turn["n"] == 1:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_spawn",
+                                        "type": "function",
+                                        "function": {
+                                            "name": SPAWN_TOOL_NAME,
+                                            "arguments": json.dumps(
+                                                {
+                                                    "task": "first task",
+                                                    "agent": "implementer",
+                                                }
+                                            ),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            if parent_turn["n"] == 2:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_wait_1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": WAIT_AGENTS_TOOL_NAME,
+                                            "arguments": "{}",
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            if parent_turn["n"] == 3:
+                handle_id = service_box["service"].fleet_snapshot()[0].handle_id
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_resume",
+                                        "type": "function",
+                                        "function": {
+                                            "name": SEND_TO_AGENT_TOOL_NAME,
+                                            "arguments": json.dumps(
+                                                {
+                                                    "id": handle_id,
+                                                    "message": "follow up",
+                                                }
+                                            ),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            if parent_turn["n"] == 4:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_wait_2",
+                                        "type": "function",
+                                        "function": {
+                                            "name": WAIT_AGENTS_TOOL_NAME,
+                                            "arguments": "{}",
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            return {"choices": [{"message": {"content": "all done"}}]}
+
+        child_calls.append(kwargs)
+        return {"choices": [{"message": {"content": f"child reply {len(child_calls)}"}}]}
+
+    registry = ToolCatalogRegistry()
+    registry.register_provider(BuiltinToolProvider())
+    service = AgentService(
+        db=db,
+        registry=registry,
+        chat_call=chat_call,
+        fleet_coordinator=FleetCoordinator(max_live=3, clock=time.monotonic),
+        app_config=app_cfg,
+    )
+    service_box["service"] = service
+    _run_id, outcome = service.run_turn(
+        conversation_id="c-resume-native",
+        messages=[{"role": "user", "content": "delegate and resume"}],
+        config=AgentConfig(
+            model="claude-sonnet-4",
+            system_prompt="You are helpful.",
+            allowed_tools=("calculator", SPAWN_TOOL_NAME),
+            budget=RunBudget(max_steps=40, max_model_turns=40, max_subagents=4),
+            native_tools=True,
+        ),
+        api_endpoint="anthropic",
+    )
+    join_fleet_children(service)
+    assert outcome.status == RUN_DONE, outcome
+    assert len(child_calls) == 2
+    assert child_calls[0]["api_endpoint"] == "custom-ep:qwen-local"
+    assert child_calls[1]["api_endpoint"] == "custom-ep:qwen-local"
+    assert child_calls[0].get("tools"), "initial local child lost native tools"
+    assert child_calls[1].get("tools"), "resumed local child lost native tools"
+
+
+def test_spawn_override_schema_advertises_filtered_local_models_and_routes_child(
+    db, monkeypatch
+):
+    app_cfg = {
+        "api_settings": {
+            "ollama": {
+                "api_url": "http://127.0.0.1:11434/v1/chat/completions",
+                "model": "deepseek-r1:14b",
+            }
+        },
+        "providers": {
+            "Ollama": [
+                "qwen3-coder:30b",
+                "qwen3:8b",
+                "deepseek-r1:14b",
+            ]
+        },
+    }
+    _pin_routing(
+        monkeypatch,
+        AgentsRoutingConfig(
+            spawn_override_enabled=True,
+            spawn_override_allowlist=("ollama/qwen3*",),
+        ),
+    )
+
+    parent_calls = []
+    child_calls = []
+
+    def chat_call(**kwargs):
+        endpoint = kwargs.get("api_endpoint")
+        if endpoint == "anthropic":
+            parent_calls.append(kwargs)
+            if len(parent_calls) == 1:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_spawn_local",
+                                        "type": "function",
+                                        "function": {
+                                            "name": SPAWN_TOOL_NAME,
+                                            "arguments": json.dumps(
+                                                {
+                                                    "task": "run on qwen3:8b",
+                                                    "provider": "ollama",
+                                                    "model": "qwen3:8b",
+                                                }
+                                            ),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            if len(parent_calls) == 2:
+                return {
+                    "choices": [
+                        {
+                            "message": {
+                                "content": "",
+                                "tool_calls": [
+                                    {
+                                        "id": "call_wait_local",
+                                        "type": "function",
+                                        "function": {
+                                            "name": WAIT_AGENTS_TOOL_NAME,
+                                            "arguments": "{}",
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                }
+            return {"choices": [{"message": {"content": "delegated ok"}}]}
+
+        child_calls.append(kwargs)
+        return {"choices": [{"message": {"content": "from qwen3:8b"}}]}
+
+    registry = ToolCatalogRegistry()
+    registry.register_provider(BuiltinToolProvider())
+    service = AgentService(
+        db=db,
+        registry=registry,
+        chat_call=chat_call,
+        fleet_coordinator=FleetCoordinator(max_live=3, clock=time.monotonic),
+        app_config=app_cfg,
+    )
+    _run_id, outcome = service.run_turn(
+        conversation_id="c-override-models",
+        messages=[{"role": "user", "content": "delegate to local qwen3"}],
+        config=AgentConfig(
+            model="claude-sonnet-4",
+            system_prompt="You are helpful.",
+            allowed_tools=("calculator", SPAWN_TOOL_NAME),
+            budget=RunBudget(max_steps=40, max_model_turns=40, max_subagents=4),
+            native_tools=True,
+        ),
+        api_endpoint="anthropic",
+    )
+    join_fleet_children(service)
+    assert outcome.status == RUN_DONE, outcome
+
+    spawn_tool = next(
+        t["function"]
+        for t in parent_calls[0]["tools"]
+        if t["function"]["name"] == SPAWN_TOOL_NAME
+    )
+    provider_desc = spawn_tool["parameters"]["properties"]["provider"]["description"]
+    assert "ollama" in provider_desc
+    assert "qwen3-coder:30b" in provider_desc
+    assert "qwen3:8b" in provider_desc
+    assert "deepseek-r1:14b" not in provider_desc
+
+    assert len(child_calls) == 1
+    assert child_calls[0]["api_endpoint"] == "ollama"
+    assert child_calls[0]["model"] == "qwen3:8b"
+
+

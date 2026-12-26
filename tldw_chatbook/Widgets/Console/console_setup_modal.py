@@ -28,10 +28,13 @@ from typing import Any, ClassVar
 
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.actions import SkipAction
-from textual.app import ComposeResult
+from textual.app import ComposeResult, ScreenStackError
 from textual.binding import Binding
 from textual.containers import Vertical
+from textual.css.query import NoMatches, QueryError
+from textual.dom import NoScreen
 from textual.events import Key, Resize
+from textual.message_pump import NoActiveAppError
 from textual.widgets import Button, Static
 
 from tldw_chatbook.Chat.console_onboarding_state import (
@@ -43,14 +46,22 @@ from tldw_chatbook.Chat.console_onboarding_state import (
     CONSOLE_SETUP_STEP_DETAIL_INDENT,
     ConsoleDetectedServerAction,
     ConsoleEnvKeyAction,
+    ConsoleReadyProviderAction,
+    ConsoleReadyProviderChoice,
     ConsoleSetupCardState,
     ConsoleSetupStep,
+    build_console_ready_provider_action,
+    configured_ready_other_providers,
 )
 from tldw_chatbook.UI.Workbench.workbench_widgets import WorkbenchActionRequested
 
 
 CONSOLE_SETUP_MODAL_STEP_COUNT = 3
 CONSOLE_SETUP_MODAL_ACTION_ID = "console-setup-modal-action"
+CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID = (
+    "console-setup-modal-switch-ready-action"
+)
+CONSOLE_SETUP_MODAL_SWITCH_READY_WORKBENCH_ACTION = "switch-ready-provider"
 CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID = "console-setup-modal-detected-action"
 CONSOLE_SETUP_MODAL_DETECTED_WORKBENCH_ACTION = "use-detected-local-server"
 # TASK-34100.6 (review entry-exit-handoff-21): look for a local server again
@@ -65,6 +76,13 @@ CONSOLE_SETUP_MODAL_NOTES_WORKBENCH_ACTION = "write-note-library"
 CONSOLE_SETUP_MODAL_ENV_KEY_ACTION_ID = "console-setup-modal-env-key-action"
 _DEFAULT_ACTION_LABEL = "Choose model"
 _DEFAULT_ACTION_TOOLTIP = "Choose the provider and model for this Console session."
+LOCAL_DISCOVERY_PORTS_LABEL = (
+    "Ollama (:11434), LM Studio (:1234), llama.cpp (:8080/:9099), vLLM (:8000)"
+)
+_LOOK_AGAIN_NONE_TOOLTIP = (
+    f"Checked localhost {LOCAL_DISCOVERY_PORTS_LABEL}. "
+    "Start a server and try again, or choose Set up provider."
+)
 
 #: TASK-2154.8 (FR-09): one informational toast per blocking episode when the
 #: user types while the composer is locked. Not per keystroke -- a toast on
@@ -90,6 +108,7 @@ class ConsoleSetupModal(Vertical):
     BINDINGS: ClassVar[list[Binding]] = [
         Binding("tab", "cycle_action(1)", show=False),
         Binding("shift+tab", "cycle_action(-1)", show=False),
+        Binding("alt+m", "switch_ready_provider", show=False),
     ]
 
     def __init__(self, **kwargs: Any) -> None:
@@ -104,6 +123,10 @@ class ConsoleSetupModal(Vertical):
         self._env_key_actions: tuple[ConsoleEnvKeyAction, ...] = ()
         #: TASK-33008.4: a newly offered detected action takes focus once.
         self._detected_focus_pending = False
+        self._ready_provider_action: ConsoleReadyProviderAction | None = None
+        self._ready_provider_focus_pending = False
+        self._local_discovery_scanning = False
+        self._local_discovery_checked_none = False
         # Task-2852: a receipt line for a pending "Use in Console" handoff
         # (e.g. Library Search/RAG evidence) staged while setup is still
         # incomplete -- see `sync_card_state`'s `staged_evidence_notice`.
@@ -124,6 +147,11 @@ class ConsoleSetupModal(Vertical):
     def env_key_actions(self) -> tuple[ConsoleEnvKeyAction, ...]:
         """The env-found provider offers currently on the card (AC#12)."""
         return self._env_key_actions
+
+    @property
+    def ready_provider_action(self) -> ConsoleReadyProviderAction | None:
+        """Return the currently offered switch-to-ready-provider action."""
+        return self._ready_provider_action
 
     @property
     def is_blocking(self) -> bool:
@@ -181,6 +209,14 @@ class ConsoleSetupModal(Vertical):
                 )
                 step_row.display = blocking
                 yield step_row
+            switch_ready = Button(
+                self._ready_provider_action_label(),
+                id=CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID,
+                classes="console-setup-modal-action console-setup-modal-detected-action",
+            )
+            switch_ready.tooltip = self._ready_provider_action_tooltip()
+            switch_ready.display = blocking and self._ready_provider_action is not None
+            yield switch_ready
             # task-32555 AC#1: real button chrome. ``compact=True`` used to
             # render these as bare text lines (Textual's compact class forces
             # ``border: none !important``, so no sheet could give them an
@@ -260,6 +296,8 @@ class ConsoleSetupModal(Vertical):
             # FR-09 (TASK-2154.8): block lifted -- re-arm the typing toast for
             # the next blocking episode.
             self._typing_hint_shown = False
+            self._local_discovery_scanning = False
+            self._local_discovery_checked_none = False
         self.display = blocking
         if not self.is_mounted:
             return
@@ -298,6 +336,8 @@ class ConsoleSetupModal(Vertical):
             staged_widget.display = blocking and bool(self._staged_evidence_notice)
         self._sync_detected_action_button()
         self._sync_env_key_buttons()
+        self._refresh_ready_provider_action()
+        self._sync_ready_provider_action_button()
         try:
             notes_action = self.query_one(
                 f"#{CONSOLE_SETUP_MODAL_NOTES_ACTION_ID}", Button
@@ -362,6 +402,18 @@ class ConsoleSetupModal(Vertical):
         if action != self._detected_action:
             self._detected_focus_pending = action is not None
         self._detected_action = action
+        if action is not None:
+            self._local_discovery_scanning = False
+            self._local_discovery_checked_none = False
+        if self.is_mounted:
+            self._sync_detected_action_button()
+
+    def set_local_discovery_status(
+        self, *, scanning: bool, checked_none: bool = False
+    ) -> None:
+        """Surface live progress and empty-result feedback for explicit 'Look again' clicks."""
+        self._local_discovery_scanning = bool(scanning)
+        self._local_discovery_checked_none = bool(checked_none) and not scanning
         if self.is_mounted:
             self._sync_detected_action_button()
 
@@ -411,9 +463,21 @@ class ConsoleSetupModal(Vertical):
         detected.display = self.is_blocking and self._detected_action is not None
         try:
             look_again = self.query_one(f"#{CONSOLE_SETUP_MODAL_LOOK_AGAIN_ID}", Button)
-        except Exception:
+        except (NoMatches, QueryError):
             return
         look_again.display = self.is_blocking and self._detected_action is None
+        if self._local_discovery_scanning:
+            look_again.label = "Looking for a local server…"
+            look_again.disabled = True
+            look_again.tooltip = "Scanning localhost for running model servers."
+        elif self._local_discovery_checked_none:
+            look_again.label = "Look again — none found"
+            look_again.disabled = False
+            look_again.tooltip = _LOOK_AGAIN_NONE_TOOLTIP
+        else:
+            look_again.label = "Look again for a local server"
+            look_again.disabled = False
+            look_again.tooltip = "Checks this computer for a running model server."
 
     def _detected_action_label(self) -> str:
         """Return the escaped label for the detected-server button."""
@@ -430,30 +494,203 @@ class ConsoleSetupModal(Vertical):
         # Tooltips render markup too; model ids/urls must stay literal.
         return escape_markup(self._detected_action.tooltip)
 
+    def sync_ready_provider_action(
+        self,
+        action: ConsoleReadyProviderAction | None,
+    ) -> None:
+        """Offer (or withdraw) the switch-to-ready-provider card action.
+
+        Args:
+            action: Affordance built by ``build_console_ready_provider_action``
+                or ``None`` when no ready provider should be offered.
+        """
+        action = action if isinstance(action, ConsoleReadyProviderAction) else None
+        if action != self._ready_provider_action:
+            self._ready_provider_focus_pending = (
+                action is not None and self._detected_action is None
+            )
+        self._ready_provider_action = action
+        if self.is_mounted:
+            self._sync_ready_provider_action_button()
+
+    def _refresh_ready_provider_action(self) -> None:
+        """Inspect owning Console screen config for other ready configured providers."""
+        step_one_active = (
+            self.is_blocking
+            and bool(self._card_state.steps)
+            and self._card_state.steps[0].state == "active"
+        )
+        if not step_one_active:
+            self._set_ready_provider_action(None)
+            return
+        try:
+            screen = self.screen
+        except (NoScreen, NoActiveAppError, ScreenStackError):
+            return
+        config_getter = getattr(screen, "_provider_readiness_app_config", None)
+        display_getter = getattr(screen, "_active_console_provider_model_display", None)
+        if not (callable(config_getter) and callable(display_getter)):
+            return
+        try:
+            app_config = config_getter()
+            provider, _model, settings = display_getter()
+            settings_provider = settings.provider if settings is not None else None
+            current = str(settings_provider or provider or "").strip()
+            ready = configured_ready_other_providers(app_config, current)
+            action = build_console_ready_provider_action(
+                ready, card_mode=self._card_state.mode
+            )
+        except (AttributeError, KeyError, TypeError, ValueError, RuntimeError):
+            action = None
+        self._set_ready_provider_action(action)
+
+    def _set_ready_provider_action(
+        self, action: ConsoleReadyProviderAction | None
+    ) -> None:
+        if action != self._ready_provider_action:
+            self._ready_provider_focus_pending = (
+                action is not None and self._detected_action is None
+            )
+        self._ready_provider_action = action
+
+    def _sync_ready_provider_action_button(self) -> None:
+        """Refresh the switch-to-ready-provider button in place."""
+        try:
+            button = self.query_one(
+                f"#{CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID}", Button
+            )
+        except (NoMatches, QueryError):
+            return
+        new_label = self._ready_provider_action_label()
+        if str(button.label) != new_label:
+            button.label = new_label
+        new_tooltip = self._ready_provider_action_tooltip()
+        if button.tooltip != new_tooltip:
+            button.tooltip = new_tooltip
+        new_display = self.is_blocking and self._ready_provider_action is not None
+        if button.display != new_display:
+            button.display = new_display
+        self._sync_ready_provider_copy()
+
+    def _ready_provider_names_brief(self) -> str:
+        """Return a concise comma-separated list of ready provider display names."""
+        if self._ready_provider_action is None:
+            return ""
+        providers: tuple[ConsoleReadyProviderChoice, ...] = (
+            self._ready_provider_action.providers
+        )
+        if not providers:
+            return ""
+        shown = ", ".join(choice.display_name for choice in providers[:3])
+        extra = len(providers) - 3
+        return f"{shown} (+{extra} more)" if extra > 0 else shown
+
+    def _sync_ready_provider_copy(self) -> None:
+        """Keep Step 1 detail and subtitle honest when another provider is already ready."""
+        if not self.is_mounted:
+            return
+        names = self._ready_provider_names_brief() if self.is_blocking else ""
+        try:
+            subtitle = self.query_one("#console-setup-modal-subtitle", Static)
+        except (NoMatches, QueryError):
+            subtitle = None
+        if subtitle is not None:
+            desired_subtitle = (
+                f"Ready now: {names}. Press Enter or Alt+M to switch, "
+                "or choose Set up provider to add another."
+                if names
+                else CONSOLE_SETUP_CARD_SUBTITLE
+            )
+            if subtitle.content != desired_subtitle:
+                subtitle.update(desired_subtitle)
+        try:
+            step_one = self.query_one("#console-setup-step-1", Static)
+        except (NoMatches, QueryError):
+            return
+        step = self._step_at(1)
+        base_text = self._step_text(1, step)
+        desired_step = (
+            f"{base_text} · Ready now: {names}"
+            if names and step.state == "active" and base_text
+            else base_text
+        )
+        if step_one.content != desired_step:
+            step_one.update(desired_step)
+
+    def _ready_provider_action_label(self) -> str:
+        """Return the escaped label for the switch-to-ready-provider button."""
+        if self._ready_provider_action is None:
+            return ""
+        return escape_markup(self._ready_provider_action.label)
+
+    def _ready_provider_action_tooltip(self) -> str:
+        """Return the escaped tooltip for the switch-to-ready-provider button."""
+        if self._ready_provider_action is None:
+            return ""
+        return escape_markup(self._ready_provider_action.tooltip)
+
+    def _open_ready_provider_switcher(self) -> None:
+        """Open Switch model from the blocking setup card."""
+        from tldw_chatbook.UI.Console_Modules.model_switcher import (
+            open_setup_card_switcher,
+        )
+
+        try:
+            screen = self.screen
+        except (NoScreen, NoActiveAppError, ScreenStackError):
+            return
+        if callable(getattr(screen, "_owns_console_screen_stack", None)):
+            providers: tuple[ConsoleReadyProviderChoice, ...] = (
+                self._ready_provider_action.providers
+                if self._ready_provider_action is not None
+                else ()
+            )
+            query = f"{providers[0].display_name} " if len(providers) == 1 else ""
+            open_setup_card_switcher(screen, query=query)
+        else:
+            self.post_message(
+                WorkbenchActionRequested(
+                    CONSOLE_SETUP_MODAL_SWITCH_READY_WORKBENCH_ACTION
+                )
+            )
+
+    def action_switch_ready_provider(self) -> None:
+        """Handle Alt+M on the blocking card when another provider is ready."""
+        if not self.is_blocking or self._ready_provider_action is None:
+            raise SkipAction()
+        self._open_ready_provider_switcher()
+
     def focus_primary_action(self) -> None:
         """Focus the card's first action while blocking.
 
         That is "Use detected <server>" while one is offered (TASK-33008.3:
-        Enter, Enter is the local first run), and the primary action
+        Enter, Enter is the local first run), "Switch to <provider>" when
+        another configured provider is already ready, and the primary action
         otherwise. The button order on the card does not change.
 
         Every guidance sync calls this, so focus already on a shown action
         stays where Tab put it (TASK-33008.4). The one exception: a newly
-        offered detected action takes focus once. The card's own screen is
-        read, not the app's: under a dialog ``app.focused`` is the dialog's,
-        and the sync moved the Console's remembered Tab stop.
+        offered detected or ready-provider action takes focus once. The card's
+        own screen is read, not the app's: under a dialog ``app.focused`` is
+        the dialog's, and the sync moved the Console's remembered Tab stop.
         """
         actions = self._displayed_actions()
         if not actions:
             return
-        if self.screen.focused in actions and not self._detected_focus_pending:
+        if (
+            self.screen.focused in actions
+            and not self._detected_focus_pending
+            and not self._ready_provider_focus_pending
+        ):
             return
         self._detected_focus_pending = False
-        action_id = (
-            CONSOLE_SETUP_MODAL_ACTION_ID
-            if self._detected_action is None
-            else CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID
-        )
+        self._ready_provider_focus_pending = False
+        if self._detected_action is not None:
+            action_id = CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID
+        elif self._ready_provider_action is not None:
+            action_id = CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID
+        else:
+            action_id = CONSOLE_SETUP_MODAL_ACTION_ID
         try:
             target = self.query_one(f"#{action_id}", Button)
         except Exception:
@@ -500,6 +737,8 @@ class ConsoleSetupModal(Vertical):
         """
         if not self.is_blocking:
             return
+        if event.key == "alt+m":
+            return
         character = event.character
         if not character or not character.isprintable():
             return
@@ -521,6 +760,10 @@ class ConsoleSetupModal(Vertical):
                 which ``WorkbenchActionRequested`` action id gets posted
                 (detected-server, notes, or provider recovery).
         """
+        if event.button.id == CONSOLE_SETUP_MODAL_SWITCH_READY_ACTION_ID:
+            event.stop()
+            self._open_ready_provider_switcher()
+            return
         if event.button.id == CONSOLE_SETUP_MODAL_DETECTED_ACTION_ID:
             event.stop()
             self.post_message(

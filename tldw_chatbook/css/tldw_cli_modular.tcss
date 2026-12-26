@@ -1865,6 +1865,10 @@ FileSystemPickerScreen #listing-progress {
     height: auto;
     text-wrap: nowrap;
 }
+.change-review-diff-body.-empty-copy {
+    width: $ds-width-fill;
+    text-wrap: wrap;
+}
 #change-review-footer {
     height: $ds-size-1;
     color: $ds-text-muted;
@@ -2295,6 +2299,22 @@ SkillTrustBootstrapModal {
     margin-bottom: $ds-space-1;
 }
 
+#skill-trust-bootstrap-show {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+    background: $ds-surface-panel;
+}
+
+#skill-trust-bootstrap-modal #skill-trust-bootstrap-hint {
+    height: auto;
+    min-height: $ds-size-1;
+    color: $ds-text-muted;
+    margin-top: $ds-space-0;
+}
+
 #skill-trust-passphrase-modal #skill-trust-passphrase-error,
 #skill-trust-bootstrap-modal #skill-trust-bootstrap-error {
     height: auto;
@@ -2321,9 +2341,23 @@ Button#skill-trust-bootstrap-submit {
 }
 
 WorkspaceCreateModal #workspace-create-modal {
+    max-width: $ds-percent-95;
+    height: auto;
+    max-height: $ds-percent-92;
     background: $ds-surface-raised;
     color: $ds-text-primary;
     border: tall $ds-control-edge;
+}
+
+WorkspaceCreateModal #workspace-create-body {
+    height: auto;
+    max-height: $ds-height-fill;
+    min-height: $ds-size-4;
+    scrollbar-size: $ds-size-1 $ds-size-1;
+}
+
+WorkspaceCreateModal #workspace-create-actions {
+    dock: bottom;
 }
 
 WorkspaceCreateModal #workspace-create-error {
@@ -2719,12 +2753,6 @@ ConsoleRunLogModal {
   border: none;
 }
 
-#watchlists-header-bar {
-
-  height: $ds-size-3;
-  min-height: $ds-size-3;
-}
-
 .home-dashboard-region,
 .library-region,
 #artifacts-list-pane,
@@ -3000,13 +3028,13 @@ ChatScreen.-focus MainNavigationBar {
 }
 
 #personas-library-pane.personas-workbench-compact-pane {
-  width: $ds-width-fill;
+  width: $ds-fr-2;
   min-width: $ds-size-16;
   padding: $ds-space-0 $ds-space-1;
 }
 
 #personas-work-area.personas-workbench-compact-pane {
-  width: $ds-fr-3;
+  width: $ds-fr-4;
   min-width: $ds-size-34;
   padding: $ds-space-0 $ds-space-1;
 }
@@ -3524,6 +3552,32 @@ MCPSchemaForm Checkbox.-on > .toggle--button {
   min-height: $ds-size-0;
 }
 
+#mcp-audit-filter-selects {
+  layout: horizontal;
+  width: $ds-width-full;
+  height: auto;
+  min-height: $ds-size-0;
+}
+
+#mcp-audit-filter-selects.mcp-audit-filters-stacked {
+  layout: vertical;
+}
+
+#mcp-audit-filter-decision-slot {
+  width: $ds-fr-3;
+  height: auto;
+}
+
+#mcp-audit-filter-initiator-slot {
+  width: $ds-fr-2;
+  height: auto;
+}
+
+#mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-decision-slot,
+#mcp-audit-filter-selects.mcp-audit-filters-stacked #mcp-audit-filter-initiator-slot {
+  width: $ds-width-full;
+}
+
 #mcp-audit-filter-text,
 #mcp-audit-filter-decision,
 #mcp-audit-filter-initiator {
@@ -3591,6 +3645,10 @@ ChatApprovalCard.ds-approval-card {
   layout: grid;
   grid-size: $ds-size-3;
   grid-columns: $ds-width-fill $ds-width-fill $ds-width-fill;
+}
+.approval-compact.approval-two-actions #approval-batch-actions {
+  grid-size: $ds-size-2;
+  grid-columns: $ds-width-fill $ds-width-fill;
 }
 .approval-compact .approval-row-decision {
   column-span: $ds-size-2;
@@ -3661,6 +3719,25 @@ ChatApprovalCard.ds-approval-card {
 #approval-count-scope-summary {
   height: auto;
   width: $ds-width-fill;
+}
+#approval-hidden-calls-hint {
+  height: $ds-size-1;
+  width: $ds-width-fill;
+  color: $ds-status-warning-readable;
+  text-wrap: nowrap;
+  text-overflow: ellipsis;
+}
+.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-14;
+}
+.approval-compact.approval-batch.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-3;
+}
+.approval-compact.approval-batch.approval-options-open.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-2;
+}
+.approval-compact.approval-stacked.approval-batch.approval-options-open.approval-has-hidden-calls #approval-batch-rows {
+  max-height: $ds-size-1;
 }
 
 .approval-single .approval-row-controls {
@@ -4001,8 +4078,10 @@ LibraryIngestCanvas:focus-within {
 .notes-sync-comparison-diff {
   width: $ds-width-full;
   min-width: $ds-size-0;
-  height: $ds-size-8;
-  min-height: $ds-size-4;
+  height: $ds-height-auto;
+  min-height: $ds-size-6;
+  max-height: $ds-size-12;
+  border: none;
   overflow-x: auto;
   overflow-y: auto;
 }
@@ -7714,6 +7793,8 @@ ConsoleTurnFileCard.console-turn-file-card-selected .console-turn-file-header {
 .console-workspace-files-file {
     width: $ds-width-full;
     min-width: $ds-size-0;
+    text-align: left;
+    content-align: left middle;
 }
 
 .console-workspace-files-path {
@@ -7781,13 +7862,18 @@ ConsoleWorkspaceFilesModal.-compact #console-workspace-files-actions #console-wo
     min-width: $ds-size-15;
 }
 
+ConsoleWorkspaceFilesModal.-compact #console-workspace-files-actions #console-workspace-files-toggle-exclusion {
+    width: $ds-size-13;
+    min-width: $ds-size-12;
+}
+
 ConsoleWorkspaceFilesModal.-short #console-workspace-files-modal {
     height: $ds-height-full;
     max-height: $ds-height-full;
     padding: $ds-space-0 $ds-space-1;
 }
 
-ConsoleWorkspaceFilesModal.-short #console-workspace-files-fold {
+ConsoleWorkspaceFilesModal.-short.-list-overflow #console-workspace-files-fold {
     display: block;
 }
 
@@ -10271,15 +10357,17 @@ ChatScreen.-focus #console-workbench-header {
 #console-library-access {
     width: $ds-size-76;
     max-width: $ds-percent-96;
-    height: $ds-size-34;
+    height: $ds-height-auto;
     max-height: $ds-percent-96;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-library-access-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
-    max-height: $ds-size-24;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
@@ -10287,6 +10375,7 @@ ChatScreen.-focus #console-workbench-header {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-library-access-actions Button#library-access-save,
@@ -10307,21 +10396,24 @@ ChatScreen.-focus #console-workbench-header {
 #console-rag-settings {
     width: $ds-size-64;
     max-width: $ds-percent-96;
-    height: $ds-size-20;
-    max-height: $ds-percent-96;
+    height: $ds-height-auto;
+    max-height: $ds-percent-92;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-rag-settings-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
 .console-rag-settings-item-scope {
     height: auto;
     color: $text-muted;
-    margin-bottom: $ds-space-1;
+    margin-bottom: $ds-space-0;
 }
 
 .console-rag-settings-sources {
@@ -10329,12 +10421,14 @@ ChatScreen.-focus #console-workbench-header {
     grid-columns: 1fr 1fr;
     grid-rows: 1 1;
     height: $ds-size-2;
+    margin-top: $ds-space-0;
 }
 
 .console-rag-settings-actions {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-rag-settings-actions Button#console-rag-settings-run,
@@ -10565,6 +10659,12 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
+#console-popover-values.-compact-values .console-popover-source {
+    width: $ds-width-fill;
+    min-width: $ds-size-0;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
 
 /* ===== MODULE: features/_console_goals_tools.tcss ===== */
 
@@ -11025,8 +11125,10 @@ RecoveryPassphraseDialog {
 .settings-workbench-compact #settings-advanced-context-window .settings-input-row > .settings-input-label,
 .settings-workbench-compact #settings-network-card > .settings-input-row > .settings-input-label,
 .settings-workbench-compact #settings-console-behavior-card .settings-input-row > .settings-input-label,
-.settings-workbench-compact #settings-storage-card .settings-input-row > .settings-input-label {
+.settings-workbench-compact #settings-storage-card .settings-input-row > .settings-input-label,
+.settings-workbench-compact #settings-library-rag-card .settings-input-row > .settings-input-label {
     width: $ds-width-full;
+    min-width: $ds-size-0;
     height: $ds-control-height-compact;
     min-height: $ds-control-height-compact;
 }
@@ -12711,6 +12813,12 @@ VerticalScroll.media-content-right-pane > Markdown {
     margin-bottom: $ds-space-1;
 }
 
+.llm-view .description {
+    width: $ds-width-full;
+    height: auto;
+    text-wrap: wrap;
+}
+
 .gguf-source-narrow .gguf-source-choice-row {
     layout: vertical;
     height: $ds-size-6;
@@ -12720,6 +12828,36 @@ VerticalScroll.media-content-right-pane > Markdown {
 .gguf-source-narrow .gguf-source-browse {
     width: $ds-width-full;
     margin-left: $ds-space-0;
+}
+
+.gguf-source-narrow .input_container {
+    layout: grid;
+    grid-size: 2;
+    grid-columns: $ds-width-fill auto;
+    grid-rows: auto;
+    grid-gutter: $ds-space-0 $ds-space-1;
+    height: auto;
+}
+
+.gguf-source-narrow .input_container .inline-label {
+    column-span: 2;
+    width: auto;
+    height: auto;
+    content-align: left middle;
+    padding-right: $ds-space-0;
+}
+
+.gguf-source-narrow .input_container .llm-path-input {
+    width: $ds-width-fill;
+    min-width: $ds-size-10;
+    margin-right: $ds-space-0;
+}
+
+.gguf-source-narrow .input_container .browse_button {
+    width: auto;
+    min-width: $ds-size-10;
+    height: $ds-size-3;
+    margin: $ds-space-0;
 }
 
 #llm-view-llama-cpp Button:disabled,
@@ -16068,6 +16206,9 @@ TaskDetail, DefinitionDetail {
 }
 
 .detail-secondary-action-button {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
@@ -16079,6 +16220,9 @@ TaskDetail, DefinitionDetail {
 }
 
 #scheduling-automation-detail-lifecycle .detail-lifecycle-button {
+    width: auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0;
     margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
 }
 
@@ -16217,6 +16361,15 @@ DetailGroup Contents {
 
 .workbench-host-body {
     height: $ds-height-fill;
+}
+
+.workbench-host-footer {
+    dock: bottom;
+    height: $ds-size-1;
+    width: $ds-width-full;
+    background: $ds-surface-panel;
+    color: $ds-text-muted;
+    padding: $ds-space-0 $ds-space-1;
 }
 
 /* ===== MODULE: features/_code_repo.tcss ===== */
@@ -18130,27 +18283,30 @@ VllmSetupView.vllm-compact.vllm-two-actions #vllm-mode-summary {
     display: none;
 }
 
+VoiceCloningWindow #action-buttons {
+    layout: vertical;
+    height: auto;
+    align: left middle;
+}
+
+VoiceCloningWindow .voice-cloning-action-row {
+    height: auto;
+}
+
+VoiceCloningWindow #action-buttons .voice-cloning-action-btn {
+    width: $ds-width-auto;
+    min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-1;
+    margin: $ds-space-0 $ds-space-1 $ds-space-0 $ds-space-0;
+}
+
 /* ===== MODULE: features/_research_workspace.tcss ===== */
 
-
-#research-workspace-shell {
-    width: $ds-width-full;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    background: $background;
-}
 
 ResearchScreen #research-window.window {
     layout: vertical;
     height: $ds-height-fill;
     min-height: $ds-size-0;
-}
-
-#research-workspace-header {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-    background: $panel;
 }
 
 #research-workspace-header .workbench-header {
@@ -18159,34 +18315,6 @@ ResearchScreen #research-window.window {
     min-height: $ds-size-3;
     padding: $ds-space-0 $ds-space-1;
     border: none;
-}
-
-#research-mode-strip {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    overflow: hidden;
-    background: $panel;
-}
-
-#research-mode-strip .research-mode-label {
-    width: $ds-size-10;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    color: $accent;
-    text-style: bold;
-}
-
-#research-mode-strip Button.research-mode-chip {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface-darken-1;
-    color: $text-muted;
 }
 
 #research-mode-strip .research-mode-chip.is-active,
@@ -18198,68 +18326,6 @@ ResearchScreen #research-window.window {
     outline: none;
 }
 
-#research-mode-strip .research-mode-chip:focus {
-    border: none;
-    background: $surface;
-    color: $text;
-    text-style: bold underline;
-    outline: none;
-}
-
-#research-authority-summary {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-}
-
-#research-processing-summary {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-}
-
-#research-authority-summary Static,
-#research-processing-summary Static {
-    width: auto;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    margin-right: $ds-space-2;
-    color: $text-muted;
-}
-
-#research-data-source-label {
-    color: $accent;
-    text-style: bold;
-    margin-right: $ds-space-1;
-}
-
-#research-authority-summary #research-data-source-separator {
-    margin: $ds-space-0;
-}
-
-#research-authority-summary .research-data-source-button {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface-darken-1;
-    color: $text-muted;
-}
-
-#research-authority-summary .research-data-source-button:focus {
-    border: none;
-    outline: none;
-    background: $ds-focus-bg;
-    color: $text;
-    text-style: bold underline;
-}
-
 #research-authority-summary .research-data-source-button.is-active,
 #research-authority-summary .research-data-source-button.is-active:focus {
     border: none;
@@ -18269,139 +18335,11 @@ ResearchScreen #research-window.window {
     text-style: bold underline;
 }
 
-#research-authority-recovery {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $warning 15%;
-    color: $text;
-}
-
-#research-workspace-menu {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $panel;
-}
-
-#research-workspace-selection {
-    width: $ds-width-fill;
-    height: $ds-size-1;
-    color: $text-muted;
-}
-
-#research-manage-workspaces {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface;
-    color: $text;
-}
-
-#research-manage-workspaces:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
-
-#research-pane-mode-strip {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-    align-horizontal: center;
-}
-
-#research-pane-mode-strip .research-pane-mode-button {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface-darken-1;
-    color: $text-muted;
-}
-
 #research-pane-mode-strip .research-pane-mode-button.is-active {
     border: none;
     background: $primary-darken-1;
     color: $text;
     text-style: bold;
-}
-
-#research-pane-mode-strip .research-pane-mode-button:focus {
-    border: none;
-    outline: none;
-    background: $primary;
-    color: $text;
-    text-style: bold underline;
-}
-
-#research-workspace-grid {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-    background: $background;
-    overflow: hidden;
-}
-
-.research-workspace-pane {
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    padding: $ds-space-1;
-    border: round $surface-lighten-1;
-    background: $panel;
-    color: $text;
-}
-
-.research-workspace-pane:focus {
-    border: round $accent;
-    outline: none;
-}
-
-.research-pane-title {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    color: $accent;
-    text-style: bold;
-}
-
-.research-pane-summary {
-    height: auto;
-    margin-top: $ds-space-1;
-    color: $text-muted;
-}
-
-.research-pane-empty {
-    height: auto;
-    margin-top: $ds-space-1;
-    color: $text;
-}
-
-#research-sources-pane {
-    width: $ds-width-fill;
-    min-width: $ds-size-32;
-    max-width: $ds-size-38;
-}
-
-#research-chat-pane {
-    width: $ds-fr-4;
-    min-width: $ds-research-chat-pane-floor;
-}
-
-#research-studio-pane {
-    width: $ds-fr-2;
-    min-width: $ds-size-42;
-    max-width: $ds-size-50;
 }
 
 .research-studio-toolbar Button.-textual-compact,
@@ -18414,11 +18352,6 @@ ResearchScreen #research-window.window {
     border: none;
 }
 
-#research-studio-status {
-    color: $ds-text-primary;
-    height: auto;
-}
-
 ResearchPaneHandle {
     width: $ds-size-4;
     min-width: $ds-size-4;
@@ -18427,26 +18360,6 @@ ResearchPaneHandle {
     min-height: $ds-size-0;
     background: $surface-darken-1;
     align: center middle;
-}
-
-ResearchPaneHandle .research-pane-handle-button {
-    width: $ds-size-4;
-    min-width: $ds-size-4;
-    max-width: $ds-size-4;
-    height: $ds-size-3;
-    min-height: $ds-size-3;
-    padding: $ds-space-0;
-    border: none;
-    background: $surface;
-    color: $text-muted;
-}
-
-ResearchPaneHandle .research-pane-handle-button:focus {
-    border: none;
-    outline: heavy $accent;
-    background: $primary;
-    color: $text;
-    text-style: bold;
 }
 
 #research-workspace-grid.layout-medium #research-sources-pane,
@@ -18465,15 +18378,6 @@ ResearchPaneHandle .research-pane-handle-button:focus {
     width: $ds-width-full;
     min-width: $ds-size-0;
     max-width: $ds-width-full;
-}
-
-#research-workspace-status {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $panel;
-    color: $text-muted;
 }
 
 #research-workspace-shell.height-compact #research-destination-header {
@@ -18533,14 +18437,6 @@ ResearchSourcesRegion Button:focus {
     text-style: bold underline;
 }
 
-#research-workspace-shell ResearchSourcesRegion Button:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    background: $surface-darken-1;
-    color: $text-muted;
-    text-style: none;
-}
-
 ResearchSourcesRegion Input,
 ResearchSourcesRegion Select {
     height: $ds-size-1;
@@ -18548,103 +18444,6 @@ ResearchSourcesRegion Select {
     padding: $ds-space-0 $ds-space-1;
     border: none;
     background: $surface-darken-1;
-}
-
-#research-source-header,
-#research-source-quick-row,
-#research-source-view-row,
-#research-source-selection-row,
-#research-source-selection-summary,
-#research-source-page-actions {
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-}
-
-#research-sources-heading,
-#research-source-quick-url,
-#research-source-search,
-#research-source-selected-count,
-#research-source-page-summary {
-    width: $ds-width-fill;
-}
-
-#research-source-add,
-#research-source-quick-submit,
-#research-source-advanced,
-#research-source-page-prev,
-#research-source-page-next {
-    width: auto;
-}
-
-#research-source-recovery {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    background: $warning 15%;
-    color: $text;
-}
-
-#research-source-filter-summary,
-#research-source-move-copy-reason,
-#research-source-remove-scope,
-#research-source-filter-owner-limits {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    color: $text-muted;
-}
-
-#research-source-advanced-controls {
-    height: auto;
-    padding: $ds-space-0 $ds-space-1;
-    background: $surface-darken-1;
-}
-
-.research-source-filter-row {
-    height: $ds-size-1;
-}
-
-.research-source-filter-row Select {
-    width: $ds-width-fill;
-}
-
-#research-source-selection-row Button {
-    width: $ds-width-fill;
-    padding: $ds-space-0;
-}
-
-#research-source-batch-actions,
-#research-source-folders,
-.research-source-folder-actions,
-.research-source-row-actions {
-    layout: vertical;
-    height: auto;
-}
-
-#research-source-batch-actions Button,
-.research-source-folder-actions Button,
-.research-source-row-actions Button {
-    width: $ds-width-full;
-}
-
-#research-source-folders {
-    margin-top: $ds-space-1;
-    padding: $ds-space-0 $ds-space-1;
-    border-left: solid $surface-lighten-1;
-}
-
-#research-source-folders-label,
-#research-source-receipts-heading {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    color: $accent;
-    text-style: bold;
-}
-
-#research-source-folder-name,
-#research-source-folder-tree {
-    width: $ds-width-full;
 }
 
 ResearchSourceList,
@@ -18663,29 +18462,11 @@ _ResearchSourceReceiptSlot {
     border-left: solid $surface-lighten-1;
 }
 
-.research-source-row-heading,
-.research-source-receipt-actions {
-    height: $ds-size-1;
-}
-
-.research-source-row-heading Static {
-    width: $ds-width-fill;
-    height: $ds-size-1;
-    color: $text;
-    text-style: bold;
-}
-
 _ResearchSourceRowSlot Static,
 _ResearchSourceReceiptSlot Static {
     width: $ds-width-full;
     height: auto;
     min-height: $ds-size-1;
-}
-
-#research-source-receipts-bound {
-    width: $ds-width-full;
-    height: auto;
-    color: $text-muted;
 }
 
 ResearchQuickNotesSection {
@@ -18723,77 +18504,6 @@ ResearchQuickNotesSection Button:focus {
     text-style: bold underline;
 }
 
-#research-workspace-shell ResearchQuickNotesSection Button:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    background: $surface-darken-1;
-    color: $text-muted;
-    text-style: none;
-}
-
-#research-quick-notes-heading {
-    width: $ds-width-fill;
-    color: $accent;
-    text-style: bold;
-}
-
-#research-quick-note-count {
-    width: auto;
-    margin-right: $ds-space-1;
-    color: $text-muted;
-}
-
-#research-quick-note-search,
-#research-quick-note-page {
-    width: $ds-width-fill;
-}
-
-#research-quick-note-list,
-#research-quick-note-title,
-#research-quick-note-tags {
-    width: $ds-width-full;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-    background: $surface;
-}
-
-#research-quick-note-provenance-row,
-#research-quick-note-mode-row,
-#research-quick-note-actions,
-#research-quick-note-file-actions {
-    margin-top: $ds-space-1;
-}
-
-#research-quick-note-provenance,
-#research-quick-note-status,
-#research-quick-note-owner-limits {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    color: $text-muted;
-}
-
-#research-quick-note-status {
-    color: $text;
-}
-
-#research-quick-note-owner-limits {
-    background: $warning 15%;
-}
-
-#research-quick-note-body,
-#research-quick-note-preview {
-    width: $ds-width-full;
-    height: $ds-size-10;
-    min-height: $ds-size-5;
-    margin-top: $ds-space-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: solid $surface-lighten-1;
-    background: $panel;
-}
-
 #research-quick-note-mode-row Button.is-active {
     background: $primary-darken-1;
     color: $text;
@@ -18813,204 +18523,6 @@ ResearchNoteConflictModal,
 ResearchNoteSwitchRecoveryModal {
     align: center middle;
     background: $background 70%;
-}
-
-#research-add-source-dialog,
-#research-studio-editor,
-#research-source-inspector-dialog,
-#research-overlay-conflict-dialog,
-#research-note-conflict-dialog,
-#research-note-switch-dialog {
-    width: $ds-percent-90;
-    max-width: $ds-size-110;
-    height: $ds-percent-90;
-    min-height: $ds-size-18;
-    padding: $ds-space-1;
-    border: round $accent;
-    background: $panel;
-}
-
-#research-overlay-conflict-dialog,
-#research-note-conflict-dialog,
-#research-note-switch-dialog {
-    height: auto;
-    max-width: $ds-size-76;
-}
-
-#research-overlay-conflict-dialog Button,
-#research-overlay-conflict-dialog Static,
-#research-note-conflict-dialog Button,
-#research-note-conflict-dialog Static,
-#research-note-switch-dialog Button,
-#research-note-switch-dialog Static {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-}
-
-#research-add-source-heading-row,
-#research-source-inspector-heading {
-    width: $ds-width-full;
-    height: $ds-size-1;
-}
-
-#research-add-source-title,
-#research-source-inspector-title {
-    width: $ds-width-fill;
-    color: $accent;
-    text-style: bold;
-}
-
-#research-add-authority {
-    width: auto;
-    color: $text-muted;
-    margin-right: $ds-space-2;
-}
-
-#research-add-source-dialog Button,
-#research-source-inspector-dialog Button {
-    width: auto;
-    min-width: $ds-size-0;
-    height: $ds-size-1;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    border: none;
-}
-
-#research-add-source-dialog Button:disabled,
-#research-add-source-dialog Input:disabled,
-#research-add-source-dialog Select:disabled,
-#research-source-inspector-dialog Button:disabled {
-    opacity: 100%;
-    text-opacity: 100%;
-    color: $text-muted;
-    background: $surface-darken-1;
-    text-style: none;
-}
-
-#research-add-error {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    background: $error 15%;
-    color: $text;
-}
-
-#research-add-source-tabs {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
-.research-add-tab-body,
-#research-source-inspector-body {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
-.research-add-tab-body Input,
-.research-add-tab-body Select,
-.research-add-tab-body TextArea,
-#research-source-inspector-body Input,
-#research-source-inspector-body TextArea {
-    width: $ds-width-full;
-    min-height: $ds-size-1;
-}
-
-.research-add-actions,
-.research-add-filters {
-    width: $ds-width-full;
-    height: auto;
-}
-
-.research-add-filters Select {
-    width: $ds-width-fill;
-}
-
-#research-source-preview-text {
-    width: $ds-width-full;
-    height: auto;
-    padding: $ds-space-1;
-    background: $surface-darken-1;
-}
-
-#research-source-annotation-label {
-    margin-top: $ds-space-1;
-    color: $accent;
-    text-style: bold;
-}
-
-#research-toolbar,
-#research-create-row {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-}
-
-#research-source-select {
-    width: $ds-size-16;
-}
-
-#research-query-input,
-#research-limits-input,
-#research-providers-input {
-    width: $ds-width-fill;
-}
-
-#research-policy-select {
-    width: $ds-size-20;
-}
-
-#research-rounds-select {
-    width: $ds-size-14;
-}
-
-#research-status {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-1;
-    padding: $ds-space-0 $ds-space-1;
-    color: $text-muted;
-}
-
-#research-body {
-    width: $ds-width-full;
-    height: $ds-height-fill;
-    min-height: $ds-size-0;
-}
-
-#research-run-list {
-    width: $ds-percent-30;
-    min-width: $ds-size-24;
-    height: $ds-height-full;
-    border-right: solid $surface-lighten-1;
-}
-
-#research-detail-panel {
-    width: $ds-width-fill;
-    height: $ds-height-full;
-    min-height: $ds-size-0;
-    padding: $ds-space-0 $ds-space-1;
-    overflow-y: auto;
-}
-
-#research-run-actions,
-#research-observe-actions,
-#research-checkpoint-actions,
-#research-followup-row {
-    width: $ds-width-full;
-    height: auto;
-    min-height: $ds-size-0;
-}
-
-#research-artifact-name,
-#research-followup-input {
-    width: $ds-width-fill;
-}
-
-#research-checkpoint-patch {
-    height: $ds-size-6;
 }
 
 /* ===== MODULE: features/_logs.tcss ===== */
@@ -19070,7 +18582,7 @@ LogsWindow {
 #logs-empty-state {
     color: $text-muted;
     padding: $ds-space-2;
-    height: auto;
+    height: $ds-height-fill;
 }
 
 #logs-status-line {

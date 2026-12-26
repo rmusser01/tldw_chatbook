@@ -178,12 +178,21 @@ CHARACTER_SUBGROUP_LABEL = "─ character ─"
 #: classic prefix -- mirrors ``EVALS_RAIL_CLASSIC_ROW_PREFIX``.
 EVALS_RAIL_CHARACTER_ROW_PREFIX = "evals-rail-row-benches-character-"
 
+#: Dedicated subgroup label for skill-eval benches (kept separate from
+#: ``─ classic ─`` so skill evals are never mislabelled as legacy classic
+#: read-only tasks).
+SKILL_EVAL_SUBGROUP_LABEL = "─ skill evals ─"
+
+#: Skill-eval bench rows' own prefix, mirroring
+#: ``EVALS_RAIL_CHARACTER_ROW_PREFIX`` and ``EVALS_RAIL_CLASSIC_ROW_PREFIX``.
+EVALS_RAIL_SKILL_EVAL_ROW_PREFIX = "evals-rail-row-benches-skill-"
+
 #: Prefixes a rail row whose bench or dataset belongs to the character-probe
 #: eval, so the two kinds sharing one section are distinguishable at a
 #: glance -- a probe set and a snippet dataset otherwise look identical, and
 #: selecting a bench row is a guess about which detail pane will appear.
 #: Single-width by construction: a double-width glyph would shift every rail
-#: row's alignment (the ␣/⏎/✓✗ markers elsewhere follow the same rule; see
+#: row's alignment (the ␣/⏎/✗ markers elsewhere follow the same rule; see
 #: ``test_the_marker_glyph_is_single_width``).
 CHARACTER_PROBE_MARKER = "◆ "
 
@@ -214,6 +223,10 @@ def _classic_row_label(row: dict[str, Any]) -> str:
     return f"{CHARACTER_PROBE_MARKER}{name}" if is_character_bench(row) else name
 
 
+def _skill_eval_row_label(row: dict[str, Any]) -> str:
+    return escape_markup(str(row.get("name") or "Untitled skill eval"))
+
+
 def _dataset_row_label(row: dict[str, Any]) -> str:
     name = escape_markup(str(row.get("name") or "Untitled dataset"))
     return f"{CHARACTER_PROBE_MARKER}{name}" if is_probe_set(row) else name
@@ -232,12 +245,9 @@ _RUN_STATUS_GLYPHS: dict[str, str] = {
     # "failed" status, folded into "cancelled" by run_groups()'s roll-up.
 }
 
-#: A completed group where every captured cell errored -- TWO single-width
-#: glyphs (CHECK MARK + BALLOT X), never one double-width character: the
-#: run genuinely finished (``✓``), but produced nothing but failures
-#: (``✗``). Ordering is deliberate -- "finished, then: all failures" reads
-#: left-to-right the way the run itself happened.
-_COMPLETED_ALL_FAILED_GLYPH = "✓✗"
+#: A completed group where every captured cell errored -- single-width
+#: BALLOT X (``✗``), never a contradictory ``✓✗`` check+cross pair.
+_COMPLETED_ALL_FAILED_GLYPH = "✗"
 #: A completed group with at least one successful cell (including a
 #: completed group with zero captured cells at all -- vacuously "nothing
 #: failed", per TASK-1480's amendment). Partial failures still render this
@@ -286,7 +296,7 @@ def _run_group_row_label(row: dict[str, Any]) -> str:
     <task_name>`` -- the design spec's own rail mock
     (``Docs/superpowers/specs/2026-07-25-evals-console-rebuild-design.md``).
     A completed group where every captured cell errored instead renders
-    ``✓✗ 14:02 · <task_name>`` (TASK-1480 amendment, user-directed): the
+    ``✗ 14:02 · <task_name>`` (TASK-1480 amendment, user-directed): the
     run genuinely finished, but produced nothing but failures, which is a
     materially different outcome from a normal or partially-failed
     completion (the results grid's own callout explains a partial
@@ -807,11 +817,11 @@ class LibraryRail(NotifyMixin, Vertical):
                 this changes.
         """
         benches = self.view_model.benches()
-        classic_tasks = self.view_model.classic_tasks()
+        classic_tasks, skill_evals = self.view_model.non_word_tasks()
         open_state = self.open_sections.get("benches", True)
         yield Horizontal(
             Static(
-                f"Benches ({len(benches) + len(classic_tasks)})",
+                f"Benches ({len(benches) + len(classic_tasks) + len(skill_evals)})",
                 classes="destination-section evals-rail-section-label",
                 markup=False,
             ),
@@ -825,7 +835,11 @@ class LibraryRail(NotifyMixin, Vertical):
             classes="evals-rail-section-header",
         )
         yield self._benches_section_body(
-            benches, classic_tasks, open_state, is_first_run=is_first_run
+            benches,
+            classic_tasks,
+            open_state,
+            is_first_run=is_first_run,
+            skill_evals=skill_evals,
         )
 
     def _benches_section_body(
@@ -835,7 +849,9 @@ class LibraryRail(NotifyMixin, Vertical):
         open_state: bool,
         *,
         is_first_run: bool = False,
+        skill_evals: Optional[list[dict[str, Any]]] = None,
     ) -> Vertical:
+        skill_eval_rows = list(skill_evals or ())
         children: list[Any] = []
         # Read once, shared by both the non-empty and empty branches below
         # (TASK-1478 needs it in both -- the sample-bench button is no
@@ -882,7 +898,7 @@ class LibraryRail(NotifyMixin, Vertical):
             # pre-existing classic task and no word benches -- exactly
             # this rebuild's upgrading population -- with NEITHER offer,
             # no matter what providers they had configured.
-            if not classic_tasks:
+            if not classic_tasks and not skill_eval_rows:
                 # Fully empty section -- the full explanatory copy. With a
                 # classic task also present, this text would just be a
                 # redundant wall above a real list; the actionable button
@@ -966,7 +982,19 @@ class LibraryRail(NotifyMixin, Vertical):
         # rows and probe-set dataset rows (see CHARACTER_PROBE_MARKER),
         # belt to the label's braces.
         character_rows = [row for row in classic_tasks if is_character_bench(row)]
-        classic_rows = [row for row in classic_tasks if not is_character_bench(row)]
+        classic_rows = [
+            row
+            for row in classic_tasks
+            if not is_character_bench(row) and not is_skill_eval_bench(row)
+        ]
+        # Defensive: if a direct caller passed skill evals inside classic_tasks,
+        # pull them into the dedicated skill_evals subgroup as well.
+        extra_skill_rows = [row for row in classic_tasks if is_skill_eval_bench(row)]
+        if extra_skill_rows:
+            seen_ids = {row.get("id") for row in skill_eval_rows}
+            for row in extra_skill_rows:
+                if row.get("id") not in seen_ids:
+                    skill_eval_rows.append(row)
 
         if character_rows:
             # Inert -- never registered in `_row_targets`, so a press on
@@ -990,6 +1018,25 @@ class LibraryRail(NotifyMixin, Vertical):
                     )
                 )
 
+        if skill_eval_rows:
+            children.append(
+                Static(
+                    SKILL_EVAL_SUBGROUP_LABEL,
+                    classes="evals-rail-classic-separator",
+                    markup=False,
+                )
+            )
+            for index, row in enumerate(skill_eval_rows):
+                button_id = f"{EVALS_RAIL_SKILL_EVAL_ROW_PREFIX}{index}"
+                children.append(
+                    self._row_button(
+                        button_id=button_id,
+                        kind="skill_eval_bench",
+                        row_id=row.get("id"),
+                        label=_skill_eval_row_label(row),
+                    )
+                )
+
         if classic_rows:
             children.append(
                 Static(
@@ -1003,18 +1050,7 @@ class LibraryRail(NotifyMixin, Vertical):
                 children.append(
                     self._row_button(
                         button_id=button_id,
-                        # A genuinely classic (pre-word-bench) task keeps
-                        # kind="classic". A skill-eval bench renders here
-                        # too (plain name -- no marker; the brief's
-                        # ruling) and routes to its own
-                        # "skill_eval_bench" kind. A character-probe bench
-                        # never reaches this loop anymore (task-1910) --
-                        # it has its own subgroup above.
-                        kind=(
-                            "skill_eval_bench"
-                            if is_skill_eval_bench(row)
-                            else "classic"
-                        ),
+                        kind="classic",
                         row_id=row.get("id"),
                         label=_classic_row_label(row),
                     )

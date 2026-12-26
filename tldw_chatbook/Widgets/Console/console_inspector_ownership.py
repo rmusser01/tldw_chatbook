@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from enum import Enum
 
 from tldw_chatbook.Chat.console_display_state import (
+    CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID,
     CONSOLE_INSPECTOR_REVIEW_APPROVAL_ID,
     CONSOLE_INSPECTOR_REVIEW_CHANGES_ID,
     CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID,
@@ -55,6 +56,7 @@ ROW_IDS = {
     "Sources": "console-inspector-sources",
     "Tools": "console-inspector-tools",
     "MCP": "console-inspector-mcp",
+    "Sub-agents": "console-inspector-subagents",
     "RAG/source": "console-inspector-rag-source",
     "Evidence": "console-inspector-evidence",
     "Authority": "console-inspector-authority",
@@ -101,7 +103,7 @@ ROW_GROUPS = (
         # "Sources" is the pre-TASK-24610 alias for "Retrieval"; see ROW_IDS.
         ("Retrieval", "Sources", "RAG/source", "Evidence", "Authority"),
     ),
-    ("Tools", "console-inspector-tools-heading", ("Tools", "MCP")),
+    ("Tools", "console-inspector-tools-heading", ("Tools", "MCP", "Sub-agents")),
     ("Approvals", "console-inspector-approvals-heading", ("Approvals",)),
     ("Artifacts", "console-inspector-artifacts-heading", ("Artifacts",)),
     (
@@ -144,6 +146,7 @@ ROW_GROUPS = (
 )
 
 ACTION_GROUPS = {
+    "Tools": (CONSOLE_INSPECTOR_CONFIGURE_SUBAGENTS_ID,),
     "Artifacts": (CONSOLE_INSPECTOR_SAVE_CHATBOOK_ID,),
     "Approvals": (CONSOLE_INSPECTOR_REVIEW_APPROVAL_ID,),
     "Changes": (CONSOLE_INSPECTOR_REVIEW_CHANGES_ID,),

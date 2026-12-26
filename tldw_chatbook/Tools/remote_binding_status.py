@@ -63,6 +63,7 @@ __all__ = [
     "RemoteBindingStatusCache",
     "cached_status_display",
     "classify_probe_result",
+    "format_cached_status_display",
     "get_remote_binding_status_cache",
     "set_remote_binding_status_cache",
 ]
@@ -232,6 +233,31 @@ def set_remote_binding_status_cache(
         _APP_STATUS_CACHE = cache
 
 
+def format_cached_status_display(cached: CachedStatus | str | None) -> str:
+    """Format an already-read cached status snapshot as the UI live-status word.
+
+    Pure formatter operating on a single :class:`CachedStatus` (or string state)
+    snapshot so callers that already inspected ``cache.status(binding_id)`` never
+    re-read the cache and risk TOCTOU divergence.
+    """
+    if isinstance(cached, str):
+        state = cached or str(BindingState.READY)
+    else:
+        state = str(getattr(cached, "state", "") or BindingState.READY)
+    if state == str(BindingState.BLOCKED):
+        reason = str(getattr(cached, "reason", "") or "").strip()
+        if not reason:
+            return "unreachable"
+        if reason.lower().startswith("unreachable"):
+            return reason
+        return f"unreachable ({reason})"
+    if state == str(BindingState.MISSING):
+        return "missing on host"
+    if state == str(BindingState.STALE_IDENTITY):
+        return "identity stale"
+    return "ready"
+
+
 def cached_status_display(
     binding_id: str, cache: RemoteBindingStatusCache | None = None
 ) -> str:
@@ -241,9 +267,11 @@ def cached_status_display(
     Console working-folder picker, and the Alt+W switcher cannot drift:
 
     - ``READY`` (including the optimistic cold start) → ``"ready"``
-    - ``BLOCKED`` → ``"unreachable ({reason})"`` — the transport-class
-      bucket; the bounded reason string already names the specific
-      failure ("unreachable or auth failed", "host lacks python3",
+    - ``BLOCKED`` → ``"unreachable ({reason})"`` (or ``"{reason}"`` directly
+      when ``reason`` already begins with ``"unreachable"``, avoiding
+      stutters like ``"unreachable (unreachable or auth failed)"``) — the
+      transport-class bucket; the bounded reason string already names the
+      specific failure ("unreachable or auth failed", "host lacks python3",
       "python ≥ 3.10 required (found 3.8.5)", ...)
     - ``MISSING`` → ``"missing on host"``
     - ``STALE_IDENTITY`` → ``"identity stale"``
@@ -261,17 +289,9 @@ def cached_status_display(
     try:
         active = cache if cache is not None else get_remote_binding_status_cache()
         cached = active.status(binding_id)
-        state = str(getattr(cached, "state", "") or BindingState.READY)
+        return format_cached_status_display(cached)
     except Exception:  # noqa: BLE001 - display-only, degrade optimistically
         return "ready"
-    if state == str(BindingState.BLOCKED):
-        reason = str(getattr(cached, "reason", "") or "").strip()
-        return f"unreachable ({reason})" if reason else "unreachable"
-    if state == str(BindingState.MISSING):
-        return "missing on host"
-    if state == str(BindingState.STALE_IDENTITY):
-        return "identity stale"
-    return "ready"
 
 
 class RemoteBindingStatusCache:

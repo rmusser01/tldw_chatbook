@@ -3298,6 +3298,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 2,
+      "diagnostic_digest": "e786b74dbf2099d6d564",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/CCP_Modules/ccp_screen_ux_helpers.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 8,
       "diagnostic_digest": "60cdb25024a06b89e748",
       "owner": "TASK-494",
@@ -3424,8 +3431,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 7,
-      "diagnostic_digest": "584a5fb5870965dc45e6",
+      "call_count": 10,
+      "diagnostic_digest": "f59e5bf2dbeb825fd9fc",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/image.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3442,6 +3449,13 @@
       "diagnostic_digest": "5851b9207aa9f0f1a27c",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Console_Modules/library_activity.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "9931a17faff1a1fe540e",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Console_Modules/local_discovery.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
@@ -3998,22 +4012,22 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 1,
-      "diagnostic_digest": "d25dfd00d44715b9a12d",
+      "call_count": 5,
+      "diagnostic_digest": "a6dfcccb1eaf2db53537",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/change_review_loading.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 38,
-      "diagnostic_digest": "e9f356131295e1ce9cc5",
+      "call_count": 36,
+      "diagnostic_digest": "03c47dcaaa7c6cba6028",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/change_review_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 117,
-      "diagnostic_digest": "76116148b5d1916687b6",
+      "call_count": 114,
+      "diagnostic_digest": "07223bff8b500b93bde2",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/chat_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4055,7 +4069,7 @@
     },
     {
       "call_count": 5,
-      "diagnostic_digest": "da1523b65ce4d4ff32ea",
+      "diagnostic_digest": "2c0ee1bc467ab5f0ba8b",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/lab_frame.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4110,8 +4124,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 184,
-      "diagnostic_digest": "f40775e78bc9480229b0",
+      "call_count": 183,
+      "diagnostic_digest": "7b8b7ad6e272593eb1d8",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/personas_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4201,8 +4215,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 69,
-      "diagnostic_digest": "ef3bea4d6e04e1f9c8b0",
+      "call_count": 70,
+      "diagnostic_digest": "2a29c7164b62eb4c648f",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/settings_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4282,6 +4296,13 @@
       "diagnostic_digest": "c94e79e58dc32c277a73",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Settings_Modules/manual_sync.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "7c3c4c9120a900ab4389",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Settings_Modules/media_gen_actions.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

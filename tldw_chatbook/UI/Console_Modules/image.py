@@ -744,7 +744,20 @@ class ConsoleImageController:
                 style_name=base_meta.style,
             )
             if not batch.successes:
-                detail = "; ".join(batch.errors) or "unknown error"
+                from ...Image_Generation.exceptions import (
+                    friendly_image_generation_error,
+                )
+
+                formatted_errors = list(
+                    dict.fromkeys(
+                        friendly_image_generation_error(
+                            base_meta.backend, err, cfg=cfg
+                        )
+                        or err
+                        for err in batch.errors
+                    )
+                )
+                detail = "; ".join(formatted_errors) or "unknown error"
                 self.app_instance.notify(
                     f"Image regeneration failed: {detail}", severity="error"
                 )
@@ -1485,9 +1498,19 @@ class ConsoleImageController:
                 cfg_scale=prepared.cfg_scale,
             )
             if not batch.successes:
+                from ...Image_Generation.exceptions import (
+                    friendly_image_generation_error,
+                )
+
                 # Put the draft back so the user can edit and retry.
                 hint = restore_command_draft(self._console_composer_or_none(), taken)
-                detail = "; ".join(batch.errors) or "unknown error"
+                formatted_errors = list(
+                    dict.fromkeys(
+                        friendly_image_generation_error(backend, err, cfg=cfg) or err
+                        for err in batch.errors
+                    )
+                )
+                detail = "; ".join(formatted_errors) or "unknown error"
                 await self._append_native_console_system_message(
                     with_resend_hint(f"Image generation failed: {detail}", hint),
                     session_id=session.id,
@@ -1501,12 +1524,20 @@ class ConsoleImageController:
                 variants=batch.successes,
             )
             if len(batch.successes) < count:
+                from ...Image_Generation.exceptions import (
+                    friendly_image_generation_error,
+                )
+
+                friendly_errors = [
+                    friendly_image_generation_error(backend, err, cfg=cfg) or str(err)
+                    for err in batch.errors
+                ]
                 store.append_message(
                     session.id,
                     role=ConsoleMessageRole.SYSTEM,
                     content=(
                         f"{len(batch.successes)}/{count} generated "
-                        f"({'; '.join(batch.errors)})"
+                        f"({'; '.join(friendly_errors)})"
                     ),
                 )
             await self._sync_native_console_chat_ui()
@@ -1522,9 +1553,66 @@ class ConsoleImageController:
                 "Image generation batch raised (exception_type={})",
                 type(exc).__name__,
             )
+            from ...Image_Generation.exceptions import (
+                friendly_image_generation_error,
+            )
+
+            detail = friendly_image_generation_error(backend, exc, cfg=cfg) or str(exc)
             await self._append_native_console_system_message(
-                with_resend_hint(f"Image generation failed: {exc}", hint),
+                with_resend_hint(f"Image generation failed: {detail}", hint),
                 session_id=session.id,
             )
         finally:
             inflight.discard(session.id)
+
+
+async def open_generate_image_modal(screen: Any) -> None:
+    """Collect image backend readiness + styles, then open the image modal."""
+    from ...Widgets.Console.console_generate_image_modal import (
+        ConsoleGenerateImageModal,
+    )
+
+    backends: tuple[str, ...] = ()
+    backend_labels: dict[str, str] = {}
+    styles: dict[str, str] = {}
+    try:
+        from ..Settings_Modules.settings_image_gen_defaults import (
+            BACKEND_IDS,
+            BACKEND_LABELS,
+        )
+
+        backends = tuple(BACKEND_IDS)
+        backend_labels = dict(BACKEND_LABELS)
+    except Exception:
+        logger.opt(exception=True).debug("Image modal: backend list failed.")
+    try:
+        catalog = await asyncio.to_thread(list_image_models_for_catalog)
+        configured_map = {
+            str(entry.get("name", "")): bool(entry.get("is_configured"))
+            for entry in catalog
+        }
+        local_backends = {"swarmui", "comfyui", "stable_diffusion_cpp"}
+        for backend_id in backends:
+            base_label = backend_labels.get(backend_id, backend_id)
+            if configured_map.get(backend_id):
+                tag = "local (unverified)" if backend_id in local_backends else "ready"
+                backend_labels[backend_id] = f"{base_label} · {tag}"
+            else:
+                backend_labels[backend_id] = f"{base_label} · not configured"
+    except Exception:
+        logger.opt(exception=True).debug("Image modal: backend readiness failed.")
+    try:
+        from ...Media_Creation.generation_templates import get_all_templates
+
+        styles = {
+            sid: getattr(tpl, "name", sid)
+            for sid, tpl in (await asyncio.to_thread(get_all_templates)).items()
+        }
+    except Exception:
+        logger.opt(exception=True).debug("Image modal: style list failed.")
+    screen.app.push_screen(
+        ConsoleGenerateImageModal(
+            backends=backends, styles=styles, backend_labels=backend_labels
+        ),
+        callback=screen._paste_console_generate_image_command,
+    )

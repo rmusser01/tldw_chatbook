@@ -39,6 +39,8 @@ logger = logging.getLogger(__name__)
 
 _MODE_BY_BUTTON_ID = {spec["button_id"]: mode for mode, spec in MCP_HUB_MODES.items()}
 
+_COMPACT_HEIGHT_MAX = 28
+
 # TASK-35155: plain-language pass under the TASK-35018/35019 copy rules.
 # Each tooltip answers the question that mode exists for; the chip names
 # stay the surface's own concrete nouns (rows ARE servers, the list IS
@@ -328,6 +330,9 @@ class ToolsHubPanel(Vertical):
         text-style: bold underline;
         outline: none;
     }
+    ToolsHubPanel.tools-hub-compact-height #tools-hub-purpose {
+        display: none;
+    }
     """
 
     def __init__(
@@ -341,16 +346,50 @@ class ToolsHubPanel(Vertical):
         self._initial_view_state = initial_view_state
         self.workbench: MCPWorkbench | None = None
 
+    def _purpose_text(self) -> str:
+        """Return honest landing copy including live ``full_agent_tools_enabled`` status."""
+        from collections.abc import Mapping
+
+        from ...Agents.plain_chat_tool_surface import full_agent_tools_enabled
+        from ...app_services import read_app_config
+
+        app_config = read_app_config(self._app_instance)
+        if isinstance(app_config, Mapping):
+            tools_section = app_config.get("tools")
+            enabled = full_agent_tools_enabled(
+                tools_section if isinstance(tools_section, Mapping) else {}
+            )
+        else:
+            enabled = full_agent_tools_enabled()
+        gate_state = "On" if enabled else "Off"
+        return (
+            "What agents can use, what asks first, what they did · "
+            f"Full agent tools: {gate_state} (Servers ▸ built-in ▸ Tool gates)."
+        )
+
+    def _refresh_purpose_copy(self) -> None:
+        """Keep the landing purpose line in sync with ``full_agent_tools_enabled``."""
+        for widget in self.query("#tools-hub-purpose"):
+            if isinstance(widget, Static):
+                widget.update(self._purpose_text())
+
     def compose(self) -> ComposeResult:
         # TASK-35155: the purpose line answers the three questions users
-        # actually bring here (what can my agents use, what asks first,
-        # what did they do) instead of restating the protocol's name.
-        yield Static(
-            "What your agents can use, what asks first, and what they "
-            "did — most people never need to change anything here.",
+        # actually bring here (what can agents use, what asks first,
+        # what did they do) and surfaces the live Full agent tools gate;
+        # hidden on compact heights (<=28 rows) so the workbench canvas
+        # gets usable vertical space.
+        purpose = Static(
+            self._purpose_text(),
             id="tools-hub-purpose",
-            classes="destination-purpose",
+            classes="destination-purpose settings-tools-hub-purpose",
+            markup=False,
         )
+        purpose.tooltip = (
+            "Turn on Full agent tools in Servers ▸ built-in ▸ Tool gates "
+            "(or Settings ▸ Agents) for sub-agents, skills, web & workspace tools."
+        )
+        yield purpose
         with DestinationModeStrip(
             id="mcp-mode-strip", classes="destination-mode-strip"
         ):
@@ -372,6 +411,28 @@ class ToolsHubPanel(Vertical):
     def active_mode(self) -> str:
         return self.workbench.active_mode if self.workbench else "servers"
 
+    def on_mount(self) -> None:
+        self._sync_compact_height()
+
+    def on_resize(self) -> None:
+        self._sync_compact_height()
+
+    def _sync_compact_height(self) -> None:
+        if not self.is_attached:
+            return
+        screen_height = self.screen.size.height
+        compact = 0 < screen_height <= _COMPACT_HEIGHT_MAX
+        self.set_class(compact, "tools-hub-compact-height")
+
+    def focus_active_mode_chip(self) -> bool:
+        """Focus the active mode chip inside ToolsHubPanel."""
+        spec = MCP_HUB_MODES.get(self.active_mode) or MCP_HUB_MODES["servers"]
+        chips = list(self.query(f"#{spec['button_id']}"))
+        if not chips:
+            return False
+        chips[0].focus()
+        return True
+
     def get_view_state(self) -> dict[str, Any] | None:
         return self.workbench.get_view_state() if self.workbench else None
 
@@ -391,6 +452,7 @@ class ToolsHubPanel(Vertical):
             return
         self.workbench.set_mode(mode)
         self._sync_mode_chips(self.workbench.active_mode)
+        self._refresh_purpose_copy()
 
     def add_server(self) -> None:
         """Switch to Servers mode and open the Add-server form (worker-mounted)."""
@@ -408,6 +470,7 @@ class ToolsHubPanel(Vertical):
         """Force-reload the workbench (bypasses the revisit cache, TASK-34965)."""
         if self.workbench is None:
             return
+        self._refresh_purpose_copy()
         self.run_worker(
             self.workbench.reload(force=True),
             name="settings-tools-hub-manual-refresh",
@@ -429,6 +492,7 @@ class ToolsHubPanel(Vertical):
     def handle_runtime_backend_change(self, runtime_backend: str) -> None:
         """A backend change must fully reload (force, TASK-34965)."""
         _ = runtime_backend
+        self._refresh_purpose_copy()
         if self.workbench:
             self.run_worker(
                 self.workbench.reload(force=True),

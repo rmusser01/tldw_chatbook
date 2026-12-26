@@ -180,10 +180,7 @@ def test_cached_status_display_words(fresh_status_cache) -> None:
     cache.record_transport_failure(
         "b-unreachable", TransportFailureKind.UNREACHABLE, "unreachable or auth failed"
     )
-    assert (
-        cached_status_display("b-unreachable")
-        == "unreachable (unreachable or auth failed)"
-    )
+    assert cached_status_display("b-unreachable") == "unreachable or auth failed"
 
     cache.record_transport_failure(
         "b-nopython", TransportFailureKind.INTERPRETER_MISSING, "host lacks python3"
@@ -555,10 +552,7 @@ async def test_probe_dispatched_to_worker_never_blocks_ui(
             f"#settings-workspace-ssh-{binding.binding_id}",
             contains="unreachable",
         )
-        assert (
-            "[rw] unreachable (unreachable or auth failed)"
-            in str(row.renderable)
-        )
+        assert "[rw] unreachable or auth failed" in str(row.renderable)
 
 
 @pytest.mark.timeout(240)
@@ -715,9 +709,7 @@ async def test_picker_lists_ssh_bindings_with_chips(fresh_status_cache) -> None:
     assert folder_option.binding_id == "folder-b1"
     assert "ssh:" not in folder_option.label
     assert ssh_option.binding_id == "ssh-b1"
-    assert ssh_option.label.endswith(
-        "ssh: unreachable (unreachable or auth failed)"
-    )
+    assert ssh_option.label.endswith("ssh: unreachable or auth failed")
 
 
 def test_switcher_ssh_status_chips(fresh_status_cache) -> None:
@@ -748,7 +740,7 @@ def test_switcher_ssh_status_chips(fresh_status_cache) -> None:
     chips = _console_workspace_ssh_status_chips(_Registry(), workspaces)
     # BLOCKED outranks STALE_IDENTITY; cold/ready and folder-only rows stay
     # chip-free.
-    assert chips == {"ws-a": "ssh: unreachable (unreachable or auth failed)"}
+    assert chips == {"ws-a": "ssh: unreachable or auth failed"}
 
 
 @pytest.mark.asyncio

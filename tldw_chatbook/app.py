@@ -2209,31 +2209,44 @@ class TldwCli(
             if media_db is not None:
                 media_db.close_connection()
 
-    def _notify_rag_indexing_failure(self, message: str) -> None:
-        """Surface a background RAG-indexing failure as a toast (best effort).
+    def _record_ingest_index_status_notice(self, message: str) -> None:
+        """Publish post-ingest semantic indexing status onto the Import canvas (WF3-01)."""
+        registry = getattr(self, "library_ingest_jobs", None)
+        setter = getattr(registry, "set_index_status_notice", None)
+        if not callable(setter):
+            return
+        text = " ".join(str(message or "").split())
+        if text and "keyword" not in text.lower():
+            text = f"{text.rstrip('.')} — keyword search is ready."
+        setter(text)
 
-        Called from the ingestion-indexer worker thread, so the notification
-        is marshalled onto the UI thread; if the app isn't running yet (or
-        anymore) the failure stays log-only.
-        """
+    def _note_ingest_index_status_notice_queued(self) -> None:
+        """Synchronously bump the notice sequence before queueing UI updates."""
+        try:
+            registry = self.library_ingest_jobs
+        except AttributeError:
+            return
+        note_queued = getattr(registry, "note_index_status_notice_queued", None)
+        if callable(note_queued):
+            note_queued()
+
+    def _notify_rag_indexing_failure(self, message: str) -> None:
+        """Surface a background RAG-indexing failure as a toast and canvas notice."""
+        self._note_ingest_index_status_notice_queued()
         try:
             self.call_from_thread(self.notify, message, severity="warning", timeout=6)
+            self.call_from_thread(self._record_ingest_index_status_notice, message)
         except Exception as e:
             logger.debug(f"Could not surface RAG indexing failure in UI: {e}")
 
     def _notify_rag_indexing_guidance(self, message: str) -> None:
-        """Surface a RAG setup gap as information, not a warning.
-
-        A fresh install has no embedding model, so nothing can be indexed for
-        semantic search -- but the import itself succeeded, and presenting that
-        as a warning made a new user's first successful action look like a
-        failure (task-685). Same marshalling as the failure notifier: called
-        from the indexer's worker thread.
-        """
+        """Surface a RAG setup gap as information and persist it on the Import canvas."""
+        self._note_ingest_index_status_notice_queued()
         try:
             self.call_from_thread(
                 self.notify, message, severity="information", timeout=8
             )
+            self.call_from_thread(self._record_ingest_index_status_notice, message)
         except Exception as e:
             logger.debug(f"Could not surface RAG indexing guidance in UI: {e}")
 
@@ -5657,6 +5670,10 @@ class TldwCli(
 
     def _show_generic_screen_help(self) -> None:
         """Show a help panel generated from the active screen's BINDINGS."""
+        from .UI.Navigation.shell_destinations import (
+            get_shell_destination,
+            resolve_shell_route,
+        )
         from .UI.Workbench.help import WorkbenchHelpPanel, WorkbenchHelpState
 
         screen = self.screen
@@ -5664,9 +5681,30 @@ class TldwCli(
         if not shortcuts:
             shortcuts = _bindings_to_shortcuts(getattr(type(self), "BINDINGS", ()))
         screen_name = type(screen).__name__
+        explicit_title = getattr(screen, "SCREEN_HELP_TITLE", None)
+        if isinstance(explicit_title, str) and explicit_title.strip():
+            help_title = explicit_title.strip()
+        else:
+            route_hint = str(
+                getattr(screen, "screen_name", "")
+                or getattr(self, "current_tab", "")
+                or ""
+            ).strip()
+            help_label = ""
+            if route_hint:
+                resolved = resolve_shell_route(route_hint)
+                try:
+                    help_label = get_shell_destination(
+                        resolved.destination_id
+                    ).accessible_label
+                except KeyError:
+                    help_label = ""
+            if not help_label:
+                help_label = screen_name.removesuffix("Screen") or screen_name
+            help_title = f"{help_label} Shortcuts"
         state = WorkbenchHelpState(
             route_id=str(getattr(self, "current_tab", "") or screen_name),
-            title=f"{screen_name} Shortcuts",
+            title=help_title,
             shortcuts=shortcuts,
         )
         self.push_screen(WorkbenchHelpPanel(state))

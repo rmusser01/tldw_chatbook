@@ -2292,15 +2292,17 @@ ChatScreen.-focus #console-workbench-header {
 #console-library-access {
     width: $ds-size-76;
     max-width: $ds-percent-96;
-    height: $ds-size-34;
+    height: $ds-height-auto;
     max-height: $ds-percent-96;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-library-access-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
-    max-height: $ds-size-24;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
@@ -2308,6 +2310,7 @@ ChatScreen.-focus #console-workbench-header {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-library-access-actions Button#library-access-save,
@@ -2328,21 +2331,24 @@ ChatScreen.-focus #console-workbench-header {
 #console-rag-settings {
     width: $ds-size-64;
     max-width: $ds-percent-96;
-    height: $ds-size-20;
-    max-height: $ds-percent-96;
+    height: $ds-height-auto;
+    max-height: $ds-percent-92;
     min-width: $ds-size-0;
+    padding: $ds-space-0 $ds-space-2;
 }
 
 #console-rag-settings-body {
-    height: $ds-height-fill;
+    height: $ds-height-auto;
     min-height: $ds-size-0;
+    max-height: $ds-size-16;
+    border: none;
     scrollbar-gutter: stable;
 }
 
 .console-rag-settings-item-scope {
     height: auto;
     color: $text-muted;
-    margin-bottom: $ds-space-1;
+    margin-bottom: $ds-space-0;
 }
 
 .console-rag-settings-sources {
@@ -2350,12 +2356,14 @@ ChatScreen.-focus #console-workbench-header {
     grid-columns: 1fr 1fr;
     grid-rows: 1 1;
     height: $ds-size-2;
+    margin-top: $ds-space-0;
 }
 
 .console-rag-settings-actions {
     height: $ds-size-1;
     min-height: $ds-size-1;
     max-height: $ds-size-1;
+    margin-top: $ds-space-1;
 }
 
 .console-rag-settings-actions Button#console-rag-settings-run,
@@ -2598,6 +2606,12 @@ ConsoleConversationActionMenu { width: $ds-conversation-menu-width; }
 /* TASK-33004.5: the value row's one-row controls and Source-word column. */
 .console-popover-value { width: $ds-size-8; height: $ds-control-height-compact; }
 .console-popover-source { width: $ds-size-18; }
+#console-popover-values.-compact-values .console-popover-source {
+    width: $ds-width-fill;
+    min-width: $ds-size-0;
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
 
 /* TASK-659.1: Access details load on first open. */
 .console-access-screen {
@@ -2628,6 +2642,7 @@ App.-wide-viewport #console-access-dialog {
 }
 
 Button#access-compare,
+Button#access-workspaces,
 Button#access-tools,
 Button#access-tool-profiles,
 Button#access-privacy-security,

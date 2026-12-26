@@ -718,6 +718,9 @@ class PluginAuthorityResetModal(ModalScreen):
                 )
                 yield Button("Close", id="plugin-reset-close")
 
+    def on_mount(self):
+        self.query_one("#plugin-reset-review", Button).focus()
+
     def action_close(self):
         self.dismiss(None)
 

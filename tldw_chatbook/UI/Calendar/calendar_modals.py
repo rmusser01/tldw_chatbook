@@ -13,7 +13,7 @@ from pydantic import ValidationError as PydanticValidationError
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import HorizontalGroup, VerticalScroll
+from textual.containers import HorizontalGroup, Vertical, VerticalScroll
 from textual.content import Content
 from textual.css.query import NoMatches, QueryError
 from textual.screen import ModalScreen
@@ -649,7 +649,7 @@ class CalendarItemModal(
         lock_time_and_kind = is_edit and self._occurrence_locked
         ro_cls = "calendar-readonly-field"
 
-        with VerticalScroll(id="calendar-item-modal", classes="calendar-modal-dialog"):
+        with Vertical(id="calendar-item-modal", classes="calendar-modal-dialog"):
             if not is_edit:
                 heading = "New Calendar Item"
             elif self._edit_scope == "single":
@@ -662,175 +662,176 @@ class CalendarItemModal(
                 heading = "Edit Calendar Item"
             yield Static(heading, classes="dialog-title", markup=False)
 
-            banner_text: str | None = None
-            if is_edit and self._edit_scope == "single":
-                banner_text = (
-                    "Editing this occurrence only: saving detaches this occurrence "
-                    "from the recurring series."
-                )
-            elif is_edit and self._edit_scope == "following":
-                banner_text = (
-                    "Editing this and following occurrences: saving splits the "
-                    "recurring series starting at this occurrence. Leave RRULE blank "
-                    "to preserve the split rule."
-                )
-            elif lock_time_and_kind:
-                banner_text = (
-                    "Recurring occurrence selected: kind, dates/times, and all-day are "
-                    "locked. Changes to title, description, location, timezone, status, "
-                    "or tags update the recurring series."
-                )
-                if self._capability_notice:
-                    banner_text = f"{banner_text} {self._capability_notice}"
-            elif is_edit and self._capability_notice:
-                banner_text = self._capability_notice
+            with VerticalScroll(id="calendar-item-fields", can_focus=False):
+                banner_text: str | None = None
+                if is_edit and self._edit_scope == "single":
+                    banner_text = (
+                        "Editing this occurrence only: saving detaches this occurrence "
+                        "from the recurring series."
+                    )
+                elif is_edit and self._edit_scope == "following":
+                    banner_text = (
+                        "Editing this and following occurrences: saving splits the "
+                        "recurring series starting at this occurrence. Leave RRULE blank "
+                        "to preserve the split rule."
+                    )
+                elif lock_time_and_kind:
+                    banner_text = (
+                        "Recurring occurrence selected: kind, dates/times, and all-day are "
+                        "locked. Changes to title, description, location, timezone, status, "
+                        "or tags update the recurring series."
+                    )
+                    if self._capability_notice:
+                        banner_text = f"{banner_text} {self._capability_notice}"
+                elif is_edit and self._capability_notice:
+                    banner_text = self._capability_notice
 
-            if banner_text:
-                yield Static(
-                    banner_text,
-                    id="calendar-item-occurrence-banner",
-                    classes="calendar-warning-banner",
-                    markup=False,
-                )
+                if banner_text:
+                    yield Static(
+                        banner_text,
+                        id="calendar-item-occurrence-banner",
+                        classes="calendar-warning-banner",
+                        markup=False,
+                    )
 
-            cal_options = self._calendar_options()
-            yield Label("Calendar *", classes="form-label", markup=False)
-            if cal_options:
+                cal_options = self._calendar_options()
+                yield Label("Calendar *", classes="form-label", markup=False)
+                if cal_options:
+                    yield Select(
+                        cal_options,
+                        value=vals["calendar_id"]
+                        if vals["calendar_id"] is not None
+                        else cal_options[0][1],
+                        allow_blank=False,
+                        disabled=is_edit,
+                        id="calendar-item-calendar",
+                        classes=f"form-select {ro_cls}" if is_edit else "form-select",
+                    )
+                else:
+                    yield Select(
+                        [],
+                        allow_blank=True,
+                        disabled=True,
+                        id="calendar-item-calendar",
+                        classes=f"form-select {ro_cls}",
+                    )
+
+                yield Label("Kind *", classes="form-label", markup=False)
+                kind_classes = (
+                    f"form-select {ro_cls}" if lock_time_and_kind else "form-select"
+                )
                 yield Select(
-                    cal_options,
-                    value=vals["calendar_id"]
-                    if vals["calendar_id"] is not None
-                    else cal_options[0][1],
+                    [("Event", "event"), ("Todo", "todo")],
+                    value=vals["kind"] if vals["kind"] in {"event", "todo"} else "event",
                     allow_blank=False,
-                    disabled=is_edit,
-                    id="calendar-item-calendar",
-                    classes=f"form-select {ro_cls}" if is_edit else "form-select",
-                )
-            else:
-                yield Select(
-                    [],
-                    allow_blank=True,
-                    disabled=True,
-                    id="calendar-item-calendar",
-                    classes=f"form-select {ro_cls}",
+                    disabled=lock_time_and_kind,
+                    id="calendar-item-kind",
+                    classes=kind_classes,
                 )
 
-            yield Label("Kind *", classes="form-label", markup=False)
-            kind_classes = (
-                f"form-select {ro_cls}" if lock_time_and_kind else "form-select"
-            )
-            yield Select(
-                [("Event", "event"), ("Todo", "todo")],
-                value=vals["kind"] if vals["kind"] in {"event", "todo"} else "event",
-                allow_blank=False,
-                disabled=lock_time_and_kind,
-                id="calendar-item-kind",
-                classes=kind_classes,
-            )
-
-            yield Label("Title *", classes="form-label", markup=False)
-            yield Input(
-                value=vals["title"],
-                placeholder="Item title",
-                id="calendar-item-title",
-                classes="form-input",
-            )
-
-            yield Label("Description", classes="form-label", markup=False)
-            yield Input(
-                value=vals["description"],
-                placeholder="Optional description",
-                id="calendar-item-description",
-                classes="form-input",
-            )
-
-            yield Label("Location", classes="form-label", markup=False)
-            yield Input(
-                value=vals["location"],
-                placeholder="Optional location",
-                id="calendar-item-location",
-                classes="form-input",
-            )
-
-            ro_input_cls = (
-                f"form-input {ro_cls}" if lock_time_and_kind else "form-input"
-            )
-            yield Label("Start At (ISO-8601)", classes="form-label", markup=False)
-            yield Input(
-                value=vals["start_at"],
-                placeholder="2026-12-08T17:00:00+00:00 or 2026-12-08",
-                disabled=lock_time_and_kind,
-                id="calendar-item-start",
-                classes=ro_input_cls,
-            )
-
-            yield Label("End At (ISO-8601)", classes="form-label", markup=False)
-            yield Input(
-                value=vals["end_at"],
-                placeholder="Optional end timestamp or date",
-                disabled=lock_time_and_kind,
-                id="calendar-item-end",
-                classes=ro_input_cls,
-            )
-
-            yield Label("Due At (ISO-8601)", classes="form-label", markup=False)
-            yield Input(
-                value=vals["due_at"],
-                placeholder="Optional due timestamp or date (for todos)",
-                disabled=lock_time_and_kind,
-                id="calendar-item-due",
-                classes=ro_input_cls,
-            )
-
-            yield Label("Timezone", classes="form-label", markup=False)
-            yield Input(
-                value=vals["timezone"],
-                placeholder="IANA timezone (e.g. UTC)",
-                id="calendar-item-timezone",
-                classes="form-input",
-            )
-
-            cb_cls = (
-                f"form-checkbox {ro_cls}" if lock_time_and_kind else "form-checkbox"
-            )
-            yield Checkbox(
-                Content("All-day"),
-                value=vals["all_day"],
-                disabled=lock_time_and_kind,
-                compact=True,
-                id="calendar-item-all-day",
-                classes=cb_cls,
-            )
-
-            yield Label("Status", classes="form-label", markup=False)
-            yield Input(
-                value=vals["status"],
-                placeholder="confirmed / tentative / cancelled / completed",
-                id="calendar-item-status",
-                classes="form-input",
-            )
-
-            yield Label("Local Tags", classes="form-label", markup=False)
-            yield Input(
-                value=", ".join(vals["local_tags"]),
-                placeholder="Comma-separated tags (e.g. architecture, focus)",
-                id="calendar-item-tags",
-                classes="form-input",
-            )
-
-            if not is_edit or self._edit_scope == "following":
-                yield Label("Recurrence Rule (RRULE)", classes="form-label", markup=False)
-                rrule_placeholder = (
-                    "Optional RRULE override (leave blank to preserve split rule)"
-                    if is_edit
-                    else "Optional (e.g. FREQ=WEEKLY;BYDAY=TU)"
-                )
+                yield Label("Title *", classes="form-label", markup=False)
                 yield Input(
-                    value="",
-                    placeholder=rrule_placeholder,
-                    id="calendar-item-rrule",
+                    value=vals["title"],
+                    placeholder="Item title",
+                    id="calendar-item-title",
                     classes="form-input",
                 )
+
+                yield Label("Description", classes="form-label", markup=False)
+                yield Input(
+                    value=vals["description"],
+                    placeholder="Optional description",
+                    id="calendar-item-description",
+                    classes="form-input",
+                )
+
+                yield Label("Location", classes="form-label", markup=False)
+                yield Input(
+                    value=vals["location"],
+                    placeholder="Optional location",
+                    id="calendar-item-location",
+                    classes="form-input",
+                )
+
+                ro_input_cls = (
+                    f"form-input {ro_cls}" if lock_time_and_kind else "form-input"
+                )
+                yield Label("Start At (ISO-8601)", classes="form-label", markup=False)
+                yield Input(
+                    value=vals["start_at"],
+                    placeholder="2026-12-08T17:00:00+00:00 or 2026-12-08",
+                    disabled=lock_time_and_kind,
+                    id="calendar-item-start",
+                    classes=ro_input_cls,
+                )
+
+                yield Label("End At (ISO-8601)", classes="form-label", markup=False)
+                yield Input(
+                    value=vals["end_at"],
+                    placeholder="Optional end timestamp or date",
+                    disabled=lock_time_and_kind,
+                    id="calendar-item-end",
+                    classes=ro_input_cls,
+                )
+
+                yield Label("Due At (ISO-8601)", classes="form-label", markup=False)
+                yield Input(
+                    value=vals["due_at"],
+                    placeholder="Optional due timestamp or date (for todos)",
+                    disabled=lock_time_and_kind,
+                    id="calendar-item-due",
+                    classes=ro_input_cls,
+                )
+
+                yield Label("Timezone", classes="form-label", markup=False)
+                yield Input(
+                    value=vals["timezone"],
+                    placeholder="IANA timezone (e.g. UTC)",
+                    id="calendar-item-timezone",
+                    classes="form-input",
+                )
+
+                cb_cls = (
+                    f"form-checkbox {ro_cls}" if lock_time_and_kind else "form-checkbox"
+                )
+                yield Checkbox(
+                    Content("All-day"),
+                    value=vals["all_day"],
+                    disabled=lock_time_and_kind,
+                    compact=True,
+                    id="calendar-item-all-day",
+                    classes=cb_cls,
+                )
+
+                yield Label("Status", classes="form-label", markup=False)
+                yield Input(
+                    value=vals["status"],
+                    placeholder="confirmed / tentative / cancelled / completed",
+                    id="calendar-item-status",
+                    classes="form-input",
+                )
+
+                yield Label("Local Tags", classes="form-label", markup=False)
+                yield Input(
+                    value=", ".join(vals["local_tags"]),
+                    placeholder="Comma-separated tags (e.g. architecture, focus)",
+                    id="calendar-item-tags",
+                    classes="form-input",
+                )
+
+                if not is_edit or self._edit_scope == "following":
+                    yield Label("Recurrence Rule (RRULE)", classes="form-label", markup=False)
+                    rrule_placeholder = (
+                        "Optional RRULE override (leave blank to preserve split rule)"
+                        if is_edit
+                        else "Optional (e.g. FREQ=WEEKLY;BYDAY=TU)"
+                    )
+                    yield Input(
+                        value="",
+                        placeholder=rrule_placeholder,
+                        id="calendar-item-rrule",
+                        classes="form-input",
+                    )
 
             yield Static(
                 "",
@@ -838,7 +839,10 @@ class CalendarItemModal(
                 classes="calendar-modal-error",
                 markup=False,
             )
-            with HorizontalGroup(classes="dialog-buttons button-group-right"):
+            with HorizontalGroup(
+                id="calendar-item-actions",
+                classes="dialog-buttons button-group-right",
+            ):
                 yield Button(
                     "Cancel", id="calendar-item-cancel", classes="action-button"
                 )
