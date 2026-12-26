@@ -370,6 +370,27 @@ def preparation_refusal_copy(error: BaseException) -> str:
     return mixin_refusal_copy(error) or str(error) or "Console runtime refused this turn."
 
 
+def intake_refusal_copy(error: BaseException) -> str:
+    """Say why the received route's synchronous intake refused a Send.
+
+    Args:
+        error: The refusal.
+
+    Returns:
+        The notice copy: a pending tools check's (TASK-43755), a paused send's
+        (TASK-33621.56) or a mix-in refusal's (TASK-42657), else that the draft
+        or chat changed.
+    """
+    from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
+
+    from .console_prompt_mixin_models import mixin_refusal_copy
+    from .console_unsent_turn import ConsoleLastSendBlockedError
+
+    if isinstance(error, (FullAgentToolsCheckPending, ConsoleLastSendBlockedError)):
+        return str(error)
+    return mixin_refusal_copy(error) or "Draft or chat changed; Send again."
+
+
 async def _run_received_intent_bound(runtime, record, source):
     """Use existing review, configuration, queue and submit owners in order."""
     from .console_chat_models import ConsoleSubmissionOrigin
@@ -588,8 +609,12 @@ async def _run_received_intent_bound(runtime, record, source):
             _allow_draft_change=intent._pressed_inputs is not None,
         )
         if claim is None:
-            raise RuntimeError(
-                "Console session already has a received or prepared turn."
+            from .console_unsent_turn import slot_refusal
+
+            raise slot_refusal(
+                store,
+                record.session_id,
+                "Console session already has a received or prepared turn.",
             )
         record.received_claim = claim
         runtime._note_received_admission_changed(store, record.session_id)
@@ -719,9 +744,15 @@ def accept_received_intent(
             _allow_draft_change=intent._pressed_inputs is not None,
         )
         if claim is None:
-            raise RuntimeError(
-                "Console session already has a received or prepared turn."
+            from .console_unsent_turn import shelve_send_behind_trace_card, slot_refusal
+
+            refusal = slot_refusal(
+                store,
+                intent.session_id,
+                "Console session already has a received or prepared turn.",
             )
+            shelve_send_behind_trace_card(self, store, intent)
+            raise refusal
     record = coroutine = None
     try:
         if claim is not None and self._response_rules is not None:
@@ -846,7 +877,13 @@ def accept_turn(
             _allow_draft_change=pressed is not None,
         )
         if claim is None:
-            raise RuntimeError("Console session already has an admission owner.")
+            from .console_unsent_turn import slot_refusal
+
+            raise slot_refusal(
+                store,
+                request.session_id,
+                "Console session already has an admission owner.",
+            )
         attachments = ()
         try:
             self._note_received_admission_changed(store, request.session_id)

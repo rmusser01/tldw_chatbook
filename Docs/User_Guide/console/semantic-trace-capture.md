@@ -82,7 +82,8 @@ and **Cancel send**. Until you choose one, the header reads **Blocked**, the
 run chip and the Inspector's **Run** line read `Blocked — trace not saved`,
 and a message you send in the meantime is held on the shelf above the
 composer as `Not sent: Last send is blocked; resolve it first` with
-**Restore** (back to the composer) and **Discard**. Chats with a system
+**Restore** (back to the composer) and **Discard**. The shelf holds one such
+message; a further one stays in the composer. Chats with a system
 prompt, a character, or a `/generate-image` result capture and send normally,
 including chats with project instructions (AGENTS.md) or prompt mix-ins: the
 image's text, as the provider receives it, is recorded as part of the next

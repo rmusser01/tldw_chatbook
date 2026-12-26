@@ -1110,12 +1110,12 @@ async def _dispatch_console_draft_send(
                     _captured_inputs=_captured_inputs,
                 )
         except (RuntimeError, ValueError) as error:  # TASK-42657: a mix-in says why
-            from tldw_chatbook.Agents.full_agent_tools_upgrade import FullAgentToolsCheckPending
-            from tldw_chatbook.Chat.console_prompt_mixin_models import mixin_refusal_copy
-            copy = mixin_refusal_copy(error) or "Draft or chat changed; Send again."
-            if isinstance(error, FullAgentToolsCheckPending):  # TASK-43755
-                copy = str(error)
-            self.app_instance.notify(copy, severity="warning")
+            from tldw_chatbook.Chat.console_received_dispatch import intake_refusal_copy
+            from tldw_chatbook.Chat.console_unsent_turn import ConsoleLastSendBlockedError
+
+            self.app_instance.notify(intake_refusal_copy(error), severity="warning")
+            if isinstance(error, ConsoleLastSendBlockedError):  # it may be on the shelf
+                await self._sync_native_console_chat_ui()
             return False
         if received is not None:
             if not received:
