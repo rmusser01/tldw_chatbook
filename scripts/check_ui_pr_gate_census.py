@@ -1726,6 +1726,9 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# TASK-34100.16.1.3 (g12): register Tests/UI/test_backup_restore_reviewed_credentials.py,
+# Review restore's Replace credential list; rebased onto dev b1fa51f79b (2026-12-25); 3473 + 1.
+MINIMUM_FILES = 3474
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

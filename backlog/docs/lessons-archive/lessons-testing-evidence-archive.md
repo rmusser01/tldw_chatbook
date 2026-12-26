@@ -28383,3 +28383,54 @@ on an unlinked profile. Moving the timer into the burst reproduced both
 failures locally. Wait for the real first poll to finish before seeding
 the transcript. Its activity flag is absent before the first poll, so a
 missing flag cannot establish completion.
+
+## A Review-time read of live SQLite touches `-shm` and invalidates the reviewed restore plan (TASK-34100.16.1.3, 2026-12-03)
+
+**Incident.** Review restore gained a credential pass for Replace that captures
+the credential-bearing originals under a native maintenance session, as Create
+backup does. Its first form called `MaintenanceSession._discover_capture_inventory`
+with the default live discovery reads. Those open live WAL databases read-only,
+which creates or touches their `-shm`/`-wal` sidecars. A `restore_plan`
+fingerprint observes those paths (and classifies a `sqlite.transient` row as
+retire or preserve by whether the sidecar exists), so the next Confirm failed
+`target_changed`, and re-planning moved rows between `retire` and `preserve`.
+The in-process service test passed; a scratch probe that diffed
+`restore_plan._observed` before and after the pass named the three `-shm`
+files, and the real f9 workflow test refused Review with `target_changed`.
+
+**What to do.** A read that runs between Review and Confirm must not open live
+SQLite: pass `private_sqlite=True` (bounded private copies, the existing
+`_DiscoveryScope` mode) and re-plan with the same choices afterwards, refusing a
+plan that changed in anything but its fingerprint. To check, diff
+`_observed(path)` for every `_paths(plan)` entry before and after the new step.
+
+## A Review-time copy of a later check drifts on inputs fresh-profile fixtures never have (TASK-34100.16.1.3 review r1, 2026-12-03)
+
+**Incident.** Replace's Review gained a credential pass that predicts the
+codes the safety copy reports after its journal. The safety copy rejected any
+acknowledged set that was not exactly equal (until TASK-48348, 2026-12-23), so the two have to agree. Review
+rebuilt the safety copy's list of originals from the plan by hand and left
+out one input: the target folders a Replace keeps in place. Files beneath
+those folders lost their folder-relative metadata, and two metadata-dependent
+branches of the credential pass changed their answer: a legacy retrieval
+definition read as unsupported, and a skills `trust/` file lost its
+disclosure. Every test passed, and so did the live run, because a fresh
+profile has no file inside such a folder. A reviewer's probe with one
+`rag_profiles/custom_profiles.json` reproduced `recovery_required`.
+
+**What to do.** When one stage predicts another, call the later stage's own
+selection function and feed it the earlier stage's inputs (here
+`replacement._rollback_original_selection`). Do not re-derive the selection
+by reading it. Then test the prediction on a profile that holds data in every
+kind of input the selection distinguishes. The check that proves the
+prediction is end to end: acknowledge exactly what was predicted and require
+the later stage to pass. That is stronger than comparing two lists you built
+yourself.
+
+## An assertion behind an inherited red never ran (TASK-34100.16.1.3 review r2, 2026-12-03)
+
+The branch changed what `test_backup_restore_end_to_end.py[encrypted_credentials]` asserts about the credential material. That node is red on dev (ad28584637) at an earlier `db.agent_runs` preview assertion, so the changed assertions never ran: two review rounds recorded them only as "not executed here". Running the node once with just that earlier assertion disabled locally, and the line restored with an Edit afterwards, ran them: the node passed in 95.6 s, and the flow's own count of observed captures proved the changed block executed. When an assertion you change sits behind an inherited red, disable only that red for one local run, check that your block executed, record the run as such, and file the inherited red (here TASK-34100.16.1.11).
+
+## A single full-directory run filled the disk (TASK-34100.16.1.3 review r2, 2026-12-03 and 2026-12-10)
+
+One `Tests/Backup_Recovery` run (388 files, `-n 4`) died on 2026-12-03 at "No space left on device" with no summary, on a disk shared with other sessions. On 2026-12-10 the rerun had written 4.3 GB of basetemp by 10%. Restarted with `-o tmp_path_retention_policy=failed`, which makes pytest delete each passing test's `tmp_path` as soon as the test ends, it peaked at about 0.6 GB and finished (2 h 45 m). Module- and session-scoped `tmp_path_factory` directories are not deleted this way. Caveat: a later `-n 4` run of 74 files with the same option had one worker's basetemp turn "Operation not permitted", and every later `tmp_path` on that worker errored (170 errors). Rerunning those ids cleared them, so read a wall of `E` on one worker as one cascade, not 170 failures.

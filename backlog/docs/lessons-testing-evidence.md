@@ -24,6 +24,8 @@
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
+- **A read between Review and Confirm must not open live SQLite (TASK-34100.16.1.3).** It touches `-shm`/`-wal` files, and the reviewed restore plan then fails as `target_changed`. Pass `private_sqlite=True`, and compare `restore_plan._observed` before and after the new step.
+- **When one stage predicts a later one, call the later stage's own selection code (TASK-34100.16.1.3).** A hand-made copy missed an input that fresh-profile fixtures never have. Prove it end to end: acknowledge exactly what was predicted and require the later stage to pass, on a profile that holds every kind of input.
 
 ## UI, Layout & State Evidence
 
@@ -48,6 +50,8 @@
   - Inside `run_test`, Textual redirects `sys.stdout`; write emergency diagnostics to fd 1 (`os.write(1, ...)`).
   - A timeout stack dump on an awaited `Event` hides the hung owner; dump every non-idle task's await chain (following `asend` via `frame.f_locals['self'].gen`).
   - Record failing line numbers (`traceback.extract_tb`) when `sys.monitoring` swallows bare `AssertionError`.
+- **An assertion you change behind an inherited red never runs (TASK-34100.16.1.3).** Disable only the earlier red for one local run, check that your block executed, and record the run as such.
+- **Run big directories with `-o tmp_path_retention_policy=failed` (TASK-34100.16.1.3).** Passing tests' temp folders filled the shared disk. Read a wall of `E` on one xdist worker as one cascade, not as many failures.
 
 ## Static Censuses, Benchmarks & Assertions
 
