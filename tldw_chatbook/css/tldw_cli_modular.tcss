@@ -8280,6 +8280,9 @@ ConsoleWorkspaceFilesModal.-short #console-workspace-files-actions Button {
 /* ===== MODULE: features/_console_side_chat.tcss ===== */
 
 
+/* ===== MODULE: features/_research_radar.tcss ===== */
+
+
 /* ===== MODULE: features/_console_panels.tcss ===== */
 
 

@@ -2073,6 +2073,19 @@ ALLOWLIST: dict[tuple[str, str, str], tuple[str, str]] = {
         NO_STORE_HANDLE, "a source validator: identity checks on objects in memory, no store read (UI/Console_Modules/workspace.py _read_owned_workspace_availability.current)"),
     ("UI/Console_Modules/workspace.py", "ConsoleWorkspaceController._read_owned_workspace_availability", "read_captured_availability"): (
         RETIRES_OWN_HANDLE, "read_captured_availability reads under operation_owned_connection and core_operation (UI/Console_Modules/workspace.py _read_owned_workspace_availability)"),
+    # Research Radar.
+    ("Subscriptions/radar_collection.py", "collect", "_load"): (
+        OTHER_STORE_OUT_OF_SCOPE, "uses the Subscriptions DB, and run_db_off_loop closes that DB's worker connection after the call (Subscriptions/db_offload.py run_and_close)"),
+    ("Subscriptions/radar_collection.py", "collect.request", "RadarStore(db).authorized"): (
+        OTHER_STORE_OUT_OF_SCOPE, "uses the Subscriptions DB, and run_db_off_loop closes that DB's worker connection after the call (Subscriptions/db_offload.py run_and_close)"),
+    ("Subscriptions/radar_collection.py", "collect", "_commit"): (
+        OTHER_STORE_OUT_OF_SCOPE, "uses the Subscriptions DB, and run_db_off_loop closes that DB's worker connection after the call (Subscriptions/db_offload.py run_and_close)"),
+    ("UI/Watchlists_Modules/radar_dialog.py", "RadarDialog._write", "RadarStore(db).edit"): (
+        OTHER_STORE_OUT_OF_SCOPE, "uses the Subscriptions DB, and run_db_off_loop closes that DB's worker connection after the call (Subscriptions/db_offload.py run_and_close)"),
+    ("UI/Watchlists_Modules/radar_dialog.py", "RadarDialog._write", "radar.save_watch"): (
+        OTHER_STORE_OUT_OF_SCOPE, "uses the Subscriptions DB, and run_db_off_loop closes that DB's worker connection after the call (Subscriptions/db_offload.py run_and_close)"),
+    ("Subscriptions/radar_review.py", "ReviewSession.compare", "retrieve"): (
+        NO_STORE_HANDLE, "ranks paper and excerpt text already in memory, no store read (Subscriptions/radar_review.py retrieve)"),
 }
 
 

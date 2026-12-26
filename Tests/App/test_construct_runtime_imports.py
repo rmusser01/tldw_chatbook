@@ -73,6 +73,14 @@ import pytest
 #: warm profile. Adding a row is the reviewed decision this guard forces.
 ALLOWED_CONSTRUCT_IMPORTS: frozenset[str] = frozenset(
     {
+        # Opening the profile's ChaChaNotes database needs all four on every
+        # start: the installed migration history and the schema text it is
+        # compared with, and the chat-capture and purged-note guards on each
+        # connection. They import the standard library and path helpers only.
+        "tldw_chatbook.DB.chachanotes_chat_capture",
+        "tldw_chatbook.DB.chachanotes_history",
+        "tldw_chatbook.DB.recovery_core_schema",
+        "tldw_chatbook.Notes.notes_purge_restore",
         # ConsoleRuntime.__init__ reads the Canvas kill switch through it, to
         # latch a disabled Canvas for this run.
         "tldw_chatbook.Canvas.config_policy",

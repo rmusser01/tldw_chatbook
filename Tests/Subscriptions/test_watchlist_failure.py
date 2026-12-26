@@ -21,9 +21,13 @@ from tldw_chatbook.Subscriptions.watchlist_failure import (
     InvalidFeedError,
     WatchlistFailureCategory,
     classify_watchlist_failure,
+    sanitize_watchlist_failure_stats,
 )
 from tldw_chatbook.Utils.egress import EgressBlockedError, EgressFetchError
 
+
+# Local source checks read configuration through the admitted test profile.
+pytestmark = pytest.mark.bootstrap_profile
 
 PRODUCT_USER_AGENT = "tldw-chatbook/1.0 (+https://github.com/tldw/chatbook)"
 
@@ -1377,3 +1381,22 @@ async def test_mixed_category_url_list_failure_is_generic_and_order_independent(
         )
         public = json.dumps(completed, default=str)
         assert all(canary not in public for canary in canaries.values())
+
+
+def test_failed_radar_run_retains_only_known_providers_and_validated_coverage():
+    valid = {"start": "2026-12-01", "end": "2026-12-08", "state": "rate_limited"}
+    secret = "private-query-canary"
+    stats, _ = sanitize_watchlist_failure_stats(
+        {
+            "radar": {
+                "arxiv": valid,
+                "openalex": {**valid, "state": secret},
+                secret: valid,
+            },
+            "next_check": secret,
+            "query": secret,
+        }
+    )
+    assert secret not in json.dumps(stats)
+    assert list(stats["radar"]) == ["arxiv"]
+    assert stats["radar"]["arxiv"]["state"] == "rate_limited"

@@ -63,6 +63,7 @@ from tldw_chatbook.Backup_Recovery.participants import (
 )
 
 from .private_sqlite import connect_private_sqlite
+from .subscriptions_radar_schema import delete_subscription_rows, install_radar_schema
 from .base_db import BaseDB
 from .subscriptions_provenance import (
     _sanitize_provenance_url,
@@ -95,7 +96,7 @@ if TYPE_CHECKING:
     )
 
 
-_CURRENT_SCHEMA_VERSION = 4
+_CURRENT_SCHEMA_VERSION = 11
 _AGENT_NAME_ORDER_PREFIX_CHARS = 96
 
 INTERRUPTED_RUN_ERROR = "Interrupted: the application stopped before this run finished."
@@ -723,7 +724,8 @@ class SubscriptionsDB(BaseDB):
                     for row in conn.execute("SELECT version FROM schema_version")
                 ]
                 # Reject future or invalid markers before any DDL or normalization.
-                recognized = bool(versions) and set(versions) <= {1, 2, 3, 4}
+                supported = range(1, _CURRENT_SCHEMA_VERSION + 1)
+                recognized = bool(versions) and all(v in supported for v in versions)
                 if not recognized:
                     raise SubscriptionError(
                         f"Unsupported subscriptions schema version {versions} in "
@@ -1032,6 +1034,7 @@ class SubscriptionsDB(BaseDB):
                 ).fetchone()
             ):
                 self._migrate_from_v3_to_v4()
+            install_radar_schema(self)
 
     def _migrate_from_v3_to_v4(self) -> None:
         """Install one optional clock per Watchlist without rewriting legacy rows."""
@@ -1046,12 +1049,9 @@ class SubscriptionsDB(BaseDB):
                 "SELECT 1 FROM pragma_table_info('watchlists') "
                 "WHERE name = 'briefing_schedule_revision'"
             ).fetchone():
-                if (
-                    conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[
-                        0
-                    ]
-                    != 4
-                ):
+                if conn.execute("SELECT MAX(version) FROM schema_version").fetchone()[
+                    0
+                ] not in range(4, _CURRENT_SCHEMA_VERSION + 1):
                     raise SubscriptionError("Inconsistent briefing clock schema")
                 return
             for statement in split_migration_statements(
@@ -2547,8 +2547,7 @@ class SubscriptionsDB(BaseDB):
         # items_fts backfill's per-chunk commits).
         with self.transaction(immediate=True) as conn:
             cursor = conn.cursor()
-            cursor.execute("DELETE FROM subscriptions WHERE id = ?", (subscription_id,))
-            success = cursor.rowcount > 0
+            success = delete_subscription_rows(cursor, subscription_id)
 
             # Log metrics
             duration = time.time() - start_time

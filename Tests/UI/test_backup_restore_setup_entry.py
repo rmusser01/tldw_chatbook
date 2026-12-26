@@ -1330,3 +1330,48 @@ async def test_restored_profiles_needs_setup_names_owners_by_their_labels(
             assert " / " not in current and "• ui" not in text
     finally:
         service.close()
+
+
+@pytest.mark.asyncio
+async def test_restored_subscriptions_have_separate_generation_review(tmp_path, monkeypatch):
+    import asyncio
+    from textual.widgets import Button
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    pending = ["db.subscriptions", "config"]
+    service = RecoveryService(tmp_path / "control")
+    monkeypatch.setattr(service, "profiles", lambda: ())
+    monkeypatch.setattr(
+        service,
+        "current_requirements",
+        lambda: dict(
+            config="profile",
+            operation_id="restore",
+            generation="reviewed",
+            required_owners=("db.subscriptions", "config"),
+            pending_owners=tuple(pending),
+            requirements_checked=True,
+            needs_setup=True,
+            status="requirements_checked",
+        ),
+    )
+
+    def approve(generation):
+        assert generation == "reviewed"
+        pending.remove("db.subscriptions")
+
+    monkeypatch.setattr(service, "approve_subscriptions", approve)
+    app = _harness(service)
+    try:
+        async with app.run_test(size=(100, 36)) as pilot:
+            await pilot.click("#backup-open-profiles")
+            async with asyncio.timeout(10):
+                while not app.screen.query("#backup-approve-subscriptions"):
+                    await pilot.pause(0.02)
+                assert "paid" in _text(app.screen, "#backup-subscriptions-review")
+                app.screen.query_one("#backup-approve-subscriptions", Button).press()
+                while app.screen.query("#backup-approve-subscriptions"):
+                    await pilot.pause(0.02)
+            assert pending == ["config"]
+    finally:
+        service.close()

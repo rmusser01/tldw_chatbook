@@ -448,6 +448,8 @@ class LocalWatchlistsService:
         db_factory: Callable[[], SubscriptionsDB],
         notification_dispatcher: Any | None = None,
         notify: Callable[..., Any] | None = None,
+        radar_policy: Any | None = None,
+        radar_owner: Callable[[], bool] | None = None,
         run_executor: Callable[[Mapping[str, Any]], Any] | None = None,
         filter_service: WatchlistFilterService | None = None,
         content_alert_service: WatchlistContentAlertService | None = None,
@@ -461,6 +463,8 @@ class LocalWatchlistsService:
         self._db_lock = threading.Lock()
         self.notification_dispatcher = notification_dispatcher
         self.notify = notify
+        self.radar_policy = radar_policy
+        self.radar_owner = radar_owner
         self.run_executor = run_executor
         if filter_service is not None:
             self.filter_service = filter_service
@@ -1406,6 +1410,42 @@ class LocalWatchlistsService:
         await run_db_off_loop(db, self._mark_run_started, db, int(run_id))
         start_time = time.time()
         try:
+            if str(subscription.get("source") or "").startswith("radar:"):
+                from .radar_collection import collect, record_denied
+
+                scrub_failures = True
+                try:
+                    stats, status = await collect(self, db, source_id, int(run_id))
+                except PermissionError:
+                    stats, status = {"items_ingested": 0, "incomplete": True}, "failed"
+                    if self._db_instance is db:
+                        await run_db_off_loop(
+                            db,
+                            record_denied,
+                            db,
+                            source_id,
+                            int(subscription["check_frequency"]),
+                        )
+                except Exception:
+                    if self._db_instance is db:
+                        raise
+                if self._db_instance is not db:
+                    # A replacement DB may have an unrelated run with this ID.
+                    await run_db_off_loop(
+                        db,
+                        db.transition_watchlist_run,
+                        int(run_id),
+                        status="failed",
+                        finished_at=self._utc_now(),
+                    )
+                    return {**current, "status": "failed", "stats": {}}
+                return await self.record_run_result(
+                    run_id,
+                    status=status,
+                    stats=stats,
+                    evaluate_alerts=bool(stats["items_ingested"])
+                    or not stats["incomplete"],
+                )
             result = await self._execute_subscription(subscription, db)
             raw_items = list(result.get("items") or [])
             stats = dict(result.get("stats") or {})
@@ -2186,6 +2226,8 @@ class LocalWatchlistsService:
         from .monitoring_engine import FeedMonitor, URLMonitor
 
         subscription_config = self._subscription_execution_config(subscription)
+        if str(subscription_config.get("source") or "").startswith("radar:"):
+            raise ValueError("Academic collection requires the Research Radar executor")
         source_type = str(subscription_config.get("type") or "").strip()
         # `None` for the feed and API arms on the ordinary path, which have
         # no dispositions at all (spec §4) -- distinguished from `[]`, which

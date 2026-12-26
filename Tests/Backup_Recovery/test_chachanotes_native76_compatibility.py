@@ -181,8 +181,8 @@ def test_native76_staged_failure_rolls_back_stamp_and_receipts(
     calls = []
     cancel = Event()
 
-    def check(connection, owner, policy, restrictions):
-        result = original(connection, owner, policy, restrictions)
+    def check(connection, owner, policy, restrictions, **options):
+        result = original(connection, owner, policy, restrictions, **options)
         calls.append(result)
         if len(calls) == 2:
             assert result == ((), 77)
@@ -265,8 +265,9 @@ def test_subscription_native_catalog_retains_exact_embedded_stamps(
     # ADR-207 (cd65558bc9): the shared file's Subscriptions side migrates v2 to
     # v3, which restamps it and recreates its timestamp trigger with the same
     # text, so only the trigger's dump position moves. ADR-407 then adds the v4
-    # Watchlist clock columns in place (TASK-47812): the stamp ends at 4 and the
-    # watchlists DDL becomes the admitted clock DDL. The embedded ChaChaNotes
+    # Watchlist clock columns in place (TASK-47812), so the watchlists DDL
+    # becomes the admitted clock DDL. ADR-433 adds only radar_* tables and
+    # indexes, and the stamp ends at 11. The embedded ChaChaNotes
     # stamp and every other line are unchanged, in order.
     trigger = next(
         line
@@ -281,14 +282,21 @@ def test_subscription_native_catalog_retains_exact_embedded_stamps(
         if line == watchlists
         else line.replace(
             'INSERT INTO "schema_version" VALUES(2);',
-            'INSERT INTO "schema_version" VALUES(4);',
+            'INSERT INTO "schema_version" VALUES(11);',
         )
         for line in before
         if line != trigger
     )
     after = _dump(path)
     assert after.count(trigger) == 1
-    assert tuple(line for line in after if line != trigger) == stamped
+    added = ("CREATE TABLE radar_", "CREATE INDEX idx_radar_")
+    assert any(line.startswith(added) for line in after)
+    assert (
+        tuple(
+            line for line in after if line != trigger and not line.startswith(added)
+        )
+        == stamped
+    )
     with closing(sqlite3.connect(path)) as connection:
         connection.execute("UPDATE db_schema_version SET version=75")
         connection.commit()
@@ -325,9 +333,11 @@ def test_shipped76_staged_failure_rolls_back_checkpoint_rebuild(
                 return sqlite3.SQLITE_DENY
         return original_authorize(self, action, first, second, database, trigger)
 
-    def check(connection, owner, policy, restrictions):
+    def check(connection, owner, policy, restrictions, **options):
         scopes.append(restrictions)
-        result = original_check(connection, owner, policy, restrictions)
+        result = original_check(
+            connection, owner, policy, restrictions, **options
+        )
         if result == ((), 77):
             assert not restrictions.shipped_checkpoint_migration
             assert connection.execute(

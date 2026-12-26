@@ -16,7 +16,7 @@ from textual.widget import Widget
 from textual.widgets import Static
 
 from .pane_grip import RegionToggled, WatchlistsPaneGrip
-from .region_layout import Region, RegionLayout
+from .region_layout import Region, RegionLayout, needs_compact_reader
 
 __all__ = [
     "REGION_TITLES",
@@ -45,6 +45,7 @@ _MANAGEMENT_GRIP_REGIONS: tuple[Region, ...] = (
     Region.RIGHT_RAIL,
 )
 _EXPANDED_SIDE_PANE_CLASS = "watchlists-has-expanded-side-pane"
+_COMPACT_READER_CLASS = "watchlists-compact-reader"
 
 
 class RegionLayoutApplyFailed(Message):
@@ -316,6 +317,14 @@ class WatchlistsWorkbench(Vertical):
             any(not layout.is_collapsed(region) for region in side_regions),
             _EXPANDED_SIDE_PANE_CLASS,
         )
+        self.set_class(
+            needs_compact_reader(layout, width=self.size.width, read_mode=read_mode),
+            _COMPACT_READER_CLASS,
+        )
+
+    def on_resize(self) -> None:
+        # The same panes can stay open while the width crosses the threshold.
+        self._sync_expanded_side_pane_class()
 
     def _body(self) -> Horizontal | None:
         try:

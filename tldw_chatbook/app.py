@@ -3323,6 +3323,7 @@ class TldwCli(
             briefing_db=self.subscriptions_db,
         )
         self.watchlists_operation_coordinator.bind_running_loop()
+        self.set_interval(60, self._tick_radar_analysis)
         self._wire_watchlists_command_service()
         self._bind_tts_service()
         self._start_backup_maintenance_monitor()

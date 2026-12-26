@@ -1307,6 +1307,46 @@ class _Restrictions:
                 )
                 if allowed:
                     return sqlite3.SQLITE_OK
+            # ADR-433. Only the shipped additive relations and their implicit
+            # primary/unique indexes, during installed Subscriptions migrations.
+            if (
+                self.migration_owner == "db.subscriptions"
+                and source is None
+                and database == "main"
+            ):
+                radar_tables = {
+                    "radar_profiles",
+                    "radar_progress",
+                    "radar_works",
+                    "radar_aliases",
+                    "radar_observations",
+                    "radar_conflicts",
+                    "radar_events",
+                    "radar_analysis_settings",
+                    "radar_jobs",
+                    "radar_usage",
+                    "radar_days",
+                    "radar_pairs",
+                    "radar_evidence",
+                    "radar_passages",
+                    "radar_choices",
+                }
+                if (
+                    action == sqlite3.SQLITE_CREATE_TABLE
+                    and first in radar_tables
+                    or action == sqlite3.SQLITE_CREATE_INDEX
+                    and second in radar_tables
+                    and (
+                        first == f"sqlite_autoindex_{second}_1"
+                        or first.startswith("idx_radar_")
+                    )
+                    or action == sqlite3.SQLITE_REINDEX
+                    and first.startswith("idx_radar_")
+                    or action == sqlite3.SQLITE_UPDATE
+                    and first == "sqlite_master"
+                    and second in {"type", "name", "tbl_name", "rootpage", "sql"}
+                ):
+                    return sqlite3.SQLITE_OK
             # ADR-207: installed provenance steps only. The candidate SQL was
             # matched to a complete historical catalog before this gate opens.
             if self.migration_owner in {
@@ -2096,11 +2136,21 @@ def _version(connection, owner_id):
     return rows[0][0] if len(rows) == 1 else None
 
 
-def _check_details(connection, owner, policy, restrictions):
+def _check_details(connection, owner, policy, restrictions, *, scan=True):
+    """Check one candidate's catalog, stamps and data.
+
+    ``scan=False`` leaves out the two whole-database pragmas. Their steps grow
+    with the data, so a chain of migrations scans its source and its result
+    (again after an embedded ChaChaNotes merge), not each step between. Each
+    scan has its own step budget; the deadline still covers the whole
+    validation (TASK-48216).
+    """
     from .mobile_preview_budget import current, integrity_cost, reserve
 
     if restrictions.expired():
         raise ValueError("sqlite_resource_limit")
+    if scan:
+        restrictions.steps = 0
     actual = (
         _catalog(connection, _schemas=policy.schema_sql)
         if current() is not None
@@ -2136,9 +2186,10 @@ def _check_details(connection, owner, policy, restrictions):
             reserve(128 + 32 * (len(metadata) + len(stats)))
         if actual_metadata != _statistics_metadata(metadata, stats):
             return ("unsupported_schema",), None, None
-        integrity_cost(connection, actual)
-        if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
-            return ("invalid_domain_reference",), None, None
+        if scan:
+            integrity_cost(connection, actual)
+            if connection.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                return ("invalid_domain_reference",), None, None
         payload_issues = _canvas_payload_issues(connection, restrictions)
         if payload_issues:
             return payload_issues, None, None
@@ -2148,7 +2199,7 @@ def _check_details(connection, owner, policy, restrictions):
             issues = personal_collection_issues(connection, restrictions.expired)
             if issues:
                 return issues, None, None
-        if connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+        if scan and connection.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
             return ("invalid_sqlite_integrity",), None, None
         if owner.owner_id == "db.subscriptions" and any(
             row[1] == "db_schema_version" for row in actual
@@ -2177,8 +2228,10 @@ def _check_details(connection, owner, policy, restrictions):
         return (), version, (actual, actual_metadata)
 
 
-def _check(connection, owner, policy, restrictions):
-    issues, version, _ = _check_details(connection, owner, policy, restrictions)
+def _check(connection, owner, policy, restrictions, *, scan=True):
+    issues, version, _ = _check_details(
+        connection, owner, policy, restrictions, scan=scan
+    )
     return issues, version
 
 
@@ -2392,7 +2445,9 @@ def _validate_candidate(
                     if installed.owner_id == "db.subscriptions":
                         # Recheck both stamps while this transaction owns the writer.
                         restrictions.migrating = False
-                        issues, current = _check(connection, installed, policy, restrictions)
+                        issues, current = _check(
+                            connection, installed, policy, restrictions, scan=False
+                        )
                         if issues or version != current or _shared_chachanotes_source(connection) != embedded:
                             return (issues or ("unsupported_schema_migration",), None)
                         restrictions.migrating = True
@@ -2602,7 +2657,11 @@ def _validate_candidate(
                                 restrictions.product_files_migration = False
                         restrictions.migrating = False
                         issues, version = _check(
-                            connection, installed, policy, restrictions
+                            connection,
+                            installed,
+                            policy,
+                            restrictions,
+                            scan=expected == max(policy.versions),
                         )
                         if issues or version != expected:
                             return (issues or ("unsupported_schema_migration",), None)

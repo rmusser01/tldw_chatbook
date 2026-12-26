@@ -2534,44 +2534,15 @@ class ServiceWiringMixin(
 
     def _wire_watchlists_and_notifications_services(self) -> None:
         """Initialize source-aware watchlists and local notification services."""
-        # task-15463: ONE SubscriptionsDB for this whole wiring. `db_factory`
-        # used to be `lambda: SubscriptionsDB(...)`, and `LocalWatchlistsService.
-        # _db()` called it on every service method -- so nearly every watchlists
-        # read rebuilt the database object, paying a ~52-statement schema
-        # `executescript` plus migration probes each time (3.4 ms against
-        # 0.04 ms on a held instance; 35 ms for the first build; five-plus per
-        # screen refresh). The same instance is handed to the projections, the
-        # scheduled-check handler and the bundle service below, which already
-        # shared one eager instance among themselves.
-        #
-        # Safe to share across threads: `SubscriptionsDB` connections are
-        # thread-local (`DB/Subscriptions_DB.py`'s `conn` property), so each
-        # `asyncio.to_thread` worker that touches this instance opens its own
-        # connection to the same file. `db_factory` stays a callable because it
-        # is the injectable seam tests repoint (`Tests/UI/
-        # test_watchlists_inspector.py`).
+        # TASK-15463. Share a single owner across services, FTS backfill and
+        # scheduler workers. Its connections are thread-local. Rebuilding the
+        # owner per read repeated schema work and raced the live FTS worker.
         subscriptions_db = SubscriptionsDB(
             get_subscriptions_db_path(), CLI_APP_CLIENT_ID
         )
-        # Held on the app so the FTS-backfill worker can reuse it instead of
-        # constructing a second one -- see `_backfill_subscription_items_fts`,
-        # where a concurrent second `_initialize_schema` was measured
-        # poisoning a live connection's schema view.
         self.subscriptions_db = subscriptions_db
-        # task-19561, Qodo review of PR #1972: the startup reconcile sweep runs
-        # as a deferred startup task, i.e. AFTER `on_mount` has already started
-        # the scheduler worker -- and the scheduler ticks immediately, so a due
-        # watchlist check can have launched a real `queued`/`running` row by the
-        # time the sweep looks. Unscoped, the sweep failed that live row as
-        # "interrupted".
-        #
-        # The boundary is captured HERE, in `__init__`'s wiring, rather than
-        # moved earlier in `on_mount`, precisely so that no future edit to
-        # `on_mount`'s ordering can reintroduce the race: at this point there is
-        # no event loop at all, so nothing in this process can yet have inserted
-        # into these tables. Everything this process later creates gets a
-        # strictly higher AUTOINCREMENT id and is therefore out of the sweep's
-        # reach by construction. See `Subscriptions/startup_reconcile.py`.
+        # TASK-19561. Capture before the scheduler starts. Its first tick may
+        # already own a run when deferred reconciliation starts on mount.
         from tldw_chatbook.Subscriptions.startup_reconcile import (
             capture_prior_process_boundary,
         )
@@ -2579,8 +2550,14 @@ class ServiceWiringMixin(
         self._subscriptions_prior_process_boundary = capture_prior_process_boundary(
             subscriptions_db
         )
+        radar_policy = self.service_policy_enforcer
         self.local_watchlists_service = LocalWatchlistsService(
-            db_factory=lambda: subscriptions_db
+            radar_policy=radar_policy,
+            radar_owner=lambda: (
+                self.subscriptions_db is subscriptions_db
+                and self.service_policy_enforcer is radar_policy
+            ),
+            db_factory=lambda: subscriptions_db,
         )
         try:
             self.server_watchlists_service = ServerWatchlistsService.from_config(
@@ -2684,6 +2661,7 @@ class ServiceWiringMixin(
             watchlist_handler = WatchlistCheckHandler(
                 subscriptions_db=subscriptions_db,
                 shadow_mode=watchlist_checks_shadow,
+                watchlists_service=self.local_watchlists_service,
             )
 
         briefing_handler = None
@@ -3502,6 +3480,27 @@ class ServiceWiringMixin(
         refresh = getattr(screen, "refresh_notes_sync_runtime", None)
         if callable(refresh):
             self.call_after_refresh(refresh)
+
+    def _tick_radar_analysis(self) -> None:
+        """Drain one authorized job without cancelling an active provider call."""
+        worker = getattr(self, "_radar_analysis_worker", None)
+        if getattr(self, "_shutting_down", False) or (
+            worker is not None and not worker.is_finished
+        ):
+            return
+        from .Subscriptions.radar_analysis import AnalysisQueue
+
+        db, policy = self.subscriptions_db, self.service_policy_enforcer
+        queue = AnalysisQueue(
+            db,
+            policy=policy,
+            owner=lambda: (
+                self.subscriptions_db is db and self.service_policy_enforcer is policy
+            ),
+        )
+        self._radar_analysis_worker = self.run_worker(
+            queue.step(), group="radar-analysis", exclusive=True, exit_on_error=False
+        )
 
     def _wire_watchlists_command_service(self) -> None:
         """Share one Console/UI Watchlists command facade over app owners."""

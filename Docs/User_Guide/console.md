@@ -1694,7 +1694,8 @@ already going stops at its next step ("Stopped by the emergency stop"),
 keeping what it had saved. Automatic turns wait too: prompts queued behind a
 running turn stay queued (the queue shows **Emergency stop**) and drain by
 themselves once you clear the stop, and a follow-up turn for finished
-sub-agent results waits and is delivered after Clear. A goal starts no new
+sub-agent results waits and is delivered after Clear. Research Radar's paper
+analysis waits and is not charged. A goal starts no new
 iteration (none is charged) and pauses as `iteration_emergency_stop`; a
 workflow finishes the task it is running, then pauses before its next step,
 and planning, approving or repairing one is refused with the stop's message.

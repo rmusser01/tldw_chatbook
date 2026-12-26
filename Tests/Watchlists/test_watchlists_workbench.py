@@ -26,6 +26,7 @@ from tldw_chatbook.UI.Watchlists_Modules.pane_grip import (
 from tldw_chatbook.UI.Watchlists_Modules.region_layout import (
     Region,
     RegionLayout,
+    ResponsivePriorityLease,
     resolve_effective_layout,
 )
 from tldw_chatbook.UI.Watchlists_Modules.watchlists_workbench import (
@@ -73,7 +74,13 @@ class _BoundaryGeometryApp(App[None]):
 
     CSS_PATH = _REAL_CSS_PATH
 
-    def __init__(self, width: int, *, read_mode: bool) -> None:
+    def __init__(
+        self,
+        width: int,
+        *,
+        read_mode: bool,
+        priority_target: Region | None = None,
+    ) -> None:
         super().__init__()
         self.read_mode = read_mode
         self.layout = resolve_effective_layout(
@@ -81,7 +88,7 @@ class _BoundaryGeometryApp(App[None]):
             width=width,
             read_mode=read_mode,
             article_focus=False,
-            priority_target=None,
+            priority_target=priority_target,
         )
 
     def compose(self) -> ComposeResult:
@@ -155,6 +162,39 @@ async def test_read_real_bundle_fills_wide_body_exactly(
                 "wl-region-right_rail": 34,
             },
         )
+
+
+@pytest.mark.asyncio
+async def test_only_a_deliberate_narrow_items_open_compacts_the_reader() -> None:
+    app = _BoundaryGeometryApp(80, read_mode=True, priority_target=Region.ITEMS)
+
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        reader = app.query_one("#wl-region-content")
+        assert reader.styles.min_width.value == 20
+        # Both panes and all three grips stay on screen.
+        assert reader.region.width >= 20
+        assert app.query_one("#wl-grip-right_rail").region.right == 80
+        # The same panes stay open here, but the reader fits again.
+        await pilot.resize_terminal(120, 24)
+        await pilot.pause()
+        assert reader.styles.min_width.value == 44
+
+
+@pytest.mark.parametrize(("opened_at", "stays_open"), [(80, True), (180, False)])
+def test_items_opened_on_a_wide_screen_never_squeeze_the_reader(opened_at, stays_open):
+    lease = ResponsivePriorityLease.opened(
+        Region.ITEMS, read_mode=True, width=opened_at
+    )
+    layout = resolve_effective_layout(
+        RegionLayout(),
+        width=80,
+        read_mode=True,
+        article_focus=False,
+        priority_target=lease.target,
+        compact_reader=lease.compact_reader,
+    )
+    assert layout.is_collapsed(Region.ITEMS) is not stays_open
 
 
 def _assert_real_bundle_geometry(

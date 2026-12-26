@@ -25,6 +25,11 @@
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
 
+- **Test read snapshots with a second SQLite connection (TASK-48083).** `SubscriptionsDB.transaction()` does not start a SQLite read transaction. Remove the row from another connection between the two reads, and assert the permission check still holds.
+- **Drive restored work through the real dispatcher (TASK-48023).** Restore a generation with pending work, run the timer and handler against recording providers, and check that nothing is sent before approval.
+- **Give each first-page comparison a fresh watch or database (TASK-48089).** A stored watch may be retrying only one provider's gap, so a preview and a saved check are not comparable.
+- **Upgrade a populated backup, not only an empty one (TASK-48216).** Migration checks that scan the whole file passed on two-row fixtures and refused a real backup with 5,000 articles. Restore thousands of rows on `dev` and on the branch, and compare the SQLite steps.
+
 ## UI, Layout & State Evidence
 
 - **Load `CSS_PATH = BUNDLED_STYLESHEET` before asserting geometry or `.display`.** Without real CSS, dimensions and visibility measure nothing.
@@ -34,6 +39,10 @@
 - **`pilot.click` aims before it settles, and `workers.wait_for_complete()` leaves layout pending (TASK-48721).** The click takes the target's top row first and pauses second, so a loaded page whose status text had just wrapped moved the buttons one row and the click hit the row above (`42 == 47` in CI). Wait for the loaded state and for no `_layout_required`, pause once, then click, and assert that `click` returned True.
 - **Do not let temp-path length leak into UI geometry tests (TASK-40318).** Short fixed labels or controlled temp dirs prevent `basetemp` length from flipping wrapping or truncation between local runs and CI.
 - **Hidden placeholders, teardown exception chains, and region widths are not visual proof (PR3496, TASK-7867).** Verify rendered text/paint and check whether a button's label actually fits its box.
+
+- **Hold a periodic refresh open across the keypress (TASK-48214).** Gate the background read with an event, press the key while it is pending, and assert the action still runs exactly once. Waiting for workers afterwards cannot recover a dropped press.
+- **Open stacked modals from their real launcher (TASK-47574).** Pushing the child dialog directly hid a `DuplicateIds` crash. Close it too, and check the parent's controls come back.
+- **Watchlists mounts Read before any section switch (TASK-47567).** When a section fails to mount, check the first worker exception; the test's services need a typed Read page and an arrival count.
 
 ## Isolation, Teardown & Diagnostics
 
@@ -53,6 +62,7 @@
 
 - **A static census that matches only literal names misses dynamic lookups and scheduled references (TASK-36953.1, TASK-1378.2, TASK-39053).** When a census row "disappears", verify the code path actually retired rather than becoming invisible to the scanner.
 - **Keep predictive checks coupled to the real oracle's ceiling and inputs (TASK-34100.5.3, PR3496).** A matching manifest hash cannot reconcile an obsolete semantic oracle, and an operation counter cannot see inside regex backtracking (TASK-38226).
+- **Count calls at the boundary a fixture actually reaches (TASK-48133).** An earlier adapter rejected the malformed row, so the spy recorded zero calls while the visible failure looked right. Pair the call count with the outcome at each boundary.
 - **Do not trust idle single-shard timings as universal lane budgets (TASK-40724, TASK-36532).** Check current CI job durations and time reclaim/cleanup cost as well as steady-state leaks (TASK-33620.15.3).
 - **Never batch fixture DDL via `with conn:` alone (TASK-40726).** Python's `sqlite3` connection context commits/rolls back DML; it does not batch implicit DDL commits.
 - **A sleeping loopback server handler is paid in full on `async with server` exit (TASK-38965).** Abort or unblock sleeping handlers before closing the test server.

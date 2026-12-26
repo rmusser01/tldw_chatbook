@@ -7,6 +7,7 @@ many-to-many: a source may belong to any number of watchlists.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from typing import Any, Literal, NamedTuple
 
@@ -215,6 +216,7 @@ class WatchlistBundleService:
                 (resolved, description, self._join_tags(tags)),
             )
             watchlist_id = int(cursor.lastrowid)
+            self._revoke_detached_radars(conn, ids)
             conn.executemany(
                 "INSERT INTO watchlist_sources (watchlist_id, subscription_id) "
                 "VALUES (?, ?)",
@@ -225,6 +227,44 @@ class WatchlistBundleService:
                 "watchlist": self._get(conn, watchlist_id),
                 "membership_count": len(ids),
             }
+
+    @staticmethod
+    def _revoke_detached_radars(
+        conn, sources: Sequence[int] | None, *, removing_from: int | None = None
+    ) -> None:
+        """Revoke on final removal and on reattachment of a pre-fix orphan.
+
+        New, unconfirmed profiles are inactive until save_watch adds the first
+        membership. They have no prior authority to revoke.
+        """
+        if sources is not None and not sources:
+            return
+        ids = conn.execute(
+            """UPDATE radar_profiles SET revision=revision+1
+               WHERE (:ids IS NULL OR source_id IN (SELECT value FROM json_each(:ids)))
+                 AND ((:wid IS NULL AND source_id IN (
+                         SELECT id FROM subscriptions WHERE is_active=1))
+                      OR source_id IN (
+                         SELECT subscription_id FROM watchlist_sources WHERE watchlist_id=:wid))
+                 AND NOT EXISTS (
+                     SELECT 1 FROM watchlist_sources
+                     WHERE subscription_id=source_id AND watchlist_id IS NOT :wid
+                 ) RETURNING source_id""",
+            {
+                "wid": removing_from,
+                "ids": json.dumps(sources) if sources is not None else None,
+            },
+        ).fetchall()
+        if ids:
+            conn.executemany("UPDATE subscriptions SET is_paused=1 WHERE id=?", ids)
+            conn.executemany(
+                "UPDATE radar_analysis_settings SET enabled=0 WHERE source_id=?", ids
+            )
+            conn.executemany(
+                """UPDATE radar_jobs SET status='cancelled',lease=NULL
+                   WHERE source_id=? AND status NOT IN ('done','unusable','failed')""",
+                ids,
+            )
 
     def update_sources(
         self,
@@ -255,6 +295,7 @@ class WatchlistBundleService:
                 }
                 if any(source_id not in found for source_id in referenced):
                     raise KeyError("source not found")
+            self._revoke_detached_radars(conn, add)
             before = conn.total_changes
             conn.executemany(
                 "INSERT OR IGNORE INTO watchlist_sources "
@@ -262,6 +303,7 @@ class WatchlistBundleService:
                 ((watchlist_id, source_id) for source_id in add),
             )
             added = conn.total_changes - before
+            self._revoke_detached_radars(conn, remove, removing_from=watchlist_id)
             before = conn.total_changes
             conn.executemany(
                 "DELETE FROM watchlist_sources "
@@ -312,7 +354,7 @@ class WatchlistBundleService:
             return self._get(conn, watchlist_id)
 
     def delete(self, watchlist_id: int) -> None:
-        """Delete a watchlist. Membership cascades; sources are untouched.
+        """Delete a watchlist, pausing any newly detached Radar sources.
 
         Args:
             watchlist_id: id of the watchlist to delete. Deleting an id
@@ -322,6 +364,7 @@ class WatchlistBundleService:
             None.
         """
         with self._db.transaction() as conn:
+            self._revoke_detached_radars(conn, None, removing_from=watchlist_id)
             conn.execute("DELETE FROM watchlists WHERE id = ?", (watchlist_id,))
 
     def list_watchlists(
@@ -417,6 +460,7 @@ class WatchlistBundleService:
                 (both columns carry a ``FOREIGN KEY`` constraint).
         """
         with self._db.transaction() as conn:
+            self._revoke_detached_radars(conn, [subscription_id])
             conn.execute(
                 "INSERT OR IGNORE INTO watchlist_sources (watchlist_id, subscription_id) "
                 "VALUES (?, ?)",
@@ -435,6 +479,9 @@ class WatchlistBundleService:
             None.
         """
         with self._db.transaction() as conn:
+            self._revoke_detached_radars(
+                conn, [subscription_id], removing_from=watchlist_id
+            )
             conn.execute(
                 "DELETE FROM watchlist_sources "
                 "WHERE watchlist_id = ? AND subscription_id = ?",

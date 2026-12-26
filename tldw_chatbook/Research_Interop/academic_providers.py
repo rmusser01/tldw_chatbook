@@ -19,6 +19,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from typing import Any, Mapping
+from urllib.parse import quote, urlsplit
 
 import httpx
 from loguru import logger
@@ -59,12 +60,43 @@ _ATOM_NAMESPACES = {
     "opensearch": "http://a9.com/-/spec/opensearch/1.1/",
 }
 
-_ARXIV_ID_RE = re.compile(r"arxiv\.org/abs/([^v/\s]+)", re.IGNORECASE)
+# Match tldw_server Research/discovery/gateway_adapters.py's entire /abs/ ID.
+_ARXIV_ID_RE = re.compile(
+    r"/abs/([0-9]{4}\.[0-9]{4,5}|[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*/[0-9]{7})(?:v[1-9][0-9]*)?",
+    re.IGNORECASE | re.ASCII,
+)
 
 
 class AcademicProviderError(Exception):
     """A provider request failed after exhausting retries (or hit a
     non-retryable HTTP error)."""
+
+
+class ProviderHTTPError(AcademicProviderError):
+    """Keep only the status and bounded Retry-After header for local scheduling."""
+
+    def __init__(self, status: int, url: str, response: Any) -> None:
+        super().__init__(f"http {status} from {url}")
+        self.status = status
+        headers = getattr(response, "headers", None) or {}
+        hint = headers.get("Retry-After") or headers.get("retry-after")
+        self.retry_after = (
+            hint
+            if isinstance(hint, str) and len(hint) <= 128 and hint.isascii()
+            else None
+        )
+
+
+class InvalidRecordError(AcademicProviderError):
+    """The provider returned invalid publication metadata."""
+
+
+class InvalidDOIError(InvalidRecordError):
+    """A dated publication cannot be identified safely."""
+
+
+class InconsistentPageError(AcademicProviderError):
+    """The server reported a different page from the one requested."""
 
 
 def _json_or_error(response: Any, provider: str) -> Any:
@@ -142,13 +174,13 @@ def _request_with_retries(
             )
             status = int(getattr(response, "status_code", 0) or 0)
             if status in _RETRYABLE_STATUS:
-                last_failure = AcademicProviderError(f"http {status} from {url}")
+                last_failure = ProviderHTTPError(status, url, response)
                 if attempt < max_retries:
                     _sleep_backoff(attempt)
                     continue
                 raise last_failure
             if status >= 400:
-                raise AcademicProviderError(f"http {status} from {url}")
+                raise ProviderHTTPError(status, url, response)
             return response
         except httpx.TransportError as exc:
             last_failure = exc
@@ -161,13 +193,58 @@ def _request_with_retries(
     raise AcademicProviderError(f"{url} failed: {last_failure}")
 
 
+def _journal_doi(entry: Any) -> str | None:
+    """Authors type this optional hint, so text that is not one DOI counts as none."""
+    from .radar import Publication
+
+    try:
+        return Publication.normalize_doi(
+            entry.findtext("{http://arxiv.org/schemas/atom}doi")
+        )
+    except ValueError:
+        return None
+
+
+def _dated_items(rows: list, build: Any, skip_invalid: bool) -> list[dict[str, Any]]:
+    """Build each record alone, so one malformed record can be named and skipped."""
+    items = []
+    for raw in rows:
+        try:
+            items.append(build(raw))
+        except (
+            AcademicProviderError,
+            AttributeError,
+            LookupError,
+            TypeError,
+            ValueError,
+        ) as exc:
+            if not skip_invalid:
+                raise InvalidRecordError("Invalid provider record") from exc
+            items.append({})  # Keeps its result slot. checked_page skips it.
+    return items
+
+
 def _arxiv_doi(entry_id: str | None) -> str | None:
-    if not entry_id:
+    if not entry_id or not entry_id.isprintable() or entry_id.strip() != entry_id:
         return None
-    match = _ARXIV_ID_RE.search(entry_id)
-    if not match:
+    try:
+        parts = urlsplit(entry_id)
+    except ValueError:
         return None
-    return f"10.48550/arxiv.{match.group(1)}"
+    if (
+        parts.scheme not in ("http", "https")
+        or parts.netloc.lower() != "arxiv.org"
+        or parts.query
+        or parts.fragment
+    ):
+        return None
+    match = _ARXIV_ID_RE.fullmatch(parts.path)
+    return f"10.48550/arxiv.{match[1].lower()}" if match else None
+
+
+def arxiv_query_term(query: str) -> str:
+    """Render the same phrase syntax for requests and preview receipts."""
+    return f'all:"{query.strip()}"' if " " in query.strip() else f"all:{query}"
 
 
 def search_arxiv(
@@ -180,6 +257,9 @@ def search_arxiv(
     client: Any = None,
     timeout: Any = DEFAULT_TIMEOUT_S,
     max_retries: int = DEFAULT_MAX_RETRIES,
+    require_total: bool = False,
+    date_window: tuple[datetime.date, datetime.date] | None = None,
+    skip_invalid: bool = False,
 ) -> dict[str, Any]:
     """Search arXiv over httpx with retry/backoff; returns the legacy runner
     shape with each item additionally carrying ``doi`` and ``source``."""
@@ -189,14 +269,14 @@ def search_arxiv(
         # sharing ANY tokens (a "retrieval augmented generation" token search
         # surfaces cognitive-augmentation and image-generation papers), while
         # a phrase match returns papers that actually use the term.
-        if " " in query.strip():
-            search_parts.append(f'all:"{query.strip()}"')
-        else:
-            search_parts.append(f"all:{query}")
+        search_parts.append(arxiv_query_term(query))
     if author:
         search_parts.append(f"au:{author}")
     if year:
         search_parts.append(f"submittedDate:{year}01010000 TO {year}12312359")
+    if date_window:
+        lower, upper = date_window
+        search_parts.append(f"submittedDate:[{lower:%Y%m%d}0000 TO {upper:%Y%m%d}2359]")
     search_query = " AND ".join(search_parts) if search_parts else "all:*"
     start = max(page - 1, 0) * results_per_page
     params = {
@@ -222,6 +302,17 @@ def search_arxiv(
             http.close()
 
     root = ET.fromstring(payload)
+    if require_total:
+        index = root.findtext("opensearch:startIndex", namespaces=_ATOM_NAMESPACES)
+        if index is not None and int(index) != start:
+            raise InconsistentPageError("Unexpected arXiv start index")
+    if (
+        require_total
+        and not (
+            root.findtext("opensearch:totalResults", namespaces=_ATOM_NAMESPACES) or ""
+        ).strip()
+    ):
+        raise AcademicProviderError("Missing arXiv result count")
     total_results = int(
         root.findtext(
             "opensearch:totalResults", default="0", namespaces=_ATOM_NAMESPACES
@@ -269,6 +360,14 @@ def search_arxiv(
                 or ""
             ).split()
         )
+        doi = _arxiv_doi(entry_id)
+        if date_window and (
+            not doi or not re.search(r"v[1-9][0-9]*$", entry_id, re.IGNORECASE)
+        ):
+            if skip_invalid:
+                items.append({})  # Keeps its result slot. checked_page skips it.
+                continue
+            raise InvalidRecordError("Expected a versioned arXiv record")
         items.append(
             {
                 "id": entry_id or None,
@@ -277,7 +376,8 @@ def search_arxiv(
                 "published_date": published or None,
                 "abstract": abstract or None,
                 "pdf_url": pdf_url,
-                "doi": _arxiv_doi(entry_id),
+                "doi": doi,
+                "journal_doi": _journal_doi(entry),
                 "url": entry_id or pdf_url,
                 "source": "arxiv",
             }
@@ -482,11 +582,24 @@ def _strip_tags(text: str | None) -> str | None:
     return " ".join(_TAG_RE.sub("", text).split()) or None
 
 
-def _clean_doi(raw: str | None) -> str | None:
-    """Normalize a DOI to its bare form (OpenAlex prefixes https://doi.org/)."""
-    if not raw:
-        return None
-    return raw.removeprefix("https://doi.org/").removeprefix("doi:") or None
+def _clean_doi(raw: str | None, *, strict: bool = False) -> str | None:
+    """Share Radar identity while preserving loose IDs for interactive search."""
+    from .radar import Publication
+
+    try:
+        return Publication.normalize_doi(raw)
+    except ValueError as exc:
+        if strict:
+            raise InvalidDOIError("Invalid publication DOI") from exc
+        return (
+            raw.removeprefix("https://doi.org/").removeprefix("doi:")
+            if isinstance(raw, str)
+            else None
+        )
+
+
+def _doi_link(doi: str | None) -> str | None:
+    return "https://doi.org/" + quote(doi, safe="/%") if doi else None
 
 
 def _invert_abstract(index: dict[str, list[int]] | None) -> str | None:
@@ -500,13 +613,92 @@ def _invert_abstract(index: dict[str, list[int]] | None) -> str | None:
     return " ".join(words[i] for i in sorted(words)) or None
 
 
+def openalex_candidates(resource: str, name: str) -> list[dict]:
+    """Resolve names strictly on the fixed OpenAlex API origin."""
+    if resource not in {"authors", "sources", "institutions"}:
+        raise ValueError("Invalid entity")
+    with httpx.Client() as client:
+        response = _request_with_retries(
+            client,
+            "GET",
+            f"{OPENALEX_API_BASE}/{resource}",
+            timeout=DEFAULT_TIMEOUT_S,
+            max_retries=0,
+            params={"search": name, "per-page": 10},
+        )
+        return _json_or_error(response, "openalex")["results"]
+
+
+def _validate_openalex_record(raw: dict) -> None:
+    """Check fields that normalization would otherwise coerce or discard."""
+    year = raw.get("publication_year")
+    retracted = raw.get("is_retracted")
+    index = raw.get("abstract_inverted_index")
+    if (
+        year is not None
+        and type(year) is not int
+        or retracted is not None
+        and type(retracted) is not bool
+        or index is not None
+        and (
+            not isinstance(index, dict)
+            or any(
+                not isinstance(positions, list)
+                or any(type(n) is not int for n in positions)
+                for positions in index.values()
+            )
+        )
+    ):
+        raise AcademicProviderError("Invalid OpenAlex metadata")
+    for entry in raw.get("authorships") or []:
+        name = (entry.get("author") or {}).get("display_name")
+        if name is not None and not isinstance(name, str):
+            raise AcademicProviderError("Invalid OpenAlex author")
+
+
+def _openalex_metadata(raw: dict) -> dict:
+    def identifier(obj):
+        return str((obj or {}).get("id") or "").split("/")[-1]
+
+    authors = raw.get("authorships") or []
+    refs = raw.get("referenced_works")
+    return dict(
+        radar_references=list(
+            dict.fromkeys(
+                ref
+                for ref in (refs[:100] if isinstance(refs, list) else [])
+                if isinstance(ref, str)
+                and re.fullmatch(r"https://openalex\.org/W[0-9]{1,20}", ref)
+            )
+        )[:25],
+        author_ids=[identifier(a.get("author")) for a in authors],
+        affiliations=[
+            (identifier(a.get("author")), identifier(i))
+            for a in authors
+            for i in a.get("institutions") or []
+        ],
+        institution_ids=[
+            identifier(i) for a in authors for i in a.get("institutions") or []
+        ],
+        journal=identifier((raw.get("primary_location") or {}).get("source")),
+        publication_type=raw.get("type"),
+        retracted=raw.get("is_retracted") is True,
+        updated=raw.get("updated_date"),
+    )
+
+
 def search_openalex(
     query: str,
     *,
     results_per_page: int = 5,
+    page: int = 1,
+    identity_filters: dict[str, str] | None = None,
     client: Any = None,
     timeout: Any = DEFAULT_TIMEOUT_S,
     max_retries: int = DEFAULT_MAX_RETRIES,
+    require_total: bool = False,
+    date_window: tuple[datetime.date, datetime.date] | None = None,
+    skip_invalid: bool = False,
 ) -> dict[str, Any]:
     """Search OpenAlex works (task-16792; server catalog parity).
 
@@ -527,8 +719,21 @@ def search_openalex(
     params = {
         "search": query,
         "per-page": max(1, results_per_page),
-        "page": 1,
+        "page": page,
     }
+    if date_window:
+        lower, upper = date_window
+        params["filter"] = f"from_publication_date:{lower},to_publication_date:{upper}"
+    if identity_filters:
+        params["filter"] = ",".join(
+            filter(
+                None,
+                [
+                    params.get("filter"),
+                    *(f"{k}:{v}" for k, v in identity_filters.items()),
+                ],
+            )
+        )
     if client is not None:
         response = _request_with_retries(
             client,
@@ -551,33 +756,51 @@ def search_openalex(
             )
             data = _json_or_error(response, "openalex")
 
-    items: list[dict[str, Any]] = []
-    for raw in data.get("results") or []:
-        if not isinstance(raw, dict):
-            continue
-        location = raw.get("primary_location") or {}
-        doi = _clean_doi(raw.get("doi"))
-        items.append(
-            {
-                "id": raw.get("id"),
-                "doi": doi,
-                "title": raw.get("title"),
-                "authors": ", ".join(
-                    str((a.get("author") or {}).get("display_name"))
-                    for a in (raw.get("authorships") or [])
-                    if isinstance(a, dict)
-                    and (a.get("author") or {}).get("display_name")
-                )
-                or None,
-                "published_date": str(raw.get("publication_year") or "") or None,
-                "abstract": _invert_abstract(raw.get("abstract_inverted_index")),
-                "url": location.get("landing_page_url")
-                or (f"https://doi.org/{doi}" if doi else None),
-                "pdf_url": location.get("pdf_url"),
-                "source": "openalex",
-            }
-        )
+    if require_total and (
+        type((data.get("meta") or {}).get("count")) is not int
+        or not isinstance(data.get("results"), list)
+    ):
+        raise AcademicProviderError("Missing OpenAlex results or count")
+    if require_total and data["meta"].get("page", page) != page:
+        raise InconsistentPageError("Unexpected OpenAlex page")
 
+    def build(raw: Any) -> dict[str, Any]:
+        if not isinstance(raw, dict):
+            raise AcademicProviderError("Invalid OpenAlex record")
+        if require_total:
+            _validate_openalex_record(raw)
+        if date_window:
+            from .radar import openalex_key
+
+            if not openalex_key(raw.get("id")):
+                raise InvalidRecordError("Invalid OpenAlex work identifier")
+        location = raw.get("primary_location") or {}
+        doi = _clean_doi(raw.get("doi"), strict=bool(date_window))
+        return {
+            "id": raw.get("id"),
+            "doi": doi,
+            "title": raw.get("title"),
+            "authors": ", ".join(
+                str((a.get("author") or {}).get("display_name"))
+                for a in (raw.get("authorships") or [])
+                if isinstance(a, dict) and (a.get("author") or {}).get("display_name")
+            )
+            or None,
+            "published_date": raw["publication_date"]
+            if date_window and raw.get("publication_date") is not None
+            else str(raw.get("publication_year") or "") or None,
+            "abstract": _invert_abstract(raw.get("abstract_inverted_index")),
+            "url": location.get("landing_page_url") or _doi_link(doi),
+            "pdf_url": location.get("pdf_url"),
+            "source": "openalex",
+            **(_openalex_metadata(raw) if date_window else {}),
+        }
+
+    rows = data.get("results") or []
+    if date_window:
+        items = _dated_items(rows, build, skip_invalid)
+    else:
+        items = [build(raw) for raw in rows if require_total or isinstance(raw, dict)]
     return {
         "query_echo": {"query": query},
         "items": items,
@@ -586,11 +809,47 @@ def search_openalex(
     }
 
 
+def _deposit_date(deposit: dict | None) -> str | None:
+    """Retain Crossref deposit precision without falling back to the issue year."""
+    if deposit is None:
+        return None
+    if not isinstance(deposit, dict):
+        raise InvalidRecordError("Invalid Crossref deposit")
+    if deposit.get("date-time") is not None:
+        return deposit["date-time"]
+    stamp = deposit.get("timestamp")
+    if stamp is not None:
+        if type(stamp) is not int:
+            raise InvalidRecordError("Invalid Crossref timestamp")
+        try:
+            epoch = datetime.datetime(1970, 1, 1, tzinfo=datetime.UTC)
+            return (epoch + datetime.timedelta(milliseconds=stamp)).isoformat()
+        except OverflowError as exc:
+            raise InvalidRecordError("Invalid Crossref timestamp") from exc
+    parts = deposit.get("date-parts")
+    if parts is None:
+        return None
+    if (
+        not isinstance(parts, list)
+        or len(parts) != 1
+        or not isinstance(parts[0], list)
+        or not 1 <= len(parts[0]) <= 3
+        or any(type(n) is not int for n in parts[0])
+    ):
+        raise InvalidRecordError("Invalid Crossref deposit date")
+    year, *rest = parts[0]
+    return f"{year:04d}" + "".join(f"-{n:02d}" for n in rest)
+
+
 def search_crossref(
     query: str,
     *,
     results_per_page: int = 5,
     client: Any = None,
+    page: int = 1,
+    require_total: bool = False,
+    date_window: tuple[datetime.date, datetime.date] | None = None,
+    skip_invalid: bool = False,
     timeout: Any = DEFAULT_TIMEOUT_S,
     max_retries: int = DEFAULT_MAX_RETRIES,
 ) -> dict[str, Any]:
@@ -610,7 +869,15 @@ def search_crossref(
     Raises:
         AcademicProviderError: After exhausting retries or on a hard error.
     """
-    params = {"query": query, "rows": max(1, results_per_page), "offset": 0}
+    params = {
+        "query": query,
+        "rows": max(1, results_per_page),
+        "offset": (page - 1) * results_per_page,
+    }
+    if date_window:
+        params["filter"] = (
+            f"from-update-date:{date_window[0]},until-update-date:{date_window[1]}"
+        )
     if client is not None:
         response = _request_with_retries(
             client,
@@ -634,10 +901,21 @@ def search_crossref(
             data = _json_or_error(response, "crossref")
 
     message = data.get("message") or {}
-    items: list[dict[str, Any]] = []
-    for raw in message.get("items") or []:
+    if require_total and (
+        type(message.get("total-results")) is not int
+        or not isinstance(message.get("items"), list)
+    ):
+        raise AcademicProviderError("Missing Crossref results or count")
+
+    def build(raw: Any) -> dict[str, Any]:
         if not isinstance(raw, dict):
-            continue
+            raise AcademicProviderError("Invalid Crossref record")
+        if require_total and (
+            not isinstance(raw.get("title", []), list)
+            or not isinstance(raw.get("author", []), list)
+            or any(not isinstance(a, dict) for a in raw.get("author", []))
+        ):
+            raise AcademicProviderError("Invalid Crossref metadata")
         authors = (
             ", ".join(
                 f"{a.get('given', '').strip()} {a.get('family', '').strip()}".strip()
@@ -646,24 +924,57 @@ def search_crossref(
             ).strip()
             or None
         )
+        if date_window:
+            relations = raw.get("relation") or {}
+            updates = raw.get("update-to") or []
+            if (
+                not isinstance(relations, dict)
+                or not isinstance(updates, list)
+                or any(
+                    not isinstance(links, list)
+                    or any(not isinstance(link, dict) for link in links)
+                    for links in relations.values()
+                )
+                or any(
+                    not isinstance(update, dict)
+                    or not isinstance(update.get("updated") or {}, dict)
+                    for update in updates
+                )
+            ):
+                raise AcademicProviderError("Invalid publication relations")
         issued = raw.get("issued") or {}
         date_parts = (issued.get("date-parts") or [[None]])[0]
-        items.append(
-            {
-                "id": raw.get("DOI"),
-                "doi": _clean_doi(raw.get("DOI")),
-                "title": (raw.get("title") or [None])[0],
-                "authors": authors,
-                "published_date": str(date_parts[0])
-                if date_parts and date_parts[0]
-                else None,
-                "abstract": _strip_tags(raw.get("abstract")),
-                "url": f"https://doi.org/{raw['DOI']}" if raw.get("DOI") else None,
-                "pdf_url": None,
-                "source": "crossref",
-            }
-        )
+        doi = _clean_doi(raw.get("DOI"), strict=bool(date_window))
+        updated = _deposit_date(raw.get("deposited")) if date_window else None
+        return {
+            "id": doi if date_window else raw.get("DOI"),
+            "doi": doi,
+            "title": (raw.get("title") or [None])[0],
+            "authors": authors,
+            "published_date": str(date_parts[0])
+            if date_parts and date_parts[0]
+            else None,
+            "abstract": _strip_tags(raw.get("abstract")),
+            "url": _doi_link(doi),
+            "pdf_url": None,
+            "source": "crossref",
+            **(
+                {
+                    "relations": raw.get("relation") or {},
+                    "updates": raw.get("update-to") or [],
+                    "issued": date_parts,
+                    "updated": updated,
+                }
+                if date_window
+                else {}
+            ),
+        }
 
+    rows = message.get("items") or []
+    if date_window:
+        items = _dated_items(rows, build, skip_invalid)
+    else:
+        items = [build(raw) for raw in rows if require_total or isinstance(raw, dict)]
     return {
         "query_echo": {"query": query},
         "items": items,

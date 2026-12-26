@@ -42,6 +42,20 @@ def briefing_notice(row: Mapping[str, object]) -> BriefingNotice:
             STATUS_COMPLETE, "Daily brief ready", "Briefing text written."
         )
     if status == STATUS_EMPTY:
+        body = row.get("body_markdown")
+        if isinstance(body, str) and body.startswith("Radar coverage incomplete · "):
+            return BriefingNotice(
+                STATUS_EMPTY,
+                "Check Radar coverage",
+                "Coverage incomplete. Open Reports for the affected runs.",
+                "warning",
+            )
+        if isinstance(body, str) and body.startswith("Radar coverage complete · "):
+            return BriefingNotice(
+                STATUS_EMPTY,
+                "No eligible items",
+                "Radar coverage complete. See Reports for provider checks.",
+            )
         return BriefingNotice(
             STATUS_EMPTY, "No new items", "No text was written for this check."
         )

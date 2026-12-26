@@ -142,6 +142,11 @@ WIDE_TIER_SPLITS = (
         "#console-side-chat-modal",
     ),
     (
+        "features/_research_radar.tcss",
+        "screen_modal_research_radar.tcss",
+        "#radar-dialog",
+    ),
+    (
         "features/_settings.tcss",
         "screen_agentic_settings.tcss",
         "#console-hooks-review",
