@@ -42,11 +42,11 @@ task-32210 gave the Media list's type and sort choosers the house `█` cursor, 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The one-row chooser showed only a border line while focused: the app-wide `*:focus` outline (`css/core/_reset.tcss`) paints over a widget's outer rows, and this widget has one row. Reproduced in the running app at 235x52 on dev fadf070af2.
+The one-row chooser showed only a border line while focused: the app-wide `*:focus` outline (`css/core/_reset.tcss`) paints over a widget's outer rows, and this widget has one row. Reproduced in the running app at 235x52 on dev fadf070af2, 2026-12-26.
 
 - `library_media_trash_canvas.py` builds the chooser with `LibraryChoiceOptionList`, so it carries the same `█` cursor as the Media choosers.
-- `_library_panels.tcss` opts it out of the outline, as it does for those choosers. The bar is painted with or without focus, so the row also takes the `$ds-focus-bg`/`$ds-focus-fg` pair while focused.
+- `_library_panels.tcss` opts it out of the outline, as it does for those choosers. The bar is painted with or without focus, so the row also takes the `$ds-focus-bg`/`$ds-focus-fg` pair while focused. A type name wider than the chooser is cut with an ellipsis: wrapped, it left only the bar, or the end of the name, on the one row.
 - `build_css.py`: the Library split claims `option-list--option-highlighted`, as the Roleplay split does, so that rule stays out of the boot stylesheet. `test_css_generated_comments.py` guards the claim.
-- Tests in `test_library_media_trash.py`: a new painted-row test at 235x52 and 100x30 covers the option text, the bar and the focus background. The 60-type test's prompt check now pins the exact prompt `█ ✓ type-59`.
-- Checked again in the running app after the fix: the option is readable on open and after Down, the row colour changes when focus leaves, and Enter applies the type.
+- Tests in `test_library_media_trash.py`: a new painted-row test at 235x52 and 100x30 covers the option text, the bar and the focus background, and a second one covers long names at 32 columns. The 60-type test's prompt check now pins the exact prompt `█ ✓ type-59`. All three are on the UI PR gate census.
+- Checked again in the running app after the fix, on branch claude/trash-type-chooser-focus, 2026-12-26: the option is readable on open and after Down, the row colour changes when focus leaves, and Enter applies the type.
 <!-- SECTION:NOTES:END -->

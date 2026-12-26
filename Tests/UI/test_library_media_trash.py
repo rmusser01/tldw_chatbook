@@ -60,7 +60,7 @@ from tldw_chatbook.UI.Library_Modules.library_media_trash_browse_controller impo
     LibraryMediaTrashBrowseController,
     MediaTrashMutationClaim,
 )
-from tldw_chatbook.css.Themes.themes import _contrast_ratio
+from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT, _contrast_ratio
 
 
 def _canonical_trash_items(count: int = 45) -> list[dict[str, object]]:
@@ -580,8 +580,7 @@ async def test_media_trash_type_chooser_paints_its_option_and_its_focus(size):
         await pilot.pause()
         text, focused = painted_row()
         assert text == "█ ✓ All types"
-        # 1.1:1 is the difference _variables.tcss names as invisible.
-        assert _contrast_ratio(focused, blurred) > 1.1, (focused, blurred)
+        assert _contrast_ratio(focused, blurred) >= _FOCUS_SHIFT, (focused, blurred)
 
         await pilot.press("down")
         await pilot.pause()
@@ -591,6 +590,40 @@ async def test_media_trash_type_chooser_paints_its_option_and_its_focus(size):
             "█ audio",
             "video",
         ]
+
+
+@pytest.mark.asyncio
+async def test_media_trash_type_chooser_keeps_long_types_on_its_one_row():
+    """task-32293: a type wider than the chooser is cut short, not wrapped.
+
+    Type names are free text. A wrapped one showed only the ``█`` cursor, or
+    the end of the name, because the chooser is one row tall. 32 columns is
+    the narrowest the Library's Items pane gets.
+    """
+    types = ("interview transcripts from the archive", "x" * 60)
+    app = _AppCSSTrashCanvasApp(
+        _trash_state(),
+        pager=_fresh_trash_pager(),
+        types=types,
+        type_choices_visible=True,
+    )
+
+    async with app.run_test(size=(32, 30)) as pilot:
+        chooser = app.query_one("#library-media-trash-type-choices", OptionList)
+        chooser.focus()
+
+        for key, prompt in (
+            ("down", f"█ {types[0]}"),
+            ("down", f"█ {types[1]}"),
+            ("up", f"█ {types[0]}"),
+        ):
+            await pilot.press(key)
+            await pilot.pause()
+            region = chooser.region
+            strip = app.screen._compositor.render_strips()[region.y]
+            painted = strip.crop(region.x, region.right).text.rstrip()
+            assert painted.endswith("…"), painted
+            assert prompt.startswith(painted[:-1]) and len(painted) > 20, painted
 
 
 # ---------------------------------------------------------------------------

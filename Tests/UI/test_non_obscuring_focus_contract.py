@@ -187,6 +187,7 @@ NATIVE_CHOICE_FOCUS_CUE_OVERRIDES = (
     # The inspector removes its outline; the focused cursor carries the cue.
     ".inspector-section-list:focus > .option-list--option-highlighted",
     "#console-workspace-tree:focus > .tree--cursor",
+    "#library-media-trash-type-choices:focus > .option-list--option-highlighted",
     "#settings-workspace-persona-picker:focus > .option-list--option-highlighted",
     "#settings-workspace-profile-picker:focus > .option-list--option-highlighted",
 )

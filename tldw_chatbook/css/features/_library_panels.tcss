@@ -2178,7 +2178,14 @@
 
 /* task-32293: the Trash type chooser is ONE row tall, so the outline covered
    the only option it shows. It keeps the `█` cursor, but that is on screen
-   whether or not the list has focus, so the row also takes the focus pair. */
+   whether or not the list has focus, so the row also takes the focus pair.
+   A type name is free text: wrapped, a long one leaves the bar alone on the
+   row, so it is cut with an ellipsis instead. */
+#library-media-trash-type-choices {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
 #library-media-trash-type-choices:focus {
     outline: none;
 }
