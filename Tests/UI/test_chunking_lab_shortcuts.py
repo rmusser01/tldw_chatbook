@@ -174,10 +174,10 @@ async def test_recovery_and_leaving_refresh_hints_without_focus_change(
         entered.clear()
         release.clear()
 
-        async def held_drain():
+        async def held_drain(*told):
             entered.set()
             await release.wait()
-            await drain()
+            await drain(*told)
 
         monkeypatch.setattr(screen, "drain_edits", held_drain)
         leaving = asyncio.create_task(screen.confirm_navigation())
