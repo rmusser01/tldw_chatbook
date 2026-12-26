@@ -1,7 +1,7 @@
 ---
 id: TASK-38935
 title: List current conversation outputs with provenance
-status: In Progress
+status: Done
 created_date: 2026-11-05 16:08
 updated_date: 2026-12-25 18:01
 labels:
@@ -40,7 +40,7 @@ This task is the read-only list. Acting on an entry (open, revise, export, locat
 ## Definition of Done
 <!-- DOD:BEGIN -->
 - [x] #1 Implementation planning records ADR required: yes/no, ADR path, and reason; any required new or amended ADR is accepted and linked before implementation begins.
-- [ ] #2 Automated tests (unit + integration) cover any new logic, the linter and formatter pass, and `./scripts/preflight.sh` passes, per CLAUDE.md's Definition of Done.
+- [x] #2 Automated tests (unit + integration) cover any new logic, the linter and formatter pass, and `./scripts/preflight.sh` passes, per CLAUDE.md's Definition of Done.
 - [x] #3 Relevant user guidance and living Architecture documentation describe the delivered behavior and its limits.
 <!-- DOD:END -->
 
@@ -75,6 +75,8 @@ Limits:
 - Files rows go when Change Review deletes its records (30 days by default).
 
 Verified live on fefe41743e, 2026-12-25, in a scratch profile at 235x60 with a scripted local model: a real `fs_edit` turn whose Files row appeared without Refresh (6 s and 3 s after the reply ended, load average about 70); a note, a Chatbook and a Canvas appearing by themselves; a second Canvas revision; regenerating a reply and switching between its versions; folder missing, undone and no longer linked; a note deleted in Library; switching chats; a temporary chat; and a restart with the section open. Image, video, older-note and more-than-50 rows used seeded data. Failed reads and tracking errors are covered by tests only.
+
+Checks on 4eeb622790: preflight and lint clean; Architecture 416 passed; 601 of the 608 tests in the files this branch changes passed. The other 7 (five in `test_console_generation_actions.py`, two in `test_console_native_chat_flow_messages.py`) fail the same way without it.
 
 Files: `Chat/console_outputs.py`, `Chat/console_outputs_reader.py`, `DB/conversation_output_queries.py`, `UI/Console_Modules/outputs_section.py` (new); `Chat/console_rail_state.py`, `Chat/console_chat_controller.py`, `Chat/console_save_targets.py`, `Chatbooks/artifact_registry_snapshot.py`, `DB/AgentRuns_DB.py`, `UI/Console_Modules/{inspector_data,message,review_selection,right_rail,wiring}.py`, `Utils/timestamps.py`; `Docs/User_Guide/console.md`, `Docs/User_Guide/console/{chat-basics,context-and-rag}.md`, `Docs/User_Guide/library/notes.md`, `Docs/Architecture/{artifacts,console}.md`.
 <!-- SECTION:NOTES:END -->
