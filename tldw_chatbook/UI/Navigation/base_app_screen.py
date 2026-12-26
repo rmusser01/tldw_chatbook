@@ -180,6 +180,12 @@ class BaseAppScreen(Screen):
     #: shared seam.
     TAB_REGION: ClassVar[str | None] = None
 
+    #: TASK-49587: the control focus was last PUT on, by a click, a key or the
+    #: app. ``focused`` differs from it while focus is parked: Textual moves it
+    #: to a neighbour, which nobody chose, when the focused control is removed,
+    #: hidden, disabled or blurred (``_reset_focus``).
+    focus_place: "Widget | None" = None
+
     BINDINGS = [
         # Replaces Screen's ("tab", "app.focus_next") and ("shift+tab",
         # "app.focus_previous") through DOMNode._merge_bindings (a later class
@@ -388,6 +394,16 @@ class BaseAppScreen(Screen):
             )
             return
         super().set_focus(widget, scroll_visible, from_app_focus)
+        if self.focused is widget:  # Textual ignores one it cannot focus
+            self.focus_place = widget
+
+    def _reset_focus(
+        self, widget: "Widget", avoiding: "list[Widget] | None" = None
+    ) -> None:
+        """Park focus as Textual does, but leave ``focus_place`` (TASK-49587)."""
+        place = self.focus_place
+        super()._reset_focus(widget, avoiding)
+        self.focus_place = place
 
     def _queue_focus_restore_after_recompose(self, previous: Optional[str]) -> None:
         """Re-post the restore behind everything else this refresh queued."""

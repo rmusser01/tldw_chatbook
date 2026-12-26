@@ -23,6 +23,7 @@
 - **A test that accepts `"succeeds OR refuses with a reason"` passes its own negative control (TASK-40305).** Assert the exact expected outcome per test case; never accept both branches in one test.
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
+- **A red run is evidence only if the input arrived (TASK-49587).** An F6 case failed on dev and looked like proof of the bug, but `LibraryProductionCSSHarness` does not bind F6: the key did nothing, and no fix could have turned the case green. Trace that the input had its effect before it was undone, and use the harness with the app's real binding (`LibraryGlobalKeyProductionCSSHarness`).
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
 
 ## UI, Layout & State Evidence

@@ -804,6 +804,7 @@ from ..Library_Modules.canvas_sync import (
 )
 from ..Library_Modules.screen_helpers import (
     land_stage_pick,
+    run_after_notes_repaint,
     _library_screen_is_current,
     library_note_persisted_title,
     refresh_library_onboarding_evidence,
@@ -9159,8 +9160,12 @@ class LibraryScreen(BaseAppScreen):
 
         Returns the newly focused widget, which the emergency-stage Tab path
         in ``on_key`` hands to
-        ``_advance_library_ordinary_emergency_user_interaction``.
+        ``_advance_library_ordinary_emergency_user_interaction``. ``None``
+        while the key waits for a Notes repaint to give focus back.
         """
+        again = self.action_focus_next if direction >= 0 else self.action_focus_previous
+        if run_after_notes_repaint(self, again):
+            return None
         focused = self.focused
         if self._library_note_work_pane_owns_tab(focused):
             selector = self._LIBRARY_NOTE_WORK_PANE_TAB_REGION

@@ -39,6 +39,7 @@
 
 - **`refresh(recompose=True)` can orphan `app.focused` and soft-lock keyboard input (TASK-22281), and disabling/hiding a pressed button drops focus to `None` (TASK-34100.14).** Always restore focus to a live surviving control after recomposing or hiding the focused widget.
 - **Focus order is visual `(y, x)`, not DOM order (TASK-21142).** Query `screen.focus_chain` instead of guessing from `can_focus` + `display`, and note that a button clipped past a row's edge still accepts Tab (TASK-38757) while a widget in a closed pane cannot be focused (TASK-38982).
+- **To tell a user's focus move from Textual's own, watch `Screen._reset_focus` (TASK-49587).** Textual moves focus to a neighbour through it when the focused control is removed, hidden, disabled or blurred; every chosen move goes through `set_focus`. Comparing `screen.focused` before and after a repaint cannot tell the two apart: a Notes repaint either undid the user's click or took that neighbour for their choice. `BaseAppScreen.focus_place` keeps the difference.
 - **Textual focuses a clicked widget BEFORE the press bubbles.** Click-outside dismissal must not blindly restore a popup's opener; `Button.press()` never moves focus (TASK-38981).
 - **Inside a modal confirm callback, `screen.focused` still sees the modal, not the underlying screen (TASK-40318).** Restore underlying focus after dismissal.
 - **Screen's `Tab` binding is not `priority`, and terminal `Alt+<letter>` also delivers the letter to focused inputs.** `pilot.press` hides both; verify in a real terminal when touching keybindings.

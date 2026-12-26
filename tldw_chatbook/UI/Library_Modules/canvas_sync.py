@@ -57,6 +57,7 @@ from ...Widgets.Library import (
     LibraryStudyHandoffCanvas,
 )
 from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback
+from .screen_helpers import follow_notes_focus
 from .screen_constants import (
     LIBRARY_NOTES_SOURCE_FILES,
     _LIBRARY_LIST_ROW_CLASSES,
@@ -1043,6 +1044,7 @@ def _sync_library_canvas(
                 if notes_focus_identity is not None
                 else screen._capture_library_notes_focus_identity()
             )
+            follow = follow_notes_focus(screen)
 
             def _restore_then_explicit(
                 _identity: LibraryNotesFocusIdentity = identity,
@@ -1052,12 +1054,11 @@ def _sync_library_canvas(
                 # identity explicitly. Let its generic restore enforce the
                 # current-user-focus veto before the richer Notes restore can
                 # apply stale focus. Ordinary Notes actions retain their
-                # established Notes-first, explicit-action-last ordering.
-                if (
-                    notes_focus_identity is not None
-                    and _explicit is not None
-                    and _explicit() is False
-                ):
+                # established Notes-first, explicit-action-last ordering, and
+                # their identity follows a newer focus move (TASK-49587).
+                if notes_focus_identity is None:
+                    _identity = follow(_identity)
+                elif _explicit is not None and _explicit() is False:
                     return
                 screen._restore_library_notes_after_targeted_sync(_identity)
                 if _explicit is not None and notes_focus_identity is None:
