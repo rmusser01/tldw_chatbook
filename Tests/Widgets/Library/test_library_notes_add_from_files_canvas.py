@@ -1755,6 +1755,23 @@ async def test_empty_review_does_not_claim_hidden_scroll_content() -> None:
         assert hint.display is False
 
 
+async def test_an_unchanged_snapshot_keeps_the_page_and_its_focus() -> None:
+    """TASK-49587: a reload of the Notes list syncs this page with an equal
+    snapshot. The rebuild took focus off its button, and the button from under
+    a click."""
+    snapshot = initial_lasting_sync_snapshot(lasting_available=True)
+    app = _Host(snapshot)
+    async with app.run_test(size=(100, 30)) as pilot:
+        button = app.query_one("#notes-add-import-once", Button)
+        app.screen.set_focus(button)
+
+        app.query_one(LibraryNotesAddFromFilesCanvas).sync_state(replace(snapshot))
+        await pilot.pause()
+
+        assert app.query_one("#notes-add-import-once", Button) is button
+        assert app.focused is button
+
+
 async def test_same_mode_snapshot_sync_retains_live_input_identity() -> None:
     snapshot = replace(
         initial_lasting_sync_snapshot(lasting_available=True), phase="configure"
