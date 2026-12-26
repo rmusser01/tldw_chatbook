@@ -60,6 +60,7 @@ EXPECTED_ROW_OWNERS = {
     "Resume state": "Selected Conversation",
     "Prefill (next send only)": "Selected Conversation",
     "Prefill (pinned)": "Selected Conversation",
+    "Reasoning prefill": "Selected Conversation",
     "Session provider": "Session Defaults",
     "Session model": "Session Defaults",
     "Session endpoint": "Session Defaults",
