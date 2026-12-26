@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 from tldw_chatbook.Workspaces.worktree_activity import WorktreeFootprint
 
-from ..activation import _guard, execution, sources_changed
+from ..activation import _guard, execution, selected_sources, sources_changed
 from ..execution_capacity import CapacityRefused, WorkOrigin, current_execution_owner
 from ..legacy_hook_ownership import _EventCustody, _EventCustodyRegistry
 from .causality import current_chain
@@ -128,6 +128,10 @@ class _CommandEvent:
             # Stop can arrive outside the ordinary turn's source-issuing task.
             self.agent_sources = self.ordinary_tree.source
         self.sources = _guard.captured_sources(None)
+        # Accepted context is re-read after the caller's admission returned, so
+        # that read compares service-less observations; ``agent_sources`` holds
+        # the turn's own storage (TASK-49431).
+        self.passive_sources = selected_sources(None)
         self.maximum = tuple(h for h in self.definitions if h.event == event.event)
         # Match fields cannot be rewritten by input transformations. Retain every
         # potential phase, including an unsupported matcher, before execution.
@@ -365,7 +369,7 @@ class _CommandEvent:
         if not self._returned_context():
             return
         self._check_sources()
-        if sources_changed(self.sources):
+        if set(selected_sources(None)) != set(self.passive_sources):
             raise RuntimeError("Command event activation source changed.")
         if self.agent_sources is not None:
             self.agent_sources.check_storage()
