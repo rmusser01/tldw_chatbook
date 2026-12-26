@@ -181,16 +181,13 @@ class OrdinaryTurn:
     def check_local_sources(self):
         self.check()
         if self.raw_projection is not None:
-            original, was_reachable, values = self.raw_projection
+            original, was_reachable = self.raw_projection
             from tldw_chatbook.Tools.raw_cli_executor import ordinary_raw_shell_metadata
 
-            current, reachable, sources = ordinary_raw_shell_metadata(self)
-            if (
-                current is not original
-                or reachable
-                and not was_reachable
-                or values != sources
-            ):
+            # A settings save replaces the config object without making the shell
+            # reachable, so only the runtime and its reach count (TASK-49480).
+            current, reachable, _config_objects = ordinary_raw_shell_metadata(self)
+            if current is not original or reachable and not was_reachable:
                 raise RuntimeError("ordinary raw shell maximum changed")
         for obj, name, value, _code in self.local_source_values:
             current = getattr_static(obj, name, None)

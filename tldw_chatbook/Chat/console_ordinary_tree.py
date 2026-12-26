@@ -631,7 +631,7 @@ def _capture_maximum(tree, *, hook_read=None):
                         from tldw_chatbook.Tools.raw_cli_executor import ordinary_raw_shell_metadata
 
                         original, raw_reachable, raw_values = ordinary_raw_shell_metadata(tree)
-                        tree.raw_projection = (original, raw_reachable, raw_values)
+                        tree.raw_projection = (original, raw_reachable)
                         opaque |= raw_values[:1] == ("unknown",)
                         if raw_reachable and (
                             payload is None
