@@ -445,15 +445,21 @@ class ResearchWindow(Vertical):
 
     @on(Select.Changed, "#research-policy-select")
     def _on_policy_changed(self, event: Select.Changed) -> None:
-        self.source_policy = str(event.value or "balanced")
+        policy = str(event.value or "balanced")
+        if policy == self.source_policy:
+            return  # The chooser's own first event; keep the load status.
+        self.source_policy = policy
         self._set_status(f"Source policy: {self.source_policy}")
 
     @on(Select.Changed, "#research-rounds-select")
     def _on_rounds_changed(self, event: Select.Changed) -> None:
         try:
-            self.iteration_rounds = max(1, int(event.value))
+            rounds = max(1, int(event.value))
         except (TypeError, ValueError):
             return
+        if rounds == self.iteration_rounds:
+            return  # The chooser's own first event; keep the load status.
+        self.iteration_rounds = rounds
         if self.iteration_rounds == 1:
             self._set_status("Rounds: 1 (single pass -- no gap-driven follow-up).")
         else:
@@ -832,10 +838,21 @@ class ResearchWindow(Vertical):
             items.append(item)
         await list_view.clear()
         await list_view.extend(items)
+        self._highlight_selected_run()
         try:
             self.query_one("#research-status", Static).update(self.status_message)
         except Exception:
             pass
+
+    def _highlight_selected_run(self) -> None:
+        """Move the list highlight to the open run, if it is listed."""
+        if not self.is_mounted or self.selected_run is None:
+            return
+        list_view = self.query_one("#research-run-list", ListView)
+        for index, item in enumerate(list_view.children):
+            if self._record_get(item.run_record, "id") == self._selected_run_id():
+                list_view.index = index
+                return
 
     def _update_detail(self, run: Any) -> None:
         detail = (
@@ -934,7 +951,13 @@ class ResearchWindow(Vertical):
 
     def _set_selected_run(self, run: Any, *, reset_payload_state: bool) -> None:
         self._selection_revision += 1
+        opened = self._record_get(run, "id") != self._record_get(
+            self.selected_run, "id"
+        )
         self.selected_run = run
+        if opened:
+            # Not on a progress refresh: the user may be moving through the list.
+            self._highlight_selected_run()
         if reset_payload_state:
             self._reset_run_payload_state()
         self._update_detail(run)

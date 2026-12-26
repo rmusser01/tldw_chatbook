@@ -492,12 +492,45 @@ async def test_a_launch_opens_and_starts_among_earlier_runs(
             # However late the chooser's initial event lands, the run stays open.
             window.post_message(Select.Changed(chooser, "local"))
             await pilot.pause(0.3)
-            rows = window.query_one("#research-run-list", ListView).children
+            run_list = window.query_one("#research-run-list", ListView)
+            rows = run_list.children
+            assert run_list.highlighted_child.id == "research-run-launched-run"
             assert starts == ["launched-run"]
             assert window.selected_run["id"] == "launched-run"
             assert len(rows) == len({row.id for row in rows}) == 7
             assert not app.context.pending_handoffs.has_pending(LAUNCHES)
             assert not list(app._notifications)
+    finally:
+        local.close()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_opening_runs_keeps_its_load_status_and_the_users_place(
+    request, tmp_path, monkeypatch
+):
+    app, _scope, local, _starts = _launch_app(tmp_path, monkeypatch, staged=False)
+    try:
+        async with app.run_test(size=(160, 50)) as pilot:
+            window = app.screen.query_one(ResearchWindow)
+            run_list = window.query_one("#research-run-list", ListView)
+            await _until(lambda: len(run_list.children) == 7)
+            await pilot.pause(0.2)
+            assert window.status_message == "Loaded 7 local research run(s)."
+            window.query_one("#research-rounds-select", Select).value = 3
+            await _until(lambda: window.status_message.startswith("Rounds: 3"))
+            window.query_one("#research-policy-select", Select).value = "web_only"
+            await _until(lambda: window.status_message == "Source policy: web_only")
+
+            window.select_run(window.runs[3])
+            await pilot.pause()
+            assert run_list.index == 3
+            run_list.index = 5
+            window._set_selected_run(dict(window.runs[3]), reset_payload_state=False)
+            await pilot.pause()
+            assert run_list.index == 5  # A progress refresh does not move the user.
+            await window.load_runs("local")
+            assert run_list.index == 3
     finally:
         local.close()
 
