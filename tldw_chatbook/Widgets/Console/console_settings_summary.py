@@ -20,6 +20,7 @@ from tldw_chatbook.Widgets.Console.console_bounded_section import (
     ConsoleBoundedSection,
 )
 from tldw_chatbook.Widgets.Console.console_inspector_section import (
+    hidden_by_console_rail,
     set_display_under_console_rail,
 )
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
@@ -357,12 +358,27 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
         label_changed = button.label.plain != label
         if label_changed:
             button.label = label
-        if label_changed or button.styles.inline.has_rule("height") or any(
+        if hidden_by_console_rail(button):
+            pass  # The rail's opening sizes it: ``rebuild_if_deferred``.
+        elif label_changed or button.styles.inline.has_rule("height") or any(
             name.startswith("h-") and name != "h-1" for name in button.classes
         ):
             self._apply_button_sizing(button)
         button.tooltip = self._action_tooltip()
         self.call_after_refresh(self._request_section_reconcile)
+
+    def rebuild_if_deferred(self) -> bool:
+        """Size the button for a label that changed under the collapsed rail.
+
+        The rail's opening cascade calls this once it has shown the summary
+        again, so the size lands with the opening's own layout.
+
+        Returns:
+            False: no rebuild is queued.
+        """
+        for button in self.query("#console-settings-open").results(Button):
+            self._apply_button_sizing(button)
+        return False
 
     def _apply_button_sizing(self, button: Button) -> None:
         button_width = min(

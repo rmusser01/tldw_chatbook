@@ -692,6 +692,7 @@ async def test_settings_change_waits_for_the_collapsed_rail_to_open(
         sampling_row="Sampling: default",
         identity_row="Identity: none",
         provider_row="Provider: llama.cpp",
+        action_label="Configure",
     )
     requests = _LayoutRequests(monkeypatch)
     summary = ConsoleSettingsSummary(before, id="console-settings-summary")
@@ -699,6 +700,8 @@ async def test_settings_change_waits_for_the_collapsed_rail_to_open(
     async with host.run_test(size=(40, 20)) as pilot:
         for _ in range(3):
             await pilot.pause()
+        button = summary.query_one("#console-settings-open", Button)
+        narrow = button.region.width
         cascade = ChatScreen._sync_console_rail_descendant_visibility
         cascade(host.screen, False)
         await pilot.pause()
@@ -709,9 +712,14 @@ async def test_settings_change_waits_for_the_collapsed_rail_to_open(
                     context_row="Context: 1,450 tokens",
                     identity_row="",
                     endpoint_row="Endpoint: x",
+                    action_label="Review settings",
                 )
             )
-        assert _names(calls) == []
+            # The section reconcile the change asks for runs after a refresh.
+            for _ in range(3):
+                await pilot.pause()
+            asked = _names(calls)
+        assert asked == []
         assert not any(row.display for row in summary.query(".console-settings-row"))
 
         cascade(host.screen, True)
@@ -723,6 +731,7 @@ async def test_settings_change_waits_for_the_collapsed_rail_to_open(
         }
         assert {"Context: 1,450 tokens", "Endpoint: x"} <= shown
         assert "Identity: none" not in shown and "" not in shown
+        assert button.region.width > narrow
 
 
 # -- The workbench header re-writes only the copy that changed ---------------
