@@ -1,7 +1,7 @@
 #!/bin/bash
 # install_higgs.sh - Automated Higgs Audio installation script for tldw_chatbook
 
-set -e  # Exit on error
+set -euo pipefail  # Exit on error, unset variable, or pipeline failure
 
 echo "========================================"
 echo "Higgs Audio TTS Installation Script"
@@ -32,7 +32,7 @@ print_status "Checking Python version..."
 python3 "$(dirname "$0")/verify_higgs_installation.py" --check-python
 
 # Check if we're in a virtual environment
-if [[ -z "$VIRTUAL_ENV" ]]; then
+if [[ -z "${VIRTUAL_ENV:-}" ]]; then
     print_warning "Not in a virtual environment. It's recommended to use a virtual environment."
     read -p "Continue anyway? (y/N) " -n 1 -r
     echo
@@ -51,7 +51,7 @@ else
     total_mem=$(free -g | awk '/^Mem:/{print $2}')
 fi
 
-if (( $(echo "$total_mem < 8" | bc -l) )); then
+if awk -v mem="${total_mem:-0}" 'BEGIN { exit !(mem < 8) }'; then
     print_warning "Less than 8GB RAM detected. Higgs Audio may run slowly."
 fi
 

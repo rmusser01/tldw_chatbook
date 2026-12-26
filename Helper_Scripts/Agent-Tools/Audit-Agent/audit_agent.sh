@@ -1,4 +1,5 @@
 #!/bin/bash
+set -euo pipefail
 
 # Claude Code Audit Agent
 # Runs after every file write operation to audit changes
@@ -80,8 +81,11 @@ check_code_quality() {
 # Function to run project-specific checks
 run_project_checks() {
     local file_path="$1"
-    local project_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
-    
+    local project_root
+    project_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+    local lint_status=0
+    local lint_output=""
+
     # Run linting if available
     if [[ -f "$project_root/package.json" ]]; then
         # Check if file is JavaScript/TypeScript
@@ -93,28 +97,52 @@ run_project_checks() {
                         log_message "ERROR" "Failed to change directory to $project_root"
                         return 1
                     }
-                    npm run lint -- "$file_path" 2>&1 | head -5 >> "$LOG_FILE"
+                    lint_output=$(npm run lint -- "$file_path" 2>&1) || lint_status=$?
+                    if [[ -n "$lint_output" ]]; then
+                        printf '%s\n' "$lint_output" | sed -n '1,5p' >> "$LOG_FILE"
+                    fi
+                    if [[ $lint_status -ne 0 ]]; then
+                        log_message "WARNING" "npm lint exited $lint_status for $file_path"
+                    fi
                 fi
             fi
         fi
     fi
-    
+
     # Run Python checks if available
     if [[ "$file_path" =~ \.py$ ]]; then
         if command -v ruff >/dev/null 2>&1; then
-            ruff check "$file_path" 2>&1 | head -5 >> "$LOG_FILE"
+            local py_status=0
+            lint_output=$(ruff check "$file_path" 2>&1) || py_status=$?
+            if [[ -n "$lint_output" ]]; then
+                printf '%s\n' "$lint_output" | sed -n '1,5p' >> "$LOG_FILE"
+            fi
+            if [[ $py_status -ne 0 ]]; then
+                log_message "WARNING" "ruff check exited $py_status for $file_path"
+                lint_status=$py_status
+            fi
         elif command -v flake8 >/dev/null 2>&1; then
-            flake8 "$file_path" 2>&1 | head -5 >> "$LOG_FILE"
+            local py_status=0
+            lint_output=$(flake8 "$file_path" 2>&1) || py_status=$?
+            if [[ -n "$lint_output" ]]; then
+                printf '%s\n' "$lint_output" | sed -n '1,5p' >> "$LOG_FILE"
+            fi
+            if [[ $py_status -ne 0 ]]; then
+                log_message "WARNING" "flake8 exited $py_status for $file_path"
+                lint_status=$py_status
+            fi
         fi
     fi
+
+    return "$lint_status"
 }
 
 # Main audit function
 audit_file() {
     local tool_name="$1"
     local file_path="$2"
-    local old_content="$3"
-    local new_content="$4"
+    local old_content="${3:-}"
+    local new_content="${4:-}"
     
     log_message "INFO" "Audit triggered by $tool_name for file: $file_path"
     
@@ -125,38 +153,49 @@ audit_file() {
     fi
     
     # Get file stats
-    local file_size=$(stat -f%z "$file_path" 2>/dev/null || stat -c%s "$file_path" 2>/dev/null)
-    local file_lines=$(wc -l < "$file_path")
+    local file_size
+    file_size=$(stat -f%z "$file_path" 2>/dev/null || stat -c%s "$file_path" 2>/dev/null)
+    local file_lines
+    file_lines=$(wc -l < "$file_path" | tr -d ' ')
     log_message "INFO" "File stats: Size=${file_size} bytes, Lines=${file_lines}"
     
     # Check for sensitive data
-    local sensitive_issues=$(check_sensitive_data "$file_path")
+    local sensitive_issues
+    sensitive_issues=$(check_sensitive_data "$file_path")
     if [[ -n "$sensitive_issues" ]]; then
         log_message "WARNING" "Sensitive data detected: $sensitive_issues"
         echo "⚠️  WARNING: Potential sensitive data detected in $file_path: $sensitive_issues" >&2
     fi
     
     # Check code quality
-    local quality_issues=$(check_code_quality "$file_path")
+    local quality_issues
+    quality_issues=$(check_code_quality "$file_path")
     if [[ -n "$quality_issues" ]]; then
         log_message "INFO" "Code quality issues: $quality_issues"
     fi
     
-    # Run project-specific checks
-    run_project_checks "$file_path"
+    # Run project-specific checks (preserve non-zero linter status)
+    local check_status=0
+    run_project_checks "$file_path" || check_status=$?
     
     # Log git diff if in a git repository
     if git rev-parse --git-dir >/dev/null 2>&1; then
-        local git_status=$(git status --porcelain "$file_path" 2>/dev/null)
+        local git_status
+        git_status=$(git status --porcelain "$file_path" 2>/dev/null || true)
         if [[ -n "$git_status" ]]; then
             log_message "INFO" "Git status: $git_status"
-            # Log first 10 lines of diff
-            git diff "$file_path" 2>/dev/null | head -10 >> "$LOG_FILE"
+            # Log first 10 lines of diff without triggering SIGPIPE under pipefail
+            local diff_output
+            diff_output=$(git diff "$file_path" 2>/dev/null || true)
+            if [[ -n "$diff_output" ]]; then
+                printf '%s\n' "$diff_output" | sed -n '1,10p' >> "$LOG_FILE"
+            fi
         fi
     fi
     
     # Create audit summary
-    local audit_summary=$(cat <<EOF
+    local audit_summary
+    audit_summary=$(cat <<EOF
 {
   "timestamp": "$(date +"$DATE_FORMAT")",
   "tool": "$tool_name",
@@ -164,7 +203,8 @@ audit_file() {
   "size": $file_size,
   "lines": $file_lines,
   "sensitive_issues": "$sensitive_issues",
-  "quality_issues": "$quality_issues"
+  "quality_issues": "$quality_issues",
+  "lint_exit_code": $check_status
 }
 EOF
 )
@@ -172,7 +212,7 @@ EOF
     # Write to JSON audit log
     echo "$audit_summary" >> "$AUDIT_LOG_DIR/audit_$(date +%Y%m%d).json"
     
-    return 0
+    return "$check_status"
 }
 
 # Parse input from Claude Code
@@ -183,11 +223,11 @@ if [[ -p /dev/stdin ]]; then
     
     # Extract relevant fields. Prefer jq when available and fall back to basic parsing.
     if command -v jq >/dev/null 2>&1; then
-        tool_name=$(printf '%s' "$input" | jq -r '.tool // empty')
-        file_path=$(printf '%s' "$input" | jq -r '.file_path // empty')
+        tool_name=$(printf '%s' "$input" | jq -r '.tool // empty' || true)
+        file_path=$(printf '%s' "$input" | jq -r '.file_path // empty' || true)
     else
-        tool_name=$(printf '%s' "$input" | grep -o '"tool"[[:space:]]*:[[:space:]]*"[^"]*"' | cut -d'"' -f4)
-        file_path=$(printf '%s' "$input" | grep -o '"file_path"[[:space:]]*:[[:space:]]*"[^"]*"' | cut -d'"' -f4)
+        tool_name=$(printf '%s' "$input" | grep -o '"tool"[[:space:]]*:[[:space:]]*"[^"]*"' | cut -d'"' -f4 || true)
+        file_path=$(printf '%s' "$input" | grep -o '"file_path"[[:space:]]*:[[:space:]]*"[^"]*"' | cut -d'"' -f4 || true)
     fi
     
     # If we have the required information, run the audit

@@ -169,7 +169,7 @@ def main():
         clean_build()
         return
 
-    print(f"tldw_chatbook Windows Build Script")
+    print("tldw_chatbook Windows Build Script")
     print("=" * 40)
     print(f"Build mode: {args.mode}")
     print(f"Output type: {'Portable ZIP' if args.portable else 'NSIS Installer'}")
@@ -188,9 +188,7 @@ def main():
 
     # Prepare assets
     if not create_icon():
-        print("\nERROR: Failed to create/find icon file. Build cannot continue.")
-        print("Please ensure icon.ico exists in the assets directory.")
-        sys.exit(1)
+        print("WARNING: icon.ico not found; continuing build without a custom icon.")
     create_license()
 
     # Build executables
