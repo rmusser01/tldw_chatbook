@@ -599,7 +599,9 @@ async def test_composite_retains_roleplay_and_failed_answer_backgrounds(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("theme", ["textual-dark", "textual-light"])
-@pytest.mark.parametrize("status", ["success", "failed", "blocked", "done"])
+@pytest.mark.parametrize(
+    "status", ["success", "failed", "blocked", "done", "stopped"]
+)
 @pytest.mark.parametrize("state", ["rest", "focus", "selected"])
 async def test_activity_status_compositor_contrast(
     theme: str,
@@ -630,6 +632,34 @@ async def test_activity_status_compositor_contrast(
         assert ratio >= 4.5, (
             f"{status} status contrast is {ratio:.2f}:1 under {theme}/{state}; "
             f"foreground={foreground}, background={background}"
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("theme", ["ansi-dark", "ansi-light"])
+@pytest.mark.parametrize("status", ["success", "stopped"])
+@pytest.mark.parametrize("state", ["rest", "selected"])
+async def test_ansi_themes_keep_the_terminals_own_status_text(
+    theme: str, status: str, state: str
+) -> None:
+    """Terminal colours cannot be measured, so the label must not force one."""
+    disclosure = _disclosure(
+        f"ansi-{theme}-{status}-{state}",
+        label="fs_list",
+        status=status,
+        selected=state == "selected",
+        details=(Static("detail"),),
+    )
+    app = StyledActivityHarness(disclosure)
+    app.theme = theme
+
+    async with app.run_test(size=(48, 12)) as pilot:
+        app.set_focus(None)
+        await pilot.pause(0.2)
+        header = disclosure.header
+        assert (
+            header.status_widget.visual_style.foreground
+            == header.visual_style.foreground
         )
 
 

@@ -9701,6 +9701,12 @@ Button.console-inspector-action:disabled {
     color: auto 100%;
 }
 
+.console-activity-status-success:ansi,
+.console-activity-status-stopped:ansi,
+.console-activity-status-unavailable:ansi {
+    color: $ds-text-primary;
+}
+
 .console-activity-status-unavailable {
     width: $ds-size-13;
     min-width: $ds-size-13;

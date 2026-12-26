@@ -161,7 +161,9 @@ async def completed_console_sync(console, seconds: float = 30.0) -> None:
         raise AssertionError(
             f"no full Console sync completed in {seconds} s (in progress="
             f"{console._console_sync_in_progress}, "
-            f"requested={console._console_sync_requested}, replay={replay})"
+            f"requested={console._console_sync_requested}, replay={replay}, "
+            f"suspended={getattr(console, '_console_sync_suspended', False)}, "
+            f"paused={getattr(console, '_console_sync_maintenance_paused', False)})"
         ) from error
 
 

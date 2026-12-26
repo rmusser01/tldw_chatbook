@@ -18,6 +18,7 @@
 ## Real Paths vs Fakes & Harness Fidelity
 
 - **Open databases and artifacts like a stranger (TASK-21441, TASK-33621.80).** A test that shares one connection or has no second writer misses real WAL/lock contention and stale-instance bugs. Test encrypted deletion and recovery with stale open instances (TASK-24400) and real writer concurrency where production has it.
+- **"The first statement is the write" does not make a deferred transaction safe (PR #4403).** On a connection that has not used an FTS5 table yet, preparing an INSERT whose triggers write to it reads that table's settings inside the open `BEGIN`. Another connection's commit in between then refuses the write at once with `database is locked`, without the busy timeout. TASK-34000.84 had audited `add_character_card` as safe by reading the source; CI hit it. Use `transaction(immediate=True)`, and test on a freshly opened connection.
 - **Never substitute a synchronous stub for a thread-worker method when testing sequencing (TASK-38954).** Synchronous stand-ins collapse everything that runs before the worker lands and hide UI-loop interleavings.
 - **Do not swap an `app` alias when consumers read `app.services` (TASK-36947.3), and pin globals via `fn.__globals__` rather than `vars(reexport_module)` (TASK-40323).** Re-exports break module-namespace pins.
 - **A test that accepts `"succeeds OR refuses with a reason"` passes its own negative control (TASK-40305).** Assert the exact expected outcome per test case; never accept both branches in one test.

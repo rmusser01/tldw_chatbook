@@ -1657,6 +1657,14 @@ Button.console-inspector-action:disabled {
     color: auto 100%;
 }
 
+/* An ANSI palette entry takes no tint, and `auto` would force white on it:
+   keep the terminal's own text colour there. */
+.console-activity-status-success:ansi,
+.console-activity-status-stopped:ansi,
+.console-activity-status-unavailable:ansi {
+    color: $ds-text-primary;
+}
+
 /* The proprietary-thinking state is the only status longer than the
    standard nine-cell column. Preserve its literal non-color cue instead of
    clipping the header to a warning tint and midpoint. */

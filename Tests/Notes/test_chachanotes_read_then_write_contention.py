@@ -1214,8 +1214,8 @@ def test_a_new_connections_first_insert_holds_off_a_concurrent_writer(
             other.execute("BEGIN IMMEDIATE")
             other.execute("INSERT INTO contention_probe (n) VALUES (1)")
             other.execute("COMMIT")
-        except sqlite3.OperationalError:
-            outcomes.append("held off")
+        except sqlite3.OperationalError as error:
+            outcomes.append(str(error))
         else:
             outcomes.append("committed")
 
@@ -1226,7 +1226,7 @@ def test_a_new_connections_first_insert_holds_off_a_concurrent_writer(
         connection.set_trace_callback(None)
         other.close()
 
-    assert outcomes == ["held off"]
+    assert outcomes == ["database is locked"]  # the other connection's write
     assert db.get_character_card_by_id(character_id)["name"] == "Ada"
 
 

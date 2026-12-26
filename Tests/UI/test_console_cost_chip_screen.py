@@ -1191,6 +1191,10 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
         # whole-Console replay instead of painting it here.
         sync_summary = draft_owner.sync_settings_summary
         handed_over = []
+        painted_before = []
+
+        def summaries_painted():
+            return summary_refresh.call_count - refused["summary"]
 
         def summary_or_handover():
             painted = calls[("summary", "timer")]
@@ -1205,6 +1209,7 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
             console._console_control_bar_replay_whole_sync = owed or handed
             if calls[("summary", "timer")] == painted:
                 handed_over.append(handed)
+                painted_before.append(summaries_painted())
 
         monkeypatch.setattr(draft_owner, "sync_settings_summary", summary_or_handover)
         callbacks = {
@@ -1295,6 +1300,10 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
         await _wait_for_visible_text(
             console, pilot, "On next send ~+$", timeout=_ASYNC_SETTLE_TIMEOUT
         )
+        if handed_over:
+            assert await until(
+                lambda: summaries_painted() > painted_before[0], _ASYNC_SETTLE_TIMEOUT
+            ), "the replay never repainted the summary"
 
 
 @pytest.mark.asyncio
