@@ -107,7 +107,7 @@ def _body_fault(function, calls):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reader", ["metadata", "recent"])
+@pytest.mark.parametrize("reader", ["metadata", "recent", "maintain", "search"])
 async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
     tmp_path, reader
 ):
@@ -116,11 +116,15 @@ async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
     body_calls = []
     restore = None
     pair_count = 0
-    function = (
-        CharactersRAGDB.get_local_authority_id
-        if reader == "metadata"
-        else CharacterConversationNavigationService.recent_groups
-    )
+    function = {
+        "metadata": CharactersRAGDB.get_local_authority_id,
+        "recent": CharacterConversationNavigationService.recent_groups,
+        "maintain": CharacterConversationNavigationService.maintain_keyword_index,
+        "search": CharacterConversationNavigationService.keyword_search,
+    }[reader]
+    searching = reader in {"maintain", "search"}
+    if searching:
+        await controller.search("lantern")  # the batch reads these for one only
     before = _source_hashes()
 
     def barrier(_frame, name, event, _argument):
@@ -128,8 +132,9 @@ async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
         if name == "pairs" and event == "call":
             pair_count += 1
         # TASK-33620.15.6: the one display batch: its first pair is the boundary.
+        # The search rerun has its own checks, so its boundary is the groups read.
         if (
-            name == "pairs"
+            name == ("recent" if searching else "pairs")
             and event == "return"
             and pair_count == 1
             and restore is None
@@ -143,7 +148,7 @@ async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
         assert restore is not None, "original inner pair boundary was not reached"
         assert not body_calls, "a changed original body ran after stock qualification"
         assert observed["callbacks"] == 1 and observed["pairs"] == 1
-        assert observed["recent"] == 0, (
+        assert observed["recent"] == int(searching), (
             "groups were read after reader provenance changed"
         )
         assert controller._presentation_scope_key is None
@@ -156,7 +161,9 @@ async def test_character_batch_midbody_change_refuses_before_next_stock_reader(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reader", ["metadata", "recent", "retirement"])
+@pytest.mark.parametrize(
+    "reader", ["metadata", "recent", "retirement", "maintain", "search"]
+)
 async def test_character_preinstalled_body_change_retains_original_custom_route(
     tmp_path, reader
 ):
@@ -166,7 +173,12 @@ async def test_character_preinstalled_body_change_retains_original_custom_route(
         "metadata": CharactersRAGDB.get_local_authority_id,
         "recent": CharacterConversationNavigationService.recent_groups,
         "retirement": CharactersRAGDB._close_connection_handle,
+        "maintain": CharacterConversationNavigationService.maintain_keyword_index,
+        "search": CharacterConversationNavigationService.keyword_search,
     }[reader]
+    searching = reader in {"maintain", "search"}
+    if searching:
+        await controller.search("lantern")
     calls = []
     before = _source_hashes()
     restore = _body_fault(function, calls)
@@ -175,7 +187,8 @@ async def test_character_preinstalled_body_change_retains_original_custom_route(
             assert await _display(controller, screen)
         _retired(database, observed)
         assert calls, "the declared custom body was suppressed"
-        assert observed["callbacks"] == 4
+        # The original route reruns an open search in a callback of its own.
+        assert observed["callbacks"] == (5 if searching else 4)
         assert observed["pairs"] == 3 and observed["recent"] == 1
         assert controller.state.scope_fingerprint is not None
         assert before == _source_hashes()

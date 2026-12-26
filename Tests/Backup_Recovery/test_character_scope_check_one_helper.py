@@ -7,7 +7,9 @@ the scope changed paid two finite callbacks (the scope probe, then the reload
 batch, which reads the same scope again), so two helpers. These tests pin one
 finite callback, one handle and one helper per display check, changed or not,
 and that the merged check keeps the original admission, maintenance fence,
-retirement and database-switch behaviour.
+retirement and database-switch behaviour. A changed check with a search open
+also applies the changed conversations to the Keyword index on that handle
+(TASK-49221), so it can write; every other check only reads.
 
 The spawn-counting seam is ``private_sqlite.prepare_in_helper`` (one call per
 helper process), observed by code object through ``_original_calls`` without
@@ -18,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sqlite3
 import sys
 import threading
 from contextlib import contextmanager
@@ -157,6 +160,113 @@ async def test_changed_display_check_reloads_through_one_helper(
             with _original_calls(database) as warm:
                 assert await _display(controller, screen) is False
             assert warm["pairs"] == warm["callbacks"] == 0
+    finally:
+        database.close()
+
+
+def _add_chat(database, character_id: int, title: str) -> None:
+    conversation_id = database.add_conversation(
+        {
+            "character_id": character_id,
+            "assistant_kind": "character",
+            "assistant_id": str(character_id),
+            "assistant_authority_id": database.get_local_authority_id(),
+            "title": title,
+        }
+    )
+    message_id = database.add_message(
+        {
+            "conversation_id": conversation_id,
+            "sender": "user",
+            "role": "user",
+            "content": "lantern",
+        }
+    )
+    database.set_conversation_active_leaf(conversation_id, message_id)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("run_active", [True, False], ids=["active", "idle"])
+async def test_changed_display_check_reruns_an_open_search_on_the_same_handle(
+    tmp_path, run_active
+):
+    """The reload used to publish the groups alone and close the search."""
+    database = CharactersRAGDB(tmp_path / "search.sqlite", "one-helper")
+    try:
+        character_id = database.add_character_card({"name": "Ada"})
+        _add_chat(database, character_id, "First chat")
+        controller, screen, _ = await _settled(database, run_active=run_active)
+        await controller.search("lantern")
+        assert [row.title for row in controller.state.search_rows] == ["First chat"]
+
+        # Another store instance wrote and closed; not a concurrent writer.
+        writer = CharactersRAGDB(tmp_path / "search.sqlite", "other-writer")
+        try:
+            _add_chat(writer, character_id, "Second chat")
+        finally:
+            writer.close()
+        with _original_calls(database) as observed:
+            assert await _display(controller, screen) is True
+
+        _retired(database, observed)
+        _assert_one_handle(observed)
+        state = controller.state
+        assert state.query == "lantern"
+        assert not state.loading and not state.error
+        assert {row.title for row in state.search_rows} == {"First chat", "Second chat"}
+        assert state.groups[0].total == 2
+        assert (
+            state.data_revision
+            == database.get_character_conversation_search_revision()
+        )
+    finally:
+        database.close()
+
+
+@pytest.mark.asyncio
+async def test_failed_search_rerun_in_the_batch_keeps_the_groups_it_loaded(tmp_path):
+    database = CharactersRAGDB(tmp_path / "search-error.sqlite", "one-helper")
+    denied, connections = [], []
+
+    def authorize(action, table, *_names):
+        if (
+            action == sqlite3.SQLITE_READ
+            and table == "character_conversation_search_generations"
+        ):
+            denied.append(table)
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    def barrier(_frame, name, event, _argument):
+        # Only the rerun, between the groups read and the final scope read.
+        if name == "recent" and event == "return":
+            connections.append(database.get_connection())
+            connections[0].set_authorizer(authorize)
+        elif name == "pairs" and event == "call" and connections:
+            connections[0].set_authorizer(None)
+
+    try:
+        character_id = database.add_character_card({"name": "Ada"})
+        _add_chat(database, character_id, "First chat")
+        controller, screen, _ = await _settled(database, run_active=True)
+        await controller.search("lantern")
+        _add_chat(database, character_id, "Second chat")
+
+        with _original_calls(database, barrier=barrier) as observed:
+            assert await _display(controller, screen) is True
+
+        _retired(database, observed)
+        _assert_one_handle(observed)
+        assert denied, "the rerun never reached the denied read"
+        state = controller.state
+        assert state.groups[0].total == 2
+        assert state.query == "lantern" and state.search_rows == ()
+        assert state.error == "Could not search local character chats · Retry"
+        # The new scope is published, so the failure is not retried every check.
+        assert (
+            state.scope_fingerprint.data_revision
+            == database.get_character_conversation_search_revision()
+        )
     finally:
         database.close()
 

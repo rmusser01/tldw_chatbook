@@ -99,6 +99,7 @@ class ConsoleCharacterContext(Vertical):
         # Textual owns _task for its message pump and awaited DOM removal.
         self._controller_task: asyncio.Task[Any] | None = None
         self._browse_focus: ConsoleCharacterFocusIdentity | None = None
+        self._search_text = ""  # as typed: the controller's query is trimmed
         self._recompose_generation = 0
         self._focus_intent_generation = 0
         self._pending_focus_restore: ConsoleCharacterFocusIdentity | None = None
@@ -194,6 +195,7 @@ class ConsoleCharacterContext(Vertical):
         if action == "clear_search":
             return bool(
                 self._state.query
+                or self._search_text  # spaces alone make no query
                 or self._state.phase is ConsoleCharacterOperationPhase.OPENING
             )
         return True
@@ -204,7 +206,7 @@ class ConsoleCharacterContext(Vertical):
         if self._state.phase is ConsoleCharacterOperationPhase.OPENING:
             self._controller.cancel_activation()
             return
-        if self._state.query:
+        if self._state.query or self._search_text:
             try:
                 self.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).value = ""
             except (NoMatches, QueryError):
@@ -373,7 +375,9 @@ class ConsoleCharacterContext(Vertical):
             try:
                 self.query_one(f"#{self._resolve_focus_id(focus)}").focus()
             except (NoMatches, QueryError):
-                pass
+                if self._state.query:  # the focused result row is gone
+                    for box in self.query(f"#{CONSOLE_CHARACTER_SEARCH_ID}"):
+                        box.focus()
         outer = self._outer_scroll()
         if outer is not None and scroll_offset is not None:
             outer.scroll_to(y=scroll_offset, animate=False, immediate=True, force=True)
@@ -582,12 +586,16 @@ class ConsoleCharacterContext(Vertical):
         self._render_deferred = False  # This renders the newest snapshot.
         self._sync_identity_line()
 
+        typed = self._search_text
         search = Input(
-            value=self._state.query,
+            value=typed if typed.strip() == self._state.query else self._state.query,
             placeholder="Search chats",
             name="Global Keyword search over local character chats",
             id=CONSOLE_CHARACTER_SEARCH_ID,
             max_length=CONSOLE_SWITCHER_QUERY_MAX_LENGTH,
+            # Every render rebuilds and refocuses this box: a selected query
+            # would be replaced by the next key typed after a refresh.
+            select_on_focus=False,
         )
         search.character_focus_identity = ConsoleCharacterFocusIdentity("search")
         search.tooltip = "Global Keyword search over local character chats"
@@ -651,6 +659,7 @@ class ConsoleCharacterContext(Vertical):
                 severity="warning",
             )
             return
+        self._search_text = event.value
         if query == self._state.query:
             return
         if query and not self._state.query:
@@ -755,7 +764,7 @@ class ConsoleCharacterContext(Vertical):
                 event.stop()
                 self._controller.cancel_activation()
                 return
-            if self._state.query:
+            if self._state.query or self._search_text:
                 event.stop()
                 try:
                     self.query_one(f"#{CONSOLE_CHARACTER_SEARCH_ID}", Input).value = ""
