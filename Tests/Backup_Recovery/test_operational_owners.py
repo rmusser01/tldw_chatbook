@@ -785,6 +785,47 @@ def test_briefing_cleanup_cannot_mutate_owned_bytes_in_maintenance(
     assert not source.exists()
 
 
+def test_every_owner_limit_fits_the_capture_boundary():
+    """TASK-50823: an adapter whose limit is above the boundary's fails every
+    backup that holds its file, so the two must agree for each owner."""
+    from tldw_chatbook.Backup_Recovery.limits import _RAW_RECOVERY_LIMITS
+    from tldw_chatbook.Backup_Recovery.owner_registry import install_adapters
+    from tldw_chatbook.Backup_Recovery.recovered_media import MAX_PAYLOAD_BYTES
+
+    installed = install_adapters()
+    declared = {
+        adapter.owner_id: adapter.max_bytes
+        for adapter in installed
+        if hasattr(adapter, "max_bytes")
+    }
+    # Two listed owners keep their limit outside the adapter. Eval definitions
+    # pass a fixed 16 MiB where they copy, far below their entry.
+    assert {adapter.owner_id for adapter in installed} & set(
+        _RAW_RECOVERY_LIMITS
+    ) - set(declared) == {"recovered.media", "eval.definitions"}
+    declared["recovered.media"] = MAX_PAYLOAD_BYTES
+    assert {
+        owner: (limit, _RAW_RECOVERY_LIMITS[owner])
+        for owner, limit in declared.items()
+        if owner in _RAW_RECOVERY_LIMITS and limit > _RAW_RECOVERY_LIMITS[owner]
+    } == {}
+    # The boundary refuses an owner it does not list. These never hand it a
+    # file: they are left out of every backup, or copy their database themselves.
+    assert set(declared) - set(_RAW_RECOVERY_LIMITS) == {
+        "actor_packs.import_staging",
+        "cache.model_catalog",
+        "db.rag_indexing",
+        "db.workspace_project_index",
+        "hooks.permissions",
+        "runtime.chatbook_scratch",
+        "runtime.config_lock",
+        "runtime.console_dispatch_locks",
+        "runtime.crash_forensics",
+        "runtime.instance_lock",
+        "runtime.scheduler_heartbeat",
+    }
+
+
 def test_pet_owner_discovers_only_its_files_beside_the_config(tmp_path):
     """TASK-42000: the pet files are the profile's, beside its config; the
     folder's other files belong to other owners and are not claimed.
