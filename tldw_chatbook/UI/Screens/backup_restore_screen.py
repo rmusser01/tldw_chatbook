@@ -121,6 +121,8 @@ class BackupRestoreScreen(Screen):
         self._requested_backup_operation = None
         self._requested_restore_operation = None
         self._restore_review_codes_seen = ()
+        # The Start whose stop was listed last; each one is listed once.
+        self._restore_review_listed = None
         # Codes Review listed itself (TASK-34100.16.1.3), not after a failure.
         self._reviewed_restore_codes = ()
         # Their ticks, kept for the next rebuild of that list (review r2).
@@ -2105,7 +2107,12 @@ class BackupRestoreScreen(Screen):
                 current["kind"] == "restore"
                 and current["operation_id"] == self._requested_restore_operation
                 and codes
-                and codes != self._restore_review_codes_seen
+                # Once per Start: a second one can stop on the same codes, and
+                # the list has to say so.
+                and (
+                    codes != self._restore_review_codes_seen
+                    or current["operation_id"] != self._restore_review_listed
+                )
             ):
                 self._restore_review_codes_seen = codes
                 self.run_worker(
@@ -2189,8 +2196,24 @@ class BackupRestoreScreen(Screen):
         credentials it still lists; a cause with several rows gets one
         control that ticks them all.
         """
+        from tldw_chatbook.Backup_Recovery.credential_review import (
+            safety_copy_acknowledgements,
+        )
+
+        # A confirmed Start or a Review that could not check may have replaced it.
+        self._head_restore_credentials()
         if credentials.unavailable is not None:
             # Not checked is not "found nothing": the list and its ticks stay.
+            # Encrypted retention and locked Personal Context are not Review's
+            # findings, so their own text still applies.
+            if safety_copy_acknowledgements(self._restore_review_codes_seen):
+                self._head_restore_credentials(
+                    "The last Review could not check credentials, so this list is "
+                    "from an earlier check, and nothing has been changed yet. The "
+                    "safety copy checks them when you confirm, and stops before "
+                    "replacing anything if one needs your review. Tick each one you "
+                    "accept, then choose Review restore again."
+                )
             return
         codes = credentials.codes
         area = self.query_one("#backup-restore-credential-review", Vertical)
@@ -2202,10 +2225,6 @@ class BackupRestoreScreen(Screen):
         ):
             return
         if not codes:
-            from tldw_chatbook.Backup_Recovery.credential_review import (
-                safety_copy_acknowledgements,
-            )
-
             # Whoever listed them, Review or a stopped safety copy: a box left
             # ticked here is refused on every later Review. Encrypted retention
             # and locked Personal Context are not Review's findings and stay.
@@ -2236,7 +2255,7 @@ class BackupRestoreScreen(Screen):
             return
         area.display = True
         widgets = [
-            Static(
+            self._restore_credential_heading(
                 # Review r1: none of these causes can be fixed on this screen
                 # (Review does not read a keychain unlocked now), so the only way
                 # on here is to check.
@@ -2244,8 +2263,7 @@ class BackupRestoreScreen(Screen):
                 "has been changed yet. These credentials need your review, each "
                 "under its cause. The replacement goes ahead only once each one is "
                 "checked (Check all ticks every row under a cause): check them, "
-                "then choose Review restore again.",
-                markup=False,
+                "then choose Review restore again."
             )
         ]
         causes = {}
@@ -2288,6 +2306,18 @@ class BackupRestoreScreen(Screen):
             self._reviewed_restore_codes = self._restore_review_codes_seen = codes
 
     @staticmethod
+    def _restore_credential_heading(text):
+        """The text over a credential list; ``name`` keeps the list's own."""
+        return Static(
+            text, name=text, markup=False, classes="backup-restore-credential-heading"
+        )
+
+    def _head_restore_credentials(self, text=None):
+        """Replace the text over the listed boxes, or put the list's own back."""
+        for heading in self.query(".backup-restore-credential-heading").results(Static):
+            heading.update(text or heading.name)
+
+    @staticmethod
     def _reviewed_restore_boxes(area):
         """Each mounted acknowledgement box's code and whether it is ticked."""
         return {
@@ -2319,6 +2349,7 @@ class BackupRestoreScreen(Screen):
             or codes != self._restore_review_codes_seen
         ):
             return
+        self._restore_review_listed = operation
         self._invalidate()
         area = self.query_one("#backup-restore-credential-review", Vertical)
         await area.remove_children()
@@ -2328,12 +2359,14 @@ class BackupRestoreScreen(Screen):
         ):
             return
         area.display = True
+        # This list is the stop's, not Review's: the next Review rebuilds it.
+        self._reviewed_restore_codes = ()
         retention = codes == (_RETAINED_CREDENTIAL_REVIEW,)
         # TASK-41124: the only retained credential is a key this restore installs.
         installs_keys = retention and installs_keys
         locked = all(code.startswith(_PERSONAL_CONTEXT_LOCKED) for code in codes)
         await area.mount(
-            Static(
+            self._restore_credential_heading(
                 # TASK-40136: told before anything is written.
                 "Personal Context will be restored but stay locked. Nothing has been "
                 "written yet. Acknowledge each case, then review restore again."
@@ -2349,8 +2382,7 @@ class BackupRestoreScreen(Screen):
                 if retention
                 else "The safety copy found credentials that need your review. No replacement was published. "
                 "In Recovery copies, choose Abort untouched replacement. Then return here, "
-                "review each one, enter a new rollback password, and review restore again.",
-                markup=False,
+                "review each one, enter a new rollback password, and review restore again."
             ),
             *(
                 Checkbox(
@@ -3295,6 +3327,10 @@ class BackupRestoreScreen(Screen):
             self._requested_rollback_operation = operation
         elif kind == "replacement_restore":
             self._requested_restore_operation = operation
+            self._head_restore_credentials(
+                "This list was for the replacement you confirmed. Its progress is "
+                "shown at the top. To replace again, choose Review restore again."
+            )
         self._refresh_status()
 
     def _requires_recovery_restart(self):
