@@ -453,14 +453,12 @@ async def test_buddy_drafts_and_approval_use_exact_binding():
             )
         )
         try:
-            await until(lambda: app.controller._interrupt_host.pending_total() == 1)
-            await pilot.pause(0.3)
             from tldw_chatbook.Widgets.Chat_Widgets.chat_approval_card import (
                 ChatApprovalCard,
             )
 
             card = modal.query_one(ChatApprovalCard)
-            assert card.display
+            await until(lambda: card.display)
             round_id = app.controller._interrupt_host.head_round_payload(
                 "approval", app.target.id
             )["round_id"]
@@ -528,7 +526,15 @@ async def test_buddy_existing_decision_cards_resolve_only_the_bound_round(kind):
         }
         pending = asyncio.create_task(asyncio.to_thread(requests[kind]))
         try:
-            await until(lambda: app.controller._interrupt_host.pending_total() == 1)
+            # Registration comes before the payload is parked (TASK-48718).
+            await until(
+                lambda: (
+                    app.controller._interrupt_host.head_round_payload(
+                        kind, app.target.id
+                    )
+                    is not None
+                )
+            )
             binding = BuddyBinding.for_session(app.target)
             modal = open_buddy_conversation(app, binding, allow_voice=False)
             await pilot.pause()
@@ -626,7 +632,7 @@ async def test_explicit_buddy_retains_headless_decisions_after_close(kind):
         try:
             await until(
                 lambda: (
-                    app.controller._interrupt_host.pending_total() == 1
+                    kind in modal.coordinator.decision_payloads(binding)
                     or pending.done()
                 )
             )
@@ -794,7 +800,7 @@ async def test_concurrent_saved_loader_retains_the_exact_buddy_decision_owner(
         try:
             await until(
                 lambda: (
-                    app.controller._interrupt_host.pending_total() == 1
+                    "question" in modal.coordinator.decision_payloads(binding)
                     or pending.done()
                 )
             )
@@ -1614,9 +1620,11 @@ async def test_cold_home_saved_buddy_bootstraps_only_after_explicit_open(
                         )
                     )
                 try:
+                    # pending_total() counts the registration, which comes
+                    # before the card payload is parked (TASK-48718).
                     await wait(
-                        lambda controller=controller, pending=pending: (
-                            controller._interrupt_host.pending_total() == 1
+                        lambda kind=kind, pending=pending: (
+                            kind in modal.coordinator.decision_payloads(binding)
                             or pending.done()
                         )
                     )
