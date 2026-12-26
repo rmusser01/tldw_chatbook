@@ -1731,7 +1731,8 @@ MINIMUM_FILES = 3473
 # TASK-34100.16.1.3 (g12): register Tests/UI/test_backup_restore_reviewed_credentials.py,
 # Review restore's Replace credential list; 3474 + 1.
 # TASK-48551 (PR #4386): append Tests/UI/test_speech_pane_mount_exit.py; 3475 + 1.
-MINIMUM_FILES = 3476
+# TASK-47538 (PR #4475): three Chunking Lab unhandled-input nodes; 3476 + 3.
+MINIMUM_FILES = 3479
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

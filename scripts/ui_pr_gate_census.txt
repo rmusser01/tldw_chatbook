@@ -4977,3 +4977,7 @@ Tests/UI/test_destination_header_compact_floor.py
 Tests/UI/test_console_second_window.py
 # TASK-34100.16.1.3: Review restore names Replace safety-copy credential omissions.
 Tests/UI/test_backup_restore_reviewed_credentials.py
+# TASK-47538: a Chunking Lab render keeps field input whose change is still on its way. Three private-profile nodes.
+Tests/UI/test_chunking_lab_edit_publication.py::test_render_keeps_field_input_whose_change_is_not_handled_yet
+Tests/UI/test_chunking_lab_edit_publication.py::test_render_keeps_a_method_choice_that_is_not_handled_yet
+Tests/UI/test_chunking_lab_edit_publication.py::test_restore_and_its_undo_repaint_every_configure_field
