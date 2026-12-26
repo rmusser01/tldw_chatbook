@@ -7171,6 +7171,8 @@ class ConsoleTranscript(VerticalScroll):
             not self._closing
             and not self._pruning
             and self.is_attached
+            # A row mounted after the app stops never starts or leaves (TASK-49460).
+            and self.app.is_running
             and not widget._closing
             and not widget._pruning
             and widget.is_attached

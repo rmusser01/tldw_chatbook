@@ -28,6 +28,7 @@
 ## Screens, Modals, Workers & Timers
 
 - **`Screen.dismiss()` pops the TOP screen, and re-pushing a dismissed screen before its pop finishes never mounts it again (TASK-33622.10, TASK-39165).** Verify screen ownership before dismissing and await/coordinate pop completion before re-pushing.
+- **A widget mounted after the app stopped never starts and can never be removed (TASK-39072.1, TASK-49460).** `run_test` teardown calls `App._shutdown` without `_exit`, prunes the top screen first, and the screen below keeps rebuilding: one rebuild leaves a dead child, the next raises `DuplicateIds`. It looks like overlapping refreshes but is not: log `app.is_running` first. Guard the rebuild with `app.is_running`; `TldwCli._shutdown` sets `_exit`, so users do not reach it.
 - **`push_screen_wait` requires a worker context, and `run_worker` does not forward positional arguments.** Wrap callables with `functools.partial` or a closure.
 - **Never pass a coroutine that blocks or awaits UI work to `app.call_later` (TASK-33622.16).** It is awaited directly on the app message pump and can freeze keyboard input while mouse clicks appear unaffected.
 - **Never call `set_timer(0.0)`.** A zero-second timer silently never fires; use `call_later` or a positive delay.
