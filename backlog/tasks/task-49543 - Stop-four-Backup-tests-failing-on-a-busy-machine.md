@@ -84,7 +84,7 @@ The wrong button and the lost portrait come from small bugs in the app, which ar
 - The archive inspection test, where it reads `service.current()` for an operation id. It does so only after the operation has reported in.
 - The other tests that press one of these Start buttons. Each waits for the worker to end or for the new operation.
 
-**Evidence** (Mac at load 25 to 108; the runs of the screen test file, also those with the app broken on purpose, are from before the two gaps found in review were closed)
+**Evidence** (Mac at load 25 to 108; the runs of the screen test file, also those with the app broken on purpose, are from before the two gaps found in review were closed, except for the two rows about these gaps)
 
 | Check | Before | After |
 | --- | --- | --- |
@@ -93,6 +93,8 @@ The wrong button and the lost portrait come from small bugs in the app, which ar
 | Screen told 6 s late, 9 cases | omissions test failed (`none`; with only PR 4078's commits `none` and `source`) | 9 passed |
 | Summary 8 s slower, archive inspection | failed | passed |
 | Pending record empty for 0.3 s, isolated restore | failed | passed |
+| Button effect lasts 2 s instead of 0.2 s, later rollback and deletion | failed | passed |
+| First press on Delete held back for 3 s and never refused, as in an app that no longer asks | passed, so it went unnoticed | failed, as it should |
 | Ten repeats without a delay, 10 cases | | 100 of 100 passed |
 | Radio portraits test | failed in CI and in 5 of 5 local runs | 7 of 7 passed |
 | Dialogs pushed 0.5 s late, and every screen builds its widgets 1 s late, radio portraits | failed | passed |
@@ -103,7 +105,9 @@ For the last three rows, "before" is the test with its other problems already re
 
 With the product broken on purpose in nine ways (for example: the restore never starts, starts as another kind, or ends without validation; the review or the summary never shows), the tests failed each time.
 
-**Whole screen test file:** 25 tests in 94 to 111 s at load 25 to 40, using 50 to 54 s of CPU time, and in 151 to 205 s at load 55 to 70. A `dev` PR runs it when it changes this test file or, in some cases, a test helper it imports, but not when it changes the Backup screen or the recovery code. No nightly runs it at the moment: Nightly Deep would, but it is switched off (last run 2026-09-27). The comprehensive workflow `test.yml` (releases and manual runs) runs all of `Tests/UI`, this file included, and stops a shard at its first failure.
+**Whole screen test file:** 25 tests in 94 to 111 s at load 25 to 40, using 50 to 54 s of CPU time, and in 151 to 205 s at load 55 to 70. All 25 also pass with the two gaps closed. A `dev` PR runs it when it changes this test file or, in some cases, a test helper it imports, but not when it changes the Backup screen or the recovery code. No nightly runs it at the moment: Nightly Deep would, but it is switched off (last run 2026-09-27). The comprehensive workflow `test.yml` (releases and manual runs) runs all of `Tests/UI`, this file included, and stops a shard at its first failure.
 
 **Still unreliable, not changed here:** `test_later_credential_omissions_remain_visible_during_keyboard_review` in the same file can read a position before Textual has scrolled. PR 4078 fixes that one. The author of PR 4078 also saw the later rollback test fail once at a load above 100, probably inside its 40 s wait for the rollback (the output was not kept). Ten repeats here at load 38 to 108 did not show it, so that limit is unchanged.
+
+The `reinspect` case of the omissions test does not wait for the result of its second inspection. If the screen closes while it is still filling in that result, the app ends with `NoMatches`. That is a bug in the app, and PR 4465 changes the check that lets it through. It showed up in a run where Textual's wait for an idle app always ended after 20 ms.
 <!-- SECTION:NOTES:END -->
