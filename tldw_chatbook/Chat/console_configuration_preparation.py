@@ -267,7 +267,15 @@ def _ready_published_plugin(local, app):
     return vars(app).get("_plugin_service")
 
 
-def _source_references(app, store, creator, session, *, _unused_trust=None):
+def _source_references(
+    app, store, creator, session, *, _unused_trust=None, _captured=None
+):
+    """Read the sources a capture depends on, without building any of them.
+
+    ``_captured`` is the earlier read this one is compared with. The result is
+    then for that comparison only: its ``plugin`` stays ``None`` when the app
+    has published its own stock service since a capture that had none.
+    """
     registry = _ready_attribute(
         app, "workspace_registry_service", "_workspace_registry_service"
     )
@@ -295,6 +303,18 @@ def _source_references(app, store, creator, session, *, _unused_trust=None):
         # initializer's ready publication is not a changed data dependency.
         trust = None
     plugin = _ready_published_plugin(local, app)
+    if plugin is not None and _captured is not None and _captured.plugin is None:
+        from tldw_chatbook.Plugins.service import PluginService
+
+        if (
+            plugin is vars(app).get("_plugin_service")
+            and type(plugin) is PluginService
+            and "capture_maximum" not in vars(plugin)
+        ):
+            # The capture read no plugin input, so a stock service the app has
+            # published since, whoever read it first, changed nothing it used.
+            # Any other service still differs (TASK-49240).
+            plugin = None
     mcp = _ready_attribute(app, "unified_mcp_service")
     if mcp is not None:
         from tldw_chatbook.MCP.console_snapshot import unbound_console_sources
@@ -1247,7 +1267,12 @@ def require_received_configuration_preparation(
     ):
         raise RecoveryRequired("console_snapshot_owner_changed")
     fresh = _source_references(
-        app, store, creator, preparation.session, _unused_trust=source
+        app,
+        store,
+        creator,
+        preparation.session,
+        _unused_trust=source,
+        _captured=preparation.refs,
     )
     if not _standard_configuration_references(
         app, fresh
@@ -1455,7 +1480,11 @@ async def finish_console_skill_catalog_owned(
     def current():
         _require_skill_catalog_current(catalog, on_loop=False)
         fresh = _source_references(
-            preparation.app, preparation.store, preparation.creator, preparation.session
+            preparation.app,
+            preparation.store,
+            preparation.creator,
+            preparation.session,
+            _captured=refs,
         )
         if not _same_configuration_references(fresh, refs):
             raise RecoveryRequired("console_snapshot_owner_changed")
@@ -1529,7 +1558,9 @@ def require_prepared_skill_context(
         raise RecoveryRequired("console_snapshot_owner_changed")
     _require_skill_catalog_current(catalog, on_loop=on_loop)
     if prepared.trust_refs is not None:
-        refs = _source_references(app, store, creator, preparation.session)
+        refs = _source_references(
+            app, store, creator, preparation.session, _captured=prepared.trust_refs
+        )
         if not _same_configuration_references(refs, prepared.trust_refs):
             raise RecoveryRequired("console_snapshot_owner_changed")
     return preparation.trust_source if prepared.trust_refs is None else None
@@ -1759,7 +1790,7 @@ async def capture_console_turn_configuration_owned(
         ):
             raise RecoveryRequired("console_snapshot_owner_changed")
         fresh = _source_references(
-            app, store, creator, session, _unused_trust=unused_trust
+            app, store, creator, session, _unused_trust=unused_trust, _captured=refs
         )
         if any(
             now is not before for now, before in zip(fresh[:-1], refs[:-1], strict=False)
@@ -2185,7 +2216,7 @@ def original_mcp_capture_matches(
                 selection=selection,
             )
         current_refs = _source_references(
-            app, store, controller, session, _unused_trust=unused_trust
+            app, store, controller, session, _unused_trust=unused_trust, _captured=refs
         )
         matches = (
             _same_configuration_references(refs, current_refs)
