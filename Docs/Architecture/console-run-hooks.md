@@ -237,6 +237,18 @@ configured disposed-runtime policy still refuses MCP SessionEnd; custody does no
 extend teardown permission or currentness. Full ordinary-tree borrowing and public
 workflow capture/coordinator remain closed. There are no new event journal writes.
 
+An accepted hook result is read again after its turn's admission returned, for
+example when a completed Send settles its hooks. That read compares the
+service-less agent recovery sources, observed at capture and again at the read;
+the turn's own storage (run, conversation and workspace databases, MCP permission
+store, log root) is checked by identity through its retained agent source. A change
+on either side refuses the settle. The refused turn still runs its closing steps: it
+closes if its sources match again by then. A change still present at that point keeps
+the turn and the chat held, even if undone later (host-return policy, TASK-40716).
+The Stop event a turn holds in advance re-enters the turn's sources only when it
+reserved a handler: an empty hold launches nothing and its turn's scope has already
+retired (TASK-49431).
+
 ## Consent layer (ADR-197)
 
 Every enabled hook requires explicit user consent before the next manual Send (background submissions require consent without UI). Grants are scoped to (config file, hook identity, a versioned fingerprint of event+argv+matcher+timeout) and stored in a private atomic local JSON store owned by the shared runtime. Consent failure is restrictive — it cannot inherit `UserPromptSubmit`'s fail-open behavior. Revocation seals current-runtime admission before persistence. The live v2 runtime and managed-plugin hook contributions have separate ownership and validation; legacy grants do not widen v2 authority.

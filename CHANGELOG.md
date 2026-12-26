@@ -86,6 +86,9 @@ and this project adheres to Some kind of Versioning
   the model can call the plugin's MCP tools again. Tool calls in such a turn
   also get the batched approval review: it raised TypeError on the plugin's
   MCP provider group and fell back to asking for each call alone.
+- A Console chat keeps working after an enabled plugin's `SessionStart` or
+  `UserPromptSubmit` command hook ran. The first message was answered, but its
+  turn never closed and every later message in that chat was refused.
 
 ## [0.2.3] - 2026-10-02
 
