@@ -71,7 +71,11 @@ async def prepare_agent_sources(
         runtime is None
         or type(bridge) is not ConsoleAgentBridge
         or not supports_native_process_groups()
-        or not controller._agent_runtime_enabled
+        # The turn's own route, as its dispatch reads it: the live switch can
+        # move between capture and dispatch (TASK-43601).
+        or not configuration.tool_configuration.get(
+            "agent_runtime_enabled", controller._agent_runtime_enabled
+        )
         or session.assistant_kind == "character"
     ):
         return
