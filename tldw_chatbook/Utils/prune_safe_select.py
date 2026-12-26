@@ -1,7 +1,9 @@
 # prune_safe_select.py
-# Description: A `Select` that stays silent while Textual is pruning it.
+# Description: A `Select`, and a pane mixin, that stay silent while Textual prunes them.
 #
 """Prune-safe `Select` (TASK-1960).
+
+`PruneSafeMountMixin` applies the same rule to a whole pane (TASK-48551).
 
 Textual's `Select` crashes with `NoMatches: No nodes match '#label' on
 SelectCurrent(...)` when a DOM prune lands inside its own mount cascade. The
@@ -55,11 +57,15 @@ every region" shape — should use this class instead of `Select`.
 from __future__ import annotations
 
 from functools import wraps
+from typing import TYPE_CHECKING
 
+from textual.events import Event, Mount
 from textual.message_pump import NoActiveAppError
+from textual.widget import Widget
 from textual.widgets import Select
 
 __all__ = [
+    "PruneSafeMountMixin",
     "PruneSafeSelect",
     "PruneSafeSelectCompatibilityError",
     "install_select_exit_gate",
@@ -129,8 +135,8 @@ def _require_internals(owner: object, names: tuple[str, ...], kind: str) -> None
 _require_internals(Select, _GUARDED_METHODS, "method")
 
 
-def _past_exit_fence(select: Select) -> bool:
-    """Whether the select's app has set `App._exit` (TASK-40323).
+def _past_exit_fence(select: Widget) -> bool:
+    """Whether the widget's app has set `App._exit` (TASK-40323).
 
     Outside any app (a value set before mount) there is no fence.
     """
@@ -185,6 +191,32 @@ def install_select_exit_gate() -> bool:
     Select._setup_options_renderables = _setup_options_renderables
     Select._watch_value = _watch_value
     return True
+
+
+# For the type checker only: a real `Widget` base would come before the pane's
+# own base when Textual looks up inherited CSS.
+if TYPE_CHECKING:
+    from textual.widget import Widget as _MountMixinBase
+else:
+    _MountMixinBase = object
+
+
+class PruneSafeMountMixin(_MountMixinBase):
+    """Drop the `Mount` of a pane going away before it composed (TASK-48551).
+
+    Textual mounts no children into a widget it is removing, or into any
+    widget once the app is exiting, but still sends it `Mount`. An `on_mount`
+    that looks up a child then raises `NoMatches` and ends the app. List this
+    before the Textual base class.
+    """
+
+    async def on_event(self, event: Event) -> None:
+        """Handle `event`, unless it is the `Mount` of a retired widget."""
+        if isinstance(event, Mount) and (
+            self._pruning or self._closing or _past_exit_fence(self)
+        ):
+            return
+        await super().on_event(event)
 
 
 class PruneSafeSelect(Select):

@@ -36,6 +36,7 @@ from ..TTS.legacy_catalogs import OMNIVOICE_DEFAULT_VOICES_DIR
 from ..TTS.omnivoice_voice_manager import OmniVoiceVoiceManager
 from ..config import get_cli_setting
 from ..Utils.input_validation import escape_markup
+from ..Utils.prune_safe_select import PruneSafeMountMixin
 from ..Widgets.enhanced_file_picker import (
     EnhancedFileOpen as FileOpen,
     EnhancedSelectDirectory,
@@ -73,7 +74,7 @@ def default_cloning_backend(local: Any) -> Optional[str]:
     )
 
 
-class VoiceCloningWindow(DataTableClickSelectMixin, Vertical):
+class VoiceCloningWindow(PruneSafeMountMixin, DataTableClickSelectMixin, Vertical):
     """
     Voice Cloning management view supporting multiple TTS backends.
 

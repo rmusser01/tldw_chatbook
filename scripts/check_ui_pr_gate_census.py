@@ -1726,6 +1726,8 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# TASK-48551 (PR #4386): append Tests/UI/test_speech_pane_mount_exit.py; 3473 + 1.
+MINIMUM_FILES = 3474
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
