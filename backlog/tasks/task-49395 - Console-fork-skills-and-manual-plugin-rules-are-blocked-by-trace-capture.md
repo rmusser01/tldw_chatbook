@@ -23,7 +23,7 @@ Found while working on TASK-49393.
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [ ] #1 With capture on, a message that names a fork skill is answered and captured, for the user's own skills and for plugin skills
-- [ ] #2 The same holds for a manual plugin rule, with and without text after it
+- [x] #2 The same holds for a manual plugin rule, with and without text after it
 - [ ] #3 The next message in the same chat is answered and captured too
 - [x] #4 Whether a plugin command can be sent from the composer is established, and it is answered and captured if so
 <!-- AC:END -->

@@ -1,7 +1,7 @@
 ---
 id: TASK-49394
 title: 'Console: an always-on plugin rule blocks the second message of a chat under trace capture'
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-26 00:23'
@@ -22,8 +22,8 @@ Found while working on TASK-49393.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With capture on and an always-on plugin rule enabled, several messages in one chat are answered and captured
-- [ ] #2 A test drives at least two messages with the real plugin service and trace factory, and fails on the old code
+- [x] #1 With capture on and an always-on plugin rule enabled, several messages in one chat are answered and captured
+- [x] #2 A test drives at least two messages with the real plugin service and trace factory, and fails on the old code
 <!-- AC:END -->
 
 ## Implementation Plan
