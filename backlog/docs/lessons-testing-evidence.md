@@ -17,6 +17,7 @@
 
 ## Real Paths vs Fakes & Harness Fidelity
 
+- **Run a "slow CI" failure on unmodified code at normal speed before calling it timing (TASK-49035).** Three of five tests filed as slow-runner flakes were red on dev at any speed: a stub missing a service method, a route that now opens another screen, a helper that swapped the app's store. A longer wait would have fixed none of them.
 - **Open databases and artifacts like a stranger (TASK-21441, TASK-33621.80).** A test that shares one connection or has no second writer misses real WAL/lock contention and stale-instance bugs. Test encrypted deletion and recovery with stale open instances (TASK-24400) and real writer concurrency where production has it.
 - **"The first statement is the write" does not make a deferred transaction safe (PR #4403).** On a connection that has not used an FTS5 table yet, preparing an INSERT whose triggers write to it reads that table's settings inside the open `BEGIN`. Another connection's commit in between then refuses the write at once with `database is locked`, without the busy timeout. TASK-34000.84's trace showed that read, but the audit classed it as FTS5's own and `add_character_card` as safe; CI hit it. Use `transaction(immediate=True)`, and test on a freshly opened connection.
 - **Never substitute a synchronous stub for a thread-worker method when testing sequencing (TASK-38954).** Synchronous stand-ins collapse everything that runs before the worker lands and hide UI-loop interleavings.
