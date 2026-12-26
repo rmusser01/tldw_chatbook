@@ -1331,23 +1331,25 @@ async def test_actual_local_operations_reach_pre_and_both_post_events(tmp_path):
 
 @pytest.mark.asyncio
 @requires_posix_commands
-async def test_scoped_folder_hook_envelopes_hide_query_and_result():
+async def test_scoped_folder_hook_envelopes_hide_query_and_result(
+    tmp_path, monkeypatch
+):
     from tldw_chatbook.Agents.hooks_v2.budgets import HookBudgetOwner
     from tldw_chatbook.Agents.hooks_v2.engine import HookEngine
     from tldw_chatbook.Agents.hooks_v2.tool_pipeline import ToolHookRun
-    from tldw_chatbook.Agents.tool_catalog import ToolDefinitionSnapshot
+    from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
+    from tldw_chatbook.Agents.tool_catalog import ToolCatalogRegistry
+    from tldw_chatbook.Tools import external_file_scan
 
-    name = "search_external_files"
-    schema = replace(
-        CALC,
-        name=name,
-        id=f"local:{name}",
-        parameters={
-            "type": "object",
-            "properties": {"query": {"type": "string"}},
-            "required": ["query"],
-        },
+    monkeypatch.setattr(
+        external_file_scan, "external_file_worker_available", lambda: True
     )
+    name = "search_external_files"
+    registry = ToolCatalogRegistry()
+    registry.register_provider(
+        LocalToolProvider(workspace_root=tmp_path, external_files=object())
+    )
+    schema = registry.load_schema(f"local:{name}")
     config = replace(CFG, allowed_tools=(name,))
     arguments = {"query": "private-fixture-query"}
     observed = {}
@@ -1366,19 +1368,22 @@ async def test_scoped_folder_hook_envelopes_hide_query_and_result():
 
     engine = HookEngine(
         (
-            hook_command("pre", effects=("deny",)),
+            hook_command(
+                "pre",
+                effects=("deny",),
+                match={"operation": ["file.external_search"]},
+            ),
             hook_command("post", event="PostToolUse", required=True),
         ),
         authority,
         HookBudgetOwner(),
     )
-    definition = ToolDefinitionSnapshot.from_schema(schema, "local", 0, 1)
     owner = ToolHookRun(
         engine,
         run_id="run",
         session_id="session",
         turn_id="turn",
-        resolve_definition=lambda _: definition,
+        resolve_definition=lambda call: registry.snapshot_for_hook(call.name),
     )
     deps = make_deps(
         [
@@ -1397,6 +1402,7 @@ async def test_scoped_folder_hook_envelopes_hide_query_and_result():
         )
         await asyncio.to_thread(owner.settle)
         assert dispatched == [arguments]
+        assert observed["PreToolUse"]["operation"] == "file.external_search"
         assert observed["PreToolUse"]["tool_args"] == {}
         assert observed["PreToolUse"]["original_arguments"] == {}
         assert observed["PreToolUse"]["candidate_arguments"] == {}

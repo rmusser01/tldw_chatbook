@@ -4,7 +4,9 @@ import asyncio
 import builtins
 import gc
 import threading
+import time
 import weakref
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -151,7 +153,9 @@ async def test_default_capture_releases_detached_view_while_native_worker_is_hel
             database.close()
 
 
-def test_shared_producer_captures_complete_detached_snapshot(snapshot_case, tmp_path):
+def test_shared_producer_captures_complete_detached_snapshot(
+    snapshot_case, tmp_path, tmp_path_factory, monkeypatch, request
+):
     from dataclasses import fields, replace
     from uuid import UUID
 
@@ -159,6 +163,7 @@ def test_shared_producer_captures_complete_detached_snapshot(snapshot_case, tmp_
         CharacterEmoteAssetReference,
         CharacterEmoteRunSnapshot,
     )
+    from tldw_chatbook.Chat import console_configuration_capture as capture_source
     from tldw_chatbook.Chat.attachment_core import max_history_images
     from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
     from tldw_chatbook.Chat.console_configuration_capture import (
@@ -182,7 +187,14 @@ def test_shared_producer_captures_complete_detached_snapshot(snapshot_case, tmp_
     )
     from tldw_chatbook.Chat.rag_scope import RagScope, ScopeItem
     from tldw_chatbook.model_capabilities import is_vision_capable
-    from tldw_chatbook.Workspaces import SkippedReviewRoot
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Workspaces import (
+        LocalWorkspaceRegistryService,
+        SkippedReviewRoot,
+    )
+    from tldw_chatbook.Workspaces.change_review_consent import (
+        ChangeReviewConsentService,
+    )
 
     case = snapshot_case
     session = case.session
@@ -207,17 +219,52 @@ def test_shared_producer_captures_complete_detached_snapshot(snapshot_case, tmp_
         source="durable",
     )
     session.library_policy_holder.snapshot = policy
-    roots, aliases = [str(tmp_path / "review")], ["selected-root"]
-    skipped = [
-        SkippedReviewRoot(alias="pending-root", reason="Preparing change history")
-    ]
     review_calls, skill_calls, character_calls, policy_calls = [], [], [], []
 
-    def admit(workspace_id):
+    # 11d71e5db5 (TASK-39147): a capture reads folders only from the stock
+    # consent service.
+    monkeypatch.setenv("TLDW_CHANGE_REVIEW_ENABLED", "true")
+    reviews = LocalWorkspaceRegistryService(WorkspaceDB(tmp_path / "reviews.db"))
+    release_pending = threading.Event()
+
+    def initialize(root):
+        if Path(root).name == "pending":
+            assert release_pending.wait(60)
+
+    consent = ChangeReviewConsentService(reviews, initialize_root=initialize)
+
+    # Outside tmp_path: that is this profile's own directory, which cannot be bound.
+    folders = tmp_path_factory.mktemp("review-folders")
+
+    def bind_folder(name):
+        (folders / name).mkdir()
+        return reviews.add_folder_binding(session.workspace_id, folders / name)
+
+    def until_ready(*bindings):
+        expected = {binding.locator for binding in bindings}
+        deadline = time.monotonic() + 30
+        while set(consent.admit_turn(session.workspace_id).ready_roots) != expected:
+            assert time.monotonic() < deadline, "review folders never became ready"
+            time.sleep(0.01)
+
+    request.addfinalizer(reviews.db.close)
+    request.addfinalizer(lambda: consent.shutdown(timeout=10))
+    request.addfinalizer(release_pending.set)
+    reviews.create_workspace(workspace_id=session.workspace_id, name="Selected")
+    reviews.set_change_review_enabled(session.workspace_id, True)
+    ready, pending = bind_folder("review"), bind_folder("pending")
+    until_ready(ready)
+    roots, aliases = (ready.locator,), (ready.binding_id,)
+    skipped = (SkippedReviewRoot(pending.binding_id, consent._PREPARING_REASON),)
+    read_review = capture_source.capture_change_review_metadata
+
+    def counted_review(app, workspace_id):
         review_calls.append(workspace_id)
-        return SimpleNamespace(
-            ready_roots=roots, ready_aliases=aliases, skipped_roots=skipped
-        )
+        return read_review(app, workspace_id)
+
+    monkeypatch.setattr(
+        capture_source, "capture_change_review_metadata", counted_review
+    )
 
     allowed = {"name": "builtin-skill", "trust_blocked": False, "tags": ["selected"]}
     blocked = {"name": "blocked-skill", "trust_blocked": True}
@@ -237,7 +284,7 @@ def test_shared_producer_captures_complete_detached_snapshot(snapshot_case, tmp_
         character_calls.append((actor_kind, actor_id))
         return graph
 
-    case.app.change_review_consent_service = SimpleNamespace(admit_turn=admit)
+    case.app.change_review_consent_service = consent
     case.app.local_skills_service = SimpleNamespace(
         _visible_records=lambda: {
             "a": {"source": "builtin", "summary": allowed},
@@ -413,9 +460,10 @@ def test_shared_producer_captures_complete_detached_snapshot(snapshot_case, tmp_
     assert review_calls == skill_calls == [session.workspace_id] * 3
     assert character_calls == [("character", 7)] * 3
 
-    roots.append(str(tmp_path / "later"))
-    aliases.clear()
-    skipped.clear()
+    # Both folders that become ready later stay out of the frozen snapshot.
+    late_folder = bind_folder("later")
+    release_pending.set()
+    until_ready(ready, pending, late_folder)
     allowed["tags"].append("later")
     plugin["definition_digest"] = "later"
     graph["assets"][0]["id"] = 99
@@ -586,6 +634,17 @@ async def test_mounted_builders_use_only_resident_runtime_flag_override(
         _console_runtime=lambda: case.runtime,
     )
     owner._scratch_snapshot_provider = partial(_stock_console_scratch_snapshot, screen)
+    if builder == "execution":
+        # 11d71e5db5 (TASK-39147): on a screen with a runtime the builder only
+        # hands back the send's prepared configuration; it reads nothing inline.
+        with pytest.raises(
+            RuntimeError, match="Console preparation source unavailable; Send again."
+        ):
+            owner._build_console_turn_execution_context(
+                case.session.id, mcp_definition_maximum={}
+            )
+        # The inline build stays for an owner that has no runtime screen.
+        owner._scratch_snapshot_provider = case.runtime._scratch_spaces.snapshot
     if builder == "selection":
         captured = owner._build_console_turn_capture_selection(
             case.session.id,
@@ -709,7 +768,7 @@ async def test_precaptured_domains_share_snapshot_without_repeating_reads(runtim
         raise AssertionError("already captured domain was read again")
 
     for name in (
-        "read_session_change_review_admission", "capture_character_authority",
+        "capture_change_review_metadata", "capture_character_authority",
         "capture_prompt_transform_inputs", "capture_skill_context_maximum",
     ):
         monkeypatch.setattr(capture, name, repeated)

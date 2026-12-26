@@ -2467,6 +2467,9 @@ class ToolCatalogRegistry:
                 "file.edit",
                 "directory.list",
                 "file.search",
+                "file.external_search",
+                "file.external_read",
+                "workspace.pin_folder",
                 "mcp.call",
             }:
                 raise ValueError("tool operation unavailable")
