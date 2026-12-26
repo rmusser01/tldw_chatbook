@@ -74,7 +74,7 @@ class _AgentSources:
         self.app, self.store, self.session = controller.app, controller.store, session
         self.app_config = read_app_config(self.app)
         self.configuration = configuration
-        self.config_identity = config.current_config_identity()
+        self.config_identity = config.config_source_identity()
         self.persistence = self.store.persistence
         self.registry = read_workspace_registry(self.app)
         self.databases = (
@@ -144,7 +144,7 @@ class _AgentSources:
         from tldw_chatbook import config
 
         self._check_original_bindings()
-        if config.current_config_identity() != self.config_identity:
+        if config.config_source_identity() != self.config_identity:
             raise OriginalSourceChanged("original agent storage source changed")
 
     def _check_original_bindings(self):

@@ -130,6 +130,44 @@ async def test_real_local_command_owns_enqueue_and_actual_sqlite_row(raw_host):
     assert h.runtime._agent_bridge is None
 
 
+@pytest.mark.parametrize(
+    ("section", "key", "value", "kept"),
+    [
+        ("console.rail_state", "k", {"left_open": True}, True),
+        ("tools", "calculator_enabled", False, False),
+    ],
+    ids=["rail", "tool-gate"],
+)
+async def test_a_setting_saved_while_a_command_runs(raw_host, section, key, value, kept):
+    """TASK-48853: view state is no source of a running command; a setting is."""
+    from tldw_chatbook.config import save_setting_to_cli_config
+
+    h = raw_host
+    started, release = h.tmp_path / "started", h.tmp_path / "release"
+    assert h.controller.start_user_command(
+        stash(f"touch '{started}'; until [ -e '{release}' ]; do sleep 0.05; done")
+    )
+    call = next(iter(h.runtime.raw_cli_source.pending))
+    running = asyncio.create_task(asyncio.to_thread(h.workers.pop()[0]))
+    try:
+        await until(lambda: started.exists() or running.done())
+        assert started.exists(), "the command never started"
+        assert await asyncio.to_thread(save_setting_to_cli_config, section, key, value)
+        if kept:
+            call.check_memory()
+        else:
+            with pytest.raises(RuntimeError, match="original RawCLI source changed"):
+                call.check_memory()
+    finally:
+        release.touch()
+        await asyncio.wait({running}, timeout=30)
+    if kept:
+        await running
+        runs = h.runtime._agent_runs_db.list_runs(h.session.persisted_conversation_id)
+        assert [run["status"] for run in runs] == ["done"]
+        assert h.runtime.execution_capacity.snapshot().executions == ()
+
+
 async def test_start_refusal_releases_only_after_original_stash_acceptance(raw_host):
     h = raw_host
     observed = []
