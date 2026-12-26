@@ -355,6 +355,15 @@ class BuddyConversationCoordinator:
                 raise ValueError(
                     "This conversation is busy. Wait for its current turn or answer its decision."
                 )
+            from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import (
+                NOT_SENT_NOTICE,
+                plugins_answered,
+            )
+
+            if not await plugins_answered(  # TASK-49360
+                self.app, session.id, store=controller.store, notice=None
+            ):
+                raise ValueError(NOT_SENT_NOTICE)
             # The normal send path keeps all admission, capture and tool checks
             # (and builds the skill trust a cold Home lacks, TASK-41138).
             result = await controller.submit_draft(

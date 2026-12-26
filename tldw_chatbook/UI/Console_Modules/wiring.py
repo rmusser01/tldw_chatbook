@@ -878,6 +878,12 @@ async def _precapture_turn_authority(screen: Any, session_id: str) -> Any:
     return partial(applied, _OwnedTurnPreparation(owner, session_id, configuration, consume_check))
 
 
+async def _plugins_answered(screen: Any, session_id: str) -> bool:
+    from .plugin_lock_hold import plugins_answered
+
+    return bool(await plugins_answered(screen, session_id))
+
+
 async def _resend_refused_console_echo(screen: Any, echo: Any) -> str | None:
     """TASK-33661: re-send a refused echo through the normal send path."""
     from tldw_chatbook.Chat.console_turn_resend import resend_refused_echo
@@ -3152,6 +3158,7 @@ def build_console_controllers(
         authority_changed=lambda: _raw_cli_authority_changed(screen),
     )
     screen._prompt_queue = ConsolePromptQueueUIController(
+        before_reply=partial(_plugins_answered, screen),  # TASK-49360
         chat_controller_accessor=(lambda: screen._ensure_console_chat_controller()),
         capture_configuration=(
             lambda session_id: screen._session._build_console_turn_execution_context(

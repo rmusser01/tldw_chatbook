@@ -183,10 +183,12 @@ async def test_resend_worker_leaves_a_refused_echo_sync_timer_to_the_send_path(
         status=status,
         persisted_message_id=persisted_id,
     )
-    controller = SimpleNamespace(store=SimpleNamespace(get_message=lambda _id: message))
+    controller = SimpleNamespace(
+        store=SimpleNamespace(get_message=lambda _id: message, active_session_id="s")
+    )
     monkeypatch.setattr(resend_module, "resend_turn", resent)
     owner = stub_message_controller(
-        SimpleNamespace(),
+        SimpleNamespace(app_instance=SimpleNamespace()),  # no plugins to ask about
         app_instance=SimpleNamespace(notify=lambda *_a, **_k: None),
         start_console_transcript_sync_timer=lambda: starts.append(None),
         sync_native_console_chat_ui=synced,

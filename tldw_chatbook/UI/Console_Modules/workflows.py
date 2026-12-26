@@ -149,6 +149,11 @@ def workflow_view_error(context: str, error: BaseException) -> str:
     operation = (
         context if type(context) is str and context in _VIEW_CONTEXTS else "Workflow"
     )
+    if error.args == ("plugins_not_answered",):  # TASK-49360: a choice, not a fault.
+        return (
+            f"{operation} not started · Plugins are not available yet. "
+            "See the Plugins screen (F8)."
+        )
     reason = _error_metadata(error)
     cause = _error_metadata(error.__cause__) if error.__cause__ is not None else "none"
     logger.warning("Workflow {} unavailable: {} (cause: {})", operation, reason, cause)

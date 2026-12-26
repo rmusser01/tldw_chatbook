@@ -639,6 +639,7 @@ class ConsolePromptQueueUIController:
             [str, str, "ConsoleDraftStash | None", Any], Awaitable[str]
         ]
         | None = None,
+        before_reply: Callable[[str], Awaitable[bool]] | None = None,
     ) -> None:
         """Wire the dispatcher to its owners.
 
@@ -676,6 +677,7 @@ class ConsolePromptQueueUIController:
         self._edit_refusal = edit_refusal
         self._sync_ui = sync_ui
         self._sending_accessor = sending_accessor
+        self._before_reply = before_reply
         self._guardian_checker_getter = guardian_checker_getter
         self._append_captured_system_message = append_captured_system_message
 
@@ -715,6 +717,17 @@ class ConsolePromptQueueUIController:
             await self._handle_turn_recovery_intent(session_id, action)
             return
         if action in {"retry_response", "retry_anyway", "discard", "send_uncompacted"}:
+            may_start = False
+            try:
+                may_start = action == "discard" or await self._reply_may_start(
+                    session_id
+                )
+            finally:
+                if not may_start and on_recovery_complete is not None:
+                    on_recovery_complete()
+            if not may_start:
+                await self._sync_ui()
+                return
             action_error: BaseException | None = None
             try:
                 controller = self._chat_controller_accessor()
@@ -774,6 +787,10 @@ class ConsolePromptQueueUIController:
             # A Retry/Resume next stopped at a context review says why.
             self._notify(result.detail, "warning")
         await self._sync_ui()
+
+    async def _reply_may_start(self, session_id: str) -> bool:
+        """TASK-49360: ask about locked plugins before an action starts a reply."""
+        return self._before_reply is None or await self._before_reply(session_id)
 
     async def _handle_turn_recovery_intent(self, session_id: str, action: str) -> None:
         """Apply one exact, body-free runtime recovery action."""
@@ -1112,6 +1129,13 @@ class ConsolePromptQueueUIController:
         """Apply the shelf/manager's exact pause, keep-draining, or resume intent."""
 
         controller = self._chat_controller_accessor()
+        if (
+            self.snapshot(session_id).mode is PromptQueueMode.PAUSED
+            and not await self._reply_may_start(session_id)
+        ):
+            return PromptQueueMutationResult(
+                QueueMutationStatus.UNCHANGED, self.snapshot(session_id)
+            )
         snapshot = controller.prompt_queue_registry.snapshot(session_id)
         if snapshot.revision != expected_revision:
             return PromptQueueMutationResult(
@@ -1148,6 +1172,10 @@ class ConsolePromptQueueUIController:
     ) -> PromptQueueMutationResult:
         """Run one explicit paused-queue recovery action for a pinned session."""
 
+        if not await self._reply_may_start(session_id):
+            return PromptQueueMutationResult(
+                QueueMutationStatus.UNCHANGED, self.snapshot(session_id)
+            )
         controller = self._chat_controller_accessor()
         snapshot = controller.prompt_queue_registry.snapshot(session_id)
         if snapshot.revision != expected_revision:
