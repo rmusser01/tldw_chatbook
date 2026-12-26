@@ -36,6 +36,10 @@ from Tests.UI.schedules_test_helpers import (
 from tldw_chatbook.Scheduling.services.sync_engine import SyncOutcome
 
 
+# The mounted workbench's footer reads the guarded config while it composes.
+pytestmark = pytest.mark.bootstrap_profile
+
+
 class _SyncService(MockSchedulingServiceMixin):
     """Service whose sync_now returns a configurable SyncOutcome."""
 

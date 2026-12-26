@@ -233,6 +233,10 @@ class MockSchedulingServiceMixin:
     def set_owner(self, owner_id: str) -> None:
         self.owner_id = owner_id
 
+    def sync_target_owner_id(self, owner_id: str | None = None) -> str:
+        """The real facade's answer when no server is connected."""
+        return owner_id if owner_id is not None else self.owner_id
+
     async def sync_now(self, owner_id: str | None = None):
         return None
 
@@ -503,6 +507,27 @@ async def _poll_until(
         if loop.time() > deadline:
             pytest.fail(f"not reached within {timeout}s: {describe()}")
         await asyncio.sleep(0.01)
+
+
+async def wait_for_screen(pilot, screen_type: type) -> None:
+    """Wait until a ``screen_type`` is the current screen, and mounted.
+
+    One `pilot.pause()` can return before a button press has closed one modal
+    and opened the next: on a loaded machine the chooser was still current
+    (TASK-49470).
+
+    Args:
+        pilot: The running `Pilot`.
+        screen_type: The screen class to wait for.
+    """
+    await _poll_until(
+        lambda: (
+            isinstance(pilot.app.screen, screen_type) and pilot.app.screen.is_mounted
+        ),
+        lambda: f"screen={pilot.app.screen!r} (want {screen_type.__name__})",
+        QUEUE_WAIT_TIMEOUT,
+    )
+    await pilot.pause()
 
 
 async def wait_for_schedules_queue(

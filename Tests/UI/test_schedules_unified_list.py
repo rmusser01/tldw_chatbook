@@ -733,6 +733,7 @@ async def test_returning_to_the_screen_when_nothing_is_stale_refetches_nothing()
 
         await workbench._push_conflicts_overlay()
         await pilot.pause()
+        assert pilot.app.screen is not workbench
         await pilot.press("escape")
         await pilot.pause()
         await pilot.app.workers.wait_for_complete()
