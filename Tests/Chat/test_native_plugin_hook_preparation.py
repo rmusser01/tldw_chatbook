@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import replace
 from uuid import uuid4
@@ -809,8 +810,8 @@ async def test_source_change_during_actual_engine_publication_lock_wait(
         rig.service._published_revisions[install.installation_id] = revision
 
 
-async def install_session_start_hook(rig, native_package, marker):
-    """An owned plugin hook that records its own launch."""
+async def install_command_hook(rig, native_package, marker, *events, required=False):
+    """Owned plugin command hooks that record each of their launches."""
     import json
 
     from Tests.hooks_v2_process_support import child_argv
@@ -818,25 +819,30 @@ async def install_session_start_hook(rig, native_package, marker):
     member = "io.github.rmusser01.chatbook/hooks.json"
     package = native_package(extension={"version": 1, "hooks": member})
     (package / member).parent.mkdir(parents=True, exist_ok=True)
-    code = f"import pathlib; pathlib.Path({str(marker)!r}).write_text('ran')"
     (package / member).write_text(
         json.dumps(
             {
                 "version": 2,
                 "hooks": [
                     {
-                        "id": "start",
-                        "event": "SessionStart",
+                        "id": event.lower(),
+                        "event": event,
                         "type": "command",
+                        "required": required and event != "Stop",
                         "effects": [],
-                        "argv": child_argv(code),
+                        "argv": child_argv(
+                            f"open({str(marker)!r}, 'a').write({event + ' '!r})"
+                        ),
                     }
+                    for event in events
                 ],
             }
         )
     )
     install = await rig.service.review_install(
-        package, selection=("hook:start",), workspace_id="workspace-a"
+        package,
+        selection=tuple(f"hook:{event.lower()}" for event in events),
+        workspace_id="workspace-a",
     )
     await rig.service.commit(install, install.operation_id)
     trust = await rig.service.review_trust(install.installation_id)
@@ -847,16 +853,23 @@ async def install_session_start_hook(rig, native_package, marker):
     await rig.service.commit(enable, enable.operation_id)
 
 
-async def agent_turn_send(rig, tmp_path):
-    """Send through the real controller and runtime with the Console's agent bridge.
+@asynccontextmanager
+async def agent_turn_console(rig, tmp_path):
+    """The real controller and runtime with the Console's agent bridge.
 
     The bridge's AgentRuns database is a file, as in the app, so the agent
     turn's admission holds sources a service-less observation does not.
     """
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
     from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 
     db = owned_agent_runs_db(tmp_path / "agent-runs.sqlite", client_id="plugin-admission")
-    runtime = ConsoleRuntime(app=bound_app(rig.controller))
+    app = bound_app(rig.controller)
+    # A second send reads its conversation's archive state.
+    app.local_chat_conversation_service = ChatConversationService(
+        rig.store.persistence.db
+    )
+    runtime = ConsoleRuntime(app=app)
     runtime.set_chat_store(rig.store)
     bind_runtime_app(rig.controller, runtime)
     runtime.set_chat_controller(rig.controller)
@@ -870,10 +883,15 @@ async def agent_turn_send(rig, tmp_path):
         )
         runtime.set_agent_bridge(bridge)
         rig.controller.update_agent_runtime(enabled=True, bridge=bridge)
-        return await rig.controller.submit_draft("inspect", session_id=rig.session.id)
+        yield runtime
     finally:
         await runtime.dispose()
         db.close()
+
+
+async def agent_turn_send(rig, tmp_path):
+    async with agent_turn_console(rig, tmp_path):
+        return await rig.controller.submit_draft("inspect", session_id=rig.session.id)
 
 
 def record_check_errors(monkeypatch):
@@ -902,7 +920,7 @@ async def test_agent_turn_send_prepares_its_owned_plugin_hook(
     """
     rig = native_console
     marker = tmp_path / "session-start-ran"
-    await install_session_start_hook(rig, native_package, marker)
+    await install_command_hook(rig, native_package, marker, "SessionStart")
     errors = record_check_errors(monkeypatch)
 
     result = await agent_turn_send(rig, tmp_path)
@@ -911,7 +929,7 @@ async def test_agent_turn_send_prepares_its_owned_plugin_hook(
     assert result.accepted, result.visible_copy
     assert result.visible_copy != "Required hook initialization failed."
     assert rig.gateway.payloads, "the provider was never reached"
-    assert marker.read_text() == "ran", "the owned plugin hook never launched"
+    assert marker.read_text() == "SessionStart ", "the owned plugin hook never launched"
 
 
 @pytest.mark.parametrize("site", ["admit", "invoke"])
@@ -933,7 +951,7 @@ async def test_agent_turn_send_refuses_a_source_changed_before_a_preparation_che
 
     rig = native_console
     marker = tmp_path / "session-start-ran"
-    await install_session_start_hook(rig, native_package, marker)
+    await install_command_hook(rig, native_package, marker, "SessionStart")
     errors = record_check_errors(monkeypatch)
     other = WorkspaceDB(tmp_path / "other-workspaces.sqlite", client_id="test")
     original, changed = getattr(_Preparation, site), []
@@ -999,7 +1017,7 @@ async def test_agent_turn_send_refuses_when_recovery_refuses_the_preparation(
 
     rig = native_console
     marker = tmp_path / "session-start-ran"
-    await install_session_start_hook(rig, native_package, marker)
+    await install_command_hook(rig, native_package, marker, "SessionStart")
     stock_scope = admission_runtime.execution_scope
     original = getattr(_Preparation, site)
     refused, raised = [], []
@@ -1048,3 +1066,131 @@ async def test_agent_turn_send_refuses_when_recovery_refuses_the_preparation(
     assert result.visible_copy == "Required hook initialization failed."
     assert not rig.gateway.payloads
     assert not marker.exists()
+
+
+async def accepted_turn(rig, runtime, draft):
+    """Send as the composer does: only a queued chain settles its hook parent."""
+    from tldw_chatbook.Chat.console_turn_context import ConsoleTurnCustodyRequest
+
+    turn = runtime.accept_turn(
+        ConsoleTurnCustodyRequest(
+            turn_id=str(uuid4()),
+            session_id=rig.session.id,
+            draft=draft,
+            configuration=rig.controller.resolve_turn_configuration_snapshot(
+                rig.session.id
+            ),
+        )
+    )
+    return await runtime.wait_for_turn(turn)
+
+
+@pytest.mark.parametrize("stop", [False, True], ids=["prompt", "prompt-and-stop"])
+async def test_later_sends_work_after_a_prompt_hook_settles_outside_its_turn(
+    native_console, native_package, tmp_path, stop
+):
+    """TASK-49431: the settle holds no agent admission; the hook's capture did.
+
+    The accepted UserPromptSubmit result is re-read after the turn's admission
+    returned. Comparing that admission's sources with a service-less observation
+    refused every settle, left the turn open and refused each later send. With
+    no Stop handler the turn's empty Stop hold then re-entered a retired scope.
+    """
+    rig = native_console
+    marker = tmp_path / "prompt-hook-ran"
+    events = ("UserPromptSubmit", "Stop") if stop else ("UserPromptSubmit",)
+    await install_command_hook(rig, native_package, marker, *events, required=True)
+    async with agent_turn_console(rig, tmp_path) as runtime:
+        for number in (1, 2, 3):
+            result = await accepted_turn(rig, runtime, f"message {number}")
+            assert result.accepted, (number, result.visible_copy)
+            assert len(rig.gateway.payloads) == number, result.visible_copy
+            assert marker.read_text() == "".join(f"{e} " for e in events) * number
+            # A Stop handler's own release returns on an executor thread.
+            await until(lambda: not runtime._ordinary_turns)
+
+
+@pytest.mark.parametrize(
+    "changes, stop",
+    [
+        (("workspaces", "agent_runs", "conversations", "app_workspaces"), False),
+        (("agent_runs",), True),
+    ],
+    ids=["prompt", "prompt-and-stop"],
+)
+async def test_a_source_changed_before_the_prompt_hook_settles_is_refused(
+    native_console, native_package, tmp_path, monkeypatch, changes, stop
+):
+    """A real change still refuses the settle; the turn closes and sends resume.
+
+    A service-less observation sees ``workspaces``. Only the turn's own capture
+    holds the others, which its retained agent source checks by identity. Each
+    change is undone as the read returns, before the settle closes a Stop hold.
+    """
+    from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+    from tldw_chatbook.Tools import workspace_file_roots
+    from tldw_chatbook.Workspaces.registry_service import (
+        LocalWorkspaceRegistryService,
+    )
+
+    rig = native_console
+    marker = tmp_path / "prompt-hook-ran"
+    events = ("UserPromptSubmit", "Stop") if stop else ("UserPromptSubmit",)
+    await install_command_hook(rig, native_package, marker, *events, required=True)
+    other = WorkspaceDB(tmp_path / "other-workspaces.sqlite", client_id="test")
+    async with agent_turn_console(rig, tmp_path) as runtime:
+        coordinator = rig.controller.prompt_queue_coordinator
+        settle, refusals = coordinator.settle_hook_parent, []
+        owned = {
+            "agent_runs": rig.controller._agent_bridge._db,
+            "conversations": rig.store.persistence.db,
+            "app_workspaces": rig.registry.db,
+        }
+
+        for changed in changes:
+
+            async def changed_settle(session_id, scope, changed=changed):
+                lifecycle = coordinator._chains[session_id].hook_parent[0]
+                wait = lifecycle.wait
+
+                async def changed_wait(scope):
+                    with monkeypatch.context() as patch:
+                        if changed == "workspaces":
+                            patch.setattr(
+                                workspace_file_roots,
+                                "_default_registry_instance",
+                                LocalWorkspaceRegistryService(other),
+                            )
+                        else:
+                            patch.setattr(
+                                owned[changed], "db_path", tmp_path / "other.sqlite"
+                            )
+                        try:
+                            return await wait(scope)
+                        except RuntimeError as error:
+                            refusals.append(str(error))
+                            raise
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(lifecycle, "wait", changed_wait)
+                    return await settle(session_id, scope)
+
+            monkeypatch.setattr(coordinator, "settle_hook_parent", changed_settle)
+            with pytest.raises(RuntimeError):
+                await accepted_turn(rig, runtime, f"changed {changed}")
+            await until(lambda: not runtime._ordinary_turns)
+
+        assert refusals == [
+            "Command event activation source changed."
+            if changed == "workspaces"
+            else "original agent storage source changed"
+            for changed in changes
+        ]
+        monkeypatch.setattr(coordinator, "settle_hook_parent", settle)
+        assert (await accepted_turn(rig, runtime, "unchanged")).accepted
+        await until(lambda: not runtime._ordinary_turns)
+        # A refused settle runs no Stop hook; the last turn runs both.
+        assert marker.read_text() == "UserPromptSubmit " * len(changes) + "".join(
+            f"{event} " for event in events
+        )
+    other.close()

@@ -9952,39 +9952,39 @@ class ConsoleChatController:
                 queue_entry_id=queue_entry_id,
             )
         finally:
-            hook_owner = getattr(self, "_hooks_v2_submissions", {}).pop(
-                active_task, None
-            )
-            if hook_owner is not None:
-                lifecycle, scope, session_key = hook_owner
-                if lifecycle is not None:
-                    try:
-                        if (
-                            self.run_state_for(session_key).status
-                            is ConsoleRunStatus.COMPLETED
-                        ):
-                            await self.prompt_queue_coordinator.settle_hook_parent(
-                                session_key, scope
-                            )
-                    finally:
-                        lifecycle.close_scope(scope)
-                        lifecycle.turn_scope = None
-                if (
-                    self.run_state_for(session_key).status
-                    is ConsoleRunStatus.VALIDATING
-                ):
-                    self._set_run_state(
-                        ConsoleRunState(ConsoleRunStatus.STOPPED, "Preparation ended."),
-                        session_id=session_key,
-                    )
-            for service, pending_id in getattr(
-                self, "_plugin_pending_submissions", {}
-            ).pop(active_task, ()):
-                await service.retire_pending(pending_id)
-            from .console_ordinary_tree import finish_ordinary_submission
+            try:
+                hook_owner = getattr(self, "_hooks_v2_submissions", {}).pop(active_task, None)
+                if hook_owner is not None:
+                    lifecycle, scope, session_key = hook_owner
+                    if lifecycle is not None:
+                        try:
+                            if (
+                                self.run_state_for(session_key).status
+                                is ConsoleRunStatus.COMPLETED
+                            ):
+                                await self.prompt_queue_coordinator.settle_hook_parent(
+                                    session_key, scope
+                                )
+                        finally:
+                            lifecycle.close_scope(scope)
+                            lifecycle.turn_scope = None
+                    if (
+                        self.run_state_for(session_key).status
+                        is ConsoleRunStatus.VALIDATING
+                    ):
+                        self._set_run_state(
+                            ConsoleRunState(ConsoleRunStatus.STOPPED, "Preparation ended."),
+                            session_id=session_key,
+                        )
+            finally:  # A refused settle still closes its turn.
+                for service, pending_id in getattr(
+                    self, "_plugin_pending_submissions", {}
+                ).pop(active_task, ()):
+                    await service.retire_pending(pending_id)
+                from .console_ordinary_tree import finish_ordinary_submission
 
-            finish_ordinary_submission(self, active_task)
-            self._unregister_submit_task(active_task)
+                finish_ordinary_submission(self, active_task)
+                self._unregister_submit_task(active_task)
 
     async def _submit_draft_inner(
         self,

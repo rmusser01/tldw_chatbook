@@ -17,6 +17,7 @@
 ## Send Lifecycle, Refusals, Retry & Polling
 
 - **Clean up send-start marks on EVERY exit, not just the happy path (TASK-33620.15.26).** A mark set when a send begins outlives any refusal or early return unless cleared in one unified `finally` or refusal path.
+- **Send through `runtime.accept_turn()` when testing what happens after a reply (TASK-49431).** A bare `controller.submit_draft()` has no prompt-queue chain, so hook settlement and the Stop event silently do not run. A three-send test over a plugin hook passed on broken code that way, while the app refused the second send.
 - **Classify provider failures on both Console exit paths.** Streaming and non-streaming/dispatch-failure exits must share one classification contract.
 - **Separate local not-sent / refusal copy from transcript publication and agent diagnostic custody.** Refusal text painted in controls is not transcript publication, and recovery copy must reflect the actual rollback outcome across every input path.
 - **Dispatch-recovery `Retry` replays the accepted turn snapshot.** Changing a setting afterward does not retroactively mutate the captured turn; make that contract explicit, and ensure unchanged recovery projections still release their click latch.
