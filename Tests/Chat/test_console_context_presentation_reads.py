@@ -177,7 +177,7 @@ async def test_unchanged_presentation_reuses_one_read_across_refresh_ticks(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mutation", ["session", "workspace", "payload"])
+@pytest.mark.parametrize("mutation", ["session", "workspace", "payload", "repaint"])
 async def test_context_presentation_rejects_changed_owner_after_worker_read(
     tmp_path, monkeypatch, mutation
 ):
@@ -213,6 +213,13 @@ async def test_context_presentation_rejects_changed_owner_after_worker_read(
                     store.active_session_id = "session-2"
                 elif mutation == "workspace":
                     store.sessions()[0].workspace_id = "other-workspace"
+                elif mutation == "repaint":
+                    # TASK-48907: only an explicit Settings open keeps this read.
+                    before = store.display_projection_revision("session-1")
+                    store.prepare_session_roleplay_projection_refresh(
+                        "session-1", global_default=""
+                    )
+                    assert store.display_projection_revision("session-1") > before
                 else:
                     store.append_message(
                         "session-1",
