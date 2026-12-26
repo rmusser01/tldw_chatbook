@@ -595,19 +595,30 @@ class DetachedFocusGuard:
     shutdown (fix round 1, M-1).
     ``_pruning`` is private Textual state -- listed with its other readers in
     ``lessons-textual.md`` (TASK-23025 entry).
+
+    A focused control can also be about to go, or be a stand-in for one that a
+    repaint is replacing. So a screen may keep a key back with ``holds_key``
+    (TASK-49587). It is asked when the key comes in, and again when the key has
+    come up to the app, whose bindings act on what has focus by then.
     """
 
     async def on_event(self, event: events.Event) -> None:
         if (
             isinstance(event, events.Key)
-            and not event.is_forwarded
             # M-1: after ``App.exit()`` every node reads as detached.
             and not getattr(self, "_exit", False)
         ):
             try:
+                holds_key = getattr(self.screen, "holds_key", None)  # type: ignore[attr-defined]
+                if holds_key is not None and holds_key(event):
+                    return
                 focused = self.focused  # type: ignore[attr-defined]
-                dead = focused is not None and (
-                    getattr(focused, "_pruning", False) or not focused.is_attached
+                dead = (
+                    not event.is_forwarded
+                    and focused is not None
+                    and (
+                        getattr(focused, "_pruning", False) or not focused.is_attached
+                    )
                 )
             except Exception:  # noqa: BLE001 - never let a guard break input
                 focused, dead = None, False
