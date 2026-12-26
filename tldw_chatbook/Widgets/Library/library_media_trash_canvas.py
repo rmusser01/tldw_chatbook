@@ -16,7 +16,7 @@ from typing import Any
 from tldw_chatbook.Utils.input_validation import escape_markup
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Input, OptionList, Static
+from textual.widgets import Button, Input, Static
 from textual.widgets.option_list import Option
 
 from tldw_chatbook.Library.library_media_state import (
@@ -34,6 +34,9 @@ from tldw_chatbook.Library.library_pager_state import (
 )
 from tldw_chatbook.Library.library_shell_state import (
     library_disabled_action_label,
+)
+from tldw_chatbook.Widgets.Library.library_choice_strip import (
+    LibraryChoiceOptionList,
 )
 from tldw_chatbook.Widgets.Library.library_rail import _visible_row_title
 from tldw_chatbook.Widgets.Library.library_canvas_sync import (
@@ -310,7 +313,7 @@ class LibraryMediaTrashCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
                         options.append(option)
                         if value == self.applied_type:
                             highlighted = index
-                    choices = OptionList(
+                    choices = LibraryChoiceOptionList(
                         *options,
                         id="library-media-trash-type-choices",
                         compact=True,

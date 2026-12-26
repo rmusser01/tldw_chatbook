@@ -165,7 +165,7 @@ B {
 
 
 def test_library_split_component_claims_stay_library_anchored():
-    """TASK-45801: the library split claims Input's component classes exactly.
+    """TASK-45801, task-32293: the library split claims component classes exactly.
 
     A claimed component class names no screen, so a rule on it moves to the
     lazily loaded Library sheet safely only while the same selector also
@@ -173,7 +173,12 @@ def test_library_split_component_claims_stay_library_anchored():
     ``Input > .input--placeholder`` there would restyle no other screen until
     Library is first opened.
     """
-    claims = {"input--placeholder", "input--selection", "input--cursor"}
+    claims = {
+        "input--placeholder",
+        "input--selection",
+        "input--cursor",
+        "option-list--option-highlighted",
+    }
     split = build_css._SPLITS_BY_MODULE["features/_library.tcss"]
     assert claims <= set(split.prefixes["library"])
 
@@ -193,7 +198,7 @@ def test_library_split_component_claims_stay_library_anchored():
             for claim in claims
         ):
             claimed.extend(sorted(selectors))
-    assert len(claimed) >= 5, claimed
+    assert len(claimed) >= 6, claimed
     assert [member for member in claimed if not anchored(member)] == []
     # The guard itself is not vacuous:
     assert not anchored("Input > .input--placeholder")
