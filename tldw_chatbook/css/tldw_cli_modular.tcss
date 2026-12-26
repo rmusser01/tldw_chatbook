@@ -16737,6 +16737,10 @@ CodingWindow {
     margin: $ds-space-1 $ds-space-0;
 }
 
+.article-row {
+    text-wrap: nowrap;
+}
+
 .watchlists-read-mode #content-body-scroll {
     height: $ds-height-fill;
     min-height: $ds-size-1;
@@ -16794,21 +16798,13 @@ CodingWindow {
     outline: none;
 }
 
+BriefingPresetModal,
+KeptBriefingsModal,
+SnapshotViewModal,
+SourceSettingsDialog,
 WatchlistNameDialog,
 WatchlistSourcePickerDialog,
 WatchlistPickerDialog {
-    align: center middle;
-}
-
-BriefingPresetModal {
-    align: center middle;
-}
-
-KeptBriefingsModal {
-    align: center middle;
-}
-
-SnapshotViewModal {
     align: center middle;
 }
 

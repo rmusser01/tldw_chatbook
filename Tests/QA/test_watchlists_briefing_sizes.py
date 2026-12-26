@@ -105,8 +105,8 @@ async def _walk(case, output):
         )
         print(trace[-1], file=sys.__stderr__, flush=True)
         assert app.focused is app.screen.query_one("#" + target), (
-            steps,
             _frame_text(app),
+            steps,  # Last, because a failure report keeps only the end.
         )
 
     async def capture(stage, label, *expected):
@@ -212,6 +212,13 @@ async def _walk(case, output):
         service = app.watchlist_bundle_service
         assert not service.list_watchlists()
         await pilot.press("ctrl+5")
+        await wait_until(
+            pilot,
+            lambda: app.screen.query("#wc-setup-briefing, #wc-retry-local-snapshot"),
+            "first Watchlists load",
+        )
+        if app.screen.query("#wc-retry-local-snapshot"):
+            await pilot.click("#wc-retry-local-snapshot")
         await reach("wc-setup-briefing", 1)
         await capture("Entry", "Set up a daily briefing")
         await pilot.press("f1")
@@ -233,7 +240,7 @@ async def _walk(case, output):
         await capture("Feed name", "City desk")
         await reach("sources-create-url", 1)
         await paste("bad")
-        await reach("sources-create-submit", 7)
+        await reach("sources-create-submit", 8)
         await pilot.press("enter")
         await reach("sources-create-url", 0)
         await capture("Address error", "bad", "Enter a full URL")
@@ -249,6 +256,7 @@ async def _walk(case, output):
             ("new-watchlist", "New Watchlist"),
             ("tags", "Optional"),
             ("frequency", "Every"),
+            ("check", "Add and check"),
             ("submit", "Create"),
         ):
             await reach("sources-create-" + field, 1)

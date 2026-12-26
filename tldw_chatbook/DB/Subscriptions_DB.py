@@ -3229,21 +3229,9 @@ class SubscriptionsDB(BaseDB):
                 logger.debug(
                     "subscription_items_fts unavailable; falling back to LIKE search."
                 )
-        like_clauses: List[str] = []
-        like_params: List[Any] = []
-        for term in search_terms:
-            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            like_clauses.append(
-                "(i.title LIKE ? ESCAPE '\\' OR i.content LIKE ? ESCAPE '\\' "
-                "OR i.author LIKE ? ESCAPE '\\')"
-            )
-            like_params.extend([f"%{escaped}%"] * 3)
-        like_predicates = " AND ".join(like_clauses)
-        like_where = (
-            f"{where_clause} AND {like_predicates}"
-            if where_clause
-            else f"WHERE {like_predicates}"
-        )
+        like_clauses, like_params = self._like_search_parts(search_terms)
+        like_where = f"{where_clause} AND " if where_clause else "WHERE "
+        like_where += " AND ".join(like_clauses)
         return conn.execute(
             f"""
             SELECT {columns}
@@ -3256,38 +3244,18 @@ class SubscriptionsDB(BaseDB):
             tuple([*select_params, *params, *like_params, limit]),
         ).fetchall()
 
-    def _reader_item_predicates(
-        self,
-        *,
-        subscription_id: Optional[int],
-        status: Optional[str],
-        run_id: Optional[int],
-        watchlist_id: Optional[int],
-        unassigned_only: bool,
-        statuses: Optional[Sequence[str]],
-        is_flagged: Optional[bool],
-        since: Optional[str],
-    ) -> tuple[List[str], List[Any]]:
-        """Build every non-text Reader item predicate in one place."""
-        predicates, params = self._item_scope_predicates(
-            subscription_id=subscription_id,
-            status=status,
-            watchlist_id=watchlist_id,
-            statuses=statuses,
-            since=since,
+    @staticmethod
+    def _like_search_parts(search_terms: Sequence[str]) -> tuple[List[str], List[Any]]:
+        """Build the literal LIKE predicates used when FTS cannot answer."""
+        params: List[Any] = []
+        for term in search_terms:
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            params.extend([f"%{escaped}%"] * 3)
+        clause = (
+            "(i.title LIKE ? ESCAPE '\\' OR i.content LIKE ? ESCAPE '\\' "
+            "OR i.author LIKE ? ESCAPE '\\')"
         )
-        if run_id is not None:
-            predicates.append("i.run_id = ?")
-            params.append(run_id)
-        if unassigned_only:
-            predicates.append(
-                "NOT EXISTS (SELECT 1 FROM watchlist_sources ws "
-                "WHERE ws.subscription_id = i.subscription_id)"
-            )
-        if is_flagged is not None:
-            predicates.append("i.is_flagged = ?")
-            params.append(1 if is_flagged else 0)
-        return predicates, params
+        return [clause] * len(search_terms), params
 
     def _reader_search_parts(
         self, conn: Any, search_terms: Sequence[str]
@@ -3319,16 +3287,7 @@ class SubscriptionsDB(BaseDB):
                 logger.debug(
                     "subscription_items_fts unavailable; Reader falling back to LIKE."
                 )
-        like_clauses: List[str] = []
-        like_params: List[Any] = []
-        for term in search_terms:
-            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            like_clauses.append(
-                "(i.title LIKE ? ESCAPE '\\' OR i.content LIKE ? ESCAPE '\\' "
-                "OR i.author LIKE ? ESCAPE '\\')"
-            )
-            like_params.extend([f"%{escaped}%"] * 3)
-        return "", like_clauses, like_params
+        return "", *self._like_search_parts(search_terms)
 
     @staticmethod
     def _reader_where_clause(predicates: Sequence[str]) -> str:
@@ -3348,21 +3307,32 @@ class SubscriptionsDB(BaseDB):
         is_flagged: Optional[bool],
         search: Optional[str],
         since: Optional[str],
+        arrived_since: str | None = None,
     ) -> tuple[str, List[str], List[Any]]:
         """Return the shared Reader FROM join, predicates, and parameters."""
-        predicates, params = self._reader_item_predicates(
+        predicates, params = self._item_scope_predicates(
             subscription_id=subscription_id,
             status=status,
-            run_id=run_id,
             watchlist_id=watchlist_id,
-            unassigned_only=unassigned_only,
             statuses=statuses,
-            is_flagged=is_flagged,
             since=since,
         )
-        search_terms = search.split() if search and search.strip() else []
+        if run_id is not None:
+            predicates.append("i.run_id = ?")
+            params.append(run_id)
+        if unassigned_only:
+            predicates.append(
+                "NOT EXISTS (SELECT 1 FROM watchlist_sources ws "
+                "WHERE ws.subscription_id = i.subscription_id)"
+            )
+        if is_flagged is not None:
+            predicates.append("i.is_flagged = ?")
+            params.append(1 if is_flagged else 0)
+        if arrived_since is not None:
+            predicates.append("datetime(i.created_at) >= datetime(?)")
+            params.append(arrived_since)
         search_join, search_predicates, search_params = self._reader_search_parts(
-            conn, search_terms
+            conn, (search or "").split()
         )
         return search_join, [*predicates, *search_predicates], [*params, *search_params]
 
@@ -3405,6 +3375,7 @@ class SubscriptionsDB(BaseDB):
         is_flagged: bool | None = None,
         search: str | None = None,
         since: str | None = None,
+        arrived_since: str | None = None,
         snapshot_max_item_id: int | None = None,
         after: "WatchlistItemCursor | None" = None,
     ) -> "WatchlistItemPage":
@@ -3421,6 +3392,7 @@ class SubscriptionsDB(BaseDB):
             is_flagged: Optional starred-state scope.
             search: Optional literal title/content/author search.
             since: Optional inclusive effective-date floor.
+            arrived_since: Optional UTC floor on receipt, independent of publication.
             snapshot_max_item_id: Existing snapshot high-water for continuation.
             after: Last returned Reader cursor for continuation.
 
@@ -3457,6 +3429,7 @@ class SubscriptionsDB(BaseDB):
                 is_flagged=is_flagged,
                 search=search,
                 since=since,
+                arrived_since=arrived_since,
             )
             capture_high_water = after is None and snapshot_max_item_id is None
             matching_from = (
@@ -3465,23 +3438,26 @@ class SubscriptionsDB(BaseDB):
             )
             where = self._reader_where_clause
             snapshot_count: int | None = None
+            snapshot_unread: int | None = None
             if capture_high_water:
-                high_water, count = conn.execute(
-                    f"SELECT COALESCE(MAX(i.id), 0), COUNT(*) "
+                counts = conn.execute(
+                    f"SELECT COALESCE(MAX(i.id), 0), COUNT(*), "
+                    f"COUNT(CASE WHEN i.status = 'new' THEN 1 END) "
                     f"{matching_from} {where(predicates)}",
                     tuple(params),
                 ).fetchone()
-                snapshot_max_item_id, snapshot_count = int(high_water), int(count)
+                snapshot_max_item_id, snapshot_count, snapshot_unread = map(int, counts)
                 self._after_reader_page_high_water()
             assert snapshot_max_item_id is not None
             bounded_predicates = [*predicates, "i.id <= ?"]
             bounded_params = [*params, snapshot_max_item_id]
             if after is None and snapshot_count is None:
                 count_row = conn.execute(
-                    f"SELECT COUNT(*) {matching_from} {where(bounded_predicates)}",
+                    f"SELECT COUNT(*), COUNT(CASE WHEN i.status = 'new' THEN 1 END) "
+                    f"{matching_from} {where(bounded_predicates)}",
                     tuple(bounded_params),
                 ).fetchone()
-                snapshot_count = int(count_row[0])
+                snapshot_count, snapshot_unread = map(int, count_row)
             if after is not None and after.effective_date is None:
                 bounded_predicates.append("i.effective_date IS NULL AND i.id < ?")
                 bounded_params.append(after.item_id)
@@ -3531,6 +3507,7 @@ class SubscriptionsDB(BaseDB):
             has_more=has_more,
             snapshot_max_item_id=snapshot_max_item_id,
             snapshot_count=snapshot_count,
+            snapshot_unread=snapshot_unread,
             next_cursor=next_cursor,
         )
 
@@ -3547,6 +3524,7 @@ class SubscriptionsDB(BaseDB):
         is_flagged: bool | None = None,
         search: str | None = None,
         since: str | None = None,
+        arrived_since: str | None = None,
     ) -> int:
         """Count post-snapshot rows matching exactly one Reader query scope.
 
@@ -3561,6 +3539,7 @@ class SubscriptionsDB(BaseDB):
             is_flagged: Optional starred-state scope.
             search: Optional literal title/content/author search.
             since: Optional inclusive effective-date floor.
+            arrived_since: Optional UTC floor on receipt, independent of publication.
 
         Returns:
             Count of matching rows created after the supplied high-water.
@@ -3581,6 +3560,7 @@ class SubscriptionsDB(BaseDB):
                 is_flagged=is_flagged,
                 search=search,
                 since=since,
+                arrived_since=arrived_since,
             )
             row = conn.execute(
                 f"""
@@ -4744,6 +4724,11 @@ class SubscriptionsDB(BaseDB):
         subscription_id: Optional[int] = None,
         watchlist_id: Optional[int] = None,
         unassigned_only: bool = False,
+        snapshot_max_item_id: int | None = None,
+        is_flagged: bool | None = None,
+        search: str | None = None,
+        since: str | None = None,
+        arrived_since: str | None = None,
     ) -> List[int]:
         """Mark every ``new`` item in scope ``reviewed``; return the affected ids.
 
@@ -4760,35 +4745,51 @@ class SubscriptionsDB(BaseDB):
                 (same sub-select `get_new_items` uses).
             unassigned_only: Restrict to items of sources belonging to no
                 watchlist (same NOT EXISTS shape `get_new_items` uses).
+            snapshot_max_item_id: Inclusive high-water of the committed results.
+            is_flagged: Optional starred-state predicate.
+            search: Terms from the committed search. FTS or LIKE is chosen again
+                here, so matches can differ if the index changed since.
+            since: Effective date floor.
+            arrived_since: Receipt date floor.
 
         Returns:
             The ids of the rows moved to ``reviewed``.
         """
-        predicates = ["status = 'new'"]
-        params: List[Any] = []
-        if subscription_id is not None:
-            predicates.append("subscription_id = ?")
-            params.append(subscription_id)
-        if watchlist_id is not None:
-            predicates.append(
-                "subscription_id IN (SELECT subscription_id FROM watchlist_sources WHERE watchlist_id = ?)"
-            )
-            params.append(watchlist_id)
-        if unassigned_only:
-            predicates.append(
-                "NOT EXISTS (SELECT 1 FROM watchlist_sources ws WHERE ws.subscription_id = subscription_items.subscription_id)"
-            )
-        # IMMEDIATE (task-21233): reserves the write lock up front
-        # (task-21100 policy; this writer can overlap the chunked
-        # items_fts backfill's per-chunk commits).
+        # IMMEDIATE (task-21233): reserve the write lock before reading the matches.
         with self.transaction(immediate=True) as conn:
+            join, predicates, params = self._reader_matching_parts(
+                conn,
+                subscription_id=subscription_id,
+                status="new",
+                run_id=None,
+                watchlist_id=watchlist_id,
+                unassigned_only=unassigned_only,
+                statuses=None,
+                is_flagged=is_flagged,
+                search=search,
+                since=since,
+                arrived_since=arrived_since,
+            )
+            if snapshot_max_item_id is not None:
+                predicates.append("i.id <= ?")
+                params.append(snapshot_max_item_id)
             rows = conn.execute(
-                f"UPDATE subscription_items SET status = 'reviewed' WHERE {' AND '.join(predicates)} RETURNING id",
+                f"""UPDATE subscription_items SET status = 'reviewed'
+                    WHERE id IN (
+                        SELECT i.id FROM subscription_items i {join}
+                        {self._reader_where_clause(predicates)}
+                    ) RETURNING id""",
                 tuple(params),
             ).fetchall()
         return [row[0] for row in rows]
 
-    def restore_items_new(self, item_ids: List[int]) -> int:
+    def restore_ignored_item(self, item_id: int) -> bool:
+        """Restore one dismissed item only if it is still ignored."""
+        sql = "UPDATE subscription_items SET status = 'new' WHERE id = ? AND status = 'ignored'"
+        with self.transaction(immediate=True) as conn:
+            return conn.execute(sql, (item_id,)).rowcount == 1
+
+    def restore_items_new(self, item_ids: List[int]) -> List[int]:
         """Move the given ids back to ``new`` — but only ones still ``reviewed``.
 
         The undo half of `mark_all_read`. The ``status = 'reviewed'`` guard
@@ -4799,16 +4800,16 @@ class SubscriptionsDB(BaseDB):
             item_ids: The undo batch `mark_all_read` returned.
 
         Returns:
-            How many rows were actually restored.
+            The ids of the rows actually restored.
         """
         if not item_ids:
-            return 0
+            return []
         # Chunked (Qodo review, PR #1383): the IN-list binds one parameter
         # per id and `mark_all_read` batches are unbounded, so a single
         # statement could exceed SQLite's host-parameter limit. One
         # transaction still wraps every chunk, so a mid-batch failure
         # rolls the whole restore back.
-        restored = 0
+        restored: List[int] = []
         # IMMEDIATE (task-21233): reserves the write lock up front
         # (task-21100 policy; this writer can overlap the chunked
         # items_fts backfill's per-chunk commits).
@@ -4816,11 +4817,11 @@ class SubscriptionsDB(BaseDB):
             for offset in range(0, len(item_ids), self._RESTORE_ITEMS_CHUNK_SIZE):
                 chunk = item_ids[offset : offset + self._RESTORE_ITEMS_CHUNK_SIZE]
                 placeholders = ", ".join("?" for _ in chunk)
-                cursor = conn.execute(
-                    f"UPDATE subscription_items SET status = 'new' WHERE id IN ({placeholders}) AND status = 'reviewed'",
+                rows = conn.execute(
+                    f"UPDATE subscription_items SET status = 'new' WHERE id IN ({placeholders}) AND status = 'reviewed' RETURNING id",
                     tuple(chunk),
-                )
-                restored += cursor.rowcount
+                ).fetchall()
+                restored.extend(row[0] for row in rows)
         return restored
 
     # --- Briefings (spec #2 phase 1) ---

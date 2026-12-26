@@ -4250,8 +4250,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 90,
-      "diagnostic_digest": "976ee46ed726a4ef3148",
+      "call_count": 89,
+      "diagnostic_digest": "7a976f79dec668db50ec",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Screens/watchlists_collections_screen.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -4369,6 +4369,20 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 2,
+      "diagnostic_digest": "7ca938e68ff043587930",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Watchlists_Modules/activity_evidence.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "e80d55aaec6bd5fdf922",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Watchlists_Modules/article_transfer.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 1,
       "diagnostic_digest": "7d72630284001aca2ae5",
       "owner": "TASK-494",
@@ -4404,6 +4418,13 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
+      "call_count": 3,
+      "diagnostic_digest": "a9702d1264f0df70ddad",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Watchlists_Modules/reader_actions.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
       "call_count": 2,
       "diagnostic_digest": "3c4dbd52adecec86f6e2",
       "owner": "TASK-494",
@@ -4422,6 +4443,13 @@
       "diagnostic_digest": "052eaec7f3d4fcf6e5be",
       "owner": "TASK-494",
       "path": "tldw_chatbook/UI/Watchlists_Modules/source_creation.py",
+      "reason": "remaining Chatbook production diagnostic owner"
+    },
+    {
+      "call_count": 2,
+      "diagnostic_digest": "74cff91f1d7fd5b80661",
+      "owner": "TASK-494",
+      "path": "tldw_chatbook/UI/Watchlists_Modules/source_edit.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {

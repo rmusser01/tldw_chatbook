@@ -162,8 +162,3 @@ class WatchlistsConsoleHandoff:
             target_id=target_id,
             target_route="chat",
         )
-
-    def handle_stage_in_console_requested(self) -> None:
-        notify = getattr(self.app_instance, "notify", None)
-        if callable(notify):
-            notify("Stage in Console is not implemented yet.", severity="information")

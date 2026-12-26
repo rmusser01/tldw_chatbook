@@ -758,3 +758,54 @@ async def test_url_edited_during_destination_validation_is_retained(monkeypatch)
         assert pane.show_create_form and url.is_attached
         assert url.value == "https://example.org/new"
         assert not app.watchlist_bundle_service.list_sources(wid)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("button, check", [("submit", False), ("check", True)])
+async def test_a_named_destination_keeps_the_choice_to_check(
+    monkeypatch, button, check
+):
+    """The destination is verified off-thread; the pressed verb must survive it."""
+    app = _build_test_app()
+    wid = _seed_watchlists(app, "Morning")["Morning"]
+    host = _production_host(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _mounted_with_css(host, pilot)
+        screen._apply_tree_scope(TreeScope(kind="watchlist", watchlist_id=wid))
+        await pilot.pause()
+        pane = await _open_create_form(host, pilot, screen)
+        submitted = []
+
+        async def create(payload, *, runtime_backend, check=False):
+            submitted.append((payload["watchlist_id"], check))
+
+        monkeypatch.setattr(screen, "_create_source", create)
+        pane.query_one("#sources-create-name", Input).value = "News"
+        pane.query_one("#sources-create-url", Input).value = "https://example.org/new"
+        await pilot.pause()
+        pane.query_one(f"#sources-create-{button}", Button).press()
+        for _ in range(200):
+            if submitted:
+                break
+            await pilot.pause(0.05)
+        assert submitted == [(wid, check)]
+
+
+@pytest.mark.asyncio
+async def test_a_missing_destination_disables_both_save_buttons():
+    app = _build_test_app()
+    wid = _seed_watchlists(app, "Morning")["Morning"]
+    host = _production_host(app, "watchlists_collections")
+    async with host.run_test(size=(180, 50)) as pilot:
+        screen = await _mounted_with_css(host, pilot)
+        screen._apply_tree_scope(TreeScope(kind="watchlist", watchlist_id=wid))
+        await pilot.pause()
+        pane = await _open_create_form(host, pilot, screen)
+        buttons = [
+            pane.query_one(f"#sources-create-{key}", Button)
+            for key in ("submit", "check")
+        ]
+        assert [button.disabled for button in buttons] == [False, False]
+        pane.watchlist_choices = []
+        await pilot.pause()
+        assert [button.disabled for button in buttons] == [True, True]

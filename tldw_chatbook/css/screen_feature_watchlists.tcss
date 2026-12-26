@@ -771,6 +771,7 @@ $ds-writing-modal-height: 88%;
 }
 
 #watchlist-briefing-choose-dialog,
+#sources-settings-dialog,
 #watchlist-name-dialog,
 #watchlist-add-source-dialog,
 #watchlist-pick-dialog {
@@ -1324,7 +1325,7 @@ $ds-writing-modal-height: 88%;
 }
 
 #items-status-select {
-    width: $ds-size-9;
+    width: $ds-size-14;
     min-width: $ds-size-0;
 }
 
@@ -1604,6 +1605,27 @@ App.-wide-viewport #watchlists-schedule-dialog {
     text-style: $ds-text-strong;
 }
 
+/* Briefing preset manager modal (spec #2 phase 2a, Task 3).
+ *
+ * Centred and explicitly sized, exactly like `WatchlistNameDialog`/
+ * `WatchlistSourcePickerDialog` above -- an unstyled `ModalScreen` fills the
+ * terminal from the top-left corner. Wider than those two (96, not 60):
+ * this modal holds a preset list AND a multi-field editor with a variable
+ * number of speaker rows side by side, not one input and a button pair.
+ *
+ * `width: 96` on `#bpm-dialog` below is pinned by
+ * `test_modal_dialog_and_columns_fit_on_screen_with_production_css`
+ * (`Tests/Watchlists/test_watchlists_briefing_presets_ui.py`), which asserts
+ * the dialog's rendered region is exactly 96 columns wide -- not merely
+ * "nonzero" or "fits in the viewport" (a bare `ModalScreen` with no sizing
+ * rule at all still reports a nonzero, in-viewport region: its `Vertical`
+ * child falls back to filling the whole screen, which the loose assertion
+ * would not have caught; the review round that added the exact-width
+ * assertion measured this directly). An intentional width change should
+ * find that test and update it, rather than trip over it as a mystery
+ * failure.
+ */
+
 #bpm-dialog {
     width: $ds-size-96;
     height: auto;
@@ -1757,6 +1779,20 @@ App.-wide-viewport #watchlists-schedule-dialog {
     margin-left: $ds-space-1;
 }
 
+/* Kept briefings modal (task-1780, Task 5): `KeptBriefingsModal`.
+ *
+ * Same centred/explicitly-sized shape as `BriefingPresetModal` above -- an
+ * unstyled `ModalScreen` fills the terminal from the top-left corner.
+ * `width: 104` (not 96, `BriefingPresetModal`'s own width): deliberately a
+ * DIFFERENT pinned value, so a geometry test asserting this exact number
+ * cannot pass by accident against the wrong modal's rule sharing the same
+ * value (the same "prove it, do not assume it" discipline
+ * `test_modal_dialog_and_columns_fit_on_screen_with_production_css`'s own
+ * comment names for `#bpm-dialog`). A future width change should find that
+ * sibling test's own `#kbm-dialog` pin and update it deliberately, not trip
+ * over it as a mystery failure.
+ */
+
 #kbm-dialog {
     width: $ds-size-104;
     height: auto;
@@ -1901,6 +1937,14 @@ App.-wide-viewport #watchlists-schedule-dialog {
     margin-left: $ds-space-1;
 }
 
+/* Snapshot view modal (task-1494): `SnapshotViewModal`. Same centred/
+ * explicitly-sized shape as `KeptBriefingsModal`/`BriefingPresetModal`
+ * above -- an unstyled `ModalScreen` fills the terminal from the top-left
+ * corner. `width: 90` is deliberately a THIRD pinned value, distinct from
+ * both siblings' (96/104) -- see `#kbm-dialog`'s own comment on why a
+ * shared width would let a geometry test pass against the wrong modal.
+ */
+
 #svm-dialog {
     width: $ds-size-90;
     height: auto;
@@ -1963,4 +2007,59 @@ App.-wide-viewport #watchlists-schedule-dialog {
     width: auto;
     height: $ds-size-1;
     margin-left: $ds-space-inline;
+}
+
+/* ADR-402: compact Read keeps the list and article mounted, with only
+ * the task in use taking space. Named header buttons replace arrow grips. */
+#watchlists-header-bar Button {
+    width: auto;
+    min-width: $ds-size-6;
+    height: $ds-size-1;
+    padding: $ds-space-0 $ds-space-1;
+    border: none;
+}
+#wl-back,
+.wl-single .watchlists-pane-grip,
+.wl-single .watchlists-region-content,
+.wl-single .watchlists-region-items,
+.wl-single #watchlists-backend-label {
+    display: none;
+}
+.wl-show-content #wl-back,
+.wl-show-left_rail #wl-back,
+.wl-show-right_rail #wl-back,
+.wl-show-content .watchlists-region-content,
+.wl-show-items .watchlists-region-items {
+    display: block;
+}
+/* Before the first feed there is no list, so its pane shows the introduction. */
+.watchlists-first-read.wl-show-items .watchlists-region-items {
+    display: none;
+}
+.watchlists-first-read.wl-show-items .watchlists-region-content {
+    display: block;
+}
+.wl-single .watchlists-read-mode .watchlists-region-items,
+.wl-single .watchlists-region-left_rail,
+.wl-single .watchlists-region-right_rail {
+    width: $ds-width-full;
+    max-width: $ds-width-full;
+    min-width: $ds-size-0;
+}
+.wl-single #watchlists-detail-pane,
+.wl-single #watchlists-items-pane {
+    padding: $ds-space-0;
+}
+/* At 80x24 every spare row here is an article title the list cannot show. */
+.wl-single #watchlists-header-bar {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+}
+.wl-single .watchlists-hint-line {
+    padding: $ds-space-0;
+}
+.wl-single #watchlists-collections-title,
+.wl-single #watchlists-detail-title,
+.wl-single #items-queued-legend {
+    display: none;
 }

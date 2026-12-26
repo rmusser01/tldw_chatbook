@@ -39,6 +39,7 @@ from Tests.UI.full_app_destination_context import (
     full_app_destination_context as _visual_destination_harness,
 )
 from Tests.UI.app_factory import _build_test_app
+from Tests.Watchlists.waits import until
 from tldw_chatbook.UI.Watchlists_Modules.article_list import (
     ArticleListPane,
     _ArticleRow,
@@ -163,9 +164,13 @@ async def test_source_selection_hints_follow_focus_in_footer_and_f1():
         assert "next unread" not in help_text.lower()
         assert "Set up a daily briefing" in help_text
         await pilot.press("escape")
+        await until(pilot, lambda: table.has_focus, "Help to return focus to the table")
         pane.query_one("#sources-search-input").focus()
-        await pilot.pause()
-        assert "Space" not in str(footer.render())
+        await until(
+            pilot,
+            lambda: "Space" not in str(footer.render()),
+            "the footer to drop the row hints",
+        )
         await pilot.press("f1")
         assert "checkbox" not in app.screen.state.render_text()
 
@@ -480,6 +485,9 @@ def test_article_list_highlight_selects_requested_row():
         selected_item=None,
         _suppressed_highlight_item_id=None,
         query_one=lambda *a, **k: SimpleNamespace(has_focus=True),
+        screen=SimpleNamespace(has_class=lambda *names: False),
+        snapshot_count=len(ITEM_ROWS),
+        watch_snapshot_count=lambda count: None,
     )
     pane.select_item_by_id = MethodType(ArticleListPane.select_item_by_id, pane)
     stopped = []

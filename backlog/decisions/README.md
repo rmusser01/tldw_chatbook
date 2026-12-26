@@ -173,7 +173,6 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-189](189-reviewed-memory-feedback-and-repair-ownership.md) | Accepted (design only) | Route explicit corrections and repair through canonical profiles and foreground Notes/lessons, with bounded non-authorizing guidance. |
 | [ADR-192](192-personal-context-v2-canonical-data-contract.md) | Accepted (design only) | Freeze inactive V2 aggregates, complete digest/attribution rules and restrictive disclosure without enabling native consumers. |
 | [ADR-193](193-native-v2-profile-compatibility-and-admission.md) | Accepted (design only) | Require current profile-wide consumer qualification and exact native atomic admission before V2 use. |
-
 | [ADR-232](232-console-learned-response-rules.md) | Accepted | Learn native Chat-scoped response rules, assess permitted execution evidence, and admit bounded correction through current Console custody; preserves source ADR-219 provenance. |
 | [ADR-242](242-console-radio-portrait-performance.md) | Accepted (design only) | Add reviewed local six-pose character performances and output-timed TTS presentation within the existing Console rail; preserve moods, motion preferences and portable artwork formats. |
 | [ADR-244](244-shared-console-ownership-and-mobile-supervision.md) | Accepted (design only) | Replace mobile-specific storage/execution with canonical Console ownership, retained served hosts, explicit mobile controls and recoverable history consolidation; supersedes ADR-234's split and amends ADR-236. |
@@ -182,8 +181,8 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | [ADR-286](286-console-prompt-mix-ins.md) | Accepted (design only) | Add literal Before/After Mix-in library artifacts through the existing composer Prompts button, with chat-owned selections, exact retry snapshots and current-send-only caching semantics. |
 | [ADR-356](356-native-phase-orchestration-runtime-ownership.md) | Accepted; implementation in progress | Rebuild PR3411 orchestration on native lifecycle owners, injected restrictions and supported recovery reconciliation, without Python implementation attestation. |
 | [ADR-407](407-watchlist-briefing-clocks-and-activation.md) | Proposed | Keep one Watchlist briefing schedule with an explicit daily local time or rolling interval, consent and durable occurrence claims. |
-
 | [ADR-366](366-tiered-development-and-release-ci.md) | Proposed; activation awaits live qualification | Bound development smoke with conservative broad fallback, immutable nightly regression and exact-candidate release gates on hosted runners. |
+| [ADR-402](402-watchlists-goal-navigation-and-safety.md) | Accepted | Group Watchlists by reader goals, preserve scoped writes and preview transfers. |
 
 ## Historical Decision Material
 

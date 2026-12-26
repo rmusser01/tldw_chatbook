@@ -505,8 +505,8 @@ class WatchlistsBackendController:
         """Mark every new item in scope reviewed; return the affected ids.
 
         The ids are the undo batch — pass them to `restore_items_new` to
-        revert. Scope kwargs (``source_id``/``watchlist_id``/
-        ``unassigned_only``) forward to the scope service untouched.
+        revert. The reader's scope, search, filter and snapshot kwargs
+        forward to the scope service untouched.
         """
         backend = self._normalize_backend(runtime_backend)
         result = await self._maybe_await(
@@ -514,9 +514,18 @@ class WatchlistsBackendController:
         )
         return [int(item_id) for item_id in list(result or [])]
 
+    async def restore_ignored_item(self, *, runtime_backend: str, item_id: Any) -> bool:
+        """Restore an ignored article through the authorized local service."""
+        return await self._maybe_await(
+            self.scope_service.restore_ignored_item(
+                runtime_backend=self._normalize_backend(runtime_backend),
+                item_id=item_id,
+            )
+        )
+
     async def restore_items_new(
         self, *, runtime_backend: str | None = None, item_ids: list[Any]
-    ) -> int:
+    ) -> list[int]:
         """Move the given ids back to new — the undo half of `mark_all_read`."""
         backend = self._normalize_backend(runtime_backend)
         result = await self._maybe_await(
@@ -524,7 +533,7 @@ class WatchlistsBackendController:
                 runtime_backend=backend, item_ids=item_ids
             )
         )
-        return int(result)
+        return list(result)
 
     async def set_item_flagged(
         self, *, runtime_backend: str | None = None, item_id: Any, flagged: bool

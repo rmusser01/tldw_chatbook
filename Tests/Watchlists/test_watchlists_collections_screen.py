@@ -2670,6 +2670,7 @@ async def test_a_hostile_item_stars_queues_and_still_renders_inert():
         assert int(queued[0]) == 1, "the queue flag survives a re-persist"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_space_opens_next_unread():
     """`space` walks to the next UNREAD item, skipping reviewed rows."""
@@ -2712,7 +2713,7 @@ async def test_space_opens_next_unread():
 
 
 @pytest.mark.asyncio
-async def test_space_at_end_notifies_all_caught_up():
+async def test_space_at_end_limits_completion_to_these_results():
     """No unread row below the current one: `space` says so, moves nothing."""
     app = _build_test_app()
     host = DestinationHarness(app, "watchlists_collections")
@@ -2735,7 +2736,7 @@ async def test_space_at_end_notifies_all_caught_up():
 
         assert app.notify.called, "running out of unread items must say so"
         message = str(app.notify.call_args[0][0]).lower()
-        assert "caught up" in message
+        assert "no more unread in these results" in message
         assert screen._selected_content_item.get("title") == "only one", (
             "the reader must stay on the current item"
         )
@@ -2883,25 +2884,28 @@ async def test_create_form_open_focuses_first_field_over_search():
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_mark_all_read_then_undo_roundtrip():
     """`a` catches the scope up and `u` restores it — the two-key loop."""
     app = _build_test_app()
+    # Mount with a populated database. An empty mount starts a concurrent
+    # snapshot which can supersede the test's own immediate replacement.
+    db = app.watchlist_bundle_service._db
+    source_id = db.add_subscription(
+        name="ArXiv", type="rss", source="https://a.example/f"
+    )
+    for minute in range(3):
+        _seed_item(
+            db,
+            source_id,
+            f"item {minute}",
+            created_at=f"2026-08-06 09:0{minute}:00",
+        )
     host = DestinationHarness(app, "watchlists_collections")
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        db = app.watchlist_bundle_service._db
-        source_id = db.add_subscription(
-            name="ArXiv", type="rss", source="https://a.example/f"
-        )
-        for minute in range(3):
-            _seed_item(
-                db,
-                source_id,
-                f"item {minute}",
-                created_at=f"2026-08-06 09:0{minute}:00",
-            )
         await _initial_snapshot_after_mount(screen, pilot)
         pane = screen.query_one("#watchlists-items-pane", ArticleListPane)
         await _wait_for_items(pilot, pane)
@@ -2928,6 +2932,7 @@ async def test_mark_all_read_then_undo_roundtrip():
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
     """Qodo review (PR #1383): a failing restore must not consume the only
@@ -2971,7 +2976,7 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
         assert screen._last_mark_all_read_batch == batch, (
             "a failed restore must leave the undo batch intact for retry"
         )
-        failed = call("Undo failed — press u to retry.", severity="error")
+        failed = call("Undo failed — press u to retry.", severity="error", markup=True)
         assert await _wait_until(pilot, lambda: failed in app.notify.call_args_list)
 
         await pilot.press("u")
@@ -2989,6 +2994,7 @@ async def test_undo_failure_keeps_the_batch_for_retry(monkeypatch):
         )
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_mark_all_read_scoped_to_watchlist():
     """`a` catches up the rail's current scope only — sources outside the
@@ -5326,7 +5332,8 @@ async def test_a_hostile_search_query_renders_inert_and_never_raises():
 
         row_widget = pane._find_row(str(pane.items[0]["id"]))
         row_text = str(row_widget.render())
-        assert "[bold red]Evil Feed[/]" in row_text
+        # The row clips to its width, so only the opening tag is sure to show.
+        assert "[bold red]Evil Feed" in row_text
         assert "[script]" in row_text
 
 
