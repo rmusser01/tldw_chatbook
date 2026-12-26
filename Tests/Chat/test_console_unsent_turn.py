@@ -12,6 +12,8 @@ Real controller and store; the Library service is never called.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 
 from Tests.Chat.test_console_automatic_library_preparation import (
@@ -28,6 +30,7 @@ from tldw_chatbook.Chat.console_unsent_turn import (
     clear_answered_draft,
     release_unsent_turn_preparation,
     stop_cancelled_send,
+    take_draft_for_resend,
 )
 
 SESSION = "session-1"
@@ -74,6 +77,165 @@ def test_a_discarded_turn_does_not_come_back_as_the_draft(draft):
 
     assert release_unsent_turn_preparation(controller, SESSION, PREPARATION) is True
     assert store.session_draft(SESSION) == draft
+
+
+def _paused_owning(draft: str = "", **changes):
+    """A paused send that owns the draft it was sent from."""
+    controller, store = _paused(ConsolePreparationPauseKind.RETRIEVAL)
+    paused = store.preparation_for_session(SESSION)
+    store.set_session_draft(SESSION, draft or paused.executed_draft)
+    revision = store.session_input_snapshot(SESSION).draft_revision
+    owned = replace(paused, input_draft_revision=revision, **changes)
+    store._preparations_by_session[SESSION] = owned
+    store._preparations_by_id[PREPARATION] = owned
+    return controller, store, paused.executed_draft
+
+
+def test_a_resend_takes_its_draft_and_cancel_still_puts_it_back():
+    """TASK-33621.143: the emptied draft stays owned by the paused send."""
+    controller, store, sent = _paused_owning()
+
+    assert take_draft_for_resend(store, PREPARATION) == sent
+    assert store.session_draft(SESSION) == ""
+    assert take_draft_for_resend(store, PREPARATION) == ""  # nothing left
+
+    result = controller.cancel_library_preparation(PREPARATION)
+    assert store.session_draft(SESSION) == sent
+    assert result.cancelled_draft_revision is not None
+
+
+def test_a_resend_takes_the_text_as_typed_when_the_send_expanded_it():
+    """An ``@file`` send runs as other text than the composer shows."""
+    _controller, store, _sent = _paused_owning("summarise @notes.md")
+
+    assert take_draft_for_resend(store, PREPARATION) == ""
+    typed = "summarise @notes.md"
+    assert take_draft_for_resend(store, PREPARATION, typed) == typed
+    assert store.session_draft(SESSION) == ""
+
+
+def test_a_resend_leaves_a_draft_the_user_changed():
+    _controller, store, sent = _paused_owning()
+    store.set_session_draft(SESSION, "my next question")
+    assert take_draft_for_resend(store, PREPARATION) == ""
+    assert store.session_draft(SESSION) == "my next question"
+
+    # Changed and typed back: a later draft, however alike.
+    store.set_session_draft(SESSION, sent)
+    assert take_draft_for_resend(store, PREPARATION) == ""
+    assert store.session_draft(SESSION) == sent
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"origin": "agent_chat_start"},
+        {"state": ConsoleTurnPreparationState.PREPARING, "pause_kind": None},
+    ],
+)
+def test_only_a_paused_manual_send_moves_its_draft(changes):
+    _controller, store, sent = _paused_owning(**changes)
+
+    assert take_draft_for_resend(store, PREPARATION) == ""
+    assert take_draft_for_resend(store, "other") == ""
+    assert store.session_draft(SESSION) == sent
+
+
+def test_a_paused_send_the_session_no_longer_holds_moves_nothing():
+    _controller, store, sent = _paused_owning()
+    del store._preparations_by_session[SESSION]
+
+    assert take_draft_for_resend(store, PREPARATION) == ""
+    assert store.session_draft(SESSION) == sent
+
+
+@pytest.mark.parametrize("interrupted", [False, True])
+@pytest.mark.parametrize("follow_up", ["", "my next question"])
+def test_a_send_still_unsent_gets_its_text_back_unless_a_follow_up_was_typed(
+    interrupted, follow_up
+):
+    controller, store, sent = _paused_owning()
+    taken = take_draft_for_resend(store, PREPARATION)
+    if follow_up:
+        store.set_session_draft(SESSION, follow_up)
+
+    card_action_finished(
+        _Shelf(),
+        controller,
+        PREPARATION,
+        accepted=False,
+        return_to_composer=False,
+        interrupted=interrupted,
+        taken=taken,
+    )
+    assert store.session_draft(SESSION) == (follow_up or sent)
+    # A second Retry takes what came back, and never the follow-up.
+    assert take_draft_for_resend(store, PREPARATION) == ("" if follow_up else sent)
+
+
+def _finish(runtime, controller, taken, **changes):
+    values = {"accepted": False, "return_to_composer": False, "taken": taken}
+    card_action_finished(runtime, controller, PREPARATION, **(values | changes))
+
+
+def test_an_accepted_or_ended_send_never_gets_its_text_back():
+    controller, store, _sent = _paused_owning()
+    taken = take_draft_for_resend(store, PREPARATION)
+
+    _finish(_Shelf(), controller, taken, accepted=True)
+    assert store.session_draft(SESSION) == ""
+
+    running = replace(
+        store.preparation_by_id(PREPARATION),
+        state=ConsoleTurnPreparationState.PREPARING,
+        pause_kind=None,
+    )
+    store._preparations_by_session[SESSION] = running
+    store._preparations_by_id[PREPARATION] = running
+    _finish(_Shelf(), controller, taken)
+    assert store.session_draft(SESSION) == ""
+
+
+def test_a_follow_up_typed_and_deleted_keeps_the_composer_empty():
+    """The draft was used again, so it is no longer this send's to fill."""
+    controller, store, _sent = _paused_owning()
+    taken = take_draft_for_resend(store, PREPARATION)
+    store.set_session_draft(SESSION, "my next question")
+    store.set_session_draft(SESSION, "")
+
+    _finish(_Shelf(), controller, taken)
+    assert store.session_draft(SESSION) == ""
+
+
+def test_the_text_comes_back_without_a_runtime():
+    controller, store, sent = _paused_owning()
+    _finish(None, controller, take_draft_for_resend(store, PREPARATION))
+    assert store.session_draft(SESSION) == sent
+
+
+def test_an_interrupted_action_offers_the_turn_even_if_the_put_back_fails(
+    monkeypatch,
+):
+    controller, store, _sent = _paused_owning()
+    taken = take_draft_for_resend(store, PREPARATION)
+
+    def fails(*_args, **_kwargs):
+        raise RuntimeError("handoff failed")
+
+    monkeypatch.setattr(store, "move_paused_send_draft", fails)
+    shelf = _Shelf()
+    with pytest.raises(RuntimeError):
+        _finish(shelf, controller, taken, interrupted=True)
+    assert shelf.calls == ["unhold"]
+
+
+def test_a_cancel_after_a_resend_keeps_a_follow_up_typed_meanwhile():
+    controller, store, _sent = _paused_owning()
+    take_draft_for_resend(store, PREPARATION)
+    store.set_session_draft(SESSION, "my next question")
+
+    controller.cancel_library_preparation(PREPARATION)
+    assert store.session_draft(SESSION) == "my next question"
 
 
 @pytest.mark.parametrize(

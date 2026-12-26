@@ -3586,18 +3586,19 @@ class ConsoleRuntime:
             self._recovery_turns_by_session.pop(entry.session_id, None)
         return True
 
-    def hold_turn_recoveries_for_preparation(self, preparation_id: str) -> None:
+    def hold_turn_recoveries_for_preparation(self, preparation_id: str) -> str:
         """Take a paused send's unsent turn off the shelf while its card acts.
 
         TASK-33621.20 review: the card's Retry or Send once without Library
         sends that exact turn; until it settles, Restore would send it twice
         and Discard would not stop it. A re-pause stays on the card.
+        Returns the turn's text as typed, or "" when nothing is held.
         """
-        if any(
-            entry.preparation_id == preparation_id
-            for entry in self._turn_recoveries.values()
-        ):
-            self._card_held_preparations.add(preparation_id)
+        for entry in self._turn_recoveries.values():
+            if entry.preparation_id == preparation_id:
+                self._card_held_preparations.add(preparation_id)
+                return entry.draft
+        return ""
 
     def unhold_turn_recoveries_for_preparation(self, preparation_id: str) -> None:
         """Offer a held unsent turn on the shelf again (its card is gone)."""

@@ -13,6 +13,7 @@
 - **Cancelling a Textual worker does not cancel its underlying thread.** `asyncio.wait_for` around un-cancellable blocking work is not a real bound (TASK-19561). Trigger cancellation from the exact state the test claims to cancel, and join or bound thread completion.
 - **To reproduce a load-dependent race, delay the one message, reload or lock you suspect (TASK-48721).** Slowing the whole test, or running it on a machine at load 140, kept the original order and passed. Delaying only the dialog's layout, one folder reload, or one display check reproduced each failure on demand.
 - **Waiting for the worker an action queued misses follow-up work that worker schedules (TASK-39058).** Join the actual terminal publication or save barrier, not an intermediate worker or replaceable display read (TASK-40788, TASK-40818).
+- **Before you wait for a state, check it is not already true (TASK-33621.143, TASK-37813).** A test pressed Cancel and waited for the message to be "back" in the composer, but it had never left, so the wait returned at once and the next assertion ran before Cancel did. It looked like a slow refill for two months and hid a real bug. Wait on what only the action changes, or assert the opposite state first.
 - **Check `app.workers` on the running app, not the factory object (TASK-40328).** Polling `workers` on an unmounted factory app is vacuously empty.
 
 ## Real Paths vs Fakes & Harness Fidelity
