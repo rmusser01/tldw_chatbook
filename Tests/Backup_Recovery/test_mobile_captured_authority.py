@@ -11,6 +11,8 @@ from Tests.Backup_Recovery.test_mobile_captured_sqlite import _fingerprints
 from Tests.Backup_Recovery.test_mobile_consolidation_lifecycle import _capture_fixture
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 @pytest.mark.parametrize("distinct_selectors", (False, True))
 def test_captured_shared_raw_owners_prove_exact_references_without_writes(
     tmp_path, monkeypatch, distinct_selectors
@@ -377,6 +379,8 @@ def test_authority_budget_refuses_before_unpriced_native_allocation(
     assert not state["scope"].custody.close_failed
 
 
+# Two minutes on a normal CI machine; the PR tier stops a test at 180 s.
+@pytest.mark.timeout(600)
 def test_public_authority_refs_keep_original_pair_and_exact_discovery_binding(
     tmp_path, monkeypatch
 ):

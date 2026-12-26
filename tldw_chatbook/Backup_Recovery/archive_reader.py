@@ -95,16 +95,20 @@ def _hash(path: Path, cancel: Event, *, _custody=None, _read_budget=None) -> str
                 digest.update(chunk)
         else:
             width = min(_BUFFER, max(1, before[2] + 1))
-            _read_budget.reserve(width)
+            # One reused buffer: the cost does not grow with the archive.
+            _read_budget.reserve(width + 512)
             buffer = bytearray(width)
             view = memoryview(buffer)
+            remaining = before[2]
             while True:
-                _read_budget.reserve(512)
                 count = stream.readinto(buffer)
                 if not count:
                     _read_budget.reserve(256)  # Retain the original complete EOF fee.
                     break
                 _check(cancel)
+                remaining -= count
+                if remaining < 0:  # A file that keeps growing must not hold us here.
+                    raise ValueError("sealed_changed")
                 if count == width:
                     digest.update(view)
                 else:

@@ -93,7 +93,7 @@ def test_captured_complete_content_preserves_native_context_and_accounting(
         assert (
             ProviderUsage.from_json(attempt["provider_usage_json"]).total_tokens == 907
         )
-        assert sum(len(columns) for _, columns in plan.field_ownership) == 610
+        assert sum(len(columns) for _, columns in plan.field_ownership) == 613
         assert len(plan.field_ownership) == 65
         from tldw_chatbook.Backup_Recovery.mobile_content_memory import (
             _CANONICAL_PRESERVED_FIELDS,
@@ -1052,12 +1052,12 @@ def test_content_ownership_covers_61_legacy_and_four_preserved_native_tables():
     expected = {s.table: s.columns for s in specs.values() if s.handler == "C"}
     assert ownership == expected
     assert len(ownership) == 65
-    assert sum(map(len, ownership.values())) == 610
+    assert sum(map(len, ownership.values())) == 613
     transferable = {
         s.table for s in specs.values() if s.handler == "C" and not s.canonical_only
     }
     assert len(transferable) == 61
-    assert sum(len(specs[t].columns) for t in transferable) == 582
+    assert sum(len(specs[t].columns) for t in transferable) == 585
     assert transferable == set(
         _CORE_TABLES
         + _CANVAS_TABLES
