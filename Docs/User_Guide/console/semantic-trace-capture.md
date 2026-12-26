@@ -455,9 +455,9 @@ transcript:
   earlier messages out of the request. It is captured, but not yet in every
   case. In a chat that has earlier messages it still stops at **Trace capture
   could not start** when the agent sends it with project instructions
-  (AGENTS.md), or when a run hook adds context, and so may the message after it.
-  Regenerate, Edit & resend and Resend of such a message are not sent either.
-  **Send without capture**, or Capture Off for that send, sends it.
+  (AGENTS.md), or when a run hook adds context, and so may the message after
+  it. Regenerate, Edit & resend and Resend of such a message are not sent
+  either. **Send without capture**, or Capture Off for that send, sends it.
 - **Impersonate** sends with capture off, so the trace has no call for it. A
   citation repair ("Citations repaired") is sent with capture off too; the
   reply it repairs keeps its own trace call. Your next send in the chat is
