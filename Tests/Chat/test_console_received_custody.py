@@ -339,6 +339,7 @@ async def test_existing_custom_submit_shape_observes_exact_task_claim_and_no_sta
         wake_authorization,
         goal_authorization,
         configuration,
+        reasoning_prefill_custody,
         accepted_attachments,
         captured_one_shot_prefill,
         captured_one_shot_prefill_revision,
@@ -353,6 +354,10 @@ async def test_existing_custom_submit_shape_observes_exact_task_claim_and_no_sta
         assert draft == request.draft and configuration.session_id == session_id
         assert queue_authorization is None and wake_authorization is None
         assert goal_authorization is None
+        # 42f05baa5d: the turn's own request, on the configuration submitted.
+        assert reasoning_prefill_custody.turn_id == request.turn_id
+        assert reasoning_prefill_custody.session_id == session_id
+        assert reasoning_prefill_custody.configuration is configuration
 
         async def child():
             assert received_turn_claim_for(store, session_id) is None
