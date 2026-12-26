@@ -53,6 +53,7 @@ LEGACY_EDITOR_KEYS = set(CHARACTER) | {
     "description",
     "personality",
     "scenario",
+    "message_example",
     "first_mes",
     "creator_notes",
     "system_prompt",
@@ -507,7 +508,9 @@ class TestCharacterEditor:
             pilot.app.query_one("#personas-char-editor-save", Button).press()
             await pilot.pause()
             validation = pilot.app.query_one("#personas-char-editor-validation", Static)
-            assert "name: required" in str(validation.renderable)
+            rendered = str(validation.renderable)
+            assert "Name: required" in rendered
+            assert "personas-char-editor-name" not in rendered
         assert received == []
 
     async def test_cancel_posts_legacy_message(self):
@@ -607,9 +610,27 @@ class TestCharacterEditor:
                         "#personas-char-editor-avatar-status", Static
                     ).renderable
                 )
-                == "Avatar: embedded"
+                == "Avatar: staged (save to persist)"
+            )
+            assert (
+                pilot.app.query_one("#personas-char-editor-avatar-remove", Button).disabled
+                is False
             )
             assert len(dirty_events) == 1
+
+            # After saving, status transitions to embedded.
+            saved = dict(editor.get_character_data())
+            saved["version"] = 3
+            editor.mark_saved(saved)
+            await pilot.pause()
+            assert (
+                str(
+                    pilot.app.query_one(
+                        "#personas-char-editor-avatar-status", Static
+                    ).renderable
+                )
+                == "Avatar: embedded"
+            )
 
     async def test_default_id_matches_screen_query(self):
         app = WidgetApp()
@@ -731,3 +752,283 @@ class TestConversationTranscript:
         app = WidgetApp()
         async with app.run_test() as pilot:
             assert pilot.app.query_one("#personas-conversation-transcript-view")
+
+
+# ===== RP-09 / RP-10 / RP-12 / RP-15 / RP-22 / RP-23 / RP-30 / RP-35 =====
+
+
+class TestRoleplayCharacterUxAudit:
+    async def test_card_shows_example_dialogue_and_body_not_focusable(self):
+        app = WidgetApp()
+        async with app.run_test() as pilot:
+            card = pilot.app.query_one(PersonasCharacterCardWidget)
+            assert card.query_one("#personas-character-card-body").can_focus is False
+
+            data = dict(CHARACTER)
+            data["mes_example"] = "<START>\n{{user}}: Hi\n{{char}}: Hello."
+            card.load_character(data)
+            await pilot.pause()
+            example = card.query_one("#personas-character-card-example-dialogue", Static)
+            assert example.display is True
+            assert "{{char}}: Hello." in str(example.renderable)
+
+            data.pop("mes_example")
+            card.load_character(data)
+            await pilot.pause()
+            assert example.display is False
+
+    async def test_editor_example_dialogue_prompt_preview_macro_warning_and_clean_labels(
+        self,
+    ):
+        from textual.widgets import Collapsible
+
+        app = WidgetApp()
+        async with app.run_test() as pilot:
+            editor = pilot.app.query_one(PersonasCharacterEditorWidget)
+            data = dict(CHARACTER)
+            data["mes_example"] = "{{user}}: Ping\n{{char}}: Pong"
+            data["system_prompt"] = "You are {{char}}, speaking to {{user}}."
+            editor.load_character(data)
+            await pilot.pause()
+
+            # Example dialogue populates from mes_example and persists as message_example.
+            collected = editor.get_character_data()
+            assert collected["message_example"] == "{{user}}: Ping\n{{char}}: Pong"
+            assert collected["mes_example"] == "{{user}}: Ping\n{{char}}: Pong"
+
+            # Prompt preview collapsible exists, defaults collapsed, and resolves macros.
+            preview_box = editor.query_one(
+                "#personas-char-editor-prompt-preview-collapsible", Collapsible
+            )
+            assert preview_box.collapsed is True
+            body = str(
+                editor.query_one(
+                    "#personas-char-editor-prompt-preview-body", Static
+                ).renderable
+            )
+            assert "You are Detective Sam, speaking to User." in body
+            assert "Example dialogue:\nUser: Ping\nDetective Sam: Pong" in body
+
+            # Inline {{persona}} warning stays hidden until {{persona}} appears.
+            warning = editor.query_one("#personas-char-editor-macro-warning", Static)
+            assert warning.display is False
+            editor.query_one(
+                "#personas-char-editor-system-prompt", TextArea
+            ).text = "Act as {{persona}}."
+            await pilot.pause()
+            assert warning.display is True
+            assert "{{persona}}" in str(warning.renderable)
+
+            # Empty thumbnails are collapsed by default; Remove is disabled with tooltip when absent.
+            assert (
+                editor.query_one("#personas-char-editor-avatar-thumb").display is False
+            )
+            for thumb in editor.query(".personas-char-editor-expr-thumb"):
+                assert thumb.display is False
+
+            # No sparkle emoji on Generate buttons.
+            for btn in editor.query(Button):
+                assert "✨" not in str(btn.label)
+
+            # Without avatar, Remove button is disabled with clear tooltip.
+            editor.new_character()
+            await pilot.pause()
+            remove_btn = editor.query_one(
+                "#personas-char-editor-avatar-remove", Button
+            )
+            assert remove_btn.disabled is True
+            assert remove_btn.tooltip == "No avatar to remove."
+
+    async def test_ccp_update_character_honors_version_and_raises_conflict(
+        self, tmp_path
+    ):
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB, ConflictError
+        from tldw_chatbook.UI.CCP_Modules import ccp_character_handler
+
+        db = CharactersRAGDB(tmp_path / "opt_lock.db", "test-client")
+        try:
+            char_id = db.add_character_card(
+                {"name": "LockTester", "description": "v1"}
+            )
+            card = db.get_character_card_by_id(char_id)
+            assert card is not None and card["version"] == 1
+
+            # Concurrent update bumps DB version to 2.
+            assert ccp_character_handler.update_character(
+                db, char_id, {"description": "v2", "version": 1}
+            )
+            assert db.get_character_card_by_id(char_id)["version"] == 2
+
+            # Stale version 1 must raise ConflictError instead of silently clobbering.
+            with pytest.raises(ConflictError):
+                ccp_character_handler.update_character(
+                    db, char_id, {"description": "stale", "version": 1}
+                )
+
+            # Explicit expected_version parameter also enforces optimistic locking.
+            with pytest.raises(ConflictError):
+                ccp_character_handler.update_character(
+                    db, char_id, {"description": "stale2"}, expected_version=1
+                )
+
+            # Omitting version falls back to current DB version for legacy callers.
+            assert ccp_character_handler.update_character(
+                db, char_id, {"description": "v3"}
+            )
+            assert db.get_character_card_by_id(char_id)["description"] == "v3"
+        finally:
+            db.close_connection()
+
+    async def test_character_tts_widget_feedback_captions_and_tooltips(self):
+        from uuid import UUID
+        from textual.widgets import Select
+        from tldw_chatbook.Widgets.Persona_Widgets.personas_character_tts_widget import (
+            CharacterTTSPresentationState,
+            CharacterTTSProfileOption,
+            PersonasCharacterTTSWidget,
+        )
+
+        class _TTSApp(ConsolidatedCSSApp):
+            def compose(self):
+                yield PersonasCharacterTTSWidget(context="editor")
+                yield PersonasCharacterTTSWidget(context="card")
+
+        app = _TTSApp()
+        async with app.run_test() as pilot:
+            editor_tts = pilot.app.query_one(
+                "#personas-character-editor-tts", PersonasCharacterTTSWidget
+            )
+            card_tts = pilot.app.query_one(
+                "#personas-character-card-tts", PersonasCharacterTTSWidget
+            )
+
+            # Editor context shows immediate-apply caption; card context does not.
+            assert list(editor_tts.query(".personas-character-tts-caption"))
+            assert not list(card_tts.query(".personas-character-tts-caption"))
+
+            # Disabled state uses clear copy & tooltips.
+            assert (
+                str(
+                    editor_tts.query_one(
+                        ".personas-character-tts-status", Static
+                    ).renderable
+                )
+                == "Save this character before assigning a voice."
+            )
+            for cls in ("preview", "create", "edit", "remove"):
+                btn = editor_tts.query_one(f".personas-character-tts-{cls}", Button)
+                assert btn.disabled is True
+                assert btn.tooltip
+
+            # Selecting an unavailable option explains why instead of silently snapping back.
+            unavail_id = UUID("00000000-0000-0000-0000-000000000099")
+            editor_tts.apply_state(
+                CharacterTTSPresentationState(
+                    profiles=(
+                        CharacterTTSProfileOption(
+                            profile_id=unavail_id,
+                            display_name="Broken Voice",
+                            availability="unavailable",
+                        ),
+                    ),
+                    selected_profile_id=None,
+                    status="Using the global speech default.",
+                    controls_enabled=True,
+                )
+            )
+            await pilot.pause()
+            selector = editor_tts.query_one(".personas-character-tts-profile", Select)
+            selector.value = str(unavail_id)
+            await pilot.pause()
+            assert selector.value == "__global__"
+            status_text = str(
+                editor_tts.query_one(
+                    ".personas-character-tts-status", Static
+                ).renderable
+            )
+            assert "Cannot assign Broken Voice" in status_text
+
+    async def test_character_tts_existing_assignment_dialog_escape_and_comparison(self):
+        from tldw_chatbook.Widgets.Persona_Widgets.character_tts_portability_dialogs import (
+            CharacterTTSExistingAssignmentDialog,
+        )
+        from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
+
+        assert issubclass(CharacterTTSExistingAssignmentDialog, SafeModalDismissMixin)
+        results: list[object] = []
+
+        class _ModalApp(ConsolidatedCSSApp):
+            def on_mount(self) -> None:
+                self.push_screen(
+                    CharacterTTSExistingAssignmentDialog(
+                        current_profile={
+                            "display_name": "Old Voice",
+                            "provider_id": "openai",
+                            "model_id": "tts-1",
+                            "voice_id": "alloy",
+                        },
+                        imported_profile={
+                            "display_name": "New Voice",
+                            "provider_id": "kokoro",
+                            "model_id": "kokoro-v1",
+                            "voice_id": "af_bella",
+                        },
+                    ),
+                    callback=results.append,
+                )
+
+        app = _ModalApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            details = str(
+                pilot.app.screen.query_one(
+                    "#character-tts-existing-details", Static
+                ).renderable
+            )
+            assert "Old Voice" in details
+            assert "New Voice" in details
+            assert "kokoro" in details
+            await pilot.press("escape")
+            await pilot.pause()
+        assert results == [False]
+
+    async def test_character_voice_widget_non_accumulating_sample_and_honest_stubs(
+        self,
+    ):
+        from tldw_chatbook.TTS.audiobook_generator import Character
+        from tldw_chatbook.Widgets.TTS.character_voice_widget import (
+            CharacterVoiceWidget,
+        )
+
+        class _VoiceApp(App[None]):
+            def compose(self):
+                yield CharacterVoiceWidget(provider="openai", id="cvw")
+
+        app = _VoiceApp()
+        async with app.run_test() as pilot:
+            widget = pilot.app.query_one("#cvw", CharacterVoiceWidget)
+            widget.characters = [
+                Character(name="Alice", voice="narrator"),
+                Character(name="Bob", voice="alloy"),
+            ]
+            await pilot.pause()
+
+            # Repeated selection changes must not nest quotes or accumulate prefixes.
+            widget.selected_character_index = 0
+            await pilot.pause()
+            widget.selected_character_index = 1
+            await pilot.pause()
+            widget.selected_character_index = 0
+            await pilot.pause()
+            sample = widget.query_one("#sample-text-area", TextArea).text
+            assert sample == "Alice: Hello, this is a voice sample."
+
+            # Unimplemented Preview and Apply to Selected stubs are honestly disabled.
+            preview_btn = widget.query_one("#preview-voice-btn", Button)
+            apply_selected_btn = widget.query_one("#apply-selected-btn", Button)
+            assert preview_btn.disabled is True
+            assert "unavailable" in str(preview_btn.label).lower()
+            assert preview_btn.tooltip
+            assert apply_selected_btn.disabled is True
+            assert "unavailable" in str(apply_selected_btn.label).lower()
+            assert apply_selected_btn.tooltip

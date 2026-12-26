@@ -18,7 +18,30 @@ from tldw_chatbook.Actor_Packs.importer import (
     ActorPackImportReview,
     ActorPackPortraitPreview,
 )
+from tldw_chatbook.Widgets.glyph_fallback import resolve_glyph
 from tldw_chatbook.Widgets.modal_dismissal import SafeModalDismissMixin
+
+#: Human-readable labels for portable actor fields shown in the review dialog (RP-29).
+_ACTOR_FIELD_LABELS: dict[str, str] = {
+    "name": "Name",
+    "description": "Description",
+    "personality": "Personality",
+    "personality_traits": "Personality traits",
+    "scenario": "Scenario",
+    "first_mes": "Opening greeting",
+    "first_message": "Opening greeting",
+    "mes_example": "Example dialogue",
+    "message_example": "Example dialogue",
+    "system_prompt": "System prompt",
+    "post_history_instructions": "Post-history instructions",
+    "alternate_greetings": "Alternate greetings",
+    "creator_notes": "Creator notes",
+    "creator": "Creator",
+    "tags": "Tags",
+    "mode": "Mode",
+    "is_active": "Active",
+    "policy_rules": "Tool policy rules",
+}
 
 try:
     from textual_image.widget import Image as TerminalImage
@@ -43,7 +66,7 @@ class ActorPackImportReviewDialog(SafeModalDismissMixin, ModalScreen[str | None]
         height: 90%;
         max-height: 40;
         background: $surface;
-        border: tall $accent;
+        border: round $ds-grid-line;
         padding: 1 2;
     }
 
@@ -67,6 +90,12 @@ class ActorPackImportReviewDialog(SafeModalDismissMixin, ModalScreen[str | None]
     ActorPackImportReviewDialog .actor-pack-import-copy {
         height: auto;
         text-wrap: wrap;
+    }
+
+    ActorPackImportReviewDialog .actor-pack-import-portrait {
+        width: $ds-size-18;
+        height: $ds-size-7;
+        margin-top: $ds-space-1;
     }
 
     ActorPackImportReviewDialog #actor-pack-import-actions {
@@ -117,9 +146,11 @@ class ActorPackImportReviewDialog(SafeModalDismissMixin, ModalScreen[str | None]
                     markup=False,
                 )
                 yield Static("Portrait", classes="actor-pack-import-heading")
+                dot = resolve_glyph("·")
+                times = resolve_glyph("×")
                 yield Static(
-                    f"{review.portrait.mime_type} · "
-                    f"{review.portrait.width}×{review.portrait.height} · "
+                    f"{review.portrait.mime_type} {dot} "
+                    f"{review.portrait.width}{times}{review.portrait.height} {dot} "
                     f"{review.portrait.byte_count:,} bytes",
                     id="actor-pack-import-portrait-meta",
                     classes="actor-pack-import-copy",
@@ -128,7 +159,9 @@ class ActorPackImportReviewDialog(SafeModalDismissMixin, ModalScreen[str | None]
                 preview = _portrait_widget(self.portrait)
                 if preview is not None:
                     yield preview
-                yield Static("Visual effects", classes="actor-pack-import-heading")
+                yield Static(
+                    "Expressions & artwork", classes="actor-pack-import-heading"
+                )
                 yield Static(
                     "\n".join(
                         f"{_section_label(kind)}: {effect}"
@@ -147,20 +180,38 @@ class ActorPackImportReviewDialog(SafeModalDismissMixin, ModalScreen[str | None]
                     classes="actor-pack-import-copy",
                     markup=False,
                 )
-                yield Static("Warnings", classes="actor-pack-import-heading")
-                yield Static(
+                warnings_heading = Static(
+                    "Warnings",
+                    id="actor-pack-import-warnings-heading",
+                    classes="actor-pack-import-heading",
+                )
+                warnings_body = Static(
                     _warning_copy(review),
                     id="actor-pack-import-warnings",
                     classes="actor-pack-import-copy",
                     markup=False,
                 )
-                yield Static("Changes", classes="actor-pack-import-heading")
-                yield Static(
+                if not review.warnings:
+                    warnings_heading.display = False
+                    warnings_body.display = False
+                yield warnings_heading
+                yield warnings_body
+                differences_heading = Static(
+                    "Changes",
+                    id="actor-pack-import-differences-heading",
+                    classes="actor-pack-import-heading",
+                )
+                differences_body = Static(
                     _difference_copy(review),
                     id="actor-pack-import-differences",
                     classes="actor-pack-import-copy",
                     markup=False,
                 )
+                if not review.differences:
+                    differences_heading.display = False
+                    differences_body.display = False
+                yield differences_heading
+                yield differences_body
             with Horizontal(id="actor-pack-import-actions"):
                 yield Button(
                     "Cancel",
@@ -241,18 +292,50 @@ def _portrait_widget(preview: ActorPackPortraitPreview) -> Any | None:
         return None
 
 
+def _escape_control_chars(text: str) -> str:
+    """Escape ASCII control characters (e.g. ESC -> \\u001b) for safe display."""
+    out: list[str] = []
+    for ch in text:
+        code = ord(ch)
+        if code < 0x20 or code == 0x7F:
+            out.append(f"\\u{code:04x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def _field_label(key: str) -> str:
+    """Map an internal actor field key to a human-readable label (RP-29)."""
+    return _ACTOR_FIELD_LABELS.get(key, key.replace("_", " ").capitalize())
+
+
 def _plain_value(value: object) -> str:
-    try:
-        rendered = json.dumps(
-            value,
-            ensure_ascii=False,
-            separators=(",", ":"),
-            sort_keys=True,
-            allow_nan=False,
-        )
-    except (RecursionError, TypeError, UnicodeError, ValueError):
-        rendered = "Complex value"
-    return rendered if len(rendered) <= 512 else f"{rendered[:509]}…"
+    ellipsis = resolve_glyph("…")
+    dash = resolve_glyph("—")
+    if value is None:
+        return dash
+    if isinstance(value, bool):
+        return "Yes" if value else "No"
+    if isinstance(value, str):
+        rendered = _escape_control_chars(value)
+        if not rendered.strip():
+            return dash
+    elif isinstance(value, (list, tuple)) and all(
+        isinstance(item, str) for item in value
+    ):
+        rendered = ", ".join(_escape_control_chars(item) for item in value) or dash
+    else:
+        try:
+            rendered = json.dumps(
+                value,
+                ensure_ascii=False,
+                separators=(",", ":"),
+                sort_keys=True,
+                allow_nan=False,
+            )
+        except (RecursionError, TypeError, UnicodeError, ValueError):
+            rendered = "Complex value"
+    return rendered if len(rendered) <= 512 else f"{rendered[:509]}{ellipsis}"
 
 
 def _identity_copy(review: ActorPackImportReview) -> str:
@@ -260,13 +343,15 @@ def _identity_copy(review: ActorPackImportReview) -> str:
         "none": "No local UUID match",
         "same_kind": "Matches an existing local actor",
     }.get(review.uuid_match, "Identity unavailable")
+    dot = resolve_glyph("·")
     return (
-        f"{review.actor_kind.title()} · {match}\nPortable UUID: {review.portable_uuid}"
+        f"{review.actor_kind.title()} {dot} {match}\n"
+        f"Portable UUID: {review.portable_uuid}"
     )
 
 
 def _field_copy(fields: tuple[tuple[str, object], ...]) -> str:
-    return "\n".join(f"{key}: {_plain_value(value)}" for key, value in fields)
+    return "\n".join(f"{_field_label(key)}: {_plain_value(value)}" for key, value in fields)
 
 
 def _section_label(kind: str) -> str:
@@ -282,12 +367,13 @@ def _metadata_copy(review: ActorPackImportReview) -> str:
     if review.artwork_attribution is not None:
         import json
 
+        dash = resolve_glyph("—")
         carrier = json.loads(review.artwork_attribution)
         records = {"Source artwork": carrier["pack"], **carrier["assets"]}
         for label, record in records.items():
             if record is None:
                 continue
-            lines.append(f"\nArtwork credits — {label}")
+            lines.append(f"\nArtwork credits {dash} {label}")
             for key in ("creator", "license", "source_url", "notices"):
                 value = record[key]
                 if value is not None:
@@ -306,8 +392,9 @@ def _difference_copy(review: ActorPackImportReview) -> str:
             if review.uuid_match == "none"
             else "No portable field changes detected."
         )
+    arrow = resolve_glyph("→")
     return "\n".join(
-        f"{item.field_name}: {item.current_value} → {item.incoming_value}"
+        f"{_field_label(item.field_name)}: {item.current_value} {arrow} {item.incoming_value}"
         for item in review.differences
     )
 

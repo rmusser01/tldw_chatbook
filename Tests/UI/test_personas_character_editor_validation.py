@@ -168,7 +168,10 @@ async def test_whitespace_greeting_is_warning_and_does_not_block_save():
         assert len(app.saves) == 1
 
         validation = ed.query_one("#personas-char-editor-validation", Static)
-        assert "greeting 1 is blank" in str(validation.renderable)
+        rendered = str(validation.renderable)
+        assert "Warnings:\nAlternate greetings: greeting 1 is blank" in rendered
+        assert "Validation errors:" not in rendered
+        assert "personas-char-editor-greetings-table" not in rendered
 
 
 async def test_validated_field_ids_covers_name_and_avatar():
@@ -204,7 +207,9 @@ async def test_blank_new_form_does_not_mark_name_invalid_before_interaction():
         name_input.value = ""
         await _settle(pilot)
         assert row.has_class("is-invalid")
-        assert "personas-char-editor-name: required" in str(validation.renderable)
+        rendered = str(validation.renderable)
+        assert "Validation errors:\nName: required" in rendered
+        assert "personas-char-editor-name" not in rendered
 
 
 async def test_reopen_clears_stale_invalid_mark_from_prior_session():
@@ -250,7 +255,10 @@ async def test_greeting_add_blank_warns_immediately_without_save():
         await pilot.pause()
 
         validation = ed.query_one("#personas-char-editor-validation", Static)
-        assert "greeting 1 is blank" in str(validation.renderable)
+        rendered = str(validation.renderable)
+        assert "Warnings:\nAlternate greetings: greeting 1 is blank" in rendered
+        assert "Validation errors:" not in rendered
+        assert "personas-char-editor-greetings-table" not in rendered
 
         findings = ed.validate()
         assert not any(level == "error" for _fid, _msg, level in findings)

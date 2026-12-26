@@ -977,3 +977,213 @@ async def test_save_completion_drops_removed_validation_control(
         if saving is not None:
             await asyncio.gather(saving, return_exceptions=True)
         await close_bounded(app, controller, action)
+
+
+@pytest.mark.asyncio
+async def test_region_editor_footer_docked_across_viewports_and_no_nested_field_scrolls():
+    from textual.containers import Vertical, VerticalScroll
+
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+
+    class RegionApp(ConsolidatedCSSApp):
+        CSS_PATH = [BUNDLED_STYLESHEET]
+
+    base, recipe, _ = scene()
+    ui = region_ui()
+
+    async def save_noop(_recipe):
+        return True
+
+    app = RegionApp()
+    async with app.run_test(size=(120, 40)) as pilot:
+        modal = ui.PortraitRegionEditor(
+            base,
+            width=recipe.width,
+            height=recipe.height,
+            pixel_sha256=recipe.base_pixel_sha256,
+            recipe=recipe,
+            save=save_noop,
+            is_current=lambda: True,
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+
+        assert modal.SAFE_MODAL_CONTENT == "#portrait-regions-dialog"
+        assert modal.query_one(modal.SAFE_MODAL_CONTENT) is not None
+        fields = list(modal.query(".region-field"))
+        assert len(fields) == 4
+        assert all(
+            isinstance(field, Vertical) and not isinstance(field, VerticalScroll)
+            for field in fields
+        )
+
+        body = modal.query_one(".portrait-regions-body", VerticalScroll)
+        buttons = modal.query_one(".dialog-buttons")
+        assert body not in buttons.ancestors
+
+        for size in ((72, 24), (80, 24), (100, 30), (120, 40), (220, 50)):
+            await pilot.resize_terminal(*size)
+            await pilot.pause()
+            save_btn = modal.query_one("#portrait-regions-save", Button)
+            cancel_btn = modal.query_one("#portrait-regions-cancel", Button)
+            assert save_btn.region.y >= 0 and save_btn.region.bottom <= app.size.height, (
+                f"Save button off-screen at {size}: {save_btn.region}"
+            )
+            assert (
+                cancel_btn.region.y >= 0 and cancel_btn.region.bottom <= app.size.height
+            ), f"Cancel button off-screen at {size}: {cancel_btn.region}"
+
+        await pilot.press("escape")
+        await pilot.pause()
+        assert modal._retired and modal not in app.screen_stack
+
+
+@pytest.mark.asyncio
+async def test_region_editor_debounced_input_retains_box_and_reports_specific_errors():
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+
+    class RegionApp(ConsolidatedCSSApp):
+        CSS_PATH = [BUNDLED_STYLESHEET]
+
+    base, recipe, _ = scene()
+    ui = region_ui()
+
+    async def save_noop(_recipe):
+        return True
+
+    app = RegionApp()
+    async with app.run_test(size=(100, 32)) as pilot:
+        modal = ui.PortraitRegionEditor(
+            base,
+            width=recipe.width,
+            height=recipe.height,
+            pixel_sha256=recipe.base_pixel_sha256,
+            recipe=recipe,
+            save=save_noop,
+            is_current=lambda: True,
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+
+        summary = modal.query_one("#portrait-regions-summary", Static)
+        validation = modal.query_one("#portrait-regions-validation", Static)
+        save_btn = modal.query_one("#portrait-regions-save", Button)
+        assert str(summary.renderable) == "Left eye ✓ · Right eye ✓ · Mouth ✓"
+        assert not save_btn.disabled
+
+        # Clearing X mid-typing keeps last valid rectangle instead of wiping it.
+        original_left = modal._rectangles["left_eye"]
+        x_input = modal.query_one("#portrait-region-x", Input)
+        x_input.value = ""
+        await pilot.pause()
+        assert modal._rectangles["left_eye"] == original_left
+        assert "Image-left eye" in str(validation.renderable)
+        assert "Left eye editing…" in str(summary.renderable)
+        assert save_btn.disabled and bool(save_btn.tooltip)
+
+        # Too-small width reports specific error without wiping the box.
+        x_input.value = str(original_left.x)
+        w_input = modal.query_one("#portrait-region-width", Input)
+        w_input.value = "2"
+        await pilot.pause()
+        assert modal._rectangles["left_eye"] == original_left
+        assert "Image-left eye" in str(validation.renderable)
+        assert "at least 3" in str(validation.renderable)
+        assert save_btn.disabled
+
+        # Restoring a valid value updates rectangle synchronously and debounces preview.
+        w_input.value = str(original_left.width)
+        await pilot.pause()
+        assert modal._preview_timer is not None or modal._preview_task is not None
+        assert not save_btn.disabled
+
+        # Unchecking confirmation checkbox yields specific confirmation message.
+        modal.query_one("#portrait-regions-neutral", Checkbox).value = False
+        await pilot.pause()
+        assert "open eyes" in str(validation.renderable).lower()
+        assert save_btn.disabled
+
+        # Overlapping rectangles name both colliding regions.
+        modal.query_one("#portrait-regions-neutral", Checkbox).value = True
+        right_rect = modal._rectangles["right_eye"]
+        x_input.value = str(right_rect.x)
+        modal.query_one("#portrait-region-y", Input).value = str(right_rect.y)
+        await pilot.pause()
+        assert "overlap" in str(validation.renderable).lower()
+        assert "Image-left eye" in str(validation.renderable)
+        assert "Image-right eye" in str(validation.renderable)
+        assert "overlap" in str(summary.renderable).lower()
+
+        modal.action_cancel()
+        await pilot.pause()
+
+
+@pytest.mark.asyncio
+async def test_region_editor_starter_boxes_and_keyboard_nudge():
+    from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
+
+    class RegionApp(ConsolidatedCSSApp):
+        CSS_PATH = [BUNDLED_STYLESHEET]
+
+    base, recipe, _ = scene()
+    ui = region_ui()
+
+    async def save_noop(_recipe):
+        return True
+
+    app = RegionApp()
+    async with app.run_test(size=(100, 32)) as pilot:
+        modal = ui.PortraitRegionEditor(
+            base,
+            width=recipe.width,
+            height=recipe.height,
+            pixel_sha256=recipe.base_pixel_sha256,
+            recipe=None,
+            save=save_noop,
+            is_current=lambda: True,
+        )
+        await app.push_screen(modal)
+        await pilot.pause()
+
+        summary = modal.query_one("#portrait-regions-summary", Static)
+        validation = modal.query_one("#portrait-regions-validation", Static)
+        assert "missing" in str(summary.renderable)
+        assert "Missing regions" in str(validation.renderable)
+
+        # Starter boxes seeds valid non-overlapping rectangles scaled to base size.
+        starter = modal.query_one("#portrait-regions-starter", Button)
+        starter.press()
+        await pilot.pause()
+        assert set(modal._rectangles) == {"left_eye", "right_eye", "mouth"}
+        assert str(summary.renderable) == "Left eye ✓ · Right eye ✓ · Mouth ✓"
+        before = modal._rectangles["left_eye"]
+
+        # Keyboard arrow nudge works on canvas focus: ±1px and Shift ±10px.
+        canvas = modal.query_one("#portrait-regions-source")
+        canvas.focus()
+        await pilot.pause()
+        await pilot.press("right", "down")
+        await pilot.pause()
+        assert modal._rectangles["left_eye"].x == before.x + 1
+        assert modal._rectangles["left_eye"].y == before.y + 1
+
+        after_one = modal._rectangles["left_eye"]
+        await pilot.press("shift+right", "shift+down")
+        await pilot.pause()
+        assert modal._rectangles["left_eye"].x == min(
+            recipe.width - before.width, after_one.x + 10
+        )
+        assert modal._rectangles["left_eye"].y == min(
+            recipe.height - before.height, after_one.y + 10
+        )
+
+        # Focusing a coordinate Input must NOT trigger nudge on arrow keys.
+        before_input_focus = modal._rectangles["left_eye"]
+        modal.query_one("#portrait-region-x", Input).focus()
+        await pilot.pause()
+        await pilot.press("left", "shift+left")
+        await pilot.pause()
+        assert modal._rectangles["left_eye"] == before_input_focus
+
+        modal.action_cancel()
+        await pilot.pause()

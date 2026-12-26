@@ -225,7 +225,7 @@ async def test_persona_editor_keeps_shared_identity_and_persona_visual_as_separa
         assert "Shared Visual Identity reactions" in str(
             shared.query_one("#personas-visual-identity-title", Static).renderable
         )
-        assert "Persona Visual operational states" in str(
+        assert "Buddy Operational States (Persona Visual)" in str(
             editor.query_one("#personas-editor-persona-visual-title", Static).renderable
         )
 

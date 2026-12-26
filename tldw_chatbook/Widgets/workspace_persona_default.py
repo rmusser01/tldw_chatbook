@@ -71,7 +71,9 @@ class WorkspacePersonaPicker(Vertical):
         """
         options = [("None", WorkspacePersonaChoice.NONE)]
         if self._allow_auto:
-            options.insert(0, ("Create a workspace Agent", WorkspacePersonaChoice.AUTO))
+            options.insert(
+                0, ("Create a workspace Agent persona", WorkspacePersonaChoice.AUTO)
+            )
         unavailable = False
         try:
             records = (
@@ -125,12 +127,23 @@ class WorkspacePersonaPicker(Vertical):
                 id="workspace-persona-previous",
                 compact=True,
                 disabled=self._persona_offset == 0,
+                tooltip=(
+                    "Already on the first page of Personas."
+                    if self._persona_offset == 0
+                    else None
+                ),
             )
             yield Button(
                 "Next Personas",
                 id="workspace-persona-next",
                 compact=True,
                 disabled=not has_next,
+                tooltip="No more Personas to show." if not has_next else None,
+            )
+        if self._allow_auto:
+            yield Static(
+                "Create a workspace Agent persona provisions a new local Persona for this workspace.",
+                markup=False,
             )
         yield Static(
             "Existing, copied and moved conversations keep their Persona.", markup=False
@@ -193,14 +206,30 @@ class WorkspacePersonaPicker(Vertical):
 
     def _sync_memory_controls(self) -> None:
         selected = self.query_one("#workspace-default-persona", Select).value
-        self.query_one("#workspace-default-memory", Select).disabled = selected in {
+        no_persona = selected in {
             WorkspacePersonaChoice.AUTO,
             WorkspacePersonaChoice.NONE,
         }
-        self.query_one("#workspace-default-memory-confirm", Checkbox).disabled = (
-            selected in {WorkspacePersonaChoice.AUTO, WorkspacePersonaChoice.NONE}
-            or self.query_one("#workspace-default-memory", Select).value != "read_write"
+        memory_select = self.query_one("#workspace-default-memory", Select)
+        memory_select.disabled = no_persona
+        memory_select.tooltip = (
+            "Choose a saved Persona to configure memory mode."
+            if no_persona
+            else None
         )
+        confirm_box = self.query_one("#workspace-default-memory-confirm", Checkbox)
+        not_read_write = memory_select.value != "read_write"
+        confirm_box.disabled = no_persona or not_read_write
+        if no_persona:
+            confirm_box.tooltip = (
+                "Choose a saved Persona to configure cross-session memory consent."
+            )
+        elif not_read_write:
+            confirm_box.tooltip = (
+                "Only required when Persona memory is set to Read and write."
+            )
+        else:
+            confirm_box.tooltip = None
 
     def selection(self) -> WorkspacePersonaSelection:
         """Capture uncommitted values before any parent recomposition."""
@@ -258,7 +287,7 @@ class WorkspacePersonaDefaultModal(SafeModalDismissMixin, ModalScreen[bool]):
         background: $surface; border: tall $primary; padding: 1 2; }
     #workspace-default-form { height: $ds-height-fill; max-height: $ds-size-17; }
     #workspace-default-actions { height: 3; align-horizontal: right; }
-    #workspace-default-error { height: auto; color: $error; }
+    #workspace-default-error { height: auto; color: $ds-status-error-readable; }
     """
     SAFE_MODAL_CONTENT = "#workspace-default-dialog"
     BINDINGS: ClassVar = [("escape", "request_safe_cancel", "Cancel")]
@@ -280,6 +309,9 @@ class WorkspacePersonaDefaultModal(SafeModalDismissMixin, ModalScreen[bool]):
         self._selection = WorkspacePersonaSelection(
             defaults.assistant_id if defaults else WorkspacePersonaChoice.NONE,
             defaults.persona_memory_mode if defaults else "read_only",
+            confirm_read_write=(
+                bool(defaults) and defaults.persona_memory_mode == "read_write"
+            ),
         )
         self._original_defaults = defaults
 
