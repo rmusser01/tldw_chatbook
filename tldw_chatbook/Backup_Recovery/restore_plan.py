@@ -934,7 +934,7 @@ def plan_restore(
         from .restore_groups import selected_absent_target_ids
 
         empty_owner_retirements = selected_absent_target_ids(
-            doc, group_scope, target, (), retained_configs
+            doc, group_scope, target, (), retained_configs, archive=archive
         )
         if not empty_owner_retirements:
             raise ValueError("explicit_destination_required")
@@ -1198,7 +1198,7 @@ def plan_restore(
         from .restore_groups import selected_absent_target_ids
 
         absent_ids = selected_absent_target_ids(
-            doc, group_scope, target, restore, retained_configs
+            doc, group_scope, target, restore, retained_configs, archive=archive
         )
     if target is not None:
         if type(target) is not Inventory or len(
@@ -1533,7 +1533,7 @@ def plan_restore(
         # Existing stage/held rechecks then require these same selector bytes,
         # file identities, and ancestors; later edits need a fresh review.
         if selected_absent_target_ids(
-            doc, group_scope, target, restore, retained_configs
+            doc, group_scope, target, restore, retained_configs, archive=archive
         ) != absent_ids:
             raise ValueError("selected_absence_mapping_required")
         recheck_targets(plan)

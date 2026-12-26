@@ -9,6 +9,7 @@ from pathlib import Path
 
 from tldw_chatbook.Backup_Recovery.limits import _TraceReadLimit
 from tldw_chatbook.Backup_Recovery.models import (
+    DiscoveryContext,
     OwnerAdapter,
     StorageItem,
     discovery_context,
@@ -77,6 +78,31 @@ def _run_log_names(config, *, _read_budget=None):
         name = "agent-runs"  # Exact RunLogWriter's safe component fallback.
     names = {name if name.startswith(".") else "." + name, name}
     return names
+
+
+def run_file_ids(config, profile_id):
+    """Map a profile's fixed run-file folders to their inventory ids.
+
+    The ids are hashes of full paths, so only the profile's own configuration can
+    name them. Nothing is read: ``config`` may come from an archive. Folders bound
+    to a workspace and a custom sandbox root are no fixed places of a profile.
+    """
+    from tldw_chatbook.Backup_Recovery.recovery_files import _tree_member_id
+    from tldw_chatbook.Skills_Interop.recovery import default_script_output_root
+
+    data_dir = user_data_dir(config)
+    sandbox = data_dir / "tool_sandbox"
+    folders = [sandbox / name for name in _run_log_names(config)]
+    folders += [data_dir / LOCAL_COMMAND_RUN_LOG_CONTAINER, data_dir / "agent_history"]
+    if (script_output := default_script_output_root(config)) is not None:
+        folders.append(script_output)
+    context = DiscoveryContext(data_dir, profile_id)  # Only the id is used here.
+    return {
+        path.relative_to(data_dir): _tree_member_id(
+            context, "agents.history", path, path
+        )
+        for path in folders
+    }
 
 
 class _RunLogs(_RawDeclaration):

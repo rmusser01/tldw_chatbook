@@ -177,12 +177,83 @@ def selected_archive_ids(
     return frozenset(selected)
 
 
-def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
+def _current_config(config_path):
+    """Read one matched profile's settings, unchanged while they are read."""
+    import tomllib
+
+    from .archive_reader import _regular
+    from .destinations import _config_tables
+    from .restore_plan import _retained_config_observation, retained_config_observation
+
+    observation = retained_config_observation(config_path)
+    with _regular(config_path) as stream:
+        raw = stream.read(16 * 1024**2 + 1)
+    if len(raw) > 16 * 1024**2:
+        raise ValueError("retained_config_limit")
+    try:
+        data = tomllib.loads(raw.decode("utf-8"))
+        _config_tables(data)
+    except (ValueError, UnicodeError, RecursionError):
+        raise ValueError("retained_config_invalid") from None
+    if _retained_config_observation(config_path) != observation:
+        raise ValueError("retained_config_changed")
+    return data
+
+
+def _run_folders(doc, scope, archive, target, profiles, config_paths):
+    """Give each used run-file folder of a matched profile its archived id.
+
+    Settings that cannot be read name no folder. Such rows then match by their own
+    ids only, and the caller refuses what stays unmatched.
+    """
+    from tldw_chatbook.Agents.recovery import run_file_ids
+
+    from .destinations import _configs
+    from .profile_paths import user_data_dir
+
+    if archive is None or not any(
+        row.owner_id == "agents.history"
+        and row.status == "unused"
+        and row.logical_id in scope.member_ids
+        for row in doc.producer_inventory
+    ):
+        return {}
+    used = {
+        profile
+        for profile in profiles
+        if any(
+            item.owner == "agents.history"
+            and item.status in {"included", "included_directory"}
+            and item.logical_id.startswith(f"profile:{profile}:")
+            for item in target.items
+        )
+    }
+    result = {}
+    for source, (_, archived) in (_configs(archive, doc) if used else {}).items():
+        for profile in used:
+            if profiles[profile] != source:
+                continue
+            try:
+                root = user_data_dir(_current_config(config_paths[profile]))
+                folders = run_file_ids(archived, source)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            result[profile] = {root / place: key for place, key in folders.items()}
+    return result
+
+
+def selected_absent_target_ids(
+    doc, scope, target, restore, retained_configs, *, archive=None
+):
     """Map explicit archived owner absence to independently discovered local data.
 
     Only the selected source profile's exact declaration (or declared tree root)
     can name an empty owner. Missing payloads and excluded declarations do not.
     Existing retirement, shared-scope, and complete-tree checks still apply.
+
+    Run-file ids are hashes of full paths. Between profiles at different paths they
+    match by their fixed place: the archived settings name the source's folders,
+    and only an equal hash accepts one. ``archive`` provides those settings.
     """
     if target is None or not any(
         row.status == "unused" and row.logical_id in scope.member_ids
@@ -241,6 +312,9 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
     absent = set()
     active_owners = set()
     matched = set()
+    run_folders = _run_folders(
+        doc, scope, archive, target, profiles, current_config_paths
+    )
     for item in target.items:
         parts = item.logical_id.split(":", 2)
         legacy_leaf = legacy_mobile_leaf(item.logical_id, item.owner)
@@ -274,10 +348,19 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
         keys = {item.logical_id}
         if item.metadata is not None:
             keys.add(item.metadata.root_id)
-        for key in keys:
-            if not key.startswith(target_prefix):
-                continue
-            source_key = source_prefix + key[len(target_prefix) :]
+        source_keys = {
+            source_prefix + key[len(target_prefix) :]
+            for key in keys
+            if key.startswith(target_prefix)
+        }
+        if item.owner == "agents.history" and item.path is not None:
+            folders = run_folders.get(parts[1], {})
+            source_keys.update(
+                folders[path]
+                for path in (item.path, *item.path.parents)
+                if path in folders
+            )
+        for source_key in source_keys:
             declaration = producers.get(source_key)
             if (
                 source_key in selected
@@ -293,29 +376,9 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
                     # belonging to this exact, independently matched profile. A
                     # legacy mobile database has one fixed place in that profile.
                     if parts[1] not in current_configs:
-                        import tomllib
-
-                        from .archive_reader import _regular
-                        from .destinations import _config_tables
-                        from .restore_plan import (
-                            _retained_config_observation,
-                            retained_config_observation,
+                        current_configs[parts[1]] = _current_config(
+                            current_config_paths[parts[1]]
                         )
-
-                        config_path = current_config_paths[parts[1]]
-                        observation = retained_config_observation(config_path)
-                        with _regular(config_path) as stream:
-                            raw = stream.read(16 * 1024**2 + 1)
-                        if len(raw) > 16 * 1024**2:
-                            raise ValueError("retained_config_limit")
-                        try:
-                            data = tomllib.loads(raw.decode("utf-8"))
-                            _config_tables(data)
-                        except (ValueError, UnicodeError, RecursionError):
-                            raise ValueError("retained_config_invalid") from None
-                        if _retained_config_observation(config_path) != observation:
-                            raise ValueError("retained_config_changed")
-                        current_configs[parts[1]] = data
                     data = current_configs[parts[1]]
                     expected = (
                         legacy_mobile_dir(data) / legacy_leaf
@@ -341,6 +404,17 @@ def selected_absent_target_ids(doc, scope, target, restore, retained_configs):
                 and (current_profile, declaration.logical_id) not in matched
             ):
                 raise ValueError("selected_absence_mapping_required")
+    # Undoing the removal of a run-file folder inside a kept ``tool_sandbox`` needs
+    # that container in the safety copy, which cannot hold it. Refuse at review; a
+    # started replacement would stop for recovery.
+    if any(
+        item.owner == "agents.history"
+        and item.logical_id in absent
+        and item.metadata is not None
+        and item.metadata.root_id not in absent
+        for item in target.items
+    ):
+        raise ValueError("selected_absence_mapping_required")
     absent_paths = {item.path for item in target.items if item.logical_id in absent}
     if any(
         path == incoming or path in incoming.parents or incoming in path.parents

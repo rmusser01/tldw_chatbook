@@ -207,6 +207,21 @@ carrying on without it. So does a removed file that sat at the top level of a
 drive or in a folder another drive is mounted on. A file the app started
 tracking in an earlier version still stops it once the file is removed.
 
+Agent run files follow the same rule folder by folder, also when the selected groups
+go into a different profile. These are the run logs and script output in the
+profile's `tool_sandbox` folder, its `.local-command-runs` folder and its
+`agent_history` folder. If the backup records that its profile did not have one of
+these folders, the review lists the target's `.local-command-runs` or `agent_history`
+folder for removal, the safety copy keeps it, and later rollback brings it back. It
+refuses if the target has such a folder inside `tool_sandbox`, even an empty one,
+because a rollback could not bring that back. A folder that the backup does have is
+recovered as **Files needing setup**, and the target's own files in it stay. An empty
+`tool_sandbox` folder changes nothing. Between two profiles, Chatbook matches these
+folders only when it can work out from the backup's settings where they were. It
+refuses for a backup from a computer with another home folder, unless the backup's
+settings give the full path of its data folder, for a custom `file_sandbox_root`,
+and for folders bound to a workspace.
+
 If source and target locations cannot
 be matched safely, replacement refuses. Restore into a separate profile to recover
 that selection without guessing which existing files to remove.

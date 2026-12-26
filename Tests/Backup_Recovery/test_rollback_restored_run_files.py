@@ -1,7 +1,8 @@
 """A later rollback works after a Replace restored agent run files.
 
 A restored run file goes to an ``inert-...`` review folder outside the profile,
-and restored legacy mobile history creates the profile's ``mobile`` folder.
+and restored legacy mobile history creates the profile's ``mobile`` folder. The
+``*-sandbox`` cases replace a different profile that has its own ``tool_sandbox``.
 """
 
 import pytest
@@ -64,6 +65,14 @@ if "runs" in kinds:
     log.parent.mkdir(parents=True, mode=0o700)
     log.write_text('{"event":"before"}\\n')
     log.chmod(0o600)
+if "sandbox" in kinds:
+    (user_data_dir(data) / "tool_sandbox").mkdir(mode=0o700)
+if "used-sandbox" in kinds:
+    for leaf in (KEPT, *REMOVED):
+        path = user_data_dir(data) / leaf
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        path.write_text(leaf)
+        path.chmod(0o600)
 assert not network_guard.blocked_attempts()
 """
 # The app dies with its last change still in the -wal file.
@@ -76,6 +85,13 @@ connection.execute("UPDATE conversations SET title='written after the restore'")
 connection.commit()
 os._exit(0)
 """
+# The target's own run files: the backup has the first folder, not the others.
+KEPT = "tool_sandbox/.agent-runs/own-run/result.txt"
+REMOVED = (
+    ".local-command-runs/own-run/result.txt",
+    "agent_history/imports/own-run/result.txt",
+)
+SEED = f"KEPT = {KEPT!r}\nREMOVED = {REMOVED!r}\n" + SEED
 GROUPS = ("conversations", "workspaces")
 LEAVES = {"chat.db", "runs.db", "workspaces.db"}
 case = sys.argv[1]
@@ -130,11 +146,12 @@ def databases(folder):
 try:
     # The app runs on the profile that is restored.
     source = target = profile("fixture", Path(os.environ["TLDW_CONFIG_PATH"]))
-    if case == "other-profile":
+    if case in {"other-profile", "empty-sandbox", "used-sandbox"}:
         source = profile("other", Path.home() / "other-config" / "config.toml")
-        seed(target, "profile")
-    # "selected" and "run-files" back up a profile without legacy history.
-    seed(source, "profile", "runs" if case in {"selected", "run-files"} else "mobile")
+        seed(target, "profile", *(("sandbox", case) if case != "other-profile" else ()))
+    # Only these two back up a profile with legacy history.
+    legacy = case in {"new-computer", "other-profile"}
+    seed(source, "profile", "mobile" if legacy else "runs")
     options = {"data_groups": GROUPS}
     preview = service.preview_backup((source,), options=options)
     archive = Path.home() / "saved.tldw-backup.zip"
@@ -179,12 +196,19 @@ try:
         target=service.preview_backup((target,), options={}),
         data_groups=GROUPS,
     )
+    folder = user_data_dir(data)
+    if case.endswith("-sandbox"):
+        retired = {path for _, path in plan.retire if path.is_file()}
+        own = {folder / leaf for leaf in (KEPT, *REMOVED)}
+        assert retired & own == {path for path in own if path.exists()} - {folder / KEPT}
     replaced = succeeded(
         service.start_restore(inspection, plan, rollback_password=b"safety-password")
     )
     assert "after backup" not in titles(chat)
-    created = case in {"new-computer", "other-profile"}
-    assert databases(mobile) == (LEAVES if created else set())
+    assert databases(mobile) == (LEAVES if legacy else set())
+    if case == "used-sandbox":
+        assert (folder / KEPT).read_text() == KEPT
+        assert not [leaf for leaf in REMOVED if (folder / leaf).exists()]
     if case == "selected":
         assert {path for _, path in plan.retire} >= {mobile / leaf for leaf in LEAVES}
 
@@ -219,6 +243,10 @@ try:
     assert databases(mobile) == (LEAVES if case == "selected" else set())
     if case == "selected":
         assert titles(mobile / "chat.db") == {"after backup"}
+    if case.endswith("-sandbox"):
+        assert (folder / "tool_sandbox").is_dir()
+    if case == "used-sandbox":
+        assert all((folder / leaf).read_text() == leaf for leaf in (KEPT, *REMOVED))
     if case == "other-profile":
         assert not review.exists()
     else:
@@ -257,7 +285,15 @@ print("retired and reopened")
 # outlast it.
 @pytest.mark.timeout(2000)
 @pytest.mark.parametrize(
-    "case", ["run-files", "new-computer", "other-profile", "selected"]
+    "case",
+    [
+        "run-files",
+        "new-computer",
+        "other-profile",
+        "empty-sandbox",
+        "used-sandbox",
+        "selected",
+    ],
 )
 def test_a_replacement_with_restored_run_files_can_be_undone(tmp_path, case):
     _run(tmp_path, case, "success", script=_SCRIPT, timeout=450)
