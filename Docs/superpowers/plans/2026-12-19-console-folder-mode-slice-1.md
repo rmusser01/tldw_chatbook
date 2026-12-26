@@ -155,7 +155,8 @@ Each line names the input most likely to hurt a user, and the test that pins it 
 4. **`.env.example` and a `.key` Keynote file must stay visible**, while `.env`, `.env.production` and `id_ed25519` are hidden on every workspace-confined read path from any run that can reach a model on another machine, including files added later and nested repositories, and openable by name by a run whose every model is on this machine. Pinned by Task 3, Step 4b, and Task 3b, Step 1 (`Tests/Chat/test_console_folder_secret_by_name.py`).
 5. **An explicit per-tool Ask in Tools & MCP beats the read lift.** So does a Persona `require_confirmation` rule. Pinned by Task 4, `test_explicit_tool_ask_beats_folder_trust` and `test_persona_confirmation_still_floors_a_lifted_read`.
 6. **Switching a chat that holds `.env`'s contents to a model on another machine** must warn before anything is sent, and Cancel must keep the current model. Pinned by Task 3b, `test_switching_to_a_remote_model_warns_when_the_chat_holds_secrets`.
-7. **A listing or search after an allowed by-name read** must still leave `.env` out, and a summary on a hosted auxiliary model must be refused once the chat quotes it. Pinned by Task 3b, `test_listing_and_search_hide_secrets_after_an_allowed_read` and the egress tests.
+7. **A listing or search after an allowed by-name read** must still leave `.env` out, and a summary of a chat that quotes it must not go to a hosted auxiliary model. Pinned by Task 3b, `test_listing_and_search_hide_secrets_after_an_allowed_read` and the egress tests.
+8. **A local send that quotes a recorded value** must never be refused, or the local chat stops working. Pinned by Task 3b's "Not refused" egress tests.
 
 ---
 
@@ -787,7 +788,7 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
   - A child that inherits the provider takes its parent's, because its `config.base_url` is None (`agent_models.py:1341-1343`).
   - Any other child is on device only when its target and every one of its fallback targets (`agent_run_tools.py:561`, :589) are on device, and its parent is too.
   - Children are classified through a `destination_on_device: Callable[[str, str | None], bool]` ctor argument that Console preparation passes. `Tests/Architecture/test_agents_chat_boundary.py` freezes Agents imports of `Chat.console_*` (`FROZEN_CONSOLE_IMPORTS` may only shrink), so Agents imports only `Utils/secret_egress`.
-  - About +5 lines against 9 of headroom, after Task 3's +3.
+  - Task 3 uses 3 of the 9 lines of headroom. This task adds about 10: the classification, the `PRE_EFFECT_PERMANENT` mapping and the `console_secret_egress` outcome (below). Raise the pin by exactly the lines beyond the headroom, with a dated comment.
 - Modify: `tldw_chatbook/Chat/console_library_destination.py` (403 lines, no pin).
   - Add `egress_class_for_endpoint(base_url: str | None) -> ConsoleEgressClass` beside `_resolve_origin_destination` (:164), built from `_parse_endpoint_origin` (:261), `_LOCAL_TRANSPORT_SCHEMES` (:28) and `_classify_origin` (:373). Have `_resolve_origin_destination` call it, so the two cannot disagree.
   - A missing or unparseable URL is `UNKNOWN`, which counts as another machine.
@@ -804,7 +805,7 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
     - It treats the escapes `\n`, `\t`, `\r` and `\"` as separators, then splits on whitespace, quotes, backtick, backslash and `=,:;`.
     - It strips surrounding `()[]<>.!?` and drops empty tokens.
     - It also yields:
-      - every run of `[A-Za-z0-9_\-+/.~]{8,}` with its dots stripped, which catches a markdown link, bold or italic, a URL query, a tag, `#…`, `{…}` and `key/…`;
+      - every run of `[A-Za-z0-9_\-+/.~]{8,}` with `.`, `_` and `~` stripped from its ends, and the `/`-separated parts of 8 or more characters of each run. That catches a markdown link, bold, italic and strikethrough, a URL query or path, a tag, `#…`, `{…}` and `key/…`. Stripping only the ends is enough because both sides use the same tokenizer, and it took 3 ms against 30 ms for every dot;
       - the `@`-separated parts of a token that contains `@`.
     - A reviewer's stdlib test found JWTs, `sk-proj-…`, `ghp_`, AWS keys, end-of-sentence values, JSON, YAML, `Bearer` and inline code all pass.
     - So `SECRET_KEY=QUJD…==` yields `QUJD…`.
@@ -813,14 +814,16 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
     - `**sk-…**`, `[key](sk-…)` and `?key=sk-…&x=1` yield `sk-…`.
     - `` `sk-abc…` `` yields `sk-abc…`.
   - **What is recorded.** `record_secret_values(name: str, text: str) -> None` extracts values, then fingerprints each **token** of a value that clears its floor:
-    - **Keyed lines.** A `.env` line whose key has `KEY`, `TOKEN`, `SECRET`, `PASS`, `PASSWORD`, `PRIVATE` or `CREDENTIAL` as an `_`-delimited word, matched case-insensitively. So `KEYBOARD_LAYOUT` and `TOKENIZER_PATH` do not qualify. The rules are:
+    - **Keyed lines.** A `.env` line whose key has `KEY`, `APIKEY`, `TOKEN`, `SECRET`, `SECRETKEY`, `PASS`, `PASSWORD`, `PASSWD`, `PWD`, `PRIVATE` or `CREDENTIAL`, each with an optional trailing `S`, as an `_`-delimited word, matched case-insensitively. So `KEYBOARD_LAYOUT` and `TOKENIZER_PATH` do not qualify. The rules are:
       - tokens of at least 8 characters that are not purely alphabetic under 16;
       - skip empty values;
       - skip placeholders, tested on the whole value before tokenizing: `<…>`, `changeme`, `your_…_here`, runs of `x`;
-      - skip a URL without credentials, such as `KEYCLOAK_URL=https://…`.
-    - **URLs with credentials.** Under any key, a value that is a URL with userinfo is recorded under the keyed floor, keeping the tokens that contain `urlsplit(v).password`. So `DATABASE_URL=postgres://app:hunter2x@db/app` and `REDIS_URL=redis://:pw…@redis:6379` are recorded.
+      - skip a URL without credentials, such as `KEYCLOAK_URL=https://…`, and a path starting with `/`, `~/` or `./`, such as `GOOGLE_APPLICATION_CREDENTIALS=/home/…/key.json`.
+    - **URLs with credentials.** Under any key, a value that is a URL with userinfo records the `tokens` of its username and of its password (`urlsplit`) that clear the keyed floor. The chat side already yields a URL's bare parts, so a changed host or port still matches.
+      - Recorded: `DATABASE_URL=postgres://app:hunter2x@db/app`, `REDIS_URL=redis://:pw…@redis:6379`, and a token used as the username, such as `https://ghp_…@github.com/…` or a Sentry DSN.
+      - Not recorded: weak defaults, such as `postgres://postgres:postgres@localhost:5432/app` and `mysql://root:password@db/app`. So `psql postgresql://postgres@localhost/mydb` in a chat never matches.
     - **Private-key body lines** of at least 16 characters, so a short last line such as `Ow==` is not.
-    - any other value: tokens of at least 20 characters with Shannon entropy of at least 3.5 bits per character that are not a URL without credentials.
+    - any other value: tokens of at least 20 characters with Shannon entropy of at least 3.5 bits per character that are not a URL without credentials, and not a path starting with `/`, `~/` or `./`. So `TOKENIZER_PATH=/models/meta-llama/…/tokenizer.json` and `MODEL_PATH=…gguf` are not recorded.
 
     So these are never matched:
     - `APP_NAME=pacman-game`;
@@ -836,7 +839,7 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
     - padded base64;
     - a credentialed `DATABASE_URL` or `REDIS_URL`.
   - **How it is stored.** Each fingerprint is `hmac.digest(salt, token, "sha256")` paired with `name`. They go to `console_secret_reads.json` in the user data directory, written atomically under a lock (`atomic_write_json`). The file never holds a value.
-    - The salt is random per profile and sits beside them, so a weak value could be guessed offline. The file is therefore **intentionally excluded** from backups. Declare it the way `ProjectIndexCacheDeclaration` is declared, and give the new `atomic_write_json` call its source-census row in `backlog/docs/backup-recovery-owner-inventory.md` (`test_every_persistence_source_symbol_has_reviewed_owner_row`).
+    - The salt is random per profile and sits beside them, so a weak value could be guessed offline. The file is therefore **intentionally excluded** from backups. Declare it the way `ProjectIndexCacheDeclaration` is declared, in `Workspaces/recovery.py::recovery_adapters` (:15), which `install_adapters` already loads. In `backlog/docs/backup-recovery-owner-inventory.md`, give it an owner row and its own review label (`test_every_installed_backup_owner_has_its_own_review_label`), and give the new `atomic_write_json` call its source-census row (`test_every_persistence_source_symbol_has_reviewed_owner_row`).
     - The fingerprints load into memory once, with a set of their token lengths.
   - **Matching.** `matching_names(texts: Iterable[str]) -> tuple[str, ...]`.
     - It returns `()` at once when nothing is recorded, the fast path.
@@ -848,12 +851,12 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
 - Create: `tldw_chatbook/Chat/console_secret_egress.py`, the destination side.
   - `egress_destination(api_endpoint: str, api_base_url: str | None, app_config) -> tuple[str, str]`: the execution key and the origin of the **effective** endpoint, the one key both the warnings and the check use.
     - The key is normalized first with `resolve_console_provider_identity(api_endpoint)` (`Chat/console_provider_support.py:700`), so the switcher's provider and the execution key `chat_api_call` receives (`console_gateway_payloads.py:63`, :129) give the same key. That matters for `custom`, `custom_2`, `local_llm`, `mlx_lm` and `custom-ep:*`.
+    - A `custom-ep:*` key with no pinned URL uses its registry entry's `base_url`, as the gateway does (:4747-4765); identity alone maps it to `custom`. Because this is in `egress_destination`, the switcher's key and the send's key agree when `chosen.base_url` is None.
     - The effective endpoint is `api_base_url` when given. Otherwise it is the lookup the gateway uses (:4752-4765): `effective_provider_endpoint(readiness_key, None, provider_settings)` and `console_provider_settings(readiness_key, …)`, then `console_own_table_endpoint(execution_key, cfg, …)` (`Chat/console_provider_endpoints.py:173`, :459). Both are pure functions over mappings, so a non-Console caller needs only `load_settings()`. `adapter_own_endpoint` alone returns None for `llama_cpp`, `ollama`, `local_ollama`, `vllm`, `local_vllm`, `strata` and `polystrata`, and so would refuse them.
     - So the OpenAI send right after "Switch anyway" (which `chat_api_call` gets with no `api_base_url`, `console_provider_endpoints.py:539-544`) has the same key as the switch.
     - `app_config` comes from `load_settings`, which `Chat_Functions.py:102-104` already imports. Import this module lazily from `Chat_Functions` to avoid a cycle.
   - `is_on_device(api_endpoint, api_base_url, app_config) -> bool`.
     - It normalizes a schemeless loopback first (`read_schemeless_loopback`, `Provider_Contract/provider_endpoint_contract.py:960`; for `llama_cpp`, `normalize_llamacpp_base_url`, gateway :1871-1890), so `localhost:8080` is this machine. A schemeless `0.0.0.0:…` or `[::]:…` is too; `read_schemeless_loopback` does not cover them.
-    - A `custom-ep:*` key with no pinned URL uses its registry entry's `base_url`, as the gateway does (:4747-4765). Identity alone maps it to `custom`.
     - Then it tests `egress_class_for_endpoint(...) is ON_DEVICE`, or a host of `0.0.0.0` or `[::]`.
     - With no `api_base_url`, every non-empty configured alias (`api_url`, `base_url`, `api_base_url`), and `adapter_own_endpoint` when it is not None, must be on device too. `adapter_own_endpoint` is None for `llama_cpp`, `ollama`, `vllm` and the others (`console_provider_endpoints.py:416-445`). A handler may read an alias the lookup did not pick (`chat_with_openai` overlays only `api_base_url`), so this fails closed.
     - An unknown endpoint counts as another machine.
@@ -866,13 +869,17 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
     - It runs `matching_names(payload_texts(...))` first, so an empty record costs no config lookup. It returns None when nothing matches or the destination is on this machine.
     - Otherwise it keeps the names not yet accepted for `egress_destination(...)`, and returns "Not sent to {provider}: this includes the contents of .env, which stays on this machine." when any are left.
 - Modify: `tldw_chatbook/Chat/Chat_Functions.py` (2,735 lines, no pin). At the top of `chat_api_call` (:1153), raise `SecretEgressRefusal` when `secret_egress_refusal(...)` returns copy.
-- Modify: `tldw_chatbook/Provider_Contract/__init__.py`. Add `SecretEgressRefusal(ChatBadRequestError)` (:85), which carries `names` and `destination`, the key of the refused call itself. That call may be a fallback, an auxiliary model or a sub-agent rather than the turn's model. As a `ChatBadRequestError` it is terminal, so nothing retries it (`model_retry.py:37-42`).
-- Modify: `tldw_chatbook/Chat/console_provider_gateway.py`, the same check at the top of `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383). Both scan the payload they actually send: `prepared.messages`, and on the native prefill path the body it builds (:5075-5086).
-  - Console shows provider errors through `safe_provider_error_copy` (:1532), which never includes the raw message and would say "bad request". Add a branch there that returns the refusal's fixed copy with its names escaped. Map it in `provider_error_category` (`Chat/provider_error_reason.py:382`) to a new category, `secret_egress`, ahead of the `ChatBadRequestError` branch it subclasses. The generic stream path keeps the exception's type and sets `console_copy` from this function (:7608-7612), so agent turns show it too.
-  - In `agent_service.py:7174-7180`, report the refusal as not sent, not as `UNKNOWN_EFFECT`, because goals and automatic budgets read that reason.
+- Modify: `tldw_chatbook/Provider_Contract/__init__.py`. Add `SecretEgressRefusal(ChatBadRequestError)` (:85), which carries `names` and `destination`, the key of the refused call itself. That call may be a fallback, an auxiliary model or a sub-agent rather than the turn's model. As a `ChatBadRequestError` it is terminal, so nothing retries it (`model_retry.py:37-42`), and the fallback chain does not move on after it.
+  - Build it with `status_code=None` and set its `console_copy` when it is built. `REFUSED_STREAM_STATUSES` includes 400 (`refused_stream.py:40`), so a 400 would get "turn Streaming off and send again" appended (:230-244), and a LAN llama.cpp stream would be re-sent without streaming.
+- Modify: `tldw_chatbook/Chat/console_provider_gateway.py`, the same check in `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383), after `build_llamacpp_chat_payload` builds the body (:5089-5106). Scan that `payload`, which is what is sent.
+  - Console shows provider errors through `safe_provider_error_copy` (:1532), which never includes the raw message and would say "bad request". Add a branch there that returns the refusal's fixed copy with its names escaped. Map it in `provider_error_category` (`Chat/provider_error_reason.py:382`) to a new category, `secret_egress`, ahead of the `ChatBadRequestError` branch it subclasses.
+  - **Keep the refusal intact to the surface.** The stream worker projects every error through `project_provider_error` (:7529-7535), which rebuilds a plain `ChatBadRequestError` (`Provider_Contract/__init__.py:207-213`), losing `names` and `destination`. So in the worker's `except BaseException`, send a `SecretEgressRefusal` down the pre-effect route, `enqueue(_QueueItem("error", adapter_error=exc)); return` (:7460-7464). The same object is then raised at :7608.
+  - In `agent_service.py:7139-7186`:
+    - map the refusal to the existing `RunTerminationReason.PRE_EFFECT_PERMANENT` (`agent_models.py:682`), not `UNKNOWN_EFFECT` (:7174-7180), because goals and automatic budgets read that reason;
+    - add `RunOutcome.console_secret_egress: SecretEgressRefusal | None = None`, mirroring `console_image_rejection` (`agent_models.py:1429`). `_finalize_agent_failure` (controller :27213-27240) sees only the outcome.
   - The file is at its pin (8,451 of 8,451), so raise the pin by exactly the lines added, with a dated comment.
 
-With those, every route ends in either the warning or this refusal. Console's own main-model turns offer "Send anyway…" on it (below):
+With those, every route ends in either the warning or this refusal. Console turns among them offer "Send anyway…" (below); a workflow or a research call only refuses:
   - a summary on a hosted auxiliary model;
   - a surviving sub-agent;
   - a fallback;
@@ -883,10 +890,14 @@ With those, every route ends in either the warning or this refusal. Console's ow
   - a tool-less llama.cpp send to another machine on the LAN.
 - Create: `tldw_chatbook/Widgets/Console/secret_context_warning_modal.py`, `SecretContextWarningModal(SafeModalDismissMixin, ModalScreen[bool])`, with the `FolderTrustModal` pattern. It dismisses with True for "Switch anyway" (or "Send anyway") and False for Cancel and Escape.
 - Modify: `tldw_chatbook/UI/Console_Modules/model_switcher.py` (1,084 lines, no pin), the switcher's `commit` (:769-813). Compute the key synchronously, before `_commit_console_settings_submission_live`, with `egress_destination(chosen.provider, chosen.base_url, load_settings())`. That is the same lookup `chat_api_call` uses, so no async resolution and no deferred commit are needed. When `is_on_device` is false for the pick and `matching_names` over the active chat's messages finds names not yet accepted for that key, show the warning.
-  - `ConsoleModelPopover` calls `live_committer` synchronously and shows an error unless it gets a `ConsoleSettingsLiveCommit` (`console_model_popover.py:2577-2593`). So `commit` pushes the warning over the popover and raises a sentinel the popover ignores, with one `except` there.
-  - On "Switch anyway", call `accept` and resubmit the same submission. On Cancel, the popover stays open with the current model unchanged.
+  - `ConsoleModelPopover` calls `live_committer` synchronously and shows an error unless it gets a `ConsoleSettingsLiveCommit` (`console_model_popover.py:2577-2593`). So `commit` pushes the warning over the popover and raises `SecretContextWarningPending`, defined in `tldw_chatbook/Widgets/Console/console_model_popover.py`.
+  - The popover's one new `except` for it clears `_submit_pending` (set at :2575; `_submit` returns early while it is set, :2511) and leaves the popover open.
+  - On "Switch anyway", call `accept` and resubmit through `popover._submit(action)`. Then `dismiss_safe_once(ConsoleSettingsCommittedSubmission…)` runs, `_apply_console_model_popover_result` applies the pick, and the durability admission is released (`model_switcher.py:800-805`). Calling `commit()` from the modal callback would skip all three.
+  - On Cancel, the popover stays open with the current model unchanged.
 - Create: `tldw_chatbook/UI/Console_Modules/secret_egress_prompt.py`, "Send anyway…". This replaces a composer preflight. A preflight runs before the send's projection exists, and it never sees what a mid-run step adds, such as Library RAG.
-  - Where Console surfaces a turn's error and it is a `SecretEgressRefusal`, show the modal (title "Send .env to OpenAI?", button "Send anyway") for the refusal's own `destination` and `names`. So a refused fallback names the fallback, never the local main model.
+  - **Where it hooks.** Beside the three existing `image_refusal_hint` calls (`console_chat_controller.py:26494` and :27238; `console_agent_reply.py:1100`), plus `ImpersonateResult`'s reason and the summarize block. When the failure carries a `SecretEgressRefusal`, directly or as `RunOutcome.console_secret_egress`, the controller calls one new bridge slot, `offer_secret_egress(session_id, message_id | None, refusal)`. The controller reaches the UI only through bridge slots (:4515-4560). Declare the slot in `Chat/console_runtime.py:917` and wire it in `UI/Console_Modules/wiring.py:3944`.
+  - The slot shows the modal (title "Send .env to OpenAI?", button "Send anyway") for the refusal's own `destination` and `names`. So a refused fallback names the fallback, never the local main model.
+  - It does so only for the active session, because `retry_message` refuses another (:18513-18518). For another session it notifies "Not sent to {provider}: open that chat to allow it."
   - The failed row stores no category (`mark_message_failed`, `console_chat_store.py:17321-17394`) and `MessageMetadata` has no base URL, so the modal keys on the refusal itself, not on the row.
   - On yes:
     - call `accept(refusal.destination, refusal.names)`;
@@ -894,9 +905,11 @@ With those, every route ends in either the warning or this refusal. Console's ow
     - otherwise notify "Allowed for {provider} until Chatbook restarts. Try again." A failed regenerate restores the prior content (:17362-17372), and continue and impersonate leave no row either.
   - Cancel leaves the turn failed with "Not sent to {provider}: this includes the contents of .env, which stays on this machine."
   - This covers every Console main-model route, and a model on another machine reached without the switcher, such as a Settings or Persona change, in every workspace.
-  - The controller is at its pin (28,980 of 28,980), so the action lives in this module and the pin rises by the call lines only, with a dated comment.
-- Modify: the compaction path behind `_auxiliary_compaction_resolution` (`console_chat_controller.py:3525`). A summary refused on a hosted auxiliary model retries on the main model when `is_on_device` holds for it, so a local chat's auto-compaction keeps working; otherwise it fails with the refusal copy and the modal above.
-  - The call sites are `console_chat_controller.py:19184` and :19689, and `Chat/console_context_compaction.py:3316`. Put the retry in `console_context_compaction.py`. The controller (28,980 of 28,980) gains only its call lines, counted in the same dated pin raise as "Send anyway…".
+  - Pins: the controller (28,980 of 28,980) and `wiring.py` (4,062 of 4,062) rise by exactly their call lines, with dated comments. `console_runtime.py` (7,186 of 7,222) and `console_agent_reply.py` (1,169 of 1,199) have headroom.
+- Modify: `_auxiliary_compaction_resolution` (`console_chat_controller.py:3525`). It already falls back to the main model when the auxiliary model isn't ready.
+  - Also choose the main model up front when the auxiliary model is not on this machine, the main model is, and `matching_names` over the chat's messages finds a name not yet accepted for the auxiliary. A local chat's compaction then never sends the value, and no refuse-then-retry is needed at the three call sites (`console_chat_controller.py:19184` and :19689; `console_context_compaction.py:3316`).
+  - Otherwise a refused summary fails with the refusal copy and the modal above.
+  - The few controller lines count in the same dated pin raise as "Send anyway…". `console_context_compaction.py` (4,214 of 4,214) is not touched.
 - Modify: `tldw_chatbook/Widgets/Console/folder_trust_modal.py` and `gather_folder_trust_facts`.
   - The "Hidden from the assistant" line shows only for a destination not on this machine, so `on_device: bool` returns to `FolderTrustFacts`, computed the way `secret_on_device` is.
   - For an on-device destination, the line reads "Secret files such as .env are opened only when asked by name, and never sent to a model on another machine without asking."
@@ -910,7 +923,7 @@ With those, every route ends in either the warning or this refusal. Console's ow
     - remote TTS of a reply;
     - a local model can put a value into its own web or MCP tool arguments;
     - conversation indexing with a hosted embeddings model (`Embeddings/embeddings_wrapper.py`; conversations are a RAG source).
-- Modify: `tldw_chatbook/MCP/server.py`, `search_conversations` (:782), `get_conversation_history` (:936) and `get_conversation` (:990). An external client may be a hosted model, so withhold a message that `matching_names` flags, and put a placeholder in its place: "[withheld: contains the contents of .env]".
+- Modify the external MCP server's conversation reads where messages are read, not the `server.py` wrappers. `export_conversation` (server :946) calls `self.tools.get_conversation_history` directly (`MCP/tools.py:609`), and the prompts `summarize_conversation` and `generate_document` (server :1055, :1064) put message text into what the client receives. The read sites are `MCP/tools.py:257` and :571 (which covers export), `MCP/resources.py:69`, and `MCP/prompts.py:65` and :131. An external client may be a hosted model, so withhold a message that `matching_names` flags, and put a placeholder in its place: "[withheld: contains the contents of .env]".
 - Modify: `Docs/User_Guide/console/agent-runs-and-tools.md`, "Folder trust". Say:
   - what a model on this machine can do with secret files;
   - that a model on another machine never sees them;
@@ -925,10 +938,13 @@ With those, every route ends in either the warning or this refusal. Console's ow
   - `Tests/UI/test_console_folder_trust_modal.py`
   - `Tests/Architecture/test_backup_owner_inventory.py`
 - Also modify:
-  - `tldw_chatbook/Agents/agent_models.py` (`AgentConfig.secret_on_device`);
+  - `tldw_chatbook/Agents/agent_models.py` (`AgentConfig.secret_on_device`, `RunOutcome.console_secret_egress`);
   - `tldw_chatbook/Chat/provider_error_reason.py`;
-  - `tldw_chatbook/Chat/console_context_compaction.py`;
-  - `tldw_chatbook/UI/Widgets/Console/console_model_popover.py`, or wherever `ConsoleModelPopover` lives, for the sentinel's `except`;
+  - `tldw_chatbook/Chat/console_chat_controller.py`, `Chat/console_agent_reply.py` and `Chat/console_runtime.py` (the hooks and the slot);
+  - `tldw_chatbook/UI/Console_Modules/wiring.py`;
+  - `tldw_chatbook/Widgets/Console/console_model_popover.py` (`SecretContextWarningPending` and its `except`);
+  - `tldw_chatbook/MCP/tools.py`, `MCP/resources.py` and `MCP/prompts.py`;
+  - `tldw_chatbook/Workspaces/recovery.py`;
   - `backlog/docs/backup-recovery-owner-inventory.md`.
 
 **Interfaces:**
@@ -954,6 +970,9 @@ With those, every route ends in either the warning or this refusal. Console's ow
   - `AgentService` per-run `secret_on_device: bool`, default False, and ctor `destination_on_device: Callable[[str, str | None], bool] | None = None`;
   - `SecretEgressRefusal(ChatBadRequestError)` in `Provider_Contract`, carrying `names: tuple[str, ...]` and `destination: tuple[str, str]`;
   - the `secret_egress` provider-error category;
+  - `RunOutcome.console_secret_egress: SecretEgressRefusal | None`;
+  - the bridge slot `offer_secret_egress(session_id: str, message_id: str | None, refusal: SecretEgressRefusal) -> None`;
+  - `SecretContextWarningPending(Exception)` in `Widgets/Console/console_model_popover`;
   - `SecretContextWarningModal`.
 
 - [ ] **Step 1: Write the failing by-name tests** in `Tests/Chat/test_console_folder_secret_by_name.py`. Use a real registry, a real `WorkspaceToolExecutor` reached through `_invoke` (so a lost thread binding fails the test) and a `tmp_path` folder workspace.
@@ -976,7 +995,9 @@ With those, every route ends in either the warning or this refusal. Console's ow
   - **Values.** These are matched:
     - `OPENAI_API_KEY=sk-…`;
     - a private key's body line;
-    - a credentialed `DATABASE_URL`.
+    - a credentialed `DATABASE_URL`;
+    - `https://ghp_…@github.com/o/r.git`;
+    - `DB_PASSWD=Tr0ub4dor&3x`.
 
     These are not:
     - `APP_NAME=pacman-game`;
@@ -990,7 +1011,9 @@ With those, every route ends in either the warning or this refusal. Console's ow
     - `KEYBOARD_LAYOUT=us-international`;
     - `TOKENIZER_PATH=/models/tok.json`;
     - `KEYCLOAK_URL=https://auth.example.com`;
-    - a private key's last line `Ow==`.
+    - a private key's last line `Ow==`;
+    - `DATABASE_URL=postgres://postgres:postgres@localhost:5432/app` and `mysql://root:password@db/app`;
+    - `MODEL_PATH=/models/llama.gguf` and `GOOGLE_APPLICATION_CREDENTIALS=/home/u/key.json`.
 
     `console_secret_reads.json` never contains a value.
   - **Tokens.** A value is found when it appears in each of these forms:
@@ -1000,16 +1023,18 @@ With those, every route ends in either the warning or this refusal. Console's ow
     - after `Bearer `;
     - inside a fenced block;
     - inside the JSON `tool_calls` arguments of a multi-line `fs_write` of `.env`;
-    - in a markdown link, bold or italic;
-    - in a URL query;
+    - in a markdown link, bold, italic (`*…*` and `_…_`) or strikethrough;
+    - in a URL query or path, and after `key/`;
     - in a tag;
     - JSON-escaped after `\n`;
     - a credentialed URL's password after the host or port changes.
   - **Scanned parts.** A value in `reasoning_content` or a tool row is found. An `image_url` part is not scanned. Nothing is scanned while nothing is recorded.
   - **Speed.** A 200k-character history with a non-empty record is checked in under 100 ms. Mark the test local-only, because CI load varies.
   - **What the user sees.** A refused Console turn shows the refusal copy and the modal, not "bad request". A refused hosted fallback under a local main model names the fallback. A refused regenerate, with no failed row, says "Try again" after yes.
-  - **MCP.** `get_conversation` withholds a flagged message.
-  - **Effect reason.** A refused agent call is reported as not sent, not `UNKNOWN_EFFECT`.
+  - **MCP.** Conversation history, export and the `summarize_conversation` prompt each withhold a flagged message.
+  - **Effect reason.** A refused agent call is reported as `PRE_EFFECT_PERMANENT`, not `UNKNOWN_EFFECT`, and carries `console_secret_egress`.
+  - **Transport.** A refused generic stream reaches the controller as a `SecretEgressRefusal` with its names and destination. A streamed hosted send gets no "turn Streaming off" hint, and a LAN llama.cpp stream is not re-sent without streaming.
+  - **Inactive session.** A refusal on a session that is not active notifies instead of showing the modal.
   - **Refused routes.** A request to a hosted provider that quotes a recorded value is refused, with the copy above, for each of these:
     - a Console fresh send;
     - a manual summary on a hosted auxiliary model;
@@ -1022,7 +1047,7 @@ With those, every route ends in either the warning or this refusal. Console's ow
   - **Persistence and acceptance.**
     - The fingerprints survive a restart (a fresh module state).
     - A deleted or rotated file's old values, and a retired worktree's, still match.
-    - A refused auxiliary summary retries on a local main model and succeeds.
+    - With a hosted auxiliary model and a local main model, a summary of a chat that quotes a recorded value runs on the main model, and nothing goes to the auxiliary.
     - After "Switch anyway" to OpenAI, the next send, which `chat_api_call` gets with no `api_base_url`, passes for the accepted names only.
     - `forget_all` clears every match.
 
@@ -1036,7 +1061,7 @@ With those, every route ends in either the warning or this refusal. Console's ow
   - `test_switch_anyway_resubmits_and_cancel_keeps_the_popover_open`.
   - `test_markup_in_file_names_renders_literally`.
 
-- [ ] **Step 5: Implement `Utils/secret_egress`, `console_secret_egress`, `SecretEgressRefusal` and its copy, the `chat_api_call` and llama.cpp checks, the Forget command, the modal, the switcher warning, "Send anyway…" and the compaction retry.** Run Steps 3-4, `Tests/Architecture/test_backup_owner_inventory.py`, `Tests/Architecture/test_agents_chat_boundary.py` and the size ratchet.
+- [ ] **Step 5: Implement `Utils/secret_egress`, `console_secret_egress`, `SecretEgressRefusal` and its copy, the `chat_api_call` and llama.cpp checks, the Forget command, the modal, the switcher warning, the refusal's transport to the surface, the `offer_secret_egress` slot and "Send anyway…", the compaction choice, MCP withholding and the effect reason.** Run Steps 3-4, `Tests/Architecture/test_backup_owner_inventory.py`, `Tests/Architecture/test_agents_chat_boundary.py` and the size ratchet.
   Expected: PASS.
 
 - [ ] **Step 6: The trust prompt line.** `test_hidden_secrets_line_when_secret_files_exist` becomes `test_hidden_secrets_line_only_for_another_machine`. The line shows when `on_device` is false and `hidden` is not empty; for an on-device destination, the by-name line shows instead. Restore `on_device`.
@@ -1165,7 +1190,7 @@ def test_off_stays_off_and_edits_are_never_lifted(): ...  # "deny"/"off" unchang
 - [ ] **Step 9: Write the ADR "Permissions by folder trust"** (next free number). Record:
   - the lift and its exact conditions (Interfaces above);
   - that it lives only in Console composition, so external MCP clients and other workspaces are unaffected;
-  - that exclusions, the sensitive-path denylist and the secret-name rule (Task 3) still refuse lifted reads for a model on another machine (for a model on this machine, Task 3b lets a by-name secret read through, lifted like any other read);
+  - that exclusions, the sensitive-path denylist and the secret-name rule (Task 3) still refuse lifted reads for a model on another machine (for a run the user started whose every model is on this machine, Task 3b lets a by-name secret read through, lifted like any other read);
   - that it resolves TASK-47901 for folder workspaces;
   - that slice 2's undo gate and grant floor will extend this ADR.
 
@@ -1205,6 +1230,7 @@ git commit -m "feat(console): reads without prompts in a trusted folder; palette
 | A warning before a chat holding one is switched to another machine | Task 3b, Steps 4-5 |
 | No route sends a secret's values to another machine without a yes (summaries, sub-agents, fallbacks, retries, workflows, retrieval, tool-less llama.cpp) | Task 3b, Steps 3 and 5 (`chat_api_call` and the two llama.cpp transports) |
 | A refused turn offers "Send anyway…"; a palette command forgets every recorded value | Task 3b, Steps 4-5 |
+| The external MCP server withholds a conversation message that holds a recorded value | Task 3b, Steps 3 and 5 |
 | Fallback and sub-agent enforcement | Task 3, Steps 9-10 |
 | Git and size checks | Moved to slice 2 by correction 2 |
 | Reads without prompts and the new ADR | Task 4, Steps 1-5, 9 |
