@@ -168,25 +168,25 @@ def join_plugin_rules(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
-#: One or more rule blocks (``Plugins.context.instruction_block``) that lead a text.
-_LEADING_RULES = re.compile(
+#: The run of rule blocks (``Plugins.context.instruction_block``) joined to a text.
+_JOINED_RULES = re.compile(
     r'(?:<untrusted-plugin-context>\n\{.*?"component_id": "rule:.*\}\n'
     r"</untrusted-plugin-context>\n\n)+"
 )
 
 
 def without_plugin_rules(text: str) -> str:
-    """Return a user row's text without the rules that lead it.
+    """Return a user row's text without the rules joined to it.
 
     Args:
         text: The text :func:`join_plugin_rules` returned, or any other.
 
     Returns:
-        The text after its leading rule blocks. Other plugin material and a
-        rule with no text after it stay.
+        The text without its first run of rule blocks, which only a prompt
+        mix-in can come before. Other plugin material and a rule with no text
+        after it stay.
     """
-    match = _LEADING_RULES.match(text)
-    return text[match.end() :] if match else text
+    return _JOINED_RULES.sub("", text, count=1)
 
 
 MEMORY_OPEN_TAG = "<chatbook_conversation_memory>"

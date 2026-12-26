@@ -875,6 +875,10 @@ def test_only_the_rules_that_lead_a_message_are_left_out_of_its_text():
     ):
         assert without_plugin_rules(text) == text
         assert without_plugin_rules(f"{rules}\n\n{text}") == text
+        # A prompt mix-in placed before the message comes ahead of the rules.
+        assert without_plugin_rules(f"Be brief.\n\n{rules}\n\n{text}") == (
+            f"Be brief.\n\n{text}"
+        )
 
 
 def test_a_plugin_rule_is_the_only_new_part_of_an_image_message():
