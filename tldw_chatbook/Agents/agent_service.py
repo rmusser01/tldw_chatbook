@@ -6879,13 +6879,10 @@ class AgentService:
                 or self.guard_tool_calls is not None
                 else None
             ),
-            is_tool_call_preauthorized=(
-                lambda call: (
-                    self.registry.is_canvas_reversible_conversation_local_mutation(
-                        call.name
-                    )
-                )
+            is_tool_call_preauthorized=lambda call: self.registry.is_canvas_reversible_conversation_local_mutation(
+                call.name
             ),
+            classify_one_way_door=self.registry.classify_one_way_door_call,
             before_tool_dispatch=self.before_tool_dispatch,
             prepare_tool_calls=(
                 prepare_project_instructions if project_context is not None else None

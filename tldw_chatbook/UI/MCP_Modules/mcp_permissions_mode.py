@@ -68,7 +68,7 @@ _TOOL_ROW_INDENT = "  "
 # from any PermRow), so it's set once at compose time rather than threaded
 # through `update_matrix()`.
 _LEGEND_TEXT = (
-    "• override · ⚠ definition changed · ⚑ high-risk floor · "
+    "• override · ⚠ definition changed · ⚑ high-risk floor · ⛨ one-way door · "
     "≡ exact-input allows · "
     "(session) approved until Chatbook exits · "
     "Space cycles Inherit → Ask → Allow → Off"
@@ -353,50 +353,30 @@ def state_text(label: str, kind: str) -> Text:
 def tool_state_kind(effective: EffectiveToolState) -> str:
     """Map one resolved tool verdict to `state_text()`'s kind bucket.
 
-    Allow is the "safe" ready state, ask is worth a second look (warning),
-    deny ("Off" in the UI) is blocked (error). `config_changed`/
-    `risk_floored` downgrades both resolve `effective.state` to `"ask"`
-    themselves (see `permission_store.resolve_effective_state()`) before
-    this ever runs, so the ⚠/⚑ marker `format_tool_state_label()` bakes into
-    the label is orthogonal to this color -- no extra branch needed for
-    either.
-
-    Args:
-        effective: The resolved tool verdict (`.state` is one of
-            `"allow"|"ask"|"deny"`, or anything else for an unrecognized
-            value).
-
-    Returns:
-        `state_text()`'s `kind` bucket -- `"ready"`, `"warning"`, or
-        `"error"` for a recognized `effective.state`, else `"muted"`.
+    Allow is ready (unless one-way-door floored to warning), ask is warning,
+    deny ("Off" in the UI) is error, and unrecognized values are muted.
     """
-    return {"allow": "ready", "ask": "warning", "deny": "error"}.get(
-        effective.state, "muted"
+    state = (
+        "ask"
+        if effective.state == "allow" and getattr(effective, "one_way_door", False)
+        else effective.state
     )
+    return {"allow": "ready", "ask": "warning", "deny": "error"}.get(state, "muted")
 
 
 def format_tool_state_label(effective: EffectiveToolState) -> str:
-    """Format a tool row's State cell: the UI label plus its origin marker.
+    """Format a tool row's State cell: the UI label plus its origin/floor marker.
 
-    T8: module-level (was `MCPWorkbench._tool_state_label`, a staticmethod
-    in mcp_workbench.py) so both `MCPToolsMode` (the cross-server catalog's
-    own State column) and `MCPWorkbench` (this canvas's own matrix rows,
-    `PermRow.state_label`) render an `EffectiveToolState` identically
-    without either duplicating the marker-precedence logic or importing
-    from the other (mcp_workbench.py composes both mode canvases, so a
-    mode canvas importing back from it would be circular) -- this widget
-    module has no dependents of its own, so it's the natural shared home.
-
-    Precedence mirrors `resolve_effective_state()`'s own downgrade order
-    (T2) -- `config_changed` and `risk_floored` are mutually exclusive (the
-    former only ever fires for an explicit `tool_override`, the latter only
-    for an *inherited* origin), so checking both ahead of the plain
-    override bullet is unambiguous: "Ask ⚠" (rug-pull downgrade), "Ask ⚑"
-    (high-risk floor), "Allow •" (a plain, undowngraded explicit override),
-    or a bare label (plain inherited value, no marker at all).
+    Shared by `MCPToolsMode` and `MCPWorkbench` so matrix and catalog rows
+    render identically: `"Ask ⚠"` (definition changed), `"Ask ⛨"` / `"Off ⛨"`
+    (one-way door, ADR-419), `"Ask ⚑"` (high-risk floor), `"Allow •"` (explicit
+    override), or a bare label.
     """
+    owd = getattr(effective, "one_way_door", False)
     if effective.config_changed:
-        return f"{effective.ui_label} ⚠"
+        return f"{effective.ui_label} ⚠ ⛨" if owd else f"{effective.ui_label} ⚠"
+    if owd:
+        return f"{effective.ui_label} ⛨"
     if effective.risk_floored:
         return f"{effective.ui_label} ⚑"
     if effective.origin == "tool_override":

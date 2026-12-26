@@ -44,7 +44,7 @@
     },
     {
       "call_count": 16,
-      "diagnostic_digest": "c1f5a640c7ccf24fbe09",
+      "diagnostic_digest": "eda58213552e2dff689d",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Agents/agent_runtime.py",
       "reason": "remaining Chatbook production diagnostic owner"

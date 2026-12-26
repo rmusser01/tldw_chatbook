@@ -1726,6 +1726,8 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# TASK-45712 (PR #4233): lane Tests/UI/test_one_way_door_ui.py; 3473 + 1.
+MINIMUM_FILES = 3474
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

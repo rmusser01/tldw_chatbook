@@ -1504,6 +1504,7 @@ class BuiltinToolProvider:
         # and its per-run registry) passes nothing today, so an ungated
         # default would silently leave the shipping path unprotected.
         self._gate = gate
+        self._register_gate_tool_tags(gate)
         # TASK-1366: optional UI-side channel for raw before/after file
         # contents, invoked at the strip seam in `invoke()` with a single
         # ``(tool_name, file_path, old_content, new_content)`` tuple just
@@ -1613,6 +1614,19 @@ class BuiltinToolProvider:
                 return (ToolPathTarget(path=path, kind="outside"),)
             return (ToolPathTarget(path=path, kind=kind),)
 
+    def _register_gate_tool_tags(self, gate: Any) -> None:
+        register = getattr(gate, "register_tool_tags", None)
+        if not callable(register):
+            return
+        for tool in self._tools.values():
+            register(tool.name, tool.risk_tags)
+
+    def _discard_gate_owd_stamp(self) -> None:
+        gate = self._gate
+        discard = getattr(gate, "discard_one_way_door_call", None)
+        if callable(discard):
+            discard(current_run_id())
+
     def _resolve_gate(self) -> Any:
         """Return the provider's gate, building one lazily on first use.
 
@@ -1630,6 +1644,7 @@ class BuiltinToolProvider:
             # Module-global lookup (not a local import) so a test's
             # monkeypatch of `tool_catalog.build_builtin_gate` is honored.
             self._gate = build_builtin_gate()
+            self._register_gate_tool_tags(self._gate)
         return self._gate
 
     def list_catalog(self) -> list[ToolCatalogEntry]:
@@ -1660,9 +1675,11 @@ class BuiltinToolProvider:
         try:
             check_task_provider(self, tool_id, args)
         except Exception:  # noqa: BLE001 - authority failures must refuse
+            self._discard_gate_owd_stamp()
             return ToolResult.blocked("workflow task scope refused")
         tool = self._tools.get(name)
         if tool is None:
+            self._discard_gate_owd_stamp()
             return ToolResult(ok=False, error=f"Unknown builtin tool: {name}")
         # final-review F4: a temporary Console session must refuse the
         # write-shaped built-ins outright, BEFORE the approval gate below
@@ -1677,6 +1694,7 @@ class BuiltinToolProvider:
 
             reason = blocked_reason(name, ephemeral=True)
             if reason is not None:
+                self._discard_gate_owd_stamp()
                 return ToolResult.blocked(reason)
         # Defense in depth: the run-level review hook is the primary gate
         # (it batches approvals into one card per turn), but a caller that
@@ -1695,7 +1713,10 @@ class BuiltinToolProvider:
             gate = self._resolve_gate()
             detailed_check = getattr(gate, "check_detailed", None)
             if callable(detailed_check):
-                decision = detailed_check(tool, current_run_id())
+                if getattr(gate, "_accepts_invocation_args", False):
+                    decision = detailed_check(tool, current_run_id(), args=args)
+                else:
+                    decision = detailed_check(tool, current_run_id())
                 refusal = decision.refusal
                 approval_decision = decision.approval_decision
             else:
@@ -1703,6 +1724,7 @@ class BuiltinToolProvider:
                 refusal = gate.check(tool, current_run_id())
                 approval_decision = None
         except Exception as exc:  # noqa: BLE001 — fail closed
+            self._discard_gate_owd_stamp()
             return ToolResult(ok=False, error=f"permission check failed: {exc}")
         if refusal is not None:
             return ToolResult.blocked(refusal, approval_decision=approval_decision)
@@ -1736,6 +1758,7 @@ class BuiltinToolProvider:
                 try:
                     check_task_provider(self, tool_id, args)
                 except Exception:  # noqa: BLE001 - authority failures must refuse
+                    self._discard_gate_owd_stamp()
                     return ToolResult.blocked("workflow task scope refused")
                 execution_started = True
                 raw = asyncio.run(tool.execute(**args))
@@ -2526,6 +2549,62 @@ class ToolCatalogRegistry:
         return record is not None and isinstance(
             record.provider, ToolRecordProjectionProvider
         )
+
+    def classify_one_way_door_call(self, call: ToolCall) -> Any:
+        """Classify ``call`` against ADR-419 Layer A + Layer B using owner metadata."""
+        from tldw_chatbook.MCP.one_way_door import classify_invocation_one_way_door
+        from tldw_chatbook.MCP.permission_store import BUILTIN_TOOL_SERVER_KEY
+
+        record = self._owner_record_for_name(call.name)
+        server_key = ""
+        canonical_name = call.name
+        tags: tuple[str, ...] = ()
+        source = ""
+        if record is not None:
+            provider = record.provider
+            target = (
+                getattr(provider, "_provider", provider)
+                if hasattr(provider, "_provider")
+                and callable(getattr(getattr(provider, "_provider", None), "hub_tool_for", None))
+                else provider
+            )
+            hub = None
+            hub_tool_for = getattr(target, "hub_tool_for", None)
+            if callable(hub_tool_for):
+                try:
+                    hub = hub_tool_for(call.name)
+                except KeyError:
+                    bare = call.name.split(":", 1)[1] if ":" in call.name else call.name
+                    try:
+                        hub = hub_tool_for(bare)
+                    except KeyError:
+                        hub = None
+            elif callable(hub_tool_fn := getattr(target, "hub_tool", None)):
+                hub = hub_tool_fn()
+            if hub is not None:
+                server_key = str(getattr(hub, "server_key", "") or "")
+                canonical_name = str(getattr(hub, "name", "") or call.name)
+                tags = tuple(getattr(hub, "tags", ()) or ())
+                source = str(getattr(hub, "source", "") or "")
+            elif callable(tool_for_fn := getattr(target, "tool_for", None)):
+                tool = tool_for_fn(call.name)
+                if tool is not None:
+                    server_key = BUILTIN_TOOL_SERVER_KEY
+                    canonical_name = str(tool.name)
+                    tags = tuple(getattr(tool, "risk_tags", ()) or ())
+                    source = "builtin"
+        match = classify_invocation_one_way_door(
+            server_key, canonical_name, call.args, tags=tags, source=source
+        )
+        if match is not None:
+            return match
+        if not server_key and call.name.startswith("mcp__"):
+            parts = call.name[5:].split("__", 1)
+            if len(parts) == 2 and parts[0] and parts[1]:
+                return classify_invocation_one_way_door(
+                    f"local:{parts[0]}", parts[1], call.args, source="local"
+                )
+        return None
 
     def is_canvas_reversible_conversation_local_mutation(self, name: str) -> bool:
         """Return the narrow nominal pre-authorization for Canvas mutations."""
