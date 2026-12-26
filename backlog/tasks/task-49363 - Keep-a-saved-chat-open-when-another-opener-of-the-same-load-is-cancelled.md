@@ -1,7 +1,7 @@
 ---
 id: TASK-49363
 title: Keep a saved chat open when another opener of the same load is cancelled
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-25 23:30'
 labels:
