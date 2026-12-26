@@ -702,9 +702,13 @@ class LibraryMediaState:
     #: now the user's (r1 M2); a wheel or a dialog chooses nothing (r2 N1).
     pending_row_focus: tuple[str | None, str, bool] | None = None
     pending_row_focus_reset_target: Any | None = None
-    #: The control whose focus event the screen last handled. Focus anywhere
-    #: else is a move it has not counted yet.
+    #: The control whose focus event the screen last handled, or the one the
+    #: app's own Trash move just chose. Focus elsewhere is not counted yet.
     counted_focus: Any | None = None
+    #: The focus generation at which ``trash_focus_identity`` became the user's
+    #: own choice. While no later move is counted, a rebuild keeps that choice
+    #: even when focus had to fall back to another control.
+    trash_chosen_generation: int | None = None
 
     def clear_pending_row_focus(self, landing: Any = True) -> None:
         """Withdraw the carry for a key or write (True) or a click on the target."""
