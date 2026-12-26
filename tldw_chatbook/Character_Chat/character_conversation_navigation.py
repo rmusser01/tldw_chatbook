@@ -724,6 +724,15 @@ class CharacterConversationNavigationService:
 
         return self._repository.ensure_keyword_index()
 
+    def maintain_keyword_index(self) -> CharacterKeywordIndexStatus | None:
+        """Apply only changed conversations to a ready corpus.
+
+        Returns:
+            None when there is nothing to apply; otherwise READY or FAILED.
+            Never activates, builds or fully reconciles the corpus."""
+
+        return self._repository.maintain_keyword_index()
+
     def keyword_index_status(self) -> CharacterKeywordIndexStatus:
         """Read maintenance status for the current source revision and policy.
 
@@ -767,6 +776,8 @@ _CHARACTER_REFRESH_READERS = tuple(
         "recent_groups",
         "refresh_unresolved_evidence",
         "repair_candidates",
+        "maintain_keyword_index",
+        "keyword_search",
     )
     for descriptor in (vars(CharacterConversationNavigationService)[name],)
     for function in (
