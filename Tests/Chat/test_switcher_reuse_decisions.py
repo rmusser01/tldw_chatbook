@@ -110,7 +110,7 @@ def test_mode_title_and_selected_class_agree_without_app(mode, widened, expected
 async def test_warm_open_scope_error_is_nonfatal_but_activation_failures_restore(
     monkeypatch, failure
 ):
-    target = SimpleNamespace(id="target")
+    target = SimpleNamespace(id="target", persisted_conversation_id=None)
     store = SimpleNamespace(active_session_id="prior", sessions=lambda: [target])
     shown = []
     notices = []
