@@ -61,7 +61,11 @@ This inventory is a preview; capture must revalidate identity under maintenance.
 The scope digest covers selectors, lexical and observed resolved owner paths,
 statuses, dependencies and shared relationships, and intentionally excludes
 changing content, inode generations and row counts. Retargeting an alias changes
-scope; atomic replacement at the same logical path does not. Capture
+scope; atomic replacement at the same logical path does not. Neither does the
+temporary file of such a replacement (`.<name>.<8 characters>.tmp` from
+`Utils/atomic_file_ops.py`) while `<name>` is a declared file: discovery skips it,
+also when a crash left it behind (TASK-49280). Every other undeclared file stays
+unknown and in scope. Capture
 budgets remain a later service contract. Task9 adds locally validated selection
 context and incorporates external/model/temporary/diagnostic selections plus the
 planned output declaration into this digest. Never substitute the inventory digest
