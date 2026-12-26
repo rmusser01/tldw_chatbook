@@ -208,14 +208,18 @@ def wanted_trash_focus(media_state: Any, generation: int) -> str | None:
 
 
 def user_moved_since(owner: Any, generation: int) -> bool:
-    """Return whether the user chose the focused control after ``generation``.
+    """Return whether the user moved focus after ``generation``.
 
-    A pane grip focus was merely parked on, or put back on when the terminal
-    window regained focus, is nobody's choice.
+    Focus put back on a pane grip where it was only parked, as when the terminal
+    window regains focus, raises the generation but is nobody's move. With the
+    window in the background nothing has focus, and the last move still stands.
     """
-    return (
-        owner._notes_state.focus_intent_generation != generation
-        and owner._library_focus_is_held()
+    current = owner._notes_state.focus_intent_generation
+    _, chosen_at = owner._media_state.trash_chosen or (None, None)
+    return current != generation and (
+        owner.focused is None
+        or chosen_at == current
+        or owner._library_focus_is_held()
     )
 
 

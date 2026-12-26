@@ -1747,7 +1747,10 @@ async def test_media_trash_finished_action_leaves_focus_where_the_user_went(
             await pilot.press("x")
             search = screen.query_one("#library-search-input", Input)
             assert screen.focused is search
-            assert search.value == "draftx"
+            # A restored item changes the rail's counts, which rebuilds the box
+            # without its unsubmitted text; the new key must still land there.
+            rebuilt = succeeds and action == "restore"
+            assert search.value == ("x" if rebuilt else "draftx")
     finally:
         release.set()
 
@@ -3925,14 +3928,45 @@ def test_media_trash_mutation_focus_falls_to_same_position_then_previous_then_ba
     ) == (
         "#library-media-trash-row-3",
         "#library-media-trash-row-2",
+        "#library-media-trash-retry",
         "#library-media-trash-back",
     )
     assert LibraryMediaController._library_media_trash_focus_selectors(
         fake, "#library-media-trash-row-0"
     ) == (
         "#library-media-trash-row-0",
+        "#library-media-trash-retry",
         "#library-media-trash-back",
     )
+
+
+@pytest.mark.parametrize(
+    ("generation", "focused", "held", "chosen_at", "moved"),
+    [
+        (4, "search", True, None, False),  # nothing counted since
+        (5, "search", True, None, True),
+        (5, "grip", False, None, False),  # parked, then refocused with the window
+        (5, None, False, None, True),  # moved, then left for another window
+        (5, "grip", False, 5, True),  # the chosen row is being rebuilt
+        (5, "grip", False, 3, False),  # an older choice says nothing
+    ],
+)
+def test_user_moved_since_tells_a_move_from_parked_focus(
+    generation, focused, held, chosen_at, moved
+):
+    """A finished delete or restore claims focus only when the user stayed put."""
+    from tldw_chatbook.UI.Library_Modules.library_media_focus_preservation import (
+        user_moved_since,
+    )
+
+    chosen = None if chosen_at is None else ("#library-media-trash-row-1", chosen_at)
+    owner = SimpleNamespace(
+        focused=focused,
+        _notes_state=SimpleNamespace(focus_intent_generation=generation),
+        _media_state=SimpleNamespace(trash_chosen=chosen),
+        _library_focus_is_held=lambda: held,
+    )
+    assert user_moved_since(owner, 4) is moved
 
 
 def test_trash_open_enters_view_resets_state_and_kicks_fetch():
