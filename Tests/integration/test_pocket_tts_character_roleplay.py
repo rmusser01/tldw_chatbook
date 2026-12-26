@@ -2,7 +2,8 @@
 
 This test keeps the first-run wizard, character import/handoff, Console send,
 chat adapter, PocketTTS adapter, WAV validation, and speech lifecycle real.
-Only the two external HTTP services and the final audio-device sink are faked.
+Only the two external HTTP services, the final audio-device sink, and the
+player that sounds the wizard's sample file are faked.
 """
 
 from __future__ import annotations
@@ -37,14 +38,18 @@ from textual.widgets import (
     Switch,
 )
 
+from Tests.UI.file_output_fakes import capture_file_playback
 from tldw_chatbook.app import TldwCli
 from tldw_chatbook.Audio.streaming_sink import SinkStarted, SinkStopped
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.config import save_settings_to_cli_config
+from tldw_chatbook.TTS import audio_output_runs
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Navigation.pending_handoff_store import HandoffChannel
+from tldw_chatbook.UI.Wizards import first_run_voice_status as voice_status
 from tldw_chatbook.UI.Wizards.first_run_setup_state import (
     STEP_MODEL,
+    STEP_PROTECT,
     STEP_PROVIDER,
     STEP_SUMMARY,
     STEP_VOICE,
@@ -418,6 +423,10 @@ class _PlaybackDeviceSink:
             self.terminal_reason = "stopped"
         self.on_event(SinkStopped())
 
+    async def retire(self) -> bool:
+        self.stop()
+        return True
+
     @property
     def bytes_per_second(self) -> int:
         rate, channels = self.opened_with or (16_000, 1)
@@ -431,6 +440,7 @@ class _PlaybackDeviceSink:
 @dataclass(slots=True)
 class _PlaybackBoundary:
     sinks: list[_PlaybackDeviceSink] = field(default_factory=list)
+    files: list[Path] = field(default_factory=list)
     started: threading.Event = field(default_factory=threading.Event)
 
     def build(self, *, on_event: Callable[[object], None], **_kwargs: object):
@@ -475,7 +485,9 @@ async def _journey_context(
 
     playback = _PlaybackBoundary()
     monkeypatch.setattr(tts_events, "sink_available", lambda: True)
-    monkeypatch.setattr(tts_events, "StreamingPcmSink", playback.build)
+    monkeypatch.setattr(audio_output_runs, "StreamingPcmSink", playback.build)
+    # The wizard's sample is a file, which a Mac would hand to the real afplay.
+    capture_file_playback(monkeypatch, playback.files)
     context = _JourneyContext(
         fake_chat=fake_chat,
         fake_pocket_tts=fake_pocket_tts,
@@ -592,10 +604,12 @@ async def complete_quick_setup(
     provider_index = container._step_index_for_id(STEP_PROVIDER)
     model_index = container._step_index_for_id(STEP_MODEL)
     voice_index = container._step_index_for_id(STEP_VOICE)
+    protect_index = container._step_index_for_id(STEP_PROTECT)
     assert welcome_index is not None
     assert provider_index is not None
     assert model_index is not None
     assert voice_index is not None
+    assert protect_index is not None
 
     assert container.current_step == welcome_index
     quick_setup = wizard.query_one("#setup-track-quick", RadioButton)
@@ -667,6 +681,9 @@ async def complete_quick_setup(
 
     voice_step = container.steps[voice_index]
     assert isinstance(voice_step, VoiceSetupStep)
+    # The step opens on "No voice for now"; picking a service fills its fields.
+    voice_step._select_preset_button("setup-voice-preset-pocket")
+    await _wait_for(app, lambda: voice_step.query_one("#setup-voice-body").display)
     voice_step.query_one("#setup-voice-endpoint", Input).value = tts_endpoint
     voice_step.query_one("#setup-voice-model", Input).value = model
     voice_step.query_one("#setup-voice-voice", Input).value = voice
@@ -679,10 +696,13 @@ async def complete_quick_setup(
     await _wait_for(
         app,
         lambda: (
-            "Verified"
+            voice_status.PLAYED_COPY
             in str(voice_step.query_one("#setup-voice-status", Static).renderable)
         ),
     )
+    assert len(context.playback.files) == 1
+    await context.pilot.click("#wizard-next")
+    await _wait_for(app, lambda: container.current_step == protect_index)
     await context.pilot.click("#wizard-next")
     await _wait_for(
         app,
@@ -736,6 +756,9 @@ async def import_character_and_start_chat(app, character_png: Path) -> None:
             else None
         ),
     )
+    # Roleplay opens its first character by itself. An import still running at
+    # that moment counts as overtaken and is not shown in the list.
+    await _wait_for(app, lambda: personas.state.selected_entity_id)
     await personas._import_character_from_path(str(character_png))
     await context.pilot.pause(0.3)
     imported = [
@@ -1049,6 +1072,9 @@ async def test_clean_profile_character_roleplay_uses_pocket_tts(
         assert {(request.method, request.path) for request in fake_chat.requests} <= {
             ("GET", "/v1/models"),
             ("GET", "/health"),
+            # A send also reads llama.cpp's own settings, in the background.
+            ("GET", "/props"),
+            ("GET", "/props?model=test-chat-model&autoload=false"),
             ("POST", "/v1/chat/completions"),
         }
         assert any(
