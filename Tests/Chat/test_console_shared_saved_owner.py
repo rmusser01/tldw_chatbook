@@ -447,11 +447,11 @@ async def test_terminal_presentation_cleanup_preserves_adopted_native_turn(
             release_provider.set()
             await asyncio.gather(terminal, return_exceptions=True)
         if shared:
-            await asyncio.wait_for(turn, COLD_SEND_SECONDS)
+            outcome = await asyncio.wait_for(turn, COLD_SEND_SECONDS)
             assert any(
                 "shared accepted turn survives" in str(m.content)
                 for m in store.messages_for_session(opened.id)
-            )
+            ), outcome
             assert store.active_session_id == prior.id
 
 
@@ -791,11 +791,11 @@ async def test_durable_first_send_bridge_preserves_original_live_target(
         assert opened is live
         assert live.id != live.persisted_conversation_id == ids[0]
         assert len(store.sessions()) == 1
-        await asyncio.wait_for(turn, COLD_SEND_SECONDS)
+        outcome = await asyncio.wait_for(turn, COLD_SEND_SECONDS)
         assert any(
             m.content == "durable first Send finished"
             for m in store.messages_for_session(live.id)
-        )
+        ), outcome
         assert store.active_session_id is None
 
 
@@ -1156,6 +1156,49 @@ async def test_live_owner_failure_keeps_the_other_owners_session(second_commits)
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("refused", [False, True])
+async def test_load_finishing_inside_create_task_keeps_its_creators_claim(refused):
+    """Textual runs tasks eagerly, so a load may end before its opener waits."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    store, owner = ConsoleChatStore(), object()
+
+    async def load(operation):
+        return store.restore_persisted_session(
+            title="Provisional",
+            workspace_id=None,
+            persisted_conversation_id="saved-eager",
+            all_nodes=[],
+            activate=False,
+            _operation=operation,
+        )
+
+    loop = asyncio.get_running_loop()
+    previous = loop.get_task_factory()
+    loop.set_task_factory(asyncio.eager_task_factory)
+    try:
+        opening = store.resolve_saved_session(
+            "saved-eager",
+            load,
+            cleanup_owner=owner,
+            session_id="another-id" if refused else None,
+        )
+        if refused:
+            with pytest.raises(ValueError, match="Conflicting native"):
+                await opening
+        else:
+            opened = await opening
+    finally:
+        loop.set_task_factory(previous)
+
+    if not refused:
+        assert store.sessions() == [opened]
+        assert not store.saved_session_ready(opened)
+        assert _roll_back(store, opened, owner)
+    assert not store.sessions() and not store._saved_session_operations
+
+
+@pytest.mark.asyncio
 async def test_owner_failing_before_a_joined_phone_wakes_keeps_the_session():
     """The phone holds no claim, but the finished load is already promised to it."""
     store, entered, release, open_as = _held_saved_load()
@@ -1246,6 +1289,10 @@ async def test_character_open_survives_the_cancelled_console_resume_it_joined(
     shared_mobile_case, monkeypatch
 ):
     """Roleplay cancels a still-loading Console resume, then opens the same chat."""
+    from tldw_chatbook.Chat.console_chat_models import (
+        ConsoleChatMessage,
+        ConsoleMessageRole,
+    )
     from tldw_chatbook.Chat.console_launch_wake import _ensure_launch_runtime
     from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
 
@@ -1274,8 +1321,14 @@ async def test_character_open_survives_the_cancelled_console_resume_it_joined(
     async def nothing(*args, **kwargs):
         pass
 
+    async def live_name(persona_id, runtime_backend):
+        return f"Live {persona_id}"
+
+    marker = ConsoleChatMessage(role=ConsoleMessageRole.TOOL, content="agent step")
     notices = []
     host = SimpleNamespace(
+        _inject_resume_agent_markers=lambda rows, target: [*rows, marker],
+        _resolve_resumed_persona_name=live_name,
         app_instance=SimpleNamespace(
             notify=lambda text, **kwargs: notices.append(text),
             chachanotes_db=case.app.chachanotes_db,
@@ -1320,6 +1373,8 @@ async def test_character_open_survives_the_cancelled_console_resume_it_joined(
     )
     await asyncio.wait_for(entered.wait(), 5)
     await _cancel(resume)
+    (loading,) = store.sessions()
+    loading.assistant_kind, loading.assistant_id = "persona", "archivist"
 
     owner = object()
     (operation,) = store._saved_session_operations.values()
@@ -1337,6 +1392,9 @@ async def test_character_open_survives_the_cancelled_console_resume_it_joined(
     assert presented == [True] and not notices
     (session,) = store.sessions()
     assert store.active_session_id == session.id
+    # The cancelled resume never refreshed the row, so this opener has to.
+    assert marker in store.messages_for_session(session.id)
+    assert session.assistant_name == "Live archivist"
     store.publish_restored_session(session, cleanup_owner=owner)
     assert store.saved_session_ready(session)
 

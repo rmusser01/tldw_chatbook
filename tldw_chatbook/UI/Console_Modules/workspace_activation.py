@@ -2,7 +2,63 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import tldw_chatbook.UI.Console_Modules.workspace as host
+
+
+async def refresh_resumed_session(self, store: Any, session: Any) -> None:
+    """Give a freshly loaded saved chat its agent markers and live names.
+
+    Safe to repeat: a joined load may be refreshed by more than one opener.
+
+    Args:
+        store: Console chat store that owns the session.
+        session: Restored session, before its first presentation.
+    """
+    # Re-derive display-only agent TOOL markers from AgentRunsDB and
+    # overlay them onto the restored active-path view.
+    store.apply_resume_marker_overlay(
+        session.id,
+        self._inject_resume_agent_markers(
+            store.messages_for_session(session.id), session.persisted_conversation_id
+        ),
+    )
+    # Live identity re-resolution on resume (task-32481, ADR-346):
+    # refresh the display name from the live card/profile. Dev's
+    # hydration already set the label from the persisted snapshot,
+    # which stays as the fallback when live resolution fails.
+    if (
+        session.runtime_backend == "local"
+        and session.assistant_kind == "character"
+        and session.character_id is not None
+    ):
+        resolved_character_name = await self._resolve_resumed_character_name(
+            session.character_id
+        )
+        if resolved_character_name:
+            session.character_name = resolved_character_name
+            if session.settings is not None:
+                session.settings = host.replace(
+                    session.settings,
+                    character_label=resolved_character_name,
+                )
+    elif session.assistant_kind == "persona" and session.assistant_id:
+        # Persona sessions carry no local projection; the display name
+        # is re-resolved from the live profile on every resume
+        # (ADR-346), for local and server backends alike.
+        persona_name = await self._resolve_resumed_persona_name(
+            session.assistant_id, session.runtime_backend
+        )
+        session.assistant_name = persona_name or None
+        if persona_name:
+            # One-name invariant: a persona session never shows a
+            # stale character label.
+            session.character_name = None
+        if session.settings is not None:
+            session.settings = host.replace(session.settings, character_label="")
+    elif session.settings is not None:
+        session.settings = host.replace(session.settings, character_label="")
 
 
 async def _open_character_conversation_activation(

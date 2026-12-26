@@ -5693,7 +5693,10 @@ class ConsoleWorkspaceController:
         controller = self._ensure_chat_controller_fn()
         store = controller.store
         candidate = next(row for row in store.sessions() if row.id == session_id)
+        rescued = False
         if candidate.persisted_conversation_id is not None:
+            # The opener that began this load may be gone before refreshing the row.
+            rescued = not store.saved_session_ready(candidate)
             await store.resolve_saved_session(
                 candidate.persisted_conversation_id, cleanup_owner=restore_cleanup_owner
             )
@@ -5704,6 +5707,10 @@ class ConsoleWorkspaceController:
             else None
         )
         try:
+            if rescued:
+                from .workspace_activation import refresh_resumed_session
+
+                await refresh_resumed_session(self, store, candidate)
             from .conversation_token_preparation import prepare_conversation_tokens
 
             await prepare_conversation_tokens(self._screen, store, session_id)
@@ -6628,7 +6635,7 @@ class ConsoleWorkspaceController:
         request: LocalCharacterConversationTarget
         | CharacterConversationActivationRequest,
     ) -> ConsoleActivationCommit:
-        """Open a target and capture only a runtime session created by this call."""
+        """Open a target and capture only this call's claim on its runtime session."""
         from . import workspace_activation
 
         return await workspace_activation._open_character_conversation_activation(
@@ -6935,49 +6942,9 @@ class ConsoleWorkspaceController:
                     activate=False,
                     cleanup_owner=cleanup_owner,
                 )
-                # Re-derive display-only agent TOOL markers from AgentRunsDB and
-                # overlay them onto the restored active-path view.
-                store.apply_resume_marker_overlay(
-                    session.id,
-                    self._inject_resume_agent_markers(
-                        store.messages_for_session(session.id), target
-                    ),
-                )
-                # Live identity re-resolution on resume (task-32481, ADR-346):
-                # refresh the display name from the live card/profile. Dev's
-                # hydration already set the label from the persisted snapshot,
-                # which stays as the fallback when live resolution fails.
-                if (
-                    session.runtime_backend == "local"
-                    and session.assistant_kind == "character"
-                    and session.character_id is not None
-                ):
-                    resolved_character_name = await self._resolve_resumed_character_name(
-                        session.character_id
-                    )
-                    if resolved_character_name:
-                        session.character_name = resolved_character_name
-                        if session.settings is not None:
-                            session.settings = replace(
-                                session.settings,
-                                character_label=resolved_character_name,
-                            )
-                elif session.assistant_kind == "persona" and session.assistant_id:
-                    # Persona sessions carry no local projection; the display name
-                    # is re-resolved from the live profile on every resume
-                    # (ADR-346), for local and server backends alike.
-                    persona_name = await self._resolve_resumed_persona_name(
-                        session.assistant_id, session.runtime_backend
-                    )
-                    session.assistant_name = persona_name or None
-                    if persona_name:
-                        # One-name invariant: a persona session never shows a
-                        # stale character label.
-                        session.character_name = None
-                    if session.settings is not None:
-                        session.settings = replace(session.settings, character_label="")
-                elif session.settings is not None:
-                    session.settings = replace(session.settings, character_label="")
+                from .workspace_activation import refresh_resumed_session
+
+                await refresh_resumed_session(self, store, session)
                 # Warm the effective conversation/workspace scope before the final
                 # activation commit so any failure leaves the prior session active.
                 await self._resolve_console_effective_scope_state(session)

@@ -42,12 +42,20 @@ A saved-session operation now records its cleanup custody as a list of live open
 
 - `workspace_activation.py`: a character open cancelled before it returns its handle releases its claim. Before, only the creator could hold one.
 - `workspace.py`: reopening a row found after the tree load keeps the caller's claim instead of publishing the row early.
+- `workspace_activation.py`: `refresh_resumed_session` holds the agent step markers and live character/persona name that only the Console resume used to apply. The "already open" path now calls it too when the row it joined was still unpublished, because the opener that began the load may be gone.
+- `console_saved_sessions.py`: the creator's claim is recorded with the operation, before the load task starts. Textual starts tasks eagerly, so a load that never suspends ends inside `create_task`; it used to find no claim and remove its own row. Such a finished task is also no longer kept as `operation.task`, which would have blocked the rollback of an open that was then refused. No load in the app finishes without suspending today.
 - `buddy_conversation.py`: a cancelled Buddy restore releases its claim.
 - `Docs/Architecture/console.md`: states the shared-claim rule. ADR-244 is unchanged; the store still owns the load.
 
 Reachability: a character activation cannot be the cancelled opener, because it is shielded once it commits and activations are serialized. The cancelled opener is the Console's own saved-chat resume, which `retire_resume_navigation_startup` cancels just before a Roleplay activation. `test_character_open_survives_the_cancelled_console_resume_it_joined` drives the real Console resume and the real saved-chat open a character activation uses; before the fix it ended in `KeyError: Unknown Console chat session` and the resume-failure notice.
 
 Tests are in `Tests/Chat/test_console_shared_saved_owner.py`. `test_switcher_reuse_decisions.py` gained the claim assertion and the `_screen` stand-in that its reuse test had been missing. The fake session in `test_warm_open_scope_error_is_nonfatal_but_activation_failures_restore` gained `persisted_conversation_id`; without it the three cases already failed on `dev`.
+
+### Left alone: an overlapping open cancelled after it has switched
+
+If opener A has already switched to the chat, a second opener B records that chat as the previously active one and skips its own switch. If A is then cancelled, it goes back to the chat before, and B returns `True` with that one showing. A probe with the two real openers reproduces it, whether B is preparing tokens or presenting. This is older than this task.
+
+From reading the callers, only the Console's startup resume can be cancelled while the app keeps running, and only leaving the Console does so without waiting for it to settle. A click inside the Console cannot overlap that, since leaving is queued behind the click on the same message pump. That leaves the two openers that run as app workers: Buddy's "open in Console" and a Library resume finishing on an already visible Console. Buddy ignores the result, and the Library resume at most marks its own request as done. The cancelled startup resume keeps its request, so coming back to the Console opens the chat again. No fix here: the store cannot tell a second Console opener, whose chat should stay in front, from a phone, whose chat should not.
 
 ### Slow first send in CI
 

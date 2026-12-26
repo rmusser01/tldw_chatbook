@@ -166,7 +166,7 @@ async def resolve_saved_session(
             operation = host._SavedSessionOperation(
                 conversation_id,
                 future=host.asyncio.get_running_loop().create_future(),
-                cleanup_owners=None if cleanup_owner is None else [],
+                cleanup_owners=None if cleanup_owner is None else [cleanup_owner],
             )
             operation.future.add_done_callback(host._consume_saved_outcome)
             self._saved_session_operations[conversation_id] = operation
@@ -214,10 +214,11 @@ async def resolve_saved_session(
                         _operation=operation,
                     )
 
-        operation.task = host.asyncio.create_task(
-            build(), name="hydrate-canonical-console"
-        )
-        operation.task.add_done_callback(host._consume_saved_outcome)
+        task = host.asyncio.create_task(build(), name="hydrate-canonical-console")
+        task.add_done_callback(host._consume_saved_outcome)
+        # Textual starts tasks eagerly: a load that never suspends has ended here.
+        if not task.done():
+            operation.task = task
     if (
         cleanup_owner is not None
         and operation.cleanup_owners is not None
