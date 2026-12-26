@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import stat
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, fields
@@ -1661,6 +1661,7 @@ def _validate(
     prior: list[_Event],
     *,
     historical: bool = False,
+    validate_prepared: Callable[[dict], _Prepared] = _Prepared.model_validate,
 ) -> dict:
     if event.startswith("mobile_") or (prior and prior[0].event == "mobile_prepared"):
         return _validate_mobile(event, evidence, prior)
@@ -1808,7 +1809,8 @@ def _validate(
         "directory_metadata_applied": _DirectoryProgress,
     }.get(event, _Evidence)
     try:
-        validated = model.model_validate(dict(evidence))
+        validate = validate_prepared if model is _Prepared else model.model_validate
+        validated = validate(dict(evidence))
         if event in {
             "move_intended",
             "move_observed",
@@ -1822,7 +1824,12 @@ def _validate(
             "rollback_credential_applied",
         }:
             _validate_reverse_evidence(
-                event, validated, prior, prepared_record, historical=historical
+                event,
+                validated,
+                prior,
+                prepared_record,
+                validate_prepared(prepared_record.evidence),
+                historical=historical,
             )
         elif isinstance(validated, _PrepublicationAbort):
             receipt = _CandidateReceipt.model_validate(prior[0].evidence)
@@ -1842,15 +1849,13 @@ def _validate(
                     and (
                         prepared_record.evidence["mode"] != "replace"
                         or validated.publication
-                        != _Prepared.model_validate(
-                            prepared_record.evidence
-                        ).publication
+                        != validate_prepared(prepared_record.evidence).publication
                     )
                 )
             ):
                 raise ValueError("prepublication_abort_unverified")
         elif isinstance(validated, _Rollback):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if validated.safety_sources != prepared.safety_sources:
                 raise ValueError("rollback_safety_coverage_mismatch")
             expected_projections = {
@@ -1900,7 +1905,7 @@ def _validate(
             if validated.credential_issues != sorted(set(validated.credential_issues)):
                 raise ValueError("rollback_credential_issues_invalid")
         elif isinstance(validated, _ActivationRecorded):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if (
                 prepared.publication is None
                 or validated.generation != prepared.generation
@@ -1921,7 +1926,7 @@ def _validate(
             for selector in validated.selectors:
                 _Object.absolute_path(selector)
         elif isinstance(validated, _CatalogRecorded):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if (
                 validated.generation != prepared.generation
                 or validated.activation_digest != _evidence_digest(prior[-1].evidence)
@@ -1931,7 +1936,7 @@ def _validate(
             ):
                 raise ValueError("catalog_context_invalid")
         elif isinstance(validated, _CredentialIntent):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if (
                 validated.material != prepared.credential_material
                 or validated.scopes != prepared.credential_scopes
@@ -2001,7 +2006,7 @@ def _validate(
             ):
                 raise ValueError("commit_context_invalid")
         elif isinstance(validated, (_DirectoryIntent, _DirectoryProgress)):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             item = next(
                 (
                     item
@@ -2063,7 +2068,7 @@ def _validate(
                 != receipt.evidence["descriptor"]["sha256"]
             ):
                 raise ValueError("installed_context_invalid")
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             completed = {
                 row.evidence["logical_id"]
                 for row in prior
@@ -2150,7 +2155,7 @@ def _validate(
         elif isinstance(validated, _Progress):
             items = {
                 item.logical_id: item
-                for item in _Prepared.model_validate(prepared_record.evidence).artifacts
+                for item in validate_prepared(prepared_record.evidence).artifacts
             }
             item = items.get(validated.logical_id)
             if item is None or any(
@@ -2172,7 +2177,7 @@ def _validate(
                     directory.previous.device,
                     directory.previous.inode,
                 )
-                for directory in _Prepared.model_validate(
+                for directory in validate_prepared(
                     prepared_record.evidence
                 ).directory_metadata
                 if directory.previous.path == str(Path(item.target).parent)
@@ -2204,9 +2209,8 @@ def _validate(
 
 
 def _validate_reverse_evidence(
-    event, value, prior, prepared_record, *, historical=False
+    event, value, prior, prepared_record, prepared, *, historical=False
 ):
-    prepared = _Prepared.model_validate(prepared_record.evidence)
     items = {item.logical_id: item for item in prepared.artifacts}
     rolling = next((row for row in prior if row.event == "rollback_started"), None)
     if event == "move_intended":
@@ -2555,6 +2559,16 @@ def _extend_records(
     """Parse the members that follow ``accepted`` exactly as a full parse would."""
     records = list(accepted)
     previous = hashlib.sha256(_encoded(records[-1])).hexdigest() if records else ""
+    prepared = None
+
+    def validate_prepared(evidence):
+        # Nearly every later record is checked against the ``prepared`` record,
+        # and a log has only one: validate it once per parse.
+        nonlocal prepared
+        if prepared is None or prepared[0] != evidence:
+            prepared = evidence, _Prepared.model_validate(evidence)
+        return prepared[1]
+
     for index, (name, value) in enumerate(members, start=len(records)):
         if index >= MAX_EVENTS:
             raise ValueError("journal_limit")
@@ -2571,7 +2585,13 @@ def _extend_records(
             or record.previous != previous
         ):
             raise ValueError("journal_sequence_invalid")
-        _validate(record.event, record.evidence, records, historical=historical)
+        _validate(
+            record.event,
+            record.evidence,
+            records,
+            historical=historical,
+            validate_prepared=validate_prepared,
+        )
         records.append(record)
         previous = hashlib.sha256(_encoded(record)).hexdigest()
     return records
