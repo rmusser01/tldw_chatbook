@@ -12,7 +12,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Two write paths exist (write_file gate vs fs_write via Full agent tools); Read file / List directory default off while Multi-model code review defaults on (Agents/tool_catalog.py _GATEABLE_BUILTINS). The cause named here is the walkthrough's reading of a symptom; it has not been traced to code yet.
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Two write paths exist (write_file gate vs fs_write via Full agent tools); Read file / List directory default off while Multi-model code review defaults on (Agents/tool_catalog.py _GATEABLE_BUILTINS). The walkthrough saw the symptom only; its cause has not been traced to code yet.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

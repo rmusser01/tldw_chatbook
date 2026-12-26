@@ -13,7 +13,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Filed 2026-12-26: the merge-gate review of PR #4296 found this finding had no task. Tool cards, approvals and the Workspace Files view show internal words such as root_alias and 'Root source … 0 bytes' (critique Design Health row 2). A user reading them cannot tell which folder or file is meant, so they cannot judge what the assistant is about to touch.
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Filed 2026-12-26: the merge-gate review of PR #4296 found this finding had no task. Tool cards, approvals and the Workspace Files view show internal words such as root_alias and 'Root source … 0 bytes' (critique Design Health row 2). A user reading them cannot tell which folder or file is meant, so they cannot judge what the assistant is about to touch. Related earlier work: TASK-25834.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

@@ -19,7 +19,7 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Workspace and Console surfaces show no 'Runtime owner' line or other label that names an internal component
+- [ ] #1 No user-facing surface shows a 'Runtime owner' line or another label that names an internal component: the Settings categories and their detail rows, the workspace views, Console and the ACP screen
 - [ ] #2 Where the label explained something real (who can change a setting), the copy says that in user terms
 - [ ] #3 A test pins that the workspace detail view contains no 'Runtime owner' text
 <!-- AC:END -->

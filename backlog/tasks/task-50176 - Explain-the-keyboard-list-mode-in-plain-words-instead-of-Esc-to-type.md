@@ -14,7 +14,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Filed 2026-12-26: the merge-gate review of PR #4296 found this finding had no task. When the transcript has keyboard focus the Console shows 'Esc to type' (critique, first-timer persona). A first-timer does not know they left the composer, what mode they are in, or that letter keys now act on messages, which is how a typed word became Regenerate and Edit in the walkthrough.
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Filed 2026-12-26: the merge-gate review of PR #4296 found this finding had no task. When the transcript has keyboard focus the Console shows 'Esc to type' (critique, first-timer persona). A first-timer does not know they left the composer, what mode they are in, or that letter keys now act on messages, which is how a typed word became Regenerate and Edit in the walkthrough. Today's 'Transcript keys · Esc to type' hint came from TASK-33622.4.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

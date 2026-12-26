@@ -13,7 +13,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). First-run auto-detect probes a fixed port list; it found a server on :8080 but would not find one on :9931. The cause named here is the walkthrough's reading of a symptom; it has not been traced to code yet.
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). First-run auto-detect probes a fixed port list; it found a server on :8080 but would not find one on :9931. The walkthrough saw the symptom only; its cause has not been traced to code yet.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
