@@ -55,6 +55,9 @@ from Tests.UI.test_console_send_transition_layout_requests import (
 from tldw_chatbook.config import load_settings
 from tldw_chatbook.Widgets.Console.console_bounded_section import ConsoleBoundedSection
 from tldw_chatbook.Widgets.Console.console_run_inspector import ConsoleRunInspector
+from tldw_chatbook.Widgets.Console.console_settings_summary import (
+    ConsoleSettingsSummary,
+)
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -234,7 +237,9 @@ async def test_a_send_asks_no_layout_of_the_collapsed_inspector(
     held and the run inspector re-writes its rows in place inside the hidden
     rail. Fails on the base build at the first send's start window (the run
     inspector's and the Agents section's recomposes); its later windows fail
-    there on the "Live work" row alone.
+    there on the "Live work" row alone. The later send also makes the first
+    settings write since the collapse (TASK-37000.2), which showed the settings
+    summary's eleven rows again inside the hidden rail before PR 4403.
     """
     from Tests.UI.test_console_composer_run_controls import _mounted
 
@@ -269,13 +274,31 @@ async def test_a_send_asks_no_layout_of_the_collapsed_inspector(
             console.query_one("#console-inspector-dictionaries-attach", Button).disabled
             is False
         )
-        await console.action_toggle_console_inspector_rail()
-        await _wait_for(pilot, lambda: not rail.display, "the Inspector never closed")
-        await pilot.pause(0.3)
-        settled = inspector.recompose_count
-        later = await _send(
-            console, composer, pilot, gateway, "stream and hold 1", requests
-        )
+        # TASK-37000.2: the draft's context estimate normally re-writes the
+        # settings rows before Send. When a slow machine is late with it, the
+        # first settings write since the collapse falls inside the send. Drop
+        # each write made before a window counts, so that it always does.
+        summary = console.query_one(ConsoleSettingsSummary)
+        write = summary.sync_state
+        landed: list[bool] = []
+
+        def write_in_a_window(state) -> None:
+            if requests._active:
+                landed.append(state != summary.state)
+                write(state)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(summary, "sync_state", write_in_a_window)
+            await console.action_toggle_console_inspector_rail()
+            await _wait_for(
+                pilot, lambda: not rail.display, "the Inspector never closed"
+            )
+            await pilot.pause(0.3)
+            settled = inspector.recompose_count
+            later = await _send(
+                console, composer, pilot, gateway, "stream and hold 1", requests
+            )
+        assert any(landed), "no settings write met the send"
         assert inspector.recompose_count == settled, (
             "the later send rebuilt the hidden inspector"
         )
