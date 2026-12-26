@@ -109,8 +109,10 @@ class ChaoticTypewriterEffect(BaseEffect):
                 tw["y"] = tw["y"] + (target_y - tw["y"]) * convergence_progress * 0.1
 
             # Draw typewriter text
-            x = int(tw["x"])
-            y = int(tw["y"])
+            # Rounded: a line that nears its place from the left or from above
+            # never quite reaches it, and truncating kept it one cell short.
+            x = round(tw["x"])
+            y = round(tw["y"])
             text_to_show = tw["text"][: int(tw["progress"])]
 
             for i, char in enumerate(text_to_show):
@@ -152,16 +154,4 @@ class ChaoticTypewriterEffect(BaseEffect):
                     grid[y][cursor_x] = "▌"
                     style_grid[y][cursor_x] = tw["color"]
 
-        # Convert to string
-        lines = []
-        for y in range(self.height):
-            line = ""
-            for x in range(self.width):
-                char = grid[y][x]
-                style = style_grid[y][x]
-                if style:
-                    line += f"[{style}]{char}[/{style.split()[0]}]"
-                else:
-                    line += char
-            lines.append(line)
-        return "\n".join(lines)
+        return self._grid_to_string(grid, style_grid)
