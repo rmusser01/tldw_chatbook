@@ -426,6 +426,35 @@ def test_the_recorded_call_is_found_through_indexes(tmp_path):
     assert "replacements_predecessor" in str(plan)
 
 
+def test_a_removed_rows_call_is_looked_up_once(tmp_path):
+    """The event that wrote the row is picked before its call is looked up.
+
+    The other order looks up the call of every event in the segment for each
+    row: most of a second a row in a chat of 2,000 messages.
+    """
+    from tldw_chatbook.Chat.console_trace_continuation import _REMOVED_ROWS_SQL
+    from tldw_chatbook.Chat.console_trace_fallback_rewrite import _EARNED_ROWS_SQL
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    db = CharactersRAGDB(tmp_path / "plan.sqlite", "plan")
+    try:
+        connection = db.get_connection()
+        assert not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'sqlite_stat1'"
+        ).fetchone()
+        for sql in (_REMOVED_ROWS_SQL, _EARNED_ROWS_SQL.format("?, ?")):
+            plan = [
+                row[3].split()[:2]
+                for row in connection.execute(
+                    "EXPLAIN QUERY PLAN " + sql, ("segment", 0, 9)
+                )
+            ]
+            order = [table for step, table in plan if step == "SEARCH"]
+            assert order == ["n", "r", "e", "c", "b"], plan
+    finally:
+        db.close()
+
+
 async def test_only_a_message_may_record_a_long_chat_again(tmp_path, monkeypatch):
     """A Regenerate of an earlier message keeps the 256-row limit.
 
