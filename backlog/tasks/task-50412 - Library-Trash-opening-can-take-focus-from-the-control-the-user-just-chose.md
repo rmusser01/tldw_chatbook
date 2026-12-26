@@ -2,7 +2,7 @@
 id: TASK-50412
 title: >-
   Library Trash: opening can take focus from the control the user just chose
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-26 18:00'
 updated_date: '2026-12-26 18:00'
@@ -22,12 +22,12 @@ Right after Media Trash opens, or while its page result is being drawn, the app 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A Trash control the user focuses keeps focus when the app's opening focus move runs before the screen has handled the user's focus event.
-- [ ] #2 The same control has focus after the page result rebuilds Trash, whether the user chose it just before or during the rebuild.
-- [ ] #3 The app still puts focus on the first row, or its fallback, when the user has not moved focus.
-- [ ] #4 The same holds for a control outside Trash, such as the rail search box, reached by click, Tab or F6.
-- [ ] #5 A page request, its result or its failure, and a finished delete or restore, do not take focus back from a control the user went to meanwhile.
-- [ ] #6 Returning to the Library with Trash open gives focus back to the Trash control the user last chose.
+- [x] #1 A Trash control the user focuses keeps focus when the app's opening focus move runs before the screen has handled the user's focus event.
+- [x] #2 The same control has focus after the page result rebuilds Trash, whether the user chose it just before or during the rebuild.
+- [x] #3 The app still puts focus on the first row, or its fallback, when the user has not moved focus.
+- [x] #4 The same holds for a control outside Trash, such as the rail search box, reached by click, Tab or F6.
+- [x] #5 A page request, its result or its failure, and a finished delete or restore, do not take focus back from a control the user went to meanwhile.
+- [x] #6 Returning to the Library with Trash open gives focus back to the Trash control the user last chose.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -52,8 +52,9 @@ The app now asks one question before it moves focus in Trash: has the user moved
 - Delete and restore compare the focus generation at their start and end (`user_moved_since`).
 - F6 and Shift+F6 move focus at once and count as the user's own move, like Tab.
 
-The branch `fix/trash-grip-focus` (TASK-49907) changes the same decision for a click on an already focused grip; the two merge cleanly.
+Checked 2026-12-26 on dev 183d6a5712: the new cases fail without the fix and pass with it. In the rest of `test_library_media_trash.py` two tests fail, on dev too: the bounded type chooser paint test (PR 4492) and, about one run in ten, `test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandoned` (its missing waits are in PR 4487; with that PR merged in locally it passed 10 of 10).
 
+The branch `fix/trash-grip-focus` (TASK-49907) changes the same decision for a click on an already focused grip; the two merge cleanly.
 
 Not part of this task: a restore that finishes while the user types in the rail search box rebuilds the rail and drops the unsubmitted text.
 
