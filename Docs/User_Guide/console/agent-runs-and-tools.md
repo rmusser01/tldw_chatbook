@@ -6,6 +6,8 @@ Workflow runs start disabled. Enable **Workflow runs** in **F4 Settings → Cons
 
 **Prepare plan** spends a planning attempt. Review the returned plan revision, each task's scope, dependencies, outputs and checks. **Approve plan and start** authorizes its first phase. The same detail view shows task progress, remaining allowance, the active-time limit and saved result/check evidence. Use **Fleet** for task inspection or steering, **Review pending tool decision** for an existing approval, and **Open Changes** for the selected recorded snapshot.
 
+If plugins are enabled here but still locked, preparing, approving, revising or resuming asks about them first: see [Plugins start locked](../plugins.md#plugins-start-locked).
+
 At a phase boundary, accept the phase result and review the next phase before approving it. **Revise remaining plan** takes an instruction and spends another planning attempt. At final review choose **Accept result** or request a revision. **Pause** prevents further launches while admitted work returns. **Resume** requests fresh review. **Stop** preserves edits. **Recovery required** means physical execution or accounting remains unresolved; quality acceptance cannot clear it. Once its work has returned, **Recovery** records your review and the chat accepts new turns again. If Chatbook could not confirm that a Pause, Stop or background check finished cleanly, that chat stays held until you restart Chatbook, and each chat's workflow line shows its workflow as unavailable. A workflow's detail view still opens, shows its saved state and says so: from it you can still **Stop**, **Pause**, **Resume**, accept a result or remove stored results, while preparing, approving or revising a plan waits for the restart, so new work cannot hold another chat. A **Pause** or **Stop** that the workflow refused, for example because its phase had just finished, is reported as refused and does not hold the chat. When an action such as **Stop** took effect but Chatbook could not refresh the workflow view afterwards, the view says the action was applied instead of reporting it as failed.
 
 Use `/workflow` for this chat's saved history. Selecting a record only opens its detail. Escape closes the view while accepted work continues. The compact workflow line opens the exact workflow needing attention, including one in another chat. Refresh detail if the plan revision, folder inputs or runtime state have changed. Existing composer drafts and attachments stay with their chat.
@@ -224,6 +226,10 @@ the slash popup also offers `/goal` completion. Review the launch, then choose
 setup refusal keeps your composer draft, and the command is never sent as an
 ordinary chat message. Pasted text keeps the
 composer's existing literal-text behavior.
+
+If plugins are enabled for the project's workspace but still locked, starting or
+resuming a goal asks about them first: see
+[Plugins start locked](../plugins.md#plugins-start-locked).
 
 Goal enablement is independent of fleet wakes. The current conversation supplies the provider/model selection;
 Start creates a dedicated goal conversation and preserves your ordinary draft.

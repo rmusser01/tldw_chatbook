@@ -11,7 +11,8 @@ you confirm.
 
 Plugins is protected by its own passphrase, called **plugin authority**. Set it
 up once with **Authority…**, and unlock it with the same button when Plugins
-asks.
+asks. Plugins lock again each time Chatbook closes: see
+[Plugins start locked](#plugins-start-locked).
 
 ## Getting there
 
@@ -229,6 +230,32 @@ source refresh, an update check, an install or an update), the Backup screen's
 downloads**. It deletes each download's git copy and its copies of your git and
 SSH settings, with no safety copy; installed plugins keep working. See
 [Local backup and recovery](../Backup-and-Recovery.md).
+
+## Plugins start locked
+
+Chatbook never stores the plugin passphrase, so plugins are locked each time you
+start it. While they are locked, their skills, rules and hooks do not apply in
+Console, including hooks marked as required.
+
+The first time you ask for a reply in Console, Chatbook asks what to do if a
+trusted plugin is enabled for that chat's workspace. The same goes for
+Regenerate, Retry, Continue, a resumed queue, Buddy replies, and starting or
+resuming a goal or workflow run:
+
+- **Unlock…** asks for the plugin passphrase, then sends your message with the
+  plugins on.
+- **Send without plugins** sends it without them, and does not ask again in any
+  chat until you restart Chatbook. You can still unlock at any time with **Authority…**.
+- **Not now** (or Escape) sends nothing and keeps your text.
+
+If unlocking cannot help, for example because another running Chatbook is using
+the plugins, the question offers **Open Plugins** instead of **Unlock…**. When
+you are starting or resuming a goal or workflow run, it only names the Plugins
+screen, so what you typed in the setup form stays. Resetting plugin authority
+makes Chatbook ask again.
+
+You are not asked if you have already unlocked plugins, or if no trusted plugin
+is enabled there.
 
 ## Common tasks
 

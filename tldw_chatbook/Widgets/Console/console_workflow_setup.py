@@ -259,9 +259,18 @@ class ConsoleWorkflowSetup(SafeModalDismissMixin, ModalScreen):
             return
 
     async def _submit(self, setup, generation):
+        from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import (
+            require_plugins_answered,
+        )
+
         try:
             try:
                 try:
+                    await require_plugins_answered(
+                        self,
+                        setup.binding.workspace_id,
+                        error="plugins_not_answered",
+                    )
                     snapshot = await asyncio.shield(
                         self.coordinator.start(setup, launch_id=self.launch_id)
                     )

@@ -636,6 +636,9 @@ statistics tools.
   **Restore**.
   Slash commands, typed `! ` commands, Enter during a run (which queues) and
   a send behind a **Blocked** turn (which is refused) skip this step.
+- If plugins are enabled for the chat's workspace but still locked, the first
+  reply after a start waits for your answer: unlock them, send without them, or
+  not now. See [Plugins start locked](../plugins.md#plugins-start-locked).
 - Console stays responsive while it prepares the turn. Enter sends exactly
   what the composer held when you pressed it; anything you type afterwards
   stays in the composer for your next message. A spoken "Console, send."

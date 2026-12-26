@@ -40,6 +40,10 @@ from tldw_chatbook.Third_Party.textual_fspicker import SelectDirectory
 from tldw_chatbook.UI.Console_Modules.citation_records_question import (
     CitationRecordsQuestionDialog,
 )
+from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import (
+    ConsolePluginsLockedDialog,
+)
+from tldw_chatbook.Widgets.plugin_review_modal import PluginAuthorityDialog
 from tldw_chatbook.UI.Screens.change_review_screen import (
     ChangeGitCommitModal,
     ChangeGitPushModal,
@@ -1245,6 +1249,10 @@ CONSOLE_MODAL_LAUNCH_EDGES = (
             # ConfirmationDialog subclass opened after a reply or from the
             # command palette.
             CitationRecordsQuestionDialog,
+            # TASK-49360: asked before a reply starts past locked plugins; its
+            # Unlock… answer opens the plugin passphrase dialog.
+            ConsolePluginsLockedDialog,
+            PluginAuthorityDialog,
         ),
         _CONSOLE_ROOT_SOURCE_PATHS,
     ),
@@ -1738,7 +1746,9 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
     # TASK-38931 adds ConsoleSkillCostModal: 83 -> 84.
     # TASK-32529 adds the two-draft reasoning prefill editor.
     # TASK-659 adds ConsoleAccessModal: 85 -> 86.
-    assert len(reachable_modal_types) == 86
+    # TASK-49360 adds ConsolePluginsLockedDialog and the plugin passphrase
+    # dialog it can open: 86 -> 88.
+    assert len(reachable_modal_types) == 88
     all_contract_types = (
         console_contract_types
         | {contract.modal_type for contract in TASK4_MODAL_CONTRACTS}
@@ -1749,7 +1759,9 @@ def test_console_modal_inventory_matches_runtime_ast_and_transitive_launches() -
         | {TrajectoryScreen, WorktreeRecoveryDialog}
         # A safe ConfirmationDialog subclass outside the scanned Console
         # widget package (UI/Console_Modules), so not inventory-only.
-        | {CitationRecordsQuestionDialog}
+        | {CitationRecordsQuestionDialog, ConsolePluginsLockedDialog}
+        # A plain ModalScreen (PasswordDialog family) with its own Escape.
+        | {PluginAuthorityDialog}
     )
     assert reachable_modal_types == all_contract_types - {ConsoleRagSettingsModal}
     assert {EnhancedFileOpen, EnhancedFileSave} <= reachable_modal_types
