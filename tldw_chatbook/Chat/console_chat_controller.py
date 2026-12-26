@@ -12545,9 +12545,9 @@ class ConsoleChatController:
         def provider_row(row: Mapping[str, Any]) -> dict[str, Any]:
             # History annotations identify saved owners, but are not provider
             # values. Match and freeze the same visible shape that serialization
-            # sends; otherwise the agent bridge cannot reuse its saved descriptor.
+            # sends (plugin text as plain str), so the bridge reuses its descriptor.
             return {
-                key: value
+                key: str.__str__(value) if isinstance(value, str) else value
                 for key, value in row.items()
                 if key
                 not in {
