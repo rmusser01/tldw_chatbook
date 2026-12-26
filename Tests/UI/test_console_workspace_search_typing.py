@@ -9,11 +9,10 @@ though the tree never had it.
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 
 import pytest
-from textual.events import AppBlur, AppFocus
+from textual.events import AppFocus
 from textual.widgets import Button, Input
 
 from Tests.UI.console_rail_section_helpers import (
@@ -22,7 +21,7 @@ from Tests.UI.console_rail_section_helpers import (
     open_rail_section,
 )
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
-from Tests.UI.test_console_rail_filter_typing import _ScreenActionSpy
+from Tests.UI.test_console_rail_filter_typing import _ScreenActionSpy, _tray_state
 from Tests.UI.test_console_rail_reconciliation import (
     _native_workspace_tree_state,
     _RailHarness,
@@ -162,25 +161,25 @@ async def test_a_search_that_empties_the_tree_leaves_focus_with_the_user(
         tree.move_cursor(tree.workspace_nodes["w1"])
         await pilot.pause()
 
-        # Hold the search, so its own results cannot empty the tree before the
-        # user has moved. The key press has already set the query, so any other
-        # sync could still empty it; the assertion before `moved.set()` catches that.
-        # One key: a second could leave a held search for the first one behind.
-        moved = asyncio.Event()
-        search = console._workspace.refresh_workspace_tree_search
-
-        async def held_search(query: str) -> None:
-            await moved.wait()
-            await search(query)
-
-        monkeypatch.setattr(
-            console._workspace, "refresh_workspace_tree_search", held_search
-        )
-        await pilot.press("z")
-        if moved_to is not None:
-            await _focus(pilot, console, moved_to)
-        assert tree.workspace_nodes, "the tree emptied before the move"
-        moved.set()
+        # Hold the search before it starts. Once it has set the lane's query, any
+        # other sync empties the tree, perhaps before the user has moved.
+        held: list[tuple[str, bool]] = []
+        search = console._workspace.transition_workspace_tree_search
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                console._workspace,
+                "transition_workspace_tree_search",
+                lambda query, disabled: held.append((query, disabled)),
+            )
+            await pilot.press("z")
+            await _wait_for_right_rail_condition(
+                pilot, lambda: bool(held), description="the held search"
+            )
+            if moved_to is not None:
+                await _focus(pilot, console, moved_to)
+            assert tree.workspace_nodes, "the tree emptied before the move"
+        assert held == [("z", False)]
+        search(*held[0])
         await _wait_for_results(pilot, console, "z")
         assert not tree.workspace_nodes
 
@@ -256,6 +255,80 @@ async def test_rows_around_the_kept_box_stay_in_order_and_fit_the_tray() -> None
             assert app.query_one(SEARCH) is search
 
 
+def _failed_search_states():
+    plain = replace(_native_workspace_tree_state(), workspace_query="q")
+    return plain, replace(
+        plain, workspace_error="Search failed.", workspace_retry_available=True
+    )
+
+
+def _more_conversations_states():
+    return _tray_state("", ("Alpha",)), _tray_state("", ("Alpha", "Beta", "Gamma"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("section_id", "tray_id", "states"),
+    [
+        ("workspace", "console-workspaces-context", _failed_search_states),
+        ("conversations", "console-workspace-context", _more_conversations_states),
+    ],
+)
+async def test_rows_added_while_a_section_is_collapsed_fit_when_it_reopens(
+    section_id: str, tray_id: str, states, monkeypatch
+) -> None:
+    """A collapsed tray has no size, so its rebuild cannot be measured yet."""
+    before, after = states()
+    app = _RailHarness(workspace_state=before)
+    async with app.run_test(size=(60, 60)) as pilot:
+        await _settle(pilot)
+        rail = app.query_one(ConsoleLeftRail)
+        tray = app.query_one(f"#{tray_id}", ConsoleWorkspaceContextTray)
+
+        def bottom() -> int:
+            shown = [child for child in tray.children if child.display]
+            return shown[-1].virtual_region.bottom
+
+        async def wait_until(condition, description: str) -> None:
+            await _wait_for_right_rail_condition(
+                pilot,
+                condition,
+                description=lambda: (
+                    f"{description}; {tray.region}, content {bottom()}, "
+                    f"height {tray.styles.height}"
+                ),
+                stable_polls=3,
+            )
+
+        await wait_until(lambda: tray.region.height == bottom() > 1, "a settled tray")
+        # An earlier fit can leave an explicit height; only a new fit corrects it.
+        old_height = tray.region.height
+        tray.set_styles(height=old_height)
+
+        rail.apply_section_open(section_id, False)
+        await wait_until(lambda: tray.region.height == 0, "a collapsed section")
+        rail.sync_workspace_context(after)
+        await wait_until(
+            lambda: tray.state is after and tray.has_current_publication(),
+            "the new rows",
+        )
+        # Hand the tray its resize after the layouts that follow the reopening.
+        held: list = []
+        with monkeypatch.context() as patch:
+            patch.setattr(tray, "call_after_refresh", held.append)
+            rail.apply_section_open(section_id, True)
+            await wait_until(
+                lambda: bool(held) and bottom() > old_height, "the rows' layout"
+            )
+            await _settle(pilot)
+        for callback in held:
+            tray.call_after_refresh(callback)
+
+        await wait_until(
+            lambda: old_height < tray.region.height == bottom(), "the rows to fit"
+        )
+
+
 @pytest.mark.asyncio
 async def test_emptying_an_unfocused_tree_does_not_take_focus_from_the_box() -> None:
     app = _RailHarness(
@@ -312,10 +385,10 @@ async def test_focus_is_recovered_when_the_tree_empties_in_an_unfocused_window()
         tree = app.query_one(ConsoleWorkspaceTree)
         tree.move_cursor(tree.workspace_nodes["workspace-1"])
         await _focus(pilot, app.screen, "#console-workspace-tree")
-        app.post_message(AppBlur())
-        await _wait_for_right_rail_condition(
-            pilot, lambda: app.focused is None, description="the window to lose focus"
-        )
+        # What `AppBlur` does, in the same step as the emptying: a pending section
+        # measurement can otherwise give the tree its focus back in between.
+        app.app_focus = False
+        assert app.focused is None
 
         app.query_one(ConsoleLeftRail).sync_workspace_context(
             replace(_native_workspace_tree_state(), workspace_tree=())

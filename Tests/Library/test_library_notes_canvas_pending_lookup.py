@@ -128,7 +128,7 @@ from tldw_chatbook.Widgets.Console.console_hooks_review_modal import (
 )
 from tldw_chatbook.Widgets.Console.console_workspace_context import (
     _CONVERSATION_FILTER_ROW_ID,
-    _KeepsConversationFilterRow,
+    _KeepsSearchBox,
 )
 from tldw_chatbook.Widgets.Library import library_notes_canvas as canvas_module
 from tldw_chatbook.Widgets.Library.library_canvas_sync import PostRecomposeCallback
@@ -480,11 +480,11 @@ class _Outer(Vertical):
         yield _Container(id="container")
 
 
-class _KeptRowTray(_KeepsConversationFilterRow, Vertical):
+class _KeptRowTray(_KeepsSearchBox, Vertical):
     """The Console tray's rebuild around a mounted filter row it keeps."""
 
     def compose(self) -> ComposeResult:
-        yield self._retained_filter_row or Horizontal(
+        yield self._retained_search or Horizontal(
             Static("filter"), id=_CONVERSATION_FILTER_ROW_ID
         )
         yield _toolbar()

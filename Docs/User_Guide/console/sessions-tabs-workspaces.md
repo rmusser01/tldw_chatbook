@@ -277,7 +277,7 @@ If a saved default is unavailable, Chatbook reports it and starts with None.
 | "Rename" (in the switcher) | Opens "Rename Workspace" — edit the name, then "Save" |
 | "Archive" (in the switcher) | Opens "Archive workspace?" — "Its conversations stay saved and remain visible in Library; the workspace disappears from the switcher and the Console browser." Confirm with "Archive" |
 | "RAG" | Narrows retrieval to this workspace — see [Context & RAG](context-and-rag.md) |
-| "Search workspaces" | Searches named workspace names and their associated conversation titles independently of Conversations search; delete the query to clear it |
+| "Search workspaces" | Searches named workspace names and their associated conversation titles independently of Conversations search. The box keeps your text, its case and the cursor while results update, so you can keep typing through a search. Delete the query to clear it |
 | Up/Down, Page Up/Page Down, Home/End | Navigates and pages the native Tree |
 | "Load more…" / "Retry" | Loads the next bounded page for that workspace or retries a failed page without discarding settled children |
 | "Star" / "Unstar" or `s` on a conversation leaf | Changes its starred property in place; starred leaves sort first inside that workspace |
