@@ -653,6 +653,14 @@ try:
     else:
         produced=produce('target')
         folders=produced['folders']
+        if case.get('left_behind'):
+            # TASK-50863: a Replace registered this folder and then failed, and
+            # the user has made the folder since.
+            import hashlib
+            left=source.parent/case['left_behind']
+            admission_authority(bootstrap.default_bootstrap_root()).register(
+                'replacement.destination.'+hashlib.sha256(str(left).encode()).hexdigest(),(left,),absent_folder=True)
+            left.mkdir(mode=0o700);(left/'saved').mkdir(mode=0o700)
         made=json.loads((shared/'created.json').read_text())
         made.update(produced['made'])
         paths=located(folders,made)
@@ -1026,6 +1034,42 @@ def test_a_default_location_pet_replace_completes_and_rolls_back(tmp_path, case)
     )
 
 
+# TASK-50863: folders of user data beside config.toml that the target lacks.
+_CONFIG_FOLDER_FILES = {
+    "ui.themes": ("config", "themes/saved.toml", 'name = "saved"\n'),
+    "tokenizers.custom": ("config", "tokenizers/saved/tokenizer.json", "{}"),
+}
+
+
+@pytest.mark.timeout(4200 if sys.platform == "win32" else 1500)
+@pytest.mark.parametrize("case", ["themes", "tokenizers", "left-behind"])
+def test_a_default_location_replace_creates_a_config_folder(tmp_path, case):
+    """TASK-50863: at the default config location a Replace creates the themes or
+    tokenizers folder the target lacks, the later rollback removes it, and the app
+    starts after each. A folder an earlier Replace registered but never created
+    ("left-behind") does not stop the next Replace; its new file is one the
+    rollback still refuses (TASK-41706), as the folder is the user's own."""
+    owner = "ui.themes" if case == "themes" else "tokenizers.custom"
+    spec = {
+        "groups": (*_PET_GROUPS, "retrieval", "library", "prompts", "tools"),
+        "stores": (),
+        "extra": _CASES["tools"]["extra"],
+        "files": {owner: _CONFIG_FOLDER_FILES[owner]},
+        "delete": (),
+        "admit_after_restore": True,
+        # The rollback's own safety copy holds the folder, too.
+        "undo_again": case == "themes",
+        "then": "later_rollback",
+        "left_behind": "tokenizers" if case == "left-behind" else None,
+        "refusal": "local_snapshot_absence_unclassified"
+        if case == "left-behind"
+        else None,
+    }
+    script = _scenario(tmp_path, "folder", spec, "default")
+    for role in ("source", "target"):
+        _run(tmp_path / role, "folder", role, script=script, timeout=900)
+
+
 # TASK-42154: a Replace killed at finalize_candidate, after publication has
 # moved the candidate's files into place, is recovered in a fresh process.
 # finish used to re-prove the archive from the stage (TASK-40135's key
@@ -1141,10 +1185,16 @@ def test_a_replace_killed_after_publication_recovers_by_finish_or_rollback(
     """TASK-42154: a Replace killed at finalize_candidate, after publication,
     recovers in a fresh process by finish (a later rollback still undoes it)
     and by rollback, at the default config location and on a separate config
-    folder. The app starts after each."""
+    folder. The app starts after each. At the default location the Replace also
+    creates the ``themes`` folder, which it registers on its own (TASK-50863)."""
+    files = (
+        {"ui.themes": _CONFIG_FOLDER_FILES["ui.themes"]}
+        if location == "default"
+        else {}
+    )
     scenario = (
         "CASES="
-        + repr({"control": _CRASH_CASE})
+        + repr({"control": dict(_CRASH_CASE, files=files)})
         + "\nBOARD_INSERT="
         + repr(_BOARD_INSERT)
         + "\nLOCATION="
@@ -1295,9 +1345,6 @@ _NOT_CREATED_OWNERS = {
     # At the profile's own path the original inventory proves the absence instead
     # (_known_absences).
     "plugins": "a Replace into another profile refuses it",
-    # The default config folder holds the recovery records, so no Replace may
-    # create a folder in it.
-    "tokenizers.custom": "a Replace refuses to create it",
 }
 
 

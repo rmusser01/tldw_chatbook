@@ -490,6 +490,18 @@ def _replacement_activation_names(
     parents = {
         row.path: row for artifact in prepared.artifacts for row in artifact.parents
     }
+    # A folder the Replace registered on its own (TASK-50863) is the published
+    # folder itself, or one that has appeared since and is restored in place.
+    parents.update(
+        (artifact.target, artifact.candidate)
+        for artifact in prepared.artifacts
+        if artifact.action == "publish"
+        and artifact.candidate is not None
+        and artifact.candidate.kind == "directory"
+    )
+    parents.update(
+        (row.previous.path, row.previous) for row in prepared.directory_metadata
+    )
     for name in sorted(additions):
         roots = registry[name]["roots"]
         if len(roots) != 1:
@@ -501,13 +513,6 @@ def _replacement_activation_names(
             + hashlib.sha256(str(root).encode()).hexdigest()
         ):
             raise ValueError("activation_destination_scope_invalid")
-        evidence = parents.get(str(root))
-        if evidence is None:
-            raise ValueError("activation_destination_parent_changed")
-        with pinned_directory(root) as parent:
-            info = os.fstat(parent)
-            if (info.st_dev, info.st_ino) != (evidence.device, evidence.inode):
-                raise ValueError("activation_destination_parent_changed")
         related = set()
         for key, item in items.items():
             if item.path is not None and (
@@ -517,6 +522,17 @@ def _replacement_activation_names(
                 if not owners:
                     raise ValueError("activation_destination_dependency_required")
                 related.update(owners)
+        if not related:
+            # An earlier Replace that failed left this root; nothing is restored
+            # into it now, so no profile gains it (TASK-50863).
+            continue
+        evidence = parents.get(str(root))
+        if evidence is None:
+            raise ValueError("activation_destination_parent_changed")
+        with pinned_directory(root) as parent:
+            info = os.fstat(parent)
+            if (info.st_dev, info.st_ino) != (evidence.device, evidence.inode):
+                raise ValueError("activation_destination_parent_changed")
         if selected in related:
             names.add(name)
     return sorted(names)

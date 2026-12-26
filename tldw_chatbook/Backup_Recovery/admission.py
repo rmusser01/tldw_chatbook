@@ -547,6 +547,35 @@ class Admission:
                 )
         return result
 
+    def _absent_folder_tokens(self, roots: tuple[Path, ...]) -> set[str]:
+        """Evidence for one folder a Replace creates in an existing folder."""
+        from .effective_roots import folder_root_token, ismount
+
+        (root,) = roots
+        if not root.is_absolute() or ".." in root.parts:
+            raise AdmissionError("absolute_root_required")
+        folder = root.parent.resolve(strict=True)
+        resolved = folder / root.name
+        if self.control_root.is_relative_to(resolved) or resolved.is_relative_to(
+            self.control_root
+        ):
+            raise AdmissionError("control_root_overlaps_target")
+        # A mount point could later hide the folder without deleting it.
+        if ismount(folder):
+            raise AdmissionError("root_identity_unverified")
+        with pinned_directory(folder) as parent:
+            try:
+                os.stat(root.name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                pass
+            else:
+                raise AdmissionError("root_identity_unverified")
+            return {
+                "path:" + str(root),
+                "path:" + str(resolved),
+                folder_root_token(os.fstat(parent), root),
+            }
+
     def _groups(
         self,
         registry: _Registry,
@@ -709,6 +738,8 @@ class Admission:
 
     def _publication_roots(self, roots, names, recovery_journal, registry):
         """Retain selected publication scope across this session's native moves."""
+        from .effective_roots import is_created_folder_root
+
         observed, missing = set(), []
         deleted = None
         for root in roots:
@@ -732,11 +763,18 @@ class Admission:
                 tuple(missing),
                 deleted=deleted,
             )
+        entries = [entry.model_dump() for entry in registry.entries.values()]
         for root in missing:
             if root not in aliases:
                 # TASK-42115: a deleted file root scopes exactly its own path,
-                # so it can be published again.
-                observed.add((root.parent.resolve(strict=True) / root.name, False))
+                # so it can be published again; a folder a Replace registered
+                # to create scopes what it will hold (TASK-50863).
+                observed.add(
+                    (
+                        root.parent.resolve(strict=True) / root.name,
+                        is_created_folder_root(root, entries),
+                    )
+                )
         if aliases:
             for resolved, held in aliases.values():
                 kinds = [self._publication_root(path)[1] for path in held]
@@ -750,11 +788,19 @@ class Admission:
         namespace: str,
         roots: tuple[Path, ...],
         *,
+        absent_folder: bool = False,
         _read_budget=None,
         _custody=None,
         cancel=None,
     ) -> None:
-        """Register physically verified roots; busy alias introduction is refused."""
+        """Register physically verified roots; busy alias introduction is refused.
+
+        Args:
+            namespace: Name of the new scope.
+            roots: Existing files or folders it covers.
+            absent_folder: ``roots`` is one folder that does not exist yet and
+                that the caller's Replace creates (TASK-50863).
+        """
         if _read_budget is not None:
             from tldw_chatbook.Backup_Recovery.models import _TraceReadBudget
 
@@ -779,7 +825,13 @@ class Admission:
             before = self._read(parent, _read_budget=_read_budget, _custody=_custody)
             _price_record(before, _read_budget)
             registry = before.model_copy(deep=True)
-            tokens = self._tokens(roots, _read_budget=_read_budget, _custody=_custody)
+            tokens = set()
+            if not absent_folder:
+                tokens = self._tokens(
+                    roots, _read_budget=_read_budget, _custody=_custody
+                )
+            elif namespace not in registry.entries:
+                tokens = self._absent_folder_tokens(roots)
             if namespace in registry.entries:
                 if registry.entries[namespace].roots != [str(r) for r in roots]:
                     raise AdmissionError("remap_required")
@@ -793,7 +845,9 @@ class Admission:
                 _read_budget.container(len(tokens) + 3 * len(roots) + 4)
             registry.entries[namespace] = _Entry(
                 roots=[str(r) for r in roots],
-                historical=sorted(tokens | file_root_tokens(roots)),
+                historical=sorted(
+                    tokens if absent_folder else tokens | file_root_tokens(roots)
+                ),
             )
             group = self._groups(
                 registry, (namespace,), _read_budget=_read_budget, _custody=_custody

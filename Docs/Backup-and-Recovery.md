@@ -196,6 +196,11 @@ several profiles, restore all of them together, as for any data they share. The 
 (`~/.config/tldw_chatbook`, or `%APPDATA%\tldw_chatbook` on Windows) is never
 changed or removed.
 
+Replace creates the `themes` and `tokenizers` folders when the backup holds them and
+the profile has none, also at the default configuration location. That folder holds
+Chatbook's recovery records as well; Replace registers only the new folder there, never
+the configuration folder itself.
+
 A backup keeps track of each single file it saves, such as a database or a
 settings file beside `config.toml`. If such a file is later removed, by a
 restore or by you, the app still starts and later backups and restores still
@@ -313,6 +318,8 @@ Folders the restore created where the profile had none are removed again as well
 
 - `chat_dicts` (chat dictionaries) and `chatbooks` (Saved chatbooks)
 - `themes`, `image_generation_styles`, `generated_images` and `briefing_audio`
+- `tokenizers` (custom tokenizers), unless another profile exists: every profile uses
+  that one folder, so the review then refuses and leaves it
 - `rag_profiles`, `chunking_templates` and `chromadb` (the search index)
 - `change_review` (the change history of your workspaces)
 - `recovered_media`, evaluation definitions, and persona and Actor Pack artwork

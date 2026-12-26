@@ -16,6 +16,26 @@ def file_root_token(folder, root):
     return f"file:{folder.st_ino}:{root}"
 
 
+def folder_root_token(folder, root):
+    """Registration evidence that a Replace creates folder ``root`` in ``folder``.
+
+    TASK-50863: only ``Admission.register(..., absent_folder=True)`` records it.
+    """
+    return f"folder:{folder.st_ino}:{root}"
+
+
+def is_created_folder_root(root, entries):
+    """Whether ``root`` was registered as a folder a Replace creates (TASK-50863)."""
+    return any(
+        str(root) in entry["roots"]
+        and any(
+            token.startswith("folder:") and token.endswith(f":{root}")
+            for token in entry["historical"]
+        )
+        for entry in entries
+    )
+
+
 def file_root_tokens(roots):
     """The folder evidence ``Admission.register`` records for its file roots."""
     return {
@@ -38,7 +58,10 @@ def deleted_file_roots(roots, entries, *, _read_budget=None, _custody=None):
     skips that proof, this rule is what lets a retired alias be recovered. A
     folder root, a root registered before the evidence existed, or a file whose
     folder is gone, replaced or a mount point (an unmounted drive) stays
-    strict. Callers pass every registered root and entry.
+    strict. The one exception is a folder a Replace registered before creating
+    it (``folder_root_token``, TASK-50863): a later rollback removes it again, and
+    it was created in that folder, so its absence is a deletion there too.
+    Callers pass every registered root and entry.
 
     Args:
         roots: Every registered root.
@@ -84,9 +107,9 @@ def deleted_file_roots(roots, entries, *, _read_budget=None, _custody=None):
                 again = os.fstat(folder)
         except (OSError, ValueError, RuntimeError):
             continue
-        token = file_root_token(info, root)
+        evidence = {file_root_token(info, root), folder_root_token(info, root)}
         if (again.st_dev, again.st_ino) == (info.st_dev, info.st_ino) and any(
-            str(root) in entry["roots"] and token in entry["historical"]
+            str(root) in entry["roots"] and evidence.intersection(entry["historical"])
             for entry in rows
         ):
             result.add(root)
@@ -115,6 +138,40 @@ def registered_deleted_file_roots(bootstrap_root, *, _read_budget=None, _custody
         registry.values(),
         _read_budget=_read_budget,
         _custody=_custody,
+    )
+
+
+def deleted_root_scopes(root, selected, *, _custody=None):
+    """Whether the deleted root ``root`` still scopes ``selected``.
+
+    A deleted file root scopes exactly its own path (TASK-42115). A folder a
+    Replace registered to create also scopes what it held, so the app can make
+    it again after a later rollback (TASK-50863).
+
+    It always reads the registry under ``default_bootstrap_root()``: callers do
+    not pass their authority, so under any other authority every absent root
+    stays strict and holds nothing.
+    """
+    from .admission import _price_paths
+    from .mobile_preview_budget import read_options
+
+    budget, _custody = read_options(custody=_custody)
+    _price_paths((root, selected), budget, copies=4)
+    try:
+        declared = root.parent.resolve(strict=True) / root.name
+        resolved = selected.resolve()
+    except (OSError, RuntimeError):
+        return False
+    if resolved != declared and declared not in resolved.parents:
+        return False
+    control = bootstrap.default_bootstrap_root()
+    if root not in registered_deleted_file_roots(
+        control, _read_budget=budget, _custody=_custody
+    ):
+        return False
+    return resolved == declared or is_created_folder_root(
+        root,
+        bootstrap._registry(control, _budget=budget, _custody=_custody).values(),
     )
 
 

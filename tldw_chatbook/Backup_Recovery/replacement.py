@@ -1089,6 +1089,7 @@ def _first_profile_container(
     """Observe one installed container; this helper grants no admission."""
     from .bootstrap import _overlap, default_bootstrap_root
     from .control_records import UNBOUND_NAMESPACE
+    from .effective_roots import is_created_folder_root
     from .file_inventory import _inventory_root, inventory_tree
     from .service_storage import default_control_root, is_preserved_service_container
 
@@ -1167,6 +1168,14 @@ def _first_profile_container(
             for name, entry in registry.items()
             for path in entry["roots"]
             if _overlap(parent, Path(path))
+            and not (
+                # A Replace that failed before it created this folder left the
+                # root; it holds nothing and no profile has it (TASK-50863).
+                name.startswith("replacement.destination.")
+                and not os.path.lexists(path)
+                and is_created_folder_root(path, (entry,))
+                and not any(name in row["namespaces"] for row in profiles)
+            )
             and not (
                 default_bootstrap_root() in controls
                 and name == UNBOUND_NAMESPACE
@@ -1609,8 +1618,37 @@ def _selected_config_container(plan, document, key, destination, registry, profi
     )
 
 
+def _new_default_config_folder(plan, document, key, destination, protected, roots):
+    """Whether ``destination`` is one absent saved folder beside the default config.
+
+    TASK-50863: the default config folder holds the recovery records, so it is
+    never a root and cannot be the fenced parent of a new folder such as
+    ``themes``. The Replace fences that one folder instead, which must stay
+    clear of the recovery records and of every registered root.
+    """
+    from . import bootstrap
+    from .profile_paths import default_config_path
+
+    return (
+        destination.parent == default_config_path().parent
+        and not os.path.lexists(destination)
+        and dict(plan.restore).get(key) == destination
+        and any(
+            row.logical_id == key and row.parent_id is None and not row.synthetic
+            for row in document.directories
+        )
+        and not any(
+            bootstrap._overlap(destination, path) for path in (*protected, *roots)
+        )
+    )
+
+
 def _register_publication_parents(plan, authority, protected, *, document):
-    """Fence only selected existing private parents of new mapped destinations."""
+    """Fence only selected existing private parents of new mapped destinations.
+
+    A new folder beside the default config is fenced on its own
+    (``_new_default_config_folder``).
+    """
     from . import bootstrap
     from .restore_plan import _ancestor
 
@@ -1643,12 +1681,18 @@ def _register_publication_parents(plan, authority, protected, *, document):
         config_container = destination.is_dir() and _selected_config_container(
             plan, document, key, destination, registry, profiles
         )
-        if any(bootstrap._overlap(parent, path) for path in protected) or (
-            not config_container
-            and (
-                destination.exists()
-                or parent == destination
-                or any(bootstrap._overlap(parent, path) for path in roots)
+        new_folder = _new_default_config_folder(
+            plan, document, key, destination, protected, roots
+        )
+        if not new_folder and (
+            any(bootstrap._overlap(parent, path) for path in protected)
+            or (
+                not config_container
+                and (
+                    destination.exists()
+                    or parent == destination
+                    or any(bootstrap._overlap(parent, path) for path in roots)
+                )
             )
         ):
             raise ValueError("replacement_destination_parent_required")
@@ -1656,12 +1700,12 @@ def _register_publication_parents(plan, authority, protected, *, document):
             info = os.fstat(fd)
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise ValueError("replacement_destination_parent_required")
+        root = destination if new_folder else parent
         name = (
-            "replacement.destination."
-            + hashlib.sha256(str(parent).encode()).hexdigest()
+            "replacement.destination." + hashlib.sha256(str(root).encode()).hexdigest()
         )
-        authority.register(name, (parent,))
-        roots.append(parent)
+        authority.register(name, (root,), absent_folder=new_folder)
+        roots.append(root)
     recheck_targets(plan)
     return config_scopes
 

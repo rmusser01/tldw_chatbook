@@ -790,6 +790,7 @@ _CREATED_TREE_ROOT_OWNERS = frozenset(
         "rag.projections",
         "recovered.media",
         "subscriptions.assets",
+        "tokenizers.custom",
         "ui.themes",
         "workspaces.change_tracking",
     }
@@ -808,6 +809,7 @@ _CREATED_EMPTY_ROOT_OWNERS = frozenset(
         "rag.definitions",
         "rag.projections",
         "subscriptions.assets",
+        "tokenizers.custom",
         "ui.themes",
         "workspaces.change_tracking",
     }
@@ -917,6 +919,7 @@ _CREATED_OWNER_CLASSES = {
     "rag.projections": ("Backup_Recovery.rag_inventory", "_Projections"),
     "recovered.media": ("Backup_Recovery.recovered_media", "_RecoveredAdapter"),
     "subscriptions.assets": ("Subscriptions.recovery", "_BriefingAudio"),
+    "tokenizers.custom": ("Backup_Recovery.config_adapter", "_Definition"),
     "ui.themes": ("Backup_Recovery.config_adapter", "_Definition"),
     "workspaces.change_tracking": ("Workspaces.recovery", "_ChangeTracking"),
 }
@@ -2125,14 +2128,20 @@ def _created_destination_target(
                 or not any(_contains_owned_path(path, item.path) for path in physical)
             ):
                 raise ValueError("local_snapshot_created_scope_unverified")
-            if item.path.parent == config.path.parent and any(
-                Path(row["selector"]).parent == config.path.parent
-                and row is not binding
+            if any(
+                row is not binding
+                and (
+                    item.path.parent
+                    == config.path.parent
+                    == Path(row["selector"]).parent
+                    or item.owner == "tokenizers.custom"
+                )
                 for row in profiles
             ):
                 # A file or folder beside the config belongs to every profile
                 # whose config shares the folder, as publication and the config
                 # files rule (TASK-41521 review, TASK-49867 for the folders).
+                # Every profile uses the one tokenizers folder (TASK-50863).
                 raise ValueError("local_snapshot_created_config_folder_shared")
             if lease is not None:
                 if generation not in _witnesses(item.path, lease):

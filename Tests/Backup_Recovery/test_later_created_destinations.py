@@ -15,6 +15,10 @@ from Tests.Backup_Recovery.test_builtin_later_snapshot import (
     complete_builtin_case as _complete_builtin_case,
 )
 from tldw_chatbook.Backup_Recovery import archive_reader, bootstrap, replacement
+from tldw_chatbook.Backup_Recovery.control_records import (
+    admission_authority,
+    bind_profile,
+)
 from tldw_chatbook.Backup_Recovery.journal import Journal
 from tldw_chatbook.Backup_Recovery.later_rollback import preview_rollback
 from tldw_chatbook.Backup_Recovery.limits import ArchiveLimits
@@ -34,6 +38,7 @@ EMPTY_FOLDER_OWNERS = (
     "rag.definitions",
     "rag.projections",
     "subscriptions.assets",
+    "tokenizers.custom",
     "ui.themes",
     "workspaces.change_tracking",
 )
@@ -412,3 +417,29 @@ def test_a_created_empty_dictionary_folder_stays_when_it_changed(
             cancel=Event(),
         )
     assert root.is_dir()
+
+
+def test_a_created_tokenizers_folder_stays_while_another_profile_exists(
+    created_destinations, tmp_path
+):
+    """TASK-50863: every profile uses the one tokenizers folder, also a profile
+    whose config sits elsewhere, so the review refuses and leaves it."""
+    _, created, _ = created_destinations
+    root = bootstrap.default_bootstrap_root()
+    other = tmp_path / "other-profile" / "config.toml"
+    other.parent.mkdir(mode=0o700)
+    other.write_text('[general]\nusers_name="other"\n')
+    other.chmod(0o600)
+    admission_authority(root).register("other-profile", (other,))
+    bind_profile(root, other, ("other-profile",), root / "admission")
+    with pytest.raises(
+        ValueError, match="^local_snapshot_created_config_folder_shared$"
+    ):
+        preview_rollback(
+            created_destinations[0],
+            control_root=tmp_path / "control",
+            old_password=b"old",
+            target=_current(tmp_path),
+            cancel=Event(),
+        )
+    assert created["profile:profile:tokenizers.custom"].is_dir()

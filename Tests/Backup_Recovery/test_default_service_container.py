@@ -350,7 +350,7 @@ def test_other_nested_archive_and_staging_paths_still_refuse(default_container, 
         stage_restore(archive, plan, nested_work / "candidate", Event())
 
 
-@pytest.mark.parametrize("mapped", ["synthetic", "elsewhere"])
+@pytest.mark.parametrize("mapped", ["synthetic", "elsewhere", "left_behind"])
 def test_first_default_binding_never_enrolls_control_or_config_parent(
     default_container, monkeypatch, tmp_path, mapped
 ):
@@ -379,6 +379,15 @@ def test_first_default_binding_never_enrolls_control_or_config_parent(
         replacement, "_first_binding_inventory", lambda _plan, _selector: target
     )
     root = bootstrap.default_bootstrap_root()
+    if mapped == "left_behind":
+        # TASK-50863: a Replace that failed left its registered folder absent.
+        from tldw_chatbook.Backup_Recovery.control_records import admission_authority
+
+        admission_authority(root).register(
+            "replacement.destination.left",
+            (destination / "tokenizers",),
+            absent_folder=True,
+        )
     replacement._ensure_first_bindings(
         plan,
         (selector,),
@@ -450,3 +459,157 @@ def test_default_container_new_payload_requires_existing_child_authority(
     assert not any(
         str(destination) in row["roots"] for row in bootstrap._registry(root).values()
     )
+
+
+def _new_folder_plan(default_container, monkeypatch, name="themes"):
+    """A Replace that maps one saved folder beside the default config."""
+    from tldw_chatbook.Backup_Recovery import profile_paths
+    from tldw_chatbook.Backup_Recovery.archive_reader import verify_sealed
+    from tldw_chatbook.Backup_Recovery.control_records import admission_authority
+    from tldw_chatbook.Backup_Recovery.restore_plan import _fingerprint, _paths
+
+    service, archive, destination, target, _item = default_container
+    monkeypatch.setattr(
+        profile_paths, "default_config_path", lambda: destination / "config.toml"
+    )
+    folder = destination / name
+    plan = plan_restore(
+        archive, mode="replace", destinations={"root": destination}, target=target
+    )
+    plan = replace(
+        plan,
+        destinations=(("root", folder),),
+        restore=(("root", folder), ("file", folder / "saved.toml")),
+    )
+    plan = replace(plan, target_fingerprint=_fingerprint(_paths(plan), plan.target))
+    document = verify_sealed(archive)
+    document = document.model_copy(
+        update={
+            "directories": tuple(
+                row.model_copy(update={"synthetic": False})
+                for row in document.directories
+            )
+        }
+    )
+    root = bootstrap.default_bootstrap_root()
+    protected = (
+        root,
+        service.control_root,
+        service_storage.work_root(service.control_root) / "candidate",
+    )
+    return plan, document, folder, admission_authority(root), protected
+
+
+def _roots():
+    registry = bootstrap._registry(bootstrap.default_bootstrap_root())
+    return {path for entry in registry.values() for path in entry["roots"]}
+
+
+def test_a_new_folder_beside_the_default_config_is_fenced_on_its_own(
+    default_container, monkeypatch
+):
+    """TASK-50863: the Replace registers only the new folder, never the config
+    folder. Its removal by a later rollback is a deletion, so admission goes on,
+    and the profile's app may create the folder again."""
+    from tldw_chatbook.Backup_Recovery import replacement, storage_admission
+
+    plan, document, folder, authority, protected = _new_folder_plan(
+        default_container, monkeypatch
+    )
+    before = _roots()
+    replacement._register_publication_parents(
+        plan, authority, protected, document=document
+    )
+    assert _roots() - before == {str(folder)}
+    (name,) = [
+        key
+        for key, entry in bootstrap._registry(
+            bootstrap.default_bootstrap_root()
+        ).items()
+        if entry["roots"] == [str(folder)]
+    ]
+    contains = storage_admission._contains_capture_path
+    for _ in ("before the Replace creates it", "after the rollback removes it"):
+        with authority.maintenance((name,), 5) as session:
+            assert (folder.resolve(), True) in session._publication_roots
+        assert contains((folder,), folder / "saved.toml")
+        assert not contains((folder,), folder.parent / "config.toml")
+        assert not contains((folder,), protected[0])
+        folder.mkdir(mode=0o700)
+        with authority.maintenance((name,), 5):
+            pass
+        assert contains((folder,), folder / "saved.toml")
+        folder.rmdir()
+    # The next Replace finds the folder registered.
+    replacement._register_publication_parents(
+        plan, authority, protected, document=document
+    )
+
+
+@pytest.mark.parametrize("case", ["present", "nested", "elsewhere", "mount"])
+def test_a_folder_that_is_not_a_plain_new_one_is_still_refused(
+    default_container, monkeypatch, case
+):
+    """TASK-50863: only an absent folder directly in the default config folder may
+    be fenced alone; every other one keeps the refusal, and nothing registers."""
+    from tldw_chatbook.Backup_Recovery import (
+        admission,
+        effective_roots,
+        profile_paths,
+        replacement,
+    )
+
+    plan, document, folder, authority, protected = _new_folder_plan(
+        default_container, monkeypatch, "other/themes" if case == "nested" else "themes"
+    )
+    refusal = (ValueError, "^replacement_destination_parent_required$")
+    if case == "present":
+        folder.mkdir(mode=0o700)
+    elif case == "mount":
+        config = folder.parent.resolve()
+        monkeypatch.setattr(effective_roots, "ismount", lambda path: path == config)
+        refusal = (admission.AdmissionError, "^root_identity_unverified$")
+    elif case == "elsewhere":
+        monkeypatch.setattr(
+            profile_paths,
+            "default_config_path",
+            lambda: folder.parent.parent / "another" / "config.toml",
+        )
+    before = _roots()
+    monkeypatch.setattr(replacement, "recheck_targets", lambda plan: None)
+    with pytest.raises(refusal[0], match=refusal[1]):
+        replacement._register_publication_parents(
+            plan, authority, protected, document=document
+        )
+    assert _roots() == before
+
+
+@pytest.mark.parametrize("held", ["protected", "root", "admission"])
+def test_a_new_folder_may_not_hold_recovery_records_or_another_root(
+    default_container, monkeypatch, held
+):
+    """TASK-50863: the overlap checks refuse on their own, for a folder that does
+    not exist yet, so a restore stays out of the recovery records."""
+    from tldw_chatbook.Backup_Recovery import admission, replacement
+
+    plan, document, folder, authority, protected = _new_folder_plan(
+        default_container, monkeypatch
+    )
+
+    def fenced(protected, roots):
+        return replacement._new_default_config_folder(
+            plan, document, "root", folder, protected, roots
+        )
+
+    assert fenced(protected, ())
+    inside = folder / "records"
+    if held == "protected":
+        assert not fenced((*protected, inside), ())
+    elif held == "root":
+        assert not fenced(protected, (inside,))
+    else:
+        monkeypatch.setattr(authority, "control_root", inside)
+        with pytest.raises(
+            admission.AdmissionError, match="^control_root_overlaps_target$"
+        ):
+            authority._absent_folder_tokens((folder,))

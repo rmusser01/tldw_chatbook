@@ -1019,7 +1019,9 @@ def _contains_owned_path(root: Path, selected: Path, *, _custody=None) -> bool:
         # so absence grants nothing beneath the root. A deleted file root
         # (TASK-42115) still scopes exactly its own path, as a present file
         # root scopes its object.
-        return _deleted_file_root_scopes(root, selected, _custody=_custody)
+        from .effective_roots import deleted_root_scopes
+
+        return deleted_root_scopes(root, selected, _custody=_custody)
     resolved_selected = selected.resolve()
     if stat.S_ISDIR(info.st_mode):
         return (
@@ -1033,29 +1035,6 @@ def _contains_owned_path(root: Path, selected: Path, *, _custody=None) -> bool:
     except FileNotFoundError:
         return False
     return (info.st_dev, info.st_ino) == (selected_info.st_dev, selected_info.st_ino)
-
-
-def _deleted_file_root_scopes(root: Path, selected: Path, *, _custody=None) -> bool:
-    """Whether ``selected`` is exactly ``root``, a deleted file root (TASK-42115).
-
-    It always reads the registry under ``default_bootstrap_root()``: callers do
-    not pass their authority, so under any other authority every absent root
-    stays strict and holds nothing.
-    """
-    from .admission import _price_paths
-    from .effective_roots import registered_deleted_file_roots
-    from .mobile_preview_budget import read_options
-
-    budget, _custody = read_options(custody=_custody)
-    _price_paths((root, selected), budget, copies=4)
-    try:
-        if selected.resolve() != root.parent.resolve(strict=True) / root.name:
-            return False
-    except (OSError, RuntimeError):
-        return False
-    return root in registered_deleted_file_roots(
-        bootstrap.default_bootstrap_root(), _read_budget=budget, _custody=_custody
-    )
 
 
 def _contains_capture_path(roots: Iterable[Path], selected: Path) -> bool:
