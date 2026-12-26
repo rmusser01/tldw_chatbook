@@ -282,16 +282,25 @@ class ABTestRunner:
                 results_a, results_b, config
             )
 
+            # Report error-rate comparison alongside metric comparisons
+            result.metadata["error_rate_comparison"] = self._compare_error_rates(
+                results_a, results_b
+            )
+
             # Determine winner
             result.winner = self._determine_winner(
                 result.statistical_tests,
                 config.metrics_to_compare,
                 config.confidence_level,
+                minimum_effect_size=config.minimum_effect_size,
             )
 
             # Calculate confidence intervals
             result.confidence_intervals = self._calculate_confidence_intervals(
-                results_a, results_b, config.metrics_to_compare
+                results_a,
+                results_b,
+                config.metrics_to_compare,
+                confidence_level=config.confidence_level,
             )
 
             # Store sample-level results for detailed analysis
@@ -355,45 +364,77 @@ class ABTestRunner:
             # Calculate basic statistics
             mean_a = statistics.mean(values_a)
             mean_b = statistics.mean(values_b)
-            std_a = statistics.stdev(values_a) if len(values_a) > 1 else 0
-            std_b = statistics.stdev(values_b) if len(values_b) > 1 else 0
+            std_a = statistics.stdev(values_a) if len(values_a) > 1 else 0.0
+            std_b = statistics.stdev(values_b) if len(values_b) > 1 else 0.0
+            differences = [a - b for a, b in zip(values_a, values_b)]
+            mean_diff = statistics.mean(differences)
+            std_diff = statistics.stdev(differences) if len(differences) > 1 else 0.0
+            n_pairs = len(differences)
 
-            # Perform statistical tests if scipy is available
-            if SCIPY_AVAILABLE:
-                # Perform t-test
-                t_stat, p_value = stats.ttest_ind(values_a, values_b)
+            # Perform paired statistical tests matching the paired CI design
+            if n_pairs < 2:
+                t_stat = 0.0
+                p_value = 1.0
+                wilcoxon_stat = 0.0
+                wilcoxon_p_value = 1.0
+            elif SCIPY_AVAILABLE:
+                if std_diff == 0.0:
+                    if mean_diff == 0.0:
+                        t_stat, p_value = 0.0, 1.0
+                    else:
+                        t_stat = math.copysign(float("inf"), mean_diff)
+                        p_value = 0.0
+                else:
+                    t_res = stats.ttest_rel(values_a, values_b)
+                    t_stat = float(t_res.statistic)
+                    p_value = float(t_res.pvalue)
+                    if not math.isfinite(p_value):
+                        p_value = 1.0
 
-                # Perform Mann-Whitney U test (non-parametric alternative)
-                u_stat, u_p_value = stats.mannwhitneyu(
-                    values_a, values_b, alternative="two-sided"
-                )
+                if all(d == 0.0 for d in differences):
+                    wilcoxon_stat, wilcoxon_p_value = 0.0, 1.0
+                else:
+                    try:
+                        w_res = stats.wilcoxon(
+                            values_a, values_b, alternative="two-sided"
+                        )
+                        wilcoxon_stat = float(w_res.statistic)
+                        wilcoxon_p_value = float(w_res.pvalue)
+                        if not math.isfinite(wilcoxon_p_value):
+                            wilcoxon_p_value = 1.0
+                    except ValueError:
+                        wilcoxon_stat, wilcoxon_p_value = 0.0, p_value
             else:
-                # Simple approximation without scipy
-                # Using Welch's t-test approximation
-                n_a, n_b = len(values_a), len(values_b)
-                var_a, var_b = std_a**2, std_b**2
+                # Paired t-test approximation without scipy
+                se = std_diff / math.sqrt(n_pairs)
+                if se > 0.0:
+                    t_stat = mean_diff / se
+                    p_value = 2.0 * (1.0 - self._normal_cdf(abs(t_stat)))
+                elif mean_diff == 0.0:
+                    t_stat = 0.0
+                    p_value = 1.0
+                else:
+                    t_stat = math.copysign(float("inf"), mean_diff)
+                    p_value = 0.0
 
-                t_stat = (
-                    (mean_a - mean_b) / math.sqrt(var_a / n_a + var_b / n_b)
-                    if (var_a / n_a + var_b / n_b) > 0
-                    else 0
-                )
+                wilcoxon_stat = 0.0
+                wilcoxon_p_value = p_value
 
-                # Approximate p-value using normal distribution
-                # This is a rough approximation
-                z_score = abs(t_stat)
-                p_value = 2 * (1 - self._normal_cdf(z_score))
-
-                u_stat = 0  # Not calculated without scipy
-                u_p_value = p_value  # Use same approximation
-
-            # Calculate effect size (Cohen's d)
+            # Calculate paired effect size (Cohen's dz) with pooled fallback
             pooled_std = (
-                math.sqrt((std_a**2 + std_b**2) / 2) if std_a > 0 or std_b > 0 else 1
+                math.sqrt((std_a**2 + std_b**2) / 2) if std_a > 0 or std_b > 0 else 1.0
             )
-            effect_size = (mean_a - mean_b) / pooled_std if pooled_std > 0 else 0
+            effect_size = (mean_a - mean_b) / pooled_std if pooled_std > 0 else 0.0
+            difference = mean_a - mean_b
+            meets_min_effect = abs(difference) >= config.minimum_effect_size
+            is_significant = (
+                math.isfinite(p_value)
+                and p_value < (1.0 - config.confidence_level)
+                and meets_min_effect
+            )
 
             tests[metric] = {
+                "test_type": "paired",
                 "mean_a": mean_a,
                 "mean_b": mean_b,
                 "std_a": std_a,
@@ -401,12 +442,15 @@ class ABTestRunner:
                 "t_statistic": t_stat,
                 "p_value": p_value,
                 "effect_size": effect_size,
-                "u_statistic": u_stat,
-                "u_p_value": u_p_value,
+                "meets_minimum_effect_size": meets_min_effect,
+                "wilcoxon_statistic": wilcoxon_stat,
+                "wilcoxon_p_value": wilcoxon_p_value,
+                "u_statistic": wilcoxon_stat,
+                "u_p_value": wilcoxon_p_value,
                 "sample_size_a": len(values_a),
                 "sample_size_b": len(values_b),
-                "is_significant": p_value < (1 - config.confidence_level),
-                "difference": mean_a - mean_b,
+                "is_significant": is_significant,
+                "difference": difference,
                 "relative_difference": ((mean_a - mean_b) / mean_b * 100)
                 if mean_b != 0
                 else 0,
@@ -414,11 +458,41 @@ class ABTestRunner:
 
         return tests
 
+    @staticmethod
+    def _compare_error_rates(
+        results_a: List[Dict[str, Any]],
+        results_b: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Compare per-run error counts and error rates between Model A and Model B."""
+
+        def _is_error(row: Dict[str, Any]) -> bool:
+            metrics = row.get("metrics") or {}
+            return (isinstance(metrics, dict) and "error" in metrics) or bool(
+                row.get("error_info")
+            )
+
+        total_a = len(results_a)
+        total_b = len(results_b)
+        errors_a = sum(1 for row in results_a if _is_error(row))
+        errors_b = sum(1 for row in results_b if _is_error(row))
+        rate_a = errors_a / total_a if total_a > 0 else 0.0
+        rate_b = errors_b / total_b if total_b > 0 else 0.0
+        return {
+            "error_count_a": errors_a,
+            "error_count_b": errors_b,
+            "total_a": total_a,
+            "total_b": total_b,
+            "error_rate_a": rate_a,
+            "error_rate_b": rate_b,
+            "error_rate_difference": rate_a - rate_b,
+        }
+
     def _determine_winner(
         self,
         statistical_tests: Dict[str, Dict[str, Any]],
         metrics: List[str],
         confidence_level: float,
+        minimum_effect_size: float = 0.0,
     ) -> Optional[str]:
         """Determine the winner based on statistical tests."""
         model_a_wins = 0
@@ -428,8 +502,11 @@ class ABTestRunner:
             if metric in statistical_tests:
                 test = statistical_tests[metric]
 
-                # Check if difference is significant
-                if test["is_significant"]:
+                # Check statistical and practical significance
+                if (
+                    test.get("is_significant")
+                    and abs(test.get("difference", 0.0)) >= minimum_effect_size
+                ):
                     # Check which model is better
                     if test["difference"] > 0:
                         model_a_wins += 1
@@ -444,11 +521,21 @@ class ABTestRunner:
         else:
             return None  # Tie or no significant differences
 
+    @staticmethod
+    def _critical_value(confidence_level: float, df: int) -> float:
+        """Compute two-sided Student-t (or normal) critical value for confidence_level."""
+        cl = min(max(float(confidence_level), 1e-6), 1.0 - 1e-6)
+        alpha_half = (1.0 + cl) / 2.0
+        if SCIPY_AVAILABLE and df >= 1:
+            return float(stats.t.ppf(alpha_half, df=df))
+        return float(statistics.NormalDist().inv_cdf(alpha_half))
+
     def _calculate_confidence_intervals(
         self,
         results_a: List[Dict[str, Any]],
         results_b: List[Dict[str, Any]],
         metrics: List[str],
+        confidence_level: float = 0.95,
     ) -> Dict[str, Tuple[float, float]]:
         """Calculate confidence intervals for the difference in metrics."""
         intervals = {}
@@ -475,13 +562,16 @@ class ABTestRunner:
                 # Calculate difference for each pair
                 differences = [a - b for a, b in zip(values_a, values_b)]
 
-                # Calculate confidence interval
+                # Calculate paired confidence interval using exact critical value
                 mean_diff = statistics.mean(differences)
-                std_diff = statistics.stdev(differences) if len(differences) > 1 else 0
+                std_diff = statistics.stdev(differences) if len(differences) > 1 else 0.0
                 n = len(differences)
 
-                # 95% confidence interval
-                margin = 1.96 * (std_diff / math.sqrt(n)) if n > 0 else 0
+                if n > 1 and std_diff > 0.0:
+                    critical = self._critical_value(confidence_level, df=n - 1)
+                    margin = critical * (std_diff / math.sqrt(n))
+                else:
+                    margin = 0.0
 
                 intervals[f"{metric}_difference"] = (
                     mean_diff - margin,

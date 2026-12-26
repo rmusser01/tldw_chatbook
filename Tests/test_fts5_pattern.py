@@ -53,16 +53,23 @@ def test_character_cards_pattern():
         conn.commit()
         print("Insert successful")
 
-        # Update
-        try:
-            conn.execute(
-                "UPDATE test_table SET name = ?, description = ? WHERE id = ?",
-                ("Updated", "New Desc", 1),
-            )
-            conn.commit()
-            print("Update successful!")
-        except sqlite3.DatabaseError as e:
-            print(f"Update failed: {e}")
+        # Update via the delete+insert external-content FTS5 trigger must succeed
+        conn.execute(
+            "UPDATE test_table SET name = ?, description = ? WHERE id = ?",
+            ("Updated", "New Desc", 1),
+        )
+        conn.commit()
+
+        updated_hits = conn.execute(
+            "SELECT rowid FROM test_fts WHERE test_fts MATCH ?",
+            ("Updated",),
+        ).fetchall()
+        stale_hits = conn.execute(
+            "SELECT rowid FROM test_fts WHERE test_fts MATCH ?",
+            ("Original",),
+        ).fetchall()
+        assert updated_hits == [(1,)]
+        assert stale_hits == []
 
         conn.close()
 

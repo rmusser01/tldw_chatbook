@@ -1051,7 +1051,7 @@ class EvaluationOrchestrator:
             name=task_config.name,
             description=task_config.description,
             task_type=task_config.task_type,
-            config_format="template",
+            config_format="custom",
             config_data=task_config.__dict__,
         )
 
