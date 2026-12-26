@@ -204,9 +204,9 @@ def test_missing_optional_asr_has_project_guidance_before_model_start(
 
 def test_live_runner_uses_central_path_validation_before_reading(tmp_path):
     runner, args = live_args(tmp_path)
-    invalid = tmp_path / "bad;model.pth"
-    invalid.write_bytes(args.model.read_bytes())
-    args.model = invalid
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    args.model = tmp_path / "a" / "b" / ".." / ".." / args.model.name
+    assert args.model.is_file()
     with pytest.raises(ValueError, match="dangerous"):
         runner.validate_args(args)
     assert not args.output.exists()

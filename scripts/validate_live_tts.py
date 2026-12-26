@@ -373,6 +373,58 @@ def observe_pytorch_native(
     )
 
 
+def observe_sinks(current: list, lock: Any) -> AbstractContextManager:
+    """Record the events of every sink the app builds, and pass them on.
+
+    Args:
+        current: One-item list holding the running phase's record.
+        lock: Lock guarding that record against the audio threads.
+
+    Returns:
+        A context manager that observes the app's sinks while it is entered.
+
+    Raises:
+        AttributeError: The app no longer builds its sink where this looks."""
+    from tldw_chatbook.TTS import audio_output_runs
+
+    original = audio_output_runs.StreamingPcmSink
+
+    def sink(*positional, **keywords):
+        row = current[0]
+        callback = keywords["on_event"]
+
+        def event_observed(event):
+            with lock:
+                row["sink_events"].append(
+                    {"event": type(event).__name__, "at": time.monotonic()}
+                )
+            return callback(event)
+
+        keywords["on_event"] = event_observed
+        return original(*positional, **keywords)
+
+    return patch.object(audio_output_runs, "StreamingPcmSink", sink)
+
+
+def handler_resources(handler: Any) -> dict:
+    """Count the work and outputs the Console speech handler still holds.
+
+    Args:
+        handler: The app's speech handler.
+
+    Returns:
+        Counts that are all zero once the handler has nothing left to join."""
+    return {
+        "generation_owner": int(handler._console_generation_owner is not None),
+        "speech_outputs": len(handler._speech_outputs),
+        "active_tasks": sum(not task.done() for task in handler._active_tasks),
+        "retained_io": sum(not task.done() for task in handler._retained_tts_io_tasks),
+        "retained_cleanup": sum(
+            not task.done() for task in handler._retained_tts_cleanup_tasks
+        ),
+    }
+
+
 def validate_cancellation(row: dict) -> None:
     """Require Stop to overlap native work and settlement to follow its exit.
 
@@ -764,7 +816,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         STTSEventHandler,
         STTSPlaygroundGenerateEvent,
     )
-    from tldw_chatbook.Event_Handlers.TTS_Events import tts_events as events_module
     from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import (
         TTSCompleteEvent,
         TTSEventHandler,
@@ -938,16 +989,7 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
     def resources():
         calls = [call for row in evidence["phases"] for call in row["native_calls"]]
         return {
-            "generation_owner": int(handler._console_generation_owner is not None),
-            "stream_owner": int(handler._active_stream_playback_owner is not None),
-            "file_owner": int(handler._active_file_playback_owner is not None),
-            "active_tasks": sum(not task.done() for task in handler._active_tasks),
-            "retained_io": sum(
-                not task.done() for task in handler._retained_tts_io_tasks
-            ),
-            "retained_cleanup": sum(
-                not task.done() for task in handler._retained_tts_cleanup_tasks
-            ),
+            **handler_resources(handler),
             "admitted_operations": len(service._admitted_operations),
             "responses": len(service._responses),
             "leases": service.registry._total_leases(),
@@ -1031,22 +1073,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
         }
         file_processes.append((process, row))
         return result
-
-    original_sink = events_module.StreamingPcmSink
-
-    def sink(*positional, **keywords):
-        row = current[0]
-        callback = keywords["on_event"]
-
-        def event_observed(event):
-            with lock:
-                row["sink_events"].append(
-                    {"event": type(event).__name__, "at": time.monotonic()}
-                )
-            return callback(event)
-
-        keywords["on_event"] = event_observed
-        return original_sink(*positional, **keywords)
 
     original_device = sd.OutputStream
 
@@ -1200,7 +1226,7 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
             patch.object(KokoroTTSBackend, "_initialize_pytorch", initialize_pytorch)
         )
         observers.enter_context(patch.object(player, "play", play))
-        observers.enter_context(patch.object(events_module, "StreamingPcmSink", sink))
+        observers.enter_context(observe_sinks(current, lock))
         observers.enter_context(patch.object(sd, "OutputStream", output_stream))
         if args.engine == "pytorch":
             import spacy
@@ -1421,12 +1447,6 @@ async def run_live(args: argparse.Namespace, evidence: dict) -> None:
                             "message": str(error),
                         }
                     )
-            if hasattr(host, "audio_player"):
-                await bounded(
-                    host.audio_player.cleanup(),
-                    "async player cleanup",
-                    args.cleanup_timeout,
-                )
             player.cleanup()
             reset_tts_service_binding(expected=service)
             evidence.update(
