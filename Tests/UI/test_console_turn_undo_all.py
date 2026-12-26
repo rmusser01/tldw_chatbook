@@ -12,7 +12,7 @@ from textual.widgets import Button, Static
 
 import tldw_chatbook.UI.Screens.chat_screen as chat_screen_module
 from Tests.agent_runs_owner import owned_agent_runs_db
-from tldw_chatbook.UI.Console_Modules import review_selection
+from tldw_chatbook.UI.Console_Modules import outputs_section, review_selection
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_change_review_screen import click_modal_button
 from Tests.UI.test_console_narrow_layout import _compositor_text
@@ -464,6 +464,8 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
         AgentRunsChangeReviewProvider, "preflight_revert", record_preflight
     )
     monkeypatch.setattr(AgentRunsChangeReviewProvider, "revert", record_revert)
+    refreshed: list = []
+    monkeypatch.setattr(outputs_section, "request_refresh", refreshed.append)
 
     app = _build_test_app()
     host = ConsoleHarness(app)
@@ -536,6 +538,7 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
             "Undo All restored after cancellation",
         )
         assert target.read_text() == "user edit after turn\n"
+        assert refreshed == []
 
         undo.press()
         await _wait_for(
@@ -556,6 +559,8 @@ async def test_mounted_turn_card_confirms_cancels_then_undoes_real_files_off_thr
         # Git can briefly remove the path while checking out the baseline.
         # Read the result once the worker has reported completion.
         assert target.read_text() == "before\n"
+        await _wait_for(pilot, lambda: refreshed, "Outputs told of the undo")
+        assert refreshed == [screen]
 
         assert len(card.query(".console-turn-file-row")) == 1
         assert card.query_one(".console-turn-file-review-btn", Button).disabled is False

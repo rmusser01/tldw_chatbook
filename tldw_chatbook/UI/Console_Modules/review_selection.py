@@ -561,18 +561,33 @@ async def run_console_turn_undo(
     current: Callable[[], bool],
     publish: Callable[[Any, Exception | None], None],
 ) -> None:
-    """Apply off-thread and accept the original result before native retirement."""
+    """Apply off-thread and accept the original result before native retirement.
+
+    Runs as a worker of the Console screen, whose open Outputs section reads again
+    if any file was restored.
+    """
+    from textual.worker import get_current_worker
+
+    from .outputs_section import request_refresh
+
+    screen = get_current_worker().node
+
+    def publish_and_refresh(outcomes: Any, error: Exception | None) -> None:
+        publish(outcomes, error)
+        if any(outcome.ok for outcome in outcomes or ()):
+            request_refresh(screen)
+
     try:
         if undo is not None:
             await undo.apply(
                 lambda: apply_console_turn_undo(provider, plan),
                 marshal=marshal,
                 current=current,
-                publish=publish,
+                publish=publish_and_refresh,
             )
         else:
             outcomes = await asyncio.to_thread(apply_console_turn_undo, provider, plan)
-            publish(outcomes, None)
+            publish_and_refresh(outcomes, None)
     except Exception as exc:  # noqa: BLE001 -- original feature outcome must reach its host
         publish(None, exc)
 

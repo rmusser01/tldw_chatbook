@@ -41,7 +41,7 @@ from tldw_chatbook.Chat.console_outputs import (
 from tldw_chatbook.Chat.console_rail_state import coerce_console_rail_preferences
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
-from tldw_chatbook.UI.Console_Modules import outputs_section, wiring
+from tldw_chatbook.UI.Console_Modules import outputs_section, review_selection, wiring
 from tldw_chatbook.UI.Console_Modules.view_workers import (
     capture_console_view_workers,
     drain_console_view_workers,
@@ -51,6 +51,7 @@ from tldw_chatbook.Widgets.Console.console_inspector_section import (
     VIEW_ALL_BUSY_LABEL,
     ConsoleInspectorSection,
 )
+from tldw_chatbook.Workspaces.change_revert import RevertOutcome
 from tldw_chatbook.Workspaces.change_review_finalization import (
     ChangeReviewFinalizationCoordinator,
     ChangeReviewPublicationSignal,
@@ -412,7 +413,7 @@ async def test_statuses_paint_whole_under_the_titles(tmp_path, reader, size):
     then = datetime(2025, 12, 22, 14, 2).astimezone()
     kinds = {
         "Chatbook": "saved",
-        "Files": "folder no longer linked",
+        "Files": "2 of 5 undone, with sub-agent overlap",
         "Image": "1 of 3 versions missing",
     }
     reader.answers[0] = OutputsSnapshot(
@@ -521,18 +522,14 @@ async def test_only_the_last_of_several_overlapping_reads_is_shown(tmp_path, rea
         section = await _open_section(console)
         await _landed(console, section)
         gates = [reader.hold(number) for number in (1, 2, 3)]
-        for number in (1, 2, 3):
-            await _press_refresh(console)
-            await _until(
-                console.pilot,
-                lambda n=number: len(reader.requests) == n + 1,
-                f"read {number}",
-            )
+        await _hold_two_reads(console, reader)
+        # Only two may hold a thread, so these wait, and only the last one runs.
+        for number in range(4, 7):
+            await _ask_for_read(console, section, number)
+        assert len(reader.requests) == 3 and reader.ended == [0]
 
-        # Each began although every earlier one still holds its thread.
-        assert reader.ended == [0]
         gates[0].set()
-        await _until(console.pilot, lambda: 1 in reader.ended, "read 1 ended")
+        await _until(console.pilot, lambda: len(reader.requests) == 4, "a free place")
         await _sync(console)
         assert _titles(section) == ["read 0"]
         assert section._view_all_busy
@@ -543,6 +540,78 @@ async def test_only_the_last_of_several_overlapping_reads_is_shown(tmp_path, rea
         gates[1].set()
         await _until(console.pilot, lambda: not _reading(console), "every read ended")
         assert _titles(section) == ["read 3"]
+        assert len(reader.requests) == 4
+
+
+async def _ask_for_read(console, section, count):
+    """Press Refresh and wait until the section has asked for that many reads."""
+    await _press_refresh(console)
+    await _until(
+        console.pilot,
+        lambda: outputs_section._reads(section).count == count,
+        f"request {count}",
+    )
+    await _sync(console)
+
+
+async def _hold_two_reads(console, reader):
+    """Start reads 1 and 2; the caller holds them, so both places are taken."""
+    for number in (1, 2):
+        await _press_refresh(console)
+        await _until(
+            console.pilot,
+            lambda n=number: len(reader.requests) == n + 1,
+            f"read {number}",
+        )
+
+
+async def test_a_waiting_read_whose_section_was_closed_never_starts(tmp_path, reader):
+    async with _console(tmp_path) as console:
+        section = await _open_section(console)
+        await _landed(console, section)
+        gates = [reader.hold(number) for number in (1, 2)]
+        await _hold_two_reads(console, reader)
+        await _ask_for_read(console, section, 4)
+        section.query_one(TOGGLE, Button).press()
+        await _until(console.pilot, lambda: not section._view_all_busy, "it dropped")
+
+        for gate in gates:
+            gate.set()
+        await _until(console.pilot, lambda: not _reading(console), "every read ended")
+        assert len(reader.requests) == 3
+
+
+@pytest.mark.parametrize("drained", [True, False])
+async def test_a_waiting_read_never_starts_once_quitting_has_begun(
+    tmp_path, reader, drained
+):
+    async with _console(tmp_path) as console:
+        section = await _open_section(console)
+        await _landed(console, section)
+        gates = [reader.hold(number) for number in (1, 2)]
+        await _hold_two_reads(console, reader)
+        await _ask_for_read(console, section, 4)
+        assert section._view_all_busy
+
+        console.screen._console_chat_tearing_down = True  # as the quit does first
+        drain = asyncio.create_task(
+            drain_console_view_workers(capture_console_view_workers(console.pilot.app))
+            if drained
+            else asyncio.sleep(0)
+        )
+        try:
+            for number, gate in enumerate(gates, 1):
+                if drained:
+                    await asyncio.wait({drain}, timeout=0.2)
+                    assert not drain.done(), f"quit went on during read {number}"
+                gate.set()
+        finally:
+            for gate in gates:
+                gate.set()
+            await drain
+        await _until(console.pilot, lambda: not _reading(console), "every read ended")
+        assert len(reader.requests) == 3
+        assert not section._view_all_busy
 
 
 async def test_quitting_waits_for_a_read_and_a_replaced_read_to_end(tmp_path, reader):
@@ -551,13 +620,7 @@ async def test_quitting_waits_for_a_read_and_a_replaced_read_to_end(tmp_path, re
         section = await _open_section(console)
         await _landed(console, section)
         gates = [reader.hold(number) for number in (1, 2)]
-        for number in (1, 2):
-            await _press_refresh(console)
-            await _until(
-                console.pilot,
-                lambda n=number: len(reader.requests) == n + 1,
-                f"read {number}",
-            )
+        await _hold_two_reads(console, reader)
 
         drain = asyncio.create_task(
             drain_console_view_workers(capture_console_view_workers(console.pilot.app))
@@ -818,6 +881,83 @@ async def test_a_refresh_that_fails_leaves_the_save_a_success(
         assert not section._view_all_busy
         assert not any("secret" in line for line in logged)
         notes.close_all_user_connections()
+
+
+@pytest.mark.parametrize("owned", [True, False], ids=["owned undo", "plain thread"])
+async def test_an_undo_reads_again_only_if_it_changed_a_file(
+    tmp_path, reader, monkeypatch, owned
+):
+    class Undo:
+        async def apply(self, callback, *, publish, **_kwargs):
+            publish(callback(), None)
+
+    results = []
+    monkeypatch.setattr(
+        review_selection, "apply_console_turn_undo", lambda *_args: results[-1]
+    )
+    async with _console(tmp_path) as console:
+        section = await _open_section(console)
+        await _reads(console, reader, section, 1)
+
+        async def undo(*outcomes):
+            results.append([RevertOutcome("a.txt", ok) for ok in outcomes])
+            published = []
+            await console.screen.run_worker(
+                review_selection.run_console_turn_undo(
+                    None,
+                    None,
+                    Undo() if owned else None,
+                    marshal=None,
+                    current=lambda: True,
+                    publish=lambda *result: published.append(result),
+                )
+            ).wait()
+            assert published == [(results[-1], None)]
+
+        await undo(False)
+        await _reads(console, reader, section, 1)
+        await undo(True, False)
+        await _reads(console, reader, section, 2)
+
+        def fail(*_args):
+            raise RuntimeError("broken")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(outputs_section, "_open_section", fail)
+            await undo(True)  # It publishes one success and nothing else.
+
+
+@pytest.mark.parametrize("broken", ["_current", "_run_history", "_publications"])
+async def test_a_sync_that_fails_is_shown_and_does_not_stop_the_console_sync(
+    tmp_path, reader, monkeypatch, broken
+):
+    async with _console(tmp_path) as console:
+        _add(console, ConsoleMessageRole.USER, "question")
+        section = await _open_section(console)
+        await _reads(console, reader, section, 1)
+        logged = []
+        sink = logger.add(logged.append, level="WARNING")
+
+        def fail(*_args):
+            raise RuntimeError("/private/secret title")
+
+        try:
+            with monkeypatch.context() as patch:
+                patch.setattr(outputs_section, broken, fail)
+                _add(console, ConsoleMessageRole.ASSISTANT, "answer")
+                await _sync(console, 5)
+                assert section.notice == "Outputs couldn't be read"
+                assert section.rows == () and not section._view_all_busy
+        finally:
+            logger.remove(sink)
+        mine = [line for line in logged if "Console outputs could not" in line]
+        assert len(mine) == 1 and "RuntimeError" in mine[0]
+        assert not any("secret" in line for line in logged)
+
+        # It recovers by itself.
+        await _sync(console, 1)
+        await _reads(console, reader, section, 2)
+        assert _titles(section) == ["read 1"]
 
 
 @pytest.mark.parametrize("temporary", [False, True])

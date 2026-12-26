@@ -7,7 +7,9 @@ that are still current. Nothing is read while the panel or the section is closed
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import asyncio
+from collections.abc import Callable, Sequence
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
@@ -32,6 +34,8 @@ if TYPE_CHECKING:
 
 _CLOSED = ConsoleInspectorSectionState(rows=(), summary="")
 _UNREADABLE = OutputsSnapshot(entries=(), failed=("Outputs",))
+#: A replaced read keeps its pool thread until it ends, however long that takes.
+_MAX_LIVE_READS = 2
 
 
 @dataclass(slots=True)
@@ -128,12 +132,15 @@ def sync(screen: Any) -> None:
     itself. While a reply runs, a change waits for its end unless the section has
     nothing to show yet. Newly recorded files wait for a read in progress.
 
+    Never raises: the rest of the Console's sync comes after it.
+
     Args:
         screen: The Console screen.
     """
-    section = _open_section(screen)
-    if section is None:
-        return
+    _guarded(screen, _sync_open)
+
+
+def _sync_open(screen: Any, section: ConsoleInspectorSection) -> None:
     current = _current(screen)
     if current is None:
         _forget(section)
@@ -160,12 +167,25 @@ def request_refresh(screen: Any) -> None:
     Args:
         screen: The Console screen.
     """
+    _guarded(screen, _read)
+
+
+def _guarded(screen: Any, step: Callable[[Any, ConsoleInspectorSection], None]) -> None:
+    """Run ``step`` if the section is open, and show a failure instead of raising."""
+    section = None
     try:
         section = _open_section(screen)
         if section is not None:
-            _read(screen, section)
-    except Exception as exc:  # noqa: BLE001 -- see above
-        _failed(exc)
+            step(screen, section)
+    except Exception as exc:  # noqa: BLE001 -- see the callers
+        failed = outputs_section_state(_UNREADABLE, now=_now())
+        if section is None or section.notice != failed.notice:
+            _failed(exc)  # Once: every sync may fail the same way.
+        if section is not None:
+            # The section may be what failed. Forgetting makes the next sync read.
+            with suppress(Exception):
+                _forget(section)
+                section.sync_state(failed)
 
 
 def handle_toggled(screen: Any, *, open: bool) -> None:
@@ -223,12 +243,12 @@ def _read(screen: Any, section: ConsoleInspectorSection) -> None:
         return
     store, session, key = current
     reads = _reads(section)
-    if reads.key is None or reads.key[0] != key[0]:
-        reads.shown = False
-        section.sync_state(outputs_section_state(None, now=_now()))
     running, history = _run_history(screen, session.id)
     # Before the capture, so files recorded during this read cause another.
     reads.publications = _publications(screen)
+    if reads.key is None or reads.key[0] != key[0]:
+        reads.shown = False
+        section.sync_state(outputs_section_state(None, now=_now()))
     reads.count += 1
     reads.key, reads.running = key, True
     # A running reply's own status stays unseen, so its end is noticed.
@@ -258,12 +278,28 @@ async def _read_and_show(
     from ...Chat.console_outputs_reader import read_outputs
     from .view_workers import owned_display_read
 
+    reads = _reads(section)
+    places = screen.__dict__.setdefault(
+        "_outputs_read_places", asyncio.Semaphore(_MAX_LIVE_READS)
+    )
     try:
-        # A cancelled read ends with its thread, so quit retires no owner under it.
-        # No one database: ``run_finite_local_worker`` retires what the read opens.
-        snapshot = await owned_display_read(
-            None, run_finite_local_worker, read_outputs, request, sources
-        )
+        # Starting a read cancels the one before it, so at most one waits here.
+        async with places:
+            if number != reads.count or getattr(
+                screen, "_console_chat_tearing_down", False
+            ):
+                raise asyncio.CancelledError  # Closed, or quitting, meanwhile.
+            # A cancelled read ends with its thread, so quit retires no owner under
+            # it. No one database: ``run_finite_local_worker`` retires what it opens.
+            snapshot = await owned_display_read(
+                None, run_finite_local_worker, read_outputs, request, sources
+            )
+    except asyncio.CancelledError:
+        if number == reads.count:  # Nothing replaced it, so it still says so.
+            reads.running = False
+            reads.key = key[:1]  # As in ``_show``: the next sync reads.
+            section.set_view_all_busy(False)
+        raise
     except Exception as exc:  # noqa: BLE001 -- shown to the user as a failed read
         snapshot = _failed(exc)
     _show(screen, section, number, key, snapshot)
