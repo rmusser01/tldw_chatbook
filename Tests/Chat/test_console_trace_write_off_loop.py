@@ -20,7 +20,6 @@ import pytest
 
 from Tests.Chat.console_controller_factory import bind_runtime_app
 from Tests.Chat.test_console_chat_start import _native_start_rig
-from Tests.Chat.test_console_durable_commit_offload import _hold_write_lock
 from Tests.Chat.test_console_first_send_atomicity import _until, _WriteLockHolder
 from Tests.Chat.test_console_queued_trace_failure import _console, _queue_revision
 from Tests.Chat.test_console_trace_first_send_atomicity import (
@@ -59,6 +58,11 @@ class _Turn:
     on_trace_write: Any = None
     trace_fails: bool = False
     trace_requests: list[Any] = field(default_factory=list)
+    #: When the write under test ended, and when another connection took the
+    #: write lock and let it go (monotonic seconds).
+    written: list[float] = field(default_factory=list)
+    locked: list[float] = field(default_factory=list)
+    released: list[float] = field(default_factory=list)
 
     @property
     def db(self) -> Any:
@@ -86,6 +90,36 @@ class _Turn:
             ).fetchone()
         return [row[0] for row in checkpoints], tuple(reply)
 
+    def recorded(self) -> list[tuple[str, str, str]]:
+        """Read each message's own record as (saved text, kind, its turn's text)."""
+        with sqlite3.connect(self.path) as fresh:
+            return fresh.execute(
+                "SELECT said.content, row.event_kind, opened.content "
+                "FROM message_trajectory_metadata AS row "
+                "JOIN messages AS said ON said.id = row.message_id "
+                "LEFT JOIN messages AS opened ON opened.id = row.turn_id "
+                "WHERE row.event_kind IN ('user', 'assistant') ORDER BY row.seq"
+            ).fetchall()
+
+    def last_asked(self) -> str:
+        """Return the ID of the last saved user message."""
+        with sqlite3.connect(self.path) as fresh:
+            return fresh.execute(
+                "SELECT id FROM messages WHERE role = 'user' "
+                "ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()[0]
+
+    def record_saved(self, message_id: str | None = None) -> bool:
+        """Whether a saved user message, by default the last, has its own record."""
+        with sqlite3.connect(self.path) as fresh:
+            return bool(
+                fresh.execute(
+                    "SELECT 1 FROM message_trajectory_metadata "
+                    "WHERE message_id = ? AND event_kind = 'user'",
+                    (message_id or self.last_asked(),),
+                ).fetchall()
+            )
+
 
 async def _turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str) -> _Turn:
     """Build a Capture-On turn of ``origin``, not yet sent."""
@@ -94,9 +128,9 @@ async def _turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str) ->
         controller, store, runs, _source, target, _chain, request = rig
         _force_capture_on(monkeypatch)
 
-        async def send() -> None:
-            await controller._chat_start.start(request)
-            await asyncio.gather(*controller._chat_start.tasks())
+        async def send() -> Any:
+            started = await controller._chat_start.start(request)
+            return started, await asyncio.gather(*controller._chat_start.tasks())
 
         turn = _Turn(controller, store, target.id, send, runs)
     else:
@@ -118,8 +152,8 @@ async def _turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str) ->
 
         monkeypatch.setattr(controller.prompt_history, "append", queue_once_accepted)
 
-        async def send() -> None:
-            await controller.run_prompt_chain("first", session_id="session-1")
+        async def send() -> Any:
+            return await controller.run_prompt_chain("first", session_id="session-1")
 
         turn = _Turn(controller, store, "session-1", send)
 
@@ -133,20 +167,20 @@ async def _turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str) ->
         if turn.trace_fails:
             raise TraceProvenancePersistenceError()
         turn.trace_requests.append(build(**kwargs))
+        turn.written.append(time.monotonic())
         return turn.trace_requests[-1]
 
     monkeypatch.setattr(controller, "_build_durable_trace_request", observed)
     return turn
 
 
-async def _longest_stall(turn: _Turn) -> tuple[float, float]:
-    """Send the turn; return the loop's longest stall under the lock and the send's time.
+async def _longest_stall_under_lock(turn: _Turn) -> float:
+    """Send the turn; return the loop's longest stall while the lock was held.
 
     Only time under the lock counts. The reply that follows loads its tokenizer
     and its modules on the loop, which takes over 0.5 s on a busy machine.
     """
     beats: list[float] = []
-    locked: list[float] = []
     stop = asyncio.Event()
 
     async def heartbeat() -> None:
@@ -157,41 +191,58 @@ async def _longest_stall(turn: _Turn) -> tuple[float, float]:
 
     monitor = asyncio.create_task(heartbeat())
     assert await _until(lambda: beats), "the heartbeat must run before the send"
-    original = turn.on_trace_write
-
-    def timed() -> None:
-        original()
-        locked.append(time.monotonic())
-
-    turn.on_trace_write = timed
-    started = time.monotonic()
+    turn.on_trace_write = lambda: _lock_the_database(turn)
     try:
-        await turn.send()
+        result = await turn.send()
+        # A slow machine can refuse the save itself: say so, not "too slow".
+        assert turn.locked, (
+            f"the turn never reached its trace record: {result}, "
+            f"{turn.controller.run_state_for(turn.session_id)}"
+        )
+        assert await _until(lambda: turn.released)
     finally:
         stop.set()
         await monitor
-    elapsed = time.monotonic() - started
-    assert locked, "the turn never reached its trace record"
-    released = locked[0] + _HOLD_SECONDS
-    stall = max(
-        min(end, released) - max(start, locked[0])
+    assert turn.written, "the write under test never ran"
+    assert turn.written[-1] >= turn.released[0], "the write never met the held lock"
+    return max(
+        min(end, turn.released[0]) - max(start, turn.locked[0])
         for start, end in zip(beats, beats[1:], strict=False)
     )
-    return stall, elapsed
 
 
-def _lock_the_database(turn: _Turn, holders: list[threading.Thread]) -> None:
-    """Take the write lock from another connection for ``_HOLD_SECONDS``."""
+def _lock_the_database(turn: _Turn) -> None:
+    """Hold the write lock from another connection for ``_HOLD_SECONDS``."""
     acquired = threading.Event()
-    holders.append(
-        threading.Thread(
-            target=_hold_write_lock,
-            args=(str(turn.path), _HOLD_SECONDS, acquired),
-            daemon=True,
-        )
-    )
-    holders[-1].start()
+
+    def hold() -> None:
+        connection = sqlite3.connect(turn.path, timeout=5)
+        try:
+            connection.execute("BEGIN IMMEDIATE")
+            turn.locked.append(time.monotonic())
+            acquired.set()
+            time.sleep(_HOLD_SECONDS)
+            turn.released.append(time.monotonic())  # Before a waiter can go on.
+            connection.commit()
+        finally:
+            connection.close()
+
+    threading.Thread(target=hold, daemon=True).start()
     assert acquired.wait(timeout=5)
+
+
+def _refuse_the_close_once(turn: _Turn, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail the first write that closes a failed turn, as a busy database does."""
+    repository = type(turn.store.persistence.console_dispatch_repository)
+    settle, refused = repository.settle_with_assistant, []
+
+    def refuse_once(owner: Any, settlement: Any) -> Any:
+        if settlement.terminal_state == "failed" and not refused:
+            refused.append(True)
+            raise RuntimeError("database is locked")
+        return settle(owner, settlement)
+
+    monkeypatch.setattr(repository, "settle_with_assistant", refuse_once)
 
 
 async def _finish(turn: _Turn) -> None:
@@ -205,12 +256,9 @@ async def test_the_loop_keeps_running_while_the_trace_record_waits_for_the_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
 ) -> None:
     turn = await _turn(tmp_path, monkeypatch, origin)
-    holders: list[threading.Thread] = []
-    turn.on_trace_write = lambda: _lock_the_database(turn, holders)
     try:
-        stall, elapsed = await _longest_stall(turn)
+        stall = await _longest_stall_under_lock(turn)
 
-        assert elapsed >= _HOLD_SECONDS * 0.9, "the write never met the held lock"
         assert stall < 0.5, f"the event loop stood still for {stall:.2f}s"
         assert turn.trace_requests and turn.trace_requests[0] is not None
         assert turn.saved()[0] == []
@@ -229,26 +277,124 @@ async def test_the_loop_keeps_running_while_an_unrecorded_turn_is_closed(
 ) -> None:
     turn = await _turn(tmp_path, monkeypatch, origin)
     turn.trace_fails = True
-    holders: list[threading.Thread] = []
-    turn.on_trace_write = lambda: _lock_the_database(turn, holders)
-    try:
-        stall, elapsed = await _longest_stall(turn)
+    store, loop_thread = turn.store, threading.get_ident()
+    settle, write_rows = store.settle_accepted_durable_turn, store.write_trajectory_rows
+    recorded_on: dict[str, int] = {}
 
-        assert elapsed >= _HOLD_SECONDS * 0.9, "the close never met the held lock"
+    def timed_settle(*args: Any, **kwargs: Any) -> bool:
+        try:
+            return settle(*args, **kwargs)
+        finally:
+            turn.written.append(time.monotonic())
+
+    def observed_rows(rows: Any) -> bool:
+        recorded_on.update({row.message_id: threading.get_ident() for row in rows})
+        return write_rows(rows)
+
+    monkeypatch.setattr(store, "settle_accepted_durable_turn", timed_settle)
+    monkeypatch.setattr(store, "write_trajectory_rows", observed_rows)
+    try:
+        stall = await _longest_stall_under_lock(turn)
+
         assert stall < 0.5, f"the event loop stood still for {stall:.2f}s"
         assert turn.saved() == (
             [],
             ("failed", "Accepted turn failed before provider dispatch."),
         )
-        user = turn.store.messages_for_session(turn.session_id)[-2]
-        assert (
-            turn.db.get_connection()
-            .execute(
-                "SELECT event_kind FROM message_trajectory_metadata WHERE message_id = ?",
-                (user.persisted_message_id,),
-            )
-            .fetchall()
-        ), "the message's own trajectory record was dropped"
+        # The message's own record needs the lock too, once the turn is closed.
+        assert await _until(turn.record_saved), "the message's own record was dropped"
+        assert recorded_on[turn.last_asked()] != loop_thread
+    finally:
+        await _finish(turn)
+
+
+@pytest.mark.parametrize("origin", ["queued", "agent"])
+async def test_a_closed_turn_does_not_keep_its_chat_waiting_for_its_own_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    """The record is best effort and can wait for the lock ten times over."""
+    turn = await _turn(tmp_path, monkeypatch, origin)
+    turn.trace_fails = True
+    controller, store, session_id = turn.controller, turn.store, turn.session_id
+    loop_thread, write_rows = threading.get_ident(), store.write_trajectory_rows
+    waiting, release = threading.Event(), threading.Event()
+
+    def held_off_the_loop(rows: Any) -> bool:
+        if threading.get_ident() != loop_thread:
+            waiting.set()
+            release.wait(timeout=20)
+        return write_rows(rows)
+
+    monkeypatch.setattr(store, "write_trajectory_rows", held_off_the_loop)
+    try:
+        await asyncio.wait_for(turn.send(), 20)
+        assert await _until(waiting.is_set)
+        failed = turn.last_asked()
+        assert controller.run_state_for(session_id).status is ConsoleRunStatus.FAILED
+        assert controller._ordinary_native_commits == {}
+
+        following = await asyncio.wait_for(
+            controller.run_prompt_chain("next", session_id=session_id), 20
+        )
+
+        assert following.accepted is True, following.visible_copy
+        assert turn.record_saved(failed) is False
+        assert controller._maintenance_background, "a backup would not wait for it"
+        release.set()
+        assert await _until(lambda: turn.record_saved(failed))
+    finally:
+        release.set()
+        await _finish(turn)
+
+
+async def test_an_agent_start_that_gets_no_owner_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its continuation is kept only once something owns the turn's end."""
+    turn = await _turn(tmp_path, monkeypatch, "agent")
+    refused: list[bool] = []
+
+    def refuse(*_args: Any) -> None:
+        refused.append(True)
+        raise RuntimeError("Durable native commit owner changed.")
+
+    monkeypatch.setattr(turn.controller, "_register_ordinary_native_commit", refuse)
+    try:
+        await turn.send()
+
+        assert refused
+        assert turn.controller._durable_postcommit_continuations == {}
+    finally:
+        await _finish(turn)
+
+
+async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its message must open the turn even though the turn could not be closed."""
+    turn = await _turn(tmp_path, monkeypatch, "queued")
+    turn.trace_fails = True
+    controller, store, session_id = turn.controller, turn.store, turn.session_id
+    _refuse_the_close_once(turn, monkeypatch)
+    try:
+        await turn.send()
+        assert store.dispatch_recovery_for_presentation(session_id) is not None
+        assert controller.run_state_for(session_id).status is ConsoleRunStatus.BLOCKED
+
+        retried = await controller.retry_dispatch_recovery(session_id)
+
+        assert retried.accepted is True, retried.visible_copy
+        # The scripted provider skips the finish that writes a reply's record.
+        store.record_trajectory_timing(
+            store.messages_for_session(session_id)[-1].id,
+            completed_at=time.time(),
+            flush=True,
+        )
+        assert await _until(turn.record_saved), "the message's own record was dropped"
+        assert sorted(turn.recorded()[-2:]) == [
+            ("reply", "assistant", "second"),
+            ("second", "user", "second"),
+        ]
     finally:
         await _finish(turn)
 
@@ -347,6 +493,8 @@ async def test_a_turn_ended_during_either_write_is_closed_or_offered_once(
             )
         assert controller._ordinary_native_commits == {}
         assert controller._durable_postcommit_continuations == {}
+        if write == "closing":
+            assert await _until(turn.record_saved), "the message's record was dropped"
         if action in {"stop", "cancel"}:
             assert store.dispatch_recovery_for_presentation(session_id) is None
             assert store.preparation_for_session(session_id) is None
@@ -362,7 +510,7 @@ async def test_a_turn_ended_during_either_write_is_closed_or_offered_once(
             turn.owned_runs.close()
 
 
-@pytest.mark.parametrize("action", ["stop", "cancel"])
+@pytest.mark.parametrize("action", ["stop", "signal", "cancel"])
 @pytest.mark.parametrize("origin", ["manual", "queued", "agent"])
 async def test_an_ended_turn_whose_trace_record_then_fails_shows_no_card(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, action: str
@@ -384,6 +532,9 @@ async def test_an_ended_turn_whose_trace_record_then_fails_shows_no_card(
         assert await _until(writing.is_set)
         if action == "stop":
             assert controller.stop_active_run() is True
+            reply = ("stopped", "Response stopped.")
+        elif action == "signal":  # Noted on the turn's owner, its task left alone.
+            controller.signal_stop(session_id=session_id)
             reply = ("stopped", "Response stopped.")
         else:
             start = controller._chat_start._active.get(session_id)

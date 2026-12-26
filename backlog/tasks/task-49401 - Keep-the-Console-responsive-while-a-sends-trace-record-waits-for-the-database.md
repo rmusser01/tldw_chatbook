@@ -42,15 +42,24 @@ A send's trace record, and the closing of a queued or agent-started turn whose r
 **Approach**
 - Both writes go through `_run_owned_native_call`, like the save before them. The save's owner stays registered until they end, so Stop, close, quit and a cancelled caller wait for one outcome and nothing settles the turn twice. Agent starts now register that owner after their save.
 - Stop, close, quit or a cancelled caller wins over a trace record that then fails: the turn ends as stopped or failed, without a Retry card.
-- If the store or chat is replaced during a write, the old turn's end stays in its own store.
+- If the store is replaced during a write, the old turn's end stays in its own store. A chat replaced inside the same store is not handled: only `ConsoleChatStore.restore_state` does that, and the app never calls it.
 - `close_turn_failed_before_publication` now holds the whole closing path that was in the controller, whose size row drops to 28,933.
-- The user message's trajectory record is written after the turn is closed. If the database refuses to close the turn, that record is not written: it would wait on the same lock five more times before the recovery card could appear.
+- The user message's own trajectory record is written in the background once the turn's end has been published, because it can wait for the lock ten times over. A backup waits for it, and a quit gives it the usual grace. It is written whether or not the turn could be closed, so a reply retried from the recovery card is recorded in its own turn.
 
 **How turns end** (`Tests/Chat/test_console_trace_write_off_loop.py`)
 - Every combination of Stop, cancel, close and quit during either write closes the turn exactly once, except one: quitting while a queued turn's record is being written leaves it open, and the reopened chat offers it for recovery.
 - Stop during the closing write saves the reply as failed, not stopped, because the turn had already failed.
 - A turn still being written is never offered for recovery, also when its chat is opened again or Regenerate or Edit & resend is tried.
 - Releasing the owner early, or forgetting a cancelled caller, makes these tests fail.
+
+**Second review** (Opus, on 6dc4661893): one important and nine minor findings, all answered.
+- Important, caused by this change: after a refused close, a retried reply was recorded under the previous message's turn and the user's message had no record.
+- The chat waited for the user message's own record before showing how the turn ended.
+- A stop noted only on the turn's owner (`signal_stop`) did not count while its record was being written, so the turn showed a Retry card or ended as failed.
+- An agent start stored its continuation before it had an owner. The other findings were test strength, docstrings and the user guide.
+- Seven new test cases cover these and fail on 6dc4661893. The record's thread is now checked too: writing it on the loop fails the closing tests.
+
+**Not fixed here, same on the base:** Stop on an agent start between its save and its owner's registration leaves the turn open with no recovery offered, and the chat refuses the next send until the app restarts.
 
 **Cost:** each send with capture on opens one more database connection on the worker, about 60 ms on a heavily loaded machine.
 

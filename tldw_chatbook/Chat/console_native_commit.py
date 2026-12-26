@@ -25,6 +25,7 @@ if TYPE_CHECKING:
         ConsoleDurableTurnCommit,
     )
     from .console_dispatch_checkpoint import ConsoleDurableTurnAcceptance
+    from tldw_chatbook.DB.ChaChaNotes_DB import TrajectoryRowWrite
 
 
 @dataclass(frozen=True, slots=True)
@@ -493,8 +494,13 @@ def _controller_ordinary_native_commit_current(self, owner):
     )
 
 
-def _controller_retain_original_native_commit_recovery(self, owner, commit=None):
-    """Keep actual original acceptance without touching successor state."""
+def _controller_retain_original_native_commit_recovery(
+    self, owner, commit=None, *, record_trajectory: bool = True
+):
+    """Keep actual original acceptance without touching successor state.
+
+    ``record_trajectory`` is as for ``publish_durable_turn_owners``.
+    """
     from . import console_chat_controller as _source_controller
     preparation_id = owner.acceptance.preparation_id
     store = owner.store
@@ -510,7 +516,9 @@ def _controller_retain_original_native_commit_recovery(self, owner, commit=None)
     ):
         try:
             store.publish_durable_turn_identity(owner.session.id, commit)
-            store.publish_durable_recovery_owner(owner.session.id, commit)
+            store.publish_durable_recovery_owner(
+                owner.session.id, commit, record_trajectory=record_trajectory
+            )
         except Exception as error:  # noqa: BLE001 - preserve accepted durable recovery and report only the exception type.
             _source_controller.logger.warning(
                 "Original saved turn retained (exception_type={})",
@@ -629,16 +637,78 @@ async def _build_trace_request_owned(
         ),
         build_on_original_store,
     )
-    owner.caller_cancelled |= cancelled
+    owner.caller_cancelled |= cancelled or owner.explicit_stop
     if error is not None:
         raise error
     return request
 
 
+def _user_message_rows(
+    store: ConsoleChatStore, commit: ConsoleDurableTurnCommit
+) -> list[TrajectoryRowWrite]:
+    """Take the saved message's own trajectory rows; memory only, never raises.
+
+    Taking them also opens the turn, which the reply's record later joins, and
+    marks them written, so nothing writes them again while they wait.
+    """
+    from loguru import logger
+
+    try:
+        rows = store.trajectory_rows_for_message(
+            store._message_or_raise(commit.user_message_id)
+        )
+        if rows:
+            store._trajectory_written_ids.add(commit.user_message_id)
+        return rows
+    except Exception as error:  # noqa: BLE001 - an observation never fails its turn.
+        logger.warning(
+            "Saved message not recorded (exception_type={})", type(error).__name__
+        )
+        return []
+
+
+async def _save_user_message_rows(
+    controller: ConsoleChatController,
+    owner: _OrdinaryNativeCommitOwner,
+    rows: list[TrajectoryRowWrite],
+) -> None:
+    """Write a turn's own trajectory rows once its end has been published.
+
+    Best effort. The writer can wait for the lock ten times over, so the chat
+    never waits for it: it runs in the background, where a backup waits for it
+    and a quit gives it the usual grace.
+    """
+    from loguru import logger
+
+    if not rows:
+        return
+
+    async def save() -> None:
+        _, error, _ = await _run_owned_native_call(
+            _ConsoleNativeBinding(
+                owner.store, owner.acceptance, owner.persistence, owner.database
+            ),
+            lambda: owner.store.write_trajectory_rows(rows),
+        )
+        if error is not None:
+            logger.warning(
+                "Saved message not recorded (exception_type={})", type(error).__name__
+            )
+
+    if controller._shutdown_requested.is_set():
+        await save()  # A quit no longer looks for new background work.
+    else:
+        controller._retain_maintenance_task(save())
+
+
 def _drop_replaced_continuation(
     controller: ConsoleChatController, preparation_id: str
 ) -> None:
-    """Forget a turn whose store or chat was replaced while it was being written.
+    """Forget a turn whose store was replaced while it was being written.
+
+    A chat replaced inside its own store is not handled: its turn would stay open
+    until the app restarts. Only ``ConsoleChatStore.restore_state`` does that, and
+    the app never calls it.
 
     A continuation left behind would hold the reply's dispatch lock, so another
     window could never offer the turn for recovery. The original store keeps its
@@ -667,7 +737,8 @@ async def close_turn_failed_before_publication(
 
     Args:
         controller: The controller that accepted the turn.
-        owner: The turn's save owner, still registered; released here.
+        owner: The turn's save owner, still registered; released here, or by the
+            caller if the store was replaced.
         continuation: The turn's frozen postcommit continuation, whose
             preparation is still COMMITTING.
 
@@ -742,6 +813,7 @@ async def close_turn_failed_before_publication(
                 session_id, commit.checkpoint, in_flight=False
             ),
         )
+    rows = _user_message_rows(store, commit)
     completion = await settle_accepted_durable_turn_owned(
         store,
         preparation_id,
@@ -751,7 +823,7 @@ async def close_turn_failed_before_publication(
         persistence=owner.persistence,
         database=owner.database,
     )
-    owner.caller_cancelled |= completion.caller_cancelled
+    owner.caller_cancelled |= completion.caller_cancelled or owner.explicit_stop
     if completion.error is not None:
         report("settlement", completion.error)
     settled = (
@@ -764,20 +836,6 @@ async def close_turn_failed_before_publication(
         terminal_state="failed",
         content=content,
     )
-    if settled:
-        # The message's own trajectory record retries through five lock waits, so
-        # a database that just refused the close is not made to delay its card.
-        _, error, cancelled = await _run_owned_native_call(
-            _ConsoleNativeBinding(
-                store, continuation.fingerprint, owner.persistence, owner.database
-            ),
-            lambda: store._write_trajectory_row_for_message(
-                store._message_or_raise(commit.user_message_id)
-            ),
-        )
-        owner.caller_cancelled |= cancelled
-        if error is not None:
-            report("trajectory", error)
     result = _source_controller.ConsoleSubmitResult(
         True,
         True,
@@ -798,11 +856,14 @@ async def close_turn_failed_before_publication(
         provider_started=False,
     )
     if not controller._ordinary_native_commit_current(owner):
-        # Never publish this turn's end into a store or chat that replaced its own.
+        # Never publish this turn's end into a store that replaced its own.
         _drop_replaced_continuation(controller, preparation_id)
-        if settled:
-            return result
-        return controller._retain_original_native_commit_recovery(owner, commit)
+        if not settled:
+            result = _controller_retain_original_native_commit_recovery(
+                controller, owner, commit, record_trajectory=False
+            )
+        await _save_user_message_rows(controller, owner, rows)
+        return result
     controller._release_ordinary_native_commit(owner)
     # A background chat's failure notice names this turn, not the one before it.
     controller._ordinary_outcome_ids[session_id] = f"turn:{preparation_id}"
@@ -825,6 +886,7 @@ async def close_turn_failed_before_publication(
             controller._release_retired_prepared_evidence(current)
             store.retire_durable_acceptance(preparation_id, continuation.fingerprint)
     store.release_durable_postcommit_activity(preparation_id)
+    await _save_user_message_rows(controller, owner, rows)
     return result
 
 
@@ -1381,6 +1443,10 @@ async def _controller_accept_durable_turn(
             hook_context=hook_context,
             hook_handoff=pending_prompt_handoff(),
         )
+        if native_owner is None:
+            # An agent's start is saved under its own owner. From here Stop, close,
+            # quit and a cancelled caller must find who ends its turn, as for a send.
+            native_owner = self._register_ordinary_native_commit(session, acceptance)
         with self.store.durable_preparation_lock:
             self.store.validate_durable_acceptance_fingerprint(fingerprint)
             existing = self._durable_postcommit_continuations.get(
@@ -1393,10 +1459,6 @@ async def _controller_accept_durable_turn(
             )
             if continuation.hook_handoff is not None:
                 continuation.hook_handoff.deferred = True
-        if native_owner is None:
-            # An agent's start is saved under its own owner. From here Stop, close,
-            # quit and a cancelled caller must find who ends its turn, as for a send.
-            native_owner = self._register_ordinary_native_commit(session, acceptance)
         trace_request = trace_error = None
         try:
             trace_request = await _build_trace_request_owned(
@@ -1424,7 +1486,13 @@ async def _controller_accept_durable_turn(
             trace_error = exc
         if not self._ordinary_native_commit_current(native_owner):
             _drop_replaced_continuation(self, preparation.preparation_id)
-            return self._retain_original_native_commit_recovery(native_owner, commit)
+            result = _controller_retain_original_native_commit_recovery(
+                self, native_owner, commit, record_trajectory=False
+            )
+            await _save_user_message_rows(
+                self, native_owner, _user_message_rows(native_owner.store, commit)
+            )
+            return result
         if trace_error is not None:
             if native_owner.caller_cancelled:
                 # Stop, close or quit wins over the lost record (TASK-33621.59): the
