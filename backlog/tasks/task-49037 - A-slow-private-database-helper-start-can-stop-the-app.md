@@ -69,5 +69,5 @@ Checked for the same gap (AC #3):
 
 Not changed: a button handler that writes on the UI thread (for example Clear on the sync bar) is not a worker or a page opening; TASK-32533's keep-alive handles it.
 
-Tests: `Tests/App/test_slow_private_database_helper.py`. The helper is really spawned and really times out for the start-up worker, the Schedules page, any worker and the scheduler. Both reported places failed with `HelperTimeoutError` before the change. `test_schedules_results_tab.py` and `test_schedules_unified_list.py` were already red on dev for lack of the `bootstrap_profile` mark; they carry it now.
+Tests: `Tests/App/test_slow_private_database_helper.py`. The helper is really spawned and really times out for the start-up worker, the Schedules page, any worker and the scheduler. Both reported places failed with `HelperTimeoutError` before the change. `test_schedules_results_tab.py` and `test_schedules_unified_list.py` were already red on dev for lack of the `bootstrap_profile` mark; they carry it now. CI also ran three out-of-date tests that fail on dev: two in `test_schedules_unified_list.py` (an overlay push that became a coroutine, a stub without `sync_target_owner_id`) and the renamed "Executable" label in `test_ux_batch7.py`. Only the tests changed.
 <!-- SECTION:NOTES:END -->

@@ -692,7 +692,7 @@ async def test_returning_to_the_screen_while_stale_refetches_definitions():
         workbench._definitions_stale = True
         calls_before_push = len(calls)
 
-        workbench._push_conflicts_overlay()
+        await workbench._push_conflicts_overlay()
         await pilot.pause()
         assert pilot.app.screen is not workbench
         assert len(calls) == calls_before_push, (
@@ -731,7 +731,7 @@ async def test_returning_to_the_screen_when_nothing_is_stale_refetches_nothing()
         assert workbench._definitions_stale is False
         calls_before_push = len(calls)
 
-        workbench._push_conflicts_overlay()
+        await workbench._push_conflicts_overlay()
         await pilot.pause()
         await pilot.press("escape")
         await pilot.pause()
@@ -1089,6 +1089,9 @@ class _PullService(MockSchedulingServiceMixin):
         self.sync_engine = SimpleNamespace(
             _run_phase=_run_phase, _pull_results=object()
         )
+
+    def sync_target_owner_id(self, owner_id=None) -> str:
+        return owner_id or self.owner_id
 
     async def list_tasks(self, owner_id=None, include_projections=True):
         return []
