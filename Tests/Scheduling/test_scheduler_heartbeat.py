@@ -229,6 +229,8 @@ async def test_emergency_stop_offload_failure_holds_dispatch(
         "the offload path failed and dispatch proceeded anyway -- the "
         "fail-safe must read a broken stop state as STOPPED"
     )
+    # The tick really ran: a refused admission also leaves ``pops`` empty.
+    assert read_heartbeat(tmp_path / "hb.json").held_by_emergency_stop is True
 
 
 @pytest.mark.asyncio

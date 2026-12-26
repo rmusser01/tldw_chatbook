@@ -11,11 +11,14 @@ still opens the reminder form directly. Redesign PR-2, Task 3 relabels it
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 from textual.widgets import Button
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.schedules_test_helpers import (
+    QUEUE_WAIT_TIMEOUT,
     MockSchedulingDB,
     MockSchedulingServiceMixin,
     wait_for_screen,
@@ -86,9 +89,11 @@ async def test_new_button_exists_and_opens_choice_chooser():
         pushed: list = []
         workbench.app.push_screen = lambda screen, callback=None: pushed.append(screen)
         button.press()
-        await pilot.pause()
+        async with asyncio.timeout(QUEUE_WAIT_TIMEOUT):
+            while not pushed:
+                await pilot.pause(0.01)
 
-        assert pushed and isinstance(pushed[0], NewTaskChoiceModal)
+        assert isinstance(pushed[0], NewTaskChoiceModal)
 
 
 @pytest.mark.asyncio
