@@ -69,7 +69,9 @@ Measured on a loaded Mac with 3,000 chats, one changing before each check: apply
 
 Verified on 2026-12-25 against dev 62681d74ca. The new controller, widget and real-SQLite tests fail on dev code and pass with the fix. In the running app (scratch profile, local fake model streaming a reply), a chat added while "lantern" was open closed the search on dev; with the fix the new chat joined the results, the next key extended the query, and Escape restored the list.
 
-Not clean on a loaded Mac, on dev as well as here: `test_console_character_context_geometry.py` (its pushed state is replaced by the next background check; all sizes pass with that check held off), `test_production_avatar_repaint_never_overwrites_identity_variants`, `test_start_keeps_exact_profile_through_picker_fetch` and `test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing` (run side by side, dev and this branch failed the same rounds).
+Not clean on a loaded Mac, on dev as well as here: `test_console_character_context_geometry.py` (its pushed state is replaced by the next background check; all sizes pass with that check held off), `test_start_keeps_exact_profile_through_picker_fetch` and `test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing` (run side by side, dev and this branch failed the same rounds).
+
+`test_production_avatar_repaint_never_overwrites_identity_variants` failed the same way, once in this PR's CI: it pushes a made-up scope, and a background check that lands before the assert rightly restores the real one. With that check forced it fails on dev, before the reload fix and after it; with it held off it passes on all three. The test now holds the check.
 
 Left alone: the box is still rebuilt on every render, so a caret in the middle of the text moves to the end.
 <!-- SECTION:NOTES:END -->

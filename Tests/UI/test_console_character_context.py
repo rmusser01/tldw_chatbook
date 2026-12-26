@@ -646,7 +646,10 @@ async def test_identity_line_uses_only_owner_current_and_exact_open_state(
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
-async def test_production_avatar_repaint_never_overwrites_identity_variants() -> None:
+async def test_production_avatar_repaint_never_overwrites_identity_variants(
+    monkeypatch,
+) -> None:
+    from tldw_chatbook.UI.Console_Modules import wiring
 
     variants = (
         (None, "", "No current character · Local · No open chat"),
@@ -662,6 +665,14 @@ async def test_production_avatar_repaint_never_overwrites_identity_variants() ->
             from Tests.UI.test_console_left_rail import _click_rail_toggle
 
             await _click_rail_toggle(pilot, "character")
+        # A background check would rightly replace each pushed scope with the
+        # Console's real one: hold new checks and let a running one finish.
+        monkeypatch.setattr(
+            wiring, "request_console_character_context_refresh", lambda *_a, **_k: None
+        )
+        for worker in list(screen.workers):
+            if worker.group == "console-character-context-refresh":
+                await worker.wait()
         for current, open_id, expected in variants:
             character_id = None if current is None else current[0]
             character_label = "" if current is None else current[1]
