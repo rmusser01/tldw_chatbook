@@ -152,7 +152,7 @@ Each line names the input most likely to hurt a user, and the test that pins it 
 1. **A second "Add folder" on a folder workspace** must end folder mode: no read lift, no folder tool set. Pinned by Task 1, `test_adding_a_second_folder_makes_the_workspace_ordinary`.
 2. **Trusting provider A must not cover provider B.** That includes a fallback candidate and a sub-agent `override_provider`. Pinned by Task 3, `test_fallback_to_an_untrusted_provider_is_refused_with_a_reason` and `test_subagent_override_to_untrusted_provider_is_refused`. The inverse also holds: a child routed to an already-trusted provider is admitted (`test_subagent_to_a_trusted_second_provider_is_admitted`, which builds both keys from real `ConsoleProviderResolution` objects so a `base_url` mismatch fails the test).
 3. **A folder that was deleted or moved after trust** must refuse the send with a plain reason. It must not fall back to scratch silently. Pinned by Task 3, `test_missing_folder_refuses_the_send`.
-4. **`.env.example` and a `.key` Keynote file must stay visible**, while `.env`, `.env.production` and `id_ed25519` are hidden on every read path in every folder workspace, including files added later, nested repositories and runs on a local provider (Task 3, Step 4b). Pinned by Task 3, Step 4b (`Tests/Chat/test_console_folder_secret_hiding.py`).
+4. **`.env.example` and a `.key` Keynote file must stay visible**, while `.env`, `.env.production` and `id_ed25519` are hidden on every workspace-confined read path in every folder workspace, including files added later, nested repositories and runs on a local provider (Task 3, Step 4b). Pinned by Task 3, Step 4b (`Tests/Chat/test_console_folder_secret_hiding.py`).
 5. **An explicit per-tool Ask in Tools & MCP beats the read lift.** So does a Persona `require_confirmation` rule. Pinned by Task 4, `test_explicit_tool_ask_beats_folder_trust` and `test_persona_confirmation_still_floors_a_lifted_read`.
 
 ---
@@ -214,8 +214,8 @@ Task 1 (kind) ──┬── Task 2 (tool surface)   [Step 9 waits for TASK-478
     - `convertible: bool = False`
     - `message: str = ""`
   - `folder_workspace.find_or_create_folder_workspace(registry, path: str | Path) -> FolderOpenOutcome`
-  - `folder_workspace.convert_to_folder_workspace(registry, workspace_id: str) -> FolderOpenOutcome`
-  - `folder_workspace.is_folder_workspace(registry, workspace_id: str | None) -> bool`. It never raises; any failure means False.
+  - `folder_workspace.convert_to_folder_workspace(registry, workspace_id: str) -> FolderOpenOutcome`. It refuses unless the workspace is not Default and its local plus SSH folder bindings number exactly one, a local one (the trigger's own predicate). It sets the kind with `registry.db.set_workspace_kind(id, "folder")` and then calls `registry._bump_mutation_generation()`, as Research does (`research_source_sync.py:465`): the direct DB write bypasses the registry, and Console's caches (`UI/Console_Modules/workspace.py:410-480`, :4775-4830; `Chat/console_turn_context.py:129`; `tools_inspector_wiring.py:429`) and the secret-hiding listener (Task 3) revalidate only on that generation.
+  - `folder_workspace.is_folder_workspace(registry, workspace_id: str | None) -> bool`. True only for a `folder`-kind workspace with no SSH binding. It never raises; any failure means False.
   - `folder_workspace.folder_binding(registry, workspace_id: str) -> WorkspaceRuntimeBinding | None`. It returns the sole local-filesystem binding from `registry.list_folder_bindings`, or None.
   - `folder_send_preflight.run_folder_send_preflight(controller: Any, session_id: str | None) -> Awaitable[str | None]`. It returns refusal copy, or None to proceed.
 
@@ -300,6 +300,8 @@ def test_name_clash_falls_back_to_parent_then_number(...):
     # existing names "app", "app (work)" -> third "app" under work/ becomes "app 2"
 def test_home_and_root_are_refused_with_the_path_rule_message(...):  # status "refused", message from validator
 def test_convert_requires_exactly_one_folder_and_never_default(...):
+def test_convert_refuses_a_workspace_with_an_ssh_folder(...):  # "This workspace has an SSH folder."
+def test_convert_bumps_the_mutation_generation(...):  # Console caches see kind "folder" at once
 def test_convert_keeps_persona_defaults(...):  # assistant_defaults unchanged, kind folder
 def test_bind_failure_after_create_archives_the_half_made_workspace(monkeypatch, ...):
 ```
@@ -312,7 +314,7 @@ def test_bind_failure_after_create_archives_the_half_made_workspace(monkeypatch,
   1. Resolve with `validate_folder_binding_path(path)` (registry_service :490). Catch `WorkspaceRegistryServiceError` and return `refused` with its message.
   2. Scan `registry.list_workspaces(include_archived=True)` and each workspace's `registry.list_folder_bindings(id)`.
      - An exact locator match on a folder workspace gives `opened`, or `restore_offer` if it is archived.
-     - Overlap (equal, ancestor or descendant) with a non-archived named workspace gives `overlap`, with `convertible = (exact match and it has exactly one folder binding and it is not Default)`.
+     - Overlap (equal, ancestor or descendant) with a non-archived named workspace gives `overlap`, with `convertible = (exact match, its local plus SSH folder bindings number exactly one and that one is local, and it is not Default)`.
   3. Otherwise create the workspace:
      - `workspace_id, _ = next_local_workspace_identity(registry)` (registry_service :4210);
      - the name is the first free of `basename`, `f"{basename} ({parent.name})"`, `f"{basename} {n}"` for n ≥ 2, compared case-folded against every workspace name;
@@ -500,11 +502,13 @@ git commit -m "feat(console): folder chats get the fs tool set, scratch tools hi
 - Create: `tldw_chatbook/Chat/console_folder_trust.py`.
 - Create: `tldw_chatbook/Widgets/Console/folder_trust_modal.py`.
 - Modify: `tldw_chatbook/UI/Console_Modules/folder_send_preflight.py` (from Task 1), adding the trust step.
-- Modify: `tldw_chatbook/Utils/sensitive_paths.py`, the one place the rule lives, so the readers do not change, except the project-index query (below):
-  - `SECRET_FILE_NAMES`, a frozenset of exact names (Step 3), and `is_secret_file_name(name)`. Both fold names with the module's one rule, `_name_key` / `fold_path_part` (`sensitive_paths.py:963-967`), not `.casefold()`;
+- Modify: `tldw_chatbook/Utils/sensitive_paths.py`, the one place the rule lives, so the readers do not change:
+  - `SECRET_FILE_NAMES`, a frozenset of exact names (Step 3), and `is_secret_file_name(name)`. Both fold names with the module's one rule, `_name_key` / `fold_path_part` (`sensitive_paths.py:876-886`), not `.casefold()`;
   - two sets of resolved roots behind one lock, which readers consult as a union:
     - the published set, which `set_secret_hiding_roots(roots)` replaces whole;
-    - a run-scoped set for sub-agent worktrees, which `add_secret_hiding_root(root)` and `remove_secret_hiding_root(root)` change and publishing never touches;
+    - a run-scoped map from run id to worktree root, which `add_run_secret_hiding_root(run_id, root)` and `remove_run_secret_hiding_root(run_id)` change and publishing never touches;
+  - a stale mark: `mark_secret_hiding_roots_stale()` advances a counter that `secret_hiding_generation()` returns, and `set_secret_hiding_roots(roots, *, as_of)` clears the mark only when `as_of` is still the current value. While the mark is set, the name rule applies under **every** root, so a read between a change and its publish fails closed;
+  - `is_under_secret_hiding_root(path) -> bool`, for the worktree check;
   - `is_sensitive_path` also refuses a path whose folded name is in `SECRET_FILE_NAMES`, that is not an existing directory, and that lies under a hiding root. Edit it in place, not by wrapping it: `run_log.py:629-656` compares it with `_IS_SENSITIVE_PATH_ORIGINAL` and quietly stops sharing the context when they differ;
   - `sensitive_exclusions_under(root)` also emits `SensitiveExclusion("name", n)` for each secret name when `root` is under a hiding root or contains one. In the second case the names cover the whole outer root, which over-hides a named workspace that holds a folder workspace; that fails closed and is rare.
 - Why there. Every reader already goes through those two functions, whoever built it:
@@ -518,16 +522,18 @@ git commit -m "feat(console): folder chats get the fs tool set, scratch tools hi
   An SSH binding's worker gets only the user's exclusions (`_build_remote_request`, `workspace_tool_executor.py:948`), and the bundle's copy of the sets is always empty. So folder workspaces are local-only: an SSH binding turns one into an ordinary workspace (Task 1's trigger).
 
   An earlier draft threaded a flag through each reader and missed five. Exact names ride the existing `name` kind, so the wire validators (`workspace_tool_protocol.py:460-467`, `workspace_wire_decode.py:226-228`), the worker, the git tools and the index filters (`Workspace_Project_Index_DB.py:188-208`, :2008-2030) need no change.
-- Modify: `tldw_chatbook/Agents/local_tool_provider.py`, the `fs_search_index` floor `exclusions()` (:1205-1218): add `+ sensitive_exclusions_under(root)`. Today that floor holds only the user's ADR-174 exclusions, and the scan worker's `_allowed` (`project_index_scan_worker.py:93-99`) checks only its own copy of the sensitive names, so an index built before the folder was published (a converted workspace) would return `.env` text. The file has no headroom: raise its pin by exactly the lines added.
+- The project-index query needs no change. The run's `fs_search_index` merges the live fence's exclusions, which include `sensitive_exclusions_under(root)` (`Workspaces/project_index/service.py:1092-1095`; the fence is `registry_service.py:2858`), and filters candidates in SQL and again before each live read (`service.py:1184-1189`). Step 4b's `test_fs_search_index_hides_a_secret_indexed_before_conversion` pins it.
 - A child process starts with empty sets. Every reader that runs in a child today gets serialized exclusions from the parent, so it is covered; a future reader that resolves the context inside a child would not be. Step 4b pins today's readers.
 - Regenerate: `tldw_chatbook/Tools/remote_worker_bundle.py` with `Tools/build_remote_worker_bundle.py`. It vendors `sensitive_paths.py` verbatim, docstrings included; it has no headroom, and `Tests/Tools/test_remote_worker_bundle.py` checks it byte for byte. Keep the addition small and raise the bundle's pin by exactly the lines it grows. New top-level names must pass `_assert_no_top_level_collisions`.
-- Modify: `tldw_chatbook/Workspaces/folder_workspace.py` (from Task 1), adding `publish_secret_hiding_roots(registry)`. It lists every non-archived folder workspace's local folder binding and calls `set_secret_hiding_roots`, holding a module lock across the listing and the swap so two publishes cannot land out of order. If the listing fails, it logs and keeps the last set; the next change retries. `convert_to_folder_workspace` calls it explicitly, because `set_workspace_kind` is a `WorkspaceDB` call that bypasses the registry.
-- Modify: `tldw_chatbook/Workspaces/registry_service.py`: `attach_mutation_listener(listener)` beside `attach_change_review_consent_service` (:725), and one call to the listener at the end of `_bump_mutation_generation` (:721-723). Every committed record or binding change reaches that method after its transaction closes, whichever screen started it: binding save (:2963), binding removal (:3469) and restore from archive (:1102) included, from Settings ▸ Workspaces, Console, archive recovery or Research. The listener must not take `_BINDING_EXCLUSION_EDIT_LOCK`, and an error in it never reaches the caller. About +4 lines; with Task 1's +2, within the file's 8 lines of headroom.
-- Modify: `tldw_chatbook/app.py`, after `_wire_workspace_registry_services` (:1480): attach `publish_secret_hiding_roots` as the listener and publish once (+2 lines, 38 of headroom). Every run, Console or not, starts after this.
-- Modify: `tldw_chatbook/Agents/agent_service.py`, the worktree sub-agent (:4661-4673). When the source root is under a hiding root, call `add_secret_hiding_root(created.worktree_path)` at admission (:4674) and `remove_secret_hiding_root(...)` in `_retire_agent_worktree`, because the worktree (under app storage, `agent_worktree.py:139-148`) is a second copy of the same files. That is +2 lines, within its 9 lines of headroom.
+- Modify: `tldw_chatbook/Workspaces/folder_workspace.py` (from Task 1):
+  - `publish_secret_hiding_roots(registry)`. Take `as_of = secret_hiding_generation()`, list `registry.list_workspaces()`, keep the non-archived `workspace_kind == "folder"` ones, list each one's `registry.list_runtime_bindings(id)` filtered to `local-filesystem`, and call `set_secret_hiding_roots([Path(b.locator) for b in …], as_of=as_of)`. Locators are resolved when bound, so nothing here stats or resolves; `folder_binding` is not used because it stats each folder (`registry_service.py:233`). A module lock spans the listing and the swap. Any error is logged and the stale mark stays set.
+  - `secret_hiding_listener(registry) -> Callable[[], None]`, the callable attached to the registry. It runs on whatever thread mutated, including the event loop (`UI/Console_Modules/workspace.py:2174-2187`) and inside an open Research transaction (`research_chat_sync.py:666`), and the Default cleanup bumps from inside a listing (`registry_service.py:3583-3585`). So it does no I/O and never re-enters the registry: it calls `mark_secret_hiding_roots_stale()` and submits one `publish_secret_hiding_roots` to a single-worker background executor, dropping the submit when one is already queued.
+- Modify: `tldw_chatbook/Workspaces/registry_service.py`: a class attribute `_mutation_listener: Callable[[], None] | None = None`, `attach_mutation_listener(listener)` beside `attach_change_review_consent_service` (:725), and a two-line call at the end of `_bump_mutation_generation` (:721-723). Every committed record or binding change reaches that method after its transaction closes, whichever screen started it: binding save (:2963), binding removal (:3469) and restore from archive (:1102) included, from Settings ▸ Workspaces, Console, archive recovery or Research. Some Research bumps run inside an open transaction, and binding saves bump under `_BINDING_EXCLUSION_EDIT_LOCK` (:3286, :3337); the listener above is safe in both. About +7 lines, which with Task 1's +2 passes the file's 8 lines of headroom: raise its pin by the lines that do not fit, with a dated comment.
+- Modify: `tldw_chatbook/app.py`, after `_wire_workspace_registry_services` (:1480): attach `secret_hiding_listener(registry)` and call `publish_secret_hiding_roots(registry)` once (+2 lines, 38 of headroom). Every run, Console or not, starts after this.
+- Modify: `tldw_chatbook/Agents/agent_service.py`, the worktree sub-agent (:4661-4673). The worktree lives under app storage (`agent_worktree.py:139-148`) and is a second copy of the same files. When `is_under_secret_hiding_root(source.root)`, call `add_run_secret_hiding_root(child_run_id, created.worktree_path)` only after `admit_run_workspace_root` returns, because the `admit_failed` path never retires. Call `remove_run_secret_hiding_root(run_id)` in `_retire_agent_worktree`, keyed by run id because `self._agent_worktrees[handle_id]` can be lost (`agent_service.py:4697-4705`). That is about +3 lines, within its 9 lines of headroom.
 - Already refused, no change: `@` references validate with `allow_hidden=False` and then `is_sensitive_path` (`console_references.py:338-350`; the `@folder` listing's `visible()`, :251-258), so they refuse every secret name. Slice 1 has no way to hand the assistant a hidden file.
 - Writes are refused too: `resolve_workspace_path` refuses a sensitive path whatever the intent (`local_tool_impls.py:238-241`), so `fs_write`, `fs_edit`, `fs_patch` and `fs_mkdir` of `.env` fail in every folder workspace, and "create .env from .env.example" is the user's step.
-- Not covered: `shell_exec`, which is not workspace-confined (`raw_shell_tool_provider.py:47-51`). It is off until the user arms it, and an armed shell can read anything the user can; the trust prompt does not change that.
+- Not covered: `shell_exec`, which is not workspace-confined (`raw_shell_tool_provider.py:47-51`). It is off until the user arms it, and an armed shell can read anything the user can; the trust prompt does not change that. Nor the external MCP server, which runs as its own process (`python -m tldw_chatbook.MCP`, `MCP/server.py:1207`) and so has empty sets; external MCP clients never get folder modes (spec §9).
 - Modify: `Tests/conftest.py`, an autouse fixture that empties both sets after each test (xdist isolates worker processes, not the tests inside one).
 - Modify: `tldw_chatbook/Agents/fallback_chain.py`, adding `build_plain_fallback_runtime`.
 - Modify: `tldw_chatbook/Agents/agent_service.py`:
@@ -538,7 +544,7 @@ git commit -m "feat(console): folder chats get the fs tool set, scratch tools hi
 - Modify: `tldw_chatbook/Chat/console_agent_preparation.py:2374`. Pass `destination_refusal=folder_destination_refusal(...)`.
 - Modify ADRs:
   - `backlog/decisions/317-...md`, a second amendment covering trust as consent, no mid-run prompts and the refusals;
-  - `backlog/decisions/174-workspace-binding-exclusions.md`, a dated note that every folder workspace hides a fixed list of secret file names on every read path, through `is_sensitive_path` and `sensitive_exclusions_under` with the existing `name` kind, beside the user's exclusions and without writing any;
+  - `backlog/decisions/174-workspace-binding-exclusions.md`, a dated note that every folder workspace hides a fixed list of secret file names on every workspace-confined read path, through `is_sensitive_path` and `sensitive_exclusions_under` with the existing `name` kind, beside the user's exclusions and without writing any;
   - `backlog/decisions/110-cross-provider-fallback-and-history-projection.md`, a dated note that a plain-chain candidate the folder isn't trusted for is refused visibly.
 - Modify: `Docs/User_Guide/console/agent-runs-and-tools.md`, adding a "Folder trust" subsection.
 - Test:
@@ -555,9 +561,9 @@ git commit -m "feat(console): folder chats get the fs tool set, scratch tools hi
 - Produces in `console_project_consent`:
   - `dispatch_destination(resolution) -> tuple[str, str | None]`, which returns `(resolution.execution_key or resolution.provider, resolution.base_url or None)`. This is the one formula; the consent and trust paths both call it.
   - `remember_workspace_consent(registry, workspace_id: str, provider: str, endpoint: str | None) -> bool`. It returns True when the ack was written.
-- Produces in `Utils/sensitive_paths`: `SECRET_FILE_NAMES: frozenset[str]`, `is_secret_file_name(name: str) -> bool`, `set_secret_hiding_roots(roots: Iterable[Path]) -> None`, `add_secret_hiding_root(root: Path) -> None` and `remove_secret_hiding_root(root: Path) -> None`.
+- Produces in `Utils/sensitive_paths`: `SECRET_FILE_NAMES: frozenset[str]`, `is_secret_file_name(name: str) -> bool`, `set_secret_hiding_roots(roots: Iterable[Path], *, as_of: int) -> None`, `mark_secret_hiding_roots_stale() -> None`, `secret_hiding_generation() -> int`, `is_under_secret_hiding_root(path: Path) -> bool`, `add_run_secret_hiding_root(run_id: str, root: Path) -> None` and `remove_run_secret_hiding_root(run_id: str) -> None`.
 - Produces in `WorkspaceRegistryService`: `attach_mutation_listener(listener: Callable[[], None] | None) -> None`.
-- Produces in `Workspaces/folder_workspace`: `publish_secret_hiding_roots(registry) -> None`.
+- Produces in `Workspaces/folder_workspace`: `publish_secret_hiding_roots(registry) -> None` and `secret_hiding_listener(registry) -> Callable[[], None]`.
 - Produces in `console_folder_trust`:
   - `find_secret_files(root: Path, *, max_entries: int = 20_000) -> tuple[str, ...]`, returning binding-relative POSIX paths, sorted. It only feeds the prompt's "Hidden from the assistant" line; hiding itself is the rule in `Utils/sensitive_paths` (Files).
   - `root_instruction_files(root: Path) -> tuple[tuple[str, int], ...]`, returning `(name, bytes)` for `AGENTS.override.md` and `AGENTS.md` at the root.
@@ -630,7 +636,7 @@ def test_folder_workspace_consent_without_ack_cancels_instead_of_prompting(...):
   Run `ptest Tests/Chat/test_console_folder_trust.py Tests/Chat/test_console_agent_project_instructions.py`.
   Expected: PASS.
 
-- [ ] **Step 4b: Pin the rule on every read path, test first.** Write `Tests/Chat/test_console_folder_secret_hiding.py` against a real registry and a `tmp_path` folder workspace that is a git repository, with its root published by `publish_secret_hiding_roots`. Create `backend/.env`, `.env.production` and `.env.example` **after** publishing, so the tests cover files added later. Then:
+- [ ] **Step 4b: Pin the rule on every workspace-confined read path, test first.** Write `Tests/Chat/test_console_folder_secret_hiding.py` against a real registry and a `tmp_path` folder workspace that is a git repository, with its root published by `publish_secret_hiding_roots`. Create `backend/.env`, `.env.production` and `.env.example` **after** publishing, so the tests cover files added later. Then:
   - `test_fs_read_refuses_a_secret_added_later`: `.env` and `.env.production` refuse; `.env.example` reads.
   - `test_fs_list_and_fs_glob_leave_secret_names_out`.
   - `test_fs_grep_never_returns_secret_file_contents`: a token present only in `backend/.env` is not found.
@@ -645,6 +651,8 @@ def test_folder_workspace_consent_without_ack_cancels_instead_of_prompting(...):
   - `test_converted_workspace_with_an_earlier_remote_ack_hides`: convert a named workspace that already has a remote ack, then read.
   - `test_relinked_folder_is_hidden_without_a_send`: remove the binding and add another through the registry, with no Console send in between, then read.
   - `test_restored_folder_workspace_is_hidden_without_a_send`: archive, restore, read.
+  - `test_reads_between_a_change_and_its_publish_fail_closed`: mark stale, read a secret name under an unrelated root, expect a refusal; publish, expect the unrelated root readable.
+  - `test_listener_is_safe_inside_a_transaction_and_on_reentry`: fire it from inside `db.transaction()` and from inside a registry listing; it returns at once and the publish still lands.
   - `test_named_workspace_reads_are_unchanged`.
   - `test_remote_worker_bundle_matches_its_sources`: the existing `Tests/Tools/test_remote_worker_bundle.py`, run after regenerating.
 
@@ -839,7 +847,7 @@ def test_off_stays_off_and_edits_are_never_lifted(): ...  # "deny"/"off" unchang
   - **Help text:**
     - "Open a folder to build in; Chatbook sets up a workspace for it";
     - "Turn this chat's one-folder workspace into a folder for building".
-  - **Use this chat's folder.** `use_chat_folder_for_building` reads the active session's workspace and calls `convert_to_folder_workspace`. On refusal, it notifies the reason: "This workspace has more than one folder." or "The Default workspace can't be used for building.".
+  - **Use this chat's folder.** `use_chat_folder_for_building` reads the active session's workspace and calls `convert_to_folder_workspace`. On refusal, it notifies the reason: "This workspace has more than one folder.", "This workspace has an SSH folder." or "The Default workspace can't be used for building.".
 
 - [ ] **Step 8: Run the Task 4 suites, then the broader Console set.**
   Run `ptest Tests/UI/test_console_folder_open.py Tests/UI/test_command_palette_providers.py Tests/Agents/test_folder_trust_policy.py Tests/Chat/test_console_folder_read_lift.py`.
@@ -885,7 +893,7 @@ git commit -m "feat(console): reads without prompts in a trusted folder; palette
 | Leaving folder mode | Task 1, the Step 3 trigger |
 | Tool set; scratch tools hidden; promotion trimmed; minimum window | Task 2 (the window refusal is gated on TASK-47843) |
 | Trust keyed per folder + provider and merged with TASK-47859 | Task 3, Steps 3, 8 |
-| Secret files hidden on every read path in every folder workspace | Task 3, Steps 3 and 4b |
+| Secret files hidden on every workspace-confined read path in every folder workspace | Task 3, Steps 3 and 4b |
 | Fallback and sub-agent enforcement | Task 3, Steps 9-10 |
 | Git and size checks | Moved to slice 2 by correction 2 |
 | Reads without prompts and the new ADR | Task 4, Steps 1-5, 9 |
