@@ -10,15 +10,30 @@ from Tests.UI.test_library_shell import (
     _build_test_app,
     _seed_conversations,
     _two_conversations,
+    _wait_for_condition,
     _wait_for_library_shell,
+    _wait_for_selector,
 )
+from tldw_chatbook.Library.library_notes_state import LibraryNotesFocusIdentity
 from tldw_chatbook.Widgets.Library.library_rail import LibraryRail
+
+# CI runs an edited file alone, where building the app needs this profile.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _host() -> LibraryProductionCSSHarness:
     app = _build_test_app()
     _seed_conversations(app, _two_conversations())
     return LibraryProductionCSSHarness(app)
+
+
+def _focus_paints(host: LibraryProductionCSSHarness) -> bool:
+    assert isinstance(host.focused, Button)
+    try:
+        _assert_focus_paints(host, host.focused)
+    except AssertionError:
+        return False
+    return True
 
 
 def _assert_focus_paints(host: LibraryProductionCSSHarness, button: Button) -> None:
@@ -55,7 +70,9 @@ async def test_tab_reveals_create_above_the_docked_cue(theme: str) -> None:
         screen = host.screen
         await _wait_for_library_shell(screen, pilot)
         # Artifacts is the section immediately before Create in the rail.
-        screen.query_one("#library-row-artifacts-dreams", Button).focus()
+        # Without `focus()`'s own centring scroll, which would reveal Create too.
+        dreams = screen.query_one("#library-row-artifacts-dreams", Button)
+        screen.set_focus(dreams, scroll_visible=False)
         await pilot.pause()
         button = screen.query_one("#console-rail-section-toggle-library-create", Button)
         cue = screen.query_one("#library-rail-fold-cue")
@@ -123,11 +140,41 @@ async def test_all_section_toggles_paint_through_reverse_traversal_and_resize(
         await pilot.pause()
         for size in ((120, 45), (80, 24), (120, 45)):
             await pilot.resize_terminal(*size)
-            await pilot.pause()
-            await pilot.pause()
-            assert isinstance(host.focused, Button)
-            _assert_focus_paints(host, host.focused)
+            await _wait_for_condition(
+                pilot,
+                lambda: _focus_paints(host),
+                message=lambda: (
+                    f"{host.focused} never painted at {size}: {host.focused.region}"
+                ),
+            )
 
         rail = screen.query_one("#library-rail", LibraryRail)
         cue = screen.query_one("#library-rail-fold-cue")
         assert cue.display and rail.max_scroll_y > 0
+
+
+@pytest.mark.asyncio
+async def test_restoring_the_rails_offset_keeps_its_focused_toggle_in_view() -> None:
+    """After a resize Notes restores an older offset, which can hide the focus."""
+    host = _host()
+    async with host.run_test(size=(120, 45)) as pilot:
+        screen = host.screen
+        await _wait_for_library_shell(screen, pilot)
+        screen._set_library_rail_section("details", True)
+        toggle = "#console-rail-section-toggle-library-details-diagnostics"
+        (await _wait_for_selector(screen, pilot, toggle)).focus()
+        rail = screen.query_one("#library-rail", LibraryRail)
+        await _wait_for_condition(
+            pilot,
+            lambda: rail.scroll_y > 0 and _focus_paints(host),
+            message="The rail never scrolled to the toggle",
+        )
+        screen._notes_controller._restore_library_notes_scroll_offset(
+            LibraryNotesFocusIdentity("rail", "rail", None, "", scroll_offset=(0, 0))
+        )
+        assert rail.scroll_y == 0
+        for _ in range(5):  # Until the offset itself has been painted.
+            await pilot.pause()
+        await _wait_for_condition(
+            pilot, lambda: _focus_paints(host), message="The offset hid the toggle"
+        )

@@ -305,7 +305,6 @@ from ...Library.library_rag_state import (
     LIBRARY_SEARCH_HISTORY_ENTRY_MAX_CHARS,
     LIBRARY_SEARCH_HISTORY_LIMIT,
     LibraryRagPanelState,
-    library_rag_enter_label,
 )
 from ...Library.library_rail_state import (
     LIBRARY_RAIL_SECTION_IDS,
@@ -1100,7 +1099,7 @@ class LibraryScreen(BaseAppScreen):
             show=False,
             priority=True,
         ),
-        ("u", "library_rag_use_in_console", "Use Library context in Console"),
+        ("u", "library_rag_use_in_console", "Stage evidence in Console"),
         ("ctrl+n", "library_notes_new", "New note"),
         ("/", "library_notes_focus_filter", "Find notes"),
         # task-32607 AC#5 (critique #4 idea 10): two keys the list footer can
@@ -1359,7 +1358,7 @@ class LibraryScreen(BaseAppScreen):
     #: context-covered reserved key renders verbatim in the screen entry
     #: and drops from the global cluster (the task-2860 rule).
     LIBRARY_SHORTCUTS = (
-        ("u", "use Library context in Console"),
+        ("u", "stage evidence in Console"),
         ("enter", "select evidence"),
         ("o", "open evidence"),
         ("/", "focus search"),
@@ -1516,18 +1515,20 @@ class LibraryScreen(BaseAppScreen):
         ),
         WorkbenchPaneTarget(
             "library-canvas",
-            # task-3302 (MI-03): the hub's first action exists only on the
-            # landing, so the canvas pane target was landing-only and F6
-            # skipped the Ingest canvas entirely; the path field is the
-            # canvas target there (candidates are tried in order).
+            # task-3302 (MI-03): the hub's actions exist only on the landing,
+            # so F6 skipped Ingest, and later Search, entirely. Candidates are
+            # tried in order; Search prefers evidence over its query box.
             (
                 "library-hub-continue",
                 "library-hub-attention-action",
                 "library-hub-recent-notes",
                 "library-hub-recent-media",
                 "library-hub-recent-conversations",
+                "library-hub-step-import",
                 "library-hub-action-import",
                 "library-ingest-path",
+                "library-rag-result-card-0",
+                "library-rag-query-input",
             ),
         ),
         WorkbenchPaneTarget(
@@ -2559,7 +2560,9 @@ class LibraryScreen(BaseAppScreen):
         ) = None
         self._library_navigation_context_generation: int = 0
         from ..Library_Modules import library_unavailable_navigation
+        from ..Library_Modules.library_evidence_return import EvidenceReturns
 
+        self._evidence = EvidenceReturns(self)
         self._unavailable_navigation = library_unavailable_navigation
         self._pending_library_character_navigation = None
         self._library_unavailable_browse_scope = None
@@ -2811,7 +2814,7 @@ class LibraryScreen(BaseAppScreen):
                 lambda: self._invalidate_library_workspace_depth_state()
             ),
             open_library_item_by_id=(
-                lambda *a, **k: self._open_library_item_by_id(*a, **k)
+                lambda *a, **k: self._evidence.open_source(*a, **k)
             ),
             safe_text=lambda *a, **k: self._safe_text(*a, **k),
             select_library_rail_row=(
@@ -4537,6 +4540,8 @@ class LibraryScreen(BaseAppScreen):
             A verb-phrase label for Enter, or ``""`` when the focused
             control has no Enter action worth advertising.
         """
+        from ..Library_Modules.library_evidence_return import search_enter_label
+
         if focused is None:
             focused = self.focused
         # task-32607 AC#1: Info's backlink rows are the one Notes stop with
@@ -4548,23 +4553,9 @@ class LibraryScreen(BaseAppScreen):
         widget_id = str(getattr(focused, "id", "") or "")
         if not widget_id:
             return ""
-        if widget_id in ("library-rag-query-input", "library-rag-run-query"):
-            # TASK-34000.34 L-13 fix round 1: "ask <model>" in RAG Answer.
-            return self._library_rag_panel_state().query_state.enter_label
-        if widget_id == "library-search-input":
-            # TASK-34000.34 L-13 rail fix round 1 (review I1b): on the Search
-            # canvas the rail's Enter runs in its mode ("ask <model>" in RAG
-            # Answer); from any other canvas it runs Search.
-            if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
-                return self._library_rag_panel_state().query_state.enter_label
-            return library_rag_enter_label("search")
-        if widget_id == "library-rag-mode-toggle":
-            return "switch mode"
-        if widget_id.startswith("library-rag-scope-toggle-"):
-            source = widget_id.removeprefix("library-rag-scope-toggle-")
-            return f"toggle {source.replace('-', ' ').capitalize()}"
-        if widget_id.startswith("library-rag-result-card-"):
-            return "select evidence"
+        search_label = search_enter_label(self, widget_id)
+        if search_label:
+            return search_label
         # task-32546 AC#1: the landing's "From your Library" rows are the
         # first thing Tab and F6 reach, and Enter opens whichever one has
         # focus -- which the footer never said, so a walk that had no
@@ -4629,11 +4620,10 @@ class LibraryScreen(BaseAppScreen):
         so the three now share one spelling rather than three copies that
         can drift.
 
-        APPENDED, not prepended: the real footer keeps only the leading
-        chips that fit, and the <=64-column narrow stage fits about one
-        (``test_only_one_context_chip_paints_at_sixty_columns``), so a
-        LEADING "enter …" evicts the exit outright. Naming focus is the
-        smaller promise of the two, so it yields wherever they compete.
+        APPENDED: the footer keeps only the leading chips that fit, about
+        one at <=64 columns, where a leading "enter …" evicts the exit
+        (``test_only_one_context_chip_paints_at_sixty_columns``). Only
+        Return to results leads (``name_enter``).
 
         Args:
             tier: The region's own static ``(key, label)`` entries.
@@ -4644,7 +4634,7 @@ class LibraryScreen(BaseAppScreen):
         """
         enter_label = self._library_focus_enter_label()
         if enter_label:
-            return tier + (("enter", enter_label),)
+            return self._evidence.name_enter(tier, enter_label)
         return tier
 
     @staticmethod
@@ -4847,19 +4837,15 @@ class LibraryScreen(BaseAppScreen):
         # two places the live walk actually pressed it.
         enter_label = self._library_focus_enter_label()
         if self._library_selected_row_id == LIBRARY_ROW_BROWSE_SEARCH:
-            shortcuts = tuple(
-                ("enter", enter_label) if pair[0] == "enter" else pair
-                for pair in shortcuts
-                if pair[0] != "enter" or enter_label
-            )
+            shortcuts = self._evidence.footer(shortcuts, enter_label)
         elif enter_label and not any(pair[0] == "enter" for pair in shortcuts):
             # task-32546 AC#1: the same honest-footer rule on a surface whose
             # static set has no "enter" chip to replace -- the Library
             # landing, where Enter opens the focused "From your Library"
-            # row. Appended, not prepended, for the reason task-32246 AC#2
-            # records: the narrow stage keeps only the leading chips that
-            # fit, and naming focus is the smaller promise of the two.
-            shortcuts = shortcuts + (("enter", enter_label),)
+            # row. Appended (but see ``name_enter``) for the reason
+            # task-32246 AC#2 records: the narrow stage keeps only the
+            # leading chips that fit.
+            shortcuts = self._evidence.name_enter(shortcuts, enter_label)
         # TASK-34000.40 (N-31): the one typing-field transform, shared with
         # the Notes tiers (``_library_notes_footer_shortcuts``).
         shortcuts = LibraryScreen._library_typing_field_footer(self, shortcuts)
@@ -7481,7 +7467,7 @@ class LibraryScreen(BaseAppScreen):
             LIBRARY_ROW_CREATE_PROMPT,
             LIBRARY_ROW_INGEST_MEDIA,
             LIBRARY_ROW_BROWSE_SEARCH,
-        }:
+        } or (self._evidence.has_focus and not self.query(".library-media-route")):
             # These retained work controls have no Notes semantic role. Restoring
             # that tuple falls back to the rail and steals their live focus.
             return
@@ -9197,7 +9183,7 @@ class LibraryScreen(BaseAppScreen):
             resolve_library_workbench_focus_targets,
         )
 
-        return resolve_library_workbench_focus_targets(self)
+        return self._evidence.f6_stops(resolve_library_workbench_focus_targets(self))
 
     def refresh_notes_sync_runtime(self) -> None:
         """Project the app-owned runtime after detached startup settles."""
@@ -9711,8 +9697,12 @@ class LibraryScreen(BaseAppScreen):
         self._pending_library_entry_focus_row = None
         if pending_entry_focus_row:
             # task-32245: a pre-mount navigation context selected this row
-            # but could not arm its entry focus; the canvas exists now.
-            self._arm_library_row_entry_focus(pending_entry_focus_row)
+            # but could not arm its entry focus; ``is_mounted`` is False until we return.
+            self.call_after_refresh(self._arm_library_row_entry_focus, pending_entry_focus_row)
+        elif not self._library_selected_row_id:
+            # TASK-41716: compose auto-focused the nav bar's Home. Drop that,
+            # so the resume that follows lands in Library instead.
+            self.set_focus(None)
 
     async def on_unmount(self) -> None:
         """Unregister the ingest registry listener registered in ``on_mount``.
@@ -11523,6 +11513,8 @@ class LibraryScreen(BaseAppScreen):
         """
         if self._library_selected_row_id:
             await self._select_library_rail_row("")
+        if not self._library_selected_row_id:
+            self.set_focus(None)  # TASK-41716: often still a nav button
 
     async def prepare_character_inspection(
         self, context: Mapping[str, Any], *, is_current: Callable[[], bool]
@@ -15394,6 +15386,7 @@ class LibraryScreen(BaseAppScreen):
         preferences = self._library_rail_preferences()
 
         yield from self._unavailable_navigation.compose_character_return(self)
+        yield self._evidence.button()
         yield Static(
             self._library_header_line(shell.header_line),
             id="library-header-line",
@@ -16149,6 +16142,10 @@ class LibraryScreen(BaseAppScreen):
             if authority is None or state.authority_key != authority.key:
                 return None
             return state.exact_total
+        # While visiting Collections, its page is authoritative. A prefetched
+        # zero must not contradict an unavailable or still-loading Items pane.
+        if self._library_selected_row_id == LIBRARY_ROW_BROWSE_COLLECTIONS:
+            return None
         # "all" is ``LibraryCollectionsState.active_scope``'s unfiltered
         # default -- the only scope the unfiltered prefetch answers for.
         if self._collections_state.active_scope != "all":
@@ -19019,9 +19016,10 @@ class LibraryScreen(BaseAppScreen):
                 # Arm dirty tracking on the editor's own recompose (task-15457).
                 self._apply_library_notes_stage_visibility()
                 self._arm_library_note_editor()
-                self._restore_library_notes_focus_identity(
-                    editor_identity, source_return_guard
-                )
+                if not self._evidence.has_focus:
+                    self._restore_library_notes_focus_identity(
+                        editor_identity, source_return_guard
+                    )
 
             return await self._project_library_note_entry_result(
                 entry_origin=entry_origin,
@@ -20900,6 +20898,7 @@ class LibraryScreen(BaseAppScreen):
 
     def _acknowledge_library_destination_change(self) -> None:
         """Resync the lifecycle carrier after an explicit route is admitted."""
+        self._evidence.set(None)
         if self.is_mounted:
             self._sync_library_lifecycle_status()
 
@@ -21839,9 +21838,8 @@ class LibraryScreen(BaseAppScreen):
         # TASK-41504: a switch that leaves focus off the rail (a code-driven
         # press) enters Collections like the other lists, below; a rail click
         # or Enter keeps focus on its row (TASK-40328).
-        from_rail = self.focused is not None and self.focused.has_class(
-            "library-rail-row"
-        )
+        # That row, not any: a landing already sits on Media's (TASK-41716).
+        from_rail = getattr(self.focused, "id", None) == f"library-row-{row_id}"
         retained_reader_rows = {
             LIBRARY_ROW_BROWSE_MEDIA,
             LIBRARY_ROW_BROWSE_COLLECTIONS,
@@ -24936,7 +24934,9 @@ class LibraryScreen(BaseAppScreen):
         would swallow them as literal text.
         """
         try:
-            self.query_one("#library-hub-action-import", Button).focus()
+            self.query_one(
+                "#library-hub-step-import, #library-hub-action-import", Button
+            ).focus()
         except (NoMatches, QueryError):
             pass
 
@@ -32859,6 +32859,7 @@ class LibraryScreen(BaseAppScreen):
             self._set_library_destination_with_conversation_fence(
                 LIBRARY_ROW_BROWSE_NOTES
             )
+            self._notes_state.stage = "notes"  # else a compact repaint drops focus
             if entry_origin:
                 self._supersede_library_notes_navigation()
                 self._library_note_session.close_session()
@@ -32870,8 +32871,7 @@ class LibraryScreen(BaseAppScreen):
                 self._notes_state.autosave_state = "idle"
                 self._notes_state.shortcut_status = ""
                 self._notes_state.confirming_delete = False
-                self._notes_state.preview = False
-                self._notes_state.context = False
+                self._notes_state.preview = self._notes_state.context = False
                 self._notes_state.delete_origin_context = False
                 self._notes_state.delete_origin_preview = False
                 self._notes_state.editor_armed = False

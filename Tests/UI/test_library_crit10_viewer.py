@@ -42,6 +42,12 @@ from Tests.UI.test_library_shell import (
 )
 
 
+# The Library harness reads config (app_factory's `load_settings()`), which the
+# per-test profile redirect refuses; keep the collection-time profile, as
+# test_library_shell.py does (TASK-39141).
+pytestmark = pytest.mark.bootstrap_profile
+
+
 def _media_host() -> LibraryProductionCSSHarness:
     """The Library with two local media items, list and Reader both usable."""
     app = _build_media_test_app()
@@ -55,7 +61,7 @@ def _media_host() -> LibraryProductionCSSHarness:
 
 
 @pytest.mark.asyncio
-async def test_a_focused_search_box_keeps_the_canvas_verbs_behind_one_named_key():
+async def test_a_focused_search_box_names_no_canvas_verb_it_would_swallow():
     host = _library_host()
     async with host.run_test(size=(235, 52)) as pilot:
         screen = _active_library_screen(host)
@@ -69,7 +75,8 @@ async def test_a_focused_search_box_keeps_the_canvas_verbs_behind_one_named_key(
         assert labels[0] == "typing in field", chips
         assert ("esc", "leave field") in chips, chips
         joined = " ".join(labels)
-        assert "after esc: u use Library context in Console · o open evidence" in joined, chips
+        assert "open evidence" not in joined
+        assert "stage evidence" not in joined
         # AC#2: "F6 next pane" is LAST, so the responsive footer drops it
         # before any canvas verb.
         assert chips[-1] == ("F6", "next pane"), chips

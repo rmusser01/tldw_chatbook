@@ -384,7 +384,6 @@ from ...Widgets.Library import (
     library_rag_results_body_children,
     library_rag_scope_recovery_children,
     library_rag_scope_shows_recovery,
-    results_heading_text,
     scope_toggle_label,
 )
 from ...Widgets.Library.library_search_rag_panel import (
@@ -487,10 +486,8 @@ class LibraryRagSearchController:
                 would_block`` -- used by ``_stage_library_rag_result_in_
                 console`` to decide whether to show the pre-navigation
                 Console-locked notice.
-            open_library_item_by_id: ``LibraryScreen._open_library_item_by_
-                id`` -- used by ``_open_library_rag_result_by_index`` to
-                jump an evidence "Open" action straight to its detail
-                surface.
+            open_library_item_by_id: ``EvidenceReturns.open_source`` -- opens
+                an evidence row's detail surface and remembers the way back.
             safe_text: ``LibraryScreen._safe_text`` -- used by ``_load_
                 library_search_history``/``handle_library_search_
                 submitted`` to sanitize history entries/the submitted
@@ -1376,10 +1373,10 @@ class LibraryRagSearchController:
         target = run if run.focusable else field
         if not target.focusable:
             return
-        # The toggle and Run share one parent (the query controls), so their
-        # regions compare directly. Two minimal scrolls show the whole span:
+        # The toggle and Run's row share one parent (the query controls), so
+        # their regions compare directly. Two minimal scrolls show the whole span:
         # Run first, then the toggle above it, which keeps Run in view.
-        span = run.virtual_region_with_margin.bottom - toggle.virtual_region_with_margin.y
+        span = run.parent.virtual_region.bottom - toggle.virtual_region_with_margin.y
         if span <= panel.scrollable_content_region.height:
             panel.scroll_to_widget(run, animate=False, immediate=True)
             panel.scroll_to_widget(toggle, animate=False, immediate=True)
@@ -1621,6 +1618,7 @@ class LibraryRagSearchController:
             row.open_source_type,
             record_id,
             display_name=row.title,
+            evidence=(index, row.result_id),
         )
 
     def _focused_library_rag_result_card_index(self) -> int | None:
@@ -1758,7 +1756,7 @@ class LibraryRagSearchController:
                     query=panel_state.query_state.query,
                 ),
                 status="staged",
-                recovery="Review citations before sending.",
+                recovery="Evidence staged. Review the chat and citations before sending.",
                 action_label="Review evidence in Console",
             )
         except Exception:
@@ -2475,9 +2473,9 @@ class LibraryRagSearchController:
         added.
         """
         results_container = self.query_one("#library-rag-results", Vertical)
-        self.query_one("#library-rag-results-heading", Static).update(
-            results_heading_text(panel_state)
-        )
+        self.query_one(
+            "#library-search-rag-panel", LibrarySearchRagPanel
+        ).sync_results_heading(panel_state)
         focused = self.focused
         focused_card_id = (
             focused.id

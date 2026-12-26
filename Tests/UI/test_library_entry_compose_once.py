@@ -222,7 +222,10 @@ async def test_library_returning_landing_orders_continue_attention_from_library_
         assert ordered_ids.index("library-hub-recent-notes") < ordered_ids.index(
             "library-hub-quick-actions-heading"
         )
-        quick_ids = [widget.id for widget in app.query(".library-hub-action")]
+        quick_ids = [
+            widget.id
+            for widget in app.query("#library-hub-actions .library-hub-action")
+        ]
         assert quick_ids == [
             "library-hub-action-import",
             "library-hub-action-new-note",

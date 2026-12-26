@@ -154,20 +154,15 @@ async def test_production_routes_own_and_preserve_contextual_footer_hints():
                     raise AssertionError("Library Search/RAG row did not mount.")
                 for _ in range(300):
                     footers = list(screen.query(AppFooterStatus))
-                    if (
-                        footers
-                        and "use Library context in Console" in footers[0].shortcut_text
-                    ):
+                    if footers and "import content" not in footers[0].shortcut_text:
                         screen_footer = footers[0]
                         break
                     await pilot.pause(0.01)
                 else:
                     raise AssertionError("Library contextual footer did not update.")
-                # Task 12/RAG-36 fix-review: LIBRARY_SHORTCUTS also advertises
-                # the evidence-card `enter`/`o` keys (both `Binding(...,
-                # show=False)`, so this footer registration is their ONLY
-                # on-screen discoverability signal) -- pin the full four-hint
-                # string so a future edit can't silently drop a key.
+                # TASK-46125: before a search runs there is no evidence, so the
+                # `u`/`enter`/`o` hints stay out; test_library_search_orientation
+                # pins their return on a focused card.
                 # F-012: `/ focus search` closes the set -- it works on every
                 # canvas, including this one.
                 # task-4023 AC#4 (RC-10): the set now covers F6 itself, so
@@ -175,8 +170,6 @@ async def test_production_routes_own_and_preserve_contextual_footer_hints():
                 # global cluster drops its own F6 entry (the task-2860
                 # merge rule, same as the landing assertion above).
                 assert screen_footer.shortcut_text == (
-                    "u use Library context in Console | "
-                    "enter select evidence | o open evidence | "
                     "/ focus search | F6 next pane | "
                     "F1 help · Ctrl+P palette · Ctrl+Q quit"
                 )
@@ -189,8 +182,7 @@ async def test_production_routes_own_and_preserve_contextual_footer_hints():
                         footer_after = footers[0]
                         if (
                             footer_after is not footer_before
-                            and "use Library context in Console"
-                            in footer_after.shortcut_text
+                            and "focus search" in footer_after.shortcut_text
                         ):
                             break
                     await pilot.pause(0.01)
@@ -199,8 +191,6 @@ async def test_production_routes_own_and_preserve_contextual_footer_hints():
                         "Library footer registration did not survive recompose."
                     )
                 assert footer_after.shortcut_text == (
-                    "u use Library context in Console | "
-                    "enter select evidence | o open evidence | "
                     "/ focus search | F6 next pane | "
                     "F1 help · Ctrl+P palette · Ctrl+Q quit"
                 )
@@ -235,12 +225,18 @@ def test_library_shortcuts_advertise_the_evidence_card_keys():
     # task-2858 single-source rule) never listed the key even though the
     # footer's global hint cluster advertised "F6 panes" on that surface.
     assert LibraryScreen.LIBRARY_SHORTCUTS == (
-        ("u", "use Library context in Console"),
+        ("u", "stage evidence in Console"),
         ("enter", "select evidence"),
         ("o", "open evidence"),
         ("/", "focus search"),
         ("F6", "next pane"),
     )
+    # F1 lists the binding itself while the footer withholds `u`: one name.
+    assert (
+        "u",
+        "library_rag_use_in_console",
+        "Stage evidence in Console",
+    ) in LibraryScreen.BINDINGS
     # task-2237 (R2): the landing set advertises the full keyboard story --
     # the hub next-action accelerators and the pane-cycle key, not just `/`.
     assert LibraryScreen.LIBRARY_LANDING_SHORTCUTS == (
@@ -415,11 +411,10 @@ async def test_registration_survives_screen_recompose():
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile
 async def test_library_registration_updates_the_screens_own_footer():
-    """task-264 review Important: Library's `u` hint (previously rendered by
-    the retired Textual Footer's show=True binding) must reach its own
-    footer via the registration API. task-2237: the landing canvas
-    advertises LIBRARY_LANDING_SHORTCUTS; the `u` set registers once a
-    browse row is entered."""
+    """task-264 review Important: Library's hints must reach its own footer via
+    the registration API. task-2237: the landing canvas advertises
+    LIBRARY_LANDING_SHORTCUTS; the Search set replaces it once that row is
+    entered, without the evidence keys until there is evidence (TASK-46125)."""
     from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 
     app_instance = _build_test_app()
@@ -443,13 +438,14 @@ async def test_library_registration_updates_the_screens_own_footer():
             raise AssertionError("Library Search/RAG row did not mount.")
         for _ in range(300):
             footers = list(screen.query(AppFooterStatus))
-            if footers and "use Library context in Console" in footers[0].shortcut_text:
+            if footers and "import content" not in footers[0].shortcut_text:
                 screen_footer = footers[0]
                 break
             await pilot.pause(0.01)
         else:
             raise AssertionError("Library contextual footer did not update.")
-        assert "u" in screen_footer.shortcut_text
+        assert "/ focus search" in screen_footer.shortcut_text
+        assert "evidence" not in screen_footer.shortcut_text
 
 
 def test_library_note_footer_shortcut_contract_is_exact():

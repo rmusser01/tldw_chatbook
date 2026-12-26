@@ -2,12 +2,33 @@
 
 ## What this screen is for
 
-Library is where everything the app knows about lives: media you've
-imported, conversations from Console, notes, prompts, skills, and
-Collections, registered Chatbooks, and reports — plus search and RAG over all of it, and the import/export
-tools that move content in and out. Reach for it to add source material,
-find something you saved, or hand a bundle of sources off to Console or
-Study. This page is the orientation tour; the details live on these pages:
+Press **Ctrl+3** to open Library. If you know the type, open its section
+directly. On the full landing page, expand **Find, continue or add** for
+shortcuts by task. Keyboard focus starts in the rail: on **Media**, on
+**Import…** while the rail shows Get started, or on **Nav** when the rail is
+collapsed.
+
+* **Find remembered words.** Press `/` outside an editor and type. **Search**
+  looks in notes, media, conversations and prompts. Check the
+  selected sources and any retrieval warnings before interpreting a miss.
+  Browse **Collections** for saved pages, **Skills** for tools and
+  **Artifacts** for Chatbooks, Reports and Dreams.
+* **Check a claim.** Switch the mode to **RAG Answer** and press **Run**.
+  Retrieval depends on your profile and index. Check the provider line before
+  running it. **N matches · Go to …** jumps to the first evidence card. On a card,
+  Enter selects it, `o` opens it and `u` stages it in Console. Use
+  **Return to results** when offered to resume the same search. Check the
+  chat and citations before sending. Staging alone doesn't send a message.
+* **Save something.** Use Quick Capture in Collections for a link. Import
+  a page or file to process it into Media. Saved text may be readable
+  before semantic retrieval is available. Interrupted jobs need a retry.
+  Skipped jobs keep their reason and cannot be retried as failures.
+* **Organize and study.** Note folders and keywords, saved page filters,
+  and prompt collections each operate within their own section. Check
+  the source list before opening Study. It doesn't transfer a highlighted
+  passage or generate a study pack just by opening.
+
+Detailed guides follow.
 
 - [Media & conversations](library/media-and-conversations.md) — browse imported media (with the media viewer) and your Console conversations.
 - [Notes](library/notes.md) — the notes list, editor, templates, reviewed import, and lasting folder sync.
@@ -125,6 +146,7 @@ knows more than the source owners do:
 |                      |   Database note / Media / Conversation       |
 |                      | Quick actions                                |
 |                      |   [Import…] [New note] [Search]              |
+|                      | ▶ Find, continue or add                      |
 +----------------------+-----------------------------------------------+
 ```
 
@@ -166,6 +188,10 @@ knows more than the source owners do:
   mentioned the row at all.
 - **Quick actions** are **Import…**, **New note**, then **Search**. They use the
   same guarded destinations as the rail.
+- **Find, continue or add** is closed until you open it. It lists the same
+  destinations by task: **Find words**, **Read documents & media**, **Resume a
+  conversation**, **Save a link in Collections**, **Import files or page text**
+  and **Write a note**.
 
 "Compact" here means the **single-stage** layout below 64 columns, not
 merely a narrow terminal: at 100 columns the rail and the landing canvas
@@ -260,26 +286,20 @@ readable measure rather than stretched across the whole canvas.
     **Import / Export** (Import…, Export). Each row is one line: the
     title with its count, plus a dim plain-language gloss on some of the
     jargon rows (Media — "your files", Prompts — "reuse", Skills — "AI
-    add-ons", Search / RAG — "find all"). A gloss renders whole or not at
+    add-ons", Search / RAG — "4 types"). A gloss renders whole or not at
     all, and never flickers on or off just because a count arrived. Two
     rows stay bare on purpose: **Conversations** and **Notes** are
-    already plain words and carry no gloss. **Collections** does have one
-    — "saved captures" — but it is the longest, and it needs 34 cells of
-    row width where the rail's default gives it 33, so on an ordinary
-    wide terminal that row reads bare. Widen the rail past the default
-    (Settings offers up to 48 cells) and the gloss appears; so does the
-    single-pane narrow stage below 64 columns, where the rail takes the
-    whole terminal rather than a fraction of it. When a row's title and
+    already plain words and carry no gloss. **Collections** shows
+    "saved pages" when the rail has room. When a row's title and
     count together would otherwise be cut mid-word, a handful of rows
     (Conversations, Flashcards, Collections) fall back to a short label
-    ("Chats", "Cards", "Captures") instead of an ellipsis, so no row
+    ("Chats", "Cards", "Pages") instead of an ellipsis, so no row
     label ever cuts off mid-word and the count always stays visible.
     The three Study rows are hand-offs (they are a
     two-step trip out of Library), so they group under their own section —
     one row each. That click opens a
     Library-local staging canvas showing what will carry into Study, not
-    the Study screen itself, and the canvas says so ("This page shows what
-    carries over"); **Continue in Study** inside that canvas is
+    the Study screen itself. **Continue in Study** inside that canvas is
     the click that actually leaves, and **Escape** returns to the hub. The
     selected row is marked **▸**, and the Flashcards row shows "due: N"
     instead of a plain count;
@@ -298,9 +318,10 @@ readable measure rather than stretched across the whole canvas.
   "/ focus search"; Get started keeps focus on its visible actions. The
   landing adds "i import content"
   and "ctrl+n new note" (the hub's own accelerators);
-  the Search / RAG canvas adds "u use Library
-  context in Console", "o open evidence", and an "enter" hint that names
-  whatever Enter does on the control you are focused on;
+  the Search / RAG canvas adds "u stage evidence in Console" once there is
+  evidence to send, "o open evidence" while an evidence card has focus, and an
+  "enter" hint that names whatever Enter does on the control you are focused
+  on;
   a Media/Notes/Prompts/Skills/Collections list adds "esc focus rail";
   that list's item viewer/editor (or the media viewer) adds "esc back to
   list" instead; the Export canvas adds "esc back to Media" (or whichever
@@ -586,10 +607,10 @@ Screen-level keys only — global keys live in the [guide index](index.md).
 | Key | Action |
 |---|---|
 | / | Focus the filter of the list you're on — the Media, Conversations, Prompts, or Notes canvas's own **Title/keyword…** / filter box — so the footer's "/ focus search" lands where you're looking. On the landing, or on a canvas `/` isn't wired to (Skills, Collections, Search / RAG, Study), it focuses the rail's **Search Library…** box instead — those canvases have their own filter/query inputs, but `/` does not route to them today. Never fires while a text field already has focus. Get started has no hidden search target; use **Explore all tools** or a direct route. |
-| u | Use Library context in Console — only while the Search / RAG row is selected (the footer hint appears only there) |
+| u | Stage the evidence in Console — only while the Search / RAG row is selected (the footer shows it once there is evidence to stage) |
 | ↑ / ↓ | Inside a Media, Notes, Prompts, or Skills list — or the New note canvas's Blank note / template rows — move to the previous/next row (stops at the first/last row — it does not wrap) |
 | Enter | Open the focused list row (same as clicking it) |
-| Tab / Shift+Tab | Move to the next/previous control **within Library**. Once focus is in the rail or a canvas, Tab cycles there and never tabs off the end of a canvas into the top navigation bar, which is reached with its own keys (Ctrl+digit / F-keys). When Library opens — at startup, or on your first visit from another screen — focus starts on the navigation bar's first button (**⌃1 Home**, where Enter leaves Library), and Tab walks the bar's buttons before it reaches the rail. From there, on the landing, **/** or **F6** goes straight to the rail's **Search Library…** box, and Shift+Tab reaches Library's last control |
+| Tab / Shift+Tab | Move to the next/previous control **within Library**. Once focus is in the rail or a canvas, Tab cycles there and never tabs off the end of a canvas into the top navigation bar, which is reached with its own keys (Ctrl+digit / F-keys). When Library opens, focus starts in the rail: on **Media**, on **Import…** while the rail shows Get started, or on **Nav** when the rail is collapsed. On the landing, **/** goes straight to the rail's **Search Library…** box |
 | Esc | Context-dependent — see below |
 
 Entering a Media, Notes, Prompts, or Skills list (from the rail, or
@@ -701,7 +722,7 @@ here in Library.
   Library…** box) first.
 - **Clicking Study decks / Flashcards / Quizzes doesn't open Study.**
   That's by design — the row opens a Library-local staging canvas first
-  (it opens with "This page shows what carries over"); press **Continue in Study** inside it to
+  (check the listed sources first). Press **Continue in Study** inside it to
   actually leave Library, or **Escape** to return to the hub. Generation
   and review run in the Study screen; Escape there returns to this
   staging canvas.

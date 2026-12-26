@@ -2782,6 +2782,9 @@ class LibraryNotesController:
         x, y = identity.scroll_offset
         owner.scroll_to(x=x, y=y, animate=False, force=True, immediate=True)
         held = (round(owner.scroll_x), round(owner.scroll_y)) == (x, y)
+        if isinstance(owner, LibraryRail):
+            # An offset saved before a resize can hide the rail's focused control.
+            owner._schedule_fold_cue_sync()
         return None if held else owner
     def _release_library_notes_focus_after_snapshot(self) -> None:
         """Complete a Back focus handoff after its source refresh settles."""

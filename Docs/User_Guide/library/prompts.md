@@ -164,7 +164,7 @@ current organization workflow.
 
 ### Local Prompt collections
 
-On a saved Prompt, **More actions → Collections** opens the manager and reveals
+On a saved Prompt, **More actions → Prompt collections** opens the manager and reveals
 **Info** when entered from Basic. Advanced and Info keep their current view.
 **Done** and **Cancel** return to the visible **Manage collections** control.
 In the membership manager, Done stages the selected set; **Apply memberships**
@@ -283,7 +283,7 @@ archive aborts instead of claiming a partial success.
   came from and what state it is in ("Persisted source: Local · Prompt ·
   \<definition state\>"), reminds you that "History and collection
   memberships describe the saved Prompt; unsaved Basic or Advanced edits
-  remain draft-only until Save.", and shows the **Collections** membership
+  remain draft-only until Save.", and shows the **Prompt collections** membership
   block that Advanced also carries. Your draft is untouched by switching
   into and out of it. Disabled while a save is in flight.
 - **Remembered view** — choosing Basic or Advanced is saved for this profile.
@@ -299,7 +299,7 @@ archive aborts instead of claiming a partial success.
   included when saving a new Recipe.
 - **Keywords (comma-separated)** and **Author**.
 
-Saved local Prompts also show **Collections** with their current membership
+Saved local Prompts also show **Prompt collections** with their current membership
 names. If a referenced collection cannot be found, its honest fallback is
 `Collection #ID`. **Manage collections** opens the shared manager in multi-select
 mode. Check zero, one, or many collections; those checks are staged only. Focusing
@@ -436,8 +436,8 @@ of the pane is the lifecycle one (**Save changes** / **Discard changes** /
 **More actions**); Use in Console is not in it.
 
 **More actions** expands inline for a saved, clean item. It contains Export…,
-Copy Markdown, Duplicate, Collections, History, and Delete. Press **Escape** to
-close it and return focus to More actions.
+Copy Markdown, Duplicate, Prompt collections, History, and Delete. Press
+**Escape** to close it and return focus to More actions.
 
 - **Use in Console** opens the shared variable/System authorization dialog
   when needed, appends the selected User text to the Console composer, and can

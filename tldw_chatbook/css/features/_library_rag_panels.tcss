@@ -124,13 +124,18 @@
     min-height: $ds-size-1;
     margin: $ds-space-0;
     padding: $ds-space-0 $ds-space-1;
+    border: none;
+    background: $ds-surface-panel;
+    color: $ds-text-primary;
+}
+
+/* The jump fills the rest of Run's row: a long title ends in an ellipsis. */
+.library-rag-scope-toggle,
+#library-rag-jump {
     text-align: left;
     content-align: left middle;
     text-wrap: nowrap;
     text-overflow: ellipsis;
-    border: none;
-    background: $ds-surface-panel;
-    color: $ds-text-primary;
 }
 
 .library-rag-scope-toggle:hover {

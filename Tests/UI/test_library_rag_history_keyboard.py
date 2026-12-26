@@ -139,7 +139,7 @@ def _assert_landing_shows_mode_toggle_through_run(screen) -> None:
     toggle = screen.query_one("#library-rag-mode-toggle", Button)
     field = screen.query_one("#library-rag-query-input", Input)
     run = screen.query_one("#library-rag-run-query", Button)
-    span = run.virtual_region_with_margin.bottom - toggle.virtual_region_with_margin.y
+    span = run.parent.virtual_region.bottom - toggle.virtual_region_with_margin.y
     viewport = panel.scrollable_content_region.height
     assert span <= viewport, (span, viewport)
     for widget in (toggle, field, run):

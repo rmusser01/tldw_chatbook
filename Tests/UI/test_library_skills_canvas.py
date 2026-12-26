@@ -3722,7 +3722,10 @@ async def test_footer_u_hint_only_registered_on_search_row():
         await pilot.pause()
         await pilot.pause()
         source, shortcuts = screen._footer_shortcut_registration
-        assert any(key == "u" for key, _label in shortcuts)
+        assert any(key == "/" for key, _label in shortcuts)
+        # TASK-46125: and only once there is evidence to stage;
+        # ``test_library_search_orientation.py`` pins its return.
+        assert all(key != "u" for key, _label in shortcuts)
 
 
 # ---------------------------------------------------------------------------

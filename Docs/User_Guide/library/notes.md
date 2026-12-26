@@ -125,7 +125,7 @@ leaves it alone. This holds in Library notes and in Folder files.
   open the list widens into most of the width the empty work area would
   otherwise waste, so long titles are not truncated on a wide terminal —
   at 235 columns the empty work pane still keeps a floor around 48-54
-  columns for its own "Select a note to edit it here." message, so the
+  columns for its own "Press Enter on a note to edit it here." message, so the
   list does not take the whole canvas; opening a note hands the rest of
   its width back. The same rule holds below 64 columns, where there is no
   room for two panes at all: with nothing open the list is the whole stage
@@ -719,7 +719,7 @@ because Enter there goes back rather than creating anything.
 **Leaving the view.** Escape, the view's back control (**‹ Notes** on a wide
 terminal, **‹ Back to list** on a compact one) or the rail's **Notes** row
 returns to the Notes list with no note open — on a wide terminal the work
-area beside it reads "Select a note to edit it here." — and puts focus on the
+area beside it reads "Press Enter on a note to edit it here." — and puts focus on the
 first note row, where opening Notes puts it, not in the filter, so the next
 letter is a list key rather than filter text. When the list has no note row
 — no notes yet ("No notes yet. Create your first note."), or a kept filter

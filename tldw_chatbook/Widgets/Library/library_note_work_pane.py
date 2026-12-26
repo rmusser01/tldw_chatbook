@@ -39,7 +39,7 @@ class LibraryNoteWorkPane(LibraryNotesCanvas):
         """Compose the active task or a stable no-selection work surface."""
         if self.mode == "list":
             yield Static(
-                "Select a note to edit it here.",
+                "Press Enter on a note to edit it here.",
                 id="library-note-work-empty",
                 classes="destination-purpose",
                 markup=False,
