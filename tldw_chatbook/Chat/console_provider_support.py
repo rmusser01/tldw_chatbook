@@ -887,7 +887,11 @@ def _warm_when_ready(runtime: Any, session_id: str, opened: bool) -> None:
     if getattr(runtime, "_disposed", False):
         return
     loop = asyncio.get_running_loop()
-    if not getattr(runtime.app, "_ui_ready", True):
+    try:
+        ui_ready = runtime.app._ui_ready
+    except AttributeError:  # an app without the boot flag counts as ready
+        ui_ready = True
+    if not ui_ready:
         # ponytail: one 50 ms poll per pre-ready call (boot is ~1 s); coalesce
         # per runtime if a long pre-ready phase ever makes these pile up.
         loop.call_later(0.05, _warm_when_ready, runtime, session_id, opened)
