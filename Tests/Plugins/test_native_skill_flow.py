@@ -338,7 +338,13 @@ async def test_a_fork_skill_is_sent_and_captured(
     ) as app:
         name = f"{app.alias}:review"
         for number, draft in enumerate(
-            (f"${name} first", "plain one", f"${name} again", f"${name} more", "plain two")
+            (
+                f"${name} first",
+                "plain one",
+                f"${name} again",
+                f"${name} more",
+                "plain two",
+            )
         ):
             for messages in await app.say(draft):
                 turns = [row for row in messages if row["role"] != "system"]

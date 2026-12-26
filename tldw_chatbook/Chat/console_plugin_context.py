@@ -324,7 +324,8 @@ async def _apply_skill_substitution(
             None,
         )
         if index is None:
-            raise PermissionError("plugin_input_owner_unavailable")
+            # A goal iteration's text joins the request later, behind the rules.
+            index = len(messages)
         messages = [*messages[:index], *blocks, *messages[index:]]
         from tldw_chatbook.Agents.agent_models import check_host_context
 
@@ -339,6 +340,31 @@ async def _apply_skill_substitution(
             "",
         )
     return messages, None, notes, bindings, bundle
+
+
+async def transform_user_text(self, provider_messages, session_id, turn_context):
+    """Apply dictionaries, then world info, to the last user row's own text.
+
+    The waiting plugin rules are kept out of both: neither may rewrite plugin
+    text, nor match a world-info keyword in it. Every caller then joins them
+    with ``join_plugin_rules``, once the request's last user row is in place.
+
+    Args:
+        self: The Console controller.
+        provider_messages: The rows ``_apply_skill_substitution`` returned.
+        session_id: The chat the rows belong to.
+        turn_context: The turn's frozen inputs, if any.
+
+    Returns:
+        The rows, with any waiting rules first.
+    """
+    from .console_prepared_request import PluginRuleRow
+
+    rules = [row for row in provider_messages if isinstance(row, PluginRuleRow)]
+    rows = [row for row in provider_messages if not isinstance(row, PluginRuleRow)]
+    rows = await self._apply_chat_dictionaries(rows, session_id, turn_context)
+    rows = await self._apply_world_info(rows, session_id, turn_context)
+    return [*rules, *rows]
 
 
 async def _prepare_native_references(

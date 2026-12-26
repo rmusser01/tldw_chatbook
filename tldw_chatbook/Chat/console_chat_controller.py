@@ -270,6 +270,7 @@ from tldw_chatbook.Chat.console_library_policy import (
     ConsoleLibraryPolicySnapshot,
 )
 from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
+from tldw_chatbook.Chat.console_plugin_context import transform_user_text
 from tldw_chatbook.Chat.console_prepared_request import (
     CONTINUATION_OWNER_KEY,
     NATIVE_MESSAGE_ID_KEY,
@@ -11556,11 +11557,8 @@ class ConsoleChatController:
                     provider_messages,
                     citation_context,
                 )
-            provider_messages = await self._apply_chat_dictionaries(
-                provider_messages, session.id, turn_context
-            )
-            provider_messages = await self._apply_world_info(
-                provider_messages, session.id, turn_context
+            provider_messages = await transform_user_text(
+                self, provider_messages, session.id, turn_context
             )
             evidence_instructions = (
                 CONSOLE_CITATION_INSTRUCTIONS
@@ -11665,7 +11663,8 @@ class ConsoleChatController:
         # PR3a-2 Task 5: the wake notice enters the MODEL PAYLOAD here, as
         # a payload-only trailing user-role entry -- appended AFTER every
         # per-send transform (substitution/dictionaries/world-info ran on
-        # the history above and must never rewrite the notice) and never
+        # the history above and must never rewrite the notice; an always-on
+        # plugin rule is only joined in front of it, below) and never
         # written to the store (the transcript's record is the SYSTEM
         # machine-origin row at the acceptance point below). Trailing
         # user-role is deliberate: SYSTEM transcript rows are dropped from
@@ -12551,7 +12550,8 @@ class ConsoleChatController:
             # values. Match and freeze the same visible shape that serialization
             # sends (plugin text as plain str), so the bridge reuses its descriptor.
             return {
-                key: value for key, value in check_host_context([dict(row)])[0].items()
+                key: value
+                for key, value in check_host_context([dict(row)])[0].items()
                 if key
                 not in {
                     MIXIN_ATTEMPT_KEY,
@@ -18740,12 +18740,9 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
+        provider_messages = join_plugin_rules(
+            await transform_user_text(self, provider_messages, session_id, turn_context)
         )
-        provider_messages = join_plugin_rules(await self._apply_world_info(
-            provider_messages, session_id, turn_context
-        ))
         provider_messages = [*provider_messages, *hook_rows]
         from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action
 
@@ -18951,12 +18948,9 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
+        provider_messages = join_plugin_rules(
+            await transform_user_text(self, provider_messages, session_id, turn_context)
         )
-        provider_messages = join_plugin_rules(await self._apply_world_info(
-            provider_messages, session_id, turn_context
-        ))
         from .console_compaction_gate import refuse_turn_action
         from .console_reasoning_prefill_controller import replacement_prefill
 
@@ -20096,12 +20090,9 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
-        provider_messages = await self._apply_chat_dictionaries(
-            provider_messages, session_id, turn_context
+        provider_messages = join_plugin_rules(
+            await transform_user_text(self, provider_messages, session_id, turn_context)
         )
-        provider_messages = join_plugin_rules(await self._apply_world_info(
-            provider_messages, session_id, turn_context
-        ))
         from .console_compaction_gate import refuse_turn_action
         from .console_reasoning_prefill_controller import replacement_prefill
 

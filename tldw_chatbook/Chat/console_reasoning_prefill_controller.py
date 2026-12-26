@@ -19,6 +19,7 @@ from .console_chat_store import (
     require_continuation_persistence_support,
     require_thinking_persistence_support,
 )
+from .console_plugin_context import transform_user_text
 from .console_prepared_request import join_plugin_rules
 from .console_trace_provenance import ConsoleRequestRoute
 from .console_turn_context import ConsoleTurnExecutionContext
@@ -620,11 +621,8 @@ async def retry_message_body(
     ) = await self._apply_skill_substitution(provider_messages, turn_context)
     if refuse is not None:
         return self._block(session_id, refuse)
-    provider_messages = await self._apply_chat_dictionaries(
-        provider_messages, session_id, turn_context
-    )
     provider_messages = join_plugin_rules(
-        await self._apply_world_info(provider_messages, session_id, turn_context)
+        await transform_user_text(self, provider_messages, session_id, turn_context)
     )
     provider_messages = [*provider_messages, *hook_rows]
     from tldw_chatbook.Chat.console_compaction_gate import refuse_turn_action

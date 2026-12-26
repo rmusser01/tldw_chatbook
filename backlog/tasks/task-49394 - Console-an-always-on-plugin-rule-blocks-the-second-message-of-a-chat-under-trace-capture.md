@@ -37,12 +37,14 @@ Found while working on TASK-49393.
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-An always-on rule is no longer a message of its own. It waits in its own row (`PluginRuleRow`) while dictionaries and world info rewrite the user's text, then `join_plugin_rules` puts it at the front of the user's row. There it is a text transform of a saved message, so nothing vanishes from the next request. Hook context got its own trace component; a rule did not need one, so the trace rules and ADR-337 are unchanged.
+An always-on rule is no longer a message of its own. It waits in its own row (`PluginRuleRow`) while dictionaries and world info rewrite the user's text, then `join_plugin_rules` puts it at the front of the user's row. There it is a text transform of a saved message, so nothing vanishes from the next request. Hook context got its own trace component; a rule did not need one, so ADR-337 is unchanged. One admission check is wider: `_is_current_user_text_transform` accepts plugin text inside multipart content, and one new leading text part on a message that had only images.
 
-- Send, Continue, Regenerate, Edit & resend, Resend and Retry all join the rule the same way.
-- An image message takes the rule in its text part. An image-only message gains one leading text part, the only new shape the text check accepts.
+- Send, Continue, Regenerate, Edit & resend, Resend and Retry all use `transform_user_text` and then join the rule. The helper keeps a waiting rule out of dictionaries and world info, so neither can rewrite it or match a keyword in it.
+- A fleet wake and a goal iteration carry the rule in front of their notice. A goal iteration starts without a user row, so with an always-on rule every one was refused with "Plugin instructions are unavailable" after it had been accepted.
+- An image message takes the rule in its text part. An image-only message gains one leading text part.
 - Found on the way and fixed: in a chat with a project folder, an agent run could send no image at all, because it was given frozen image parts it could not copy (`_flatten_preflight_messages`). Prompt mix-ins dropped the plugin attribution of the text they wrap.
-- Found in review and fixed: the agent bridge chooses personal context by the first 32 terms of the user's row, which the rule now leads. `without_plugin_rules` leaves the rules out of that query, also when a prompt mix-in is placed before them.
-- Tests: `Tests/Plugins/test_native_skill_flow.py` with the real service (macOS only); `Tests/Chat/test_console_project_instruction_traces.py` with a stand-in for it, so Linux CI covers both lanes. On the old code both fail at the second message with `unsupported_surface_change`.
+- Found in review and fixed: the agent bridge chooses personal context by the first 32 terms of the user's row, which the rule now leads. `last_user_words` leaves the rules out, also behind a prompt mix-in, reads the text of an image message, and passes over a message with no words of its own. Its first pattern took quadratic time on a hostile paste (seconds for 440 KB); the present one is linear.
+- Older problems the review found: TASK-50461 to TASK-50464.
+- Tests: `Tests/Plugins/test_native_skill_flow.py` with the real service (macOS only); `Tests/Chat/test_console_project_instruction_traces.py` with a stand-in for it, so Linux CI covers both lanes, the replay actions with an `AGENTS.md`, and images. The wake and goal cases are in `test_console_fleet_wake.py` and `test_console_goal_dispatch.py`. On the old code both fail at the second message with `unsupported_surface_change`.
 - Checked in the real app on 2026-12-25 (this branch, before its rebase onto a later `dev`): three messages in one chat with the rule on, all answered.
 <!-- SECTION:NOTES:END -->

@@ -123,7 +123,8 @@ class PluginRuleRow(dict):
     """A plugin rule's text while the user's own text is still being prepared.
 
     Dictionaries and world info rewrite the last user row and refuse to touch
-    plugin text, so a rule waits in its own row until they are done. Then
+    plugin text, so a rule waits in its own row until
+    ``console_plugin_context.transform_user_text`` has run them. Then
     :func:`join_plugin_rules` puts it at the front of the user's row.
     """
 
@@ -169,9 +170,11 @@ def join_plugin_rules(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 #: The run of rule blocks (``Plugins.context.instruction_block``) joined to a text.
+#: The JSON's first key is spelled out: a lazy search for the second one takes
+#: quadratic time on a hostile line.
 _JOINED_RULES = re.compile(
-    r'(?:<untrusted-plugin-context>\n\{.*?"component_id": "rule:.*\}\n'
-    r"</untrusted-plugin-context>\n\n)+"
+    r'(?:<untrusted-plugin-context>\n\{"installation_id": "[^"\n]*", '
+    r'"component_id": "rule:.*\}\n</untrusted-plugin-context>(?:\n\n|\Z))+'
 )
 
 
@@ -182,11 +185,34 @@ def without_plugin_rules(text: str) -> str:
         text: The text :func:`join_plugin_rules` returned, or any other.
 
     Returns:
-        The text without its first run of rule blocks, which only a prompt
-        mix-in can come before. Other plugin material and a rule with no text
-        after it stay.
+        The text without its first run of rule blocks. Only a prompt mix-in
+        and archived-conversation evidence can come before that run. Other
+        plugin material stays.
     """
     return _JOINED_RULES.sub("", text, count=1)
+
+
+def last_user_words(messages: Sequence[Mapping[str, Any]]) -> str:
+    """Return the text of the last user row that says more than plugin rules.
+
+    Args:
+        messages: Provider rows, with string or multipart content.
+
+    Returns:
+        That row's text without its joined rules, or ``""``. An image sent
+        without words, or a rule sent alone, is about the message before it.
+    """
+    for row in reversed(messages):
+        if row.get("role") != "user":
+            continue
+        content = row.get("content")
+        if isinstance(content, (list, tuple)):
+            content = "\n".join(
+                part["text"] for part in content if part.get("type") == "text"
+            )
+        if isinstance(content, str) and (words := without_plugin_rules(content)):
+            return words
+    return ""
 
 
 MEMORY_OPEN_TAG = "<chatbook_conversation_memory>"

@@ -124,6 +124,30 @@ async def test_goal_native_dispatch_is_automatic_fresh_and_returns_exact_native_
 
 
 @pytest.mark.asyncio
+async def test_a_goal_iteration_carries_an_always_on_plugin_rule(stores, monkeypatch):
+    """TASK-49394: a goal starts without a user row, so the rule had no place and
+    the accepted iteration stopped at "Plugin instructions are unavailable"."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_project_instruction_traces import _use_plugin_rules
+
+    goal, _store, _session, controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch
+    )
+    _use_plugin_rules(SimpleNamespace(controller=controller), monkeypatch)
+    try:
+        result = await coordinator.dispatch_once(goal.id)
+        assert result.native_run_id and result.outcome.status == "done", result
+        assert len(calls) == 1
+        rows = calls[0]["messages_payload"]
+        notice = [row for row in rows if row["role"] == "user"][-1]["content"]
+        assert notice.index("ALWAYS_RULE_BODY") < notice.index("Repair fixture")
+        assert str(rows).count("ALWAYS_RULE_BODY") == 1
+    finally:
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_goal_iteration_takes_no_mixin_anchor_from_an_unsaved_earlier_turn(
     stores, monkeypatch
 ):
