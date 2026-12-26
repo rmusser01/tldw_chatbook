@@ -949,6 +949,7 @@ NOTE_ROW = "library-notes-tree-note-1"
 FILTER = "library-notes-filter"
 RAIL_SEARCH = "library-search-input"
 LOAD_MORE = "library-notes-tree-pager-root-placements-more"
+BY_ID = "context-action:control"
 
 
 def _hold_the_next_repaint(canvas, monkeypatch, moment: str):
@@ -981,11 +982,11 @@ async def _send_input(host, screen, act: str, control, at, arrived: list[str]) -
     held repaint blocks its canvas's. ``arrived`` lists the keys that reached
     the screen: one that comes in after the repaint proves nothing.
 
-    Three are not input. ``"next"`` is a Tab the screen already has: a real one
+    Four are not input. ``"next"`` is a Tab the screen already has: a real one
     would be stuck in the list, which passes nothing on while it repaints.
     ``"queued"`` is the second half of ``control.focus()``, which Textual does a
     moment later. ``"disable"`` turns off the focused control, which makes
-    Textual move focus to a neighbour.
+    Textual move focus to a neighbour. ``"again"`` asks for another repaint.
     """
     before, sent = screen.focused, []
     arrived.clear()
@@ -995,6 +996,8 @@ async def _send_input(host, screen, act: str, control, at, arrived: list[str]) -
         screen.set_focus(control)
     elif act == "disable":
         before.disabled = True
+    elif act == "again":
+        library_screen_module._sync_library_canvas(screen, "notes")
     elif act == "click":
         sent = [
             kind(None, *at, 0, 0, 1, False, False, False, screen_x=at[0], screen_y=at[1])
@@ -1017,8 +1020,10 @@ async def _send_input(host, screen, act: str, control, at, arrived: list[str]) -
         await asyncio.sleep(0.01)
 
 
-BELOW_THE_FOLD = "Tab below the fold"
+SCROLLED_AWAY = "a row scrolled out of view"
 WITH_A_NOTE_OPEN = "Shift+Tab in the note pane"
+#: Here the list is one row high, and the control to end on starts out of view.
+SHORT_LIST = {"Tab below the fold", "a move, then asked again", SCROLLED_AWAY}
 
 #: Where focus starts, what moves it, where it must end, and when the input
 #: comes: with the repaint ``"asked"`` for and not started, or ``"mounted"`` and
@@ -1056,13 +1061,17 @@ NEWER_MOVES = {
     # The canvas has its own restore for "Load more".
     "a click off Load more": (LOAD_MORE, "click", FILTER, "asked", 1),
     # The list goes back to where it was scrolled, but must show the control.
-    BELOW_THE_FOLD: (NOTE_ROW, "next", LOAD_MORE, "asked", 1),
+    "Tab below the fold": (NOTE_ROW, "next", LOAD_MORE, "asked", 1),
+    # Both requests restore, the older one last and with the older offset.
+    "a move, then asked again": (LOAD_MORE, "queued again", NOTE_ROW, "asked", 1),
     # Not a move: nobody chose the neighbour Textual picks. Dev had this right.
     "a control turned off": (
         "library-notes-new", "disable", "library-notes-new", "asked", 1,
     ),
     # Nor is this. A control without a role lost focus to the filter.
     "no input": ("library-notes-export", "", "library-notes-export", "mounted", 1),
+    # Nor this, with two requests again. The user scrolled with the wheel.
+    SCROLLED_AWAY: (NOTE_ROW, "again", NOTE_ROW, "asked", 1),
     # The other canvas. Shift+Tab goes from its first control to its last.
     WITH_A_NOTE_OPEN: (
         "library-note-back", "shift+tab", "library-note-body", "mounted", 1,
@@ -1096,7 +1105,7 @@ async def test_a_newer_click_or_key_beats_an_older_repaints_restore(monkeypatch)
         )
         lost = {}
         for case, (start, acts, target, moment, repaints) in NEWER_MOVES.items():
-            if case == BELOW_THE_FOLD:
+            if case in SHORT_LIST:
                 rows = screen.query_one("#library-notes-list").region.height
                 canvas.styles.max_height = canvas.region.height - rows + 1
             if case == WITH_A_NOTE_OPEN:
@@ -1111,10 +1120,14 @@ async def test_a_newer_click_or_key_beats_an_older_repaints_restore(monkeypatch)
             screen.set_focus(screen.query_one(f"#{start}"))
             await pilot.pause()
             assert _focus_is(screen, start), f"{case}: starts on {screen.focused!r}"
+            if case == SCROLLED_AWAY:
+                screen.query_one("#library-notes-list").scroll_end(animate=False)
+                await pilot.pause()
+            offset = screen.query_one("#library-notes-list").scroll_offset
             control = screen.query_one(f"#{target}")
             at = control.region.center
             hidden = not screen.can_view_entire(control)
-            assert hidden == (case == BELOW_THE_FOLD), case
+            assert hidden == (case in SHORT_LIST), case
             release = asyncio.Event()
             for _ in range(repaints):
                 reached, release_next = _hold_the_next_repaint(
@@ -1131,8 +1144,12 @@ async def test_a_newer_click_or_key_beats_an_older_repaints_restore(monkeypatch)
             release.set()
             await _wait(pilot, lambda: notes_settled(screen), f"{case}: the repaint")
             await pilot.pause(0.3)
+            now = screen.query_one("#library-notes-list").scroll_offset
             if not _focus_is(screen, target):
                 lost[case] = getattr(screen.focused, "id", None)
+            elif case == SCROLLED_AWAY:
+                if now != offset:
+                    lost[case] = f"the list went from {offset} to {now}"
             elif not screen.can_view_entire(screen.focused):
                 lost[case] = f"{target}, out of view"
             canvas.styles.max_height = None
@@ -1140,47 +1157,57 @@ async def test_a_newer_click_or_key_beats_an_older_repaints_restore(monkeypatch)
 
 
 @pytest.mark.parametrize(
-    ("moved", "place", "successor", "asked", "expected"),
+    ("asked_on", "place", "target", "asked", "expected"),
     [
         # Nobody moved: what the capture says, unless it caught no role (focus
         # was parked when a second repaint was asked for).
-        pytest.param(False, "gone", True, ("notes", "old"), ("notes", "old", 7), id="same"),
-        pytest.param(False, "gone", True, ("notes", ""), ("notes", "new", 7), id="parked"),
-        pytest.param(False, "here", True, ("notes", ""), ("notes", "", 7), id="no-role"),
-        pytest.param(False, None, True, ("notes", ""), ("notes", "", 7), id="no-focus-yet"),
-        pytest.param(True, "gone", True, ("notes", "old"), ("notes", "new", 7), id="moved"),
+        ("it", "gone", "on", ("notes", "old"), ("notes", "old", 7, False)),
+        ("it", "gone", "on", ("notes", ""), ("notes", "new", 7, False)),
+        ("it", "here", "on", ("notes", ""), ("notes", "", 7, False)),
+        ("it", None, "on", ("notes", ""), ("notes", "", 7, False)),
+        # Nor here: a newer request's restore just gave focus to its successor.
+        ("its old self", "here", "on", ("notes", "old"), ("notes", "old", 7, False)),
+        ("its old self", "here", "on", ("notes", ""), ("notes", BY_ID, 7, False)),
+        # Moved, and the old scroll offset may hide the control.
+        ("another", "gone", "on", ("notes", "old"), ("notes", "new", 7, True)),
+        # By then an action's own follow-up has put focus elsewhere.
+        ("another", "gone", "left", ("notes", "old"), ("notes", "new", 7, False)),
         # The rail's scroll offset must not be applied to the list.
-        pytest.param(
-            True, "gone", True, ("rail", "old"), ("notes", "new", None), id="from-rail"
-        ),
-        # Still there, on any pane: found by its id, and nothing scrolls.
-        pytest.param(
-            True, "here", True, ("notes", "old"),
-            ("notes", "context-action:control", 7), id="still-there",
-        ),
+        ("another", "gone", "on", ("rail", "old"), ("notes", "new", None, True)),
+        # Still there, on any pane: found by its id.
+        ("another", "here", "on", ("notes", "old"), ("notes", BY_ID, 7, True)),
         # Its successor is off: a restore there would leave focus on the grip.
-        pytest.param(
-            True, "gone", False, ("notes", "old"), ("notes", "old", 7), id="cannot-focus"
-        ),
+        ("another", "gone", "off", ("notes", "old"), ("notes", "old", 7, False)),
     ],
 )
 async def test_the_identity_a_notes_repaint_restores(
-    moved, place, successor, asked, expected
+    asked_on, place, target, asked, expected
 ) -> None:
-    """TASK-49587: which control ``follow_notes_focus`` names."""
+    """TASK-49587: which control ``follow_notes_focus`` names, and whether it
+    scrolls there."""
     from tldw_chatbook.Widgets.Library.library_canvas_sync import follow_notes_focus
 
-    here = place == "here"
-    control = place and SimpleNamespace(id="control", is_attached=here, note_id=None)
+    def widget(role, attached):
+        return SimpleNamespace(
+            id="control", role=role, is_attached=attached, note_id=None
+        )
+
+    scrolled, later = [], []
+    control = place and widget("new", place == "here")
+    successor = SimpleNamespace(
+        focusable=target != "off", scroll_visible=lambda **how: scrolled.append(how)
+    )
     screen = SimpleNamespace(
-        focus_place=object() if moved else control,
-        focused=control if here else None,
-        _library_notes_semantic_role=lambda widget: "new",
-        _library_notes_role_target=lambda identity: SimpleNamespace(
-            focusable=successor, scroll_visible=None
-        ),
-        call_after_refresh=None,
-        call_later=lambda *call, **options: None,
+        focus_place={
+            "it": control,
+            "its old self": widget("new", False),
+            "another": widget("old", False),
+        }[asked_on],
+        focused=control if place == "here" else None,
+        _library_notes_semantic_role=lambda widget: getattr(widget, "role", ""),
+        _library_notes_role_target=lambda identity: successor,
+        call_after_refresh=lambda call, *args, **how: call(*args, **how),
+        call_later=lambda *call, **how: later.append((call, how)),
     )
     follow = follow_notes_focus(screen)
     screen.focus_place = control
@@ -1191,7 +1218,12 @@ async def test_the_identity_a_notes_repaint_restores(
             scroll_offset=7,
         )
     )
-    assert (restored.stage, restored.semantic_role, restored.scroll_offset) == expected
+    screen.focused = None if target == "left" else successor  # the restore's part
+    for (call, *args), how in later:
+        call(*args, **how)
+    assert (
+        restored.stage, restored.semantic_role, restored.scroll_offset, bool(scrolled)
+    ) == expected
 
 
 @pytest.mark.parametrize(
@@ -1210,7 +1242,9 @@ async def test_a_key_that_waited_for_a_notes_repaint(clicked, on_top, sent) -> N
     )
 
     after_repaint, posted = [], []
-    canvas = SimpleNamespace(_recompose_required=True, call_next=after_repaint.append)
+    canvas = SimpleNamespace(
+        _pruning=False, _recompose_required=True, call_next=after_repaint.append
+    )
     screen = SimpleNamespace(
         focused=object(),  # the neighbour
         focus_place=object(),
@@ -1226,6 +1260,8 @@ async def test_a_key_that_waited_for_a_notes_repaint(clicked, on_top, sent) -> N
     screen.is_active = on_top
     after_repaint[0]()
     assert [event.key for event in posted] == sent
+    canvas._pruning = True  # it may never get to the callback
+    assert not key_waits_for_notes_repaint(screen, events.Key("enter", None))
 
 
 async def test_a_notes_canvas_sync_still_restores_a_grip_the_user_did_not_choose() -> None:

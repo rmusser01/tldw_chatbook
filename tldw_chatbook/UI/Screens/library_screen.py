@@ -8728,7 +8728,8 @@ class LibraryScreen(BaseAppScreen):
         gate. Complements ``on_descendant_focus`` (which also catches
         mouse clicks -- see its docstring); together the two mean the
         settle-window timer is only ever the LAST resort for a
-        still-armed, still-idle request.
+        still-armed, still-idle request. A key that waits for a Notes repaint
+        (TASK-49587) disarms it when it comes again.
         """
         if key_waits_for_notes_repaint(self, event):
             return
@@ -9162,7 +9163,8 @@ class LibraryScreen(BaseAppScreen):
 
         Returns the newly focused widget, which the emergency-stage Tab path
         in ``on_key`` hands to
-        ``_advance_library_ordinary_emergency_user_interaction``.
+        ``_advance_library_ordinary_emergency_user_interaction``; ``None``
+        while the key waits for a Notes repaint.
         """
         # Again after ``on_key``: focus can be parked in between.
         key = Key("tab" if direction >= 0 else "shift+tab", None)
@@ -23051,7 +23053,8 @@ class LibraryScreen(BaseAppScreen):
           outright, as a newer navigation's supersede withdraws it.
 
         TASK-34000.28 R2-2: called from every site real input reaches --
-        ``on_key``, ``on_mouse_down``, the wheel, the priority-bound focus
+        ``on_key`` (once a key that waits for a Notes repaint comes again),
+        ``on_mouse_down``, the wheel, the priority-bound focus
         actions ``on_key`` never sees (the note fields' Tab/Shift+Tab, and
         Shift+F6) -- and from ``on_screen_suspend`` (a dialog over Library,
         e.g. Ctrl+Q's). Not from ``on_descendant_focus``: a recompose that

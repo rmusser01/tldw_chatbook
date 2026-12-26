@@ -226,26 +226,36 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
     in between. Call this when the repaint is asked for, and the result right
     before the restore. If focus was put elsewhere since, the identity then
     names that control or, once the repaint has replaced it, its successor: by
-    role, or by id for a control that has no role.
+    role, or by id for a control that has no role. The list is then scrolled to
+    that control after the restore.
 
     Args:
         screen: The Library screen, or a controller that holds it.
 
     Returns:
         A function from the captured identity to the one to restore. It returns
-        the captured one if nobody moved, or if the newer control is gone or
-        cannot take focus.
+        the captured one if the newer control is gone or cannot take focus, and
+        if nobody moved; then it only adds a missing role.
     """
     owner = getattr(screen, "_screen", screen)
     asked_on = getattr(owner, "focus_place", None)
 
+    def name(control: Any) -> Any:
+        return owner._library_notes_semantic_role(control) or getattr(
+            control, "id", None
+        )
+
     def follow(identity: Any) -> Any:
         place = getattr(owner, "focus_place", None)
-        moved = place is not asked_on
+        if place is None:
+            return identity
+        # By name: if two requests share a repaint, the newer one's restore has
+        # just put focus on the widget that replaced ``asked_on``.
+        moved = name(place) != name(asked_on)
         # Nobody moved. An identity without a role goes on, to be completed:
         # its control has none, or focus was parked when it was captured.
-        if place is None or (
-            not moved and (place.is_attached or identity.semantic_role)
+        if not moved and (
+            identity.semantic_role or getattr(asked_on, "is_attached", False)
         ):
             return identity
         role = owner._library_notes_semantic_role(place)
@@ -262,11 +272,14 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
         target = owner._library_notes_role_target(newer)
         if target is None or not target.focusable:
             return identity
+
+        def show() -> None:
+            if owner.focused is target:  # an action may have moved it on
+                target.scroll_visible(animate=False)
+
         if moved:
             # Behind the restore's own scroll: the old offset may hide it.
-            owner.call_later(
-                owner.call_after_refresh, target.scroll_visible, animate=False
-            )
+            owner.call_later(owner.call_after_refresh, show)
         return newer
 
     return follow
@@ -278,10 +291,11 @@ def key_waits_for_notes_repaint(screen: Any, event: Key) -> bool:
     TASK-49587: such a key is meant for the control the repaint gives focus
     back to, not for the neighbour Textual parked focus on. So it is sent again
     once the repaint is done, unless the user clicked something in the
-    meantime. Every key waits, or the next one would overtake a waiting Tab.
+    meantime. Every key the screen gets waits, or the next one would overtake a
+    waiting Tab. F6 and Shift+F6 never come here: Textual runs them first.
 
     Args:
-        screen: The Library screen, from its ``on_key``.
+        screen: The Library screen, from its ``on_key`` or its Tab action.
         event: The key. It is stopped if it has to wait.
 
     Returns:
@@ -298,7 +312,9 @@ def key_waits_for_notes_repaint(screen: Any, event: Key) -> bool:
             screen.app.post_message(event.copy().set_sender(screen.app))
 
     for canvas in screen.query("#library-note-work-pane, #library-notes-canvas"):
-        if canvas._recompose_required or getattr(canvas, "recompose_in_flight", False):
+        if not canvas._pruning and (  # else it may never run the callback
+            canvas._recompose_required or getattr(canvas, "recompose_in_flight", False)
+        ):
             canvas.call_next(send_again)
             event.stop()
             event.prevent_default()

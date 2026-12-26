@@ -29,11 +29,11 @@ It happens in normal use. With nothing slowed down, Tab from the Notes list's Ne
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After a click, Tab, Shift+Tab, / or F6 that comes once a Notes repaint has been asked for and before its focus restore, focus stays where the user moved it
-- [ ] #2 A key pressed while the repaint has removed the focused control acts on that control after the repaint, not on the neighbour Textual parks focus on. Several keys keep their order, and a click in the meantime wins
+- [ ] #1 After a click, Tab, Shift+Tab, / or F6 that comes once a Notes repaint has been asked for and before its focus restore, focus stays where the user moved it. A click that the guard of TASK-14903 drops never reaches the screen and does not count
+- [ ] #2 A key pressed while the repaint has removed the focused control acts on that control after the repaint, not on the neighbour Textual parks focus on. Keys that wait are sent again in the order they were pressed, and a click in the meantime wins. F6 and Shift+F6 do not wait: they act at once
 - [ ] #3 A repaint in which nobody moves focus puts it back on the control that had it, and the neighbour Textual picks when the focused control is removed, hidden or disabled does not count as the user's move
 - [ ] #4 With a late repaint forced just before it sets focus, `test_a_genuine_conflict_offers_a_working_refresh` passes; on the code before the fix it fails that way
-- [ ] #5 The list keeps its scroll position, and the control that ends up with focus is in view
+- [ ] #5 The list keeps its scroll position, also when several repaints are asked for together. Only if the user moved focus does it scroll, as far as needed to show the control that ends up with it
 - [ ] #6 A test with real keys and clicks covers #1 to #3 and #5 and is red on the code before the fix
 <!-- AC:END -->
 
