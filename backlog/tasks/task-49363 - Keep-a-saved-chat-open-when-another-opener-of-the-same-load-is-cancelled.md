@@ -51,11 +51,14 @@ Reachability: a character activation cannot be the cancelled opener, because it 
 
 Tests are in `Tests/Chat/test_console_shared_saved_owner.py`. `test_switcher_reuse_decisions.py` gained the claim assertion and the `_screen` stand-in that its reuse test had been missing. The fake session in `test_warm_open_scope_error_is_nonfatal_but_activation_failures_restore` gained `persisted_conversation_id`; without it the three cases already failed on `dev`.
 
-### Left alone: an overlapping open cancelled after it has switched
+### An overlapping open cancelled after it has switched
 
-If opener A has already switched to the chat, a second opener B records that chat as the previously active one and skips its own switch. If A is then cancelled, it goes back to the chat before, and B returns `True` with that one showing. A probe with the two real openers reproduces it, whether B is preparing tokens or presenting. This is older than this task.
+If opener A has already switched to the chat, a second opener B records that chat as the previously active one and skips its own switch. If A is then cancelled, it goes back to the chat before, and B returned `True` with that one showing. This is older than this task; a probe with the two real openers reproduced both halves.
 
-From reading the callers, only the Console's startup resume can be cancelled while the app keeps running, and only leaving the Console does so without waiting for it to settle. A click inside the Console cannot overlap that, since leaving is queued behind the click on the same message pump. That leaves the two openers that run as app workers: Buddy's "open in Console" and a Library resume finishing on an already visible Console. Buddy ignores the result, and the Library resume at most marks its own request as done. The cancelled startup resume keeps its request, so coming back to the Console opens the chat again. No fix here: the store cannot tell a second Console opener, whose chat should stay in front, from a phone, whose chat should not.
+- While B prepares tokens: fixed. B checks the active chat again after the preparation and switches if it is no longer its own. A user who changes tabs during that preparation is brought back to the opened chat, as already happened when the chat was not active at the start.
+- While B presents: left alone. Returning `None` there could later pull the user back to a chat they had left, and the store cannot tell a second Console opener, whose chat should stay in front, from a phone, whose chat should not.
+
+From reading the callers, two openers can be cancelled while the app keeps running. The Console's startup resume is cancelled by leaving the Console, without waiting for it to settle; it keeps its request, so coming back opens the chat again. A Library resume finishing on a visible Console runs in the `resume-saved-conversation` worker group, where a newer request replaces it; the newer request does its own reads and navigation before it opens anything. A click inside the Console cannot overlap the first, since leaving is queued behind the click on the same message pump.
 
 ### Slow first send in CI
 

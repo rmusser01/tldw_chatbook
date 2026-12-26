@@ -5716,7 +5716,8 @@ class ConsoleWorkspaceController:
             await prepare_conversation_tokens(self._screen, store, session_id)
             if resume_if is not None and not resume_if():
                 return None
-            if prior_active_session_id != session_id:
+            # A cancelled opener may have switched back while the tokens loaded.
+            if not prior_active_session_id == session_id == store.active_session_id:
                 self._capture_console_draft_switch_snapshot()
                 controller.switch_session(session_id)
                 self._bind_composer_after_switch()

@@ -1400,6 +1400,62 @@ async def test_character_open_survives_the_cancelled_console_resume_it_joined(
 
 
 @pytest.mark.asyncio
+async def test_open_returns_to_its_chat_when_a_cancelled_opener_switched_away(
+    monkeypatch,
+):
+    """The other opener had shown this chat, then went back during preparation."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
+
+    store = ConsoleChatStore()
+    before = store.create_session(title="Before")
+    opened = store.restore_persisted_session(
+        title="Saved",
+        workspace_id=None,
+        persisted_conversation_id="saved",
+        all_nodes=[],
+    )
+    assert store.active_session_id == opened.id
+
+    async def prepare(*_args):
+        store.switch_session(before.id)
+
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Console_Modules.conversation_token_preparation.prepare_conversation_tokens",
+        prepare,
+    )
+
+    async def nothing(*args, **kwargs):
+        pass
+
+    bound = []
+    host = SimpleNamespace(
+        _screen=None,
+        _console_session_id_for_workspace_conversation=lambda _target: opened.id,
+        _ensure_chat_controller_fn=lambda: SimpleNamespace(
+            store=store, switch_session=store.switch_session
+        ),
+        _begin_manual_read_visit=None,
+        _complete_manual_read_visit=None,
+        _capture_console_draft_switch_snapshot=lambda: None,
+        _bind_composer_after_switch=lambda: bound.append(store.active_session_id),
+        _set_active_workspace_for_console_session=lambda session_id: None,
+        _refresh_console_effective_scope_and_sync=nothing,
+        _sync_console_chat_core_state=lambda: None,
+        _sync_native_console_chat_ui_fn=nothing,
+        _sync_temporary_chip_fn=lambda: None,
+        _focus_composer_if_needed_fn=lambda **kwargs: None,
+        _refresh_console_conversation_browser_after_selection=nothing,
+    )
+
+    assert await ConsoleWorkspaceController.open_console_workspace_conversation(
+        host, "saved"
+    )
+    assert store.active_session_id == opened.id
+    assert bound == [opened.id]
+
+
+@pytest.mark.asyncio
 async def test_buddy_restore_cancelled_before_publication_releases_its_custody(
     shared_mobile_case, monkeypatch
 ):
