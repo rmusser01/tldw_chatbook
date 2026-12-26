@@ -36,6 +36,30 @@ async def test_warm_speculative_voice_latency_distribution_meets_gate() -> None:
     assert report["eos_to_first_assistant_audio"]["median_ms"] <= 1_500
     assert report["eos_to_first_assistant_audio"]["p95_ms"] <= 2_500
     assert report["passed"] is True
+    # Real wall-clock measurements must not be all-zero fake abort deltas
+    assert any(
+        sample > 0.0 for sample in report["barge_to_audible_stop"]["samples_ms"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_speculative_voice_latency_gate_fails_on_injected_delay() -> None:
+    report = await measure_speculative_voice_latency(
+        trials=2,
+        abort_delay_ms=200.0,
+    )
+
+    assert report["barge_to_audible_stop"]["p95_ms"] >= 180.0
+    assert report["passed"] is False
+
+
+@pytest.mark.asyncio
+async def test_speculative_voice_latency_gate_fails_when_playback_disabled() -> None:
+    with pytest.raises(RuntimeError, match="playback"):
+        await measure_speculative_voice_latency(
+            trials=1,
+            emit_playback=False,
+        )
 
 
 def test_completed_pair_locator_inventory_is_complete_and_stable() -> None:

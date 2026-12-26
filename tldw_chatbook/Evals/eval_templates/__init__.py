@@ -8,6 +8,8 @@ Evaluation Templates Package
 Provides prompt templates for various evaluation tasks organized by category.
 """
 
+import json
+from pathlib import Path
 from typing import Dict, Any, List, Optional
 
 from .reasoning import ReasoningTemplates
@@ -94,6 +96,8 @@ class EvalTemplateManager:
             templates.extend(self.creative.list_templates())
         if category is None or category == "multimodal":
             templates.extend(self.multimodal.list_templates())
+        if category is None or category == "research":
+            templates.extend(self.research.list_templates())
 
         return templates
 
@@ -114,12 +118,60 @@ class EvalTemplateManager:
             "safety": self.safety,
             "creative": self.creative,
             "multimodal": self.multimodal,
+            "research": self.research,
         }
 
         if category not in category_map:
             return {}
 
         return category_map[category].get_all_templates()
+
+    def create_sample_dataset(
+        self, template_name: str, output_path: str, num_samples: int = 20
+    ) -> int:
+        """Export a template's bundled sample problems to a JSON dataset file.
+
+        Args:
+            template_name: Registered template name.
+            output_path: Destination JSON file path.
+            num_samples: Maximum number of sample entries to export.
+
+        Returns:
+            Number of samples written.
+
+        Raises:
+            ValueError: If the template is unknown, has no sample dataset, or
+                ``num_samples`` is not positive.
+        """
+        if num_samples < 1:
+            raise ValueError("num_samples must be a positive integer")
+
+        template = self.get_template(template_name)
+        if not template:
+            raise ValueError(f"Unknown evaluation template: {template_name}")
+
+        samples: List[Dict[str, Any]] = []
+        raw_samples = template.get("sample_problems")
+        if isinstance(raw_samples, list) and raw_samples:
+            samples = list(raw_samples[:num_samples])
+        else:
+            dataset_name = template.get("dataset_name")
+            if isinstance(dataset_name, str) and dataset_name:
+                dataset_file = Path(dataset_name)
+                if dataset_file.is_file() and dataset_file.suffix.lower() == ".json":
+                    loaded = json.loads(dataset_file.read_text(encoding="utf-8"))
+                    if isinstance(loaded, list):
+                        samples = list(loaded[:num_samples])
+
+        if not samples:
+            raise ValueError(
+                f"Template '{template_name}' does not provide sample problems"
+            )
+
+        destination = Path(output_path)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(json.dumps(samples, indent=2), encoding="utf-8")
+        return len(samples)
 
     def get_template_metadata(self, template_name: str) -> Optional[Dict[str, Any]]:
         """
@@ -159,4 +211,5 @@ __all__ = [
     "SafetyTemplates",
     "CreativeTemplates",
     "MultimodalTemplates",
+    "ResearchTemplates",
 ]

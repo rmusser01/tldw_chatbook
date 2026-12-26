@@ -5,6 +5,8 @@ import sqlite3
 import tempfile
 from pathlib import Path
 
+import pytest
+
 
 # Create a minimal test database
 def test_world_book_corruption():
@@ -33,7 +35,7 @@ def test_world_book_corruption():
         USING fts5(name, description, content='world_books', content_rowid='id')
         """)
 
-        # Test with simple UPDATE trigger (no WHEN clause)
+        # Test with invalid direct UPDATE trigger on external-content FTS5 table
         conn.execute("""
         CREATE TRIGGER world_books_au
         AFTER UPDATE ON world_books BEGIN
@@ -50,25 +52,18 @@ def test_world_book_corruption():
         )
         conn.commit()
 
-        print("Insert successful")
-
-        # Try to update - this is where corruption happens
-        try:
+        # External-content FTS5 tables reject direct UPDATE statements; this
+        # pins the exact SQLite error that motivates the delete+insert trigger.
+        with pytest.raises(sqlite3.DatabaseError):
             conn.execute(
                 "UPDATE world_books SET name = ?, description = ?, version = version + 1 WHERE id = ?",
                 ("Updated Name", "New description", 1),
             )
-            conn.commit()
-            print("Update successful!")
-        except sqlite3.DatabaseError as e:
-            print(f"Update failed with error: {e}")
+        conn.rollback()
 
-        # Check if we can query
-        try:
-            rows = conn.execute("SELECT * FROM world_books").fetchall()
-            print(f"Query successful, rows: {rows}")
-        except sqlite3.DatabaseError as e:
-            print(f"Query failed: {e}")
+        # Table remains queryable and original row is preserved
+        rows = conn.execute("SELECT id, name, description, version FROM world_books").fetchall()
+        assert rows == [(1, "Original Name", "Original description", 1)]
 
         conn.close()
 

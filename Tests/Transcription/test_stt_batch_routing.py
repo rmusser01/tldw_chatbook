@@ -144,7 +144,7 @@ def test_transcribe_cpp_is_an_exact_manual_only_route(language: str | None) -> N
     assert route.requested_provider == "transcribe-cpp"
     assert route.provider == "transcribe-cpp"
     assert route.model is None
-    assert route.requested_language == (language or "en").strip().lower() or "en"
+    assert route.requested_language == ((language or "en").strip().lower() or "en")
     assert route.precision == "native"
     assert route.local_files_only is True
     assert route.reason == "explicit_transcribe_cpp"

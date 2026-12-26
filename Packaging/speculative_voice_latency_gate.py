@@ -1,12 +1,11 @@
-"""Deterministic clock-boundary latency gate for speculative voice."""
+"""Wall-clock latency gate for speculative voice."""
 
 from __future__ import annotations
 
 import asyncio
-import heapq
 import math
 import statistics
-from dataclasses import dataclass
+import time
 from typing import Any, Callable
 
 from tldw_chatbook.Audio.duplex_contracts import DrainReceipt, DuplexMode
@@ -16,49 +15,66 @@ from tldw_chatbook.Chat.console_speculative_voice import (
     AttemptOutputDelta,
     AttemptPlaybackStarted,
     SpeculativeTurnCoordinator,
+    SpeculativeVoiceState,
 )
 from tldw_chatbook.Chat.console_voice_attempts import AttemptCleanupOutcome
 
 
 LATENCY_TRIALS = 40
+_DEFAULT_EAGERNESS_MS = 700
+_TRIAL_TIMEOUT_S = 5.0
 
 
-@dataclass(slots=True)
-class _Handle:
-    deadline_ns: int
-    order: int
-    callback: Callable[[], None]
-    cancelled: bool = False
+class _PerfCounterHandle:
+    def __init__(self, handle: asyncio.TimerHandle) -> None:
+        self._handle = handle
 
     def cancel(self) -> None:
-        self.cancelled = True
+        self._handle.cancel()
 
 
-class _Scheduler:
-    def __init__(self) -> None:
-        self.now_ns = 10_000_000
-        self._order = 0
-        self._pending: list[tuple[int, int, _Handle]] = []
+class _PerfCounterScheduler:
+    """Real monotonic wall-clock scheduler backed by asyncio event-loop timers."""
 
-    def call_at_ns(self, deadline_ns: int, callback: Callable[[], None]) -> _Handle:
-        handle = _Handle(deadline_ns, self._order, callback)
-        self._order += 1
-        heapq.heappush(self._pending, (deadline_ns, handle.order, handle))
-        return handle
+    @property
+    def now_ns(self) -> int:
+        return time.perf_counter_ns()
 
-    def advance_ms(self, duration_ms: int) -> None:
-        self.now_ns += duration_ms * 1_000_000
-        while self._pending and self._pending[0][0] <= self.now_ns:
-            _deadline, _order, handle = heapq.heappop(self._pending)
-            if not handle.cancelled:
-                handle.callback()
+    def call_at_ns(
+        self,
+        deadline_ns: int,
+        callback: Callable[[], None],
+    ) -> _PerfCounterHandle:
+        delay_seconds = max(0, deadline_ns - self.now_ns) / 1_000_000_000
+        return _PerfCounterHandle(
+            asyncio.get_running_loop().call_later(delay_seconds, callback)
+        )
 
 
 class _Effects:
-    def __init__(self, scheduler: _Scheduler) -> None:
-        self.scheduler = scheduler
+    def __init__(
+        self,
+        *,
+        dispatch_delay_ms: float = 0.0,
+        abort_delay_ms: float = 0.0,
+    ) -> None:
+        self._dispatch_delay_s = max(0.0, float(dispatch_delay_ms)) / 1_000.0
+        self._abort_delay_s = max(0.0, float(abort_delay_ms)) / 1_000.0
         self.dispatches: list[tuple[int, int, str]] = []
         self.aborts: list[tuple[int, int]] = []
+        self._dispatch_queue: asyncio.Queue[tuple[int, int, str]] = asyncio.Queue()
+        self._abort_queue: asyncio.Queue[tuple[int, int]] = asyncio.Queue()
+        self._pending_timers: list[asyncio.TimerHandle] = []
+
+    def _record_dispatch(self, attempt_epoch: int, transcript: str) -> None:
+        entry = (time.perf_counter_ns(), attempt_epoch, transcript)
+        self.dispatches.append(entry)
+        self._dispatch_queue.put_nowait(entry)
+
+    def _record_abort(self, attempt_epoch: int) -> None:
+        entry = (time.perf_counter_ns(), attempt_epoch)
+        self.aborts.append(entry)
+        self._abort_queue.put_nowait(entry)
 
     def dispatch_attempt(
         self,
@@ -68,7 +84,16 @@ class _Effects:
         transcript: str,
     ) -> None:
         del turn_id
-        self.dispatches.append((self.scheduler.now_ns, attempt_epoch, transcript))
+        if self._dispatch_delay_s > 0.0:
+            handle = asyncio.get_running_loop().call_later(
+                self._dispatch_delay_s,
+                self._record_dispatch,
+                attempt_epoch,
+                transcript,
+            )
+            self._pending_timers.append(handle)
+        else:
+            self._record_dispatch(attempt_epoch, transcript)
 
     def fence_attempt(self, _attempt_epoch: int) -> None:
         return None
@@ -82,7 +107,15 @@ class _Effects:
         return future
 
     def abort_output(self, attempt_epoch: int) -> None:
-        self.aborts.append((self.scheduler.now_ns, attempt_epoch))
+        if self._abort_delay_s > 0.0:
+            handle = asyncio.get_running_loop().call_later(
+                self._abort_delay_s,
+                self._record_abort,
+                attempt_epoch,
+            )
+            self._pending_timers.append(handle)
+        else:
+            self._record_abort(attempt_epoch)
 
     def clear_preview(self, _attempt_epoch: int) -> None:
         return None
@@ -120,11 +153,25 @@ class _Effects:
     def submit_accepted_voice_turn(self, *_args: Any) -> None:
         return None
 
+    async def next_dispatch(self, *, timeout: float = _TRIAL_TIMEOUT_S) -> tuple[int, int, str]:
+        return await asyncio.wait_for(self._dispatch_queue.get(), timeout=timeout)
+
+    async def next_abort(self, *, timeout: float = _TRIAL_TIMEOUT_S) -> tuple[int, int]:
+        return await asyncio.wait_for(self._abort_queue.get(), timeout=timeout)
+
+    def close(self) -> None:
+        for handle in self._pending_timers:
+            handle.cancel()
+        self._pending_timers.clear()
+
 
 def _speech(sequence: int, ended_ns: int) -> AdmittedSpeechFrame:
+    started_ns = max(0, ended_ns - 10_000_000)
+    if ended_ns <= started_ns:
+        ended_ns = started_ns + 1
     return AdmittedSpeechFrame(
         sequence,
-        ended_ns - 10_000_000,
+        started_ns,
         ended_ns,
         0,
     )
@@ -160,42 +207,63 @@ def _summary(samples: list[float]) -> dict[str, object]:
     }
 
 
-async def _one_trial() -> tuple[float, float, float, float]:
-    scheduler = _Scheduler()
-    effects = _Effects(scheduler)
+async def _one_trial(
+    *,
+    stagger_ms: float = 0.0,
+    response_eagerness_ms: int = _DEFAULT_EAGERNESS_MS,
+    dispatch_delay_ms: float = 0.0,
+    abort_delay_ms: float = 0.0,
+    playback_delay_ms: float = 0.0,
+    emit_playback: bool = True,
+) -> tuple[float, float, float, float]:
+    if stagger_ms > 0.0:
+        await asyncio.sleep(stagger_ms / 1_000.0)
+
+    scheduler = _PerfCounterScheduler()
+    effects = _Effects(
+        dispatch_delay_ms=dispatch_delay_ms,
+        abort_delay_ms=abort_delay_ms,
+    )
     coordinator = SpeculativeTurnCoordinator(
         effects=effects,
         scheduler=scheduler,
-        response_eagerness_ms=700,
+        response_eagerness_ms=response_eagerness_ms,
         initial_duplex_mode=DuplexMode.FULL_DUPLEX,
     )
     await coordinator.start()
     try:
-        first_eos_ns = scheduler.now_ns
+        first_eos_ns = time.perf_counter_ns()
         await coordinator.submit(_speech(0, first_eos_ns))
         turn_id = coordinator.snapshot.turn_id
         if turn_id is None:
             raise RuntimeError("latency trial did not create a logical turn")
         await coordinator.submit(_revision(turn_id, 1, "first", first_eos_ns))
-        scheduler.advance_ms(700)
-        await coordinator.flush()
-        first_dispatch_ns, first_epoch, _text = effects.dispatches[-1]
 
-        scheduler.advance_ms(250)
+        first_dispatch_ns, first_epoch, _text = await effects.next_dispatch()
+
         await coordinator.submit(AttemptOutputDelta(first_epoch, "Ready!"))
-        scheduler.advance_ms(100)
-        await coordinator.submit(AttemptPlaybackStarted(first_epoch))
-        first_audio_ns = scheduler.now_ns
+        if playback_delay_ms > 0.0:
+            await asyncio.sleep(playback_delay_ms / 1_000.0)
+        if emit_playback:
+            await coordinator.submit(AttemptPlaybackStarted(first_epoch))
+            await coordinator.flush()
 
-        added_eos_ns = scheduler.now_ns
+        if coordinator.snapshot.state is not SpeculativeVoiceState.SPEAKING:
+            raise RuntimeError(
+                "latency trial did not enter speaking playback state"
+            )
+        first_audio_ns = time.perf_counter_ns()
+
+        added_eos_ns = time.perf_counter_ns()
         await coordinator.submit(_speech(1, added_eos_ns))
-        audible_stop_ns = effects.aborts[-1][0]
+        audible_stop_ns, _aborted_epoch = await effects.next_abort()
         await coordinator.submit(
             _revision(turn_id, 2, "first additional", added_eos_ns)
         )
-        scheduler.advance_ms(700)
-        await coordinator.flush()
-        replacement_dispatch_ns, replacement_epoch, replacement = effects.dispatches[-1]
+
+        replacement_dispatch_ns, replacement_epoch, replacement = (
+            await effects.next_dispatch()
+        )
         if replacement_epoch == first_epoch or replacement != "first additional":
             raise RuntimeError("latency trial did not replace the stale attempt")
 
@@ -206,18 +274,38 @@ async def _one_trial() -> tuple[float, float, float, float]:
             (first_audio_ns - first_eos_ns) / 1_000_000,
         )
     finally:
+        effects.close()
         await coordinator.close()
 
 
 async def measure_speculative_voice_latency(
     *,
     trials: int = LATENCY_TRIALS,
+    response_eagerness_ms: int = _DEFAULT_EAGERNESS_MS,
+    dispatch_delay_ms: float = 0.0,
+    abort_delay_ms: float = 0.0,
+    playback_delay_ms: float = 0.0,
+    emit_playback: bool = True,
 ) -> dict[str, object]:
-    """Measure deterministic coordinator latency at declared clock boundaries."""
+    """Measure real wall-clock coordinator latency at declared clock boundaries."""
 
     if type(trials) is not int or trials < 1:
         raise ValueError("latency trials must be a positive integer")
-    samples = [await _one_trial() for _ in range(trials)]
+    samples = list(
+        await asyncio.gather(
+            *(
+                _one_trial(
+                    stagger_ms=index * 1.5,
+                    response_eagerness_ms=response_eagerness_ms,
+                    dispatch_delay_ms=dispatch_delay_ms,
+                    abort_delay_ms=abort_delay_ms,
+                    playback_delay_ms=playback_delay_ms,
+                    emit_playback=emit_playback,
+                )
+                for index in range(trials)
+            )
+        )
+    )
     dispatch = _summary([sample[0] for sample in samples])
     audible_stop = _summary([sample[1] for sample in samples])
     replacement = _summary([sample[2] for sample in samples])
@@ -260,7 +348,7 @@ def run_speculative_voice_latency_gate(
     *,
     trials: int = LATENCY_TRIALS,
 ) -> dict[str, object]:
-    """Run the deterministic latency gate outside an event loop."""
+    """Run the wall-clock latency gate outside an event loop."""
 
     return asyncio.run(measure_speculative_voice_latency(trials=trials))
 

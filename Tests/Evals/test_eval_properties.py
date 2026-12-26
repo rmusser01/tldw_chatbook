@@ -14,8 +14,9 @@ Uses hypothesis to generate test cases and verify properties:
 """
 
 import pytest
-import string
 import json
+import sqlite3
+import string
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock
@@ -831,8 +832,8 @@ class TestSystemInvariants:
         valid_operations = ["create_task", "create_model", "create_dataset"]
 
         for op_type, op_data in operations:
-            try:
-                if op_type in valid_operations:
+            if op_type in valid_operations:
+                try:
                     if op_type == "create_task":
                         temp_db.create_task(
                             name=op_data.get("name", "test"),
@@ -855,9 +856,9 @@ class TestSystemInvariants:
                             source_path="/test/path",
                             metadata={},
                         )
-            except Exception:
-                # Some operations may fail due to constraints, which is fine
-                pass
+                except (sqlite3.IntegrityError, ValueError):
+                    # Duplicate-name / constraint rejections are expected on fuzzed names
+                    pass
 
         # After all operations, database should still be queryable
         tasks = temp_db.list_tasks()

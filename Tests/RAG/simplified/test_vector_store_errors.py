@@ -301,34 +301,37 @@ class TestRecoveryScenarios:
         store = InMemoryVectorStore()
         import asyncio
 
-        async def failing_adder():
-            """Add entries with some failures."""
+        async def failing_adder(worker_id: int):
+            """Add entries with intentional invalid calls and verified valid calls."""
+            expected_failures = 0
             for i in range(10):
-                try:
-                    if i % 3 == 0:
-                        # Intentionally fail some additions by invalid embedding format
+                if i % 3 == 0:
+                    # Intentionally fail some additions by invalid embedding format
+                    with pytest.raises((ValueError, TypeError)):
                         store.add(
-                            ids=[f"fail_{i}"],
+                            ids=[f"fail_{worker_id}_{i}"],
                             documents=["Text"],
-                            embeddings="invalid",  # This will fail
+                            embeddings="invalid",  # This must fail
                             metadata=[{"id": i}],
                         )
-                    else:
-                        store.add(
-                            ids=[f"success_{i}"],
-                            documents=[f"Text {i}"],
-                            embeddings=[[0.1 * i] * 128],
-                            metadata=[{"id": i}],
-                        )
-                except Exception:
-                    pass  # Expected failures
+                    expected_failures += 1
+                else:
+                    # Valid additions must not raise
+                    store.add(
+                        ids=[f"success_{worker_id}_{i}"],
+                        documents=[f"Text {i}"],
+                        embeddings=[[0.1 * i] * 128],
+                        metadata=[{"id": i}],
+                    )
                 await asyncio.sleep(0.01)
+            return expected_failures
 
-        # Run concurrent operations with failures
-        await asyncio.gather(failing_adder(), failing_adder(), return_exceptions=True)
+        # Run concurrent operations; unexpected exceptions must fail the test
+        failure_counts = await asyncio.gather(failing_adder(0), failing_adder(1))
+        assert failure_counts == [4, 4]
 
-        # Store should contain only successful additions
-        assert len(store.ids) > 0
+        # Store should contain all 12 successful additions and zero failed ones
+        assert len(store.ids) == 12
         for doc_id in store.ids:
             assert doc_id.startswith("success_")
 

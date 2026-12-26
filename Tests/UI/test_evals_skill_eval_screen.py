@@ -1595,6 +1595,7 @@ async def test_compare_with_previous_run_group(evals_db, tmp_path):
             pilot, lambda: app.screen.query_one("#skill-eval-compare", Button)
         )
         compare = app.screen.query_one("#skill-eval-compare", Button)
+        assert "Compare with previous" in str(compare.label)
         compare.press()
         await _wait_until(
             pilot,
@@ -1602,7 +1603,8 @@ async def test_compare_with_previous_run_group(evals_db, tmp_path):
         )
         lines = _detail_lines(app)
         text = "\n".join(lines)
-        assert "Compare with previous" in str(compare.label) or True  # label check
+        compare_after = app.screen.query_one("#skill-eval-compare", Button)
+        assert "Hide comparison" in str(compare_after.label)
         assert any("newer" in line and "older" in line for line in lines), text
         assert any("+2.8" in line for line in lines), text
         assert any("triggering_accuracy" in line and "+0.08" in line

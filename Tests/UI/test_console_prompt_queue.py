@@ -1409,20 +1409,48 @@ async def test_dispatch_uses_explicit_owning_session_instead_of_active_session()
 async def test_synchronous_custody_refusal_leaves_composer_revision_untouched() -> None:
     fake = _FakeChatController(accepted=False)
     calls = _calls()
-    stash = object()
-    staged_attachments = [object()]
+    attachment = PendingAttachment(
+        "/private/refused.png",
+        "refused.png",
+        "image",
+        "attachment",
+        data=b"refused-bytes",
+    )
+    staged_attachments = [attachment]
+    composer_revision = 7
+    stash = SimpleNamespace(
+        text="keep me",
+        attachments=tuple(staged_attachments),
+        composer_revision=composer_revision,
+    )
     controller = _ui_controller(fake, calls)
+
+    def commit_captured(session_id: str, captured_stash: Any) -> None:
+        nonlocal composer_revision
+        calls["committed"].append((session_id, captured_stash))
+        staged_attachments.clear()
+        composer_revision += 1
+
+    controller._commit_captured_draft = commit_captured
 
     def refuse(_draft: str, _session_id: str) -> str:
         raise RuntimeError("custody refused")
 
     controller._launch_chain = refuse
+    before_queue_revision = fake.prompt_queue_registry.snapshot("session-a").revision
 
     outcome = await controller.dispatch("keep me", stash=stash)
 
     assert outcome.status is ConsolePromptDispatchStatus.REFUSED
     assert calls["committed"] == []
-    assert staged_attachments == staged_attachments
+    assert calls["queued"] == []
+    assert composer_revision == 7
+    assert staged_attachments == [attachment]
+    assert (
+        fake.prompt_queue_registry.snapshot("session-a").revision
+        == before_queue_revision
+    )
+    assert calls["notified"]
 
 
 @pytest.mark.asyncio

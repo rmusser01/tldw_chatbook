@@ -16,6 +16,7 @@ from typing import Dict, List, Tuple, Optional, Any
 from collections import defaultdict
 import xml.etree.ElementTree as ET
 import os
+import importlib.metadata
 import importlib.util
 
 # Try to import optional dependencies
@@ -74,17 +75,17 @@ def check_dependency(package_name: str) -> bool:
 
     try:
         spec = importlib.util.find_spec(import_name)
-        return spec is not None
+        if spec is not None:
+            return True
     except (ImportError, ModuleNotFoundError, ValueError):
-        # Some packages might not be directly importable, try pytest plugins
-        if package_name.startswith("pytest-"):
-            try:
-                import pytest
+        pass
 
-                # Check if plugin is registered
-                return package_name in str(pytest)
-            except:
-                pass
+    # Fallback: check installed package metadata (covers pytest plugins
+    # whose distribution name differs from their import module name).
+    try:
+        importlib.metadata.distribution(package_name)
+        return True
+    except importlib.metadata.PackageNotFoundError:
         return False
 
 
@@ -205,9 +206,9 @@ def validate_environment() -> bool:
     return True
 
 
-# Test module categories - map display names to actual test directories
-# Updated to match actual directory structure
-TEST_MODULES = {
+# Named test module groups; additional subdirectories under Tests/ are
+# auto-discovered by discover_test_modules().
+BASE_TEST_MODULES: Dict[str, List[str]] = {
     "Core": [
         "test_smoke.py",
         "unit/",
@@ -244,6 +245,98 @@ TEST_MODULES = {
         "test_splash_fullscreen.py",
     ],
 }
+
+_DISCOVERY_IGNORED_DIRS = {
+    "__pycache__",
+    "fixtures",
+    "helpers",
+    "test_reports",
+    "logs",
+}
+
+
+def discover_test_modules(tests_dir: Path = TESTS_DIR) -> Dict[str, List[str]]:
+    """Return named test groups plus all uncovered test subdirectories under Tests/."""
+    modules: Dict[str, List[str]] = {
+        name: list(patterns) for name, patterns in BASE_TEST_MODULES.items()
+    }
+    covered_top_dirs = {
+        pattern.split("/", 1)[0]
+        for patterns in modules.values()
+        for pattern in patterns
+        if "/" in pattern
+    }
+    covered_root_files = {
+        pattern
+        for patterns in modules.values()
+        for pattern in patterns
+        if "/" not in pattern
+    }
+
+    if not tests_dir.exists():
+        return modules
+
+    for entry in sorted(tests_dir.iterdir(), key=lambda p: p.name.lower()):
+        name = entry.name
+        if name.startswith(".") or name in _DISCOVERY_IGNORED_DIRS:
+            continue
+        if entry.is_dir():
+            if name in covered_top_dirs:
+                continue
+            has_tests = any(entry.rglob("test_*.py")) or any(
+                entry.rglob("*_test.py")
+            )
+            if not has_tests:
+                continue
+            group_name = name
+            if group_name in modules:
+                modules[group_name].append(f"{name}/")
+            else:
+                modules[group_name] = [f"{name}/"]
+        elif (
+            entry.is_file()
+            and (name.startswith("test_") or name.endswith("_test.py"))
+            and name.endswith(".py")
+            and name not in covered_root_files
+        ):
+            modules.setdefault("Misc", []).append(name)
+
+    return modules
+
+
+TEST_MODULES = discover_test_modules()
+
+
+def evaluate_run_success(
+    results: Dict[str, Dict[str, Any]],
+    *,
+    allow_empty: bool = False,
+) -> bool:
+    """Return True iff all executed modules exited cleanly with zero errors/collection errors."""
+    if not results:
+        return allow_empty
+
+    total_tests = 0
+    executed_modules = 0
+
+    for _module_name, res in results.items():
+        if res.get("failed", 0) > 0 or res.get("errors", 0) > 0:
+            return False
+        if res.get("collection_errors"):
+            return False
+        total_tests += int(res.get("total", 0))
+        if "returncode" in res:
+            executed_modules += 1
+            rc = res["returncode"]
+            if rc != 0:
+                # Exit code 5 (no tests collected) is permitted only when
+                # explicitly filtered/allowed empty.
+                if not (allow_empty and rc == 5 and res.get("total", 0) == 0):
+                    return False
+
+    if not allow_empty and (executed_modules == 0 or total_tests == 0):
+        return False
+    return True
 
 
 class TestRunner:
@@ -301,9 +394,13 @@ class TestRunner:
         test_results["stderr"] = result.stderr
         test_results["returncode"] = result.returncode
 
-        # Parse collection errors from stderr
-        if result.stderr:
-            collection_errors = self.parse_collection_errors(result.stderr)
+        # Parse collection errors from both stdout and stderr (pytest prints
+        # collection failures to stdout by default).
+        combined_output = "\n".join(
+            part for part in (result.stdout, result.stderr) if part
+        )
+        if combined_output:
+            collection_errors = self.parse_collection_errors(combined_output)
             test_results["collection_errors"] = collection_errors
 
         return test_results
@@ -1158,8 +1255,8 @@ Examples:
             traceback.print_exc()
 
     # Calculate overall success
-    summary = generator.generate_summary()
-    success = summary["total_failed"] == 0 and summary["total_errors"] == 0
+    generator.generate_summary()
+    success = evaluate_run_success(results, allow_empty=bool(args.markers))
 
     print(f"\n{'=' * 60}")
     print(f"Test run completed in {total_time:.2f} seconds")

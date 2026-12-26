@@ -75,9 +75,27 @@ def score_research_report(verification: Mapping[str, Any]) -> Dict[str, float]:
         claim_support_rate = citation_accuracy
 
     uncited_sentences = verification.get("uncited_sentences") or 0
-    cited_sentence_ratio = _ratio(
-        markers_total, float(markers_total or 0) + float(uncited_sentences or 0)
-    )
+    if verification.get("cited_sentences") is not None:
+        cited_sentences = float(verification.get("cited_sentences") or 0)
+        total_sentences = (
+            float(verification["total_sentences"])
+            if verification.get("total_sentences") is not None
+            else cited_sentences + float(uncited_sentences)
+        )
+        cited_sentence_ratio = _ratio(cited_sentences, total_sentences)
+    elif verification.get("total_sentences") is not None:
+        total_sentences = float(verification.get("total_sentences") or 0)
+        cited_sentences = max(0.0, total_sentences - float(uncited_sentences))
+        cited_sentence_ratio = _ratio(cited_sentences, total_sentences)
+    elif "claims" in verification and isinstance(verification.get("claims"), list):
+        cited_sentences = float(len(claims))
+        cited_sentence_ratio = _ratio(
+            cited_sentences, cited_sentences + float(uncited_sentences)
+        )
+    else:
+        cited_sentence_ratio = _ratio(
+            markers_total, float(markers_total or 0) + float(uncited_sentences or 0)
+        )
 
     metrics = {
         "citation_accuracy": citation_accuracy,
