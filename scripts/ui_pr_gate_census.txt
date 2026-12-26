@@ -4971,3 +4971,7 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachmentsTab::test_load_
 Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachFlow::test_attach_via_picker_then_detach
 # TASK-48431: the destination header's compact form at 80x24 and below, on no lane before. 19 s whole on CI.
 Tests/UI/test_destination_header_compact_floor.py
+# TASK-47538: a Chunking Lab render keeps field input whose change is still on its way. Three private-profile nodes.
+Tests/UI/test_chunking_lab_edit_publication.py::test_render_keeps_field_input_whose_change_is_not_handled_yet
+Tests/UI/test_chunking_lab_edit_publication.py::test_render_keeps_a_method_choice_that_is_not_handled_yet
+Tests/UI/test_chunking_lab_edit_publication.py::test_restore_and_its_undo_repaint_every_configure_field

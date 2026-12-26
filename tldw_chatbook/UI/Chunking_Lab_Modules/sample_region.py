@@ -82,22 +82,29 @@ def read_sample_excerpt(selected: str, start: int, end: int) -> tuple[str, dict]
     }
 
 
-class RevisionTextArea(TextArea):
-    """Count accepted mutations synchronously, before Changed can bubble.
+class RevisionCounter:
+    """Number a widget's accepted changes as it posts them, before they can bubble.
 
-    A Changed handler reads the editor's text when it runs, so a render that
-    reloads the editor first would replace newer text with the old draft. The
-    screen compares this count with the last one it handled and skips the
-    reload until they match (the sample editor, and TASK-47537's JSON editor).
+    A render writes the draft's value, which lacks a change still on its way to
+    the screen. The screen compares this count with the last one it handled and
+    leaves the widget alone until they match (the sample editor, TASK-47537's
+    JSON editor and TASK-47538's configure fields).
     """
 
     revision = 0
 
     def post_message(self, message: Message) -> bool:
         posted = super().post_message(message)
-        if posted and isinstance(message, TextArea.Changed):
+        if posted and isinstance(message, self.Changed):
             self.revision += 1
+            # An Input or Select message holds the value it was posted with; by
+            # the time it is handled the count may include a newer keystroke.
+            message.revision = self.revision
         return posted
+
+
+class RevisionTextArea(RevisionCounter, TextArea):
+    """A text editor whose accepted changes are numbered."""
 
 
 class SampleRegion(Vertical):
