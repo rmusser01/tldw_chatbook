@@ -448,7 +448,9 @@ fresh. A submitted title search and the exact type chooser filter the complete
 Trash collection before paging. During loading or after a failed refresh, the
 last good page can remain visible, but paging and destructive actions stay
 disabled until **Retry** restores authoritative results. Selection belongs only
-to the current page and filter.
+to the current page and filter. The type chooser shows one type at a time: Up and
+Down move through them, `█` marks the type you are on and ✓ the one in force.
+Enter applies it and Escape cancels.
 
 **Restore** removes the item from Trash and marks the retained normal Media page
 stale; it does not insert or reorder the restored item without a fresh Media
