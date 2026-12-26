@@ -844,15 +844,16 @@ async def import_character_and_start_chat(app, character_png: Path) -> None:
                 ".console-transcript-speaker-label",
                 Static,
             )
+            body = chat_screen.query_one(
+                f"#console-message-{greeting.id} .console-markdown-body",
+                Markdown,
+            )
         except NoMatches:
             return None
-        return title, speaker
+        # The body is on the screen a moment before it has its text.
+        return (title, speaker, body) if body.source else None
 
-    title, speaker = await _wait_for(app, greeting_visible)
-    greeting_body = chat_screen.query_one(
-        f"#console-message-{greeting.id} .console-markdown-body",
-        Markdown,
-    )
+    title, speaker, greeting_body = await _wait_for(app, greeting_visible)
     assert title.visual.plain == "Conversation | Chat with Pocket Ann"
     assert speaker.visual.plain == "Pocket Ann"
     assert greeting_body.source == "Hello, I am Ann."
@@ -1008,6 +1009,9 @@ async def wait_for_audio_playback(app) -> None:
     assert speak_action.disabled is False
     assert sink.state == "stopped"
     assert sink.terminal_reason == "stopped"
+    # The press ended the reply: the app did not give up on the sink and play the
+    # file instead. The one file is the wizard's sample.
+    assert len(context.playback.files) == 1
 
 
 async def test_launch_failure_closes_retained_run_context(
