@@ -54,6 +54,7 @@ Typed Character searches now do their database work one at a time, so the last o
 - On a file database a cancelled read returns only after its thread has ended, so a cancelled build still holds the lock until the build is over. Ctrl+K cancels its previous query on each new one, so this is what makes the lock work there.
 - Passive checks do not take the lock and still use `maintain_keyword_index`, which never builds. Nothing polls.
 - `Widgets/Console/console_session_switcher_modal.py`: in Character chats, Enter on a pending query and opening on a query run in a worker. Awaited in the message handler, the wait would hold Escape, Cancel and typing until the build ended. Enter tries again when an Active list update replaced its refresh, and is dropped when the user types, changes mode or page, or closes the dialog.
+- With the opening search in a worker, the query box's own first Changed event arrived before any results were painted and searched the same text again. `_query_changed` skips text whose search has already started. The shared dialog test apps now wait for the opening search, as `push_screen` used to.
 - Choosing a character drops the running search and reloads the panel. That reload never builds, so it could only offer "Retry". `invalidate_scope` now remembers the query it interrupted, and `_read_until_scope_holds` runs that typed search again after its read, then reads once more for changes it missed. This also covers a character whose greeting is saved to the chat, which makes the running build fail as out of date.
 - While it waits, the section shows "Searching local character chats…". The User Guide says so.
 
@@ -69,4 +70,6 @@ The first version was compared with its base on 2026-12-25, on 63bd975dd8, an ea
 - Rail, "lantern" typed on a never-built index, then again with the index removed: the base ended on "rebuilding · Retry" in 4 of 4 rounds with the index ready. With the fix no round did, and the results appeared in 1 to 2 seconds.
 - Ctrl+K, index removed before each round: the base stayed on "Keyword search rebuilding" in 1 of 3 rounds, the fix in none. In the third round of each run the typed word did not stay in the box, so that round shows nothing about results.
 - Eight Console tests failed the same way on that base: the seven in `test_character_navigation_screen_reuse.py` (`raw_source_selection_changed`, run without the other Library tests) and `test_history_reuse_preserves_exact_saved_identity[native-prefix]`.
+
+Failures seen on 2026-12-26 that are the same without this change (three repeats each on 2d593d3a57): `test_actual_full_reuses_successful_character_display`, and `test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing` (3 of 3 there, 1 of 3 with this change).
 <!-- SECTION:NOTES:END -->
