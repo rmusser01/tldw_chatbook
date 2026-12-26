@@ -930,7 +930,7 @@ class ConsoleSettingsFieldRowsMixin:
                 markup=False,
             ),
             Static(
-                f"Current         {self._identity_current_label()}",
+                f"Current AI      {self._identity_current_label()}",
                 id="console-settings-identity-current",
                 classes="console-settings-modal-row",
                 markup=False,

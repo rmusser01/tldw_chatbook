@@ -512,7 +512,7 @@ async def test_first_time_user_character_chat_journey(
         assert start_btn.disabled, (
             "Chat now must be disabled when the handoff provider is not ready"
         )
-        assert start_btn.tooltip and "Chat now blocked:" in start_btn.tooltip, (
+        assert start_btn.tooltip and "New chat blocked:" in start_btn.tooltip, (
             f"Expected an actionable block tooltip; got: {start_btn.tooltip!r}"
         )
 

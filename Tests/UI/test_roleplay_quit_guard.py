@@ -21,6 +21,7 @@ the quit worker.
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 from textual.screen import ModalScreen
@@ -114,6 +115,10 @@ async def _roleplay_editor(app, pilot):
             type(app.screen).__name__ == "PersonasScreen"
             and app.screen.is_mounted
             and "character:1" in _loaded_ids(app.screen)
+            # The list arrives before the editable card on a cold mount.
+            and app.screen.state.selected_entity_id == "1"
+            and app.screen._full_character_record("1") is not None
+            and app.screen.query_one("#ccp-character-card-view").display
         ),
         "the Roleplay screen and its character library",
     )
@@ -295,7 +300,9 @@ async def test_ctrl_q_failed_save_offers_retry_and_never_quits_silently(
         assert "character form" in _domains(first)
 
         # Retry runs the save again; it fails again, so it asks again.
-        await pilot.click("#roleplay-draft-retry")
+        # An error toast and the modal may be mounted before layout.
+        await pilot.pause()
+        assert await pilot.click("#roleplay-draft-retry")
         await _until(
             pilot,
             lambda: (
@@ -309,7 +316,8 @@ async def test_ctrl_q_failed_save_offers_retry_and_never_quits_silently(
         )
         assert events == [("save failed", "1"), ("save failed", "1")]
 
-        await pilot.click("#roleplay-draft-recovery-stay")
+        await pilot.pause()
+        assert await pilot.click("#roleplay-draft-recovery-stay")
         await _assert_stayed(pilot, app, screen, name, events)
 
         # Once the store recovers, the same Ctrl+Q saves and then quits.
@@ -400,7 +408,7 @@ async def test_a_vanished_roleplay_quit_prompt_means_stay(monkeypatch, vanishing
 
 
 def _waiting_notice(app) -> str | None:
-    """The quit flow's "waiting for Roleplay work" toast, if one was shown."""
+    """The "waiting for Roleplay work" toast, if one was shown."""
     for notification in app._notifications:
         if notification.message.startswith("Waiting for Roleplay work"):
             return notification.message
@@ -461,11 +469,97 @@ async def test_ctrl_q_during_roleplay_work_says_it_is_waiting_then_asks(
             assert "quit" not in events
             assert "character visuals" not in _domains(app.screen)
             assert "character form" in _domains(app.screen)
-            await pilot.click("#roleplay-draft-stay")
+            # The wait notice clears before the dialog's first layout.
+            await pilot.pause()
+            assert await pilot.click("#roleplay-draft-stay")
             await _assert_stayed(pilot, app, screen, name, events)
             assert events == []
         finally:
             finish.set()
+            await operation
+
+
+async def test_opening_another_item_during_a_roleplay_save_says_it_is_waiting(
+    monkeypatch,
+):
+    """An item change waits for a running save out loud, then happens.
+
+    Further clicks do nothing meanwhile, so a silent wait reads as a dead
+    list (TASK-33910.52).
+    """
+    events: list[object] = []
+    _Store(monkeypatch, events)
+    app = _build_test_app(configured_default="personas")
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen, _name = await _roleplay_editor(app, pilot)
+        finish = asyncio.Event()
+        operation = asyncio.get_running_loop().create_task(finish.wait())
+        screen._visual_identity_operation_task = operation
+        screen._visual_identity_publication_inflight = True
+
+        async def open_item() -> None:
+            events.append("opened")
+
+        try:
+            await screen._run_guarded(open_item)
+            await _until(
+                pilot,
+                lambda: _waiting_notice(app) is not None,
+                "the item change to say what it is waiting for",
+                timeout=5.0,
+            )
+            assert "character visuals" in _waiting_notice(app)
+            assert "quitting" not in _waiting_notice(app)
+            assert events == []
+            screen._visual_identity_publication_inflight = False
+            finish.set()
+            await _until(pilot, lambda: events == ["opened"], "the item to open")
+        finally:
+            finish.set()
+            await operation
+
+
+async def test_opening_another_item_can_cancel_a_running_reaction_generation(
+    monkeypatch,
+):
+    """An item change asks at once while reactions generate; Discard cancels them.
+
+    Waiting for the generation first left no way out but waiting for every
+    image (TASK-33910.52).
+    """
+    events: list[object] = []
+    _Store(monkeypatch, events)
+    app = _build_test_app(configured_default="personas")
+    async with app.run_test(size=(160, 48)) as pilot:
+        screen, _name = await _roleplay_editor(app, pilot)
+        cancelled = threading.Event()
+
+        async def generate() -> None:
+            while not cancelled.is_set():
+                await asyncio.sleep(0.01)
+
+        operation = asyncio.get_running_loop().create_task(generate())
+        screen._visual_identity_operation_task = operation
+        screen._visual_identity_operation_event = cancelled
+
+        async def open_item() -> None:
+            events.append("opened")
+
+        try:
+            await screen._run_guarded(open_item)
+            await _until(
+                pilot,
+                lambda: isinstance(app.screen, RoleplayDraftNavigationDialog),
+                "the item change to ask without waiting",
+                timeout=5.0,
+            )
+            assert _waiting_notice(app) is None
+            assert not operation.done()
+            app.screen.dismiss("discard")
+            await _until(pilot, lambda: events == ["opened"], "the item to open")
+            assert cancelled.is_set() and operation.done()
+        finally:
+            cancelled.set()
             await operation
 
 

@@ -103,6 +103,7 @@ class RoleplayItemList(OptionList):
         self._prompts: dict[str, frame_state.ItemPrompt] = {}
         self._marked: dict[str, dict[str, LibraryRow]] = {}
         self._kind = "character"
+        self._new_kind = False
         self._kind_total = 0
         self._active_id: str | None = None
         self._density = 1
@@ -177,6 +178,7 @@ class RoleplayItemList(OptionList):
         """
         if kind != self._kind:
             self._window.kind_switched()
+            self._new_kind = True
         self._kind = kind
 
     def _measured_width(self) -> int | None:
@@ -229,16 +231,14 @@ class RoleplayItemList(OptionList):
         self._rows = {ids[index]: rows[index] for index in keep}
         self._prompts = {}
         self.set_options(
-            [
-                Option(self._content_for(option_id), id=option_id)
-                for option_id in self._rows
-            ]
+            [Option(self._content_for(row_id), id=row_id) for row_id in self._rows]
         )
-        self._restore(
-            cursor_id=cursor_id,
-            cursor_index=anchor.cursor_index if anchor is not None else None,
-            top_index=anchor.top_index if anchor is not None else 0,
-        )
+        index, top = (anchor.cursor_index, anchor.top_index) if anchor else (None, 0)
+        self._restore(cursor_id=cursor_id, cursor_index=index, top_index=top)
+        if self.option_count and self._new_kind:
+            self._new_kind = False  # Enter needs a target; a search may owe none.
+            if self.has_focus and self.highlighted is None:
+                self.highlighted = 0
         self._apply_pending_active()
         self._position_changed()
         return dropped

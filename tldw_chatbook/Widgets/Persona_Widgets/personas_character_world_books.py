@@ -83,9 +83,6 @@ class PersonasCharacterWorldBooksWidget(Container):
         self._collapsed: bool = True
 
     def compose(self) -> ComposeResult:
-        # The toggle doubles as the section header (count included), so the
-        # old standalone "World Books (copied into this character)" descriptor
-        # line is folded into its tooltip.
         yield Button(
             self._toggle_label(),
             id="personas-char-worldbooks-toggle",
@@ -94,6 +91,12 @@ class PersonasCharacterWorldBooksWidget(Container):
         )
         with Vertical(id="personas-char-worldbooks-body"):
             yield Static(
+                "Card copies stay unchanged when the original changes. "
+                "For Console, open Lore > Attachments > Link to chat.",
+                id="personas-char-worldbooks-scope",
+                markup=False,
+            )
+            yield Static(
                 "No world books attached to this character yet.",
                 id="personas-char-worldbooks-empty",
                 markup=False,
@@ -101,12 +104,12 @@ class PersonasCharacterWorldBooksWidget(Container):
             yield DataTable(id="personas-char-worldbooks-table", cursor_type="row")
             with Horizontal(classes="personas-dict-form-row"):
                 yield Button(
-                    "Attach world book…",
+                    "Copy to card…",
                     id="personas-char-worldbooks-add",
                     classes="console-action-secondary",
                 )
                 yield Button(
-                    "Detach",
+                    "Remove copy",
                     id="personas-char-worldbooks-detach",
                     classes="console-action-secondary",
                 )

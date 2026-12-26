@@ -779,7 +779,7 @@ def marks_bar_view(
 ) -> MarksBarView | None:
     """The marks bar's text at ``width`` cells, or ``None`` while nothing is marked.
 
-    Full form ``✓ 2 marked · Export… · Delete… · Clear esc``. When it does not
+    Full form ``✓ 2 marked · Export… · Delete 2 marked · Clear esc``. When it does not
     fit the bar degrades in a fixed order: the separators and the ``esc`` hint
     go, then ``marked``, then the hidden count (the tooltip keeps the full
     count). Narrower still, whole actions drop and none is ever cut: Clear
@@ -797,7 +797,7 @@ def marks_bar_view(
     actions = ("export", "delete", "clear") if can_export else ("delete", "clear")
     long_labels = {
         "export": "Export…",
-        "delete": "Delete…",
+        "delete": f"Delete {count} marked",
         "clear": "Clear" if filtered else "Clear esc",
     }
     short_labels = {"export": "Export", "delete": "Delete", "clear": "Clear"}
@@ -807,6 +807,12 @@ def marks_bar_view(
     short = f"{mark} {count}"
     ladder = (
         (f"{short} marked{hidden_part}", actions, long_labels, dot),
+        (
+            f"{short} marked{hidden_part}",
+            actions,
+            {**long_labels, "delete": "Delete…"},
+            dot,
+        ),
         (f"{short} marked{hidden_part}", actions, short_labels, " "),
         (f"{short}{hidden_part}", actions, short_labels, " "),
         (short, actions, short_labels, " "),
@@ -820,7 +826,12 @@ def marks_bar_view(
             return MarksBarView(text, tooltip, labels, separator, shown)
     # Too narrow for the count beside Delete: the count yields (its tooltip
     # moves onto Delete), never Delete, even narrower than its own label.
-    return MarksBarView("", tooltip, (short_labels["delete"],), "", ("delete",))
+    compact = f"Delete {count}"
+    if cell_len(compact) > width:
+        compact = f"Del {count}"
+    if cell_len(compact) > width:
+        compact = short_labels["delete"]
+    return MarksBarView("", tooltip, (compact,), "", ("delete",))
 
 
 @dataclass(frozen=True)
