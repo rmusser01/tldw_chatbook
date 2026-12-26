@@ -558,16 +558,16 @@ Console remembers your choice, also after a restart.
 
 ```
 Outputs                                5 ▾
-  Canvas  Budget planner, rev 3
-  saved · reply at 14:02
-  Files   5 changed, my-project
-  on disk · reply at 13:58
-  Image   Red dragon, 3 versions
-  saved · reply at 13:40
-  Video   Dragon in flight
-  missing · reply at 13:31
-  Note    Tax checklist
-  saved · source reply unknown
+  Canvas   Budget planner, rev 3
+           saved · reply at 14:02
+  Files    5 changed, my-project
+           on disk · reply at 13:58
+  Image    Red dragon, 3 versions
+           saved · reply at 13:40
+  Video    Dragon in flight
+           missing · reply at 13:31
+  Note     Tax checklist
+           saved · source reply unknown
 ```
 
 | Row | One row for each | Status |
@@ -583,8 +583,9 @@ Outputs                                5 ▾
 that sub-agents did after the reply ended is counted apart, as in **3 changed,
 then 2 by sub-agents**.
 
-- **Order.** Newest reply first, at most 50 rows. The number in the header counts
-  everything, and a line under the list says how many are not shown.
+- **Order.** Newest reply first, and within one reply, newest item first. At most
+  50 rows. The number in the header counts everything, and a line under the list
+  says how many are not shown.
 - **Source reply.** The time is when the reply began, with the date if it was not
   today. A temporary chat shows the reply's number instead, such as **reply 2**.
   **Source reply unknown** means the item's link to a reply was not recorded, or
