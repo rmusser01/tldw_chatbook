@@ -58,6 +58,7 @@ In Library ▸ Notes ▸ Add from files, pressing Enter on **Keep a folder synce
 - After its own rebuild, the Work pane focuses the task it shows now: a review opened from Manage sync folders, the folder list after a step that ends there, or Import once. A click, a key or a follow-up that has moved focus meanwhile wins.
 - `_sync_library_canvas` queues nothing on a Work pane that keeps this page. A sync's follow-up runs with the Items canvas, which always rebuilds.
 - `focus_owner` and `give_focus` in `recompose_capture_guard.py` serve both. In an inactive terminal window they read and set the control that Textual gives focus back to. `give_focus` also scrolls to the control: `set_focus` alone does not reach one that was mounted just now.
+- `test_the_list_refocus_yields_to_an_armed_entry_after_import_once` began with focus on the grip, where a cancelled picker used to leave it. It now runs from the page and from the grip. The second case still fails 3 of 3 without the guard it protects.
 
 **Evidence**, dev against this branch
 
@@ -71,7 +72,7 @@ In Library ▸ Notes ▸ Add from files, pressing Enter on **Keep a folder synce
 | Real app: Import once with its picker closed, **Next** with 100 rows listed, an activation that fails, an Apply that leaves a conflict, **Dismiss** and **Undo** with a second Enter | | focus on the right control, in view |
 | CPU time of one page change in a review of 100 rows | 1.7 to 1.8 s | 1.6 to 1.8 s |
 
-**Code review** (Opus, two passes): no critical finding, two important ones (a check answered while the folder list repaints; a step that fails and ends on the folder list) and five minor ones. All are fixed, the behavioural ones with a test that failed first.
+**Code review** (Opus, three passes): no critical finding, two important ones (a check answered while the folder list repaints; a step that fails and ends on the folder list), five minor ones and an optional guard. All are in, the behavioural ones with a test that failed first.
 
 **Behaviour that changed besides**
 - After **Next** or **Previous** the pager keeps focus and is scrolled into view, as in the Notes Trash list. A review page longer than the window therefore shows its end first; it showed its top when focus was lost.
