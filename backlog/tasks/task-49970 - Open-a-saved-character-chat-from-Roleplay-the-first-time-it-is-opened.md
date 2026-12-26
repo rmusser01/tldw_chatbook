@@ -49,13 +49,15 @@ Resume chat in Roleplay can leave the button on "Finishing…" for good, with th
 **Fix.**
 
 - `UI/Console_Modules/workspace.py`: the recheck after opening passes the target, not the request. It still checks the exact chat, its owner and its character, but no longer the global revision. The check before opening is unchanged.
-- `UI/Persona_Modules/personas_conversations_controller.py`: after that refresh the user is returned to the conversation list, with the chat's row focused, which is what the message already told them to use.
+- `UI/Persona_Modules/personas_conversations_controller.py`: refreshing the list now takes a preview that is on screen down with it. After a failed open the user is returned to the list, with the chat's row focused. This also fixes searching while a chat is open, which left the same dead buttons.
+- A failed open leaves the screen alone when the user has moved on to an editor, another chat or another character, does not take focus from the editor, and no longer paints its state on another chat's button. The message names the chat that failed when it is not the one on screen.
+- `UI/Screens/personas_screen.py`: Back to conversations reopens a collapsed Inspector, so the list it returns to can be seen. Opening a chat drops a search that has not started yet, which would otherwise close the chat again.
 
 **Tests.** All fail without the fix, except the two deletion cases, which guard what must not change.
 
 - `Tests/UI/test_home_console_resume.py`: the existing real-app test of this path seeded a chat with no messages, so there was no leaf to save and it never saw the bug. It now seeds one.
 - `Tests/Chat/test_console_conversation_activation.py`: the recheck against a real database after the chat's own leaf write, a change to another chat, a deleted chat and a deleted character.
-- `Tests/UI/test_personas_workbench.py`: a failed open returns to the list, and opening the chat there can try again.
+- `Tests/UI/test_personas_workbench.py`: a failed open returns to a visible list from which the chat can be tried again (wide, Inspector collapsed, 52x20); it leaves a new character's editor, an Edit form with its focus, and another open chat alone; a search closes the open preview; opening a chat drops a waiting search.
 
-**Checked in the real app** on 2026-12-26, on `dev` at a475cb983f plus this fix, with a new scratch profile holding one character and one chat with no saved leaf. On the first launch the chat opened 5.6 s after Resume chat and was still open 10 s later. On `dev` at fadf070af2 without the fix, the same steps ended on Roleplay with "Finishing…".
+**Checked in the real app** on 2026-12-26, on `dev` at a475cb983f plus this fix, with a new scratch profile holding one character and one chat with no saved leaf. On the first launch the chat opened 5.6 s after Resume chat and was still open 10 s later. This run was made before the changes for failed opens, which the mounted tests cover. On `dev` at fadf070af2 without the fix, the same steps ended on Roleplay with "Finishing…".
 <!-- SECTION:NOTES:END -->

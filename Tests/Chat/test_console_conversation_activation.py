@@ -887,13 +887,16 @@ async def test_recheck_after_opening_judges_the_exact_chat_not_the_revision(
         controller.app_instance = SimpleNamespace(chachanotes_db=db)
         controller._chat_store_accessor = ConsoleChatStore
         controller._open_character_conversation_activation = open_target
-        controller._restore_character_conversation_prior_session = AsyncMock()
+        restore = AsyncMock()
+        controller._restore_character_conversation_prior_session = restore
         controller._character_conversation_target_visible = lambda _request: True
 
         result = await controller.activate_character_conversation_after_commit(request)
 
         assert db.get_character_conversation_search_revision() > request.data_revision
         assert result.kind is expected
+        undone = expected is not ConsoleActivationResultKind.OPENED
+        assert restore.await_count == undone
     finally:
         from Tests.conftest import _close_database_instance
 

@@ -28,6 +28,9 @@ from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
 from tldw_chatbook.UI.Persona_Modules.personas_conversations_controller import (
     PersonasConversationsController,
 )
+from tldw_chatbook.Widgets.Persona_Widgets.personas_conversation_transcript_widget import (
+    PersonasConversationTranscriptWidget,
+)
 from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
     PersonasInspectorPane,
 )
@@ -733,6 +736,10 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
             def query_one(self, selector, *_args, **_kwargs):
                 if selector is PersonasInspectorPane:
                     return inspector
+                if selector is PersonasConversationTranscriptWidget:
+                    return SimpleNamespace(
+                        display=not returned, invalidate_render=lambda _attempt: None
+                    )
                 raise QueryError("not mounted")
 
             def run_worker(self, work, **_kwargs):

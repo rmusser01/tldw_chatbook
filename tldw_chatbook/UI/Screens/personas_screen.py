@@ -7219,6 +7219,8 @@ class PersonasScreen(BaseAppScreen):
             or self.state.selected_entity_kind != "character"
         ):
             return
+        # A search still waiting to start would close the chat being opened.
+        self._cancel_conversation_search_debounce()
         conversation_id = str(message.conversation_id)
         if self.size.width <= 60:
             self._compact_active_pane = "work"
@@ -7306,6 +7308,8 @@ class PersonasScreen(BaseAppScreen):
             self._sync_personas_rails()
             self.set_timer(0.01, lambda: self._focus_conversations_list(force=True))
             return
+        self._inspector_rail_collapsed = False
+        self._sync_personas_rails()
         self._focus_conversations_list(force=True)
 
     @on(Button.Pressed, "#personas-conversation-back-source")
