@@ -69,13 +69,17 @@ async def _wait_for_console_sync(pilot, console) -> None:
     receipt wait's closing ``pilot.pause()`` lets the receipt's sync start
     first, and requiring the sync to be seen once would time out on a sync
     that finishes before the first poll.
+
+    A sync requested while a modal covers the Console is held until the
+    Console resumes, so it is not running work to wait for.
     """
 
     def pending() -> list[str]:
+        held = {"sync requested"} if console._console_sync_suspended else set()
         return [
             name
             for name in console.console_pending_startup_work()
-            if name in _CONSOLE_SYNC_WORK
+            if name in _CONSOLE_SYNC_WORK - held
         ]
 
     assert await until(lambda: not pending(), _SETTLE_SECONDS), (

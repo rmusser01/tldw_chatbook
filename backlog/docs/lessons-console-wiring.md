@@ -46,3 +46,4 @@
   - Abandoned test `asyncio.Task`s still own their `ContextVar` reset context.
   - Zero registered handles or warning-free batches do not prove worker-owned DB files or native allocations have retired; check child descriptors directly, not only the parent process.
 - **Pilot's whole-screen barrier distorts measured Console activations.** Account for full-screen Pilot barriers when measuring activation latency.
+- **A full Console sync asked for under a modal does not run until the modal closes (TASK-49889).** Since 40dc6c053a `on_screen_suspend` holds it. The archive receipt opened first and then started the sync, so the rail named the archived workspace for as long as the receipt stayed open. Update what must be right behind a modal directly, and do not make a test wait for `sync requested` to clear while one is open.

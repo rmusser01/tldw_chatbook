@@ -60,6 +60,7 @@ def _host(registry):
         run_worker=app.run_worker,
         _invalidate_console_persisted_rows_cache=Mock(),
         _sync_console_chat_core_state=Mock(),
+        _sync_console_workspace_context=Mock(),
         _sync_native_console_chat_ui=AsyncMock(),
         _activate_console_session_for_workspace=Mock(),
     )
@@ -258,10 +259,12 @@ async def test_workspace_archive_cancellation_keeps_reservation_until_commit(
         controller._invalidate_console_persisted_rows_cache.assert_called_once()
         if leave_screen:
             controller._sync_console_chat_core_state.assert_not_called()
+            controller._sync_console_workspace_context.assert_not_called()
             screen.app.notify.assert_not_called()
             assert len(dialogs) == 1
         else:
             controller._sync_console_chat_core_state.assert_called_once()
+            controller._sync_console_workspace_context.assert_called_once()
             assert len(dialogs) == 2
             assert dialogs[1].__class__.__name__ == "WorkspaceArchiveReceiptModal"
     else:
