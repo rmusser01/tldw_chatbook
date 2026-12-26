@@ -420,14 +420,20 @@ class RecomposeCaptureGuard:
         """Release capture again immediately before the actual teardown, then
         sweep any capture left dangling on a now-detached widget afterward.
 
-        Mirrors ``BaseAppScreen.recompose`` exactly (see its docstring for
+        Mirrors ``BaseAppScreen.recompose`` (see its docstring for
         the full reasoning on why a single call-time release in ``refresh()``
         is not enough: ``refresh(recompose=True)`` only *schedules* the real
         teardown via ``call_next``, and Textual lets each child's own message
         pump drain during ``super().recompose()``'s own removal, so a
         capture can land AFTER this method's own pre-teardown release but
         DURING the drain it triggers).
+
+        Unlike it, does nothing once the app has stopped (TASK-49460).
+        Textual never starts a widget mounted then, so the next rebuild could
+        not remove it and raised ``DuplicateIds`` beside it.
         """
+        if not self.app.is_running:
+            return
         self._release_own_capture_if_any(context="before recompose teardown")
         # Await nothing between this and the teardown: the prediction must see
         # the focus chain the teardown's reset will see. (Only a contended

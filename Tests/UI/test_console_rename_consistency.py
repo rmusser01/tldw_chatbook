@@ -10,6 +10,7 @@ from textual.widgets import Button, Input, Static
 from textual.worker import WorkerCancelled
 
 from Tests.UI.test_console_character_activation_presentation import (
+    WAIT_SECONDS,
     _until,
     activation_library,  # noqa: F401
     register_activation_database,
@@ -125,7 +126,7 @@ async def test_title_receipt_retires_when_the_tray_is_replaced(
             for node, callback in pending:
                 if node is chat:
                     callback()
-            assert await asyncio.wait_for(receipt, 1) is False
+            assert await asyncio.wait_for(receipt, WAIT_SECONDS) is False
         finally:
             if not receipt.done():
                 receipt.cancel()
@@ -170,9 +171,9 @@ async def test_cancelled_rename_settles_committed_title_before_releasing_worker(
 
     def held_update(*args, **kwargs):
         entered.set()
-        if not release.wait(5):
-            raise TimeoutError("rename test did not release its write")
         try:
+            if not release.wait(WAIT_SECONDS):
+                raise TimeoutError("rename test did not release its write")
             return original_update(*args, **kwargs)
         finally:
             completed.set()
@@ -511,7 +512,7 @@ async def test_rail_rename_publishes_saved_title_to_open_tab_before_confirmation
                 assert store.active_session_id == target.id
             finally:
                 release.set()
-                await asyncio.wait_for(sync, 5)
+                await asyncio.wait_for(sync, WAIT_SECONDS)
             assert "Renamed Alpha" in _static_plain_text(
                 chat.query_one("#console-transcript-title", Static)
             )

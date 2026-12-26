@@ -48,6 +48,7 @@ from textual.widgets import Button, Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, BUNDLED_STYLESHEET
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+from Tests.UI.test_console_transcript_poll_stop_removal import _ActsOnExit
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -664,6 +665,38 @@ async def test_retention_checks_mounted_controls_without_css_matching(monkeypatc
         assert not surface._can_retain(viewport)
         await markdown.update("Plain text again")
         assert surface._can_retain(viewport)
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_chat_switch_after_the_app_stopped_mounts_no_second_transcript():
+    """TASK-49460: a transcript mounted then never starts and cannot be retired."""
+    host = _ready_console_host()
+    seen = []
+    async with host.run_test(size=(120, 50)) as pilot:
+        console = await _mounted_console(host, pilot)
+        store = console._ensure_console_chat_store()
+        first = store.ensure_session()
+        second = store.create_session(title="Other", activate=False)
+        for session in (first, second):
+            store.append_message(
+                session.id, role=ConsoleMessageRole.USER, content="Text"
+            )
+        await console._sync_native_console_transcript()
+        await pilot.pause()
+        surface = console.query_one(ConsoleTranscriptSurface)
+        shown = list(surface.children)
+
+        async def switch() -> None:
+            seen.append((host.is_running, surface.is_attached))
+            store.switch_session(second.id)
+            projected = await surface.project(console)
+            assert list(surface.children) == shown
+            assert projected is False
+
+        await host.push_screen(_ActsOnExit(switch))
+        await pilot.pause()
+    assert seen == [(False, True)], "the switch missed the stopped app"
 
 
 @pytest.mark.asyncio
