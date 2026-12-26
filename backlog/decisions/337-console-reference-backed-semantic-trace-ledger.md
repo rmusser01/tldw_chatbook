@@ -2749,7 +2749,7 @@ Earlier calls and heads stay as they were. The call's reconstructed request is
 exactly what the provider received. The next message proves its history from
 the saved branch, as today.
 
-Not included, so still refused: Regenerate, Edit & resend and Resend of a
+Not included, so still refused: Regenerate, Edit & resend, Resend and Retry of a
 fork-skill message, and a fork whose user row also carries prompt mix-ins, which
 is another transform kind (TASK-49610). A request with one new row, a fork skill's
 without context rows, keeps the rule it had; the declaration is not consulted.
@@ -2779,11 +2779,15 @@ messages, 264 rows, also after a message sent with Capture Off.
    action (Regenerate, Continue, Edit & resend, Resend) keeps it, and so does
    every other rewrite.
 2. **Proven, not declared.** The declaration is not stored, so the ledger and
-   the saved messages must show it: the first recorded message row is an
-   `agent_first` or `fresh` first call's text transform of its own user, the
-   call wrote nothing after it but context rows, and that message has an earlier
-   user message which no conversation memory stands for. No recorded message row
+   the saved messages must show it: the first recorded message row is a turn's
+   first call's text transform of its own user, the call wrote nothing after it
+   but context rows, and that message has an earlier user message which no
+   conversation memory stands for. The call may be an action's (see below), which
+   the plain path stores under the action's own route. No recorded message row
    is kept. Planning and dispatch binding both prove this (`_follows_fork_turn`).
+   In a chat forked after such a call the recorded surface is inherited, so its
+   message and the history above it are read in the source chat; only a row
+   inherited through the trace's own lineage may be another chat's.
 3. **Everything else stands.** Every new row still proves its place on the saved
    branch. Replaced rows keep their own bound: links of at most 256 sequences,
    at most 256 links. Nothing durable changes: the first new row is the

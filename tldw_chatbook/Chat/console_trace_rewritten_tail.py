@@ -82,11 +82,15 @@ def history_parents(
     """
 
     def read(sql: str, ids: Iterable[str]) -> dict[str, str | None]:
-        ids = tuple(ids)
-        rows = cursor.execute(
-            sql.format(ids=",".join("?" for _ in ids)), (conversation_id, *ids)
-        ).fetchall()
-        return {str(row[0]): row[1] for row in rows}
+        ids, found = tuple(ids), {}
+        # SQLite binds at most 32,766 values, and a long chat holds more ids.
+        for start in range(0, len(ids), 30_000):
+            part = ids[start : start + 30_000]
+            rows = cursor.execute(
+                sql.format(ids=",".join("?" for _ in part)), (conversation_id, *part)
+            )
+            found |= {str(row[0]): row[1] for row in rows}
+        return found
 
     parents = read(_PARENTS_SQL, message_ids)
     if len(parents) != len(set(message_ids)):
@@ -517,7 +521,9 @@ def build_fork_turn_witness(
 #: wrote only its context rows (and may have put its system slot back), so the
 #: row is its own user: an old message whose image a model without vision left
 #: out is stored alike. The replacement lookup must keep both index columns.
-_ROW_TURN_SQL = """SELECT c.turn_id FROM console_trace_surface_nodes n
+#: A plain-path action's first call has the action's own route.
+_ROW_TURN_SQL = """SELECT c.turn_id, m.conversation_id
+  FROM console_trace_surface_nodes n
   JOIN console_trace_events w ON w.segment_id = n.segment_id AND (
     w.event_type = 'surface_append' AND w.surface_node_id = n.node_id
     OR w.event_type = 'surface_replace' AND w.surface_replacement_id IN (
@@ -530,9 +536,11 @@ _ROW_TURN_SQL = """SELECT c.turn_id FROM console_trace_surface_nodes n
      WHERE segment_id = n.segment_id AND event_type = 'call_boundary'
        AND sequence < w.sequence ORDER BY sequence DESC LIMIT 1)
   JOIN console_trace_surface_nodes e ON e.node_id = c.surface_node_id
- WHERE n.segment_id = ? AND n.sequence = ? AND n.reference_kind = 'artifact'
+  JOIN messages m ON m.id = c.turn_id
+ WHERE n.node_id = ? AND n.reference_kind = 'artifact'
    AND n.component_kind = 'active_request' AND c.call_sequence = 0
-   AND c.route_identity IN ('agent_first', 'fresh')
+   AND c.route_identity IN (
+     'agent_first', 'fresh', 'edit', 'regenerate', 'continue', 'retry')
    AND NOT EXISTS (SELECT 1 FROM console_trace_surface_nodes o
      WHERE o.segment_id = n.segment_id
        AND o.sequence > n.sequence AND o.sequence <= e.sequence
@@ -556,6 +564,7 @@ SELECT m.id FROM up JOIN messages m ON m.id = up.id
 
 def _follows_fork_turn(
     cursor: sqlite3.Cursor,
+    repository: ConsoleTraceRepository,
     *,
     conversation_id: str,
     segment_id: str | None,
@@ -571,14 +580,23 @@ def _follows_fork_turn(
     message as the chat's first captured call. The owner approved the lift
     after all of them (ADR-337, 2026-12-26). The message may be deleted since.
     Planning and binding both ask this, with no message row kept before
-    ``removed_start``.
+    ``removed_start``. In a chat forked after such a turn, the row is an
+    inherited one, and its message and history are the source chat's.
     """
-    turn = cursor.execute(_ROW_TURN_SQL, (segment_id, removed_start)).fetchone()
-    return (
-        turn is not None
-        and cursor.execute(_LEFT_OUT_SQL, (turn[0], conversation_id)).fetchone()
-        is not None
-    )
+    if segment_id is None or removed_start is None:
+        return False
+    for node in repository.read_lineage_surface_nodes(
+        cursor,
+        segment_id=segment_id,
+        start_sequence=removed_start,
+        end_sequence=removed_start,
+    ):
+        turn = cursor.execute(_ROW_TURN_SQL, (node.node_id,)).fetchone()
+        if turn is not None and (
+            turn[1] == conversation_id or node.segment_id != segment_id
+        ):
+            return cursor.execute(_LEFT_OUT_SQL, tuple(turn)).fetchone() is not None
+    return False
 
 
 def build_rewritten_tail_witness(
@@ -848,6 +866,7 @@ def build_rewritten_tail_witness(
             and all(map(_is_system_row, retained))
             and _follows_fork_turn(
                 cursor,
+                repository,
                 conversation_id=conversation_id,
                 segment_id=segment_id,
                 removed_start=removed_start,
@@ -947,6 +966,7 @@ def validate_rewritten_tail(
         or [row.get("role") for row in kept_values] not in ([], ["system"])
         or not _follows_fork_turn(
             cursor,
+            repository,
             conversation_id=conversation_id,
             segment_id=segment_id,
             removed_start=removed_start,

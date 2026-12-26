@@ -18,7 +18,7 @@ priority: high
 With trace capture on, some fork-skill messages (a skill with `context: fork`) are still refused with `unsupported_surface_change` in a chat that has earlier messages. All were refused before TASK-49395 too.
 
 1. Fixed here: an ordinary send from an agent chat whose project folder has an `AGENTS.md`, or a send in either lane where a prompt hook adds context.
-2. Regenerate, Edit & resend and Resend, once the trace holds earlier rows (as the chat's first captured call there is nothing to replace). Measured with a plugin fork skill, both lanes. Continue works, and so does the message after a failed fork-skill turn.
+2. Regenerate, Edit & resend, Resend and Retry, once the trace holds earlier rows (as the chat's first captured call there is nothing to replace). Measured with a plugin fork skill, both lanes; Retry with the user's own, with and without an `AGENTS.md`. Continue works, and so does the message after a failed fork-skill turn.
 3. The plain message after a fork skill, when the turn before the fork failed. Measured with and without an `AGENTS.md`. Its history skips the failed reply in its middle, which ADR-337 does not admit.
 4. A fork skill without an `AGENTS.md` or hook context, once the recorded chat is longer than 256 rows. Measured. One new row replaces the history, and that rule does not reach past 256 rows. The owner's approval left one-row requests out.
 5. Regenerate or Edit & resend of an *earlier* message, when it is the first captured call after a fork skill and the chat is longer than 256 rows. Measured with Regenerate. The message after a fork may record a long chat again (owner-approved 2026-12-26); an action may not. Sending an ordinary message first clears it.
@@ -34,7 +34,7 @@ A fork skill leaves the history out on purpose. ADR-337 admits that for item 1 b
 <!-- AC:BEGIN -->
 - [x] #1 The owner has decided how a request that leaves the history out on purpose is proven, and ADR-337 records it
 - [x] #2 With capture on, in a chat with earlier messages, a fork-skill message and the one after it are answered and captured when the project folder has an AGENTS.md or a prompt hook adds context
-- [ ] #3 The same holds for Regenerate, Edit & resend and Resend of a fork-skill message, in both lanes
+- [ ] #3 The same holds for Regenerate, Edit & resend, Resend and Retry of a fork-skill message, in both lanes
 - [x] #4 A request that lost its history for any other reason is still refused
 - [ ] #5 The plain message after a fork skill is captured when the turn before the fork failed
 - [ ] #6 A fork-skill message without context rows is captured in a chat of more than 256 recorded rows

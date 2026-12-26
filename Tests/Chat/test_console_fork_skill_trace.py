@@ -13,6 +13,7 @@ second half checks each part of the proof on its own.
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
@@ -355,25 +356,86 @@ async def test_the_message_after_a_wholly_trimmed_skill_message_is_captured(
             assert len(app.http_payloads[-1]["messages"]) > 256
 
 
-async def test_the_message_after_a_first_captured_regenerate_is_captured(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("action", ["regenerate", "edit", "resend"])
+@pytest.mark.parametrize("agent", [True, False], ids=["agent", "direct"])
+async def test_the_message_after_a_first_captured_action_is_captured(
+    tmp_path, monkeypatch, agent, action
 ):
-    """A Regenerate of a fork skill's message, as the chat's first captured call.
+    """A replay of a fork skill's message, as the chat's first captured call.
 
     The trace holds no earlier row to replace, so it is captured, and leaves the
-    same rows as the send would (owner-approved for the lift on 2026-12-26).
+    same rows as the send would (owner-approved for the lift on 2026-12-26). The
+    direct lane records it under the action's own route.
     """
+    from tldw_chatbook.Chat.console_turn_resend import resend_turn
+
     async with _long_chat(tmp_path, monkeypatch, first=None) as app:
+        _use_lane(app, monkeypatch, agent)
+        controller = app.controller
         _one_time_capture(app, False)
-        await app.controller.submit_draft("$own-fork a", session_id=app.session.id)
+        await controller.submit_draft("$own-fork a", session_id=app.session.id)
         _one_time_capture(app, True)
-        await app.controller.regenerate_message(_last(app, "assistant").id)
-        run = app.controller.run_state_for(app.session.id)
+        if action == "regenerate":
+            await controller.regenerate_message(_last(app, "assistant").id)
+        elif action == "edit":
+            await controller.edit_and_resend_message(
+                _last(app, "user").id, "$own-fork edited"
+            )
+        else:
+            app.store.delete_message(_last(app, "assistant").id)
+            await resend_turn(controller, _last(app, "user").id)
+        run = controller.run_state_for(app.session.id)
         assert (run.status.value, app.reservation_errors) == ("completed", []), run
         assert len(app.http_payloads[-1]["messages"]) < 10
         for draft in ("plain two", "plain three"):
             await _send_captured(app, draft)
             assert len(app.http_payloads[-1]["messages"]) > 256
+
+
+async def _fork_chat(app):
+    """Fork the chat at its last reply, as the Fork dialog does, and open it."""
+    from tldw_chatbook.Chat.console_project_instructions import (
+        encode_project_context_json,
+    )
+    from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
+
+    await app.store.hydrate_session_library_policy(app.session.id)
+    snapshot = app.store.stage_fork_snapshot(
+        app.store.issue_fork_fence(_last(app, "assistant").id),
+        title="Fork",
+        fork_session_id=str(uuid4()),
+        fork_conversation_id=str(uuid4()),
+    )
+    settings = snapshot.configuration
+    assert app.store.persistence.fork_console_conversation_bundle(
+        snapshot=snapshot,
+        conversation_kwargs=ConsoleSessionController._fork_conversation_kwargs(
+            snapshot
+        ),
+        policy_candidate=settings.library_policy,
+        project_context_json=encode_project_context_json(
+            settings.project_instruction_state
+        ),
+    )
+    app.session = app.store.register_fork_snapshot(snapshot, activate=True)
+    await app.store.hydrate_session_library_policy(app.session.id)
+
+
+async def test_a_long_chat_forked_after_a_fork_skill_is_captured(
+    tmp_path, monkeypatch
+):
+    """The new chat inherits the fork skill's rows from the source's trace."""
+    async with _long_chat(tmp_path, monkeypatch) as app:
+        await _send_captured(app, "$own-fork a")
+        source, saved = app.session.persisted_conversation_id, _saved_calls(app)
+        await _fork_chat(app)
+        assert app.session.persisted_conversation_id != source
+        for draft in ("plain two", "$own-fork b", "plain three"):
+            await _send_captured(app, draft)
+            if draft.startswith("plain"):
+                assert len(app.http_payloads[-1]["messages"]) > 256
+        calls = _saved_calls(app)
+        assert {key: calls[key] for key in saved} == saved
 
 
 async def test_the_lift_is_proven_again_at_dispatch(tmp_path, monkeypatch):
@@ -440,7 +502,7 @@ def test_the_recorded_call_is_found_through_indexes(tmp_path):
         plan = [
             row[3]
             for row in connection.execute(
-                "EXPLAIN QUERY PLAN " + _ROW_TURN_SQL, ("segment", 0)
+                "EXPLAIN QUERY PLAN " + _ROW_TURN_SQL, ("node",)
             )
         ]
     finally:
@@ -588,6 +650,52 @@ async def test_replaying_a_fork_skills_message_is_still_refused(
             await resend_turn(controller, _last(app, "user").id)
         assert app.reservation_errors, controller.run_state
         assert len(app.http_payloads) == before
+
+
+@pytest.mark.parametrize("agent", [True, False], ids=["agent", "direct"])
+@pytest.mark.parametrize("source_name", ["NOTES.md", "AGENTS.md"])
+async def test_retrying_a_failed_fork_skill_message_is_still_refused(
+    tmp_path, monkeypatch, source_name, agent
+):
+    """Retry is a replay too (TASK-49610)."""
+    import httpx
+
+    down = []
+
+    def answer(request):
+        if down:
+            return httpx.Response(400, json={"error": {"message": "fixture"}})
+        reply = {"role": "assistant", "content": "First"}
+        if not json.loads(request.content).get("stream"):
+            return httpx.Response(
+                200, json={"choices": [{"message": reply, "finish_reason": "stop"}]}
+            )
+        chunk = json.dumps({"choices": [{"delta": reply}]})
+        return httpx.Response(
+            200,
+            text=f"data: {chunk}\n\ndata: [DONE]\n\n",
+            headers={"content-type": "text/event-stream"},
+        )
+
+    async with _project_console(
+        tmp_path, monkeypatch, source_name=source_name, first_failure=answer, failures=99
+    ) as app:
+        _use_lane(app, monkeypatch, agent)
+        await _use_own_fork_skill(app, tmp_path / "skills")
+        for draft, status in (("plain one", "completed"), ("$own-fork a", "failed")):
+            if status == "failed":
+                down.append(1)
+            await app.controller.submit_draft(draft, session_id=app.session.id)
+            run = app.controller.run_state_for(app.session.id)
+            assert run.status.value == status, run
+        assert app.reservation_errors == []
+        before = len(app.attempts)
+        down.clear()
+        await app.controller.retry_message(_last(app, "assistant").id)
+        run = app.controller.run_state_for(app.session.id)
+        assert run.status.value == "blocked", run
+        assert app.reservation_errors == ["unsupported_surface_change"]
+        assert len(app.attempts) == before
 
 
 # --- The proof on its own ----------------------------------------------------
@@ -884,6 +992,16 @@ class _AfterFork(_Branch):
         self.rows = [*self.path, self.fork, self.reply, self.user]
         self.options = {}
 
+    def read_lineage_surface_nodes(
+        self, cursor, *, segment_id, start_sequence, end_sequence
+    ):
+        rows = cursor.execute(
+            "SELECT node_id, segment_id FROM console_trace_surface_nodes "
+            "WHERE sequence BETWEEN ? AND ?",
+            (start_sequence, end_sequence),
+        )
+        return [SimpleNamespace(node_id=row[0], segment_id=row[1]) for row in rows]
+
     def plan(self):
         from tldw_chatbook.Chat.console_trace_rewritten_tail import (
             build_rewritten_tail_witness,
@@ -935,6 +1053,41 @@ def test_the_forks_row_may_be_an_append(after_fork):
     assert after_fork.plan().after_fork
 
 
+@pytest.mark.parametrize("route", ["fresh", "edit", "regenerate", "continue", "retry"])
+def test_any_first_call_without_its_history_lifts_the_limit(after_fork, route):
+    after_fork.db.execute("UPDATE console_trace_calls SET route_identity = ?", (route,))
+    assert after_fork.plan().after_fork
+
+
+@pytest.mark.parametrize("inherited", [True, False])
+def test_only_an_inherited_row_may_be_another_chats(after_fork, inherited):
+    """A forked chat reads the source chat's row, message and history."""
+    case = after_fork
+    first = case.message(None, "source")
+    turn = case.message(first, "source")
+    case.db.execute("UPDATE messages SET role = 'user'")
+    case.db.execute("UPDATE console_trace_calls SET turn_id = ?", (turn,))
+    if inherited:
+        for table in ("surface_nodes", "surface_replacements", "events"):
+            case.db.execute(f"UPDATE console_trace_{table} SET segment_id = 'parent'")
+    witness = case.plan()
+    assert (witness is not None and witness.after_fork) is inherited
+
+
+def test_a_history_may_hold_more_ids_than_sqlite_binds():
+    from tldw_chatbook.Chat.console_trace_rewritten_tail import history_parents
+
+    case = _Branch()
+    try:
+        path = [case.message(None)]
+        while len(path) < 33_000:
+            path.append(case.message(path[-1]))
+        parents = history_parents(case.db.cursor(), CONVERSATION, path)
+    finally:
+        case.db.close()
+    assert parents == dict(zip(path, [None, *path], strict=False))
+
+
 def test_a_short_rewrite_does_not_use_the_lift(after_fork):
     after_fork.db.execute(
         "UPDATE messages SET parent_message_id = NULL WHERE id = ?",
@@ -959,7 +1112,7 @@ def test_a_short_rewrite_does_not_use_the_lift(after_fork):
         ),
         ("UPDATE console_trace_surface_nodes SET sequence = sequence + 1", ""),
         ("UPDATE console_trace_calls SET surface_node_id = NULL", ""),
-        ("UPDATE console_trace_calls SET route_identity = 'regenerate'", ""),
+        ("UPDATE console_trace_calls SET route_identity = 'tool_loop'", ""),
         ("UPDATE console_trace_calls SET call_sequence = 1", ""),
         # The call wrote more than its own user and context: the row is an old
         # message, whose image a model without vision left out.

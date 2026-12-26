@@ -290,6 +290,7 @@ from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
     ConsoleTraceCaptureMode,
     DerivedTraceProvenance,
+    ForkSkillTurn,
     ProviderArtifactTraceProvenance,
     SavedRevisionTraceProvenance,
     TraceProvenance,
@@ -3745,7 +3746,7 @@ class ConsoleChatController:
         self._trace_call_boundaries_by_preparation: dict[str, object] = {}
         #: TASK-33621.5: whether each trace-paused send reached the provider.
         self._trace_call_provider_contacts: dict[str, object] = {}
-        self._fork_skill_turns: dict[str, object] = {}
+        self._fork_skill_turns: dict[str, ForkSkillTurn] = {}
         self._provider_config = provider_config
         #: Task 4 (D2 fix wave, "bonus race"): screen-owned callable that
         #: builds a fresh default `ConsoleSessionSettings` snapshot (mirrors
