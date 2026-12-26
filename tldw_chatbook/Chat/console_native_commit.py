@@ -609,27 +609,52 @@ def close_turn_failed_before_publication(
 
     store, commit = controller.store, continuation.commit
     session_id = continuation.session_id
-    if commit.first_persist:
+    preparation_id = continuation.preparation_id
+
+    def attempt(step: str, action: Callable[[], Any]) -> Any:
+        """Run one step; its failure must not stop the turn from ending."""
         try:
-            store.publish_durable_turn_identity(session_id, commit)
-        except Exception as error:  # noqa: BLE001 - the turn must still end
+            return action()
+        except Exception as error:  # noqa: BLE001
             logger.warning(
-                "Failed turn identity not published (exception_type={})",
+                "Failed turn not closed cleanly (step={}, exception_type={})",
+                step,
                 type(error).__name__,
             )
-    settled = False
-    try:
-        store.publish_durable_turn_owners(session_id, commit)
-        settled = store.settle_accepted_durable_turn(
-            continuation.preparation_id,
-            fingerprint=continuation.fingerprint,
-            terminal_state="failed",
-            content=content,
+            return None
+
+    if commit.first_persist:
+        # If this fails partway, the chat may need reopening before it can send.
+        attempt(
+            "identity", lambda: store.publish_durable_turn_identity(session_id, commit)
         )
-    except Exception as error:  # noqa: BLE001 - the turn must still end
-        logger.warning(
-            "Failed turn not settled (exception_type={})", type(error).__name__
+    if not attempt(
+        "owners", lambda: store.publish_durable_turn_owners(session_id, commit)
+    ):
+        # Its card can still discard a turn whose reply never reached the chat.
+        attempt(
+            "checkpoint",
+            lambda: store.publish_durable_dispatch_checkpoint(
+                session_id, commit.checkpoint, in_flight=False
+            ),
         )
+    # ponytail: writes on the event loop, like the trace record that just failed;
+    # a locked database holds the UI for the connection timeout. Move both off the
+    # loop together (settle_accepted_durable_turn_owned).
+    settled = bool(
+        attempt(
+            "settlement",
+            lambda: store.settle_accepted_durable_turn(
+                preparation_id,
+                fingerprint=continuation.fingerprint,
+                terminal_state="failed",
+                content=content,
+            ),
+        )
+    )
+    # A background chat's failure notice names this turn, not the one before it.
+    controller._ordinary_outcome_ids[session_id] = f"turn:{preparation_id}"
+    controller._ordinary_outcome_assistant_ids[session_id] = commit.assistant_message_id
     if settled:
         controller._set_run_state(
             ConsoleRunState(ConsoleRunStatus.FAILED, content), session_id=session_id

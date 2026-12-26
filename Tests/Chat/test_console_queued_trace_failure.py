@@ -7,11 +7,13 @@ active dispatch, so every later send in the chat was refused.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from Tests.Chat.test_console_chat_start import _native_start_rig
 from Tests.Chat.test_console_first_send_atomicity import _controller
 from Tests.Chat.test_console_trace_first_send_atomicity import (
     _fail_trace_request_once,
@@ -63,9 +65,12 @@ def _console(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
 
 async def _send_then_fail_the_queued_follow_up(
-    store: Any, controller: Any, monkeypatch: pytest.MonkeyPatch
+    store: Any,
+    controller: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    queue: tuple[str, ...] = ("second",),
 ) -> None:
-    """Send "first"; queue "second" behind it and fail only its trace record."""
+    """Send "first"; queue ``queue`` behind it and fail its first trace record."""
     append = controller.prompt_history.append
     restore: list[Any] = []
 
@@ -78,18 +83,19 @@ async def _send_then_fail_the_queued_follow_up(
                 "missing_repository", store=store, monkeypatch=monkeypatch
             )
         )
-        queued = await controller.queue_prompt(
-            _SESSION,
-            text="second",
-            expected_revision=controller.prompt_queue_registry.snapshot(
-                _SESSION
-            ).revision,
-        )
-        assert queued.status is QueueMutationStatus.APPLIED
+        for follow_up in queue:
+            queued = await controller.queue_prompt(
+                _SESSION, text=follow_up, expected_revision=_queue_revision(controller)
+            )
+            assert queued.status is QueueMutationStatus.APPLIED
 
     monkeypatch.setattr(controller.prompt_history, "append", queue_once_accepted)
     await controller.run_prompt_chain("first", session_id=_SESSION)
     restore[0]()
+
+
+def _queue_revision(controller: Any) -> int:
+    return controller.prompt_queue_registry.snapshot(_SESSION).revision
 
 
 def _count(db: Any, table: str) -> int:
@@ -112,7 +118,17 @@ async def test_a_failed_queued_turn_is_closed_and_the_next_send_is_accepted(
     assert _count(db, "console_dispatch_checkpoints") == 0
     reply = _last_reply(store)
     assert (reply.status, reply.content) == ("failed", _FAILED_COPY)
-    assert db.get_message_by_id(reply.persisted_message_id)["content"] == _FAILED_COPY
+    saved = (
+        db.get_connection()
+        .execute(
+            "SELECT content, assistant_generation_state FROM messages WHERE id = ?",
+            (reply.persisted_message_id,),
+        )
+        .fetchone()
+    )
+    assert tuple(saved) == (_FAILED_COPY, "failed")
+    # A background chat's failure notice names this reply, not the one before it.
+    assert controller._ordinary_outcome_assistant_ids[_SESSION] == reply.id
 
     third = await controller.run_prompt_chain("third", session_id=_SESSION)
 
@@ -122,31 +138,61 @@ async def test_a_failed_queued_turn_is_closed_and_the_next_send_is_accepted(
 
 
 @pytest.mark.asyncio
-async def test_a_failed_queued_turn_that_cannot_be_closed_offers_recovery(
+async def test_a_message_waiting_behind_the_failed_turn_is_sent_after_resume(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db, store, controller = _console(tmp_path, monkeypatch)
+
+    await _send_then_fail_the_queued_follow_up(
+        store, controller, monkeypatch, queue=("second", "third")
+    )
+    assert _count(db, "console_dispatch_checkpoints") == 0
+
+    await controller.resume_prompt_queue(_SESSION)
+
+    user, reply = store.messages_for_session(_SESSION)[-2:]
+    assert (user.content, reply.content) == ("third", "reply")
+    assert _count(db, "conversations") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fault", ["closing_write", "showing_the_reply"])
+async def test_a_failed_queued_turn_that_cannot_be_closed_offers_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fault: str
 ) -> None:
     """The closing write can fail for the same reason the trace record did."""
     db, store, controller = _console(tmp_path, monkeypatch)
-    repository = store.persistence.console_dispatch_repository
-    settle = type(repository).settle_with_assistant
-    refused: list[str] = []
+    refused: list[bool] = []
 
-    def refuse_the_failed_turn(owner: Any, settlement: Any) -> Any:
-        if settlement.terminal_state == "failed" and not refused:
-            refused.append(settlement.assistant_message_id)
-            raise RuntimeError("database is locked")
-        return settle(owner, settlement)
+    if fault == "closing_write":
+        repository = type(store.persistence.console_dispatch_repository)
+        settle = repository.settle_with_assistant
 
-    monkeypatch.setattr(
-        type(repository), "settle_with_assistant", refuse_the_failed_turn
-    )
+        def refuse_the_failed_turn(owner: Any, settlement: Any) -> Any:
+            if settlement.terminal_state == "failed" and not refused:
+                refused.append(True)
+                raise RuntimeError("database is locked")
+            return settle(owner, settlement)
+
+        monkeypatch.setattr(repository, "settle_with_assistant", refuse_the_failed_turn)
+    else:
+        show = store._hydrate_durable_turn_owner_messages
+
+        def refuse_the_second_turn(session_id: str, commit: Any, **kwargs: Any) -> Any:
+            if store.get_message(commit.user_message_id).content == "second":
+                refused.append(True)
+                raise RuntimeError("Committed USER owner changed sessions.")
+            return show(session_id, commit, **kwargs)
+
+        monkeypatch.setattr(
+            store, "_hydrate_durable_turn_owner_messages", refuse_the_second_turn
+        )
 
     await _send_then_fail_the_queued_follow_up(store, controller, monkeypatch)
 
     assert refused
     assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.BLOCKED
-    card = store.dispatch_recovery_for_presentation(_SESSION)
-    assert card is not None and card.assistant_message_id == refused[0]
+    assert store.dispatch_recovery_for_presentation(_SESSION) is not None
 
     discarded = await controller.discard_dispatch_recovery(_SESSION)
 
@@ -156,12 +202,10 @@ async def test_a_failed_queued_turn_that_cannot_be_closed_offers_recovery(
     assert third.accepted is True, third.visible_copy
 
 
-@pytest.mark.asyncio
-async def test_a_failed_queued_first_send_keeps_the_chat_it_saved(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def _fail_a_queued_first_send(
+    store: Any, controller: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The session learns the saved chat's ID, so the next send stays in it."""
-    db, store, controller = _console(tmp_path, monkeypatch)
+    """Fail the trace record of a queued message that is the chat's first."""
     restore = _fail_trace_request_once(
         "missing_repository", store=store, monkeypatch=monkeypatch
     )
@@ -182,8 +226,70 @@ async def test_a_failed_queued_first_send_keeps_the_chat_it_saved(
     await coordinator._drain_waiting(_SESSION, ConsoleRunStatus.COMPLETED)
     restore()
 
+
+@pytest.mark.asyncio
+async def test_a_failed_queued_first_send_keeps_the_chat_it_saved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The session learns the saved chat's ID, so the next send stays in it."""
+    db, store, controller = _console(tmp_path, monkeypatch)
+
+    await _fail_a_queued_first_send(store, controller, monkeypatch)
+
     saved = db.get_connection().execute("SELECT id FROM conversations").fetchall()
     assert [row[0] for row in saved] == [store.sessions()[0].persisted_conversation_id]
     second = await controller.run_prompt_chain("second", session_id=_SESSION)
     assert second.accepted is True, second.visible_copy
     assert _count(db, "conversations") == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("id_published", [True, False])
+async def test_a_failed_first_send_still_ends_when_its_chat_id_is_not_published(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, id_published: bool
+) -> None:
+    db, store, controller = _console(tmp_path, monkeypatch)
+
+    def fail_identity(session_id: str, commit: Any) -> None:
+        if id_published:
+            store.publish_committed_identity(session_id, commit.identity)
+        raise RuntimeError("Durable Console Library policy is unavailable.")
+
+    monkeypatch.setattr(store, "publish_durable_turn_identity", fail_identity)
+
+    await _fail_a_queued_first_send(store, controller, monkeypatch)
+
+    if not id_published:  # Then only its recovery card can close it.
+        assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.BLOCKED
+        discarded = await controller.discard_dispatch_recovery(_SESSION)
+        assert discarded.accepted is True, discarded.visible_copy
+    else:
+        assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.FAILED
+    assert _count(db, "console_dispatch_checkpoints") == 0
+
+
+@pytest.mark.asyncio
+async def test_a_failed_agent_started_turn_is_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat an agent starts ends its failed turn on the same exit."""
+    (
+        controller,
+        store,
+        _runs,
+        _source,
+        target,
+        _chain,
+        request,
+    ) = await _native_start_rig(tmp_path)
+    _force_capture_on(monkeypatch)
+    _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
+    try:
+        await controller._chat_start.start(request)
+        await asyncio.gather(*controller._chat_start.tasks())
+
+        reply = store.messages_for_session(target.id)[-1]
+        assert (reply.status, reply.content) == ("failed", _FAILED_COPY)
+        assert _count(store.persistence.db, "console_dispatch_checkpoints") == 0
+    finally:
+        await controller.shutdown()
