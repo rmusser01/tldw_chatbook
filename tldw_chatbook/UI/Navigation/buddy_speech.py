@@ -10,6 +10,8 @@ from typing import Any
 from tldw_chatbook.Persona_Buddy.interaction import BuddyBinding
 from tldw_chatbook.Persona_Buddy.speech import BuddySpeechItem, BuddySpeechQueue
 
+_POLL_UNAVAILABLE = "Buddy speech is unavailable. Review the conversation in Console."
+
 
 @dataclass(frozen=True, slots=True)
 class _SpeechIdentity:
@@ -58,7 +60,10 @@ class BuddySpeechCoordinator:
             self._epoch += 1
             if self._consent_task is not None:
                 self._consent_task.cancel()
-            self.queue.reset()
+            # Hiding and showing the same Buddy must not repeat old replies.
+            self.queue.reset(
+                keep_finished=binding == self.binding and profile == self._profile
+            )
             self._consents.clear()
             self._pending_consent = None
             self.notice = ""
@@ -82,8 +87,12 @@ class BuddySpeechCoordinator:
                     break
                 try:
                     await self.refresh()
+                    # A workspace's first poll raises while saved results load.
+                    if self.notice == _POLL_UNAVAILABLE:
+                        self.notice = ""
                 except Exception:  # noqa: BLE001 - preserve execution, expose no private errors
-                    self.notice = "Buddy speech is unavailable. Review the conversation in Console."
+                    # Keep an instruction the user still has to act on.
+                    self.notice = self.notice or _POLL_UNAVAILABLE
                 await asyncio.sleep(1.0)
         finally:
             self._poller = None
@@ -127,7 +136,7 @@ class BuddySpeechCoordinator:
         runtime = getattr(self.app, "console_runtime", None)
         store = getattr(runtime, "chat_store", None)
         controller = getattr(runtime, "chat_controller", None)
-        if store is None or controller is None or not runtime.alive:
+        if store is None or controller is None or runtime._disposed:
             return
         candidates: list[tuple[Any, str | None, str | None]] = []
         if binding.kind == "workspace":
@@ -252,36 +261,53 @@ class BuddySpeechCoordinator:
                 )
             )
             return
+        from tldw_chatbook.Chat.console_audio_notifications import _round_state_live
+
         host = controller._interrupt_host
-        for kind in host.payloads:
-            payload = host.head_round_payload(kind, session.id)
+        sources = [
+            (kind, host.payloads[kind], host.registries[kind], host.lock)
+            for kind in host.payloads
+        ]
+        # Chat-creation confirms keep their own maps, outside the host's.
+        sources.append(
+            (
+                "chat_create",
+                controller._parked_chat_create_payloads,
+                controller._pending_chat_create_rounds,
+                controller._pending_chat_create_lock,
+            )
+        )
+        for kind, parked, rounds, lock in sources:
+            payload = controller._head_round_payload(parked, session.id)
             if not payload:
                 continue
-            round_id = payload.get("round_id") or payload.get("request_id")
-            if not round_id:
+            round_key = self._round_key(payload)
+            if not round_key[0]:
                 continue
             text = self._decision_text(kind, payload)
 
-            def current(kind=kind, round_id=round_id, text=text) -> bool:
-                with host.lock:
-                    state = host.registries[kind].get(round_id)
-                    live = bool(
-                        state
-                        and not state.get("revoked")
-                        and not state["event"].is_set()
-                    )
-                head = host.head_round_payload(kind, session.id)
+            def current(
+                kind=kind,
+                parked=parked,
+                rounds=rounds,
+                lock=lock,
+                round_key=round_key,
+                text=text,
+            ) -> bool:
+                with lock:
+                    live = _round_state_live(rounds.get(round_key[0]))
+                head = controller._head_round_payload(parked, session.id)
                 return bool(
                     live
                     and owner_current()
                     and head
-                    and (head.get("round_id") or head.get("request_id")) == round_id
+                    and self._round_key(head) == round_key
                     and self._decision_text(kind, head) == text
                 )
 
             self.queue.enqueue(
                 BuddySpeechItem(
-                    f"decision:{kind}:{round_id}",
+                    f"decision:{kind}:{round_key[0]}:{round_key[1]}",
                     title,
                     text,
                     True,
@@ -289,6 +315,16 @@ class BuddySpeechCoordinator:
                     identity,
                 )
             )
+
+    @staticmethod
+    def _round_key(payload: Mapping) -> tuple[Any, Any]:
+        """Identify a round; a re-review reuses its id under a new generation."""
+        return (
+            payload.get("round_id")
+            or payload.get("request_id")
+            or payload.get("_decision_id"),
+            payload.get("generation", 0),
+        )
 
     @staticmethod
     def _decision_text(kind: str, payload: Mapping) -> str:
@@ -302,6 +338,8 @@ class BuddySpeechCoordinator:
                     if isinstance(q, Mapping)
                 )[:2000]
             )
+        if kind in ("hook_review", "chat_create"):  # no card in the Buddy window
+            return "Approval is needed. Open Console to review the request."
         return "Approval is needed. Open the Buddy or Console to review the request."
 
     async def _play(self, item: BuddySpeechItem, current) -> bool:
@@ -412,7 +450,7 @@ class BuddySpeechCoordinator:
             self._consents.add(destination.fingerprint)
             self._pending_consent = None
             self.notice = ""
-            self.queue.reset()
+            self.queue.reset(keep_finished=True)
             await self.refresh()
         except Exception:  # noqa: BLE001 - configuration failures expose no private detail
             self.notice = "Buddy speech is unavailable. Review speech settings."

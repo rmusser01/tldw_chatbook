@@ -52,7 +52,8 @@ class BuddySpeechQueue:
     ) -> None:
         self._play = play
         self._pending: list[BuddySpeechItem] = []
-        self._seen: OrderedDict[str, None] = OrderedDict()
+        # True once the item was heard, skipped or muted; see reset().
+        self._seen: OrderedDict[str, bool] = OrderedDict()
         self._runner: asyncio.Task | None = None
         self._playback: asyncio.Task | None = None
         self._active: BuddySpeechItem | None = None
@@ -93,7 +94,7 @@ class BuddySpeechQueue:
             return False
         if len(self._pending) >= 64:
             return False
-        self._seen[item.key] = None
+        self._seen[item.key] = False
         while len(self._seen) > 512:
             self._seen.popitem(last=False)
         self._pending.append(item)
@@ -111,6 +112,10 @@ class BuddySpeechQueue:
         ):
             self._runner = asyncio.create_task(self._drain())
 
+    def _finish(self, item: BuddySpeechItem) -> None:
+        if item.key in self._seen:
+            self._seen[item.key] = True
+
     def _next_index(self) -> int:
         return next((i for i, item in enumerate(self._pending) if item.question), 0)
 
@@ -121,6 +126,7 @@ class BuddySpeechQueue:
             ):
                 item = self._pending.pop(self._next_index())
                 if not self._valid(item):
+                    self._seen.pop(item.key, None)
                     continue
                 epoch = self._epoch
                 self._active, self._replay = item, False
@@ -138,12 +144,15 @@ class BuddySpeechQueue:
 
                 self._playback = asyncio.create_task(self._play(item, current))
                 try:
-                    if not await self._playback:
+                    if await self._playback:
+                        self._finish(item)
+                    elif current():  # a source that ended meanwhile is no failure
                         self._error = "Speech could not finish."
                 except asyncio.CancelledError:
                     pass  # Exact playback cancellation; the app's work is untouched.
                 except Exception:  # noqa: BLE001 - never retain provider/private error text
-                    self._error = "Speech could not finish."
+                    if current():
+                        self._error = "Speech could not finish."
                 finally:
                     if self._replay and epoch == self._epoch and self._valid(item):
                         self._pending.insert(0, item)
@@ -162,16 +171,23 @@ class BuddySpeechQueue:
         self._paused = False
         self._start()
 
-    def skip(self) -> None:
+    def _interrupt(self) -> None:
+        """Stop playback without a replay; only skip and mute finish the item."""
         self._replay = False
-        if self._playback is not None:
-            if not self._playback.cancelling():
-                self._playback.cancel()
+        if self._playback is not None and not self._playback.cancelling():
+            self._playback.cancel()
+
+    def skip(self) -> None:
+        self._interrupt()
+        if self._active is not None:
+            self._finish(self._active)
         elif self._pending:
-            self._pending.pop(self._next_index())
+            self._finish(self._pending.pop(self._next_index()))
 
     def mute(self) -> None:
         self._muted = True
+        for item in self._pending:
+            self._finish(item)
         self._pending.clear()
         self.skip()
 
@@ -179,19 +195,29 @@ class BuddySpeechQueue:
         self._muted = False
         self._start()
 
-    def reset(self) -> None:
-        """Invalidate all old binding/profile work before new items can play."""
+    def reset(self, *, keep_finished: bool = False) -> None:
+        """Invalidate all old binding/profile work before new items can play.
+
+        Args:
+            keep_finished: Remember finished items, so a restart of the same
+                scope repeats only what was waiting, interrupted or failed.
+        """
         self._epoch += 1
         self._pending.clear()
-        self._seen.clear()
+        for key in [
+            k for k, done in self._seen.items() if not (keep_finished and done)
+        ]:
+            del self._seen[key]
         self._error = ""
-        self.skip()
+        self._interrupt()
 
     def revalidate(self) -> None:
         """Discard revoked sources and interrupt only their owned playback."""
-        self._pending[:] = [item for item in self._pending if self._valid(item)]
+        for item in [item for item in self._pending if not self._valid(item)]:
+            self._pending.remove(item)
+            self._seen.pop(item.key, None)  # a fresh snapshot may be queued again
         if self._active is not None and not self._valid(self._active):
-            self.skip()
+            self._interrupt()
 
     def set_input_active(self, owner: object, active: bool) -> None:
         """Hold output while an explicit microphone owner is active."""

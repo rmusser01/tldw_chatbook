@@ -85,8 +85,9 @@ restarts the interrupted update. If the configured destination needs consent,
 automatically or steals focus. Speech waits while Buddy dictation records.
 
 Speech does not acknowledge a result or answer a question. Hiding/disabling the
-Buddy stops its spoken presentation without cancelling conversation work. Closing
-only its interaction window leaves configured speech available. Saved results
+Buddy stops its spoken presentation without cancelling conversation work. Showing
+the same Buddy again does not repeat updates you already heard, skipped or muted.
+Closing only its interaction window leaves configured speech available. Saved results
 without a live conversation session remain available to review; their bodies are
 not automatically loaded solely for speech.
 
