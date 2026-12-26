@@ -13,6 +13,7 @@ import asyncio
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
+from textual.screen import ModalScreen
 from textual.widgets import Static
 
 from Tests.private_profile import private_profile_test
@@ -21,7 +22,10 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
 )
 from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
-from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
+from tldw_chatbook.Widgets.Console.console_transcript import (
+    ConsoleTranscript,
+    ConsoleTranscriptEmptyPanel,
+)
 
 
 def _msg(i: int) -> ConsoleChatMessage:
@@ -190,3 +194,47 @@ async def test_stopping_the_paint_timer_mid_removal_still_removes_the_row(
         assert [
             row.message_id for row in transcript.query(".console-transcript-message")
         ] == ["m1"]
+
+
+class _RepaintsOnExit(ModalScreen[None]):
+    """A modal whose unmount runs after the app stopped, before the screen below."""
+
+    def __init__(self, during_exit) -> None:
+        super().__init__()
+        self._during_exit = during_exit
+
+    async def on_unmount(self) -> None:
+        await self._during_exit()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_repaints_after_the_app_stopped_do_not_mount_a_dead_empty_panel(
+    request: pytest.FixtureRequest,
+) -> None:
+    """TASK-49460: a chat rolled back to empty as the app stops repaints twice.
+
+    ``run_test`` teardown stops the app without ``App.exit()``'s ``_exit``
+    fence and prunes the top screen first. Textual starts no message pump for
+    a widget mounted then: the first repaint left an untracked empty panel
+    that nothing could remove, and the second raised ``DuplicateIds``.
+    """
+    app = _TranscriptHost()
+    seen: list[tuple[bool, bool]] = []
+    async with app.run_test() as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([_msg(0)])
+        await transcript.refresh_messages()
+        assert not transcript.query(ConsoleTranscriptEmptyPanel)
+
+        async def two_repaints() -> None:
+            seen.append((app.is_running, transcript.is_attached))
+            transcript.set_messages([])
+            await transcript.refresh_messages()
+            await transcript.refresh_messages()
+            assert all(child.is_running for child in transcript.children)
+
+        await app.push_screen(_RepaintsOnExit(two_repaints))
+        await pilot.pause()
+    # Leaving ``run_test`` re-raises what the repaints raised.
+    assert seen == [(False, True)], "the repaints missed the stopped-app window"
