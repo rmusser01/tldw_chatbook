@@ -144,6 +144,10 @@ def _make_definition(db: ScheduledTasksDB, **overrides: Any) -> dict[str, Any]:
     return row
 
 
+async def _never_called(app: Any, definition_row: dict[str, Any]) -> None:
+    raise AssertionError("the executor must not run")
+
+
 async def _drain(handler: AutomationDefinitionHandler) -> None:
     """Await every currently-pending spawned run to completion."""
     pending = list(handler._pending)
@@ -731,6 +735,27 @@ async def test_a_failed_advance_is_retried_when_the_same_slot_is_dispatched_agai
     assert called == [1]
 
 
+@pytest.mark.asyncio
+async def test_a_slot_interrupted_before_its_advance_is_moved_on(tmp_path):
+    """A cancelled dispatch or an app exit can leave the slot's run row
+    behind with the schedule never advanced."""
+    db = _make_db(tmp_path)
+    row = _make_definition(db)
+    slot = schedule_slot_for(datetime.fromisoformat(NEXT_RUN_ISO))
+    db.create_automation_run(
+        "local", row["id"], row["version"], "scheduled", schedule_slot=slot
+    )
+    handler = AutomationDefinitionHandler(
+        db=db, executors={"recurring_question": _never_called}
+    )
+
+    await handler.handle(row)
+
+    advanced = db.get_automation_definition(row["id"])
+    assert datetime.fromisoformat(advanced["next_run_at"]) > datetime.now(timezone.utc)
+    assert handler._pending == set()
+
+
 @pytest.mark.parametrize(
     "changes",
     [
@@ -763,8 +788,9 @@ async def test_a_stale_queue_row_does_not_advance_a_definition_that_changed(
     await handler.handle(row)  # the old slot again
     await _drain(handler)
 
-    assert db.get_automation_definition(row["id"])["next_run_at"] == (
-        changes["next_run_at"]
+    assert (
+        db.get_automation_definition(row["id"])["next_run_at"]
+        == (changes["next_run_at"])
     )
 
 
