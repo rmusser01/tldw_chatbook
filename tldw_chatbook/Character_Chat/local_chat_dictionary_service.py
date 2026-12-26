@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import re
 import threading
@@ -193,6 +194,8 @@ class LocalChatDictionaryService:
         # ordering cycle to close.
         self._history_lock = threading.RLock()
         self._history: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        #: The file is behind ``_history``: its last write failed.
+        self._history_unwritten = False
         self._load_history()
 
     @_chat_sources.guarded
@@ -270,6 +273,7 @@ class LocalChatDictionaryService:
             self,
             json.dumps({"dictionaries": self._history}, indent=2, sort_keys=True, default=str),
         )
+        self._history_unwritten = False
 
     @_chat_sources.guarded
     def _history_bucket(self, dictionary_id: int) -> dict[str, list[dict[str, Any]]]:
@@ -341,7 +345,19 @@ class LocalChatDictionaryService:
                 bucket["versions"].append(version_record)
             else:
                 bucket["versions"][existing_index] = version_record
-            self._persist_history()
+            try:
+                self._persist_history()
+            except OSError as exc:
+                # A change is already stored: a caller told otherwise would
+                # store it again. The next write publishes this history.
+                _chat_sources.keep_unpublished(self, exc)
+                self._history_unwritten = True
+                logger.warning(
+                    "Chat dictionary history kept in memory only; its file was not "
+                    "written: {} {}",
+                    type(exc).__name__,
+                    errno.errorcode.get(exc.errno or 0, ""),
+                )
 
     @_chat_sources.guarded
     def _ensure_history_baseline(
@@ -863,6 +879,10 @@ class LocalChatDictionaryService:
             record: An already-loaded record for this dictionary, when the
                 caller has one. Used only to seed a missing history baseline
                 without a second full load (task-15469).
+
+        Returns:
+            The page under ``versions`` plus paging fields. ``unwritten`` is
+            True while the history file is missing changes held in memory.
         """
         self._ensure_history_baseline(int(dictionary_id), record)
         with self._history_lock:
@@ -881,6 +901,7 @@ class LocalChatDictionaryService:
         return {
             "dictionary_id": int(dictionary_id),
             "versions": page,
+            "unwritten": self._history_unwritten,
             "total": len(summaries),
             "limit": limit,
             "offset": offset,

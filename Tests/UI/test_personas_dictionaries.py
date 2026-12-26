@@ -2330,6 +2330,30 @@ class TestDictionaryVersionsTab:
                 screen.query_one("#personas-dict-name", Input).value == "Medical Abbrev"
             )  # detail reloaded
 
+    async def test_versions_tab_says_when_the_history_file_is_behind(
+        self, mock_app_instance, stub_characters, fake_dict_service, monkeypatch
+    ):
+        """The change is reported as saved, so only this note and one notification warn."""
+        listed = fake_dict_service.list_versions
+        behind = True
+
+        async def list_versions(*args, **kwargs):
+            return {**await listed(*args, **kwargs), "unwritten": behind}
+
+        monkeypatch.setattr(fake_dict_service, "list_versions", list_versions)
+        app = PersonasTestApp(mock_app_instance)
+        async with app.run_test(size=(200, 60)) as pilot:
+            screen = await _enter_dictionaries(pilot)
+            await self._select_first(pilot, screen)
+            note = screen.query_one("#personas-dict-versions-unwritten", Static)
+            assert note.display
+            await screen._refresh_dictionary_versions()
+            told = [n for n in app._notifications if "history file" in n.message]
+            assert len(told) == 1, "say it when it starts, not on every change"
+            behind = False
+            await screen._refresh_dictionary_versions()
+            assert not note.display
+
     async def test_revert_refreshes_inspector_name(
         self, mock_app_instance, stub_characters, fake_dict_service, monkeypatch
     ):

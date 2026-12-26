@@ -6029,7 +6029,7 @@ class PersonasScreen(BaseAppScreen):
             )
             detail.load_versions([])
             return
-        detail.load_versions(list(response.get("versions") or []))
+        detail.load_versions(response.get("versions") or [], response.get("unwritten"))
 
     async def _refresh_dictionary_attachments(self) -> None:
         """Re-feed the Attachments tab for the selected dictionary (best-effort)."""

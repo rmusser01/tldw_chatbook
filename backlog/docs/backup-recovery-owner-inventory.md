@@ -316,6 +316,7 @@ blocker. New calls in an existing symbol also change the expected count and fail
 | tldw_chatbook/Chat/prompt_template_manager.py | load_template | open | 1 | unsupported | files |
 | tldw_chatbook/Chat/trajectory_export.py | write_trajectory_export | atomic_write_text | 1 | unsupported | miscellaneous |
 | tldw_chatbook/Chat/prompt_history.py | PromptHistory._history_io | write | 1 | unsupported | phase7 async source lifetime; runtime composition pending |
+| tldw_chatbook/Backup_Recovery/raw_participants.py | _WholeFile.write | write | 1 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
 | tldw_chatbook/Backup_Recovery/raw_participants.py | file | open | 2 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
 | tldw_chatbook/Backup_Recovery/raw_participants.py | mkdirs | mkdir | 2 | generic_boundary | fixed source raw native lifetime; runtime composition pending |
 | tldw_chatbook/Backup_Recovery/raw_participants.py | mkdirs | open | 1 | generic_boundary | fixed source raw native lifetime; runtime composition pending |

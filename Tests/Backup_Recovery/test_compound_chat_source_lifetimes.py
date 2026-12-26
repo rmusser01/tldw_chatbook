@@ -359,7 +359,7 @@ def test_dictionary_history_publication_flushes_its_own_bytes(
     ), "the published history's own bytes were never flushed before publication"
 
 
-def test_failed_dictionary_publication_keeps_cache_and_sticky_core_evidence(
+def test_failed_dictionary_publication_keeps_change_and_sticky_core_evidence(
     configured_db,
 ):
     import copy
@@ -374,9 +374,9 @@ def test_failed_dictionary_publication_keeps_cache_and_sticky_core_evidence(
     before_bytes = source.history_store_path.read_bytes()
     foreign = source.history_store_path.with_suffix(".json.tmp")
     foreign.write_bytes(b"another actor")
-    with pytest.raises(FileExistsError):
-        source.create_dictionary({"name": "committed without history"})
-    assert source._history == before
+    # The dictionary is stored, so the call must not say otherwise.
+    stored = source.create_dictionary({"name": "committed without history"})
+    assert source._history.keys() - before.keys() == {str(stored["id"])}
     assert source.history_store_path.read_bytes() == before_bytes
     assert foreign.read_bytes() == b"another actor"
     assert (
@@ -389,6 +389,8 @@ def test_failed_dictionary_publication_keeps_cache_and_sticky_core_evidence(
     source.update_dictionary(
         original["id"], {"name": "later success"}, expected_version=original["version"]
     )
+    published = json.loads(source.history_store_path.read_text())["dictionaries"]
+    assert str(stored["id"]) in published
     participant = raw._raw_participant(source)
     participant.close_admission()
     try:
@@ -396,6 +398,199 @@ def test_failed_dictionary_publication_keeps_cache_and_sticky_core_evidence(
         assert source._chat_persistence_error == "chat_publication_incomplete"
     finally:
         participant.resume()
+
+
+def _break_history_writes(monkeypatch, write):
+    """Put ``write`` below the raw file seam, where the system call would be."""
+    import io
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    class Device(io.FileIO):
+        def write(self, data):
+            return write(super().write, data)
+
+    class Broken(raw._WholeFile, Device):
+        """``_WholeFile.write`` now reaches ``Device`` instead of the file."""
+
+    monkeypatch.setattr(raw, "_WholeFile", Broken)
+
+
+def _disk_full(_write, _data):
+    import errno
+
+    raise OSError(errno.ENOSPC, "No space left on device")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "create",
+        "add",
+        "update",
+        "delete",
+        "reorder",
+        "import",
+        "import-json",
+        "remove",
+        "revert",
+    ],
+)
+def test_full_disk_does_not_report_a_stored_dictionary_change_as_failed(
+    configured_db, monkeypatch, change
+):
+    from tldw_chatbook.Backup_Recovery import chat_source_participants as chat
+
+    db, _ = configured_db
+    source = chat.build_dictionary_service(db)
+    record = source.create_dictionary(
+        {
+            "name": "book",
+            "entries": [
+                {"pattern": "a", "replacement": "1"},
+                {"pattern": "b", "replacement": "2"},
+            ],
+        }
+    )
+    ident = record["id"]
+    first, second = (entry["id"] for entry in source.list_entries(ident)["entries"])
+    if change == "revert":
+        source.delete_entry(first)
+    good = source.history_store_path.read_bytes()
+    with monkeypatch.context() as broken:
+        _break_history_writes(broken, _disk_full)
+        if change == "create":
+            source.create_dictionary({"name": "other"})
+        elif change == "add":
+            source.add_entry(ident, {"pattern": "c", "replacement": "3"})
+        elif change == "update":
+            source.update_entry(second, {"replacement": "two"})
+        elif change == "delete":
+            source.delete_entry(first)
+        elif change == "reorder":
+            source.reorder_entries(ident, {"entry_ids": [second, first]})
+        elif change == "import":
+            source.import_markdown({"name": "other", "content": "x: y"})
+        elif change == "import-json":
+            source.import_json({"data": {"name": "other", "entries": []}})
+        elif change == "remove":
+            other = source.create_dictionary({"name": "other"})
+            source.delete_dictionary(other["id"])
+            assert source.get_dictionary(other["id"]) is None
+        else:
+            source.revert_version(ident, record["version"])
+        assert source.history_store_path.read_bytes() == good
+        # The next change needs the version this one stored: nothing is stale.
+        source.add_entry(ident, {"pattern": "again", "replacement": "9"})
+        assert source.list_versions(ident)["unwritten"] is True
+    assert not source.history_store_path.with_suffix(".json.tmp").exists()
+    assert not chat.drain_ready(source)
+    entries = [
+        (entry["pattern"], entry["replacement"])
+        for entry in source.list_entries(ident)["entries"]
+    ]
+    assert entries == {
+        "add": [("a", "1"), ("b", "2"), ("c", "3")],
+        "update": [("a", "1"), ("b", "two")],
+        "delete": [("b", "2")],
+        "reorder": [("b", "2"), ("a", "1")],
+    }.get(change, [("a", "1"), ("b", "2")]) + [("again", "9")]
+    source.update_dictionary(ident, {"description": "written again"})
+    assert source.list_versions(ident)["unwritten"] is False
+    published = json.loads(source.history_store_path.read_text())["dictionaries"]
+    assert published == json.loads(json.dumps(source._history, default=str))
+    actions = [item["action"] for item in published[str(ident)]["activity"]]
+    assert actions[-2:] == ["update", "update"]
+
+
+def test_short_writes_never_replace_the_history_with_part_of_it(
+    configured_db, monkeypatch
+):
+    """A nearly full disk stores part of a write and reports no error."""
+    from tldw_chatbook.Backup_Recovery import chat_source_participants as chat
+
+    db, _ = configured_db
+    source = chat.build_dictionary_service(db)
+    with monkeypatch.context() as broken:
+        _break_history_writes(broken, lambda write, data: write(bytes(data)[:100]))
+        created = source.create_dictionary({"name": "whole"})
+    published = json.loads(source.history_store_path.read_text())["dictionaries"]
+    assert published[str(created["id"])]["versions"][0]["name"] == "whole"
+    assert chat.drain_ready(source)
+
+
+def test_short_writes_never_cut_off_the_persona_store(configured_db, monkeypatch):
+    """Personas publish through their own code but the same file seam."""
+    from tldw_chatbook.Backup_Recovery import chat_source_participants as chat
+
+    db, _ = configured_db
+    source = chat.build_persona_service(db)
+    with monkeypatch.context() as broken:
+        _break_history_writes(broken, lambda write, data: write(bytes(data)[:100]))
+        source.create_persona_profile({"name": "text"})
+        payload = json.dumps(
+            json.loads(source.persona_store_path.read_text()), indent=4
+        ).encode()
+        source._write_persona_store_bytes(payload, token="")
+    assert source.persona_store_path.read_bytes() == payload
+
+
+def test_a_file_that_accepts_nothing_fails_instead_of_looping(
+    configured_db, monkeypatch
+):
+    from tldw_chatbook.Backup_Recovery import chat_source_participants as chat
+
+    db, _ = configured_db
+    source = chat.build_dictionary_service(db)
+    with monkeypatch.context() as broken:
+        _break_history_writes(broken, lambda _write, _data: None)
+        source.create_dictionary({"name": "stored"})
+    assert not source.history_store_path.exists()
+
+
+def test_versions_can_be_read_while_the_history_file_cannot_be_written(
+    configured_db, monkeypatch
+):
+    """A leftover temporary lasts across sessions; the tab must not be empty."""
+    from tldw_chatbook.Backup_Recovery import chat_source_participants as chat
+
+    db, _ = configured_db
+    ident = chat.build_dictionary_service(db).create_dictionary({"name": "old"})["id"]
+    source = chat.build_dictionary_service(db)
+    source.history_store_path.unlink()
+    source._history = {}
+    _break_history_writes(monkeypatch, _disk_full)
+    listed = source.list_versions(ident)
+    assert [version["action"] for version in listed["versions"]] == ["baseline"]
+    assert listed["unwritten"] is True
+
+
+def test_history_write_that_cannot_be_cleaned_up_still_refuses(
+    configured_db, monkeypatch, request
+):
+    if _diagnostic_child(request, "dictionary-cleanup"):
+        return
+    import copy
+    from tldw_chatbook.Backup_Recovery import chat_source_participants as chat
+    from tldw_chatbook.Backup_Recovery import raw_participants as raw
+
+    db, _ = configured_db
+    source = chat.build_dictionary_service(db)
+    source.create_dictionary({"name": "before"})
+    before = copy.deepcopy(source._history)
+
+    def refuse(_operation, _temporary):
+        raise PermissionError("temporary cannot be removed")
+
+    monkeypatch.setattr(raw, "remove_temporary", refuse)
+    _break_history_writes(monkeypatch, _disk_full)
+    with pytest.raises(PermissionError, match="cannot be removed"):
+        source.create_dictionary({"name": "committed"})
+    assert source._history == before
+    assert source._chat_persistence_error == "chat_publication_incomplete"
+    assert [
+        state.uncertain for state in raw._states.values() if state.source is source
+    ] == [True]
+    # Retained uncertain descriptors are intentionally reaped with this child.
 
 
 @pytest.mark.parametrize("selector", ["path", "db", "profile", "no_file"])
