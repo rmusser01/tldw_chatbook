@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25 20:30'
-updated_date: '2026-12-25 23:51'
+updated_date: '2026-12-26 20:00'
 labels:
   - library
   - notes
@@ -30,13 +30,15 @@ It happens in normal use. With nothing slowed down, Tab from the Notes list's Ne
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
 - [x] #1 After a click, Tab, Shift+Tab, / or F6 that comes once a Notes repaint has been asked for and before its focus restore, focus stays where the user moved it. A click that the guard of TASK-14903 drops never reaches the screen and does not count
-- [x] #2 A key pressed while the repaint has removed the focused control acts on that control after the repaint, not on the neighbour Textual parks focus on. Keys that wait are sent again in the order they were pressed, and a click in the meantime wins. Shift+F6 does not wait: it acts at once
+- [x] #2 A key pressed while a repaint is on its way acts when the repaint is done, on the control that gets focus back, not on the neighbour Textual parks focus on. Keys act in the order they were pressed, each once the one before it has taken effect, and a click in the meantime wins. Only Ctrl+Q acts at once
 - [x] #3 A repaint in which nobody moves focus puts it back on the control that had it, and the neighbour Textual picks when the focused control is removed, hidden or disabled does not count as the user's move
 - [x] #4 With a late repaint forced just before it sets focus, `test_a_genuine_conflict_offers_a_working_refresh` passes; on the code before the fix it fails that way
 - [x] #5 The list keeps the scroll position it had when the repaint was first asked for, also when more are asked for before it runs. Only if the user moved focus since does it scroll, as far as needed to show the control that ends up with it
 - [x] #6 A test with real keys and clicks covers #1 to #3 and #5 and is red on the code before the fix
 - [x] #7 Leaving Create or Add from files while the Notes list is still loading ends on the first note row, or on New if the rows come too late. It ends on a rail button or in the filter only if the user clicked or tabbed there, or pressed a key after leaving. A test pins it and is red on the code before the fix
 - [x] #8 A reload of the Notes list that changes nothing on the open Add from files page leaves that page, its buttons and its focus alone. A test pins it and is red on the code before the fix
+- [x] #9 A key that waited does not do what nobody asked for: pressing Enter twice on a note opens it and adds no line, a second Enter on Delete does not press Undo, and a second r, or an Enter after x, does not restore another note of the Trash. A test with real keys pins it
+- [x] #10 Letters typed into the filter during a repaint end up in it, at the cursor and in order. A test pins it and is red on the code before the fix
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -47,6 +49,7 @@ It happens in normal use. With nothing slowed down, Tab from the Notes list's Ne
 3. Let the screen keep the control focus was last put on, apart from Textual's own moves, and let the Notes restore follow it.
 4. Let keys wait for the repaint that has focus parked.
 5. Run the Notes and Library suites, the gates and a code review.
+6. After the review: let keys wait in the app, before they are handed out, and act one after the other.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -59,11 +62,12 @@ Real keys and clicks are affected, so this fixes the product. The failing test w
 **What changed**
 - `BaseAppScreen.focus_place` is the control focus was last put on. Textual's own moves away from a removed, hidden or disabled control leave it alone, and so does clearing focus. A move that is refused because its target is being removed counts while focus is parked: `widget.focus()` only queues the move, so a key pressed right before a repaint would be lost.
 - `follow_notes_focus` (`library_canvas_sync.py`): the restore goes to that control or to its replacement, found by role, or by id if it has none, and scrolls it into view. It compares controls by name, not by widget: several requests can share one repaint, and the restore of the newer one is not a move.
-- `key_waits_for_notes_repaint` (same file): a key that reaches the screen while a Notes repaint has focus parked on a neighbour is sent again after the repaint. `on_key` asks first, the Tab action once more. A click in the meantime, or a dialog on top, drops the key. Shift+F6 does not wait: it is a priority binding.
+- `WaitingKeys` (same file): a key waits while a repaint is about to remove the focused control, or has. The app asks before it hands a key out (`DetachedFocusGuard` calls the screen's `holds_key`), and `on_key` asks again. Then the keys act in the order they were typed, each once the one before it has taken effect: `focus()` only queues the move, so `/` and a letter sent together both went to the old control. For the same reason a key typed outside a text field in Notes makes the next one wait even without a repaint. What is dropped: all waiting keys on a click or when a dialog opens; Enter, Space, `/`, r and x if focus is not where they were aimed; and what follows a key that starts something.
+- A text box that a repaint has rebuilt keeps its cursor (`BaseAppScreen.set_focus`). Focus used to select all of its text, and the next letter replaced it. The filter's unsubmitted text is read when the box is rebuilt, not when the repaint is asked for: the old box still takes letters in between.
 - The "Load more" button's own restore gives way to a newer move.
 - Leaving Add from files while the list reloads (#7, #8). The reload rebuilt that page as well, which took focus off its button, and leaving it from there ended on a rail button. An Escape pressed at once used to be early enough; now that keys wait for the repaint, it was not. The page is no longer rebuilt for an equal snapshot, as the import page since TASK-46511. And the list entry (`_arm_library_list_entry_focus`) clears whatever control such an exit finds focused, unless a click or Tab chose it; before, it cleared only a pane grip.
 
-**Evidence**, dev `03ada2ae09` against this branch
+**Evidence**, dev `03ada2ae09` against this branch before the review:
 
 | Check | Dev | Fix |
 |---|---|---|
@@ -77,6 +81,17 @@ Real keys and clicks are affected, so this fixes the product. The failing test w
 | Real app, slow list reload, Escape from Add from files within 100 ms | 35 of 40 end elsewhere | 0 of 40 |
 | The same with a change of the page, Escape within 300 ms | 22 of 26 end elsewhere | 0 of 29 |
 
+After the review of 2026-12-26, dev `183d6a5712`; in the real app, keys 0 to 50 ms apart:
+
+| Check | Dev | Fix |
+|---|---|---|
+| `test_keys_typed_during_a_notes_repaint_act_in_order`, 16 cases | 15 wrong | all right |
+| `test_enter_twice_during_a_notes_repaint_does_one_thing` | fails | passes |
+| Real app, Enter on a folder, then Down three times | 7 of 8 end elsewhere | 0 of 14 |
+| Real app, Enter on a folder, then / and four letters | 6 of 10 lose letters | 0 of 13 |
+| Real app, four letters typed into the filter while the list repaints | 10 of 10 wrong; 6 left the list, because a letter ran a command | 0 of 38 |
+| Real app, Enter twice on a note within 250 ms | 11 of 14 closed the navigation pane | 0 of 23 |
+
 **Behaviour that changed besides**
 - A control without a focus role, such as Export, keeps focus when nobody moves it. The filter used to get it. That is also the second case of TASK-34000.89.
 - `test_a_capture_in_a_prune_keeps_the_pruned_control_only_on_textuals_landing` had pinned the defect: the replay undid the user's own move to the "Library notes" switch. It now expects that move to stay.
@@ -85,14 +100,17 @@ Real keys and clicks are affected, so this fixes the product. The failing test w
 - A click on a control inside Notes can still be dropped while the list repaints, by the guard against a Textual crash (TASK-14903).
 - A click into the rail's search box shortly before a repaint can end on the Notes rail row (TASK-34000.89, first case).
 - What an action asks its own repaint to focus (`then=`) still comes last.
-- Two pairs of controls share a focus role, so a repaint puts focus on the first of each: Restore and Delete of a Trash row, the Info region and the Info button.
-- Enter or Space that passed the screen a few milliseconds before focus was parked acts on the neighbour. A paste does not wait.
+- Two pairs of controls share a focus role, so a repaint puts focus on the first of each: Restore and Delete of a Trash row (Delete takes focus only with a server profile), the Info region and the Info button.
+- In a text field, keys are handed out as they come. Pressed together with Tab or Escape, the ones after it still go to the field, as everywhere in the app.
+- A paste does not wait.
 - When the Add from files page itself changes, focus still goes to a pane grip: after Enter on Keep a folder synced, for example. What a sync of that page queues for after its repaint only runs when the page is left.
 - A click up to about 60 ms after leaving Create or Add from files loses to the landing on the first note row.
 
-New with this change, and accepted: a key on its way exactly when the repaint ends can overtake one that waits, and there is no limit on how long keys wait. If a repaint stalls, they are all sent when it ends. A key pressed after leaving Add from files, before the note rows are there, more often finds nothing focused; focus is then in the filter once they are.
+New with this change, and accepted: there is no limit on how long keys wait. If a repaint stalls, they act when it ends. Of the keys typed during one repaint, those after a key that starts something (`n`, or Enter on a button) are dropped. A key pressed after leaving Add from files, before the note rows are there, more often finds nothing focused; focus is then in the filter once they are.
 
-**Files.** `UI/Navigation/base_app_screen.py`, `Widgets/Library/library_canvas_sync.py`, `UI/Library_Modules/canvas_sync.py`, `UI/Screens/library_screen.py`, `Widgets/Library/library_notes_canvas.py`, `Widgets/Library/library_notes_add_from_files_canvas.py`; tests in `Tests/UI/test_library_notes_move_never_false_conflicts.py`, `Tests/UI/test_library_notes_focus_capture_and_export_outcomes.py`, `Tests/UI/test_library_shell.py`, `Tests/Widgets/Library/test_library_notes_add_from_files_canvas.py` and `Tests/Architecture/test_base_app_screen_recompose_focus_seam.py`; the User Guide's Notes page, `Docs/Architecture/library-shell.md` and two lessons files.
+**Files.** `UI/Navigation/base_app_screen.py`, `Utils/text_selection_crash_guard.py`, `Widgets/Library/library_canvas_sync.py`, `UI/Library_Modules/canvas_sync.py`, `UI/Screens/library_screen.py`, `Widgets/Library/library_notes_canvas.py`, `Widgets/Library/library_notes_add_from_files_canvas.py`; tests in `Tests/UI/test_library_notes_move_never_false_conflicts.py`, `Tests/UI/test_library_notes_focus_capture_and_export_outcomes.py`, `Tests/UI/test_library_shell.py`, `Tests/Widgets/Library/test_library_notes_add_from_files_canvas.py` and `Tests/Architecture/test_base_app_screen_recompose_focus_seam.py`; the User Guide's Notes page, `Docs/Architecture/library-shell.md` and two lessons files.
 
 **Review.** Local code review in three rounds and a check of the head. It led to these fixes: a file over its size limit, a Tab that did not wait right after a list was entered, a list that scrolled although nobody moved when two requests shared a repaint, and texts that said F6 does not wait. With the pull request open, the exit test in `test_library_shell.py` turned out to fail with this change; its fix (#7, #8) had a review of its own, without important findings. One clearer condition, more exact wording and three of the limits above came from it.
+
+A review of the whole branch on 2026-12-26 found that keys which waited could do harm (#9), that letters replaced the filter's text (#10), that waiting keys were sent all at once, that `/` and F6 from the rail were lost, that the mounted tests did not cover any of this, and a wrong sentence in the guide. All six are fixed. The first fix held keys only in the screen's `on_key`: every mounted test passed, but in the real app the filter still came out wrong in 9 of 9 tries, because the keys had already been handed to the neighbour. That is why the app asks now.
 <!-- SECTION:NOTES:END -->

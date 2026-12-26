@@ -574,9 +574,13 @@ A refresh of the Notes list also leaves alone a control outside the list
 that you clicked or Tabbed to: a pane grip, or **Library notes** / **Folder
 files** on the source strip, keeps focus when the list repaints beside it.
 Your newest move counts: a click, **Tab**, **/** or **F6** that comes after the
-list was told to refresh, but before it has repainted, is not undone. A key
-pressed while the list repaints acts right after that, on the control you were on;
-only **Shift+F6** acts at once.
+list was told to refresh, but before it has repainted, is not undone. Keys
+pressed while the list repaints act right after that, one after the other,
+starting on the control you were on; only **Ctrl+Q** acts at once. If that
+control is gone by then, **Enter** does nothing: pressing it twice on a note
+opens the note and adds no line to it. If one of these keys starts something,
+such as **n** for a new note, the ones after it are dropped, and a click drops
+all that still wait.
 
 **Ctrl+S** saves the open note now, without waiting for the 2-second autosave,
 from anywhere in the note's pane: the body, Title, Keywords, the
