@@ -16,6 +16,7 @@ from ...Research_Workspace import (
     SourceReadiness,
     WorkspaceDataSource,
 )
+from ...Utils.input_validation import escape_markup
 
 
 MAX_VISIBLE_SOURCE_ROWS = 25
@@ -164,17 +165,23 @@ class _ResearchSourceRowSlot(Vertical):
         select.label = "Deselect" if direct else "Select"
         select.disabled = not selection_available
         select.tooltip = (
-            "Change selected intent" if selection_available else selection_reason
+            "Change selected intent"
+            if selection_available
+            else escape_markup(selection_reason)
         )
         preview = self._preview
         preview.disabled = not preview_available
         preview.tooltip = (
-            "Preview and annotate" if preview_available else preview_reason
+            "Preview and annotate"
+            if preview_available
+            else escape_markup(preview_reason)
         )
         remove = self._remove
         remove.disabled = not remove_available
         remove.tooltip = (
-            "Remove workspace association" if remove_available else remove_reason
+            "Remove workspace association"
+            if remove_available
+            else escape_markup(remove_reason)
         )
         move_copy = self._move_copy
         move_copy.disabled = not move_copy_available
@@ -187,6 +194,7 @@ class _ResearchSourceRowSlot(Vertical):
         down = self._down
         up.disabled = not (reorder_available and self.index > 0)
         down.disabled = not (reorder_available and self.index + 1 < row_count)
+        reorder_reason = escape_markup(reorder_reason)
         up.tooltip = "Move source up" if reorder_available else reorder_reason
         down.tooltip = "Move source down" if reorder_available else reorder_reason
 

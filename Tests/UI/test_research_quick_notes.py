@@ -6,6 +6,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from textual.content import Content
 from textual.widgets import Button, Input, Markdown, Select, Static, TextArea
 
 from Tests.UI.consolidated_css import ConsolidatedCSSApp
@@ -432,14 +433,16 @@ async def test_server_delete_is_visible_disabled_with_exact_owner_reason() -> No
         capability = ResearchCapability(
             False,
             "version_precondition_unavailable",
-            "This server cannot safely delete a Quick Note with a version check.",
+            "This server cannot safely delete a [Quick Note] [/b] with a version check.",
             "server_workspace_notes",
         )
         section.sync_capabilities({"delete_note": capability})
 
         delete = section.query_one("#research-quick-note-delete", Button)
         assert delete.disabled and str(delete.label) == "Remove link"
-        assert "version check" in str(delete.tooltip)
+        assert (
+            Content.from_markup(delete.tooltip).plain.strip() == capability.user_message
+        )
         assert "version check" in str(
             section.query_one("#research-quick-note-owner-limits", Static).render()
         )

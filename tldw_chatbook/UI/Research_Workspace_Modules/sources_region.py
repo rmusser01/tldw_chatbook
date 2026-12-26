@@ -19,6 +19,7 @@ from ...Research_Workspace import (
 )
 from ...Research_Workspace.overlay_store import ResearchSourceFolder
 from ...Research_Workspace.source_operations import ResearchSourceOperation
+from ...Utils.input_validation import escape_markup
 from .source_receipt import ResearchSourceReceiptList
 from .source_list import ResearchSourceList
 
@@ -188,6 +189,7 @@ class ResearchSourcesRegion(VerticalScroll):
         yield Static(
             "Selection unavailable until a workspace owner loads.",
             id="research-source-selection-reason",
+            markup=False,
         )
         with Horizontal(id="research-source-batch-actions"):
             yield Button("Move / Copy", id="research-source-move-copy", disabled=True)
@@ -525,7 +527,9 @@ class ResearchSourcesRegion(VerticalScroll):
             button = self.query_one(selector, Button)
             button.disabled = not attach_available
             button.tooltip = (
-                "Add sources to this workspace" if attach_available else attach_reason
+                "Add sources to this workspace"
+                if attach_available
+                else escape_markup(attach_reason)
             )
         if not attach_available and page is not None:
             self.query_one("#research-source-recovery", Static).update(
@@ -622,7 +626,9 @@ class ResearchSourcesRegion(VerticalScroll):
         )
         select_sources.disabled = not enabled or off_page
         select_sources.tooltip = (
-            "[Unavailable] Folder includes off-page sources; load their page first."
+            escape_markup(
+                "[Unavailable] Folder includes off-page sources; load their page first."
+            )
             if off_page
             else "Select this folder's visible qualified source associations."
         )

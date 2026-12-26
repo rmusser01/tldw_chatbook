@@ -17,6 +17,7 @@ from ...Research_Workspace.action_registry import (
 )
 from ...Research_Workspace.contracts import QualifiedWorkspaceRef, ResearchCapability
 from ...Research_Workspace.studio_models import PRIMARY_RESEARCH_OUTPUT_KINDS
+from ...Utils.input_validation import escape_markup
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -65,7 +66,7 @@ class ResearchMoreOutputs(
                     classes="research-more-action",
                     compact=True,
                     disabled=not capability.available,
-                    tooltip=summary,
+                    tooltip=escape_markup(summary),
                 )
                 yield Static(summary, id=f"research-more-detail-{key}", markup=False)
         yield Static("Planned", classes="research-pane-title research-more-heading")

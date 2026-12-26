@@ -8,6 +8,7 @@ from time import monotonic
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
+from textual.content import Content
 from textual.widgets import Button, Input, Select, Static
 
 from tldw_chatbook.UI.Research_Workspace_Modules.sources_region import (
@@ -179,10 +180,32 @@ async def test_nested_folders_render_ancestry_and_disable_offpage_selection() ->
         ),
     )
     available = ResearchCapability(True, "available", "Available.", "local")
+    refusal = "Ask [owner] [/b]"
+    refused = ResearchCapability(False, "refused", refusal, "local")
 
     async with app.run_test(size=(80, 30)) as pilot:
         await pilot.pause()
         region = app.query_one(ResearchSourcesRegion)
+        names = ("attach_existing", "preview_source", "remove_source")
+        names += ("set_selected_scope", "reorder_sources")
+        region.sync_workspace(
+            page,
+            readiness=(),
+            capabilities=dict.fromkeys(names, refused),
+            folders=folders,
+            operations=(),
+        )
+        await pilot.pause()
+        tips = [
+            Content.from_markup(button.tooltip).plain
+            for button in region.query(Button)
+            if refusal in str(button.tooltip).replace("\\[", "[")
+        ]
+        # Add, quick add, Select, Preview, Remove, Up and Down.
+        assert len(tips) == 7 and all(refusal in tip for tip in tips)
+        assert refusal in str(
+            region.query_one("#research-source-selection-reason", Static).render()
+        )
         region.sync_workspace(
             page,
             readiness=(),
@@ -211,7 +234,9 @@ async def test_nested_folders_render_ancestry_and_disable_offpage_selection() ->
         assert parent.value == ""
         select_sources = region.query_one("#research-source-select-folder", Button)
         assert select_sources.disabled
-        assert "off-page" in str(select_sources.tooltip)
+        assert Content.from_markup(select_sources.tooltip).plain.startswith(
+            "[Unavailable] Folder includes off-page"
+        )
 
 
 @pytest.mark.asyncio

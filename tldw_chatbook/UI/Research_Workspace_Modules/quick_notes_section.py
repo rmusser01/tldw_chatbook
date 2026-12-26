@@ -20,6 +20,7 @@ from ...Research_Workspace import (
     ResearchNoteSaveRequest,
     ResearchQuickNote,
 )
+from ...Utils.input_validation import escape_markup
 
 
 @dataclass(frozen=True, slots=True)
@@ -312,7 +313,7 @@ class ResearchQuickNotesSection(Vertical):
                     )
                     if part
                 )
-                tooltips[capability_name] = reason
+                tooltips[capability_name] = escape_markup(reason)
                 limitations.append(reason)
             else:
                 tooltips[capability_name] = None

@@ -344,9 +344,10 @@ async def test_control_inventory_and_keyboard_reach_across_terminal_sizes():
     from tldw_chatbook.UI.Research_Workspace_Modules.copy_dialog import ResearchWorkspaceActions
     from tldw_chatbook.UI.Research_Workspace_Modules.help_menu import ResearchHelpMenu
     from tldw_chatbook.UI.Research_Workspace_Modules.more_outputs_dialog import ResearchMoreOutputs
+    from textual.content import Content
 
     server = QualifiedWorkspaceRef(WorkspaceDataSource.SERVER, "study", "lab", "account")
-    ready = ResearchCapability(True, "available", "Ready.", "Server")
+    ready = ResearchCapability(True, "available", "Ready [now] [/b].", "Server")
     workspace = ResearchWorkspaceActions(
         server, authority=WorkspaceDataSource.SERVER, catalog_ready=True,
         capabilities={key: ready for key in ("create", "update", "archive")},
@@ -377,6 +378,9 @@ async def test_control_inventory_and_keyboard_reach_across_terminal_sizes():
             buttons = list(modal.query(Button))
             actual = [button.id.removeprefix(prefix) for button in buttons]
             assert len(actual) == len(actions) and set(actual) == actions
+            if modal is outputs:
+                slides = modal.query_one("#research-more-slides", Button)
+                assert "Ready [now] [/b]." in Content.from_markup(slides.tooltip).plain
             for width, height in ((160, 40), (120, 30), (100, 30), (84, 24), (80, 24), (60, 20)):
                 await pilot.resize_terminal(width, height)
                 enabled = [button for button in buttons if not button.disabled]
