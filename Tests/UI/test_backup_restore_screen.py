@@ -627,6 +627,12 @@ async def test_replacement_omissions_require_explicit_review_after_untouched_abo
                 assert state["review_issues"] == ("credential_format_unreadable",)
                 screen._refresh_status()
                 await pilot.pause()
+                # The same worker thread then tells the screen which restore it
+                # started. That can come after the restore has already stopped,
+                # and the review shows only once the screen knows.
+                async with asyncio.timeout(10):
+                    while not screen.query(".backup-acknowledge-restore-credential"):
+                        await asyncio.sleep(.02)
                 boxes = list(screen.query(".backup-acknowledge-restore-credential"))
                 assert len(boxes) == 1
                 assert not boxes[0].value
