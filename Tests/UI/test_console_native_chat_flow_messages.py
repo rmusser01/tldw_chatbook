@@ -1043,6 +1043,9 @@ async def test_console_selected_message_delete_action_removes_message_from_trans
             lambda: store.messages_for_session(session.id) == [],
             lambda: "the confirmed delete never landed",
         )
+        # The receipt covers the Console, which syncs again once it closes.
+        receipt = await _wait_for_modal(host, pilot, "#console-delete-receipt-done")
+        receipt.query_one("#console-delete-receipt-done", Button).press()
         # Let the delete's repaint finish before the app shuts down: a sync
         # still mounting the empty state when shutdown starts mounts it dead,
         # and the confirmation's re-plan then mounts a second one
@@ -1414,6 +1417,9 @@ async def test_console_selected_message_edit_action_cancel_preserves_content():
         editor = edit_modal.query_one("#console-edit-message-body", TextArea)
         editor.text = "discard this"
         await pilot.click("#console-edit-message-cancel")
+        # An edited message asks before it drops the edit.
+        prompt = await _wait_for_modal(host, pilot, "#confirm-button")
+        prompt.query_one("#confirm-button", Button).press()
         # Cancel answers the modal's callback once the modal has closed.
         await _wait_until(
             pilot,

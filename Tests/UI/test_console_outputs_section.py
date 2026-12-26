@@ -622,6 +622,7 @@ async def test_quitting_waits_for_a_read_and_a_replaced_read_to_end(tmp_path, re
         gates = [reader.hold(number) for number in (1, 2)]
         await _hold_two_reads(console, reader)
 
+        console.screen._console_chat_tearing_down = True  # as the quit does first
         drain = asyncio.create_task(
             drain_console_view_workers(capture_console_view_workers(console.pilot.app))
         )

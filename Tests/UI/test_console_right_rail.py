@@ -3117,6 +3117,10 @@ async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
 
     def counting(app) -> bool:
         held = real(app)
+        if held and not any(held_runs):
+            # From the wait's first run: a slow machine reached it only after
+            # a hold timed from its start had already ended.
+            asyncio.get_running_loop().call_later(0.5, app._end_batch)
         held_runs.append(held)
         return held
 
@@ -3124,9 +3128,8 @@ async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
     async with make_console_pilot(size=(190, 40)) as pilot:
         screen = pilot.app.screen
         await _start_fleet_with_staged_tray(pilot, screen, tray_rows=CAPPED_TRAY_ROWS)
-        app = pilot.app
-        app._begin_batch()  # a hold like `hold_paints`', ended after 0.5 s
-        asyncio.get_running_loop().call_later(0.5, app._end_batch)
+        # A hold like `hold_paints`'; `counting` ends it.
+        pilot.app._begin_batch()
         screen._sync_console_rail_visibility_if_changed(
             screen._current_console_rail_state()
         )
