@@ -217,10 +217,16 @@ async def _execute_parallel_step(
                     fts5_kwargs["diagnostics"] = context.setdefault("diagnostics", {})
                 # Only search_media_fts5 accepts keyword_filter
                 if func_name == "search_media_fts5":
+                    limit = config.get("top_k", 10)
+                    if config.get("media_passages"):
+                        # Forwarded only when asked for, like scope. The caller's
+                        # own top_k may exceed the step's fixed one.
+                        fts5_kwargs["passages"] = True
+                        limit = max(limit, context["params"].get("top_k", limit))
                     task = func(
                         context["app"],
                         context["query"],
-                        config.get("top_k", 10),
+                        limit,
                         config.get("keyword_filter"),
                         **fts5_kwargs,
                     )
@@ -551,6 +557,7 @@ async def perform_plain_rag_search(
     keyword_filter_list: Optional[List[str]] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
     scope: Optional[EffectiveScope] = None,
+    media_passages: bool = False,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """
     Perform a plain RAG search using the pipeline system.
@@ -559,6 +566,8 @@ async def perform_plain_rag_search(
         scope: Optional resolved RAG retrieval scope (rag-scope narrowing,
             task-5). Forwarded to ``execute_pipeline`` so every leg
             self-enforces it; ``None`` performs today's unrestricted search.
+        media_passages: Return the media passages that match a question,
+            instead of the start of each item that contains the whole query.
     """
     logger.info("RAG pipeline starting; mode=plain")
 
@@ -569,6 +578,7 @@ async def perform_plain_rag_search(
         "top_k": top_k,
         "max_context_length": max_context_length,
         "keyword_filter": keyword_filter_list,
+        "media_passages": media_passages,
     }
 
     # Adjust reranking step if needed
@@ -661,6 +671,7 @@ async def perform_hybrid_rag_search(
     keyword_filter_list: Optional[List[str]] = None,
     diagnostics: Optional[Dict[str, Any]] = None,
     scope: Optional[EffectiveScope] = None,
+    media_passages: bool = False,
 ) -> Tuple[List[Dict[str, Any]], str]:
     """Perform a hybrid RAG search using the pipeline system.
 
@@ -697,6 +708,8 @@ async def perform_hybrid_rag_search(
         scope: Optional resolved RAG retrieval scope (rag-scope narrowing,
             task-5). Forwarded to ``execute_pipeline`` so every leg
             self-enforces it; ``None`` performs today's unrestricted search.
+        media_passages: Return the media passages that match a question,
+            instead of the start of each item that contains the whole query.
 
     Returns:
         Tuple of (result dicts sorted by fused score, formatted context
@@ -725,6 +738,7 @@ async def perform_hybrid_rag_search(
         "chunk_overlap": chunk_overlap,
         "chunk_type": chunk_type,
         "keyword_filter": keyword_filter_list,
+        "media_passages": media_passages,
     }
 
     # Pin the resolved alpha on the fusion step
