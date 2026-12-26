@@ -2848,15 +2848,15 @@ class LibraryMediaController:
             or self._library_media_view != "trash"
         ):
             return
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import wanted_trash_focus
+
         generation = self._library_notes_focus_intent_generation
-        # The identity must be this sync's own or the user's latest choice.
-        if generation not in (
-            self._library_media_trash_focus_authority_generation,
-            self._media_state.trash_chosen_generation,
+        identity = wanted_trash_focus(self._media_state, generation)
+        if (
+            identity is None
+            or self._resolve_library_media_trash_focus_target(identity) is None
         ):
-            return
-        identity = self._library_media_trash_focus_identity
-        if self._resolve_library_media_trash_focus_target(identity) is None:
             return
         self.call_after_refresh(
             self._focus_library_media_trash_after_paint,
@@ -2880,25 +2880,29 @@ class LibraryMediaController:
     ) -> None:
         """Reacquire immediately before focusing after compositor paint."""
         # Lazy: ADR-097 payload.
-        from .library_media_focus_preservation import count_trash_user_focus
+        from .library_media_focus_preservation import (
+            count_trash_user_focus,
+            wanted_trash_focus,
+        )
 
-        count_trash_user_focus(self._screen)
+        count_trash_user_focus(self._screen, self.focused)
         if (
             self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
             or self._library_media_view != "trash"
-            or identity != self._library_media_trash_focus_identity
             or generation != self._library_notes_focus_intent_generation
+            or identity != wanted_trash_focus(self._media_state, generation)
         ):
             return
         target = self._resolve_library_media_trash_focus_target(identity)
         if target is None or self.focused is target:
             return
         self._library_notes_programmatic_focus_target = target
-        self._media_state.counted_focus = target
         # Not ``target.focus()``: that queues the move behind a click or Tab
         # the app already holds, and would take focus back from it.
         self.set_focus(target)
-        if self.focused is not target:
+        if self.focused is target:
+            self._media_state.counted_focus = target
+        else:
             self._library_notes_programmatic_focus_target = None
 
     def _library_media_image_preview_capable(self) -> bool:
@@ -9123,27 +9127,21 @@ class LibraryMediaController:
             "trash_focus_authority_generation",
             focus_generation,
         )
-        focused = getattr(self, "focused", None)
-        focused_id = getattr(focused, "id", None)
-        focused_in_trash = bool(
-            focused_id
-            and any(
-                isinstance(ancestor, LibraryMediaTrashCanvas)
-                for ancestor in getattr(focused, "ancestors_with_self", ())
-            )
+        # Lazy: ADR-097 payload.
+        from .library_media_focus_preservation import (
+            count_trash_user_focus,
+            wanted_trash_focus,
         )
+
         newer_focus_identity = None
         if focus_generation != authority_generation and (
             # A new request claims focus; a refresh on return (None) does not.
             not state.loading
             or focus_identity is None
         ):
-            if focus_generation == getattr(
-                self._media_state, "trash_chosen_generation", None
-            ):
-                newer_focus_identity = self._media_state.trash_focus_identity
-            elif focused_in_trash:
-                newer_focus_identity = f"#{focused_id}"
+            newer_focus_identity = wanted_trash_focus(
+                self._media_state, focus_generation
+            )
         if focus_identity is not None:
             request_key = (state.requested_scope, state.request_origin)
             if (
@@ -9179,10 +9177,10 @@ class LibraryMediaController:
             self._media_state.trash_focus_identity = newer_focus_identity
             self._media_state.trash_focus_authority_generation = focus_generation
         # After every claim above, so a move the screen has not counted yet
-        # outranks them. Lazy: ADR-097 payload.
-        from .library_media_focus_preservation import count_trash_user_focus
-
-        count_trash_user_focus(getattr(self, "_screen", self))
+        # outranks them.
+        count_trash_user_focus(
+            getattr(self, "_screen", self), getattr(self, "focused", None)
+        )
         # Child teardown may temporarily move focus to a retained pane grip.
         # Mark only that recompose interval as programmatic; the queued
         # callback clears it before yielding through paint, so a real Tab in

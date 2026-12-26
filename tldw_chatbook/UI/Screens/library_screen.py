@@ -8997,7 +8997,8 @@ class LibraryScreen(BaseAppScreen):
         action is the canvas target (other canvases mount their own focus
         order and are skipped when the target is absent).
         """
-        focus_relative_workbench_pane(
+        self._mark_library_notes_user_interaction()
+        self._library_input_focus = focus_relative_workbench_pane(
             self,
             self._library_workbench_focus_targets(),
             direction=1,
@@ -9188,7 +9189,8 @@ class LibraryScreen(BaseAppScreen):
         """Shift+F6: move focus to the previous Library workbench pane."""
         # A priority binding never reaches ``on_key`` (TASK-34000.28 R2-2).
         self._withdraw_library_notes_pending_focus_handoffs()
-        focus_relative_workbench_pane(
+        self._mark_library_notes_user_interaction()
+        self._library_input_focus = focus_relative_workbench_pane(
             self,
             self._library_workbench_focus_targets(),
             direction=-1,
@@ -10945,6 +10947,7 @@ class LibraryScreen(BaseAppScreen):
         from ..Library_Modules.library_media_focus_preservation import (
             handle_library_focus_reset,
             is_trash_reset_landing,
+            note_trash_choice,
         )
         programmatic = bool(
             target_restore
@@ -11011,6 +11014,7 @@ class LibraryScreen(BaseAppScreen):
                 # Veto every older deferred restore before its next turn can
                 # steal the control the user just chose.
                 self._notes_state.focus_intent_generation += 1
+                note_trash_choice(self, focused)
                 landing_canvas = self._library_notes_reset_landing_canvas(focused)
                 if landing_canvas is not None:
                     landing_canvas.reset_landing_intents += 1

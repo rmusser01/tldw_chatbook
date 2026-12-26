@@ -132,9 +132,8 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: shims ``_library_media_pending_row_focus`` /
 #: ``_library_media_pending_row_focus_reset_target``).
 #: 2026-12-26, TASK-50412: 94 -> 96, ``counted_focus`` (the control whose focus
-#: event the screen last handled) and ``trash_chosen_generation`` (when the
-#: Trash focus identity became the user's choice), beside
-#: ``pending_row_focus_reset_target``.
+#: event the screen last handled) and ``trash_chosen`` (the Trash control the
+#: user last chose), beside ``pending_row_focus_reset_target``.
 _EXPECTED_MEDIA_STATE_FIELD_COUNT = 96
 
 #: The 2 WIRING attributes the state PR deliberately left on
