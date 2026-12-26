@@ -234,7 +234,10 @@ class MockSchedulingServiceMixin:
         self.owner_id = owner_id
 
     def sync_target_owner_id(self, owner_id: str | None = None) -> str:
-        """The real facade's answer when no server is connected."""
+        """The real facade's answer when no server is connected.
+
+        Override it in a test that connects one.
+        """
         return owner_id if owner_id is not None else self.owner_id
 
     async def sync_now(self, owner_id: str | None = None):
