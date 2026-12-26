@@ -10596,7 +10596,8 @@ class ConsoleChatController:
                 candidates,
                 hook_read=_hook_read,
                 agent_eligible=self._agent_dispatch_is_eligible(
-                    session, prefill=selected_prefill[0], configuration=configuration
+                    session, prefill=selected_prefill[0], configuration=configuration,
+                    seed_owner=resumed_preparation.execution_context if resumed_preparation else custody,
                 ),
             )
         except CapacityRefused as refused:
@@ -20862,19 +20863,18 @@ class ConsoleChatController:
         prefill: str | None,
         turn_context: ConsoleTurnExecutionContext | None = None,
         configuration: ConsoleTurnConfigurationSnapshot | None = None,
+        seed_owner: ConsoleTurnCustodyRequest | ConsoleTurnExecutionContext | None = None,
     ) -> bool:
-        """Use the frozen route for admission and dispatch, live slots for previews."""
-        if session is None or session.assistant_kind == "character":
-            return False
+        """Read live slots only for previews; with ``configuration`` alone the turn has no seed."""
         tools = getattr(turn_context or configuration, "tool_configuration", {})
         enabled = tools.get("agent_runtime_enabled", self._agent_runtime_enabled)
-        if not enabled or self._agent_bridge is None:
+        if session is None or session.assistant_kind == "character" or not enabled or self._agent_bridge is None:
             return False
         if not prefill:
             return True
-        if turn_context is not None:
-            return turn_context.reasoning_prefill is not None
-        return self.store.reasoning_prefill_state(session.id).preview_snapshot() is not None
+        if turn_context is None and configuration is None:
+            return self.store.reasoning_prefill_state(session.id).preview_snapshot() is not None
+        return getattr(turn_context or seed_owner, "reasoning_prefill", None) is not None
 
     def _remember_project_instruction_delivery(
         self, session_id: str, snapshot: InstructionSnapshot
