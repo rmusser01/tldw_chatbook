@@ -130,6 +130,14 @@ title word and the commit-bar summary through the same predicate, and adds the
 entry form and lore/dictionary Options as domains (B9a, with their own dated
 amendment). The dialog's third choice stays "Stay".
 
+### 2026-12-23 amendment: the entry form is a draft domain (TASK-33910.67)
+
+Text typed into a lore or dictionary entry form and not yet added is now one of
+the aggregate snapshot's domains (`entry_draft`), so every guard above asks
+about it. Save adds an entry, or updates the one the form was filled from when
+its keys or pattern are unchanged. Replacing the form inside the open item
+(picking another row, Delete, Move, Revert) still does not ask.
+
 ## Context
 
 The native Console session already persists character identity, including

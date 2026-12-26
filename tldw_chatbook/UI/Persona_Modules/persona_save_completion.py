@@ -121,7 +121,7 @@ async def finish_profile_save(
         )
     screen._show_center("#ccp-persona-editor-view")
     screen._sync_title_and_console_actions()
-    screen._notify("Persona saved.", "information")
+    screen._notify(f"Saved {name}.", "information")
 
 
 async def finish_dictionary_settings_save(

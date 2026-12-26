@@ -25,6 +25,7 @@ from textual.widgets import (
 from textual.widgets.option_list import Option
 
 from .personas_dictionary_validation import validate_entries
+from .personas_state import EntryFormDraft
 
 STRATEGIES = ("sorted_evenly", "character_lore_first", "global_lore_first")
 
@@ -38,16 +39,18 @@ def _prob_pct(value: Any) -> int:
 
 
 class DictionaryEntryAddRequested(Message):
-    def __init__(self, payload: dict) -> None:
+    def __init__(self, payload: dict, submitted: tuple) -> None:
         super().__init__()
         self.payload = payload
+        self.submitted = submitted  # the form's entry_snapshot() it was built from
 
 
 class DictionaryEntryUpdateRequested(Message):
-    def __init__(self, entry_id: str, payload: dict) -> None:
+    def __init__(self, entry_id: str, payload: dict, submitted: tuple) -> None:
         super().__init__()
         self.entry_id = entry_id
         self.payload = payload
+        self.submitted = submitted  # the form's entry_snapshot() it was built from
 
 
 class DictionaryEntryDeleteRequested(Message):
@@ -134,8 +137,21 @@ class DictionaryDetachRequested(Message):
         self.conversation_id = conversation_id
 
 
-class PersonasDictionaryDetailWidget(Vertical):
+class PersonasDictionaryDetailWidget(EntryFormDraft, Vertical):
     """Entries + Settings tabs for one dictionary. Emits intents; owns no I/O."""
+
+    ENTRY_NOUN = "dictionary entry"
+    ENTRY_CONTROLS = (
+        ("#personas-dict-entry-pattern", ""),
+        ("#personas-dict-entry-replacement", ""),
+        ("#personas-dict-entry-regex", False),
+        ("#personas-dict-entry-probability", "100"),
+        ("#personas-dict-entry-group", ""),
+        ("#personas-dict-entry-max-repl", "1"),
+        ("#personas-dict-entry-enabled", True),
+        ("#personas-dict-entry-case", False),
+        ("#personas-dict-entry-priority", "0"),
+    )
 
     BUNDLED_CSS = """
     PersonasDictionaryDetailWidget {
@@ -326,19 +342,24 @@ class PersonasDictionaryDetailWidget(Vertical):
                 yield Static("", id="personas-dict-version-snapshot", markup=False)
             with TabPane("Attachments", id="personas-dict-tab-attachments"):
                 yield Static(
-                    "Not attached to any conversation yet.",
+                    "Edits affect linked chats. Only enabled dictionaries can change outgoing text.",
+                    id="personas-dict-link-scope",
+                    markup=False,
+                )
+                yield Static(
+                    "No linked chats yet.",
                     id="personas-dict-attachments-empty",
                     markup=False,
                 )
                 yield DataTable(id="personas-dict-attachments-table", cursor_type="row")
                 with Horizontal(classes="personas-dict-form-row"):
                     yield Button(
-                        "Attach to conversation…",
+                        "Link to chat…",
                         id="personas-dict-attach-add",
                         classes="console-action-secondary",
                     )
                     yield Button(
-                        "Detach",
+                        "Unlink",
                         id="personas-dict-attach-detach",
                         classes="console-action-secondary",
                     )
@@ -385,6 +406,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         self.query_one("#personas-dict-enabled", Switch).value = bool(
             record.get("enabled", record.get("is_active", True))
         )
+        self.reset_entry_form()
         self.update_entries(list(record.get("entries") or []))
         self.query_one("#personas-dict-status", Static).update("")
         self._loaded_settings = self._settings_snapshot()
@@ -398,6 +420,9 @@ class PersonasDictionaryDetailWidget(Vertical):
                 service) to display, in application order.
         """
         self._entries = list(entries)
+        self._entries_stale = False
+        if not self._entries:  # no row will refill the form
+            self.reset_entry_form()
         table = self.query_one("#personas-dict-entries-table", DataTable)
         table.clear()
         for entry in self._entries:
@@ -583,6 +608,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         self._last_dirty_sent = False
         self._validation_findings = []
         self._attachment_rows = []
+        self.reset_entry_form()
         self.query_one("#personas-dict-entries-table", DataTable).clear()
         attachments_table = self.query_one(
             "#personas-dict-attachments-table", DataTable
@@ -708,6 +734,23 @@ class PersonasDictionaryDetailWidget(Vertical):
         self._last_dirty_sent = self.has_unsaved_settings
         return self._last_dirty_sent
 
+    def discard_settings(self) -> None:
+        """Restore settings without disturbing entries or conversation links."""
+        baseline = self._loaded_settings
+        if baseline is None:
+            return
+        self.query_one("#personas-dict-name", Input).value = baseline["name"]
+        self.query_one("#personas-dict-description", TextArea).text = baseline[
+            "description"
+        ]
+        self.query_one("#personas-dict-strategy", Select).value = baseline["strategy"]
+        self.query_one("#personas-dict-max-tokens", Input).value = baseline[
+            "max_tokens"
+        ]
+        self.query_one("#personas-dict-enabled", Switch).value = baseline["enabled"]
+        self._last_dirty_sent = False
+        self.set_status("")
+
     def settings_payload(self) -> dict:
         raw_tokens = (
             self.query_one("#personas-dict-max-tokens", Input).value.strip() or "1000"
@@ -726,6 +769,23 @@ class PersonasDictionaryDetailWidget(Vertical):
 
     def set_status(self, message: str) -> None:
         self.query_one("#personas-dict-status", Static).update(message)
+
+    def entry_draft_request(
+        self,
+    ) -> DictionaryEntryAddRequested | DictionaryEntryUpdateRequested | None:
+        """The message that stores the draft; None (with a reason) if invalid."""
+        payload = self.form_payload()
+        if payload is None:
+            # The form's own error line is hidden while another tab is open.
+            error = self.query_one("#personas-dict-entry-error", Static)
+            self.set_status(str(error.renderable))
+            return None
+        entry_id = self.draft_entry_id
+        if entry_id is not None:
+            return DictionaryEntryUpdateRequested(
+                entry_id, payload, self.entry_snapshot()
+            )
+        return DictionaryEntryAddRequested(payload, self.entry_snapshot())
 
     # ----- events -----
 
@@ -761,6 +821,7 @@ class PersonasDictionaryDetailWidget(Vertical):
         self.query_one("#personas-dict-entry-priority", Input).value = str(
             int(entry.get("priority") or 0)
         )
+        self._mark_entry_filled(entry_id)
 
     @on(DataTable.RowSelected, "#personas-dict-entries-table")
     def _row_selected(self, event: DataTable.RowSelected) -> None:
@@ -796,39 +857,49 @@ class PersonasDictionaryDetailWidget(Vertical):
         event.stop()
         payload = self.form_payload()
         if payload is not None:
-            self.post_message(DictionaryEntryAddRequested(payload))
+            self.post_message(
+                DictionaryEntryAddRequested(payload, self.entry_snapshot())
+            )
+
+    def _target_entry_id(self) -> str | None:
+        """The row Update, Delete and Move act on; None (with a reason) if none.
+
+        Entry ids are positions, so a table that a failed reload left behind
+        may name other entries than the stored ones.
+        """
+        entry_id = None if self._entries_stale else self.selected_entry_id
+        if entry_id is None:
+            self.query_one("#personas-dict-entry-error", Static).update(
+                "This list is out of date. Open the dictionary again first."
+                if self._entries_stale
+                else "Select an entry row first."
+            )
+        return entry_id
 
     @on(Button.Pressed, "#personas-dict-entry-update")
     def _update_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        entry_id = self.selected_entry_id
+        entry_id = self._target_entry_id()
         if entry_id is None:
-            self.query_one("#personas-dict-entry-error", Static).update(
-                "Select an entry row first."
-            )
             return
         payload = self.form_payload()
         if payload is not None:
-            self.post_message(DictionaryEntryUpdateRequested(entry_id, payload))
+            self.post_message(
+                DictionaryEntryUpdateRequested(entry_id, payload, self.entry_snapshot())
+            )
 
     @on(Button.Pressed, "#personas-dict-entry-delete")
     def _delete_pressed(self, event: Button.Pressed) -> None:
         event.stop()
-        entry_id = self.selected_entry_id
+        entry_id = self._target_entry_id()
         if entry_id is None:
-            self.query_one("#personas-dict-entry-error", Static).update(
-                "Select an entry row first."
-            )
             return
         self.post_message(DictionaryEntryDeleteRequested(entry_id))
 
     def _post_reorder(self, offset: int) -> None:
-        entry_id = self.selected_entry_id
+        entry_id = self._target_entry_id()
         ids = self.entry_ids_in_order()
         if entry_id is None or entry_id not in ids:
-            self.query_one("#personas-dict-entry-error", Static).update(
-                "Select an entry row first."
-            )
             return
         index = ids.index(entry_id)
         target = index + offset

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from enum import Enum
 import re
+from typing import TYPE_CHECKING
 import unicodedata
 
 from rich.cells import cell_len
@@ -17,6 +18,9 @@ from tldw_chatbook.Chat.console_chat_models import (
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 
+if TYPE_CHECKING:
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatSession
+    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 
 CHAT_DISPLAY_NAME_MAX_CELLS = 48
 CHARACTER_SPEAKER_LABEL_MAX_CHARACTERS = 180
@@ -350,3 +354,34 @@ def configured_chat_display_name(config: dict, default: str = "User") -> str:
             "Invalid chat display name in [chat_defaults]; using the neutral default."
         )
         return "User"
+
+
+def session_identity_fields(
+    sessions: Iterable[ConsoleChatSession],
+    session_id: str,
+    settings: ConsoleSessionSettings,
+) -> dict[str, str]:
+    """Name a chat and its AI for the Chat settings title.
+
+    Args:
+        sessions: The open Console sessions.
+        session_id: The session being configured; it may have closed meanwhile.
+        settings: Its settings; their character label takes precedence.
+
+    Returns:
+        The settings modal's ``chat_title`` and ``assistant_identity``.
+    """
+    from tldw_chatbook.Chat.console_display_state import (
+        resolve_assistant_identity_label,
+    )
+
+    owner = next((item for item in sessions if item.id == session_id), None)
+    return {
+        "chat_title": owner.title if owner is not None else "",
+        "assistant_identity": resolve_assistant_identity_label(
+            character=settings.character_label,
+            assistant_kind=getattr(owner, "assistant_kind", None),
+            assistant_name=getattr(owner, "assistant_name", None),
+            assistant_id=getattr(owner, "assistant_id", None),
+        ),
+    }

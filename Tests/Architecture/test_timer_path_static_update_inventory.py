@@ -1341,6 +1341,14 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
         "readiness_block_reason and header_inputs == self._header_inputs`, "
         "so an unchanged state never reaches the inspector repaint."
     ),
+    (
+        "tldw_chatbook/Widgets/Persona_Widgets/personas_inspector_pane.py",
+        "PersonasInspectorPane._apply_action_state",
+        "scope",
+    ): (
+        "NOT-PER-TICK: same method and the same two early returns as "
+        "`readiness` above; the text also wraps, so its height can change."
+    ),
     # -- Widgets/Settings_Widgets/personal_context_provenance.py
     (
         "tldw_chatbook/Widgets/Settings_Widgets/personal_context_provenance.py",

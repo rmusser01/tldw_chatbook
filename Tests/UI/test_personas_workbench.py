@@ -894,7 +894,7 @@ class TestWorkbenchShell:
             assert "save" not in rendered.lower()
             # task-2232: the footer names the one secondary CTA verbatim.
             assert "attach" not in rendered.lower()
-            assert "ctrl+enter send to console draft" in rendered.lower()
+            assert "ctrl+enter add to draft" in rendered.lower()
             # F-038: the always-on accelerators are advertised, not hidden.
             assert "f6 pane" in rendered.lower()
             assert "c/p/d/l mode" in rendered.lower()
@@ -920,17 +920,25 @@ class TestWorkbenchShell:
             assert default_footer.shortcut_text == AppFooterStatus.DEFAULT_SHORTCUT_TEXT
 
     async def test_footer_advertises_space_toggle_in_dictionaries_mode(
-        self, mock_app_instance, stub_characters, stub_scope_service
+        self, mock_app_instance, stub_characters, stub_scope_service, monkeypatch
     ):
         """F-038: the dictionary row toggle key is disclosed only in its mode."""
+        _configure_shared_mode_sources(mock_app_instance, monkeypatch)
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test() as pilot:
             screen = await _mounted(pilot)
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
             assert "space" not in screen._shortcut_context().render().lower()
-            await screen._apply_mode("dictionaries")
+            await pilot.press("d")
+            await pilot.app.workers.wait_for_complete()
             await pilot.pause()
+            assert screen.state.active_mode == "dictionaries"
+            await pilot.press("ctrl+f")
+            assert "space toggle" not in screen._shortcut_context().render().lower()
+            await pilot.press("enter")
+            await pilot.pause()
+            assert screen.focused is screen.query_one("#personas-library-rows")
             rendered = screen._shortcut_context().render().lower()
             assert "space toggle" in rendered
             await screen._apply_mode("characters")
@@ -946,7 +954,7 @@ class TestWorkbenchShell:
             screen = await _mounted(pilot)
             expected = {
                 "characters": ("Characters — who the AI plays.", "(c)"),
-                "personas": ("Personas — who you play in the chat.", "(p)"),
+                "personas": ("Personas — reusable instructions for the AI.", "(p)"),
                 "dictionaries": ("Dictionaries — text find/replace rules.", "(d)"),
                 "lore": ("Lore — world facts injected on keywords.", "(l)"),
             }
@@ -1074,7 +1082,7 @@ class TestWorkbenchShell:
             assert item.value == ("New character", True)
 
     async def test_purpose_shows_active_mode_descriptor_and_updates_on_switch(
-        self, mock_app_instance, stub_characters
+        self, mock_app_instance, stub_characters, stub_scope_service
     ):
         app = PersonasTestApp(mock_app_instance)
         async with app.run_test() as pilot:
@@ -1087,7 +1095,7 @@ class TestWorkbenchShell:
             await pilot.pause()
             # F-033: the purpose line also carries the live count.
             assert str(screen.query_one("#personas-purpose", Static).renderable) == (
-                "Personas — who you play in the chat · 0"
+                "Personas — reusable instructions for the AI · 1"
             )
 
 
@@ -1471,11 +1479,10 @@ class TestPersonasMode:
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
 
-            # F-034: the descriptor teaches the genre convention (who YOU
-            # play) - and F-033 merged the live count into the same line.
+            # The descriptor names the assistant role alongside the live count.
             assert (
                 str(screen.query_one("#personas-purpose", Static).renderable)
-                == "Personas — who you play in the chat · 1"
+                == "Personas — reusable instructions for the AI · 1"
             )
             visible_copy = "\n".join(
                 [
@@ -1613,7 +1620,7 @@ class TestPersonasMode:
 
             assert screen.query_one("#personas-service-error", Static)
             assert not visible_item_ids(screen)
-            assert "· 0" in str(
+            assert "· (?)" in str(
                 screen.query_one("#personas-purpose", Static).renderable
             )
 
@@ -6660,7 +6667,7 @@ class TestConversationsPanel:
             await pilot.click("#personas-conversation-back")
             await pilot.pause()
             assert inspector_actions.display is True
-            assert "ctrl+enter send to console draft" in (
+            assert "ctrl+enter add to draft" in (
                 screen._shortcut_context().render().lower()
             )
 
@@ -8021,7 +8028,7 @@ class TestConsoleActions:
             )
             assert screen.query_one("#personas-start-chat", Button).disabled is True
             assert (
-                "Chat now and Send to Console draft blocked: prompts are not attachable"
+                "New chat and Add to draft blocked: prompts are not attachable"
                 in str(
                     screen.query_one("#personas-readiness-console", Static).renderable
                 )
@@ -8052,7 +8059,7 @@ class TestConsoleActions:
                 screen.query_one("#personas-readiness-console", Static).renderable
             )
             assert readiness_text != "Ready to chat in Console."
-            assert readiness_text.startswith("Chat now blocked:")
+            assert readiness_text.startswith("New chat blocked:")
             assert "anthropic" in readiness_text.lower()
             assert (
                 "api key" in readiness_text.lower()
@@ -8137,7 +8144,7 @@ class TestConsoleActions:
                 screen.query_one("#personas-readiness-console", Static).renderable
             )
             assert readiness_text != "Ready to chat in Console."
-            assert readiness_text.startswith("Chat now blocked:")
+            assert readiness_text.startswith("New chat blocked:")
             assert "openai" in readiness_text.lower()
             assert (
                 str(
@@ -8549,7 +8556,7 @@ class TestConsoleActions:
             await pilot.pause()
         app.open_chat_with_handoff.assert_not_called()
         assert any(
-            msg.startswith("Chat now blocked:") and severity == "warning"
+            msg.startswith("New chat blocked:") and severity == "warning"
             for msg, severity in captured
         )
 
@@ -8571,7 +8578,7 @@ class TestConsoleActions:
             await pilot.pause()
         app.open_chat_with_handoff.assert_called_once()
         payload = app.open_chat_with_handoff.call_args.args[0]
-        assert payload.metadata.get("intent") != "start_chat"
+        assert payload.metadata["intent"] == "attach"
 
     async def test_header_blocked_chip_follows_the_handoff_provider(
         self, mock_app_instance, stub_characters, stub_conversations
@@ -10691,10 +10698,10 @@ class TestPreviewIntegration:
             # The toggle reads as an expand/collapse section header, and
             # (task-2234) its label states the payoff, not the feature name.
             toggle = screen.query_one("#personas-preview-toggle", Button)
-            assert str(toggle.label) == "▸ Try a test chat (nothing saved)"
+            assert str(toggle.label) == "▸ Test chat (not saved)"
             await pilot.click("#personas-preview-toggle")
             await pilot.pause()
-            assert str(toggle.label) == "▾ Try a test chat (nothing saved)"
+            assert str(toggle.label) == "▾ Test chat (not saved)"
             assert screen.query_one("#personas-preview-body").display is True
 
     @pytest.fixture
@@ -12819,6 +12826,7 @@ class TestBulkLibraryActions:
             # F-031 auto-selected row 1: the Inspector keeps its selection gates.
             assert screen.state.selected_entity_id == "1"
             assert delete.disabled is False
+            assert str(delete.label) == "Delete open card"
             assert delete.tooltip is None
             assert export_json.disabled is False
             assert export_png.disabled is False
@@ -13425,6 +13433,8 @@ class TestBulkLibraryActions:
             screen = await _mounted(pilot)
             await pilot.app.workers.wait_for_complete()
             await pilot.pause()
+            screen.query_one("#personas-library-rows").focus()
+            await pilot.pause()
             assert "s sort" in screen._shortcut_context().render().lower()
             await screen._apply_mode("dictionaries")
             await pilot.pause()
@@ -13823,8 +13833,7 @@ class TestActorPackActivationRefresh:
 
 @pytest.mark.bootstrap_profile
 class TestPersonaHumanIdentityRemoval:
-    """Personas never identify the human user (F-034: "who you play" copy
-    teaches the play-identity convention without reviving that framing)."""
+    """Personas identify the assistant. Human chat display names are separate."""
 
     async def _select_profile(self, pilot):
         screen = await _mounted(pilot)
@@ -14871,7 +14880,7 @@ class TestDirtyTracking:
             draft = next(
                 a
                 for a in screen._shortcut_context().actions
-                if a.label == "Send to Console draft"
+                if a.label == "Add to draft"
             )
             assert draft.available is False  # no prior selection
             # task-264: the registration lands on the SCREEN's own footer,
@@ -14880,7 +14889,7 @@ class TestDirtyTracking:
             # task-445: unavailable hints are dropped entirely rather than
             # rendered with a literal "unavailable" suffix.
             assert (
-                "ctrl+enter send to console draft" not in footer.shortcut_text.lower()
+                "ctrl+enter add to draft" not in footer.shortcut_text.lower()
             )
             await screen._import_character_from_path(str(source))
             await pilot.pause()
@@ -16176,7 +16185,9 @@ async def test_leaving_during_the_discard_drains_starts_no_kind_switch(
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
 
     app = PersonasTestApp(mock_app_instance)
     async with app.run_test(size=(160, 50)) as pilot:
@@ -16196,11 +16207,11 @@ async def test_leaving_during_the_discard_drains_starts_no_kind_switch(
         monkeypatch.setattr(screen, "_drain_visual_identity_authoring", held_drain)
         await screen._switch_mode("lore")
         await until(
-            lambda: isinstance(app.screen, UnsavedChangesDialog)
-            and bool(app.screen.query("#confirm-button")),
+            lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+            and bool(app.screen.query("#roleplay-draft-discard-continue")),
             "the unsaved-changes guard",
         )
-        app.screen.query_one("#confirm-button", Button).press()  # Discard.
+        app.screen.query_one("#roleplay-draft-discard-continue", Button).press()
         try:
             await until(parked.is_set, "the guard never reached its drain")
             (worker,) = [w for w in app.workers if w.group == "personas-guard"]
@@ -16261,7 +16272,9 @@ async def test_leaving_while_a_blank_starts_after_discard_keeps_the_app(
     from textual.worker import WorkerState
 
     from Tests.UI.removal_window import hold_exit, until
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
 
     app = PersonasTestApp(mock_app_instance)
     notifications: list[str] = []
@@ -16299,11 +16312,11 @@ async def test_leaving_while_a_blank_starts_after_discard_keeps_the_app(
         monkeypatch.setattr(owner, held, held_step)
         await start_new(pilot, choice)
         await until(
-            lambda: isinstance(app.screen, UnsavedChangesDialog)
-            and bool(app.screen.query("#confirm-button")),
+            lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+            and bool(app.screen.query("#roleplay-draft-discard-continue")),
             "the unsaved-changes guard",
         )
-        app.screen.query_one("#confirm-button", Button).press()  # Discard.
+        app.screen.query_one("#roleplay-draft-discard-continue", Button).press()
         try:
             await until(parked.is_set, "the create never reached its own await")
             (worker,) = [w for w in app.workers if w.group == "personas-guard"]
@@ -16385,7 +16398,9 @@ async def _duplicate_over_an_edit(pilot, screen) -> None:
     painted and enabled, and the unsaved guard asks first).
     """
     from Tests.UI.removal_window import until
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
 
     app = pilot.app
     await select_roleplay_item(pilot, screen, "character:1")
@@ -16397,11 +16412,11 @@ async def _duplicate_over_an_edit(pilot, screen) -> None:
     await until(lambda: screen.state.has_unsaved_changes, "the typed draft")
     await pilot.click("#personas-duplicate")
     await until(
-        lambda: isinstance(app.screen, UnsavedChangesDialog)
-        and bool(app.screen.query("#confirm-button")),
+        lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+        and bool(app.screen.query("#roleplay-draft-discard-continue")),
         "the unsaved-changes guard",
     )
-    app.screen.query_one("#confirm-button", Button).press()  # Discard.
+    app.screen.query_one("#roleplay-draft-discard-continue", Button).press()
 
 
 async def test_leaving_while_a_duplicate_is_created_after_discard_keeps_the_copy(
@@ -17191,7 +17206,7 @@ async def test_character_tts_preview_create_and_edit_reuse_existing_speech_surfa
             ".personas-character-tts-recovery-actions"
         ).scroll_visible()
         await pilot.pause()
-        assert character_tts.region.width <= 40
+        assert character_tts.region.width <= 44
         for button in (blocker, advisory):
             assert button.display is True
             assert button.region.width == action_area.region.width

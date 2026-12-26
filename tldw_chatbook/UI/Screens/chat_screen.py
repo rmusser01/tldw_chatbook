@@ -266,6 +266,7 @@ from ...Chat.console_roleplay_identity import (
     normalize_chat_display_name,
     normalize_console_transcript_style,
     resolve_console_message_presentation,
+    session_identity_fields,
 )
 from ...Chat.prompt_history import PromptHistory
 from ...Backup_Recovery import raw_participants as raw
@@ -3119,9 +3120,7 @@ class ChatScreen(BaseAppScreen):
                 self._console_runtime().ensure_response_rules().scopes(session_id)[0]
             ),
             model_picker=partial(open_model_picker, self),
-            chat_title=next(
-                (s.title for s in store.sessions() if s.id == session_id), ""
-            ),
+            **session_identity_fields(store.sessions(), session_id, current or settings),
             settings=current or settings,  # committed: unsaved-edits baseline
             origin=origin,
             initial_draft=initial_draft,
@@ -14053,13 +14052,14 @@ class ChatScreen(BaseAppScreen):
             modal = self.query_one("#console-setup-modal", ConsoleSetupModal)
         except QueryError:
             return
+        notice = console_setup_staged_receipt(self._pending_console_launch_context)
+        if (receipt := getattr(self, "_roleplay_draft_receipt", None)) is not None:
+            notice = receipt.above(notice, self._session._active_native_console_session())
         modal.sync_card_state(
             card_state,
             action_label=action_label,
             action_tooltip=action_tooltip,
-            staged_evidence_notice=console_setup_staged_receipt(
-                self._pending_console_launch_context
-            ),
+            staged_evidence_notice=notice,
         )
         if card_state.mode == "card" or modal.detected_server_action or modal.env_key_actions:
             from ..Console_Modules import setup_card_offers  # ADR-097: a card's first use
@@ -16503,6 +16503,10 @@ class ChatScreen(BaseAppScreen):
 
         def _safe_text(value: Any, max_length: int = 500) -> str:
             return sanitize_string(str(value or ""), max_length=max_length).strip()
+
+        from ..Console_Modules.roleplay_card_draft import take_roleplay_card_draft
+        if take_roleplay_card_draft(self, payload):  # an explicit Add to draft (ADR-404)
+            return
 
         # Handoff bodies can reach 80k characters; cap and sanitize at this
         # boundary before any of it lands in the staged payload.

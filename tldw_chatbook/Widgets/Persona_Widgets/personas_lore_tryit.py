@@ -6,9 +6,9 @@ from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Vertical
 from textual.message import Message
-from textual.widgets import Button, Static, Switch, TextArea
+from textual.widgets import Button, Static, TextArea
 
 _POSITION_ORDER = ("before_char", "at_start", "at_end", "after_char")
 _POSITION_LABELS = {
@@ -70,18 +70,13 @@ class PersonasLoreTryItWidget(Vertical):
     """
 
     def compose(self) -> ComposeResult:
-        yield Static("Try it — injection preview", markup=False)
+        yield Static(
+            "Try it · Sample only · no chat history",
+            id="personas-lore-tryit-pull-history-row",
+            classes="roleplay-sample-scope",
+            markup=False,
+        )
         yield TextArea(id="personas-lore-tryit-sample")
-        with Horizontal(id="personas-lore-tryit-pull-history-row"):
-            # Disabled in P2a: the Personas screen has no conversation-history
-            # source yet, so this preview scans the sample text only. Recent-turn
-            # scanning arrives with the later Lore send-integration cycle.
-            yield Switch(
-                id="personas-lore-tryit-pull-history",
-                disabled=True,
-                tooltip="Scanning recent conversation turns arrives in a later Lore cycle.",
-            )
-            yield Static("Include recent turns (soon)", markup=False)
         yield Button(
             "Run preview",
             id="personas-lore-tryit-run",
@@ -103,9 +98,6 @@ class PersonasLoreTryItWidget(Vertical):
 
     def sample_text(self) -> str:
         return self.query_one("#personas-lore-tryit-sample", TextArea).text
-
-    def pull_history(self) -> bool:
-        return bool(self.query_one("#personas-lore-tryit-pull-history", Switch).value)
 
     def render_result(self, injections: dict, diagnostics: dict | None = None) -> None:
         """Renders the injection-by-position preview and, when available, the
@@ -200,7 +192,7 @@ class PersonasLoreTryItWidget(Vertical):
         if not text.strip():
             self.show_error("Type some sample text first.")
             return
-        self.post_message(LoreTryItRunRequested(text, self.pull_history()))
+        self.post_message(LoreTryItRunRequested(text, pull_history=False))
 
     def action_run_preview(self) -> None:
         if not self.query_one("#personas-lore-tryit-run", Button).disabled:

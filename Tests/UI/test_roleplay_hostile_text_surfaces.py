@@ -180,20 +180,20 @@ async def test_the_inspector_readiness_line_and_chat_now_tooltip(text):
         inspector.show_selection(name="Sam", kind="character", entity_id="1")
         inspector.set_console_actions_enabled(True, provider_block_reason=text)
         await _settle(pilot)
-        _assert_literal(app, f"Chat now blocked: {text}")
+        _assert_literal(app, f"New chat blocked: {text}")
         inspector.show_validation((f"name: {text}",))
         summary = inspector.query_one("#personas-validation-summary", Static)
         assert str(summary.render()) == f"Validation errors:\nname: {text}"
         start = inspector.query_one("#personas-start-chat")
         assert await _render_like_a_tooltip(app, pilot, start.tooltip) == (
-            f"Chat now blocked: {text}"
+            f"New chat blocked: {text}"
         )
         inspector.set_console_actions_enabled(False, reason=text)
         await _settle(pilot)
-        _assert_literal(app, f"Chat now and Send to Console draft blocked: {text}")
+        _assert_literal(app, f"New chat and Add to draft blocked: {text}")
         attach = inspector.query_one("#personas-attach-to-console")
         assert await _render_like_a_tooltip(app, pilot, attach.tooltip) == (
-            f"Chat now and Send to Console draft blocked: {text}"
+            f"New chat and Add to draft blocked: {text}"
         )
 
 
