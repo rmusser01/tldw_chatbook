@@ -1427,6 +1427,7 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
         ("before_new_request", "#library-media-trash-next"),
         ("while_loading", "#library-media-trash-type-choices"),
         ("while_loading_fails", "#library-media-trash-type-choices"),
+        ("while_loading_fails_reopened", "#library-media-trash-type-filter"),
         ("on_return", "#library-media-trash-search"),
         ("before_opening_focus", "#library-search-input"),
         ("before_page_result", "#library-search-input"),
@@ -1444,7 +1445,8 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
     control the user just chose, with its event handled or not
     (``in_page_rebuild*``). ``on_return`` is the refresh a return to the Library
     makes, which claims no focus of its own. ``while_loading`` opens the type
-    chooser before the page it asked for earlier comes back, or fails to.
+    chooser before the page it asked for earlier comes back, or fails to;
+    ``_reopened`` also closes it, which returns focus to that request's target.
     ``after_choosing_search`` leaves Trash again: the choice made there must not
     bring focus back. ``on_parked_grip`` clicks the grip a rebuild has just
     parked focus on, before the screen handles the parking.
@@ -1576,7 +1578,9 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                 feed.calls.clear()
                 feed.entered.clear()
                 feed.release.clear()
-                feed.fail_counts[("", 0)] = int(moment == "while_loading_fails")
+                feed.fail_counts[("", 0)] = int("_fails" in moment)
+                reopened = moment.endswith("_reopened")
+                target = selector if reopened else "#library-media-trash-back"
                 if moment == "on_return":
                     user_moves()
                     await pilot.pause()
@@ -1584,11 +1588,14 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                         MediaTrashScope(), origin="entry", focus_identity=None
                     )
                 else:
-                    trash.retry(focus_identity="#library-media-trash-back")
+                    trash.retry(focus_identity=target)
                 if loading_moment:
-                    await settle_with_focus_on("#library-media-trash-back")
+                    await settle_with_focus_on(target)
                     user_moves("#library-media-trash-type-filter")
                     await pilot.press("enter")
+                    await settle_with_focus_on("#library-media-trash-type-choices")
+                if reopened:
+                    await pilot.press("escape")
                     await settle_with_focus_on(selector)
                 await _wait_for_condition(
                     pilot,
@@ -1612,8 +1619,9 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                 message="The page result never rebuilt Trash.",
             )
             await settle_with_focus_on(selector)
-            if moment == "while_loading_fails":
+            if "_fails" in moment:
                 assert screen.query("#library-media-trash-retry")
+            if moment == "while_loading_fails":
                 await pilot.press("escape")
                 await settle_with_focus_on("#library-media-trash-type-filter")
     finally:
@@ -1851,8 +1859,9 @@ async def test_media_trash_render_retry_matches_recoverable_browse_authority():
             failed_origin=None,
         )
         controller.state = stale_loading
-        screen._media_state.trash_focus_identity = "#library-media-trash-row-0"
-        screen._media_controller._sync_library_media_trash_state(None)
+        screen._media_controller._sync_library_media_trash_state(
+            "#library-media-trash-row-0"
+        )
         await pilot.pause()
         loading_status = str(
             screen.query_one("#library-media-trash-status", Static).renderable
