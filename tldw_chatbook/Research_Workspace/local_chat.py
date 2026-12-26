@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import unicodedata
 from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, replace
@@ -18,9 +19,13 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderStreamSignals,
     safe_provider_error_copy,
 )
+from tldw_chatbook.Chat.console_trace_redaction import CredentialSanitizer
 from tldw_chatbook.Chat.rag_scope import EffectiveScope
 from tldw_chatbook.DB.assistant_generation_state import (
     assistant_state_allows_provider_history,
+)
+from tldw_chatbook.Provider_Contract.provider_endpoint_contract import (
+    safe_endpoint_display,
 )
 from tldw_chatbook.RAG_Search.local_citation_capture import (
     LocalResultNormalizationError,
@@ -55,6 +60,8 @@ if TYPE_CHECKING:
 
 _CONTEXT_CHARS = 16_000
 _HISTORY_CHARS = 64_000
+#: A URL inside a sentence, without the punctuation that ends the sentence.
+_URL = re.compile(r"https?://\S+?(?=[.,;:)]*(?:\s|$))")
 ReadSources = Callable[
     [QualifiedWorkspaceRef], Awaitable[tuple[ResearchSourceVersionRef, ...]]
 ]
@@ -331,7 +338,7 @@ class LocalResearchChat:
     @staticmethod
     def _route(resolution: Any) -> ProcessingRoute:
         if not resolution.ready or not resolution.model:
-            raise ValueError("Select a ready provider and model")
+            raise ValueError(_not_ready_reason(resolution.visible_copy))
         destination = resolution.resolved_destination
         endpoint_class = str(
             getattr(destination.egress_class, "value", destination.egress_class)
@@ -387,7 +394,9 @@ class LocalResearchChat:
         selected = {item.catalog_item_id: item for item in request.retrieval_sources}
         scope = EffectiveScope("scoped", {"media": frozenset(selected)}, None)
         rows = await self.retrieve(request, scope)
-        candidates = self._filter_results(request.generation.retrieval, selected, rows)
+        candidates = self._filter_results(
+            request.generation.retrieval, selected, rows, request.effective_retrieval
+        )
         if not candidates and (notice := getattr(rows, "notice", "")):
             raise ValueError(notice)
         # Studio reads one excerpt per source, so join the passages of each.
@@ -473,7 +482,17 @@ class LocalResearchChat:
                     request, status="cancelled", retrieved=False
                 )
             notices.append(getattr(rows, "notice", ""))
-            candidates = self._filter_results(request.retrieval, sources, rows)
+            candidates = self._filter_results(
+                request.retrieval, sources, rows, request.effective_retrieval
+            )
+            if (
+                request.retrieval.threshold is not None
+                and request.effective_retrieval is not RetrievalMode.SEMANTIC
+            ):
+                notices.append(
+                    "The score threshold was not used, because it applies only to "
+                    "Vector search."
+                )
             await self._check_scope(request, read_sources)
         end = datetime.now(UTC)
         evidence = format_local_evidence_context(candidates, max_length=_CONTEXT_CHARS)
@@ -608,7 +627,10 @@ class LocalResearchChat:
             yield item
 
     @staticmethod
-    def _filter_results(settings, sources, rows):
+    def _filter_results(settings, sources, rows, method):
+        # Only Vector scores measure similarity. FTS has none, and Hybrid scores a
+        # result by its rank, at most 0.17, so a threshold would reject good matches.
+        threshold = settings.threshold if method is RetrievalMode.SEMANTIC else None
         candidates = []
         for row in rows:
             try:
@@ -622,7 +644,7 @@ class LocalResearchChat:
                 or result.source_id not in sources
             ):
                 continue
-            if settings.threshold is not None and result.score < settings.threshold:
+            if threshold is not None and result.score < threshold:
                 continue
             candidates.append(result)
             if len(candidates) == settings.top_k:
@@ -780,6 +802,16 @@ class LocalResearchChat:
                 usage_json=_usage_json(usages, outcome),
             )
         return user_id, assistant_id
+
+
+def _not_ready_reason(copy: str) -> str:
+    """The gateway's reason, with credentials and URL queries left out."""
+    copy = _URL.sub(lambda url: safe_endpoint_display(url[0]), copy or "")
+    # The sanitizer takes "http://host:80." at the end of a sentence for a broken URL.
+    checked = CredentialSanitizer().sanitize(_URL.sub(r"\g<0> ", copy))
+    if not copy or not checked.available or checked.redacted:
+        return "Select a ready provider and model"
+    return copy
 
 
 def _with_document_title(row: object) -> object:

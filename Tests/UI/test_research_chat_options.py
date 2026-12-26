@@ -1,6 +1,7 @@
 """Research Chat: options, retries and long conversations behave as they read."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button, Input, ListView, Select, Static
@@ -10,7 +11,12 @@ from Tests.UI.library_quit_guard_support import _settings_without_splash, _until
 from Tests.UI.test_research_chat_messages import send_question
 from Tests.UI.test_research_chat_recovery import chat_status, reload_chat
 from Tests.UI.test_research_chat_region import build_research_app, open_chat
-from tldw_chatbook.Research_Workspace.chat_models import ResearchChatStaleError
+from tldw_chatbook.Research_Workspace.chat_models import (
+    ResearchChatStaleError,
+    ResearchRetrievalSettings,
+)
+from tldw_chatbook.Research_Workspace.layout_state import ResearchPanePreferences
+from tldw_chatbook.Research_Workspace.overlay_store import ResearchChatPreferences
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -147,12 +153,12 @@ async def test_unusable_options_are_explained_before_anything_is_created(researc
     async with app.run_test(size=(160, 40)) as pilot:
         screen, composer = await open_chat(app, pilot)
         threshold = control(screen, "threshold", Input)
-        assert threshold.disabled  # Local FTS gives no score to compare.
+        await _until(pilot, lambda: threshold.disabled, "no score threshold with FTS")
         top_k = control(screen, "top-k", Input)
         for value in ("", "0", "51"):
             top_k.value = value
             await ask(screen, pilot, "Again?", until="whole number between 1 and 50")
-            control(screen, "retrieval", Select).value = "hybrid"
+            control(screen, "retrieval", Select).value = "semantic"
             await _until(pilot, lambda: not threshold.disabled, "score threshold")
             top_k.value, threshold.value = "5", "2"
             await ask(screen, pilot, "Again?", until="between 0 and 1")
@@ -254,7 +260,7 @@ async def test_each_workspace_keeps_its_chat_options(research):
             ("mode", Select): "general",
             ("provider", Input): "fixture",
             ("model", Input): "small",
-            ("retrieval", Select): "hybrid",
+            ("retrieval", Select): "semantic",
             ("top-k", Input): "9",
             ("threshold", Input): "0.25",
         }
@@ -266,3 +272,50 @@ async def test_each_workspace_keeps_its_chat_options(research):
         screen, _ = await open_chat(app, pilot)
         for (name, kind), value in chosen.items():
             assert control(screen, name, kind).value == value, name
+
+
+async def test_hybrid_does_not_apply_or_show_a_remembered_threshold(research):
+    app, _, _ = research
+    async with app.run_test(size=(160, 40)) as pilot:
+        screen, _ = await open_chat(app, pilot)
+        chat = screen.query_one("#research-chat-pane")
+        saved = chat.overlay_store.load(chat.ref)
+        chat.overlay_store.save(
+            chat.ref,
+            saved.preferences if saved else ResearchPanePreferences(),
+            expected_revision=saved.revision if saved else 0,
+            chat_preferences=ResearchChatPreferences(
+                "auto",
+                "fixture",
+                "model",
+                ResearchRetrievalSettings(mode="hybrid", threshold=0.25),
+            ),
+        )
+        await reload_chat(pilot, chat)
+        threshold = control(screen, "threshold", Input)
+        await _until(pilot, lambda: threshold.disabled, "no score threshold")
+        assert control(screen, "retrieval", Select).value == "hybrid"
+        assert (threshold.value, threshold.placeholder) == (
+            "",
+            "Threshold: Vector only",
+        )
+        assert chat._retrieval_options().threshold is None
+
+
+async def test_chat_says_why_the_provider_is_not_ready(research, monkeypatch):
+    app, _, provider = research
+
+    async def unreachable(selection):
+        return SimpleNamespace(
+            ready=False,
+            model=selection.explicit_model,
+            visible_copy="Provider blocked: llama.cpp server is not reachable at "
+            "http://127.0.0.1:9099. Start llama.cpp.",
+        )
+
+    monkeypatch.setattr(provider, "resolve_for_send", unreachable)
+    async with app.run_test(size=(160, 40)) as pilot:
+        screen, _ = await open_chat(app, pilot)
+        await ask(
+            screen, pilot, "Ready?", until="not reachable at http://127.0.0.1:9099"
+        )

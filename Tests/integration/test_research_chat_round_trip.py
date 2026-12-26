@@ -104,7 +104,12 @@ async def test_selected_library_media_grounded_answer_reopens_with_citations_and
             screen, _ = await open_chat(app, pilot)
             assert screen.query_one("#research-chat-session", Select).value == session
             screen.query_one("#research-chat-citations", Button).press()
-            await _until(pilot, lambda: app.screen is not screen, "citations reloaded")
+            # The dialog becomes the current screen before its labels are mounted.
+            await _until(
+                pilot,
+                lambda: app.screen is not screen and app.screen.query(Static),
+                "citations reloaded",
+            )
             labels = [str(label.render()) for label in app.screen.query(Static)]
             assert f"Library media {selection.item_id}" in " ".join(labels)
             assert [text.split(" · ")[:2] for text in labels if "[S" in text] == [

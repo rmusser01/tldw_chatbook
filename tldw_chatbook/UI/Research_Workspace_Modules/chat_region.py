@@ -512,7 +512,11 @@ class ResearchChatRegion(Vertical):
         threshold = self.query_one("#research-chat-threshold", Input)
         scored = self._threshold_applies
         threshold.disabled = disabled or not scored
-        threshold.placeholder = "Score threshold" if scored else "No score with FTS"
+        threshold.placeholder = (
+            "Score threshold" if scored else "Threshold: Vector only"
+        )
+        if not scored:
+            threshold.value = ""  # Never show a value that is not applied.
         self.query_one("#research-chat-stop", Button).disabled = (
             not self._busy or self._cancel is None
         )
@@ -626,10 +630,10 @@ class ResearchChatRegion(Vertical):
 
     @property
     def _threshold_applies(self) -> bool:
-        """Local text search ranks its matches but gives them no score to compare."""
+        """Local FTS has no score, and Local Hybrid only scores by rank."""
         local = self.ref and self.ref.data_source is WorkspaceDataSource.LOCAL
         method = self.query_one("#research-chat-retrieval", Select).value
-        return not (local and method == "fts")
+        return not local or method == "semantic"
 
     @on(Select.Changed, "#research-chat-retrieval")
     def retrieval_changed(self) -> None:

@@ -288,8 +288,10 @@ the matching passages, wherever they are in the source. One source can supply
 several passages.
 
 Open **Retrieval options** to select FTS, Vector, or Hybrid, set result and score
-limits, toggle reranking, and choose whether to record citations. Local FTS gives
-its matches no score, so the score threshold is unavailable with it. If the
+limits, toggle reranking, and choose whether to record citations. In a
+Local workspace the score threshold works with Vector only: FTS gives its matches
+no score, and Hybrid scores them by rank, not by similarity. If a Vector search has
+to fall back to FTS, the status says that the threshold was not used. If the
 selected sources support only FTS, the answer status shows the requested and
 effective retrieval modes. If Vector or Hybrid cannot search by meaning, for
 example because embeddings are not installed, the status says why. The Server
@@ -304,7 +306,9 @@ that used your sources go only to a provider you approved in that workspace;
 otherwise the status says that they were left out. Server
 retrieval, inference, and history remain with the selected server.
 
-If an answer fails, the status names the cause, such as a rejected API key. If a
+If a provider is not ready, the status gives the reason, such as a llama.cpp server
+that cannot be reached. If an answer fails, it names the cause, such as a rejected
+API key. If a
 finished Local answer cannot be saved, **Retry** saves it without asking the
 provider again.
 

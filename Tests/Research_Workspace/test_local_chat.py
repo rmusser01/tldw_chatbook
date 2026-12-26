@@ -458,3 +458,74 @@ async def test_focused_studio_evidence_joins_the_matching_passages_of_a_source(
     media.close_connection()
     assert evidence.source == source and evidence.title == "Reef survey"
     assert "47 percent" in evidence.excerpt and "slowed in 2021" in evidence.excerpt
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("effective", ["fts", "hybrid"])
+async def test_a_threshold_does_not_reject_results_that_have_no_similarity_score(
+    local_chat, effective
+):
+    chat = local_chat[0]
+    source = replace(SOURCE, ready_modes=(effective,))
+
+    async def search(request, _scope):
+        assert request.effective_retrieval.value == effective
+        fused = {"source": "media", "id": "42", "title": "Study", "score": 1 / 61}
+        return [{**fused, "content": "Selected study evidence", "metadata": {}}]
+
+    async def selected(_ref):
+        return (source,)
+
+    chat.retrieve = search
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    _, outcome = await ask(
+        (*local_chat[:-1], selected),
+        session,
+        source_snapshot=(source,),
+        retrieval=replace(turn().retrieval, mode="hybrid", threshold=0.25),
+    )
+    assert outcome.retrieved
+    assert "threshold was not used" in outcome.notice
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("copy", "shown"),
+    [
+        (
+            "Provider blocked: llama.cpp server is not reachable at "
+            "http://127.0.0.1:9099. Start llama.cpp or update Console provider settings.",
+            "Provider blocked: llama.cpp server is not reachable at "
+            "http://127.0.0.1:9099. Start llama.cpp or update Console provider settings.",
+        ),
+        (
+            "Not reachable at http://reader:fixture-pass@127.0.0.1:9099/v1?key=fixture-key.",
+            None,
+        ),
+        ("Rejected api_key=sk-proj-fixture0123456789abcdefghij", None),
+        (
+            "Not reachable at https://h.example/sk-proj-fixture0123456789abcdefghij.",
+            None,
+        ),
+        ("Select a model before sending.", "Select a model before sending."),
+        ("", "Select a ready provider and model"),
+    ],
+)
+async def test_a_provider_that_is_not_ready_gives_its_reason_without_secrets(
+    local_chat, monkeypatch, copy, shown
+):
+    chat, _, _, provider, _, _, _ = local_chat
+
+    async def blocked(selection):
+        return SimpleNamespace(
+            ready=False, model=selection.explicit_model, visible_copy=copy
+        )
+
+    monkeypatch.setattr(provider, "resolve_for_send", blocked)
+    with pytest.raises(ValueError) as refused:
+        await chat.resolve_route("llama_cpp", "model")
+    text = str(refused.value)
+    assert not any(
+        secret in text for secret in ("fixture-pass", "fixture-key", "sk-proj")
+    )
+    assert text.strip() and shown in {None, text}
