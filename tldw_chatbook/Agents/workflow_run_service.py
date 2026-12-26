@@ -281,10 +281,13 @@ class _TaskEvidence:
         resolved = authorization.registry.resolve_owner_for_name("shell_exec")
         if resolved is None or resolved[1] is not provider:
             raise ValueError("native_verifier_provider_changed")
+        from .workflow_task_scope import require_workflow_runtime
+
+        runtime = require_workflow_runtime(authorization.phase)
         if (
             not is_native_raw_cli_runtime(provider._runtime)
             or provider._runtime
-            is not read_raw_cli_runtime(authorization.phase._controller.app)
+            is not read_raw_cli_runtime(getattr(runtime, "_app", None))
         ):
             raise ValueError("native_verifier_runtime_required")
         spec = next(

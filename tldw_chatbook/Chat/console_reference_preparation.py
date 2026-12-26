@@ -248,7 +248,7 @@ class _ReferenceRead:
             session,
         )
         self.runtime = getattr(controller, "_hooks_v2_runtime", None)
-        self.app = getattr(controller, "app", None)
+        self.app = self.runtime._app if self.runtime is not None else None
         self.app_runtime = read_console_runtime(self.app)
         self.app_config = read_app_config(self.app)
         self.persistence = getattr(self.store, "persistence", None)
@@ -279,7 +279,6 @@ class _ReferenceRead:
         c, r = self.controller, self.runtime
         if (
             c.store is not self.store
-            or getattr(c, "app", None) is not self.app
             or getattr(c, "_hooks_v2_runtime", None) is not r
             or read_console_runtime(self.app) is not self.app_runtime
             or self.store._sessions.get(self.session.id) is not self.session

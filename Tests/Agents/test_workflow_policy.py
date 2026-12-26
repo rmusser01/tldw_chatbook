@@ -139,7 +139,10 @@ async def test_remaining_acceptance_does_not_export_phase_key_or_copy_issuance()
     runtime = SimpleNamespace(
         chat_controller=controller, agent_bridge=bridge, _workflow_service=service
     )
-    bind_app(controller, SimpleNamespace(console_runtime=runtime))
+    app = SimpleNamespace(console_runtime=runtime)
+    runtime._app = app
+    controller._hooks_v2_runtime = runtime
+    bind_app(controller, app)
     decision = WorkflowDecision(
         id="decision",
         workflow_id="workflow",

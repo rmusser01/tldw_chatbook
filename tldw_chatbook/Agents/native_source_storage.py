@@ -71,7 +71,7 @@ class _AgentSources:
         from tldw_chatbook import config
 
         self.controller, self.runtime, self.bridge = controller, runtime, bridge
-        self.app, self.store, self.session = controller.app, controller.store, session
+        self.app, self.store, self.session = runtime._app, controller.store, session
         self.app_config = read_app_config(self.app)
         self.configuration = configuration
         self.config_identity = config.current_config_identity()
@@ -171,7 +171,7 @@ class _AgentSources:
             or self.runtime._agent_bridge is not self.bridge
             or self.runtime._chat_controller is not self.controller
             or self.runtime._chat_store is not self.store
-            or self.controller.app is not self.app
+            or self.runtime._app is not self.app
             or self.controller.store is not self.store
             or session is not self.session
             or self.session.incarnation_id != self.incarnation
