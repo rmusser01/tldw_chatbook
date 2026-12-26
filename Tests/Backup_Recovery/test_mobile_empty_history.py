@@ -410,6 +410,7 @@ def test_unrelated_local_snapshot_keeps_native_no_work_short_circuit(
     ) == ({}, {})
 
 
+@pytest.mark.timeout(600)  # 113 to 166 s in CI; the PR tier stops at 180.
 def test_actual_public_mobile_rollback_rejects_partial_source_options(
     tmp_path, monkeypatch
 ):

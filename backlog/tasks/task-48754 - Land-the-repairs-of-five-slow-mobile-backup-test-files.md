@@ -28,9 +28,9 @@ Causes:
 - `test_mobile_history_files.py`: accepts only `/private/var` as the macOS system alias.
 - `test_mobile_content_settings.py`, `test_mobile_empty_history.py`: stand-ins do not follow a moved function and a new `_config_bytes` argument.
 - `test_mobile_consolidation_admission.py`: waits 10 s for a worker that first builds two profiles.
-- `test_mobile_live_completion.py`: its setup refuses Linux's shared `/tmp`. With the repair it gets past that check; it has not passed on Linux yet.
+- `test_mobile_live_completion.py`: its setup refuses Linux's shared `/tmp`. It has not passed on Linux yet.
 
-CI times on a normal machine: history files 14 minutes, content settings 6.5, admission 3.5, empty history 3. On a slow one they were 1.5 times longer.
+CI times on one worker: history files 14 minutes (cancelled after more than 18 on a slow machine), content settings 6.5 (10 on a slow one), admission 2 to 3.5, empty history 2 to 3.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -44,6 +44,6 @@ CI times on a normal machine: history files 14 minutes, content settings 6.5, ad
 
 <!-- SECTION:PLAN:BEGIN -->
 1. Take the five files from 9d7ba69fb0 onto the current `dev`; nothing else from that branch.
-2. Simulate the PR tier. History files and content settings land in the same shard, about 30 minutes normally and 40 on a slow machine, so run both on two xdist workers through the existing list in `scripts/ci/run_light.py`. No cap changes and no test is skipped.
+2. Simulate the PR tier. History files and content settings land in the same shard, an estimated 30 minutes normally and 40 on a slow machine with live completion, so run both on two xdist workers through the existing list in `scripts/ci/run_light.py`. No cap changes and no test is skipped.
 3. Let CI show the Linux result, above all for live completion.
 <!-- SECTION:PLAN:END -->

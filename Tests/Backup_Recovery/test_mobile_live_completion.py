@@ -65,8 +65,11 @@ assert not blocked_attempts() and not take_violations()
 @pytest.fixture(scope="module")
 def completion_profile(tmp_path_factory):
     folder = tmp_path_factory.mktemp("completion-profile")
-    # The setup wants a private temporary root; Linux's /tmp is shared.
+    # The setup and its children want a private temporary root; Linux's /tmp is
+    # shared. The per-test one in conftest.py comes too late for this scope.
     with pytest.MonkeyPatch.context() as patch:
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            patch.setenv(name, str(folder))
         patch.setattr(tempfile, "tempdir", str(folder))
         return _prepare_profile(folder)
 

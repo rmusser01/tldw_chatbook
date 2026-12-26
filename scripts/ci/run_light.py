@@ -1,7 +1,7 @@
 """Run the light tier's selected tests in a separate pytest invocation per file.
 
 bootstrap_profile and sandboxed suites must not share a process (TASK-32873),
-so each file gets its own. The CI contracts and larger Console suites use
+so each file gets its own. The CI contracts and the PARALLEL_SUITES files use
 xdist workers to fit the light tier's time budget. Every failure is reported.
 
 TASK-47841: a large selection runs on several runners. Each matrix job runs
@@ -19,13 +19,13 @@ import sys
 NO_TESTS_COLLECTED = 5
 # TASK-42628: the CI contracts took about 10 min serially, most of a light run.
 CONTRACT_WORKERS = ["-n", "4"]
-# These suites have been qualified with four workers to meet the smoke budget.
+# These suites have been qualified with these workers to meet the smoke budget.
 PARALLEL_SUITES = {
     "Tests/Architecture/test_backup_owner_inventory.py": CONTRACT_WORKERS,
     "Tests/Backup_Recovery/test_canvas_recovery_validation.py": CONTRACT_WORKERS,
     "Tests/Backup_Recovery/test_home_citation_retirement.py": CONTRACT_WORKERS,
-    # TASK-48754: 14 and 6.5 minutes serially (21 and 10 on a slow runner), in
-    # one shard. Two workers, as their child processes have time limits.
+    # TASK-48754: 6.5 (10 on a slow runner) and 14 minutes serially, in one
+    # shard. Two workers, as their child processes have time limits.
     "Tests/Backup_Recovery/test_mobile_content_settings.py": ["-n", "2"],
     "Tests/Backup_Recovery/test_mobile_history_files.py": ["-n", "2"],
     "Tests/CI": CONTRACT_WORKERS,
