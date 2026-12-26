@@ -12798,7 +12798,7 @@ class ChatScreen(BaseAppScreen):
             # and repaint at the rail's real width.
             self._character.invalidate_refresh_scope()
             if self._pending_character_return_focus_id is not None:
-                self._workspace.restore_character_navigation_focus()
+                self._workspace.restore_character_navigation_focus(by_hand=True)
 
     def _sync_console_workspace_context(self) -> None:
         try:
