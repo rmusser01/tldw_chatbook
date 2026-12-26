@@ -4,6 +4,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -134,7 +136,7 @@ class MazeGeneratorEffect(BaseEffect):
         else:
             self.stack.pop()  # Backtrack
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         current_time = time.time()
         if self.is_generating and (
             current_time - self._last_gen_step_time >= self.generation_speed

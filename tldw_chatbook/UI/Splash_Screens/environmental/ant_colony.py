@@ -4,6 +4,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -53,7 +55,7 @@ class AntColonyEffect(BaseEffect):
         self.message = "TLDW"
         self.message_progress = 0.0
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         """Update the ant colony animation."""
         elapsed = time.time() - self.start_time
 

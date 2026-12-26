@@ -43,7 +43,7 @@ Building the frame was never the problem (0.4 ms). Two other costs were paid onc
 - **Parsing.** Each cell had its own markup tag, so 3,200 tag pairs were parsed per frame.
 - **Painting.** Textual writes a unique `(x, y)` offset into the style of every segment. Its colour and ANSI caches are keyed by style, so every segment missed them. Merging equal runs alone left 37 ms at 100x32 and 148 ms at 235x60.
 
-`BaseEffect._grid_to_string`, which about 40 cards already used, now returns a `SplashFrame`: parsed content with one span per style run, painted with shared styles. Its name is unchanged to keep the diff small. A frame that is not rectangular, or is wider than its box, is still laid out by Textual as before. `digital_rain` and six cards with the same per-cell loop (`sound_bars`, `raindrops_pond`, `spotlight_reveal`, `maze_generator`, `ant_colony`, `zen_garden`) now call the helper.
+`BaseEffect._grid_to_string`, which about 40 cards already used, now returns a `SplashFrame`: parsed content with one span per style run, painted with shared styles. Its name is unchanged to keep the diff small. A frame that is not rectangular, is wider than its box or holds a tab is still laid out by Textual as before. `digital_rain` and six cards with the same per-cell loop (`sound_bars`, `raindrops_pond`, `spotlight_reveal`, `maze_generator`, `ant_colony`, `zen_garden`) now call the helper.
 
 Median UI-thread CPU per frame in ms (`time.thread_time`; old and new code run at the same time on a Mac at load 120):
 
@@ -57,10 +57,17 @@ Median UI-thread CPU per frame in ms (`time.thread_time`; old and new code run a
 | data_stream | 20 | 44.7 | 9.6 | 248.2 | 55.3 |
 | doom_fire | 50 | 54.1 | 14.2 | 211.4 | 48.1 |
 | binary_matrix | 50 | 48.2 | 9.2 | 125.0 | 23.4 |
+| zen_garden | 50 | 31.3 | 9.6 | 133.6 | 42.7 |
 
-All 68 pool cards were measured. No card is over its interval at 100x32 any more. At 235x60 `data_stream` still is, and `doom_fire` (48 to 56 of 50 ms) and `dwarf_fortress` (75 of 80 ms) are at the limit. None of the three is in the shipped `active_cards`.
+CPU time still rises with machine load: `digital_rain` at 235x60 read 24.0 ms in this run and 43.3 ms in an earlier, busier one. `zen_garden` was measured later, at load above 125.
+
+All 68 pool cards were measured. By median, no card is over its interval at 100x32 any more. At 235x60:
+
+- `data_stream` is still over (55 to 63 of 20 ms).
+- `doom_fire` (48 to 56 of 50 ms), `zen_garden` (43 to 46 of 50 ms, with single frames up to 71) and `dwarf_fortress` (75 of 80 ms) are at the limit.
+- Of these only `zen_garden` is in the shipped `active_cards`. It draws sand with `～`, which is two cells wide, so its rows overflow and every frame takes Textual's slower layout. A one-cell character would fix that but would change the look, so it was left. For the same reason it is not in the cost test.
 
 Look: painted cells were compared for every pool card at 100x32, 235x60 and 50x16 with the same seed and clock. `digital_rain` and 61 others are identical. Three differ because the old encoding was wrong next to a backslash: `spotlight_reveal` printed raw markup such as `[/rgb(30,30,30) on black]` and now draws its art, and backslashes in `train_journey` and `deep_dream` now have the colour the card asked for. `chaotic_typewriter` raises `MarkupError` before and after this change.
 
-The new tests are in `Tests/Widgets/test_splash_card_frame_contract.py`. They fail when the shared-style paint is removed and when the old cards are put back.
+`Tests/Utils/test_startup_polish_regressions.py` no longer requires `maze_generator` and `digital_rain` to import the bracket-escape constant, because they no longer escape anything. The new tests are in `Tests/Widgets/test_splash_card_frame_contract.py`. They fail when the shared-style paint is removed and when the old cards are put back.
 <!-- SECTION:NOTES:END -->

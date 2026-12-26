@@ -5,6 +5,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -56,7 +58,7 @@ class SpotlightEffect(BaseEffect):
 
         self.time_at_last_frame = time.time()
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         current_time = time.time()
         delta_time = current_time - self.time_at_last_frame
         self.time_at_last_frame = current_time

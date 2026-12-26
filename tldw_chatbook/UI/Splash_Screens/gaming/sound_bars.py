@@ -4,6 +4,8 @@ import random
 import time
 from typing import Optional, Any, List
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -80,7 +82,7 @@ class SoundBarsEffect(BaseEffect):
             elif self.bar_heights[i] > self.bar_targets[i]:
                 self.bar_heights[i] = max(self.bar_targets[i], self.bar_heights[i] - 1)
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         current_time = time.time()
         if current_time - self._last_bar_update_time >= self.update_speed:
             self._update_bar_heights()

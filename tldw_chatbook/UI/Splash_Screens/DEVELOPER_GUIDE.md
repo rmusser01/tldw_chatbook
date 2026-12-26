@@ -71,6 +71,8 @@ import random
 import time
 from typing import Optional, Any, List
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -92,7 +94,7 @@ class YourEffectNameEffect(BaseEffect):
         # Initialize your effect's state here
         self.my_state = []
         
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[str | Content]:
         """Generate the next frame of animation.
         
         Returns:
@@ -144,8 +146,10 @@ return self._grid_to_string(grid, styles)
 ```
 
 Use it for anything that styles cells one by one. A markup tag per cell has to be
-parsed and painted on the UI thread: `digital_rain` cost 71 ms a frame at 100x32
-that way and 7 ms this way. Put the raw characters in the grid; do not escape
+parsed and painted on the UI thread; `digital_rain` cost more than ten times as much
+that way. The cheap path needs rows of equal width that fit the box, so prefer
+characters one cell wide: an emoji or a fullwidth `～` sends the whole frame through
+Textual's slower layout. Put the raw characters in the grid; do not escape
 brackets or backslashes. Return the result as it is, because it is not a string.
 
 ### `_add_centered_text(grid, style_grid, text, y, style)`
