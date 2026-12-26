@@ -266,6 +266,10 @@ actions. The permitted action depends on the operation's durable state. Abort is
 available for an untouched replacement; once publication starts, recovery must
 finish or roll back at a safe boundary. Keep the rollback password available.
 
+Each copy's **Coverage** line names the kinds of saved data that the restore replaced,
+for example "Skills". If it says "unknown until you inspect this copy", enter the copy's
+password and choose **Inspect recovery copy** to see what it holds.
+
 **Roll back interrupted replacement** refuses when Chatbook cannot read back the CalDAV
 password it saved for the previous Calendar, and that calendar still has a non-empty
 `-wal` file, for example after a crash. The password may have been changed or removed

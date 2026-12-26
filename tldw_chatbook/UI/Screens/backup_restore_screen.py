@@ -1071,10 +1071,23 @@ class BackupRestoreScreen(Screen):
             widgets.append(Static("No local entries.", markup=False))
         for entry in entries:
             if mode == "copies":
+                # TASK-49310: a copy can hold hundreds of files; name each kind once.
+                kinds = sorted(
+                    {
+                        owner_label(owner)
+                        for _, saved in entry.coverage
+                        for owner in saved.split(":")[2:3]
+                    }
+                )
+                coverage = ", ".join(kinds) or (
+                    "unknown until you inspect this copy"
+                    if entry.status == "verified"
+                    else "unknown"
+                )
                 widgets.extend(
                     [
                         Static(
-                            f"{entry.operation_id}\n{entry.status} · {entry.size} bytes\n{entry.path or 'No retained payload'}\nCoverage: {entry.coverage}",
+                            f"{entry.operation_id}\n{entry.status} · {entry.size} bytes\n{entry.path or 'No retained payload'}\nCoverage: {coverage}",
                             markup=False,
                         ),
                         Button(

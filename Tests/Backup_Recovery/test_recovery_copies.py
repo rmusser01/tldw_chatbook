@@ -8,7 +8,11 @@ from threading import Event
 
 import pytest
 
-from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
+from Tests.Backup_Recovery.test_held_sqlite_rollback import (
+    replacement_case,
+    run_capture,
+    shared_core_originals,
+)
 from tldw_chatbook.Backup_Recovery import bootstrap, crypto, publication, replacement
 from tldw_chatbook.Backup_Recovery import recovery_copies as copies
 
@@ -108,6 +112,33 @@ with hold_recovery_copy(Path(sys.argv[1]), sys.argv[2]):
         from tldw_chatbook.Backup_Recovery.activation import replacement_installation_id
 
         assert replacement_installation_id() is not None
+
+
+def test_copy_of_a_shared_database_covers_every_owner_in_it(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    """TASK-49310: notes, study progress and note sync settings share one file.
+    The journal's coverage map names at most two owners of a file."""
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
+    study = "profile:profile:study.local"
+
+    def originals(live):
+        notes, sync, *sidecars = shared_core_originals(live)
+        return (
+            notes,
+            replace(sync, owner="study.local", logical_id=study),
+            sync,
+            *sidecars,
+        )
+
+    with replacement_case(tmp_path, monkeypatch, extras=originals) as case:
+        run_capture(case, tmp_path)
+        (entry,) = copies.list_recovery_copies(tmp_path / "control")
+        assert {
+            "profile:profile:db.chachanotes.primary",
+            study,
+            "profile:profile:notes.sync_bindings",
+        } <= {key for pair in entry.coverage for key in pair}
 
 
 def test_real_pending_copy_and_corrupt_journal_are_not_deletable(
