@@ -117,14 +117,15 @@ def test_diagram_does_not_construct_a_local_owner_request(kind):
 
 
 @pytest.mark.asyncio
-async def test_selected_source_change_while_generating_prevents_diagram_publication():
+async def test_selected_source_change_while_generating_keeps_the_finished_diagram():
     server = _ArtifactServer()
     owner = ServerStudioAdapter(lambda ref: server)
     service = ResearchStudioService(
         _generator("- [2021] - Opened [S1]", after_completion=()), owner
     )
-    with pytest.raises(ValueError, match="Selected sources changed"):
-        await service.generate(
-            server_request(output_kind="timeline"), lambda _: None, asyncio.Event()
-        )
-    assert not server.writes
+    saved = await service.generate(
+        server_request(output_kind="timeline"), lambda _: None, asyncio.Event()
+    )
+    # The provider finished. Studio history shows that the sources changed.
+    assert saved.status == "complete" and saved.source_snapshot
+    assert [write[0] for write in server.writes] == ["create"]

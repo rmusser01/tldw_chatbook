@@ -258,8 +258,12 @@ class ServerStudioAudio:
                     generated, native_owner=(f"{job_id}:{artifacts[0]['output_id']}", 1)
                 )
             if status in {"failed", "cancelled", "quarantined", "dead_letter"}:
+                # A finished job never publishes. Forget it so Retry can submit
+                # the script, which the attempt still holds, as a new job.
+                self.jobs.pop(key, None)
                 raise ValueError(
-                    "The Server speech job ended before publishing audio. Check Server Jobs."
+                    "The Server speech job ended before publishing audio. Check Server Jobs. "
+                    "Retry submits the same script again."
                 )
             try:
                 await asyncio.wait_for(cancel_event.wait(), timeout=1)

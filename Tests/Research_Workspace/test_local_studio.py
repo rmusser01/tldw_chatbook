@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import json
 
 import pytest
+import pytest_asyncio
 
 from Tests.Research_Workspace.test_studio_generation import _GenerationFixture, request
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
@@ -275,6 +276,8 @@ async def test_local_workspace_port_generates_from_real_selected_library_media(
         output = await port.generate_output(turn, lambda _chunk: None, asyncio.Event())
         assert output.status == "complete"
         assert body in repr(recorded)
+        # The provider reads the real title, not "Library media 1".
+        assert "Observatory log" in repr(recorded)
         assert (await port.list_outputs(ref)).items == (output,)
         owner = await port.resolve_output(output)
         assert owner["metadata"]["citations"][0]["catalog_item_id"] == str(media_id)
@@ -364,3 +367,192 @@ async def test_local_audio_summary_links_persisted_history_and_retries_only_the_
     assert await reopened.export_output(saved, "wav") == b"local speech"
     await reopened.delete(saved)
     assert await reopened.resolve_output(saved) is None
+
+
+@pytest.mark.parametrize("kind", ["flashcards", "quiz"])
+@pytest.mark.parametrize("fails", [True, False])
+async def test_study_inbox_entry_waits_for_the_committed_output(
+    local_studio, monkeypatch, kind, fails
+):
+    sent = []
+
+    class Inbox:
+        def dispatch(self, **entry):
+            sent.append(entry["title"])
+
+    local_studio.study.configure_notification_dispatch(
+        notification_dispatch_service=Inbox()
+    )
+    local_studio.quizzes.configure_notification_dispatch(
+        notification_dispatch_service=Inbox()
+    )
+    if kind == "flashcards":
+        owner, child = local_studio.study, "create_flashcards_bulk"
+        result = StudioGeneratedOutput(
+            "complete", cards=(GeneratedFlashcard(front="Where?", back="North"),)
+        )
+    else:
+        owner, child = local_studio.quizzes, "create_question"
+        result = StudioGeneratedOutput(
+            "complete",
+            questions=(
+                GeneratedQuizQuestion(
+                    question="Where?", options=["North", "South"], correct_index=0
+                ),
+            ),
+        )
+    if fails:
+
+        def fail(*_args, **_kwargs):
+            raise RuntimeError("simulated child failure")
+
+        monkeypatch.setattr(owner, child, fail)
+        with pytest.raises(RuntimeError):
+            await local_studio.adapter.save(request(kind), result)
+        assert sent == []
+        return
+    await local_studio.adapter.save(request(kind), result)
+    created = "study deck" if kind == "flashcards" else "quiz"
+    assert sent.count(f"Local {created} created") == 1
+
+
+@pytest_asyncio.fixture
+async def saved_audio(local_studio, tmp_path):
+    """Save two real speech entries and link them as Studio outputs."""
+    from tldw_chatbook.Audio_Services_Interop.audio_services_scope_service import (
+        AudioServicesScopeService,
+    )
+    from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
+        LocalAudioServicesService,
+    )
+    from tldw_chatbook.Research_Workspace.studio_models import (
+        ResearchGenerationConfig,
+        StudioSpeechChoice,
+    )
+
+    async def speak(**_kwargs):
+        return b"spoken bytes"
+
+    path = tmp_path / "tts-history.json"
+    service = LocalAudioServicesService(
+        tts_audio_generator=speak, history_store_path=path
+    )
+    adapter = LocalStudioAdapter(
+        local_studio.registry,
+        local_studio.artifacts,
+        None,
+        None,
+        audio=AudioServicesScopeService(local_service=service),
+    )
+    choice = StudioSpeechChoice("audio_cpp", "narrator", "voice-a", "wav", True)
+    outputs = []
+    for number in ("1", "2"):
+        await service.create_audio_speech(
+            {
+                "model": "narrator",
+                "voice": "voice-a",
+                "input": f"Private script {number}",
+                "response_format": "wav",
+            }
+        )
+        turn = replace(
+            request("summary"),
+            operation_id=f"audio-{number}",
+            output_kind="audio_summary",
+            generation=ResearchGenerationConfig(
+                title=f"Summary {number}", speech=choice
+            ),
+        )
+        outputs.append(
+            await adapter.save(
+                turn,
+                StudioGeneratedOutput(
+                    "complete", f"Private script {number}", native_owner=(number, 1)
+                ),
+            )
+        )
+    return SimpleNamespace(adapter=adapter, service=service, path=path, outputs=outputs)
+
+
+async def test_a_history_page_reads_the_speech_file_once_and_off_the_ui_loop(
+    saved_audio, monkeypatch
+):
+    import threading
+
+    from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
+        LocalAudioServicesService,
+    )
+
+    threads = []
+    original = LocalAudioServicesService._read_history
+
+    def read(self, **kwargs):
+        threads.append(threading.current_thread())
+        rows = original(self, **kwargs)
+        assert not any(row.get("content_base64") for row in rows)
+        return rows
+
+    monkeypatch.setattr(LocalAudioServicesService, "_read_history", read)
+    page, records = await saved_audio.adapter.list_output_records(
+        saved_audio.outputs[0].workspace
+    )
+    assert {row.owner_id for row in page.items} == {"1", "2"}
+    assert {row["title"] for row in records.values()} == {"Summary 1", "Summary 2"}
+    assert len(threads) == 1 and threads[0] is not threading.main_thread()
+
+
+async def test_unreadable_speech_history_is_not_reported_as_missing(saved_audio):
+    first, _ = saved_audio.outputs
+    readable = saved_audio.path.read_bytes()
+    saved_audio.path.write_text("{ broken")
+    page, records = await saved_audio.adapter.list_output_records(first.workspace)
+    assert len(page.items) == 2
+    assert {row["owner_state"] for row in records.values()} == {"unreadable"}
+    assert (await saved_audio.adapter.resolve_output(first))[
+        "owner_state"
+    ] == "unreadable"
+    with pytest.raises(Exception, match="could not be read"):
+        await saved_audio.adapter.unlink_missing(first)
+    saved_audio.path.write_bytes(readable)
+    assert (await saved_audio.adapter.list_outputs(first.workspace)).total == 2
+    assert await saved_audio.adapter.export_output(first, "wav") == b"spoken bytes"
+
+
+async def test_deleting_an_audio_summary_drops_its_script_and_audio(saved_audio):
+    first, second = saved_audio.outputs
+    await saved_audio.adapter.delete(first)
+    stored = json.loads(saved_audio.path.read_text())
+    rows = stored["items"] if isinstance(stored, dict) else stored
+    gone, kept = rows
+    assert (gone["id"], gone["deleted"]) == (1, True)
+    assert "Private script 1" not in repr(gone)
+    assert not {"content_base64", "text", "text_preview"} & set(gone)
+    assert kept["text"] == "Private script 2" and kept["content_base64"]
+    assert await saved_audio.adapter.export_output(second, "wav") == b"spoken bytes"
+
+
+async def test_an_imported_artifact_edit_detects_a_conflicting_edit(local_studio):
+    from tldw_chatbook.Chatbooks.local_chatbook_service import ChatbookRevisionConflict
+
+    record = await local_studio.artifacts.create_chatbook(
+        name="Imported report",
+        metadata={
+            "artifact_source": "research_import",
+            "artifact_kind": "report",
+            "artifact_revision": 1,
+            "content": "Original",
+        },
+    )
+
+    async def edit(text):
+        return await local_studio.artifacts.update_chatbook(
+            record["id"],
+            metadata={**record["metadata"], "content": text},
+            expected_revision=1,
+        )
+
+    await edit("First edit")
+    with pytest.raises(ChatbookRevisionConflict):
+        await edit("Conflicting edit")
+    stored = await local_studio.artifacts.get_chatbook(record["id"])
+    assert stored["metadata"]["content"] == "First edit"

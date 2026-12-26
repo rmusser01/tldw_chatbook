@@ -230,6 +230,23 @@ def validate_studio_sources(
         )
 
 
+def same_source_version(
+    saved: ResearchSourceVersionRef, current: ResearchSourceVersionRef
+) -> bool:
+    """Compare what was read, not which indexes are ready for it now."""
+    return (
+        saved.source_id,
+        saved.catalog_item_id,
+        saved.catalog_item_version,
+        saved.association_version,
+    ) == (
+        current.source_id,
+        current.catalog_item_id,
+        current.catalog_item_version,
+        current.association_version,
+    )
+
+
 def studio_retrieval(
     kind: StudioOutputKind,
     sources: tuple[ResearchSourceVersionRef, ...],

@@ -392,6 +392,7 @@ class ResearchSourcePreview:
     preview_mode: str
     text: str = ""
     snippets: tuple[str, ...] = ()
+    title: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(

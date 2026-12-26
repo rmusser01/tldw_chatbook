@@ -91,7 +91,7 @@ async def generate_native_table(
         if stopping:
             return StudioGeneratedOutput("cancelled")
         if status in {"failed", "dead_letter", "quarantined"}:
-            raise ValueError(
+            raise StudioRetryUnavailable(
                 "The native Data Tables job failed. Start a new generation after checking Server Jobs."
             )
         if status == "completed" and publication == "ready":
@@ -112,7 +112,7 @@ async def generate_native_table(
                 "complete", native_owner=(receipt.table.uuid, version)
             )
         if status == "completed" and publication in {"conflict", "unavailable"}:
-            raise ValueError(
+            raise StudioRetryUnavailable(
                 "The Server could not publish the captured Data Table. Check the native job."
             )
         try:

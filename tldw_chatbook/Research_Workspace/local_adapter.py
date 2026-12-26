@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from .local_chat import LocalResearchChat
     from .local_studio import LocalStudioAdapter
     from .studio_models import ResearchStudioRequest, StudioSpeechChoice, WorkspaceOutputRef
+    from .studio_service import ResearchStudioService, StudioAttempts
 
 
 _LOCAL_AVAILABLE = ResearchCapability(
@@ -138,6 +139,7 @@ class LocalResearchWorkspaceAdapter:
         notes_user_id: str = "",
         chat: LocalResearchChat | None = None,
         studio: LocalStudioAdapter | None = None,
+        studio_attempts: StudioAttempts | None = None,
     ) -> None:
         self._service = service
         self._id_factory = id_factory
@@ -166,7 +168,9 @@ class LocalResearchWorkspaceAdapter:
                 self.capture_chat_sources, self._read_studio_evidence,
                 chat.stream_studio, self._studio_approvals,
             )
-            self._studio = ResearchStudioService(generator, studio)
+            self._studio = ResearchStudioService(
+                generator, studio, attempts=studio_attempts
+            )
 
     async def list_workspaces(
         self, *, include_archived: bool = False
@@ -440,6 +444,11 @@ class LocalResearchWorkspaceAdapter:
         self._require_chat(ref)
         return self._chat_turns.stop(ref, turn_id)
 
+    @property
+    def studio(self) -> ResearchStudioService | None:
+        """The Studio operations kept for Retry, or None without a Studio."""
+        return self._studio
+
     def _require_studio(self, ref: QualifiedWorkspaceRef):
         self._require_local_ref(ref)
         if self._studio is None:
@@ -464,11 +473,24 @@ class LocalResearchWorkspaceAdapter:
             if preview.ref != request.workspace or preview.catalog_item_id != source.catalog_item_id:
                 raise ValueError("A source changed while loading its excerpt")
             if preview.text:
-                rows.append(StudioEvidence(source, f"Library media {source.catalog_item_id}", preview.text))
+                rows.append(
+                    StudioEvidence(
+                        source,
+                        preview.title or f"Library media {source.catalog_item_id}",
+                        preview.text,
+                    )
+                )
         return tuple(rows)
 
     async def list_outputs(self, ref: QualifiedWorkspaceRef, *, limit: int = 20, offset: int = 0):
         return await self._require_studio(ref).owner.list_outputs(ref, limit=limit, offset=offset)
+
+    async def list_output_records(
+        self, ref: QualifiedWorkspaceRef, *, limit: int = 20, offset: int = 0
+    ):
+        return await self._require_studio(ref).owner.list_output_records(
+            ref, limit=limit, offset=offset
+        )
 
     async def resolve_output(self, output_ref: WorkspaceOutputRef):
         return await self._require_studio(output_ref.workspace).owner.resolve_output(output_ref)
@@ -1334,6 +1356,7 @@ class LocalResearchWorkspaceAdapter:
             preview_mode="available" if text else "empty",
             text=text,
             snippets=(text,) if text and snippet_limit else (),
+            title=str(detail.get("title") or ""),
         )
 
     async def get_readiness(

@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Annotated
 
 from pydantic import (
@@ -19,12 +19,19 @@ from pydantic import (
     model_validator,
 )
 
+from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
+
 from .chat_models import ResearchSourceVersionRef, ResearchTurnStatus
 from .chat_service import collect_answer
 from .contracts import QualifiedWorkspaceRef
 from .egress_consent import ResearchEgressConsentService
 from .studio_mapping import SERVER_DIAGRAM_TYPES
-from .studio_models import ResearchOutputKind, ResearchStudioRequest
+from .studio_models import (
+    COPYABLE_STUDIO_TEXT_KINDS,
+    ResearchOutputKind,
+    ResearchStudioRequest,
+    same_source_version,
+)
 from .work_product_templates import TEXT_WORK_PRODUCT_TEMPLATES
 
 _MAX_EVIDENCE_CHARS = 16_000
@@ -39,6 +46,10 @@ _MARKER = Annotated[str, StringConstraints(strict=True, pattern=r"^S[1-9][0-9]{0
 _CITATION_PATTERN = re.compile(r"\[(S[1-9][0-9]{0,2})\]")
 _MIND_MAP_LINE = re.compile(r"( {2,12})([\w .,'’!?/:–—\-\[\]]{1,200})")
 _TIMELINE_ENTRY = re.compile(r"- \[([^\]\r\n]{1,100})\] - (.{1,400})")
+_CODE_FENCE = re.compile(r"```[A-Za-z]*[ \t]*\n(.*?)\n?```", re.DOTALL)
+_TRUNCATED_NOTE = (
+    "**Incomplete output:** the provider stopped at the Max output tokens limit."
+)
 
 _INSTRUCTIONS = {
     ResearchOutputKind.AUDIO_SUMMARY: "Write a spoken research summary in plain prose. Use at most 4,000 characters, cite the selected evidence, and state material limits.",
@@ -142,6 +153,9 @@ class StudioGeneratedOutput:
     citations: tuple[StudioCitation, ...] = ()
     failure_reason: str = ""
     native_owner: tuple[str, int] | None = None
+    # The sources whose excerpts were sent. Empty when the owner read them itself.
+    sources: tuple[ResearchSourceVersionRef, ...] = ()
+    truncated: bool = False
 
 
 class StudioRetryUnavailable(ValueError):
@@ -196,11 +210,22 @@ class ResearchStudioGenerator:
         await self._check_sources(request)
         if cancel_event.is_set():
             return StudioGeneratedOutput("cancelled")
-        answer = await collect_answer(
-            self.stream(request, self._messages(request, evidence)),
-            on_chunk,
-            cancel_event,
-        )
+        truncated = False
+
+        async def visible_text():
+            nonlocal truncated
+            stream = self.stream(request, self._messages(request, evidence))
+            try:
+                async for item in stream:
+                    if item is STREAM_TRUNCATED:
+                        truncated = True
+                    else:
+                        yield item
+            finally:
+                if close := getattr(stream, "aclose", None):
+                    await close()
+
+        answer = await collect_answer(visible_text(), on_chunk, cancel_event)
         if answer.status != "complete":
             return StudioGeneratedOutput(
                 answer.status,
@@ -213,10 +238,24 @@ class ResearchStudioGenerator:
                 "failed", failure_reason="The provider returned an empty output"
             )
         kind = request.output_kind
-        if kind in SERVER_DIAGRAM_TYPES or kind in TEXT_WORK_PRODUCT_TEMPLATES or kind is ResearchOutputKind.AUDIO_SUMMARY:
-            await self._check_sources(request)
+        read = {row.source for row in evidence.values()}
         try:
-            return self._parse(request, answer.text, evidence)
+            # A source that changed by now does not undo a finished provider result.
+            result = replace(
+                self._parse(request, answer.text, evidence),
+                sources=tuple(row for row in request.source_snapshot if row in read),
+                truncated=truncated,
+            )
+            if (
+                truncated
+                and result.text
+                and (
+                    kind in COPYABLE_STUDIO_TEXT_KINDS
+                    or kind in TEXT_WORK_PRODUCT_TEMPLATES
+                )
+            ):
+                result = replace(result, text=f"{result.text}\n\n{_TRUNCATED_NOTE}")
+            return result
         except (ValueError, ValidationError):
             if kind in SERVER_DIAGRAM_TYPES:
                 reason = "The provider returned an invalid Mind Map or Timeline"
@@ -226,11 +265,22 @@ class ResearchStudioGenerator:
                 reason = "The provider returned an invalid work product"
             else:
                 reason = "The provider returned invalid study items"
+            if truncated:
+                reason += ". It stopped at the Max output tokens limit. Raise the limit and generate again."
             return StudioGeneratedOutput("failed", failure_reason=reason)
 
     async def _check_sources(self, request: ResearchStudioRequest) -> None:
-        visible = set(await self.current_sources(request.workspace))
-        if any(source not in visible for source in request.retrieval_sources):
+        """Require every source to be sent to stay selected, ready, and unchanged."""
+        visible = {
+            row.source_id: row for row in await self.current_sources(request.workspace)
+        }
+        mode = request.effective_retrieval
+        if any(
+            (current := visible.get(source.source_id)) is None
+            or not same_source_version(source, current)
+            or mode not in current.ready_modes
+            for source in request.retrieval_sources
+        ):
             raise ValueError("Selected sources changed. Review the selection and retry")
 
     @staticmethod
@@ -328,17 +378,13 @@ class ResearchStudioGenerator:
                 )
         if kind in {ResearchOutputKind.FLASHCARDS, ResearchOutputKind.QUIZ}:
             body = text.strip()
-            if body.startswith("```json\n") and body.endswith("```"):
-                body = body.removeprefix("```json\n").removesuffix("```")
+            if fenced := _CODE_FENCE.fullmatch(body):
+                body = fenced[1]
             envelope = json.loads(body)
-            if not isinstance(envelope, dict) or set(envelope) != {"items"}:
+            items = envelope.get("items") if isinstance(envelope, dict) else None
+            if not isinstance(items, list) or not items:
                 raise ValueError("Invalid study output envelope")
-            items = envelope["items"]
-            if (
-                not isinstance(items, list)
-                or not 1 <= len(items) <= request.generation.item_count
-            ):
-                raise ValueError("Invalid study item count")
+            items = items[: request.generation.item_count]
             if kind is ResearchOutputKind.FLASHCARDS:
                 cards = TypeAdapter(tuple[GeneratedFlashcard, ...]).validate_python(
                     items

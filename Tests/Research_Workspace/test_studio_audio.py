@@ -121,3 +121,82 @@ async def test_server_audio_retries_a_known_job_and_reads_one_owned_native_artif
     output = await studio.save(request, result)
     await studio.delete_output(output)
     assert speech.deleted and not (await studio.list_outputs(SERVER)).items
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["read-failed", "job-failed"])
+async def test_server_audio_retry_works_from_a_rebuilt_screen(ending):
+    """A new screen has a new owner. Retry must not repeat or lose the job."""
+    from dataclasses import replace
+
+    from Tests.Research_Workspace.test_server_studio import server_request
+    from tldw_chatbook.Research_Workspace.server_studio import ServerStudioAdapter
+    from tldw_chatbook.Research_Workspace.studio_generation import StudioGeneratedOutput
+    from tldw_chatbook.Research_Workspace.studio_models import (
+        ResearchGenerationConfig,
+        StudioSpeechChoice,
+    )
+
+    selected = StudioSpeechChoice("gateway:speaker", "reader", "voice-a", "mp3", True)
+    submissions = []
+
+    class Speech:
+        failing = True
+
+        async def create_audio_speech_job(self, request_data):
+            submissions.append(request_data.input)
+            return {"job_id": 16 + len(submissions), "status": "queued"}
+
+        async def get_audio_job(self, job_id):
+            if self.failing and ending == "read-failed":
+                raise ConnectionError("temporary failed read")
+            status = "failed" if self.failing else "completed"
+            return {"id": job_id, "status": status, "job_type": "tts_longform"}
+
+        async def list_audio_speech_job_artifacts(self, job_id):
+            return {
+                "job_id": job_id,
+                "artifacts": []
+                if self.failing
+                else [
+                    {
+                        "type": "tts_audio",
+                        "output_id": 51,
+                        "format": "mp3",
+                        "download_url": "/api/v1/outputs/51/download",
+                        "metadata": {
+                            "provider": "gateway:speaker",
+                            "model": "reader",
+                            "voice": "voice-a",
+                        },
+                    }
+                ],
+            }
+
+    speech = Speech()
+    jobs = {}
+
+    def rebuilt():
+        owner = ServerStudioAdapter(lambda ref: speech, speech_jobs=jobs)
+        audio = owner._audio(speech)
+
+        async def choices(*_args, **_kwargs):
+            return (selected,)
+
+        audio.choices = choices
+        return audio
+
+    turn = replace(
+        server_request(),
+        output_kind="audio_summary",
+        generation=ResearchGenerationConfig(speech=selected),
+    )
+    script = StudioGeneratedOutput("complete", "A native plant. [S1]")
+    with pytest.raises((ConnectionError, ValueError)):
+        await rebuilt().prepare(turn, script, asyncio.Event())
+    speech.failing = False
+    result = await rebuilt().prepare(turn, script, asyncio.Event())
+    # A job that may still finish is followed. A failed one is submitted again.
+    expected = 1 if ending == "read-failed" else 2
+    assert len(submissions) == expected and len(set(submissions)) == 1
+    assert result.native_owner == (f"{16 + expected}:51", 1)

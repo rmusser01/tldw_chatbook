@@ -135,3 +135,35 @@ async def test_start_search_append_and_context_use_real_server_routes(monkeypatc
     )
     payload = request.await_args.kwargs["json_data"]
     assert payload["conversation_id"] == "session-1" and payload["save_to_db"] is True
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["stop", "length"])
+async def test_stream_marks_an_answer_cut_at_the_token_limit(monkeypatch, reason):
+    from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
+
+    async def response(_request):
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            text=(
+                'data: {"choices":[{"delta":{"content":"Answer"}}]}\n\n'
+                'data: {"choices":[{"delta":{},"finish_reason":"%s"}]}\n\n'
+                "data: [DONE]\n\n"
+            )
+            % reason,
+        )
+
+    client = TLDWAPIClient("https://server.example")
+    async with httpx.AsyncClient(
+        base_url=client.base_url, transport=httpx.MockTransport(response)
+    ) as transport:
+        monkeypatch.setattr(client, "_get_client", AsyncMock(return_value=transport))
+        chunks = [
+            text
+            async for text in client.stream_chat_completion(
+                completion(), workspace_id="workspace-1"
+            )
+        ]
+    assert "".join(chunks) == "Answer"
+    assert any(chunk is STREAM_TRUNCATED for chunk in chunks) == (reason == "length")

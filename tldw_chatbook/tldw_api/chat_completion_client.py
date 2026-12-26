@@ -18,6 +18,14 @@ if TYPE_CHECKING:
     )
 
 
+class _StreamTruncated(str):
+    """Empty text, so a reader that only joins the answer is unaffected."""
+
+
+# The last item of a stream that stopped at the requested token limit.
+STREAM_TRUNCATED = _StreamTruncated()
+
+
 class ChatCompletionClientMixin:
     def _workspace_chat_params(self, workspace_id: str) -> dict[str, str]:
         return self._normalize_conversation_scope_params(
@@ -90,7 +98,7 @@ class ChatCompletionClientMixin:
             raise APIRequestError(
                 "A Research stream requires stream=true and save_to_db=false"
             )
-        finished = False
+        finished = truncated = False
         async for event in self._sse_request(
             "POST",
             "/api/v1/chat/completions",
@@ -123,11 +131,14 @@ class ChatCompletionClientMixin:
                             502, "Server stopped the answer before completion"
                         )
                     finished = True
+                    truncated = truncated or reason == "length"
                 content = delta.get("content")
                 if isinstance(content, str) and content:
                     yield content
         if not finished:
             raise APIResponseError(502, "Server answer stream ended before completion")
+        if truncated:
+            yield STREAM_TRUNCATED
 
     async def persist_chat_message_rag_context(
         self,

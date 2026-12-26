@@ -9,7 +9,6 @@ from pydantic import ValidationError
 from tldw_chatbook.tldw_api.exceptions import (
     APIConnectionError,
     APIResponseError,
-    TLDWAPIError,
 )
 from tldw_chatbook.tldw_api.slides_schemas import GenerateFromMediaRequest
 
@@ -131,10 +130,7 @@ async def generate_native_slides(
         generation.cancel()
         stop.cancel()
         await asyncio.gather(generation, stop, return_exceptions=True)
-    try:
-        await _check_source(client, request.workspace.workspace_id, source)
-    except (TLDWAPIError, ValueError, KeyError) as exc:
-        raise SlidesSubmissionUnconfirmed(SLIDES_UNCONFIRMED) from exc
+    # The deck exists. A source that changed meanwhile is shown in Studio history.
     if (
         response.deleted
         or response.version < 1

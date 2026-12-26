@@ -4,29 +4,52 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .contracts import QualifiedWorkspaceRef
-from .studio_generation import ResearchStudioGenerator, StudioGeneratedOutput
-from .studio_models import ResearchStudioRequest, WorkspaceOutputRef
+from .studio_generation import (
+    ResearchStudioGenerator,
+    StudioGeneratedOutput,
+    StudioRetryUnavailable,
+)
+from .studio_models import (
+    ResearchGenerationConfig,
+    ResearchStudioRequest,
+    WorkspaceOutputRef,
+)
+from .studio_provenance import generation_metadata
 
 
 @dataclass(slots=True)
-class _Attempt:
+class StudioAttempt:
     request: ResearchStudioRequest
     replace_output: WorkspaceOutputRef | None
     supersedes: WorkspaceOutputRef | None
     generated: StudioGeneratedOutput | None = None
     saved: WorkspaceOutputRef | None = None
+    truncated: bool = False
+    # False once the owner said that repeating this operation cannot continue it.
+    retryable: bool = True
+
+
+type StudioAttempts = dict[tuple[QualifiedWorkspaceRef, str], StudioAttempt]
 
 
 class ResearchStudioService:
     """Keep a bounded set of retries attached to their original owner."""
 
-    def __init__(self, generator: ResearchStudioGenerator, owner) -> None:
+    def __init__(
+        self,
+        generator: ResearchStudioGenerator,
+        owner,
+        *,
+        attempts: StudioAttempts | None = None,
+    ) -> None:
         self.generator = generator
         self.owner = owner
-        self._attempts: dict[tuple[QualifiedWorkspaceRef, str], _Attempt] = {}
+        # Every Research screen builds new adapters. The app passes the same
+        # attempts to each, so a pending retry outlives the screen.
+        self._attempts: StudioAttempts = {} if attempts is None else attempts
         self._active: dict[tuple[QualifiedWorkspaceRef, str], asyncio.Event] = {}
 
     async def generate(
@@ -43,7 +66,10 @@ class ResearchStudioService:
             raise ValueError("This output is already being generated")
         attempt = self._attempts.get(key)
         if attempt is None:
-            attempt = _Attempt(request, replace_output, supersedes)
+            # Provenance is written after the provider call. Refuse labels it
+            # cannot hold before anything is sent or paid for.
+            generation_metadata(request, supersedes)
+            attempt = StudioAttempt(request, replace_output, supersedes)
             self._attempts[key] = attempt
         elif (attempt.request, attempt.replace_output, attempt.supersedes) != (
             request,
@@ -79,10 +105,18 @@ class ResearchStudioService:
                     generated = prepared
                     if prepared.status == "complete":
                         attempt.generated = prepared
-            if cancel_event.is_set():
+            if cancel_event.is_set() and generated.native_owner is None:
+                # An item its owner already created still gets its workspace link.
                 generated = StudioGeneratedOutput("cancelled")
+            attempt.truncated = generated.truncated
             result = await self.owner.save(
-                request, generated, replace_output=replace_output, supersedes=supersedes
+                # Record the sources that were read, not every selected one.
+                replace(request, source_snapshot=generated.sources)
+                if generated.sources
+                else request,
+                generated,
+                replace_output=replace_output,
+                supersedes=supersedes,
             )
             if (
                 result.workspace != request.workspace
@@ -95,6 +129,9 @@ class ResearchStudioService:
                 attempt.saved = result
                 attempt.generated = None
             return result
+        except StudioRetryUnavailable:
+            attempt.retryable = False
+            raise
         finally:
             del self._active[key]
             # Only an active operation needs to retain its entry past the retry window.
@@ -108,6 +145,38 @@ class ResearchStudioService:
             return False
         event.set()
         return True
+
+    def attempt(self, request: ResearchStudioRequest) -> StudioAttempt | None:
+        return self._attempts.get((request.workspace, request.operation_id))
+
+    def pending(self, ref: QualifiedWorkspaceRef) -> StudioAttempt | None:
+        """Return the latest operation in this workspace if Retry can continue it."""
+        for (workspace, _), attempt in reversed(self._attempts.items()):
+            if workspace == ref:
+                return attempt if attempt.saved is None and attempt.retryable else None
+        return None
+
+    @property
+    def has_unsaved_result(self) -> bool:
+        """Whether closing the app would lose a finished provider result."""
+        return any(
+            attempt.generated is not None and attempt.retryable
+            for attempt in self._attempts.values()
+        )
+
+    def options_for(
+        self, output: WorkspaceOutputRef
+    ) -> ResearchGenerationConfig | None:
+        """Return the options of an output saved since the app started."""
+        for attempt in reversed(self._attempts.values()):
+            saved = attempt.saved
+            if saved and (saved.workspace, saved.owner_kind, saved.owner_id) == (
+                output.workspace,
+                output.owner_kind,
+                output.owner_id,
+            ):
+                return attempt.request.generation
+        return None
 
     def has_attempt(self, request: ResearchStudioRequest) -> bool:
         attempt = self._attempts.get((request.workspace, request.operation_id))

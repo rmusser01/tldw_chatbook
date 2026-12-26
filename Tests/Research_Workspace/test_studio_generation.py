@@ -217,3 +217,204 @@ async def test_study_items_drop_markers_when_citations_are_off(kind, answer):
     assert output.status == "complete" and not output.citations
     assert [item.citations for item in (*output.cards, *output.questions)] == [()]
     assert "citations" not in repr(fixture.prompts)
+
+
+class _Owner:
+    def __init__(self):
+        self.requests = []
+        self.outputs = []
+
+    async def save(self, requested, generated, **_target):
+        self.requests.append(requested)
+        self.outputs.append(generated)
+        return WorkspaceOutputRef(
+            LOCAL,
+            requested.output_kind,
+            "local_audio"
+            if requested.output_kind == "audio_summary"
+            else "local_chatbook",
+            f"owner-{len(self.outputs)}",
+            1,
+            requested.source_snapshot,
+            requested.generation.fingerprint,
+            generated.status,
+        )
+
+
+@pytest.mark.parametrize(
+    ("kind", "answer"),
+    [
+        ("report", "North station results [S1]."),
+        ("research_proposal_pack", None),
+        ("audio_summary", "North station results [S1]."),
+    ],
+)
+async def test_a_finished_result_survives_a_source_change_during_the_answer(
+    kind, answer
+):
+    from tldw_chatbook.Research_Workspace.work_product_templates import (
+        TEXT_WORK_PRODUCT_TEMPLATES,
+    )
+
+    fixture = _GenerationFixture()
+    operation = replace(
+        request(),
+        output_kind=kind,
+        generation=ResearchGenerationConfig(
+            speech=StudioSpeechChoice("fixture", "voice-model", "reader", "wav")
+        )
+        if kind == "audio_summary"
+        else request().generation,
+    )
+    if answer is None:
+        fixture.evidence = tuple(
+            StudioEvidence(source, "Observation", "North station evidence")
+            for source in (SOURCE, SECOND)
+        )
+        template = TEXT_WORK_PRODUCT_TEMPLATES[operation.output_kind]
+        answer = "\n\n".join(
+            f"## {heading}\nNorth station results [S1]."
+            for heading in template.sections
+        )
+
+    async def stream(_requested, _messages):
+        yield answer
+        fixture.sources = (replace(SOURCE, catalog_item_version=12),)
+
+    fixture.stream = stream
+    output = await fixture.generator().generate(
+        operation, on_chunk=lambda _: None, cancel_event=asyncio.Event()
+    )
+    assert output.status == "complete" and "North station" in output.text
+
+
+async def test_ready_modes_and_unselected_companions_do_not_count_as_a_change():
+    fixture = _GenerationFixture()
+    # Vector indexing finished after the sources were captured.
+    fixture.sources = tuple(
+        replace(source, ready_modes=("fts", "semantic")) for source in fixture.sources
+    )
+    output = await fixture.generator().generate(
+        request(), on_chunk=lambda _: None, cancel_event=asyncio.Event()
+    )
+    assert output.status == "complete"
+
+
+async def test_provenance_records_only_the_sources_that_were_read():
+    owner = _Owner()
+    fixture = _GenerationFixture()
+    studio = ResearchStudioService(fixture.generator(), owner)
+    turn = request()
+    saved = await studio.generate(turn, lambda _: None, asyncio.Event())
+    assert turn.source_snapshot == (SOURCE, SECOND)
+    assert owner.requests[0].source_snapshot == saved.source_snapshot == (SOURCE,)
+
+
+@pytest.mark.parametrize(
+    ("kind", "answer", "status"),
+    [
+        ("report", "North station results [S1].", "complete"),
+        ("quiz", '{"items":[{"question":"Whe', "failed"),
+    ],
+)
+async def test_an_answer_cut_at_the_token_limit_says_so(kind, answer, status):
+    from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
+
+    fixture = _GenerationFixture()
+
+    async def stream(_requested, _messages):
+        yield answer
+        yield STREAM_TRUNCATED
+
+    fixture.stream = stream
+    studio = ResearchStudioService(fixture.generator(), _Owner())
+    turn = request(kind)
+    output = await studio.generator.generate(
+        turn, on_chunk=lambda _: None, cancel_event=asyncio.Event()
+    )
+    assert output.status == status
+    if status == "complete":
+        assert output.truncated and "Max output tokens" in output.text
+    else:
+        assert "Raise the limit" in output.failure_reason
+
+
+_CARD = '{"front":"Where?","back":"North","citations":["S1"]}'
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        '```\n{"items":[%s]}\n```' % _CARD,
+        '```JSON\n{"items":[%s]}\n```' % _CARD,
+        '{"title":"Cards","items":[%s]}' % _CARD,
+        '{"items":[%s]}' % ",".join([_CARD] * 5),
+    ],
+    ids=["plain-fence", "upper-fence", "extra-key", "extra-items"],
+)
+async def test_harmless_study_reply_differences_keep_the_paid_items(answer):
+    fixture = _GenerationFixture()
+    fixture.answer = answer
+    output = await fixture.generator().generate(
+        request("flashcards"), on_chunk=lambda _: None, cancel_event=asyncio.Event()
+    )
+    assert output.status == "complete"
+    assert 1 <= len(output.cards) <= request().generation.item_count
+
+
+async def test_a_model_label_provenance_cannot_hold_is_refused_before_the_provider_call():
+    fixture = _GenerationFixture()
+    owner = _Owner()
+    studio = ResearchStudioService(fixture.generator(), owner)
+    # The route accepts this name. The saved provenance reads "sk-" as a secret.
+    turn = request(route=replace(ROUTE, model="vendor/sk-large"))
+    with pytest.raises(ValueError, match="provenance"):
+        await studio.generate(turn, lambda _: None, asyncio.Event())
+    assert not fixture.prompts and not owner.outputs
+
+
+async def test_a_pending_retry_outlives_the_service_that_started_it():
+    attempts = {}
+    turn = request()
+
+    class Offline:
+        async def save(self, *_args, **_target):
+            raise OSError("canonical owner temporarily unavailable")
+
+    first = _GenerationFixture()
+    studio = ResearchStudioService(first.generator(), Offline(), attempts=attempts)
+    with pytest.raises(OSError):
+        await studio.generate(turn, lambda _: None, asyncio.Event())
+    assert studio.has_unsaved_result
+
+    # A new screen builds new adapters.
+    second = _GenerationFixture()
+    reopened = ResearchStudioService(second.generator(), _Owner(), attempts=attempts)
+    pending = reopened.pending(LOCAL)
+    assert pending.request == turn
+    saved = await reopened.generate(pending.request, lambda _: None, asyncio.Event())
+    assert saved.status == "complete" and not second.prompts
+    assert reopened.pending(LOCAL) is None and not reopened.has_unsaved_result
+    assert reopened.options_for(saved) == turn.generation
+
+
+async def test_an_item_its_owner_created_is_linked_when_stop_arrives_late():
+    fixture = _GenerationFixture()
+    stop = asyncio.Event()
+
+    class Speech(_Owner):
+        async def prepare_output(self, _requested, generated, *, cancel_event):
+            stop.set()
+            return replace(generated, native_owner=("8", 1))
+
+    owner = Speech()
+    choice = StudioSpeechChoice("fixture", "voice-model", "reader", "wav")
+    turn = replace(
+        request(),
+        output_kind="audio_summary",
+        generation=ResearchGenerationConfig(speech=choice),
+    )
+    await ResearchStudioService(fixture.generator(), owner).generate(
+        turn, lambda _: None, stop
+    )
+    assert [row.native_owner for row in owner.outputs] == [("8", 1)]

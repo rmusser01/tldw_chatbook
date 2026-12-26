@@ -66,6 +66,7 @@ from .quick_notes import (
 
 if TYPE_CHECKING:
     from .studio_models import StudioSpeechChoice
+    from .studio_service import ResearchStudioService, StudioAttempts
 
 
 _AUDITED_SERVICE_METHODS = {
@@ -156,6 +157,8 @@ class ServerResearchWorkspaceAdapter:
         now_factory: Callable[[], str] | None = None,
         chat_overlay: Any | None = None,
         chat_policy_enforcer: Any | None = None,
+        studio_attempts: StudioAttempts | None = None,
+        speech_jobs: dict | None = None,
     ) -> None:
         self._service = service
         self._context_provider = server_context_provider
@@ -188,7 +191,12 @@ class ServerResearchWorkspaceAdapter:
                     self.capture_chat_sources, self._read_studio_evidence,
                     self._chat.stream_studio, self._studio_approvals,
                 ),
-                ServerStudioAdapter(self._chat_client, policy_enforcer=chat_policy_enforcer),
+                ServerStudioAdapter(
+                    self._chat_client,
+                    policy_enforcer=chat_policy_enforcer,
+                    speech_jobs=speech_jobs,
+                ),
+                attempts=studio_attempts,
             )
 
     async def list_workspaces(
@@ -485,6 +493,11 @@ class ServerResearchWorkspaceAdapter:
     async def stop_chat_turn(self, ref: QualifiedWorkspaceRef, turn_id: str) -> bool:
         return self._chat_turns is not None and self._chat_turns.stop(ref, turn_id)
 
+    @property
+    def studio(self) -> ResearchStudioService | None:
+        """The Studio operations kept for Retry, or None without a Studio."""
+        return self._studio
+
     def _require_studio(self, ref: QualifiedWorkspaceRef):
         self._context_for_ref(ref)
         if self._studio is None:
@@ -548,7 +561,13 @@ class ServerResearchWorkspaceAdapter:
             if preview.ref != request.workspace or preview.catalog_item_id != source.catalog_item_id:
                 raise ValueError("A Server source changed while loading its excerpt")
             if preview.text:
-                rows.append(StudioEvidence(source, f"Server Media {source.catalog_item_id}", preview.text))
+                rows.append(
+                    StudioEvidence(
+                        source,
+                        preview.title or f"Server Media {source.catalog_item_id}",
+                        preview.text,
+                    )
+                )
         return tuple(rows)
 
     async def list_outputs(self, ref: QualifiedWorkspaceRef, *, limit: int = 20, offset: int = 0):
@@ -1059,6 +1078,7 @@ class ServerResearchWorkspaceAdapter:
                 for snippet in snippets
                 if isinstance(snippet, Mapping)
             ),
+            title=str(row.get("title") or ""),
         )
 
     async def bibliography_metadata(self, source: ResearchSourceSummary) -> Mapping[str, object]:

@@ -91,7 +91,13 @@ class LocalQuizService:
         workspace_id: Optional[str] = None,
         time_limit_seconds: Optional[int] = None,
         passing_score: Optional[int] = None,
+        announce: bool = True,
     ) -> Any:
+        """Create a quiz.
+
+        Pass ``announce=False`` inside a larger transaction, then call
+        ``announce_quiz_created`` once that has committed.
+        """
         quiz_id = self._require_learning().create_quiz(
             name=name,
             description=description,
@@ -100,17 +106,19 @@ class LocalQuizService:
             passing_score=passing_score,
         )
         quiz = self._require_learning().get_quiz(quiz_id)
+        if announce:
+            self.announce_quiz_created(quiz)
+        return quiz
+
+    def announce_quiz_created(self, quiz: dict[str, Any]) -> None:
+        """Send the inbox entry for a quiz that is saved."""
         self._dispatch_local_notification(
             title="Local quiz created",
-            message=f"Local quiz created: {quiz.get('name') or name}",
-            source_entity_id=str(quiz.get("id") or quiz_id),
+            message=f"Local quiz created: {quiz.get('name') or 'Untitled'}",
+            source_entity_id=str(quiz["id"]),
             source_entity_kind="study_quiz",
-            payload={
-                "action": "quiz_created",
-                "quiz_id": str(quiz.get("id") or quiz_id),
-            },
+            payload={"action": "quiz_created", "quiz_id": str(quiz["id"])},
         )
-        return quiz
 
     def delete_quiz(
         self,
@@ -145,11 +153,15 @@ class LocalQuizService:
             offset=offset,
         )
 
-    def create_question(self, quiz_id: str, **payload: Any) -> Any:
+    def create_question(
+        self, quiz_id: str, *, announce: bool = True, **payload: Any
+    ) -> Any:
         question_id = self._require_learning().create_question(
             quiz_id=quiz_id, **payload
         )
         question = self._require_learning().get_question(question_id)
+        if not announce:
+            return question
         self._dispatch_local_notification(
             title="Local quiz question created",
             message=f"Local quiz question created for quiz {quiz_id}.",

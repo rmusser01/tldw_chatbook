@@ -8,6 +8,9 @@ from collections.abc import Mapping
 from dataclasses import replace
 from hashlib import sha256
 
+from tldw_chatbook.Audio_Services_Interop.local_audio_services_service import (
+    LocalAudioHistoryUnreadable,
+)
 from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 from tldw_chatbook.Chatbooks.local_chatbook_service import ChatbookRevisionConflict
 from tldw_chatbook.DB.ChaChaNotes_DB import ConflictError
@@ -34,6 +37,10 @@ from .studio_provenance import (
     generation_metadata,
     output_reference,
 )
+
+
+# The link exists, but whether its item does is not known right now.
+_UNREADABLE = {"owner_state": "unreadable"}
 
 
 class StudioOutputConflict(ValueError):
@@ -230,16 +237,19 @@ class LocalStudioAdapter:
             if owner_id.isascii() and owner_id.isdecimal():
                 record = snapshot.get_record(int(owner_id))
                 if copied := self._copied_ref(ref, record, proofs):
-                    outputs[owner_id] = copied
+                    outputs[owner_id] = copied, record
         return outputs
 
     async def resolve_output(self, output: WorkspaceOutputRef) -> Mapping | None:
         link = await self._related_link(output)
         if not link:
             return None
-        row = await self._read_owner(
-            self._owner(output.workspace, output.output_kind), output.owner_id
-        )
+        try:
+            row = await self._read_owner(
+                self._owner(output.workspace, output.output_kind), output.owner_id
+            )
+        except LocalAudioHistoryUnreadable:
+            return {**_UNREADABLE, "title": link.title}
         if row and output.owner_kind is StudioOwnerKind.LOCAL_AUDIO:
             return {**row, "title": link.title}
         return row
@@ -276,6 +286,13 @@ class LocalStudioAdapter:
     async def list_outputs(
         self, ref: QualifiedWorkspaceRef, *, limit=20, offset=0
     ) -> BoundedPageResult[WorkspaceOutputRef]:
+        page, _ = await self.list_output_records(ref, limit=limit, offset=offset)
+        return page
+
+    async def list_output_records(
+        self, ref: QualifiedWorkspaceRef, *, limit=20, offset=0
+    ) -> tuple[BoundedPageResult[WorkspaceOutputRef], dict]:
+        """Read one history page and the owner record of each output on it."""
         self._owner(ref, "summary")
         copies = await self._list_copied_refs(ref)
         rows, total = await self._off_loop(
@@ -285,10 +302,12 @@ class LocalStudioAdapter:
             offset=offset,
             copied_owner_ids=tuple(copies),
         )
-        outputs = []
+        records = {}
+        speech = None
         for row in rows:
             if not row.metadata:
-                outputs.append(copies[row.item_id])
+                output, record = copies[row.item_id]
+                records[output] = record
                 continue
             details = row.metadata["research_generation"]
             owner = self._owner(ref, details["output_kind"])
@@ -296,12 +315,28 @@ class LocalStudioAdapter:
                 raise ValueError(
                     "The Studio output link does not match its canonical owner"
                 )
-            record = await self._read_owner(owner, row.item_id)
-            outputs.append(self._as_ref(ref, row.item_id, details, owner, record))
+            readable = True
+            if owner.owner_kind is StudioOwnerKind.LOCAL_AUDIO:
+                if speech is None:
+                    # One read serves the page. The file also holds the audio.
+                    try:
+                        speech = await self.audio.entries()
+                    except LocalAudioHistoryUnreadable:
+                        speech = False
+                readable = speech is not False
+                record = speech.get(row.item_id) if readable else dict(_UNREADABLE)
+                if record is not None:
+                    record["title"] = row.title
+            else:
+                record = await self._read_owner(owner, row.item_id)
+            output = self._as_ref(
+                ref, row.item_id, details, owner, record if readable else None
+            )
+            records[output] = record
         page = BoundedPageResult(
-            tuple(outputs), limit, offset, total, offset + len(rows) < total
+            tuple(records), limit, offset, total, offset + len(rows) < total
         )
-        return validate_output_page(ref, page)
+        return validate_output_page(ref, page), records
 
     @staticmethod
     def _as_ref(ref, owner_id, metadata, owner, record=None) -> WorkspaceOutputRef:
@@ -424,7 +459,7 @@ class LocalStudioAdapter:
                         else record.get("name") or request.output_kind.value
                     ),
                 )
-                return await self._link_metadata(ref, owner, record, link, metadata)
+                saved = await self._link_metadata(ref, owner, record, link, metadata)
             except Exception as exc:
                 if owner.owner_kind is StudioOwnerKind.LOCAL_AUDIO:
                     raise StudioOutputPersistenceError(owner_id) from exc
@@ -437,6 +472,11 @@ class LocalStudioAdapter:
                 except Exception as cleanup:
                     raise StudioOutputPersistenceError(owner_id) from cleanup
                 raise StudioOutputPersistenceError() from exc
+            if owner.owner_kind is StudioOwnerKind.LOCAL_STUDY_DECK:
+                await self._study_call(self.study, "announce_deck_created", record)
+            elif owner.owner_kind is StudioOwnerKind.LOCAL_QUIZ:
+                await self._study_call(self.quizzes, "announce_quiz_created", record)
+            return saved
 
     async def _link_metadata(
         self, ref, owner, record, link, metadata
@@ -537,7 +577,7 @@ class LocalStudioAdapter:
             raise ValueError("A Study deck needs a bounded set of valid flashcards")
         with self.study.db.transaction(immediate=True):
             deck = self.study.create_deck(
-                name=request.generation.title or "Research flashcards"
+                name=request.generation.title or "Research flashcards", announce=False
             )
             items = [
                 {
@@ -566,7 +606,7 @@ class LocalStudioAdapter:
             raise ValueError("A quiz needs a bounded set of valid questions")
         with self.quizzes.db.transaction(immediate=True):
             quiz = self.quizzes.create_quiz(
-                name=request.generation.title or "Research quiz"
+                name=request.generation.title or "Research quiz", announce=False
             )
             for order, item in enumerate(generated.questions):
                 self.quizzes.create_question(
@@ -578,6 +618,7 @@ class LocalStudioAdapter:
                     explanation=item.explanation,
                     order_index=order,
                     source_citations=citation_references(generated, item.citations),
+                    announce=False,
                 )
             return self.quizzes.get_quiz(quiz["id"])
 

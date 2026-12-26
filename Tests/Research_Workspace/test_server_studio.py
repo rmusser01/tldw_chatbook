@@ -332,7 +332,13 @@ async def test_native_workspace_data_tables_confirm_and_recover_the_canonical_ow
     assert link["producer_metadata"]["research_native_owner"]["owner_id"] == native_id
     assert (await adapter.resolve_output(saved))["table"]["uuid"] == native_id
     server.detail["version"] += 1
-    assert await adapter.resolve_output(saved) is None
+    # Edited on the Server: it still exists, so it must not look deleted.
+    assert (await adapter.resolve_output(saved))["owner_state"] == "changed"
+    with pytest.raises(ValueError, match="still available"):
+        await adapter.unlink_output(saved)
+    with pytest.raises(ValueError, match="current native Data Table"):
+        await adapter.export_output(saved, "csv")
+    assert (await adapter.list_outputs(SERVER)).items == (saved,)
 
 
 async def test_native_slides_save_one_version_and_do_not_repeat_an_unconfirmed_launch():
@@ -645,3 +651,174 @@ async def test_native_reads_check_the_detail_policy_action():
     owner = ServerStudioAdapter(lambda _ref: _ArtifactServer(), policy_enforcer=Policy())
     with pytest.raises(Denied):
         await owner._native_detail(slides, _ArtifactServer())
+
+
+async def test_slides_are_linked_when_the_sources_change_during_the_request():
+    """The deck exists and is paid for. A later source change is only a warning."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Research_Workspace.server_slides import generate_native_slides
+    from tldw_chatbook.Research_Workspace.studio_models import ResearchGenerationConfig
+
+    source = replace(
+        SOURCE,
+        ref=SERVER,
+        catalog_item_id="42",
+        catalog_item_version=3,
+        association_version=2,
+    )
+
+    class Client:
+        version = 2
+
+        async def generate_presentation_from_media(self, _payload):
+            self.version = 3
+            return SimpleNamespace(
+                id="deck",
+                version=1,
+                deleted=False,
+                source_type="media",
+                source_ref="42",
+                slides=[{"order": 0}],
+                visual_style_id=None,
+                visual_style_scope=None,
+            )
+
+        async def list_workspace_sources(self, _workspace_id):
+            return [
+                {
+                    "id": source.source_id,
+                    "media_id": 42,
+                    "version": self.version,
+                    "selected": True,
+                }
+            ]
+
+        async def get_workspace_source_status(self, _workspace_id):
+            return {
+                "sources": [
+                    {
+                        "id": source.source_id,
+                        "media_id": 42,
+                        "catalog_item_version": 3,
+                    }
+                ]
+            }
+
+    turn = replace(
+        server_request(),
+        output_kind="slides",
+        source_snapshot=(source,),
+        generation=ResearchGenerationConfig(),
+    )
+    generated = await generate_native_slides(Client(), turn, asyncio.Event())
+    assert generated.native_owner == ("deck", 1)
+
+
+async def test_a_failed_data_table_job_does_not_offer_a_useless_retry():
+    import asyncio
+    from uuid import UUID
+
+    from tldw_chatbook.Research_Workspace.studio_generation import (
+        StudioRetryUnavailable,
+    )
+    from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
+
+    source = replace(
+        SOURCE,
+        ref=SERVER,
+        catalog_item_id="17",
+        catalog_item_version=3,
+        association_version=2,
+    )
+
+    class FailedTables(_ArtifactServer):
+        async def _request(
+            self, method, path, *, json_data=None, params=None, headers=None
+        ):
+            assert path.endswith("/research-data-tables") and method == "POST"
+            return {
+                "job_id": 54,
+                "job_uuid": str(UUID(int=54)),
+                "status": "failed",
+                "table": {
+                    "uuid": str(UUID(int=44)),
+                    "name": "Native table",
+                    "prompt": "Extract",
+                    "version": 1,
+                    "status": "failed",
+                    "row_count": 0,
+                    "workspace_tag": f"workspace:{SERVER.workspace_id}",
+                },
+                "publication_status": "pending",
+                "published_version": None,
+            }
+
+    studio = ResearchStudioService(
+        None, ServerStudioAdapter(lambda _ref: FailedTables())
+    )
+    turn = replace(
+        server_request(), output_kind="data_table", source_snapshot=(source,)
+    )
+    with pytest.raises(StudioRetryUnavailable):
+        await studio.generate(turn, lambda _: None, asyncio.Event())
+    assert studio.pending(SERVER) is None
+
+
+async def test_one_failing_server_endpoint_leaves_the_other_owners_usable():
+    class NoStudy(_ArtifactServer):
+        failing = False
+
+        async def _request(self, method, path, **_kwargs):
+            if self.failing:
+                raise APIResponseError(503, "Unavailable")
+            raise APIResponseError(404, "Not Found")
+
+    server = NoStudy()
+    owner = ServerStudioAdapter(lambda _ref: server)
+    saved = await owner.save(
+        server_request(), StudioGeneratedOutput("complete", text="Saved report")
+    )
+    server.failing = True
+    assert await owner.study_available(SERVER) is None
+    page, records = await owner.list_output_records(SERVER)
+    assert page.items == (saved,) and page.total is None
+    assert records[saved]["content"] == "Saved report"
+    # Copy must not treat the part that was read as the complete list.
+    with pytest.raises(ValueError, match="could not be read"):
+        await owner.list_outputs(SERVER)
+
+
+async def test_a_bad_data_tables_reply_does_not_disable_slides_and_speech(monkeypatch):
+    from tldw_chatbook.Research_Workspace import server_studio
+
+    class BadTables(_ArtifactServer):
+        async def _request(self, _method, path, **_kwargs):
+            assert path.endswith("/research-data-tables")
+            return {
+                "contract": "research-workspace-data-tables.v1",
+                "available": "sometimes",
+            }
+
+    async def ready(*_args, **_kwargs):
+        return True
+
+    async def voices(*_args, **_kwargs):
+        return ("voice",)
+
+    server = BadTables()
+    owner = ServerStudioAdapter(lambda _ref: server)
+    monkeypatch.setattr(server_studio, "slides_available", ready)
+    monkeypatch.setattr(owner, "speech_choices", voices)
+    turn = server_request()
+    capabilities = await owner.native_capabilities(
+        SERVER, turn.processing_route, turn.source_snapshot, "r1"
+    )
+    assert not capabilities["generate_data_table"].available
+    assert capabilities["generate_presentation_from_media"].available
+    assert any(
+        row.available
+        for name, row in capabilities.items()
+        if "audio" in name or "speech" in name
+    )

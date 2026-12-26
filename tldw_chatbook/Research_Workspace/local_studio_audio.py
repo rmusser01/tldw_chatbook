@@ -65,6 +65,23 @@ class LocalStudioAudio:
         )
         return tuple(dict.fromkeys(islice(entries, 150)))
 
+    async def entries(self) -> dict[str, dict]:
+        """Read every saved entry once, by owner ID and without its audio."""
+        if not self.persistent_history:
+            return {}
+        # ponytail: one bounded read of the whole file; page it if histories
+        # grow past this many entries.
+        page = await self.scope.list_tts_history(mode="local", limit=100_000)
+        return {
+            str(row["id"]): self._entry(row)
+            for row in page["items"]
+            if row.get("size_bytes", 0) >= 1
+        }
+
+    @staticmethod
+    def _entry(row):
+        return {**row, "version": 1, "format": row["response_format"]}
+
     async def detail(self, owner_id: str, *, include_content: bool = False):
         if not self.persistent_history:
             return None
@@ -81,7 +98,7 @@ class LocalStudioAudio:
             return None
         if row.get("id") != number or row.get("size_bytes", 0) < 1:
             return None
-        return {**row, "version": 1, "format": row["response_format"]}
+        return self._entry(row)
 
     async def preview(self, choice: StudioSpeechChoice, speed: float) -> bytes:
         if choice not in await self.choices():

@@ -1,7 +1,7 @@
 """Project Studio provenance without carrying the output or source text."""
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 from uuid import NAMESPACE_URL, uuid5
 
@@ -9,7 +9,12 @@ from tldw_chatbook.Workspaces.output_membership import output_membership_metadat
 
 from .chat_models import ResearchSourceVersionRef
 from .studio_mapping import STUDIO_OUTPUT_MAPPINGS
-from .studio_models import ResearchOutputKind, ResearchStudioRequest, WorkspaceOutputRef
+from .studio_models import (
+    ResearchOutputKind,
+    ResearchStudioRequest,
+    WorkspaceOutputRef,
+    same_source_version,
+)
 
 
 def generation_metadata(
@@ -58,6 +63,53 @@ def output_reference(
         provenance["settings_fingerprint"],
         provenance["status"],
     )
+
+
+async def current_source_versions(
+    port, ref, outputs, selected
+) -> dict[str, ResearchSourceVersionRef]:
+    """Read the sources these outputs used that are still attached to the workspace.
+
+    ``selected`` is already captured. The others are read from their owner, so
+    clearing a source's checkbox does not count as a change.
+    """
+    current = {source.source_id: source for source in selected}
+    wanted = {
+        source.source_id for output in outputs for source in output.source_snapshot
+    }.difference(current)
+    offset = 0
+    while wanted:
+        page = await port.list_sources(ref, limit=100, offset=offset)
+        found = tuple(row for row in page.items if row.source_id in wanted)
+        if found:
+            readiness = {
+                row.source_id: row
+                for row in await port.get_readiness(
+                    ref, source_ids=tuple(row.source_id for row in found)
+                )
+            }
+            for row in found:
+                current[row.source_id] = ResearchSourceVersionRef.capture(
+                    row, readiness.get(row.source_id)
+                )
+                wanted.discard(row.source_id)
+        if not page.has_more:
+            break
+        offset += page.limit
+    return current
+
+
+def sources_changed(output: WorkspaceOutputRef, current, selected) -> bool:
+    """Compare the versions an output was made from with the attached ones."""
+    chosen = {source.source_id for source in selected}
+    for source in output.source_snapshot:
+        now = current.get(source.source_id)
+        if now is not None and source.source_id not in chosen:
+            # A Server may raise this version when the selection itself changes.
+            now = replace(now, association_version=source.association_version)
+        if now is None or not same_source_version(source, now):
+            return True
+    return False
 
 
 def server_copy_artifact_id(workspace_id: str, item_key: str) -> str:

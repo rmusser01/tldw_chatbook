@@ -50,6 +50,29 @@ def _maintenance_resume() -> None:
         _history_closed = False
 
 
+class LocalAudioHistoryUnreadable(RuntimeError):
+    """The history file exists but could not be read, so nothing is known missing."""
+
+
+def _without_audio(raw: str) -> str:
+    """Drop the stored audio before parsing. It is most of the file.
+
+    Base64 has no quotes, and a quote inside any other JSON string is escaped,
+    so the key can only match the real field.
+    """
+    key = '"content_base64": "'
+    kept = []
+    position = 0
+    while (start := raw.find(key, position)) != -1:
+        start += len(key)
+        end = raw.find('"', start)
+        if end == -1:
+            break
+        kept.append(raw[position:start])
+        position = end
+    return "".join((*kept, raw[position:]))
+
+
 class LocalAudioServicesService:
     """Expose local audio availability and immediate TTS generation."""
 
@@ -145,22 +168,28 @@ class LocalAudioServicesService:
             return dict(request_data)
         raise TypeError("local_tts_request_must_be_mapping")
 
-    def _read_history(self, *, strict: bool = False) -> list[dict[str, Any]]:
+    def _read_history(self, *, audio: bool = True) -> list[dict[str, Any]]:
         if self.history_store_path is None:
             with _history_lock:
                 return [dict(item) for item in self._history_records]
         try:
-            payload = json.loads(self.history_store_path.read_text(encoding="utf-8"))
+            raw = self.history_store_path.read_text(encoding="utf-8")
+            payload = json.loads(raw if audio else _without_audio(raw))
             records = payload.get("items") if isinstance(payload, dict) else payload
             if not isinstance(records, list):
                 raise ValueError("invalid_local_audio_history")
             return [item for item in records if isinstance(item, dict)]
         except FileNotFoundError:
             return []
-        except (OSError, ValueError):
-            if strict:
-                raise
-            return []
+
+    async def _load_history(self, *, audio: bool) -> list[dict[str, Any]]:
+        """Read the history off the event loop for a caller that will not change it."""
+        try:
+            return await asyncio.to_thread(self._read_history, audio=audio)
+        except (OSError, ValueError) as exc:
+            raise LocalAudioHistoryUnreadable(
+                "The Local speech history could not be read"
+            ) from exc
 
     @asynccontextmanager
     async def _edit_history(self):
@@ -185,7 +214,7 @@ class LocalAudioServicesService:
                         raise TimeoutError("local_audio_history_lock_timeout")
                     await asyncio.sleep(0.01)
             try:
-                records = self._read_history(strict=True)
+                records = self._read_history()
                 yield records
                 self._persist_history(records)
             finally:
@@ -423,7 +452,9 @@ class LocalAudioServicesService:
         model = kwargs.get("model")
         voice = kwargs.get("voice")
         records = [
-            record for record in self._read_history() if not record.get("deleted")
+            record
+            for record in await self._load_history(audio=False)
+            if not record.get("deleted")
         ]
         if provider:
             records = [
@@ -448,7 +479,9 @@ class LocalAudioServicesService:
         self, history_id: int, *, include_content: bool = True,
     ) -> dict[str, Any]:
         self._enforce("audio.history.detail.local")
-        record = self._find_history_record(self._read_history(), history_id)
+        record = self._find_history_record(
+            await self._load_history(audio=include_content), history_id
+        )
         detail = self._history_summary(record)
         if include_content:
             detail["text"] = record.get("text")
@@ -474,5 +507,8 @@ class LocalAudioServicesService:
             self._enforce("audio.history.delete.local")
             async with self._edit_history() as records:
                 record = self._find_history_record(records, history_id)
+                # Keep the ID so it is never reused, but not what was spoken.
                 record["deleted"] = True
+                for content in ("content_base64", "text", "text_preview"):
+                    record.pop(content, None)
             return {"id": int(history_id), "deleted": True}

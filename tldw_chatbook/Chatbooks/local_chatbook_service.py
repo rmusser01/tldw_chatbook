@@ -553,7 +553,10 @@ class LocalChatbookService:
             registry = self._load_registry()
             record = self._find_record(registry, chatbook_id)
             self._check_revision(record, expected_revision)
-            research_artifact = record["metadata"].get("artifact_source") == "research"
+            research_artifact = record["metadata"].get("artifact_source") in {
+                "research",
+                "research_import",
+            }
             coordinator = self._citation_ownership_coordinator
             previous_binding = self._record_owner_binding(record)
             if previous_binding is not None:

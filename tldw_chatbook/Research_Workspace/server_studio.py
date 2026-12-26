@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from uuid import NAMESPACE_URL, uuid5
 
 from loguru import logger
@@ -20,7 +20,11 @@ from tldw_chatbook.Workspaces.output_membership import (
     OutputCopyProvenance,
     output_membership_metadata,
 )
-from tldw_chatbook.tldw_api.exceptions import APIConnectionError, APIResponseError
+from tldw_chatbook.tldw_api.exceptions import (
+    APIConnectionError,
+    APIResponseError,
+    TLDWAPIError,
+)
 from tldw_chatbook.tldw_api.workspace_data_tables_client import WorkspaceDataTablesClient, canonical_table_uuid
 from tldw_chatbook.tldw_api.workspace_artifact_exports import (
     export_accepted_workspace_markdown,
@@ -73,17 +77,30 @@ from .studio_provenance import (
 )
 
 
+# The item exists, but not at the version this workspace linked.
+_CHANGED = {"owner_state": "changed"}
+
+
+def _is_current(detail) -> bool:
+    return bool(detail) and detail.get("owner_state") != "changed"
+
+
 class ServerStudioAdapter:
-    def __init__(self, client_for: Callable, *, policy_enforcer=None) -> None:
+    def __init__(
+        self, client_for: Callable, *, policy_enforcer=None, speech_jobs=None
+    ) -> None:
         self.client_for = client_for
         self.policy_enforcer = policy_enforcer
         self._mutations = asyncio.Lock()
         self._unconfirmed_slides = {}
-        self._speech_jobs = {}
+        self._speech_jobs = {} if speech_jobs is None else speech_jobs
 
     @staticmethod
     def capabilities(
-        chat: ResearchCapability, *, writable: bool, study_supported: bool = False
+        chat: ResearchCapability,
+        *,
+        writable: bool,
+        study_supported: bool | None = False,
     ) -> dict[str, ResearchCapability]:
         ready = chat.available and writable
         text = ResearchCapability(
@@ -106,7 +123,7 @@ class ServerStudioAdapter:
             "" if writable else "Check workspace write permissions.",
             chat.capability_revision,
         )
-        study_ready = ready and study_supported
+        study_ready = ready and study_supported is True
         study = {
             action: ResearchCapability(
                 study_ready,
@@ -115,12 +132,16 @@ class ServerStudioAdapter:
                 if study_ready
                 else "Server generation or workspace writes are unavailable."
                 if not ready
+                else "Server Study did not answer."
+                if study_supported is None
                 else "This Server does not advertise retry-safe Study creation.",
                 owner,
                 ""
                 if study_ready
                 else "Check Server generation and workspace permissions."
                 if not ready
+                else "Check the selected server, then check the route again."
+                if study_supported is None
                 else "Update the selected server to enable these outputs.",
                 chat.capability_revision,
             )
@@ -144,11 +165,27 @@ class ServerStudioAdapter:
     def _study(ref, client) -> WorkspaceStudyClient:
         return WorkspaceStudyClient(client, ref.workspace_id, ref.principal_id)
 
-    async def study_available(self, ref: QualifiedWorkspaceRef) -> bool:
+    @staticmethod
+    async def _probe(name: str, probe: Awaitable, unavailable):
+        """Keep one failing endpoint from disabling the other owners."""
+        try:
+            return await probe
+        except (TLDWAPIError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            logger.warning(
+                "Server {} did not answer a Studio read ({})", name, type(exc).__name__
+            )
+            return unavailable
+
+    async def study_available(self, ref: QualifiedWorkspaceRef) -> bool | None:
+        """Return None when the Study endpoint could not be read."""
         client, _ = self._connection(ref)
-        result = await self._study(ref, client).page(limit=1, offset=0)
+
+        async def supported():
+            return await self._study(ref, client).page(limit=1, offset=0) is not None
+
+        result = await self._probe("Study", supported(), None)
         self._check_connection(ref, client)
-        return result is not None
+        return result
 
     @staticmethod
     def _tables(ref, client) -> WorkspaceDataTablesClient:
@@ -158,9 +195,17 @@ class ServerStudioAdapter:
         if route is None or route.data_source is not ref.data_source:
             return {}
         client, _ = self._connection(ref)
-        reply = await self._tables(ref, client).capability(route.provider, route.model)
-        slide_ready = await slides_available(client, route, sources)
-        speech_ready = bool(sources and await self.speech_choices(ref))
+        reply = await self._probe(
+            "Data Tables",
+            self._tables(ref, client).capability(route.provider, route.model),
+            None,
+        )
+        slide_ready = await self._probe(
+            "Slides", slides_available(client, route, sources), False
+        )
+        speech_ready = bool(
+            sources and await self._probe("Speech", self.speech_choices(ref), ())
+        )
         self._check_connection(ref, client)
         slides = ResearchCapability(
             slide_ready,
@@ -403,9 +448,13 @@ class ServerStudioAdapter:
 
     async def list_outputs(self, ref, *, limit=20, offset=0):
         page, _ = await self.list_output_records(ref, limit=limit, offset=offset)
+        if page.total is None:
+            # Copy reads this list. A short one would look complete.
+            raise ValueError("Server Study outputs could not be read. Try again.")
         return page
 
     async def list_output_records(self, ref, *, limit=20, offset=0):
+        """Read one history page. An unknown total means Study could not be read."""
         if (
             type(limit) is not int
             or not 1 <= limit <= 100
@@ -418,9 +467,12 @@ class ServerStudioAdapter:
         entries = tuple(entry for row in rows if (entry := self._listed(ref, row)))
         study = self._study(ref, client)
         if entries:
-            study_rows, study_total = await self._study_prefix(
-                ref, client, study, offset + limit
+            study_rows, study_total = await self._probe(
+                "Study",
+                self._study_prefix(ref, client, study, offset + limit),
+                ([], None),
             )
+            self._check_connection(ref, client)
             combined = sorted(
                 (*entries, *study_rows),
                 key=lambda entry: output_creation_time(entry[1]),
@@ -432,14 +484,14 @@ class ServerStudioAdapter:
             self._check_connection(ref, client)
             study_total = study_page.total if study_page else 0
             selected = self._listed_study(ref, study_page.items) if study_page else []
-        total = len(entries) + study_total
+        known = len(entries) + (study_total or 0)
         records = {output: row for output, row in selected if output}
         page = BoundedPageResult(
             tuple(records),
             limit,
             offset,
-            total,
-            offset + limit < total,
+            None if study_total is None else known,
+            offset + limit < known,
         )
         return validate_output_page(ref, page), records
 
@@ -514,8 +566,13 @@ class ServerStudioAdapter:
         if output.owner_kind is StudioOwnerKind.SERVER_DATA_TABLE:
             detail = await self._tables(ref, client).detail(output.owner_id, rows_limit=12 if preview else 1)
             self._check_connection(ref, client)
-            if not detail or detail.table.version != output.owner_version or detail.table.status != "ready":
+            if not detail:
                 return None
+            if (
+                detail.table.version != output.owner_version
+                or detail.table.status != "ready"
+            ):
+                return dict(_CHANGED)
             return {"title": detail.table.name, **detail.model_dump(mode="json")}
         try:
             presentation = await client.get_presentation(output.owner_id)
@@ -524,12 +581,14 @@ class ServerStudioAdapter:
                 return None
             raise
         self._check_connection(ref, client)
+        if presentation.id != output.owner_id or presentation.deleted:
+            return None
         if (
-            presentation.id != output.owner_id or presentation.deleted or presentation.version != output.owner_version
+            presentation.version != output.owner_version
             or presentation.source_type != "media" or len(output.source_snapshot) != 1
             or str(presentation.source_ref) != output.source_snapshot[0].catalog_item_id
         ):
-            return None
+            return dict(_CHANGED)
         return presentation.model_dump(mode="json")
 
     @staticmethod
@@ -588,7 +647,7 @@ class ServerStudioAdapter:
         async with self._mutations:
             link = await self._native_link_for_change(output, client, service)
             version = output.owner_version
-            if not version or not await self._native_detail(output, client):
+            if not version or not _is_current(await self._native_detail(output, client)):
                 raise ValueError("The native output version changed. Reopen Studio history.")
             try:
                 if output.owner_kind is StudioOwnerKind.SERVER_SLIDES:
@@ -681,7 +740,7 @@ class ServerStudioAdapter:
         if output.owner_kind is StudioOwnerKind.SERVER_DATA_TABLE:
             ref = output.workspace
             client, _ = self._connection(ref)
-            if not await self.resolve_output(output):
+            if not _is_current(await self.resolve_output(output)):
                 raise ValueError("Open the current native Data Table revision before exporting")
             tables = self._tables(ref, client)
             data = await tables.export(output.owner_id, format)
@@ -691,11 +750,13 @@ class ServerStudioAdapter:
                 raise ValueError("The native Data Table changed while exporting")
             return data
         if output.owner_kind is StudioOwnerKind.SERVER_SLIDES:
-            if format not in {"revealjs", "markdown", "json", "pdf"} or not await self.resolve_output(output):
+            if format not in {"revealjs", "markdown", "json", "pdf"} or not _is_current(
+                await self.resolve_output(output)
+            ):
                 raise ValueError("Open the current native Slides revision and choose an available export")
             client, _ = self._connection(output.workspace)
             response = await client.export_presentation(output.owner_id, format=format)
-            if not await self._native_detail(output, client):
+            if not _is_current(await self._native_detail(output, client)):
                 raise ValueError("The native presentation changed while exporting")
             return response.content
         if output.owner_kind is StudioOwnerKind.SERVER_AUDIO:
@@ -923,7 +984,7 @@ class ServerStudioAdapter:
             if supersedes and not self._matching_native_link(supersedes, rows, mapping.artifact_type):
                 raise ValueError("The previous Workspace output reference changed")
             detail = await self._native_detail(output, client)
-            if not detail:
+            if not _is_current(detail):
                 raise ValueError("The native output changed before linking")
             try:
                 row = await service.save_workspace_artifact(
