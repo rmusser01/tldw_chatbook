@@ -307,10 +307,23 @@ Files and databases the restore created where the profile had none are removed
 again by later rollback (a database with its `-wal` and `-shm` files). The review
 refuses instead, and leaves the file, when such a file was replaced after the
 restore or sits beside a configuration file that another profile's configuration
-now shares. A chat dictionaries folder (`chat_dicts`) that the restore created is
-removed again as well, also an empty one. Edited dictionaries are kept in the undo's
-own safety copy, but the review refuses, and leaves the folder, when files were added
-to it or removed from it after the restore, or when the folder itself was replaced.
+now shares.
+
+Folders the restore created where the profile had none are removed again as well:
+
+- `chat_dicts` (chat dictionaries) and `chatbooks` (Saved chatbooks)
+- `themes`, `image_generation_styles`, `generated_images` and `briefing_audio`
+- `rag_profiles`, `chunking_templates` and `chromadb` (the search index)
+- `change_review` (the change history of your workspaces)
+- `recovered_media`, evaluation definitions, and persona and Actor Pack artwork
+
+Files you edited in such a folder are kept in the undo's own safety copy. The review
+refuses, and leaves the folder, when files or folders were added to it or removed from
+it after the restore. New search index data and the `temp` folder that image generation
+makes in `generated_images` count too. It also refuses when edited persona artwork or
+recovered media no longer matches its record, when the folder itself was replaced, or
+when the folder sits beside a configuration file that another profile's configuration
+now shares.
 
 The files of agent runs and the voice files that the restore put into an `inert-…`
 folder under **Files needing setup** stay there: later rollback neither reads nor
@@ -318,10 +331,17 @@ removes that folder, and you may change, move or delete it before or after. Keep
 setup folder itself, even empty: the restore registered it, and backups, rollbacks and
 the next start stop while it is missing.
 
-Two kinds of created data are not removed yet, so the review refuses when a restore
-created them: a Personal Context database, and Saved chatbook archives or chat
-dictionaries the restore added to a `chatbooks` or `chat_dicts` folder that the
-profile already had.
+Some created data is not removed yet, so the review refuses when a restore created it:
+
+- a Personal Context or calendar database
+- files the restore added to a folder that the profile already had (persona and Actor
+  Pack artwork is removed)
+- model files, because the review does not copy them into the undo's safety copy
+- files you chose outside the profile, and prompt templates in the program's own folder
+
+A restore on a new computer can also create the `plugins` folder. Later rollback does
+not handle that yet: the review succeeds, but the rollback then stops and asks for
+recovery.
 
 ## Manage recovered media
 

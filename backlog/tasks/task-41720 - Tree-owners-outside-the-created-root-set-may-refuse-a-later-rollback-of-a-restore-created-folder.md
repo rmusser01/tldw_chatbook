@@ -1,10 +1,10 @@
 ---
 id: TASK-41720
 title: "Tree owners outside the created-root set may refuse a later rollback of a restore-created folder"
-status: To Do
+status: Done
 assignee: []
 created_date: 2026-11-18 06:57
-updated_date: 2026-11-18 06:57
+updated_date: 2026-12-26 09:00
 labels:
 - follow-up
 - backup
@@ -22,6 +22,12 @@ Found by TASK-41521 (round 16), read from the code and not run. Folder owners no
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Each backup-enabled folder owner is listed with whether a restore can create its folder
-- [ ] #2 Each that can is covered by a created-tree rollback test, red before the fix where a gap exists
+- [x] #1 Each backup-enabled folder owner is listed with whether a restore can create its folder
+- [x] #2 Each that can is covered by a created-tree rollback test, red before the fix where a gap exists
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done by TASK-49867, which was filed for the same gap before this task was found. Its notes list every folder owner and the tests.
+<!-- SECTION:NOTES:END -->

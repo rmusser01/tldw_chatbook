@@ -772,7 +772,8 @@ def _preserved_snapshot_members(
 
 # Tree owners whose whole root a restore may create, and a later rollback may
 # retire again after reobserving it. TASK-40305 added the Actor Pack and
-# reaction trees, which a restore creates in a profile that never had them.
+# reaction trees, which a restore creates in a profile that never had them, and
+# TASK-49867 the rest of the user data folders.
 _CREATED_TREE_ROOT_OWNERS = frozenset(
     {
         "persona.visual_identity_builtin",
@@ -781,11 +782,36 @@ _CREATED_TREE_ROOT_OWNERS = frozenset(
         "persona.visual_identity",
         "chatbooks.archives",
         "chat.dictionaries",
+        "chunking.templates",
+        "generation.assets",
+        "generation.styles",
+        "persona.assets",
+        "rag.definitions",
+        "rag.projections",
+        "recovered.media",
+        "subscriptions.assets",
+        "ui.themes",
+        "workspaces.change_tracking",
     }
 )
-# The app makes this folder at start, so a backup often holds it without files
-# (TASK-49612). Every other created root must hold at least one.
-_CREATED_EMPTY_ROOT_OWNERS = frozenset({"chat.dictionaries"})
+# A backup can hold these folders without files: the app makes them before it
+# writes a file, or their last file was deleted (TASK-49612, TASK-49867). Every
+# other created root must hold at least one.
+_CREATED_EMPTY_ROOT_OWNERS = frozenset(
+    {
+        "chat.dictionaries",
+        "chatbooks.archives",
+        "chunking.templates",
+        "generation.assets",
+        "generation.styles",
+        "persona.assets",
+        "rag.definitions",
+        "rag.projections",
+        "subscriptions.assets",
+        "ui.themes",
+        "workspaces.change_tracking",
+    }
+)
 # Restored for review into an "inert-..." folder outside the profile, which a
 # later rollback leaves to the user (TASK-48975, TASK-49612 for the voices).
 _REVIEW_FOLDER_OWNERS = frozenset({"agents.history", "tts.voices"})
@@ -884,6 +910,15 @@ _CREATED_OWNER_CLASSES = {
     "runtime.sync_state": ("Sync_Interop.recovery", "_SyncAdapter"),
     # TASK-42000: the profile's pet files beside its config.
     "tamagotchi.config": ("Widgets.Tamagotchi.recovery", "_ConfiguredPets"),
+    # TASK-49867: folders only.
+    "chunking.templates": ("Backup_Recovery.config_adapter", "_Definition"),
+    "generation.assets": ("Backup_Recovery.config_adapter", "_Generated"),
+    "generation.styles": ("Backup_Recovery.config_adapter", "_Definition"),
+    "rag.projections": ("Backup_Recovery.rag_inventory", "_Projections"),
+    "recovered.media": ("Backup_Recovery.recovered_media", "_RecoveredAdapter"),
+    "subscriptions.assets": ("Subscriptions.recovery", "_BriefingAudio"),
+    "ui.themes": ("Backup_Recovery.config_adapter", "_Definition"),
+    "workspaces.change_tracking": ("Workspaces.recovery", "_ChangeTracking"),
 }
 # Owners whose rows share a created owner's database file (TASK-41521).
 _CREATED_FILE_SHARERS = {"tts.profile_store": frozenset({"tts.references"})}
@@ -1922,12 +1957,13 @@ def _rollback_publications(journal, original, prepared, rows, target):
 def _created_destination_target(
     journal, original, prepared, rows, target, *, session=None, config_files=()
 ):
-    """Reobserve only committed builtin, Actor Pack, reaction or eval roots
-    (and nested Persona packs, and single files such as the persona store)
-    created by this copy."""
+    """Reobserve only the committed folders of _CREATED_TREE_ROOT_OWNERS (and
+    nested Persona packs, and single files such as the persona store) created by
+    this copy."""
     from pydantic import TypeAdapter
 
     from .activation import ActivationStore, _private
+    from .capture import _item_validator
     from .generation_witnesses import _witnesses
     from .mobile_consolidation import legacy_mobile_leaf
     from .models import DISCOVERY_CONTEXT_KEY, DiscoveryContext
@@ -2089,18 +2125,14 @@ def _created_destination_target(
                 or not any(_contains_owned_path(path, item.path) for path in physical)
             ):
                 raise ValueError("local_snapshot_created_scope_unverified")
-            if (
-                created_file
-                and item.path.parent == config.path.parent
-                and any(
-                    Path(row["selector"]).parent == config.path.parent
-                    and row is not binding
-                    for row in profiles
-                )
+            if item.path.parent == config.path.parent and any(
+                Path(row["selector"]).parent == config.path.parent
+                and row is not binding
+                for row in profiles
             ):
-                # A file beside the config belongs to every profile whose config
-                # shares the folder, as publication and the config files rule
-                # (TASK-41521 review).
+                # A file or folder beside the config belongs to every profile
+                # whose config shares the folder, as publication and the config
+                # files rule (TASK-41521 review, TASK-49867 for the folders).
                 raise ValueError("local_snapshot_created_config_folder_shared")
             if lease is not None:
                 if generation not in _witnesses(item.path, lease):
@@ -2181,7 +2213,7 @@ def _created_destination_target(
             for row in entries:
                 if row.status == "included":
                     if item.owner in _RAW_RECOVERY_LIMITS or not created_file:
-                        if owner.validate(row.path):
+                        if _item_validator(owner, row).validate(row.path):
                             raise ValueError("local_snapshot_created_member_invalid")
                     if item.owner in _RAW_RECOVERY_LIMITS:
                         observed = _digest_recovery_file(
@@ -2235,6 +2267,17 @@ def _created_destination_target(
                 for row in replaced
             ):
                 raise ValueError("local_snapshot_created_owner_conflict")
+            if (
+                not created_file
+                and len(replaced) == len(entries)
+                and {row.path for row in replaced} == set(by_path)
+            ):
+                # The proof above read the folder itself. The safety copy keeps
+                # the reviewed inventory's rows for it: their installed IDs and
+                # dependencies let persona artwork and recovered media be
+                # checked now and when that copy is restored (TASK-49867).
+                entries = tuple(replaced)
+                by_path = {row.path: row for row in entries}
             remap = {row.logical_id: by_path[row.path].logical_id for row in replaced}
             updated = [
                 replace(
@@ -2550,6 +2593,17 @@ def _known_absences(plan, original, prepared, created=None, *, active_ancestors=
                     ):
                         raise ValueError("local_snapshot_absence_unclassified")
                     selected.append(entry)
+            # The inventory also lists a database's absent -wal/-shm files
+            # (recovered media's catalog). They go with the folder; one that
+            # exists was refused above (TASK-49867).
+            selected += [
+                entry
+                for entry in current.values()
+                if entry.owner == "sqlite.transient"
+                and entry.path is not None
+                and path in entry.path.parents
+                and not os.path.lexists(entry.path)
+            ]
         else:
             selected += [
                 entry
@@ -2761,6 +2815,11 @@ def _preview(
                 retained_config_observation(row.config_path),
             )
             for row in original.retained_configs
+        ),
+        _created_paths=tuple(
+            Path(row.target)
+            for row in prepared.artifacts
+            if row.action == "publish" and row.previous is None
         ),
     )
     plan = replace(

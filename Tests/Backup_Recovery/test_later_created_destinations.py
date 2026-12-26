@@ -23,6 +23,21 @@ from tldw_chatbook.Backup_Recovery.staging import stage_restore
 
 complete_builtin_case = _complete_builtin_case
 
+# Folders the app makes before it writes a file, or leaves behind when their last
+# file is deleted (TASK-49612, TASK-49867). A backup then holds them empty.
+EMPTY_FOLDER_OWNERS = (
+    "chat.dictionaries",
+    "chatbooks.archives",
+    "chunking.templates",
+    "generation.assets",
+    "generation.styles",
+    "rag.definitions",
+    "rag.projections",
+    "subscriptions.assets",
+    "ui.themes",
+    "workspaces.change_tracking",
+)
+
 
 @pytest.fixture
 def created_destinations(complete_builtin_case, tmp_path, request):
@@ -108,31 +123,31 @@ def created_destinations(complete_builtin_case, tmp_path, request):
         created[root_key] = manual_parent / (
             "inactive-artwork" if owner.startswith("persona") else "inactive-eval"
         )
-    # The app makes this folder at start, so a backup often holds it empty.
-    dictionaries = "profile:profile:chat.dictionaries"
-    document["directories"].append(
-        {
-            "logical_id": dictionaries,
-            "root_id": dictionaries,
-            "parent_id": None,
-            "relative_path": "",
-            "metadata": {"version": 1, "mode": 0o700, "mtime_ns": 0},
-        }
-    )
-    document["owners"].append(
-        {"owner_id": "chat.dictionaries", "schema_version": 1, "capabilities": []}
-    )
-    document["producer_inventory"].append(
-        {
-            "logical_id": dictionaries,
-            "owner_id": "chat.dictionaries",
-            "status": "included_directory",
-            "dependencies": ["profile:profile:config"],
-            "shared_group": None,
-        }
-    )
-    document["dependency_groups"][0]["members"].append(dictionaries)
-    created[dictionaries] = manual_parent / "chat_dicts"
+    for owner in EMPTY_FOLDER_OWNERS:
+        folder = "profile:profile:" + owner
+        document["directories"].append(
+            {
+                "logical_id": folder,
+                "root_id": folder,
+                "parent_id": None,
+                "relative_path": "",
+                "metadata": {"version": 1, "mode": 0o700, "mtime_ns": 0},
+            }
+        )
+        document["owners"].append(
+            {"owner_id": owner, "schema_version": 1, "capabilities": []}
+        )
+        document["producer_inventory"].append(
+            {
+                "logical_id": folder,
+                "owner_id": owner,
+                "status": "included_directory",
+                "dependencies": ["profile:profile:config"],
+                "shared_group": None,
+            }
+        )
+        document["dependency_groups"][0]["members"].append(folder)
+        created[folder] = manual_parent / owner
     source = tmp_path / "created-input.zip"
     with zipfile.ZipFile(source, "w") as packed:
         packed.writestr("manifest.json", json.dumps(document))

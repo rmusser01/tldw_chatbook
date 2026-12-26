@@ -718,6 +718,7 @@ def plan_restore(
     local_snapshot: LocalSnapshotSource | None = None,
     retained_configs: tuple[RetainedConfig, ...] = (),
     data_groups: tuple[str, ...] | None = None,
+    _created_paths: tuple[Path, ...] = (),
     _mobile_read_budget=None,
     _mobile_cancel=None,
 ) -> RestorePlan:
@@ -1379,8 +1380,21 @@ def plan_restore(
     if mode == "replace" and target is not None:
         from .projection_publication import dependent_retirements
 
+        # A later rollback adds what its restore created to the retirements only
+        # after this, and checks the index's dependencies again there. An index
+        # may depend on those databases and folders (TASK-49867).
+        created = tuple(
+            item.logical_id
+            for item in target.items
+            if item.path is not None
+            and any(
+                item.path == path or path in item.path.parents
+                for path in _created_paths
+            )
+        )
         retire, preserve, projection_issues = dependent_retirements(
-            target, restore, retire, preserve, safety_scope=safety_scope,
+            target, restore, retire, preserve,
+            safety_scope=(*safety_scope, *created),
             preserve_config_dependents=(
                 group_scope is not None and "retrieval" not in group_scope.effective_groups
             ),

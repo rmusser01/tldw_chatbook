@@ -18,11 +18,13 @@ from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
 # name: groups, operational stores (test_operational_owners.STORES), other
 # databases (module, class), files {label: (folder, leaf, text)} where folder is
-# data or config, databases the target deletes first, created databases a
-# writer then leaves -wal/-shm files beside ("wal"), whether a second
+# data or config, folders the source holds without files ("empty_folders"),
+# persona artwork and recovered media ("artwork"), a search index where chromadb
+# is installed ("index"), databases the target deletes first, created databases
+# a writer then leaves -wal/-shm files beside ("wal"), whether a second
 # profile's config joins the config folder after the restore
-# ("second_profile"), and the refusal a later rollback must give (None: it
-# retires everything).
+# ("second_profile"), whether the rollback is itself undone ("undo_again"), and
+# the refusal a later rollback must give (None: it retires everything).
 _CASES = {
     # Databases a populated target lacks or has deleted, the TTS profile store
     # with its shared reference audio, the dated config copy and a chatbook
@@ -33,6 +35,7 @@ _CASES = {
             "automation",
             "chatbooks",
             "conversations",
+            "generation",
             "prompts",
             "research",
             "settings",
@@ -62,6 +65,19 @@ _CASES = {
                 "saved chatbook bytes",
             ),
             "chatbooks.registry": ("data", "tldw_chatbook_chatbooks.json", None),
+            # Folders the target does not have (TASK-49867).
+            "ui.themes": ("config", "themes/saved.toml", 'name = "saved"\n'),
+            "generation.styles": (
+                "data",
+                "image_generation_styles/saved.toml",
+                'name = "saved"\n',
+            ),
+            "generation.assets": ("data", "generated_images/saved/one.png", "image"),
+            "workspaces.change_tracking": (
+                "data",
+                "change_review/repos/one/git/HEAD",
+                "ref: refs/heads/main\n",
+            ),
         },
         "delete": (
             "db.prompts.primary",
@@ -76,7 +92,14 @@ _CASES = {
         "refusal": None,
     },
     "library": {
-        "groups": ("conversations", "library", "prompts", "tools", "workspaces"),
+        "groups": (
+            "chatbooks",
+            "conversations",
+            "library",
+            "prompts",
+            "tools",
+            "workspaces",
+        ),
         "stores": (),
         "extra": (
             (
@@ -91,6 +114,9 @@ _CASES = {
             ),
         ),
         "files": {},
+        # Opening Chatbooks makes the first; a cancelled persona pack import
+        # leaves the second.
+        "empty_folders": ("chatbooks", "persona_visual/imports"),
         "delete": ("db.media.primary",),
         "refusal": None,
     },
@@ -110,7 +136,11 @@ _CASES = {
                 "LocalWritingService",
             ),
         ),
-        "files": {},
+        "files": {
+            "subscriptions.assets": ("data", "briefing_audio/one.mp3", "briefing"),
+        },
+        "artwork": True,
+        "undo_again": True,
         "delete": (),
         "refusal": None,
     },
@@ -162,7 +192,16 @@ _CASES = {
                 "rag_pipelines.toml",
                 '[pipelines.saved]\ndescription = "saved"\n',
             ),
+            # Folders the target does not have (TASK-49867), as is the index's.
+            "rag.definitions.profiles": (
+                "data",
+                "rag_profiles/saved.json",
+                '{"rag_config": {}}',
+            ),
+            "chunking.templates": ("data", "chunking_templates/saved.json", "{}"),
         },
+        "index": True,
+        "undo_again": True,
         "delete": (),
         "refusal": None,
     },
@@ -173,6 +212,16 @@ _CASES = {
         "stores": (),
         "extra": (),
         "files": {"notes.templates": ("config", "note_templates.json", "{}")},
+        "delete": (),
+        "second_profile": True,
+        "refusal": "local_snapshot_created_config_folder_shared",
+    },
+    # The same for a created folder beside the config (TASK-49867).
+    "shared-config-folder-themes": {
+        "groups": ("conversations", "settings", "workspaces"),
+        "stores": (),
+        "extra": (),
+        "files": {"ui.themes": ("config", "themes/saved.toml", 'name = "saved"\n')},
         "delete": (),
         "second_profile": True,
         "refusal": "local_snapshot_created_config_folder_shared",
@@ -395,7 +444,7 @@ if role!='crash':
     source.chmod(0o600)
 admission_authority(bootstrap.default_bootstrap_root())
 producer='''
-import importlib,json,os,sys
+import importlib.util,json,os,sys
 from pathlib import Path
 from Tests import network_guard
 network_guard.install()
@@ -471,6 +520,29 @@ if sys.argv[1]=='source':
             text=json.dumps({'records':[{'title':'saved','file_path':str(root/'chatbooks'/'saved.zip')}]},ensure_ascii=False,indent=2)
         write(folder,leaf,text)
         if label not in case.get('uncaptured',()):made[label]=(folder,leaf)
+    for leaf in case.get('empty_folders',()):
+        for folder in reversed((root/leaf,*(root/leaf).parents)):
+            if not folder.exists():folder.mkdir(mode=0o700)
+        made[leaf]=('data',leaf)
+    if case.get('index') and importlib.util.find_spec('chromadb'):
+        import chromadb
+        folder=root/'chromadb';folder.mkdir(mode=0o700)
+        chromadb.PersistentClient(path=str(folder),settings=chromadb.Settings(anonymized_telemetry=False)).create_collection(
+            'saved',embedding_function=None).add(ids=['one'],embeddings=[[0.1,0.2,0.3]],documents=['saved'])
+        made['rag.projections']=('data','chromadb/chroma.sqlite3')
+    if case.get('artwork'):
+        # Persona artwork, which the chat database names, and recovered media.
+        from Tests.Backup_Recovery.test_created_persona_subtree_rollback import _seed_persona
+        from tldw_chatbook.Backup_Recovery.recovered_media import RecoveredMedia
+        from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+        seed=Path.home()/'persona-seed';seed.mkdir(mode=0o700)
+        db=CharactersRAGDB(paths['db.chachanotes.primary'],'seed')
+        try:_seed_persona(db,seed,root)
+        finally:db.close()
+        image=Path.home()/'image.png';image.write_bytes(b'image bytes')
+        RecoveredMedia(root/'recovered_media').retain(image,profile='one',message='message',slug='image',media_type='image/png')
+        made['persona.assets']=('data','persona_visual')
+        made['recovered.media']=('data','recovered_media')
 else:
     for owner in case['delete']:
         for suffix in ('','-wal','-shm','-journal'):
@@ -520,6 +592,10 @@ def snapshot(folder):
 
 def present(paths):
     return {label for label,path in paths.items() if path.exists()}
+
+def tree(folders):
+    # SQLite may rewrite a catalog's header, so its contents are not compared.
+    return {str(p):None if p.is_dir() or p.suffix=='.sqlite3' else p.read_bytes() for top in folders for p in (top,*top.rglob('*'))}
 
 def board_only_in_wal(paths,stage):
     # The main file alone lacks the post-restore board: nothing has
@@ -581,6 +657,9 @@ try:
         made.update(produced['made'])
         paths=located(folders,made)
         assert not present(paths),sorted(present(paths))
+        # Every folder the restore creates goes with its files.
+        new_folders={top for folder,leaf in made.values() if len(Path(leaf).parts)>1 or leaf in ('persona_visual','recovered_media')
+            for top in (Path(folders[folder])/Path(leaf).parts[0],) if not top.exists()}
         own={label:(Path(folders[folder])/leaf,text) for label,(folder,leaf,text) in case.get('target_files',{}).items()}
         shared_before=snapshot(shared_pets)
         inspection=inspected()
@@ -607,6 +686,7 @@ try:
             lambda issues:service.start_restore(inspection,plan(issues),rollback_password=b'rollback-test-password')))
         operation=restored['result']['journal_operation_id']
         assert present(paths)==set(paths),sorted(set(paths)-present(paths))
+        created=tree(new_folders)
         if case.get('admit_after_restore'):
             # The next start after the restore (TASK-42151).
             assert produce('admit')['permission']==[True,'startup_allowed']
@@ -735,6 +815,7 @@ try:
             rolled=named(lambda:reviewed(service,later,later))
             kept=present(paths)
             assert not kept,'rollback kept created files: '+repr(sorted(kept))
+            assert not [str(top) for top in new_folders if top.exists()],'rollback kept created folders'
             for label in case.get('retired',()):
                 assert own[label][0].read_text()==own[label][1],'rollback did not bring back '+label
             for label,(path,text) in own.items():
@@ -743,6 +824,16 @@ try:
             assert snapshot(shared_pets)==shared_before,'rollback changed the old shared pet folder'
             sidecars=[str(path)+suffix for path in paths.values() for suffix in ('-wal','-shm') if Path(str(path)+suffix).exists()]
             assert not sidecars,sidecars
+            if case.get('undo_again'):
+                # The rollback's own safety copy restores the created data.
+                again=rolled['result']['journal_operation_id']
+                def undo(issues=()):
+                    plan=service.preview_rollback(again,old_password=b'second-safety-password',
+                        target=service.preview_backup((source,),options={}),acknowledged_credential_issues=issues)
+                    return service.start_rollback(again,plan,old_password=b'second-safety-password',new_password=b'third-safety-password')
+                named(lambda:reviewed(service,undo,undo))
+                assert present(paths)==set(paths),sorted(set(paths)-present(paths))
+                assert tree(new_folders)==created,'the undone rollback changed created folders'
             if case.get('then')=='later_rollback':
                 assert produce('admit')['permission'][0] is True
             if case.get('wal'):
@@ -1174,3 +1265,49 @@ def test_created_owner_classes_name_the_installed_adapters(monkeypatch):
         for owner_id in _CREATED_OWNER_CLASSES
         if type(installed[owner_id]) is not _created_owner_class(owner_id)
     } == {}
+
+
+# Data owners outside the created-data tables in later_rollback, with the reason
+# (TASK-49867). A new data owner must join one of those tables, or this one.
+_SHARES_CHAT = "kept in the chat database, which a restore cannot create"
+_CONFIG_FILE = "retired with the config files (_created_config_file_targets)"
+_NOT_CREATED_OWNERS = {
+    "chat.attachments": _SHARES_CHAT,
+    "notes.sync_bindings": _SHARES_CHAT,
+    "quiz.local": _SHARES_CHAT,
+    "study.local": _SHARES_CHAT,
+    "db.chachanotes.primary": "a Replace refuses a target without it",
+    "db.workspaces": "a Replace refuses a target without it",
+    "skills": "a Replace refuses a target without its folder",
+    "tts.references": "retires with the voice profile database",
+    "config": "a Replace writes over the target's own config file",
+    "runtime.source_state": _CONFIG_FILE,
+    "ui.emoji_recents": _CONFIG_FILE,
+    "ui.state": _CONFIG_FILE,
+    "citations.records_choice": "a backup that holds it fails, so none restores it",
+    # Still refused.
+    "calendar.local": "a database, not covered yet",
+    "personal_context.repository": "needs the encrypted profile's keys (TASK-41705)",
+    "chat.prompts": "in the program's own folder, which every profile uses",
+    "external.files": "a folder the user chose outside the profile",
+    "models.artifacts": "the review's inventory leaves model files out, so the "
+    "new safety copy would not hold them",
+    # At the profile's own path the original inventory proves the absence instead
+    # (_known_absences).
+    "plugins": "a Replace into another profile refuses it",
+    # The default config folder holds the recovery records, so no Replace may
+    # create a folder in it.
+    "tokenizers.custom": "a Replace refuses to create it",
+}
+
+
+def test_every_data_owner_states_whether_a_later_rollback_removes_its_data():
+    from tldw_chatbook.Backup_Recovery import later_rollback
+    from tldw_chatbook.Backup_Recovery.data_groups import _OWNER_GROUPS
+
+    covered = (
+        later_rollback._CREATED_TREE_ROOT_OWNERS
+        | later_rollback._CREATED_FILE_OWNERS
+        | later_rollback._REVIEW_FOLDER_OWNERS
+    )
+    assert set(_OWNER_GROUPS) - covered == set(_NOT_CREATED_OWNERS)

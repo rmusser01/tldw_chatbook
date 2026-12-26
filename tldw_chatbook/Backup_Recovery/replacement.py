@@ -201,6 +201,11 @@ def _checked_originals(
                 )
             ):
                 continue
+            if item.owner == "sqlite.transient" and not os.path.lexists(item.path):
+                # An absent -wal/-shm file inside a retired folder has no
+                # original to save; recheck_targets refuses one that appeared
+                # since the review (TASK-49867).
+                continue
             if not any(
                 _contains_owned_path(
                     Path(root),
