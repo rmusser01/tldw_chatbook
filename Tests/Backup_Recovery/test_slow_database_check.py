@@ -1,0 +1,287 @@
+"""TASK-49520: a database check that runs out of time is named, not generic.
+
+Each check starts the real helper process and gives it a limit it cannot meet, as a
+very busy computer does.
+"""
+
+import sqlite3
+import sys
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+
+from Tests.Backup_Recovery.test_credentials import _KEY, _publish, _restore_case, _stamp
+from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
+from tldw_chatbook.Backup_Recovery import crypto, recovery_service, staging
+from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService, issue_code
+from tldw_chatbook.DB import private_sqlite_process as process
+
+
+@pytest.fixture
+def slow_helper(monkeypatch):
+    """While ``slow`` is set, no helper has time to answer."""
+    state = SimpleNamespace(slow=False, timeouts=0)
+    start = process.HelperLease.start
+
+    def limited(request, *, operation, reservation, deadline):
+        if state.slow:
+            deadline = deadline.bounded(0.001)
+        try:
+            return start(
+                request, operation=operation, reservation=reservation, deadline=deadline
+            )
+        except process.HelperTimeoutError:
+            state.timeouts += 1
+            raise
+
+    monkeypatch.setattr(process.HelperLease, "start", staticmethod(limited))
+    return state
+
+
+def test_a_replace_stopped_by_a_slow_check_changes_nothing_and_can_run_again(
+    tmp_path, monkeypatch, slow_helper, helper_resource_root
+):
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
+    with replacement_case(tmp_path, monkeypatch, prepared=False) as case:
+        _, original, _, _, source, selector = case
+        service = RecoveryService(tmp_path / "control")
+        try:
+            inspection = service.start_inspection(
+                tmp_path / "replacement.zip", password=None
+            )
+            assert service.wait(inspection, timeout=60)["state"] == "succeeded"
+            plan = service.preview_restore(
+                inspection,
+                mode="replace",
+                destinations=dict((*original.destinations, *original.selectors)),
+                target=original.target,
+                profile_names=dict(original.profile_names),
+                acknowledged_credential_issues=("credential_format_unreadable",),
+            )
+            stage = staging.stage_restore
+
+            def staged(*args, **options):
+                slow_helper.slow = slow_helper.timeouts == 0
+                try:
+                    return stage(*args, **options)
+                finally:
+                    slow_helper.slow = False
+
+            monkeypatch.setattr(staging, "stage_restore", staged)
+            before = {path: path.read_bytes() for path in (source, selector)}
+
+            stopped = service.start_restore(
+                inspection, plan, rollback_password=b"rollback"
+            )
+            state = service.wait(stopped, timeout=120)
+
+            assert slow_helper.timeouts == 1
+            assert (state["state"], state["phase"]) == ("failed", "staging")
+            assert state["issues"] == ("database_check_timeout",)
+            message = recovery_service.issue_message("database_check_timeout")
+            assert "too busy" in message and "Nothing you have saved" in message
+            assert not service.pending_operations()
+            assert all(path.read_bytes() == data for path, data in before.items())
+
+            again = service.start_restore(
+                inspection, plan, rollback_password=b"rollback"
+            )
+            state = service.wait(again, timeout=240)
+            assert state["state"] == "succeeded", dict(state)
+        finally:
+            service.close()
+
+
+def test_a_slow_key_check_after_a_restore_says_it_could_not_check(
+    tmp_path, monkeypatch, slow_helper
+):
+    from tldw_chatbook.Personal_Context import recovery
+
+    staged, _record, target, backend = _restore_case(tmp_path, monkeypatch, "named")
+    _stamp(staged, target, planned=recovery.RESTORE_READABLE + ":" + _KEY)
+    _publish(staged, target)
+    before = dict(backend.values)
+
+    slow_helper.slow = True
+    assert recovery.verify_restored_key(target) == recovery.KEY_CHECK_UNAVAILABLE
+    assert slow_helper.timeouts == 1
+    assert backend.values == before
+
+
+def test_a_slow_check_of_the_caldav_account_is_not_a_changed_account(
+    tmp_path, slow_helper
+):
+    from tldw_chatbook.Backup_Recovery.rollback_credentials import (
+        _verify_caldav_archive_identity,
+    )
+
+    databases = [tmp_path / name for name in ("archive.db", "leaf.db")]
+    for path in databases:
+        with closing(sqlite3.connect(path)) as connection:
+            connection.execute("CREATE TABLE external_calendar_accounts(id TEXT)")
+            connection.commit()
+        path.chmod(0o600)
+
+    slow_helper.slow = True
+    with pytest.raises(process.HelperTimeoutError) as stopped:
+        _verify_caldav_archive_identity(*databases, "caldav:example")
+    assert issue_code(stopped.value, kind="later_rollback") == "database_check_timeout"
+
+
+@pytest.mark.parametrize(
+    ("error", "kind", "code"),
+    [
+        (process.HelperPreDispatchTimeoutError(), "backup", "database_check_timeout"),
+        # Its database can already have changed, so its copy does not claim otherwise.
+        (process.HelperTimeoutError(), "recovered_media", "recovered_media_check_timeout"),
+        (process.HelperUnavailableError(), "restore", "backup_operation_failed"),
+        (process.HelperProtocolError(), "restore", "backup_operation_failed"),
+        (RuntimeError("private_sqlite_helper_timeout"), "restore", "backup_operation_failed"),
+        (TimeoutError(), "restore", "backup_operation_failed"),
+    ],
+)
+def test_only_the_helpers_own_timeout_gets_the_new_code(error, kind, code):
+    assert issue_code(error, kind=kind) == code
+
+
+def test_a_slow_check_after_replacement_began_still_asks_for_recovery(tmp_path):
+    service = RecoveryService(tmp_path / "control")
+
+    def interrupted(operation, cancel):
+        service._update(operation, phase="recovery_required")
+        raise process.HelperTimeoutError()
+
+    try:
+        state = service.wait(service._start("restore", interrupted), timeout=15)
+        assert state["state"] == "recovery_required"
+        assert state["issues"] == ("recovery_required",)
+    finally:
+        service.close()
+
+
+def _database(path):
+    with closing(sqlite3.connect(path)) as connection:
+        connection.execute("CREATE TABLE placeholder(id TEXT)")
+        connection.commit()
+    path.chmod(0o600)
+    return path
+
+
+def _stored(owner_id, kind, relative_path, path):
+    """An archived item of ``owner_id``, with its place in the archive."""
+    metadata = SimpleNamespace(
+        root_id="root", parent_id=None, relative_path=relative_path, kind=kind
+    )
+    item = SimpleNamespace(
+        owner=owner_id,
+        logical_id=f"profile:one:{owner_id}",
+        path=path,
+        dependencies=("profile:one:db.chachanotes.primary",),
+        metadata=metadata,
+    )
+    return item, {item.logical_id: ("root", None, relative_path, kind)}
+
+
+@pytest.mark.parametrize("check", ["speech", "artwork", "restored_artwork", "media"])
+def test_a_slow_check_of_a_copied_store_is_not_a_damaged_copy(
+    tmp_path, slow_helper, check
+):
+    from tldw_chatbook.Backup_Recovery.owner_registry import install_adapters
+
+    owners = {owner.owner_id: owner for owner in install_adapters()}
+    copy = _database(tmp_path / "copy.db")
+    core = {"profile:one:db.chachanotes.primary": copy}
+
+    def run():
+        if check == "speech":
+            return owners["tts.profile_store"].validate(copy)
+        if check == "media":
+            item, topology = _stored("recovered.media", "file", "catalog.sqlite3", copy)
+            return owners["recovered.media"].validate_restore_dependencies(
+                item, copy, {}, topology=topology
+            )
+        owner = owners["persona.assets"]
+        item, topology = _stored("persona.assets", "directory", "", tmp_path)
+        if check == "artwork":
+            return owner.validate_dependencies(item, tmp_path, core)
+        return owner.validate_restore_dependencies(
+            item, tmp_path, core, topology=topology
+        )
+
+    # With enough time each of them reports the copy itself.
+    assert run()
+    slow_helper.slow = True
+    with pytest.raises(process.HelperTimeoutError):
+        run()
+
+
+@pytest.fixture
+def one_slow_check(monkeypatch):
+    """Record the code path of every check; ``at`` is the one that runs out of time."""
+    state = SimpleNamespace(paths=[], at=None)
+    start = process.HelperLease.start
+
+    def counted(request, *, operation, reservation, deadline):
+        frame, path = sys._getframe(1), []
+        while frame is not None:
+            if "/tldw_chatbook/" in frame.f_code.co_filename:
+                path.append(f"{frame.f_code.co_filename}:{frame.f_lineno}")
+            frame = frame.f_back
+        if len(state.paths) == state.at:
+            deadline = deadline.bounded(0.001)
+        state.paths.append(tuple(path))
+        return start(
+            request, operation=operation, reservation=reservation, deadline=deadline
+        )
+
+    monkeypatch.setattr(process.HelperLease, "start", staticmethod(counted))
+    return state
+
+
+def test_no_database_check_of_a_review_hides_that_it_ran_out_of_time(
+    tmp_path, monkeypatch, one_slow_check
+):
+    """A hidden timeout reads as unavailable or changed data. One check per code path.
+
+    A backup lists the data the same way, twice, once it has started.
+    """
+    from Tests.Backup_Recovery.test_capture_service import (
+        _populate_required_dependencies,
+    )
+    from tldw_chatbook.Backup_Recovery import bootstrap, owner_registry
+    from tldw_chatbook.Backup_Recovery.capture_service import preview_capture
+
+    source = tmp_path / "source" / "config.toml"
+    source.parent.mkdir(mode=0o700)
+    source.write_text(
+        f'[general]\nusers_name="fixture"\n[paths]\ndata_dir="{tmp_path / "data"}"\n'
+    )
+    source.chmod(0o600)
+    root = tmp_path / "bootstrap"
+    monkeypatch.setattr(bootstrap, "default_bootstrap_root", lambda: root)
+    monkeypatch.setattr(owner_registry, "_adapters", {})
+    options = {"allow_partial": True, "staging_parent": tmp_path}
+    _populate_required_dependencies(preview_capture((source,), options=options))
+
+    def run():
+        one_slow_check.paths = []
+        return preview_capture((source,), options=options)
+
+    run()
+    first = {}
+    for index, path in enumerate(one_slow_check.paths):
+        first.setdefault(path, index)
+    assert first
+    hidden = {}
+    for path, index in first.items():
+        one_slow_check.at = index
+        try:
+            run()
+        except process.HelperTimeoutError:
+            continue
+        except Exception as error:  # noqa: BLE001 - every other ending is the finding
+            hidden[index] = (repr(error), path[:12])
+        else:
+            hidden[index] = ("finished", path[:12])
+    assert not hidden, "\n".join(f"{key}: {value}" for key, value in hidden.items())

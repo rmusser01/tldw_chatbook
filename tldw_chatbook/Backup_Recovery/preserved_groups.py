@@ -4,6 +4,8 @@ import hashlib
 from collections.abc import Mapping
 from pathlib import Path
 
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
+
 from .data_groups import group_for_owner
 from .models import DISCOVERY_CONTEXT_KEY, DiscoveryContext, DiscoverySelections
 from .owner_registry import install_adapters
@@ -292,6 +294,8 @@ def check_preserved_group_paths(plan, final_config: Mapping, config_path: Path) 
                 for item in expected
             ):
                 raise ValueError("owner_path_changed")
+        except HelperTimeoutError:  # not a moved path (TASK-49520)
+            raise
         except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
             raise ValueError("preserved_group_path_changed:" + group) from None
     if _check_absences(absent, owners, scope) != absence_registry:

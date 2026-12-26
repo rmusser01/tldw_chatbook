@@ -215,6 +215,17 @@ _ISSUE_MESSAGES = {
         "rollback again."
     ),
     "admission_timeout": "The application could not pause background work in time. Review the recovery status, let active work finish, then retry.",
+    # TASK-49520: the private SQLite helper ran out of time on a loaded computer.
+    "database_check_timeout": (
+        "The computer was too busy: checking a database took too long, so Chatbook "
+        "stopped. Nothing you have saved was changed. Try again when the computer "
+        "is less busy."
+    ),
+    "recovered_media_check_timeout": (
+        "The computer was too busy: checking the recovered media database took too "
+        "long, so Chatbook stopped. When the computer is less busy, list recovered "
+        "media again to see its current state, then try again."
+    ),
     # TASK-43700: the app refused to pause; the line above names what it is.
     "needs_user_save_discard": "Chatbook cannot pause while work may be unsaved. Save or discard it, or close any open dialog, then try again.",
     "speech_model_in_use": "Chatbook could not pause a speech model in use.",
@@ -429,6 +440,7 @@ def issue_message(code: str) -> str:
 def issue_code(error: Exception, *, kind: str = "") -> str:
     """Only fixed local codes cross into a view; arbitrary exception text stays out."""
     from tldw_chatbook.Backup_Recovery.limits import _TraceReadLimit
+    from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 
     from .admission import AdmissionTimeout
     from .bootstrap import RecoveryRequired
@@ -439,6 +451,15 @@ def issue_code(error: Exception, *, kind: str = "") -> str:
         return "mobile_materialization_limit"
     if isinstance(error, AdmissionTimeout):
         return "admission_timeout"
+    if isinstance(error, HelperTimeoutError):
+        # TASK-49520. "Nothing was changed" holds because a restore or rollback that
+        # began to replace data ends in recovery_required, whatever this returns.
+        # Only a recovered media change can commit first.
+        return (
+            "recovered_media_check_timeout"
+            if kind == "recovered_media"
+            else "database_check_timeout"
+        )
     if type(error) is RecoveryRequired and error.args in (
         ("needs_user_save_discard",),
         ("speech_model_in_use",),
