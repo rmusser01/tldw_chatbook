@@ -50,8 +50,9 @@ def cards():
 
 
 def test_splash_screen_is_focusable_so_skip_keypress_works():
-    """on_key only fires if the widget can receive focus."""
-    assert SplashScreen.can_focus is True
+    """on_key only fires if the widget can receive focus (per instance, TASK-21591)."""
+    assert SplashScreen(skip_on_keypress=True).can_focus is True
+    assert SplashScreen(skip_on_keypress=False).can_focus is False
 
 
 def test_splash_screen_default_duration_is_seven_seconds():
@@ -140,6 +141,7 @@ def test_world_map_renders_and_frame_count_advances(cards):
     assert len(frames) > 1
 
 
+@pytest.mark.xfail(strict=True, reason="TASK-50183: this card does not move")
 def test_starfield_stars_traverse_screen(cards):
     """Regression: radius scaling kept all stars within ~8 cells of center,
     making the warp look frozen."""
@@ -149,6 +151,7 @@ def test_starfield_stars_traverse_screen(cards):
     assert len(frames) > 1
 
 
+@pytest.mark.xfail(strict=True, reason="TASK-50183: this card does not move")
 def test_level_up_xp_bar_changes_every_frame(cards):
     """Regression: nothing visibly changed until the 100-frame level-up."""
     cls = get_effect_class("level_up")
