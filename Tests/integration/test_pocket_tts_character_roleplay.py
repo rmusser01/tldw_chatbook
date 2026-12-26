@@ -756,8 +756,8 @@ async def import_character_and_start_chat(app, character_png: Path) -> None:
             else None
         ),
     )
-    # Roleplay opens its first character by itself. An import still running at
-    # that moment counts as overtaken and is not shown in the list.
+    # Roleplay opens its first character by itself. Let it finish first, or the
+    # import counts as overtaken by it.
     await _wait_for(app, lambda: personas.state.selected_entity_id)
     await personas._import_character_from_path(str(character_png))
     await context.pilot.pause(0.3)
