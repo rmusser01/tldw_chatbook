@@ -433,9 +433,17 @@ def test_outer_credentials_are_remapped_before_hashes_and_journaled_before_value
 
         monkeypatch.setattr(Journal, "_flush_records", checked_flush)
 
+        set_password = store._keyring.set_password
+
+        def counted(service, username, value):
+            if value == "captured-new-secret":
+                calls.append(username)
+            set_password(service, username, value)
+
+        monkeypatch.setattr(store._keyring, "set_password", counted)
+
         def checked_write(*args):
             assert "rollback_verified" in flushed and "credential_intended" in flushed
-            calls.append(args[0])
             written = write_scope(*args)
             # TASK-48347: from here on only the new entry counts, in a Replace that runs
             # through and in one cut off before this write is journaled.

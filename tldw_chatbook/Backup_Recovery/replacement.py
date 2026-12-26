@@ -2629,9 +2629,9 @@ def recover_replacement(
         journal, 30, cancel=cancel
     ) as session:
         with journal._locked(exclusive=False) as parent:
-            config_scopes = _recorded_config_scopes(
-                journal, journal._records(parent), plan=plan
-            )
+            # Another recovery may have gone on while this one waited.
+            records = journal._records(parent)
+            config_scopes = _recorded_config_scopes(journal, records, plan=plan)
         _finalization_session(
             session, prepared.publication, prepared, config_scopes=config_scopes
         )
@@ -2645,10 +2645,9 @@ def recover_replacement(
                 )
                 _forget_personal_context_keys(plan, candidate)
                 return "rolled_back"
-            if any(
-                row.event in {"rollback_started", "rollback_credentials_planned"}
-                for row in records
-            ):
+            # ADR-435: a credential plan alone has moved nothing, and its keyring
+            # may stay unwritable, so it must not rule out Finish.
+            if any(row.event == "rollback_started" for row in records):
                 raise ValueError("rollback_direction_selected")
             _apply_replacement_credentials(
                 candidate, journal, session=session, cancel=cancel

@@ -314,6 +314,29 @@ created. The app shows only a general recovery message. Save what the old entry 
 now, put it back as it was, and try again. You can also choose **Roll back interrupted
 replacement**, unless that has already refused.
 
+**Roll back interrupted replacement** also stops when a password saved for your previous
+data was changed since the restore started and the keyring can be read but not changed.
+Rollback then needs a new keyring entry for the previous password. The app shows only a
+general recovery message. While **Finish recovery** is still offered, no file has been
+moved back yet, and you can choose:
+
+- To get your previous data back, let Chatbook change the keyring and choose
+  **Roll back interrupted replacement** again.
+- To keep the restored data instead, choose **Finish recovery**. The recovery copy of your
+  previous data is kept. If the keyring took part of the change, an unused entry with a
+  previous password can stay in it. Leave it there: entries in use have similar names.
+  After this, do not open the profile with an older Chatbook version. It does not start
+  with this recovery record, but it changes nothing, and this version still opens it.
+
+If the restore stopped before it had saved its own passwords, **Finish recovery** refuses
+too. It has not replaced any file by then. Let Chatbook change the keyring and choose
+**Roll back interrupted replacement**.
+
+Once rollback has begun to move files back, only the rollback can go on, so
+**Finish recovery** is no longer offered. If another saved password, one that rollback has
+not already given a new entry, changes after that, the rollback needs a keyring it can
+change before it can end.
+
 Later rollback replaces changes made since the selected copy while first
 preserving those current changes in a new verified encrypted safety copy. Select
 the copy and current profile configuration, enter the old copy's password, and
