@@ -232,11 +232,18 @@ class ResearchWorkspaceController:
     def select_workspace(
         self, ref: QualifiedWorkspaceRef, *, capability_revision: str = ""
     ) -> int:
+        capability_revision = capability_revision.strip()
+        self.visible_workspace = self._canonical_workspaces.get(ref)
+        if (ref, capability_revision) == (
+            self._selected_ref,
+            self._capability_revision,
+        ):
+            # A rename or refresh of the open workspace: running work still belongs here.
+            return self._context_revision
         self._selected_data_source = ref.data_source
         self._selected_ref = ref
-        self._capability_revision = capability_revision.strip()
+        self._capability_revision = capability_revision
         self._context_revision += 1
-        self.visible_workspace = self._canonical_workspaces.get(ref)
         self._clear_visible_source_state()
         return self._context_revision
 

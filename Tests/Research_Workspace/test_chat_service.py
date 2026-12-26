@@ -1,5 +1,6 @@
 import asyncio
 import ast
+from contextvars import ContextVar
 from pathlib import Path
 
 import pytest
@@ -73,3 +74,29 @@ async def test_stop_targets_the_qualified_turn_and_closes_the_stream():
         if not task.done():
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stop", [False, True])
+async def test_a_stream_can_hold_a_context_variable_across_its_chunks(stop):
+    """The provider recovery wrapper does, and it can only reset it where it set it."""
+    connection, released = ContextVar("connection", default=None), []
+    cancel = asyncio.Event()
+
+    async def stream():
+        token = connection.set("open")
+        try:
+            yield "First "
+            yield "second"
+        finally:
+            connection.reset(token)
+            released.append(True)
+
+    def show(_chunk):
+        if stop:
+            cancel.set()
+
+    answer = await collect_answer(stream(), show, cancel)
+    assert (answer.status, answer.failure) == ("cancelled" if stop else "complete", "")
+    assert answer.text == ("First " if stop else "First second")
+    assert released == [True]

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import asdict, replace
+import unicodedata
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from hashlib import sha256
 from typing import TYPE_CHECKING, Any
@@ -13,7 +14,10 @@ from typing import TYPE_CHECKING, Any
 from tldw_chatbook.Chat.citation_trace_builder import LocalRetrievalRunMetadata
 from tldw_chatbook.Chat.citation_source_locators import CanonicalSourceKind
 from tldw_chatbook.Chat.console_chat_models import ConsoleProviderSelection
-from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderStreamSignals
+from tldw_chatbook.Chat.console_provider_gateway import (
+    ConsoleProviderStreamSignals,
+    safe_provider_error_copy,
+)
 from tldw_chatbook.Chat.rag_scope import EffectiveScope
 from tldw_chatbook.DB.assistant_generation_state import (
     assistant_state_allows_provider_history,
@@ -29,13 +33,14 @@ from .chat_models import (
     ResearchChatMode,
     ResearchChatSession,
     ResearchChatSessionRequest,
+    ResearchChatStaleError,
     ResearchChatTurnOutcome,
     ResearchChatTurnRequest,
     ResearchCitationRef,
     ResearchSourceVersionRef,
     validate_chat_draft,
 )
-from .chat_service import collect_answer
+from .chat_service import ResearchChatStopped, collect_answer, unless_stopped
 from .contracts import (
     BoundedPageResult,
     ProcessingRoute,
@@ -59,6 +64,23 @@ Retrieve = Callable[
 ]
 
 
+class LocalEvidenceRows(list):
+    """Retrieval results, with the reason part of the search was unavailable."""
+
+    notice = ""
+
+
+@dataclass(frozen=True, slots=True)
+class _UnsavedAnswer:
+    """A generated answer whose save failed; Retry saves it instead of paying again."""
+
+    request: ResearchChatTurnRequest
+    outcome: ResearchChatTurnOutcome
+    text: str = field(repr=False)
+    citation_write: Any = field(repr=False)
+    usages: Any = field(repr=False)
+
+
 class LocalResearchChat:
     def __init__(
         self, persistence, conversations, get_gateway, retrieve: Retrieve, overlay
@@ -68,6 +90,7 @@ class LocalResearchChat:
         self.get_gateway = get_gateway
         self.retrieve = retrieve
         self.overlay = overlay
+        self._unsaved: _UnsavedAnswer | None = None
 
     @staticmethod
     def _require_local(ref: QualifiedWorkspaceRef) -> None:
@@ -143,24 +166,35 @@ class LocalResearchChat:
         return conversation
 
     def _load_messages(
-        self, ref: QualifiedWorkspaceRef, conversation_id: str, limit: int
+        self,
+        ref: QualifiedWorkspaceRef,
+        conversation_id: str,
+        limit: int,
+        skip: int = 0,
     ):
         self._require_conversation(ref, conversation_id)
         rows = self.persistence.db.get_messages_for_conversation(
             conversation_id,
             limit=limit,
+            offset=skip,
             order_by_timestamp="DESC",
             include_image_data=False,
         )
         return tuple(reversed(rows))
 
     async def load_messages(
-        self, ref: QualifiedWorkspaceRef, conversation_id: str, *, limit: int = 100
+        self,
+        ref: QualifiedWorkspaceRef,
+        conversation_id: str,
+        *,
+        limit: int = 100,
+        skip: int = 0,
     ):
+        """Read the latest messages in order, leaving out the newest ``skip``."""
         self._require_local(ref)
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("message limit must be between 1 and 100")
-        return await self._owned(self._load_messages, ref, conversation_id, limit)
+        return await self._owned(self._load_messages, ref, conversation_id, limit, skip)
 
     def _checked_message(self, ref, conversation_id, selected):
         self._require_conversation(ref, conversation_id)
@@ -354,9 +388,19 @@ class LocalResearchChat:
         scope = EffectiveScope("scoped", {"media": frozenset(selected)}, None)
         rows = await self.retrieve(request, scope)
         candidates = self._filter_results(request.generation.retrieval, selected, rows)
+        if not candidates and (notice := getattr(rows, "notice", "")):
+            raise ValueError(notice)
+        # Studio reads one excerpt per source, so join the passages of each.
+        passages: dict[str, list] = {}
+        for row in candidates:
+            passages.setdefault(row.source_id, []).append(row)
         return tuple(
-            StudioEvidence(selected[row.source_id], row.title, row.content)
-            for row in candidates
+            StudioEvidence(
+                selected[source_id],
+                rows[0].title,
+                "\n…\n".join(row.content for row in rows),
+            )
+            for source_id, rows in passages.items()
         )
 
     async def answer(
@@ -367,37 +411,44 @@ class LocalResearchChat:
         read_sources: ReadSources,
     ) -> ResearchChatTurnOutcome:
         self._require_local(request.workspace)
+        unsaved = self._unsaved
+        if unsaved is not None and unsaved.request == replace(
+            request,
+            turn_id=unsaved.request.turn_id,
+            context_revision=unsaved.request.context_revision,
+        ):
+            history = await self.load_messages(
+                request.workspace, request.conversation_id, limit=1
+            )
+            parent = history[-1] if history else None
+            self._check_retry_parent(request, parent)
+            return await self._save_answer(unsaved, parent)
         gateway = self.get_gateway()
         resolution = await self._resolve(
             gateway, request.processing_route.provider, request.processing_route.model
         )
         if self._route(resolution) != request.processing_route:
-            raise ValueError("The processing route changed. Review it before sending")
+            raise ResearchChatStaleError(
+                "The processing route changed. Review it before sending"
+            )
         history = await self.load_messages(
             request.workspace,
             request.conversation_id,
             limit=max(1, request.retrieval.history_limit),
         )
         parent = history[-1] if history else None
-        if request.retry_user_message_id and (
-            parent is None
-            or parent["id"] != request.retry_user_message_id
-            or (parent.get("role") or parent.get("sender")) != "user"
-            or parent["content"] != request.user_text
-        ):
-            raise ValueError(
-                "The saved question changed. Select it again to regenerate"
-            )
+        self._check_retry_parent(request, parent)
         sources = {item.catalog_item_id: item for item in request.retrieval_sources}
+        consent = ResearchEgressConsentService()
+        overlay = (
+            await asyncio.to_thread(self.overlay.load, request.workspace)
+            if self.overlay
+            else None
+        )
+        approved = overlay.chat_egress_consents if overlay else ()
         if sources:
             await self._check_scope(request, read_sources)
-            overlay = (
-                await asyncio.to_thread(self.overlay.load, request.workspace)
-                if self.overlay
-                else None
-            )
-            approved = overlay.chat_egress_consents if overlay else ()
-            if not ResearchEgressConsentService().is_approved(request, approved):
+            if not consent.is_approved(request, approved):
                 raise ValueError(
                     "Review consent before sending Local source excerpts to this provider"
                 )
@@ -412,10 +463,16 @@ class LocalResearchChat:
             return ResearchChatTurnOutcome.from_request(
                 request, status="cancelled", retrieved=False
             )
-        candidates = ()
+        candidates, notices = (), []
         if sources:
             scope = EffectiveScope("scoped", {"media": frozenset(sources)}, None)
-            rows = await self.retrieve(request, scope)
+            try:
+                rows = await unless_stopped(self.retrieve(request, scope), cancel)
+            except ResearchChatStopped:
+                return ResearchChatTurnOutcome.from_request(
+                    request, status="cancelled", retrieved=False
+                )
+            notices.append(getattr(rows, "notice", ""))
             candidates = self._filter_results(request.retrieval, sources, rows)
             await self._check_scope(request, read_sources)
         end = datetime.now(UTC)
@@ -426,11 +483,20 @@ class LocalResearchChat:
                 request, status="cancelled", retrieved=retrieved
             )
         if request.mode is ResearchChatMode.RAG and not retrieved:
-            raise ValueError("No matching evidence was found in the selected sources")
+            raise ValueError(
+                notices[0] or "No matching evidence was found in the selected sources"
+            )
 
-        messages = self._provider_history(
-            request, history[:-1] if request.retry_user_message_id else history
+        messages, withheld = self._provider_history(
+            request,
+            history[:-1] if request.retry_user_message_id else history,
+            share_evidence=consent.allows_evidence(request, approved),
         )
+        if withheld:
+            notices.append(
+                "Earlier answers based on your sources were not sent, because this "
+                "provider is not approved for them in this workspace."
+            )
         if retrieved:
             messages.insert(
                 0,
@@ -451,10 +517,22 @@ class LocalResearchChat:
             self._provider_stream(gateway, resolution, messages, signals),
             on_chunk,
             cancel,
+            lambda exc: (
+                getattr(exc, "console_copy", None)
+                or safe_provider_error_copy(
+                    resolution.provider,
+                    exc,
+                    known_credentials=(getattr(resolution, "api_key", None) or "",),
+                )
+            ),
         )
+        notice = " ".join(filter(None, (answer.failure, *notices)))
         if not answer.text.strip():
-            return ResearchChatTurnOutcome.from_request(
-                request, status=answer.status, retrieved=retrieved
+            return replace(
+                ResearchChatTurnOutcome.from_request(
+                    request, status=answer.status, retrieved=retrieved
+                ),
+                notice=notice,
             )
 
         citation_write, citations = None, ()
@@ -475,24 +553,50 @@ class LocalResearchChat:
             retrieved=retrieved,
             citations=citations,
         )
+        return await self._save_answer(
+            _UnsavedAnswer(
+                request,
+                replace(outcome, notice=notice),
+                answer.text,
+                citation_write,
+                signals.usage_payloads(),
+            ),
+            parent,
+        )
+
+    @staticmethod
+    def _check_retry_parent(request: ResearchChatTurnRequest, parent) -> None:
+        if request.retry_user_message_id and (
+            parent is None
+            or parent["id"] != request.retry_user_message_id
+            or (parent.get("role") or parent.get("sender")) != "user"
+            or parent["content"] != request.user_text
+        ):
+            raise ValueError(
+                "The saved question changed. Select it again to regenerate"
+            )
+
+    async def _save_answer(self, unsaved: _UnsavedAnswer, parent):
+        self._unsaved = unsaved
         user_id, assistant_id = await self._owned(
             self._persist_answer,
-            request,
-            outcome,
-            answer.text,
+            unsaved.request,
+            unsaved.outcome,
+            unsaved.text,
             parent,
-            citation_write,
-            signals.usage_payloads(),
+            unsaved.citation_write,
+            unsaved.usages,
         )
+        self._unsaved = None
         return replace(
-            outcome, user_message_id=user_id, assistant_message_id=assistant_id
+            unsaved.outcome, user_message_id=user_id, assistant_message_id=assistant_id
         )
 
     @staticmethod
     async def _check_scope(request, read_sources: ReadSources) -> None:
         current = await read_sources(request.workspace)
         if any(item not in current for item in request.retrieval_sources):
-            raise ValueError(
+            raise ResearchChatStaleError(
                 "Selected sources changed. Review the source selection and retry"
             )
 
@@ -508,7 +612,9 @@ class LocalResearchChat:
         candidates = []
         for row in rows:
             try:
-                result = normalize_local_result(row, candidate_rank=len(candidates) + 1)
+                result = normalize_local_result(
+                    _with_document_title(row), candidate_rank=len(candidates) + 1
+                )
             except LocalResultNormalizationError:
                 continue
             if (
@@ -524,10 +630,11 @@ class LocalResearchChat:
         return tuple(candidates)
 
     @staticmethod
-    def _provider_history(request, history):
+    def _provider_history(request, history, *, share_evidence):
+        """Earlier turns for the prompt, and whether grounded answers were left out."""
         if not request.retrieval.history_limit:
-            return []
-        messages, remaining = [], _HISTORY_CHARS
+            return [], False
+        messages, remaining, withheld = [], _HISTORY_CHARS, False
         for row in reversed(history):
             role = row.get("role") or row.get("sender")
             body = row.get("content")
@@ -547,15 +654,16 @@ class LocalResearchChat:
                 continue
             if (
                 role == "assistant"
-                and request.processing_route.remote
+                and not share_evidence
                 and _contains_local_evidence(row.get("metadata_json"))
             ):
+                withheld = True
                 continue
             if len(body) > remaining:
                 break
             remaining -= len(body)
             messages.append({"role": role, "content": body})
-        return list(reversed(messages))
+        return list(reversed(messages)), withheld
 
     async def _citation_builder(self):
         repository = self.persistence.citation_repository
@@ -600,16 +708,19 @@ class LocalResearchChat:
             completed_at=datetime.now(UTC),
         )
         sealed = builder.seal(selected_attempt_id=attempt_id)
-        evidence_sources = {
-            index: sources[candidates[entry.candidate_rank - 1].source_id]
+        cited = {
+            index: candidates[entry.candidate_rank - 1]
             for index, entry in enumerate(evidence.entries, start=1)
         }
         references = tuple(
             ResearchCitationRef(
-                item.occurrence_id, evidence_sources[item.evidence_ordinal]
+                item.occurrence_id,
+                sources[cited[item.evidence_ordinal].source_id],
+                f"[S{item.evidence_ordinal}]",
+                cited[item.evidence_ordinal].title,
             )
             for item in sealed.trace.answer_attempts[0].occurrences
-            if item.evidence_ordinal in evidence_sources
+            if item.evidence_ordinal in cited
         )
         return sealed, references[:50]
 
@@ -621,7 +732,8 @@ class LocalResearchChat:
             identity = (parent["id"], parent["version"]) if parent else None
             if ((current["id"], current["version"]) if current else None) != identity:
                 raise ValueError(
-                    "Conversation changed while answering. Retry from the current history"
+                    "Conversation changed while answering. Retry to add the finished "
+                    "answer to the current history"
                 )
             user_id = request.retry_user_message_id or persistence.create_message(
                 conversation_id=request.conversation_id,
@@ -640,6 +752,8 @@ class LocalResearchChat:
                         "citation_id": citation.citation_id,
                         "source_id": citation.source.source_id,
                         "catalog_item_id": citation.source.catalog_item_id,
+                        "marker": citation.marker,
+                        "title": citation.title,
                     }
                     for citation in outcome.citations
                 ],
@@ -666,6 +780,25 @@ class LocalResearchChat:
                 usage_json=_usage_json(usages, outcome),
             )
         return user_id, assistant_id
+
+
+def _with_document_title(row: object) -> object:
+    """Title a result by its document, in the one line that evidence requires.
+
+    The vector search titles a chunk by its opening text, which often holds a line
+    break, and evidence rejects a title with control characters.
+    """
+    if not isinstance(row, Mapping):
+        return row
+    metadata = row.get("metadata")
+    metadata = metadata if isinstance(metadata, Mapping) else {}
+    title = str(
+        metadata.get("doc_title") or metadata.get("title") or row.get("title") or ""
+    )
+    printable = "".join(
+        " " if unicodedata.category(char).startswith("C") else char for char in title
+    )
+    return {**row, "title": " ".join(printable.split())[:300] or "Untitled source"}
 
 
 def _metadata_without_citations(metadata: str | None) -> str | None:
@@ -719,6 +852,10 @@ async def search_local(
         perform_hybrid_rag_search,
         perform_plain_rag_search,
     )
+    from tldw_chatbook.RAG_Search.semantic_availability import (
+        SEMANTIC_DIAGNOSTICS_KEY,
+        SEMANTIC_STATUS_OK,
+    )
 
     if scope.state != "scoped" or not scope.allowlist.get("media"):
         return ()
@@ -731,6 +868,13 @@ async def search_local(
         RetrievalMode.SEMANTIC: perform_full_rag_pipeline,
         RetrievalMode.HYBRID: perform_hybrid_rag_search,
     }[request.effective_retrieval]
+    # Text search must read the question as a question and return what matches it.
+    options = (
+        {}
+        if request.effective_retrieval is RetrievalMode.SEMANTIC
+        else {"media_passages": True}
+    )
+    diagnostics: dict[str, Any] = {}
     rows, _ = await pipeline(
         app,
         query,
@@ -739,5 +883,11 @@ async def search_local(
         max_context_length=_CONTEXT_CHARS,
         enable_rerank=settings.rerank,
         scope=scope,
+        diagnostics=diagnostics,
+        **options,
     )
-    return rows
+    found = LocalEvidenceRows(rows)
+    semantic = diagnostics.get(SEMANTIC_DIAGNOSTICS_KEY) or {}
+    if semantic.get("status", SEMANTIC_STATUS_OK) != SEMANTIC_STATUS_OK:
+        found.notice = str(semantic.get("message") or "")
+    return found

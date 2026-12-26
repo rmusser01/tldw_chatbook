@@ -22,6 +22,8 @@ from tldw_chatbook.Utils.private_paths import (
 from .chat_models import (
     MAX_CHAT_APPEND_RECEIPTS,
     ResearchChatAppendReceipt,
+    ResearchChatMode,
+    ResearchRetrievalSettings,
     validate_chat_draft,
     validate_chat_id,
 )
@@ -71,6 +73,8 @@ _V3_RECORD_FIELDS = _V2_RECORD_FIELDS | frozenset(
 )
 _V4_RECORD_FIELDS = _V3_RECORD_FIELDS | {"deep_research_launches"}
 _V5_RECORD_FIELDS = _V4_RECORD_FIELDS | {"workspace_presentation"}
+# Written only once a workspace has used Chat; an older v5 record has no such field.
+_CHAT_PREFERENCES = "chat_preferences"
 _WORKSPACE_PRESENTATION_FIELDS = frozenset({"banner", "pinned", "last_opened_at"})
 _CHAT_RECEIPT_FIELDS = frozenset(
     {"turn_id", "conversation_id", "stage", "user_message_id", "assistant_message_id"}
@@ -207,6 +211,28 @@ class ResearchWorkspacePresentation:
 
 
 @dataclass(frozen=True, slots=True)
+class ResearchChatPreferences:
+    """The Chat options last used in one workspace."""
+
+    mode: ResearchChatMode
+    provider: str
+    model: str
+    retrieval: ResearchRetrievalSettings
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "mode", ResearchChatMode(self.mode))
+        if not isinstance(self.retrieval, ResearchRetrievalSettings):
+            raise OverlayValidationError("Chat retrieval options are invalid")
+        for name in ("provider", "model"):
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise OverlayValidationError(f"Chat {name} must be text")
+            if len(value) > MAX_IDENTITY_CHARS or _PRIVATE_TEXT.search(value):
+                # A local model can be named by its file path. Do not remember it.
+                object.__setattr__(self, name, "")
+
+
+@dataclass(frozen=True, slots=True)
 class ResearchPresentationOverlay:
     ref: QualifiedWorkspaceRef
     revision: int
@@ -225,6 +251,7 @@ class ResearchPresentationOverlay:
     workspace_presentation: ResearchWorkspacePresentation = field(
         default_factory=ResearchWorkspacePresentation
     )
+    chat_preferences: ResearchChatPreferences | None = None
 
     def __post_init__(self) -> None:
         try:
@@ -259,6 +286,10 @@ class ResearchPresentationOverlay:
         )
         if not isinstance(self.workspace_presentation, ResearchWorkspacePresentation):
             raise OverlayValidationError("Workspace presentation is invalid")
+        if self.chat_preferences is not None and not isinstance(
+            self.chat_preferences, ResearchChatPreferences
+        ):
+            raise OverlayValidationError("Chat preferences are invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -354,6 +385,7 @@ class ResearchPresentationOverlayStore:
         chat_append_receipts: tuple[ResearchChatAppendReceipt, ...] | None = None,
         deep_research_launches: Mapping[str, ResearchLaunchContext] | None = None,
         workspace_presentation: ResearchWorkspacePresentation | None = None,
+        chat_preferences: ResearchChatPreferences | None = None,
         timestamp: str | None = None,
     ) -> ResearchPresentationOverlay:
         """Compare the current target revision, then atomically replace the file."""
@@ -434,6 +466,7 @@ class ResearchPresentationOverlayStore:
             workspace_presentation=previous.workspace_presentation
             if workspace_presentation is None
             else workspace_presentation,
+            chat_preferences=chat_preferences or previous.chat_preferences,
         )
         _validate_source_overlay(saved.source_folders, saved.source_annotations)
         records = dict(loaded.records)
@@ -577,7 +610,9 @@ def _decode_record(raw: object, *, schema_version: int) -> ResearchPresentationO
         raise OverlayValidationError("record must be an object")
     _reject_forbidden_keys(raw)
     _require_exact_fields(
-        raw,
+        {key: value for key, value in raw.items() if key != _CHAT_PREFERENCES}
+        if schema_version >= 5
+        else raw,
         {
             1: _V1_RECORD_FIELDS,
             2: _V2_RECORD_FIELDS,
@@ -629,6 +664,18 @@ def _decode_record(raw: object, *, schema_version: int) -> ResearchPresentationO
         _require_exact_fields(
             presentation, _WORKSPACE_PRESENTATION_FIELDS, "workspace presentation"
         )
+    chat_preferences = raw.get(_CHAT_PREFERENCES)
+    if chat_preferences is not None:
+        if not isinstance(chat_preferences, dict) or not isinstance(
+            chat_preferences.get("retrieval"), dict
+        ):
+            raise OverlayValidationError("Chat preferences are invalid")
+        chat_preferences = ResearchChatPreferences(
+            **{
+                **chat_preferences,
+                "retrieval": ResearchRetrievalSettings(**chat_preferences["retrieval"]),
+            }
+        )
     return ResearchPresentationOverlay(
         ref=ref,
         revision=revision,
@@ -645,6 +692,7 @@ def _decode_record(raw: object, *, schema_version: int) -> ResearchPresentationO
             raw.get("deep_research_launches", {})
         ),
         workspace_presentation=ResearchWorkspacePresentation(**presentation),
+        chat_preferences=chat_preferences,
     )
 
 
@@ -663,7 +711,13 @@ def _encode_store(
 
 
 def _encode_record(record: ResearchPresentationOverlay) -> dict[str, object]:
+    optional = (
+        {_CHAT_PREFERENCES: asdict(record.chat_preferences)}
+        if record.chat_preferences
+        else {}
+    )
     return {
+        **optional,
         "key": {
             "data_source": record.ref.data_source.value,
             "workspace_id": record.ref.workspace_id,

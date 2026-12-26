@@ -41,7 +41,7 @@ async def test_selected_library_media_grounded_answer_reopens_with_citations_and
             local_notes_service=notes, server_service=None
         ),
     )
-    provider.answer = "The observatory is north [S1]."
+    provider.answer = "The observatory is north [S1]. It is a station [S1]."
     selected = "The observatory is at the northern station."
     excluded = "The observatory records control data at the excluded station."
     registry = app.workspace_registry_service
@@ -105,9 +105,11 @@ async def test_selected_library_media_grounded_answer_reopens_with_citations_and
             assert screen.query_one("#research-chat-session", Select).value == session
             screen.query_one("#research-chat-citations", Button).press()
             await _until(pilot, lambda: app.screen is not screen, "citations reloaded")
-            assert f"Library media {selection.item_id}" in " ".join(
-                str(label.render()) for label in app.screen.query(Static)
-            )
+            labels = [str(label.render()) for label in app.screen.query(Static)]
+            assert f"Library media {selection.item_id}" in " ".join(labels)
+            assert [text.split(" · ")[:2] for text in labels if "[S" in text] == [
+                ["[S1]", "Selected source"]
+            ]
             await pilot.press("escape")
             screen.query_one("#research-chat-note", Button).press()
             editor = screen.query_one("#research-quick-notes-section")

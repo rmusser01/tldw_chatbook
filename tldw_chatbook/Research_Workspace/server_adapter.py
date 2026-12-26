@@ -436,11 +436,12 @@ class ServerResearchWorkspaceAdapter:
         )
 
     async def load_chat_messages(
-        self, ref: QualifiedWorkspaceRef, conversation_id: str
+        self, ref: QualifiedWorkspaceRef, conversation_id: str, *, skip: int = 0
     ):
         context = self._context_for_ref(ref)
         return await self._server_call(
-            self._require_chat(ref).load_messages(ref, conversation_id), context=context
+            self._require_chat(ref).load_messages(ref, conversation_id, skip=skip),
+            context=context,
         )
 
     async def edit_chat_message(self, ref, conversation_id, selected, body):

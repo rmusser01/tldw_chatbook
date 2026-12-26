@@ -75,6 +75,10 @@ class ResearchRetrievalSettings:
             raise ValueError("history_limit must be between 0 and 100")
 
 
+class ResearchChatStaleError(ValueError):
+    """The turn was prepared for sources or a route that have since changed."""
+
+
 @dataclass(frozen=True, slots=True)
 class ResearchSourceVersionRef:
     ref: QualifiedWorkspaceRef
@@ -143,6 +147,8 @@ class ResearchSourceVersionRef:
 class ResearchCitationRef:
     citation_id: str
     source: ResearchSourceVersionRef
+    marker: str = ""
+    title: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -272,6 +278,8 @@ class ResearchChatTurnOutcome:
     processing_route_fingerprint: str
     user_message_id: str = ""
     assistant_message_id: str = ""
+    #: Why retrieval, history or generation fell short, in words for the person.
+    notice: str = ""
 
     @classmethod
     def from_request(

@@ -376,9 +376,11 @@ class LocalResearchWorkspaceAdapter:
         return await self._require_chat(ref).create_session(ref, request)
 
     async def load_chat_messages(
-        self, ref: QualifiedWorkspaceRef, conversation_id: str
+        self, ref: QualifiedWorkspaceRef, conversation_id: str, *, skip: int = 0
     ):
-        return await self._require_chat(ref).load_messages(ref, conversation_id)
+        return await self._require_chat(ref).load_messages(
+            ref, conversation_id, skip=skip
+        )
 
     async def edit_chat_message(self, ref, conversation_id, selected, body):
         await self._require_chat(ref).edit(ref, conversation_id, selected, body)

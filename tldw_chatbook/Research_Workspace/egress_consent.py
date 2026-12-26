@@ -62,15 +62,7 @@ class ResearchEgressConsentService:
             or not route.provider
         ):
             raise ValueError("Remote processing destination could not be verified")
-        payload = (
-            request.workspace.workspace_id,
-            route.provider,
-            route.endpoint_class,
-            route.endpoint_fingerprint,
-            route.redaction_policy,
-            route.source_body_mode,
-        )
-        fingerprint = sha256(json.dumps(payload).encode()).hexdigest()
+        fingerprint = self._fingerprint(request)
         if fingerprint in approved:
             return None
         return ResearchEgressPreflight(
@@ -81,6 +73,28 @@ class ResearchEgressConsentService:
             route.source_body_mode,
             len(sources),
             tuple(sorted({source.source_type for source in sources})),
+        )
+
+    @staticmethod
+    def _fingerprint(request: ResearchChatTurnRequest | ResearchStudioRequest) -> str:
+        route = request.processing_route
+        payload = (
+            request.workspace.workspace_id,
+            route.provider,
+            route.endpoint_class,
+            route.endpoint_fingerprint,
+            route.redaction_policy,
+            route.source_body_mode,
+        )
+        return sha256(json.dumps(payload).encode()).hexdigest()
+
+    def allows_evidence(
+        self, request: ResearchChatTurnRequest, approved: tuple[str, ...]
+    ) -> bool:
+        """Whether earlier answers built on Local sources may go to this route."""
+        return (
+            not request.processing_route.remote
+            or self._fingerprint(request) in approved
         )
 
     def is_approved(

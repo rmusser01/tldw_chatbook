@@ -1,6 +1,7 @@
 import asyncio
 import json
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -10,12 +11,18 @@ from Tests.Research_Workspace.test_chat_models import LOCAL, SOURCE, turn
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+from tldw_chatbook.Provider_Contract import ChatAuthenticationError
+from tldw_chatbook.RAG_Search import semantic_availability
 from tldw_chatbook.Research_Workspace.chat_models import ResearchChatSessionRequest
-from tldw_chatbook.Research_Workspace.contracts import QualifiedWorkspaceRef
+from tldw_chatbook.Research_Workspace.contracts import (
+    QualifiedWorkspaceRef,
+    RetrievalMode,
+)
 from tldw_chatbook.Research_Workspace.egress_consent import ResearchEgressConsentService
 from tldw_chatbook.Research_Workspace.layout_state import ResearchPanePreferences
-from tldw_chatbook.Research_Workspace.local_chat import LocalResearchChat
+from tldw_chatbook.Research_Workspace.local_chat import LocalResearchChat, search_local
 from tldw_chatbook.Research_Workspace.overlay_store import (
     ResearchPresentationOverlayStore,
 )
@@ -215,3 +222,239 @@ async def test_local_chat_asks_for_source_markers_only_when_citations_are_on(
     prompt = str(provider.messages[0])
     assert "reference evidence" in prompt
     assert ("[S#]" in prompt) is citations
+
+
+async def ask(local_chat, session, question="What is the finding?", **changes):
+    """Answer one question, with the study selected unless ``changes`` says not."""
+    chat, sources = local_chat[0], local_chat[-1]
+    request = turn(
+        conversation_id=session.conversation_id,
+        user_text=question,
+        processing_route=await chat.resolve_route("fixture", "model"),
+        **changes,
+    )
+    outcome = await chat.answer(request, lambda _: None, asyncio.Event(), sources)
+    return request, outcome
+
+
+@pytest.mark.asyncio
+async def test_follow_up_keeps_grounded_answers_only_for_an_approved_remote_route(
+    local_chat,
+):
+    chat, _, _, provider, overlay, _, _ = local_chat
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    await ask(local_chat, session)
+    grounded = "The study supports the result [S1]."
+
+    provider.egress, provider.endpoint = "public_network", "https://remote.example"
+    follow_up = {"mode": "general", "source_snapshot": ()}
+    _, outcome = await ask(local_chat, session, "Explain that", **follow_up)
+    assert grounded not in str(provider.messages[-1])
+    assert "were not sent" in outcome.notice
+
+    # The provider is approved for this workspace: the same follow-up has its context.
+    consent = ResearchEgressConsentService()
+    grounded_turn = turn(processing_route=await chat.resolve_route("fixture", "model"))
+    overlay.save(
+        LOCAL,
+        ResearchPanePreferences(),
+        expected_revision=0,
+        chat_egress_consents=consent.approve(consent.preflight(grounded_turn), ()),
+    )
+    _, outcome = await ask(local_chat, session, "Explain it again", **follow_up)
+    # Once from the grounded answer, and once from the follow-up that repeated it.
+    assert str(provider.messages[-1]).count(grounded) == 2
+    assert outcome.notice == ""
+
+
+@pytest.mark.asyncio
+async def test_stored_citations_name_the_marker_and_the_source(local_chat):
+    chat = local_chat[0]
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    await ask(local_chat, session)
+    rows = await chat.load_messages(LOCAL, session.conversation_id)
+    [citation] = json.loads(rows[-1]["metadata_json"])["research_chat"]["citations"]
+    assert (citation["marker"], citation["title"]) == ("[S1]", "Study")
+
+
+@pytest.mark.asyncio
+async def test_retry_saves_a_finished_answer_instead_of_generating_it_again(
+    local_chat, monkeypatch
+):
+    chat, db, _, provider, _, _, sources = local_chat
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    stream = provider.stream_chat
+
+    async def another_window_writes(*args, **kwargs):
+        async for chunk in stream(*args, **kwargs):
+            yield chunk
+        chat.persistence.create_message(
+            conversation_id=session.conversation_id, sender="user", content="Meanwhile"
+        )
+
+    monkeypatch.setattr(provider, "stream_chat", another_window_writes)
+    request = turn(
+        conversation_id=session.conversation_id,
+        processing_route=await chat.resolve_route("fixture", "model"),
+    )
+
+    async def answer(request):
+        return await chat.answer(request, lambda _: None, asyncio.Event(), sources)
+
+    with pytest.raises(ValueError, match="Retry to add the finished answer"):
+        await answer(request)
+    outcome = await answer(request)
+    rows = await chat.load_messages(LOCAL, session.conversation_id)
+    assert [row["content"] for row in rows] == [
+        "Meanwhile",
+        request.user_text,
+        "The study supports the result [S1].",
+    ]
+    assert rows[1]["parent_message_id"] == rows[0]["id"]
+    assert outcome.assistant_message_id == rows[-1]["id"] and outcome.citations
+    assert len(provider.messages) == 1
+
+    # The saved answer is not reused for a later question.
+    monkeypatch.setattr(provider, "stream_chat", stream)
+    await answer(replace(request, turn_id="later"))
+    assert len(provider.messages) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_failed_answer_names_a_safe_cause(local_chat, monkeypatch):
+    chat, _, _, provider, _, _, _ = local_chat
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+
+    async def rejected(*_args, **_kwargs):
+        raise ChatAuthenticationError("fixture-private-key rejected", provider="openai")
+        yield
+
+    monkeypatch.setattr(provider, "stream_chat", rejected)
+    _, outcome = await ask(local_chat, session)
+    assert outcome.status == "failed"
+    assert "authentication failed" in outcome.notice and "401" in outcome.notice
+    assert "fixture-private-key" not in outcome.notice
+
+
+@pytest.mark.asyncio
+async def test_stop_is_honoured_while_sources_are_searched(local_chat):
+    chat, _, _, provider, _, _, sources = local_chat
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    searching, cancel = asyncio.Event(), asyncio.Event()
+
+    async def stalled(_request, _scope):
+        searching.set()
+        await asyncio.Event().wait()
+
+    chat.retrieve = stalled
+    request = turn(
+        conversation_id=session.conversation_id,
+        processing_route=await chat.resolve_route("fixture", "model"),
+    )
+    answer = asyncio.create_task(chat.answer(request, lambda _: None, cancel, sources))
+    await searching.wait()
+    cancel.set()
+    outcome = await asyncio.wait_for(answer, 5)
+    assert outcome.status == "cancelled" and provider.messages == []
+
+
+@pytest.mark.asyncio
+async def test_vector_results_keep_a_heading_led_chunk_under_its_document_title(
+    local_chat,
+):
+    chat = local_chat[0]
+    chunks = {
+        "media_42_chunk_0": "Abstract\nCoral reefs are in decline.",
+        "media_42_chunk_1": "The decline was measured in 2019.",
+    }
+    results = [
+        SimpleNamespace(
+            id=chunk_id,
+            score=0.9,
+            document=text,
+            metadata={
+                "source_id": "42",
+                "source_type": "media",
+                "doc_title": "Reef\nsurvey",
+            },
+        )
+        for chunk_id, text in chunks.items()
+    ]
+
+    class Vectors:
+        async def search(self, **_kwargs):
+            return results
+
+    chat.retrieve = partial(search_local, SimpleNamespace(_rag_service=Vectors()))
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    source = replace(SOURCE, ready_modes=("semantic",))
+
+    async def selected(_ref):
+        return (source,)
+
+    await ask(
+        (*local_chat[:-1], selected),
+        session,
+        source_snapshot=(source,),
+        retrieval=replace(turn().retrieval, mode="semantic"),
+    )
+    prompt = local_chat[3].messages[-1][0]["content"]
+    assert all(text in prompt for text in chunks.values())
+    assert prompt.count("Reef survey") == 2
+
+
+@pytest.mark.asyncio
+async def test_missing_embeddings_are_reported_instead_of_missing_evidence(
+    local_chat, monkeypatch
+):
+    monkeypatch.setattr(
+        semantic_availability, "embeddings_rag_deps_installed", lambda: False
+    )
+    chat = local_chat[0]
+    chat.retrieve = partial(search_local, SimpleNamespace(_rag_service=None))
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    source = replace(SOURCE, ready_modes=("semantic",))
+
+    async def selected(_ref):
+        return (source,)
+
+    changes = {
+        "source_snapshot": (source,),
+        "retrieval": replace(turn().retrieval, mode="semantic"),
+    }
+    fixture = (*local_chat[:-1], selected)
+    with pytest.raises(ValueError, match="embeddings support is not installed"):
+        await ask(fixture, session, mode="rag", **changes)
+    # Auto answers without the sources, and says why.
+    _, outcome = await ask(fixture, session, mode="auto", **changes)
+    assert not outcome.retrieved and "embeddings support" in outcome.notice
+
+
+@pytest.mark.asyncio
+async def test_focused_studio_evidence_joins_the_matching_passages_of_a_source(
+    local_chat, tmp_path
+):
+    chat = local_chat[0]
+    media = MediaDatabase(tmp_path / "media.sqlite", client_id="studio-focus")
+    filler = "Divers logged the temperature at every station. " * 60
+    media_id, _, _ = media.add_media_with_keywords(
+        title="Reef survey",
+        media_type="document",
+        content=f"{filler}Bleaching cost 47 percent.{filler}Bleaching slowed in 2021.",
+        keywords=[],
+    )
+    chat.retrieve = partial(
+        search_local, SimpleNamespace(media_db=media, chachanotes_db=None)
+    )
+    source = replace(SOURCE, catalog_item_id=str(media_id))
+    request = SimpleNamespace(
+        retrieval_sources=(source,),
+        effective_retrieval=RetrievalMode.FTS,
+        generation=SimpleNamespace(
+            focus="How bad was the bleaching?", retrieval=turn().retrieval
+        ),
+    )
+    [evidence] = await chat.focused_studio_evidence(request)
+    media.close_connection()
+    assert evidence.source == source and evidence.title == "Reef survey"
+    assert "47 percent" in evidence.excerpt and "slowed in 2021" in evidence.excerpt

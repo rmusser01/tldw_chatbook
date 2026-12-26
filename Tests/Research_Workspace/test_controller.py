@@ -323,6 +323,18 @@ def test_context_revision_increases_for_each_selection_and_capability_refresh() 
     assert (first, second, third) == (1, 2, 3)
 
 
+def test_selecting_the_open_workspace_again_keeps_its_running_work_current() -> None:
+    controller = ResearchWorkspaceController({})
+    revision = controller.select_workspace(local_ref("one"))
+    running = controller.capture_request()
+
+    assert controller.select_workspace(local_ref("one")) == revision
+    assert controller.is_current_request(running)
+
+    controller.select_workspace(local_ref("one"), capability_revision="b")
+    assert not controller.is_current_request(running)
+
+
 @pytest.mark.asyncio
 async def test_explicit_capability_preflight_uses_captured_owner_projection() -> None:
     unavailable = ResearchCapability(

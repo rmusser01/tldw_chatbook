@@ -17,6 +17,7 @@ from tldw_chatbook.Research_Workspace.overlay_store import (
     ResearchPresentationOverlayStore,
 )
 from tldw_chatbook.Research_Workspace.server_chat import ServerResearchChat
+from tldw_chatbook.tldw_api.exceptions import APIConnectionError
 
 
 REF = QualifiedWorkspaceRef("server", "ws-1", "profile-1", "principal-1")
@@ -490,3 +491,74 @@ async def test_server_chat_asks_for_source_markers_only_when_citations_are_on(
     prompt = "\n".join(str(message) for message in server.prompt)
     assert "quoted evidence" in prompt
     assert ("[S#]" in prompt) is citations
+
+
+def server_turn(chat, **changes):
+    values = {
+        "workspace": REF,
+        "conversation_id": "chat-1",
+        "user_text": "What did the study find?",
+        "mode": "rag",
+        "source_snapshot": (SOURCE,),
+        "retrieval": ResearchRetrievalSettings(),
+        "processing_route": chat.resolve_route(REF, "", "fixture"),
+        "context_revision": 0,
+    }
+    return ResearchChatTurnRequest(**{**values, **changes})
+
+
+@pytest.mark.asyncio
+async def test_a_broken_server_stream_saves_the_partial_answer_and_names_the_cause(
+    server_chat, monkeypatch
+):
+    chat, server, _, sources = server_chat
+
+    async def breaks(_request, **_kwargs):
+        yield "The study found"
+        raise APIConnectionError("fixture-private-url refused")
+
+    monkeypatch.setattr(server, "stream_chat_completion", breaks)
+    outcome = await chat.answer(
+        server_turn(chat), lambda _: None, asyncio.Event(), sources
+    )
+    assert outcome.status == "failed" and outcome.assistant_message_id
+    assert outcome.notice == "The Server connection was lost."
+    assert [row["content"] for row in server.rows] == [
+        "What did the study find?",
+        "The study found",
+    ]
+    snapshot = server.rows[-1]["rag_context"]["settings_snapshot"]
+    assert snapshot["generation_state"] == "failed"
+
+
+@pytest.mark.asyncio
+async def test_server_refuses_a_question_its_search_cannot_take(server_chat):
+    chat, server, _, sources = server_chat
+    question = "long " * 5000
+
+    async def answer(**changes):
+        request = server_turn(chat, user_text=question, **changes)
+        return await chat.answer(request, lambda _: None, asyncio.Event(), sources)
+
+    with pytest.raises(ValueError, match="20,000 characters.*has 25,000"):
+        await answer()
+    assert server.calls == []
+    outcome = await answer(mode="general", source_snapshot=())
+    assert outcome.status == "complete"
+
+
+@pytest.mark.asyncio
+async def test_server_pages_back_through_a_long_conversation(server_chat, monkeypatch):
+    chat, server, _, _ = server_chat
+    server.rows = [{"id": str(i), "conversation_id": "chat-1"} for i in range(250)]
+
+    async def page(_conversation_id, *, limit, offset, **_scope):
+        return server.rows[offset : offset + limit]
+
+    monkeypatch.setattr(server, "get_chat_conversation_messages_with_context", page)
+    seen = []
+    for size in (100, 100, 50, 0):
+        rows = await chat.load_messages(REF, "chat-1", skip=len(seen))
+        assert len(rows) == size
+        seen = [*rows, *seen]
+    assert seen == server.rows

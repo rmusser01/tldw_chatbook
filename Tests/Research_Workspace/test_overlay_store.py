@@ -576,3 +576,38 @@ def test_overlong_identity_string_is_quarantined_without_hiding_other_records(
 
     assert tuple(result.records) == (good_ref,)
     assert len(result.quarantined) == 1
+
+
+def test_chat_preferences_survive_other_writes_and_never_hold_a_file_path(
+    tmp_path,
+) -> None:
+    from tldw_chatbook.Research_Workspace.chat_models import ResearchRetrievalSettings
+    from tldw_chatbook.Research_Workspace.overlay_store import ResearchChatPreferences
+
+    store = ResearchPresentationOverlayStore(tmp_path / "research" / "overlay.json")
+    ref = local_ref()
+    used = ResearchChatPreferences(
+        "rag",
+        "llama_cpp",
+        "/Users/someone/models/small.gguf",
+        ResearchRetrievalSettings(mode="hybrid", top_k=9, threshold=0.25),
+    )
+    store.save(
+        ref, ResearchPanePreferences(), expected_revision=0, chat_preferences=used
+    )
+    store.save(
+        ref, ResearchPanePreferences(), expected_revision=1, chat_draft="A draft"
+    )
+    loaded = store.load(ref)
+    assert loaded.chat_preferences == used
+    assert (loaded.chat_preferences.provider, loaded.chat_preferences.model) == (
+        "llama_cpp",
+        "",
+    )
+    assert "small.gguf" not in store.path.read_text(encoding="utf-8")
+
+    payload = json.loads(store.path.read_text(encoding="utf-8"))
+    payload["records"][0]["chat_preferences"]["retrieval"] = None
+    write_payload(store.path, payload)
+    damaged = store.load_all()
+    assert not damaged.records and len(damaged.quarantined) == 1

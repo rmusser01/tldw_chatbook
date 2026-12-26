@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextvars import copy_context
 from dataclasses import dataclass, field
 
 from loguru import logger
@@ -60,6 +61,30 @@ class ResearchChatService:
 class StreamAnswer:
     status: ResearchTurnStatus
     text: str = field(repr=False)
+    failure: str = field(default="", repr=False)
+
+
+class ResearchChatStopped(Exception):
+    """The person pressed Stop before the provider was asked."""
+
+
+async def unless_stopped[T](operation: Awaitable[T], cancel: asyncio.Event) -> T:
+    """Await ``operation``, giving up as soon as the stop signal is set.
+
+    Raises:
+        ResearchChatStopped: If the signal came first.
+    """
+    work = asyncio.ensure_future(operation)
+    stop = asyncio.create_task(cancel.wait())
+    try:
+        await asyncio.wait((work, stop), return_when=asyncio.FIRST_COMPLETED)
+        if not work.done():
+            raise ResearchChatStopped
+        return work.result()
+    finally:
+        work.cancel()
+        stop.cancel()
+        await asyncio.gather(work, stop, return_exceptions=True)
 
 
 async def capture_selected_sources(
@@ -94,16 +119,28 @@ async def collect_answer(
     stream: AsyncIterator[object],
     on_chunk: Callable[[str], None],
     cancel: asyncio.Event,
+    describe: Callable[[Exception], str] = lambda _exc: "",
 ) -> StreamAnswer:
-    """Collect visible text, racing the stop signal even during a stalled read."""
+    """Collect visible text, racing the stop signal even during a stalled read.
+
+    ``describe`` turns a stream error into the safe ``failure`` text of the answer.
+    """
     pieces = []
     total_bytes = 0
+    failure = ""
     status: ResearchTurnStatus = "complete"
     stop_task = asyncio.create_task(cancel.wait())
-    next_item: asyncio.Future | None = None
+    next_item: asyncio.Task | None = None
+    # Provider streams hold a context variable from their first chunk to their last,
+    # and can only release it in the context that set it.
+    context = copy_context()
+
+    async def read_next() -> object:
+        return await anext(stream)
+
     try:
         while not cancel.is_set():
-            next_item = asyncio.ensure_future(anext(stream))
+            next_item = asyncio.create_task(read_next(), context=context)
             await asyncio.wait(
                 (next_item, stop_task), return_when=asyncio.FIRST_COMPLETED
             )
@@ -117,15 +154,19 @@ async def collect_answer(
                 continue
             total_bytes += len(item.encode("utf-8"))
             if total_bytes > MAX_ANSWER_BYTES:
-                raise ValueError("Research answer exceeds the response limit")
+                status = "failed"
+                failure = "The answer exceeded the response limit."
+                break
             pieces.append(item)
             on_chunk(item)
         if cancel.is_set():
             status = "cancelled"
         elif not pieces:
             status = "failed"
+            failure = failure or "The provider returned no text."
     except Exception as exc:
         status = "failed"
+        failure = describe(exc)
         logger.warning(
             "Research answer stream failed (error_type={})", type(exc).__name__
         )
@@ -138,5 +179,5 @@ async def collect_answer(
         await asyncio.gather(stop_task, return_exceptions=True)
         close = getattr(stream, "aclose", None)
         if callable(close):
-            await close()
-    return StreamAnswer(status, "".join(pieces))
+            await asyncio.create_task(close(), context=context)
+    return StreamAnswer(status, "".join(pieces), failure)

@@ -715,7 +715,7 @@ class ResearchWorkspacePort(Protocol):
     ) -> ResearchChatSession: ...
 
     async def load_chat_messages(
-        self, ref: QualifiedWorkspaceRef, conversation_id: str
+        self, ref: QualifiedWorkspaceRef, conversation_id: str, *, skip: int = 0
     ) -> tuple[Mapping[str, object], ...]: ...
 
     async def resolve_chat_route(

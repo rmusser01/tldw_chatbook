@@ -23,6 +23,12 @@ from tldw_chatbook.tldw_api.chat_completion_schemas import (
     ResearchChatRagSettings,
     ResearchChatRagSource,
 )
+from tldw_chatbook.tldw_api.exceptions import (
+    APIConnectionError,
+    APIRequestError,
+    APIResponseError,
+    AuthenticationError,
+)
 
 from .chat_models import (
     MAX_CHAT_APPEND_RECEIPTS,
@@ -31,6 +37,7 @@ from .chat_models import (
     ResearchChatMode,
     ResearchChatSession,
     ResearchChatSessionRequest,
+    ResearchChatStaleError,
     ResearchChatTurnOutcome,
     ResearchChatTurnRequest,
     ResearchCitationRef,
@@ -38,7 +45,7 @@ from .chat_models import (
     validate_chat_draft,
     validate_chat_id,
 )
-from .chat_service import collect_answer
+from .chat_service import ResearchChatStopped, collect_answer, unless_stopped
 from .contracts import (
     BoundedPageResult,
     ProcessingRoute,
@@ -54,6 +61,8 @@ if TYPE_CHECKING:
 
 _EXCERPT_CHARS = 12_000
 _HISTORY_CHARS = 64_000
+#: ``ResearchChatRagSearch.query`` accepts no more than this.
+MAX_SERVER_QUERY_CHARS = 20_000
 _STAGES = {"pending": 0, "user_committed": 1, "assistant_committed": 2, "complete": 3}
 ReadSources = Callable[
     [QualifiedWorkspaceRef], Awaitable[tuple[ResearchSourceVersionRef, ...]]
@@ -145,7 +154,7 @@ class ServerResearchChat:
         )
         return self._session(ref, row)
 
-    async def _read_messages(self, service, ref, conversation_id, limit):
+    async def _read_messages(self, service, ref, conversation_id, limit, skip=0):
         row = await service.get_conversation(
             conversation_id, scope_type="workspace", workspace_id=ref.workspace_id
         )
@@ -153,6 +162,11 @@ class ServerResearchChat:
         if session.conversation_id != conversation_id:
             raise ValueError("Server returned a different conversation")
         count = row.get("message_count")
+        if skip:
+            count = count - skip if type(count) is int else 0
+            if count <= 0:
+                return ()
+            limit = min(limit, count)
         offset = max(0, count - limit) if type(count) is int else 0
         rows = await service.get_messages_with_context(
             conversation_id,
@@ -169,10 +183,16 @@ class ServerResearchChat:
         return tuple(rows)
 
     async def load_messages(
-        self, ref: QualifiedWorkspaceRef, conversation_id: str, *, limit: int = 100
+        self,
+        ref: QualifiedWorkspaceRef,
+        conversation_id: str,
+        *,
+        limit: int = 100,
+        skip: int = 0,
     ):
+        """Read the latest messages in order, leaving out the newest ``skip``."""
         _, service = self._connection(ref)
-        return await self._read_messages(service, ref, conversation_id, limit)
+        return await self._read_messages(service, ref, conversation_id, limit, skip)
 
     async def _check_selected_message(self, ref, conversation_id, selected):
         client, service = self._connection(ref)
@@ -276,11 +296,13 @@ class ServerResearchChat:
         ref = request.workspace
         client, service = self._connection(ref)
         route = request.processing_route
-        if self._route(client, route.provider, route.model) != route:
-            raise ValueError(
-                "Server processing route changed. Review it before sending"
-            )
         pending_key = (ref, request.turn_id)
+        if self._route(client, route.provider, route.model) != route:
+            # An answer waiting to be saved still needs its original turn.
+            changed = (
+                ValueError if pending_key in self._pending else ResearchChatStaleError
+            )
+            raise changed("Server processing route changed. Review it before sending")
         overlay = await asyncio.to_thread(self.overlay.load, ref)
         if request.retry_user_message_id and not (
             overlay
@@ -356,18 +378,32 @@ class ServerResearchChat:
         }
         mode = _server_mode(request.effective_retrieval)
         if sources:
-            await _check_sources(ref, sources, read_sources)
-            result = await client.search_research_chat(
-                ResearchChatRagSearch(
-                    query=request.user_text,
-                    workspace_id=ref.workspace_id,
-                    include_media_ids=tuple(int(media_id) for media_id in sources),
-                    search_mode=mode,
-                    top_k=request.retrieval.top_k,
-                    min_score=request.retrieval.threshold or 0,
-                    enable_reranking=request.retrieval.rerank,
+            if len(request.user_text) > MAX_SERVER_QUERY_CHARS:
+                raise ValueError(
+                    f"The Server searches sources with at most {MAX_SERVER_QUERY_CHARS:,} "
+                    f"characters, and this question has {len(request.user_text):,}. "
+                    "Shorten it, or turn Sources off."
                 )
-            )
+            await _check_sources(ref, sources, read_sources)
+            try:
+                result = await unless_stopped(
+                    client.search_research_chat(
+                        ResearchChatRagSearch(
+                            query=request.user_text,
+                            workspace_id=ref.workspace_id,
+                            include_media_ids=tuple(int(item) for item in sources),
+                            search_mode=mode,
+                            top_k=request.retrieval.top_k,
+                            min_score=request.retrieval.threshold or 0,
+                            enable_reranking=request.retrieval.rerank,
+                        )
+                    ),
+                    cancel,
+                )
+            except ResearchChatStopped:
+                return ResearchChatTurnOutcome.from_request(
+                    request, status="cancelled", retrieved=False
+                )
             documents = _read_documents(result, sources, request.retrieval.top_k)
             await _check_sources(ref, sources, read_sources)
         retrieved = bool(documents)
@@ -429,16 +465,22 @@ class ServerResearchChat:
             client.stream_chat_completion(completion, workspace_id=ref.workspace_id),
             on_chunk,
             cancel,
+            _stream_failure,
         )
         references = tuple(
-            ResearchCitationRef(item.id, sources[item.media_id])
+            ResearchCitationRef(
+                item.id, sources[item.media_id], item.marker, item.title
+            )
             for item in citations
             if item.marker in answer.text
         )
-        outcome = ResearchChatTurnOutcome.from_request(
-            request, status=answer.status, retrieved=retrieved, citations=references
+        outcome = replace(
+            ResearchChatTurnOutcome.from_request(
+                request, status=answer.status, retrieved=retrieved, citations=references
+            ),
+            notice=answer.failure,
         )
-        if answer.status == "failed" or not answer.text.strip():
+        if not answer.text.strip():
             return outcome
 
         context = ResearchChatRagContext(
@@ -648,7 +690,24 @@ def _server_mode(mode: RetrievalMode | None):
 async def _check_sources(ref, sources, read_sources):
     current = await read_sources(ref)
     if any(source not in current for source in sources.values()):
-        raise ValueError("Selected Server sources changed. Review and retry")
+        raise ResearchChatStaleError(
+            "Selected Server sources changed. Review and retry"
+        )
+
+
+def _stream_failure(exc: Exception) -> str:
+    """Name the kind of Server failure, without repeating its own text."""
+    if isinstance(exc, AuthenticationError):
+        return "The Server rejected your sign-in. Sign in again."
+    if isinstance(exc, (APIConnectionError, OSError)):
+        return "The Server connection was lost."
+    if isinstance(exc, APIRequestError):
+        return "The Server refused the request. Check the provider and model."
+    if isinstance(exc, APIResponseError):
+        if exc.status_code == 429:
+            return "The Server is limiting requests. Wait before trying again."
+        return f"The Server reported error {exc.status_code}. Check the provider and model."
+    return "The Server connection ended unexpectedly."
 
 
 def _read_documents(result, sources, top_k):
