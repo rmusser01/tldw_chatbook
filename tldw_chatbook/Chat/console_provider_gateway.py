@@ -10,6 +10,7 @@ import functools
 import hashlib
 import inspect
 import json
+import logging
 import math
 import os
 import sys as _copy_source_sys
@@ -192,6 +193,7 @@ from tldw_chatbook.LLM_Calls.zai import ZAIFinishPolicy
 from tldw_chatbook.config import ProviderSettingsError
 from tldw_chatbook.provider_registry import ENGINE_RECORDS, RECORDS_BY_KEY
 from tldw_chatbook.Utils.egress import capture_rate_limits_for
+from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 from tldw_chatbook.Utils.sensitive_llm_logging import (
     is_sensitive_llm_request,
     native_rule_transport_timeout,
@@ -7525,6 +7527,11 @@ class ConsoleProviderGateway:
                 if not local:
                     self._note_provider_failure(
                         signals, resolution.provider, exc, api_key=resolution.api_key
+                    )
+                if not stop_event.is_set():  # a Stop closes the response mid-read
+                    # The queue drops the original error; a retry may still answer.
+                    persist_failure(
+                        "console", "provider_call_failed", exc, level=logging.WARNING
                     )
                 enqueue(
                     _QueueItem.error(

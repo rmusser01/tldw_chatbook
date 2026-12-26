@@ -1,9 +1,9 @@
 """Strict admission boundary for metadata written to persistent diagnostics.
 
-Chatbook's normal UI and terminal diagnostics may remain descriptive. The
-persistent application sink is different: records originating in Chatbook code
-must be emitted through :func:`log_persistent_metadata`, which accepts a small
-schema and serializes values without arbitrary ``repr`` or exception text.
+Chatbook's ordinary log lines may be descriptive, and since 2026-09-08 the log
+file holds them too, with credentials and PII masked. A record written through
+:func:`log_persistent_metadata` promises more: it accepts a small schema and
+serializes values without arbitrary ``repr`` or exception text.
 """
 
 from __future__ import annotations
@@ -294,8 +294,8 @@ def persist_event(
     could write `logger.bind(_tldw_metadata_only_record=True).info(secret)` and
     bypass this module's schema entirely.
 
-    Since the rest of the codebase uses `from loguru import logger`, reaching for
-    the usual idiom at a persist site would silently write nothing. This wrapper
+    The rest of the codebase uses `from loguru import logger`, and a record sent
+    that way loses the marker and with it this module's schema. This wrapper
     exists so no call site has to know that.
 
     The logger is namespaced `tldw_chatbook.diagnostics.*` rather than the
@@ -347,6 +347,51 @@ def persist_event(
     )
 
 
+def persist_failure(
+    component: str,
+    event: str,
+    error: BaseException | None,
+    *,
+    level: int = logging.ERROR,
+) -> None:
+    """Record why something failed: each error's type and place, never its text.
+
+    An error's message can quote a conversation or hold a path, so none is
+    read. An error raised while handling another hides the real cause, so up
+    to three errors behind the caught one get a record each, after its own.
+
+    Args:
+        component: As for :func:`persist_event`.
+        event: Event name every record carries.
+        error: The caught exception.
+        level: Standard ``logging`` level. Pass ``logging.WARNING`` for a
+            refusal the product makes on purpose.
+    """
+    for _ in range(4):
+        if error is None:
+            return
+        frames = []
+        trace = error.__traceback__
+        while trace is not None:
+            code = trace.tb_frame.f_code
+            module = str(trace.tb_frame.f_globals.get("__name__", ""))
+            frames.append((module, code.co_name, trace.tb_lineno))
+            trace = trace.tb_next
+        fields: dict[str, Any] = {}
+        if frames:
+            own = [f for f in frames if f[0].startswith("tldw_chatbook.")]
+            for prefix, frame in (("raise", frames[-1]), ("site", (own or frames)[-1])):
+                for part, value in zip(
+                    ("module", "function", "line"), frame, strict=True
+                ):
+                    fields[f"{prefix}_{part}"] = value
+        # A private class's leading underscore is not a token start.
+        name = type(error).__name__.lstrip("_")
+        persist_event(component, event, level=level, exception_type=name, **fields)
+        cause = error.__cause__
+        error = cause if cause is not None else error.__context__
+
+
 class PersistentDiagnosticFilter(logging.Filter):
     """Admit only metadata-only Chatbook records to a persistent handler."""
 
@@ -363,5 +408,6 @@ __all__ = [
     "PersistentDiagnosticFilter",
     "log_persistent_metadata",
     "persist_event",
+    "persist_failure",
     "safe_metadata_token",
 ]

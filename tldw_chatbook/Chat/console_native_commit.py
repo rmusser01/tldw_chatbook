@@ -5,11 +5,14 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import logging
 import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from tldw_chatbook.Utils.persistent_diagnostics import persist_event, persist_failure
 
 if TYPE_CHECKING:
     from .console_chat_controller import (
@@ -1539,6 +1542,18 @@ def _store_settle_dispatch_recovery(
 ) -> bool:
     """Settle dispatch state while holding its generation owner."""
     from . import console_chat_store as _source_store
+
+    def refused(status: str) -> bool:
+        """Log which check refused the settlement, and refuse it."""
+        persist_event(
+            "console",
+            "reply_settlement_refused",
+            level=logging.WARNING,
+            operation=terminal_state,
+            status=status,
+        )
+        return False
+
     with self._preparation_lock:
         current = self._dispatch_recoveries_by_session.get(session_id)
         if (
@@ -1547,7 +1562,7 @@ def _store_settle_dispatch_recovery(
             or current.assistant_message_id != assistant_message_id
             or current.checkpoint is None
         ):
-            return False
+            return refused("not_claimed")
         checkpoint = current.checkpoint
         ephemeral = current.kind in {
             _source_store.ConsoleDispatchRecoveryKind.EPHEMERAL_ACCEPTED,
@@ -1568,7 +1583,7 @@ def _store_settle_dispatch_recovery(
         and terminal_state in {"complete", "failed"}
         and message is None
     ):
-        return False
+        return refused("message_missing")
     if (
         not ephemeral
         and terminal_state in {"complete", "failed"}
@@ -1614,7 +1629,7 @@ def _store_settle_dispatch_recovery(
                     message,
                     receipt_metadata_before,
                 )
-            return False
+            return refused("repository_missing")
         try:
             if _native_binding is not None and (
                 _native_binding.store is not self
@@ -1649,7 +1664,7 @@ def _store_settle_dispatch_recovery(
                     contributions=tuple(contributions),
                 )
             )
-        except Exception:
+        except Exception as error:
             # TASK-32801.3: this is the terminal-settlement write. The
             # rollback below is correct and the caller's retry queue picks
             # the turn up again, but the failure itself left no trace
@@ -1668,6 +1683,7 @@ def _store_settle_dispatch_recovery(
                     message,
                     receipt_metadata_before,
                 )
+            persist_failure("console", "reply_settlement_failed", error)
             return False
         if result.status is not _source_store.ConsoleDispatchResultStatus.COMMITTED:
             if message is not None and receipt_metadata_before is not None:
@@ -1675,7 +1691,7 @@ def _store_settle_dispatch_recovery(
                     message,
                     receipt_metadata_before,
                 )
-            return False
+            return refused(result.status.value)
         committed_message_version = result.committed_message_version
         if message is not None and terminal_receipt_id is not None:
             self._commit_terminal_receipt(message.id)
