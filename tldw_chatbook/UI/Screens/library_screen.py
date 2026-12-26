@@ -10626,12 +10626,17 @@ class LibraryScreen(BaseAppScreen):
         if (
             self._library_selected_row_id == LIBRARY_ROW_BROWSE_NOTES
             and focused not in (None, self._library_input_focus)
-            and focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+            and (
+                focused.has_class(LIBRARY_ADAPTIVE_READER_GRIP_CLASS)
+                or empty_target == "#library-notes-new"
+            )
         ):
             # TASK-41129 review: a Notes repaint that removed the focused
             # control left Textual's reset on a pane grip (one no click or Tab
             # chose: r11n4). Clear it, so that reset's queued focus event is
-            # stale rather than a user move that revokes this arm.
+            # stale rather than a user move that revokes this arm. An exit to
+            # New clears any such control: the reset can also pick a rail
+            # button, and the restore before it the filter (TASK-49587).
             self.set_focus(None)
         # Same reason PR #1410's review stopped the settle timer below: a
         # retry tick left over from the PREVIOUS arm carries that arm's

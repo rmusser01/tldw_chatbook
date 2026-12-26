@@ -34931,8 +34931,17 @@ async def test_media_to_notes_switch_never_leaves_focus_on_a_hidden_media_row(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("timing", ["inside-window", "past-window"])
-@pytest.mark.parametrize("flow", ["create", "add-from-files"])
+@pytest.mark.parametrize(
+    ("flow", "timing"),
+    [
+        ("create", "inside-window"),
+        ("create", "past-window"),
+        ("add-from-files", "inside-window"),
+        ("add-from-files", "past-window"),
+        ("add-from-files", "page-changed"),
+        ("add-from-files", "filter-restored"),
+    ],
+)
 async def test_an_exit_while_the_notes_list_reloads_never_parks_on_a_grip(
     flow, timing, monkeypatch
 ) -> None:
@@ -34945,6 +34954,11 @@ async def test_an_exit_while_the_notes_list_reloads_never_parks_on_a_grip(
     repaint put it in the filter, with notes on the way. Now the grip is
     cleared while the entry waits, the rows take focus when they arrive,
     and past the window the exit's empty-list target, New, does.
+
+    TASK-49587: past the window, focus could still end elsewhere. A change of
+    the Add from files page parked it, and the exit's own repaint moved it on
+    to a rail section button. Or the exit's restore fell back to the filter
+    right before the landing, as it did live.
     """
     from tldw_chatbook.Widgets.Library import LIBRARY_ADAPTIVE_READER_GRIP_CLASS
 
@@ -34986,9 +35000,26 @@ async def test_an_exit_while_the_notes_list_reloads_never_parks_on_a_grip(
         await pilot.pause(0.3)
         hold["on"] = True
         screen._request_library_notes_tree_initial_load()
-        if timing == "past-window":
+        if timing != "inside-window":
             monkeypatch.setattr(
                 library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 1.0
+            )
+        if timing == "page-changed":
+            page = screen.query_one("#library-notes-lasting-add-canvas")
+            screen._publish_library_notes_lasting_sync_snapshot(
+                dataclasses.replace(page.snapshot, status_line="Changed.")
+            )
+            await pilot.pause(0.3)
+        if timing == "filter-restored":
+            owner = screen._notes_controller
+            land = owner._land_on_library_notes_page
+
+            def restored_then_land() -> None:
+                screen.set_focus(screen.query_one("#library-notes-filter"))
+                land()
+
+            monkeypatch.setattr(
+                owner, "_land_on_library_notes_page", restored_then_land
             )
         await pilot.press("escape")
 
