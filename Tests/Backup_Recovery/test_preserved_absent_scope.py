@@ -306,12 +306,10 @@ from tldw_chatbook.Backup_Recovery.capture_service import preview_capture
 _populate_required_dependencies(preview_capture((Path(os.environ['TLDW_CONFIG_PATH']),), options={'allow_partial': True}))
 if SEEDED:
     import tomllib
-    from Tests.agent_runs_owner import owned_agent_runs_db
     from Tests.Backup_Recovery.mobile_consolidation_fixture import seed_legacy_mobile
-    from tldw_chatbook.Backup_Recovery.profile_paths import canonical_console_paths, legacy_mobile_dir
+    from tldw_chatbook.Backup_Recovery.profile_paths import legacy_mobile_dir
     config = tomllib.loads(Path(os.environ['TLDW_CONFIG_PATH']).read_text())
     seed_legacy_mobile(legacy_mobile_dir(config))
-    owned_agent_runs_db(canonical_console_paths(config)[2]).close()
 """
 result = subprocess.run([sys.executable, '-c', producer], capture_output=True, text=True)
 assert result.returncode == 0, result.stderr[-4000:]

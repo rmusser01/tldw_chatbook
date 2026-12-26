@@ -502,7 +502,8 @@ def test_full_discovered_legacy_mobile_rows_are_rediscovered(
         if change == "none":
             check(plan, final, selector)
         else:
-            # The first store in the narrowed plan, or the first group's owner.
+            # `moved`: the first store in the narrowed plan; `store_changed`: the
+            # group of runs.db.
             group = "conversations" if change == "moved" else "workspaces"
             with pytest.raises(
                 ValueError, match=f"^preserved_group_path_changed:{group}$"

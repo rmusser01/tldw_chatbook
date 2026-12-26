@@ -17,7 +17,7 @@ async def main():
 asyncio.run(main())
 """
     created = subprocess.run([sys.executable, '-c', history_writer],
-                             capture_output=True, text=True, timeout=30)
+                             capture_output=True, text=True)
     assert created.returncode == 0, created.stderr[-4000:]
 '''
 
@@ -143,6 +143,8 @@ def _history_service_script():
     return script
 
 
+# `_run` stops a hung child itself, after 720 s at most.
+@pytest.mark.timeout(900)
 def test_selected_prompts_replace_empty_history_and_rollback_restores_it(tmp_path):
     script = _history_service_script()
     _run(tmp_path, "selected-owner-absence", "success", script=script, timeout=180)

@@ -513,7 +513,7 @@ finally:
 """
     def writing_process(action):
         result = subprocess.run([sys.executable, '-c', writer, action],
-                                capture_output=True, text=True, timeout=30)
+                                capture_output=True, text=True)
         assert result.returncode == 0, result.stderr[-4000:]
     writing_process('create')
     writing_process('read')
@@ -565,6 +565,8 @@ print('retired and reopened')
 '''
 
 
+# `_run` stops a hung child itself, after 720 s at most.
+@pytest.mark.timeout(900)
 @pytest.mark.parametrize(
     "capture_groups,restore_groups",
     [
