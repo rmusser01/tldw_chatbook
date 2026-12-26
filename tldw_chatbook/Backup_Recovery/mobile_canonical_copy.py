@@ -15,7 +15,7 @@ from .journal import (
     _MobileCaptureVerified,
     _MobilePrepared,
 )
-from .mobile_preview_budget import path_cost
+from .mobile_preview_budget import parents_cost, path_cost
 from .storage_admission import _CaptureFileDescriptors
 
 
@@ -370,7 +370,7 @@ def _preview_canonical(
             record.relative_path,
         ):
             raise ValueError("mobile_canonical_current_mapping_required")
-        budget.reserve(path_cost(item.path, copies=len(item.path.parts) + 8))
+        budget.reserve(path_cost(item.path, copies=8) + parents_cost(item.path))
         budget.value(record.relative_path, text_copies=8)
         path = item.path
         for _ in Path(record.relative_path).parts:

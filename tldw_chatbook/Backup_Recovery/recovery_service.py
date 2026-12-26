@@ -179,7 +179,7 @@ def owner_label(owner: str) -> str:
 
 
 _ISSUE_MESSAGES = {
-    "mobile_materialization_limit": "This operation reached its bounded inspection limit. Keep the source and recovery files. If recovery is pending, review its status and explicitly choose the available recovery action; otherwise review the selected profile before starting a new operation.",
+    "mobile_materialization_limit": "This operation reached its bounded inspection limit, usually because the profile has a lot of saved items or its folder path is very long. Keep the source and recovery files. If recovery is pending, review its status and explicitly choose the available recovery action; otherwise review the selected profile before starting a new operation.",
     "invalid_backup_groups": "Choose at least one available data group, with each group selected once, then review again.",
     "data_group_destination_missing": "Choose destinations for every saved part of the selected data groups, then review again.",
     "archive_group_unavailable": "Choose data groups present in this backup, or inspect another backup containing the groups you need.",

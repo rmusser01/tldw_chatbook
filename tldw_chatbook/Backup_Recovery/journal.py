@@ -2663,7 +2663,12 @@ class Journal:
                 raise ValueError("mobile_native_budget_changed")
             frame.verify()
             return frame.records
-        return self._parse_records(parent, _budget=_budget, _custody=_custody)
+        if _budget is None:
+            return self._parse_records(parent, _custody=_custody)
+        # Callers re-read a journal to prove it unchanged. One read's price
+        # covers the earlier and the current record list held together.
+        with _budget.reusing(("journal", self._identity)):
+            return self._parse_records(parent, _budget=_budget, _custody=_custody)
 
     def _parse_records(self, parent: int, *, _budget=None, _custody=None):
         """Read current records under the ordinary lock or the native held custody."""

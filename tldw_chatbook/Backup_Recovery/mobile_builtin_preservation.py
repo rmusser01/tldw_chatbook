@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from .mobile_preview_budget import path_cost
+from .mobile_preview_budget import parents_cost, path_cost
 
 _OWNER = "persona.visual_identity_builtin"
 
@@ -222,7 +222,7 @@ def _member_observation(item, record, budget, custody, cancel, read_buffer):
     # Fixed stat/Object fields, path/parent traversal and metadata-only directory
     # serialization. Native stat integer widths are bounded; no file text enters
     # the directory hash and the path is excluded from its JSON payload.
-    budget.reserve(16384 + path_cost(item.path, copies=16 + len(item.path.parts)))
+    budget.reserve(16384 + path_cost(item.path, copies=16) + parents_cost(item.path))
     info = os.stat(item.path, follow_symlinks=False)
     directory = item.status == "included_directory"
     if (
@@ -523,7 +523,9 @@ def _mobile_bound_sources(
         ):
             raise ValueError("local_snapshot_builtin_scope_unverified")
         if item.status == "included":
-            budget.reserve(1024 + path_cost(item.path, copies=3 + len(item.path.parts)))
+            budget.reserve(
+                1024 + path_cost(item.path, copies=3) + parents_cost(item.path)
+            )
             path = item.path.resolve(strict=True)
             info = path.stat()
             files.append((path, info.st_dev, info.st_ino))
@@ -551,7 +553,7 @@ def _mobile_bound_sources(
             raise ValueError("local_snapshot_builtin_scope_unverified")
         covered = False
         for row in profiles:
-            budget.reserve(path_cost(item.path, copies=len(item.path.parts) + 2))
+            budget.reserve(path_cost(item.path, copies=2) + parents_cost(item.path))
             budget.container(len(row["roots"]))
             for raw in row["roots"]:
                 budget.reserve(512 + 32 * len(raw))
@@ -581,7 +583,9 @@ def _mobile_bound_sources(
         if not covered:
             raise ValueError("local_snapshot_builtin_scope_unverified")
         if item.status == "included":
-            budget.reserve(1024 + path_cost(item.path, copies=3 + len(item.path.parts)))
+            budget.reserve(
+                1024 + path_cost(item.path, copies=3) + parents_cost(item.path)
+            )
             path = item.path.resolve(strict=True)
             info = path.stat()
             files.append((path, info.st_dev, info.st_ino))
@@ -987,6 +991,8 @@ def _mobile_safety_members(
                     raise ValueError("mobile_safety_source_binding_unverified")
                 budget.container(len(plan.restore) + len(plan.retire))
                 writes = (*plan.restore, *plan.retire)
+                # Each comparison below resolves this same root and drops it.
+                _price_paths((root,), budget)
                 budget.container()
                 seen_writes = set()
                 for _, path in writes:
@@ -994,10 +1000,10 @@ def _mobile_safety_members(
                     budget.reserve(path_cost(path))
                     if path in seen_writes:
                         continue
-                    budget.container(len(seen_writes) + 1)
+                    budget.container(1)
                     seen_writes.add(path)
                     budget.reserve(512)
-                    _price_paths((root, path), budget)
+                    _price_paths((path,), budget)
                     if bootstrap._overlap(root, path):
                         raise ValueError("mobile_safety_source_not_preserved")
                 # Select current held native directory geometry, never a namespace
