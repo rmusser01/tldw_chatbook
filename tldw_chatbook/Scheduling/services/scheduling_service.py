@@ -609,7 +609,10 @@ class SchedulingService:
             (``None`` last).
         """
         reminder_owner_id = self.owner_id if owner_id is ... else owner_id
-        rows = self.db.list_reminder_tasks(owner_id=reminder_owner_id)
+        # Off the event loop: opening the database can take seconds (TASK-49037).
+        rows = await asyncio.to_thread(
+            self.db.list_reminder_tasks, owner_id=reminder_owner_id
+        )
         tasks: list[ReminderTask | ScheduledTask] = [
             self._row_to_reminder(row) for row in rows
         ]

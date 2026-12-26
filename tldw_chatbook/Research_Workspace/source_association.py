@@ -569,8 +569,10 @@ class ResearchSourceAssociationScheduler:
     ) -> None:
         """Restore bounded association work before bounded readiness work."""
 
-        await self.resume_incomplete(limit=association_limit)
-        await self.resume_readiness_incomplete(limit=readiness_limit)
+        try:
+            await self.resume_incomplete(limit=association_limit)
+        finally:  # a slow open in one stage must not cost the other its turn
+            await self.resume_readiness_incomplete(limit=readiness_limit)
 
 
 def _server_source_id(idempotency_key: str, media_id: str) -> str:

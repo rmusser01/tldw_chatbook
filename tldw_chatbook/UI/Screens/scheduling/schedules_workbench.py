@@ -49,6 +49,7 @@ from ....Scheduling.events import (
     ViewDefinitionAuditRequested,
     ViewDefinitionResultsRequested,
 )
+from ....DB.private_sqlite_process import HelperTimeoutError
 from ....Scheduling.models import ReminderTask, ScheduledTask
 from ....Scheduling.services.server_client import (
     ServerClientError,
@@ -144,6 +145,12 @@ NEXT_RUN_REFRESH_SECONDS = 60.0
 #: independent cadence. Also paused while the screen is not current
 #: (same rule, TASK-23022).
 SCHEDULER_LIVENESS_REFRESH_SECONDS = 5.0
+
+#: TASK-49037: a private database can open too slowly on a busy machine. The
+#: status strip's read and the queue load each try again this many times,
+#: this far apart.
+STATUS_READ_RETRIES = 3
+STATUS_READ_RETRY_SECONDS = 5.0
 
 #: Defensive cap for the server definitions' follow-the-pages load -- the
 #: loop exists so the tail of a large definition list is never silently
@@ -541,6 +548,16 @@ class SchedulesWorkbench(BaseAppScreen):
         self._results_pull_debounce_timer: Timer | None = None
         self._results_pull_running = False
         self._results_pull_rerun_requested = False
+        #: The status strip's last read (`_load_status_strip`): whose sync
+        #: state it is, single-flight flags, and failures in a row.
+        self._sync_state: dict[str, Any] = {}
+        self._sync_state_owner: str | None = None
+        self._status_read_running = False
+        self._status_read_again = False
+        self._status_read_failed = False
+        self._status_read_failures = 0
+        self._status_retry_timer: Timer | None = None
+        self._queue_load_retries = 0
         self._notification_cancel_event: asyncio.Event | None = None
 
     def apply_navigation_context(self, context: Mapping[str, Any] | None) -> None:
@@ -830,8 +847,6 @@ class SchedulesWorkbench(BaseAppScreen):
         self._refresh_owner_select()
         self._refresh_server_reachability()
         self._settle_orphaned_transfers()
-        self._refresh_conflicts_badge()
-        self._refresh_results_badge()
         self._sync_chip_cycle_label()
         # redesign PR-2, Task 3: hidden until `load_tasks` finds unread
         # rows (mirrors `SyncStatusWidget`'s own Clear-button idiom of
@@ -1367,7 +1382,18 @@ class SchedulesWorkbench(BaseAppScreen):
             # first (never-succeeded) load, `_all_rows` is still its
             # `__init__` empty-list default, and that copy would assert
             # a last-good display that never existed.
-            if self._all_rows:
+            retry = (
+                isinstance(exc, HelperTimeoutError)
+                and self._queue_load_retries < STATUS_READ_RETRIES
+            )
+            self._queue_load_retries = self._queue_load_retries + 1 if retry else 0
+            if retry:
+                self.set_timer(STATUS_READ_RETRY_SECONDS, self._request_tasks_refresh)
+                message = (
+                    "Could not load tasks: the schedules database is slow to "
+                    "open. Trying again."
+                )
+            elif self._all_rows:
                 message = (
                     "Could not refresh tasks (showing the last-loaded "
                     "queue). Check the scheduling service and retry."
@@ -1376,10 +1402,12 @@ class SchedulesWorkbench(BaseAppScreen):
                 message = (
                     "Could not load tasks. Check the scheduling service and retry."
                 )
-            self.app_instance.notify(message, severity="error", markup=False)
+            if self._queue_load_retries < 2:  # one notice for a run of retries
+                self.app_instance.notify(message, severity="error", markup=False)
             await self._refresh_console_context()
             return
 
+        self._queue_load_retries = 0
         self._tasks = reminders
         # Marks must always refer to rows that still exist (task-23107
         # review F1): a task deleted or filtered out of existence must not
@@ -1413,6 +1441,10 @@ class SchedulesWorkbench(BaseAppScreen):
         """
         try:
             local_rows = await asyncio.to_thread(service.db.list_automation_definitions)
+        except HelperTimeoutError:
+            # `load_tasks` reports it and tries again; "no automations"
+            # would be a silent wrong answer (TASK-49037).
+            raise
         except Exception:
             # `owner_id`/"Queue list" context only (Qodo LOW) -- never
             # payload content.
@@ -2570,7 +2602,7 @@ class SchedulesWorkbench(BaseAppScreen):
     async def _push_conflicts_overlay(self) -> None:
         """Push a standalone `ConflictsTab` instance via `WorkbenchHostScreen`.
 
-        Pre-reads the same `get_conflicts` shape `_refresh_conflicts_badge`
+        Pre-reads the same `get_conflicts` shape `_load_status_strip`
         uses (no new query) and hands the result to the fresh instance as
         `initial_conflicts` so it paints immediately on mount -- a pushed
         instance has no external `.populate()` driver (task 5 retired the
@@ -2611,7 +2643,7 @@ class SchedulesWorkbench(BaseAppScreen):
             WorkbenchHostScreen(
                 _factory,
                 title="Conflicts",
-                dismissed=self._refresh_conflicts_badge,
+                dismissed=self._request_status_read,
                 route_message=self._route_conflicts_message,
             )
         )
@@ -4492,7 +4524,7 @@ class SchedulesWorkbench(BaseAppScreen):
         """Every unread result id across the FULL table, read straight
         from the DB -- not the pushed view's own listing, which is capped
         at `RESULTS_INBOX_LIMIT` (200) rows. The rail button's visibility
-        already sums the full-table unread count (`_refresh_results_badge`'s
+        already sums the full-table unread count (`_load_status_strip`'s
         `count_unread_results`); mark-all-read has to clear that same set
         or an unread row older than the loaded window survives while the
         button hides itself as if nothing were left (Qodo HIGH).
@@ -4667,6 +4699,105 @@ class SchedulesWorkbench(BaseAppScreen):
         )  # type: ignore[arg-type]
 
     def _refresh_owner_select(self) -> None:
+        """Repaint owner and sync status, then re-read them off the UI thread."""
+        self._paint_owner_and_sync_status()
+        self._request_status_read()
+
+    def _request_status_read(self) -> None:
+        """Read the sync state and both badge counts once, on a worker thread."""
+        if not self._controls_live() or self._service() is None:
+            return
+        if self._status_retry_timer is not None:
+            self._status_retry_timer.stop()  # this read replaces the retry
+            self._status_retry_timer = None
+        if self._status_read_running:
+            self._status_read_again = True
+            return
+        self._status_read_running = True
+        self.run_worker(
+            self._load_status_strip, group="schedules-status-read"
+        )  # type: ignore[arg-type]
+
+    async def _load_status_strip(self) -> None:
+        """Fill the sync status and the Conflicts and Results counts.
+
+        Conflicts are this owner's reminder conflicts (UX-063); unread results
+        span every owner. Each read opens the private database through a helper
+        process that a busy machine can start too slowly (TASK-49037). That
+        used to run on the UI thread and abort the mount; now the page says so
+        and tries again.
+        """
+        try:
+            while True:
+                self._status_read_again = False
+                service = self._service()
+                if service is None:
+                    return
+                owner_id = service.owner_id
+
+                def _read() -> tuple[dict[str, Any], int, int]:
+                    return (
+                        service.db.get_sync_state(owner_id) or {},
+                        len(
+                            service.db.get_conflicts(
+                                owner_id, primitive="reminder_task"
+                            )
+                        ),
+                        service.db.count_unread_results(owner_id=None),
+                    )
+
+                try:
+                    state, conflicts, unread = await asyncio.to_thread(_read)
+                except Exception:
+                    logger.exception(
+                        "Schedules status read failed (owner_id={owner_id})",
+                        owner_id=owner_id,
+                    )
+                    if not self._controls_live():
+                        return
+                    if self._status_read_again:
+                        continue
+                    self._status_read_did_fail()
+                    return
+                if not self._controls_live():
+                    return
+                if self._status_read_again:
+                    continue
+                self._status_read_failed = False
+                self._status_read_failures = 0
+                self._sync_state, self._sync_state_owner = state, owner_id
+                self._paint_status_counts(conflicts, unread)
+                self._paint_owner_and_sync_status()
+                return
+        finally:
+            self._status_read_running = False
+
+    def _paint_status_counts(self, conflicts: int, unread: int) -> None:
+        for name, count in (("Conflicts", conflicts), ("Results", unread)):
+            label = f"{name} ({count})" if count else name
+            self.query_one(f"#scheduling-{name.lower()}-badge", Button).label = label
+
+    def _status_read_did_fail(self) -> None:
+        """Say the strip could not be read, and try again a few times."""
+        self._status_read_failed = True
+        self._status_read_failures += 1
+        self._paint_owner_and_sync_status()
+        if self._status_read_failures > STATUS_READ_RETRIES:
+            self._status_read_failures = 0
+            message = (
+                "Still could not read the schedules database. "
+                "Reopen Schedules to try again."
+            )
+        else:
+            self._status_retry_timer = self.set_timer(
+                STATUS_READ_RETRY_SECONDS, self._request_status_read
+            )
+            if self._status_read_failures > 1:
+                return
+            message = "Could not read the schedules database. Trying again."
+        self.app_instance.notify(message, severity="error", markup=False)
+
+    def _paint_owner_and_sync_status(self) -> None:
         if not self._controls_live():
             return
         status = self.query_one("#scheduling-sync-status", SyncStatusWidget)
@@ -4679,7 +4810,9 @@ class SchedulesWorkbench(BaseAppScreen):
         active_server_id = self._active_server_id()
         server_available = self._server_available(service, active_server_id)
         status.set_owner_state(service.owner_id, active_server_id, server_available)
-        state = service.db.get_sync_state(service.owner_id) or {}
+        state = (
+            self._sync_state if self._sync_state_owner == service.owner_id else {}
+        )
         sync_errors = state.get("sync_errors") or []
         # A runtime-mode refusal is "sync not applicable", never a failure.
         # New refusals are no longer recorded (task-2722, SyncEngine), but
@@ -4696,7 +4829,9 @@ class SchedulesWorkbench(BaseAppScreen):
             last_push_at=state.get("last_push_at"),
             sync_errors=sync_errors,
         )
-        if sync_errors:
+        if self._status_read_failed:
+            self._sync_header_status("error", "Could not read sync status")
+        elif sync_errors:
             count = len(sync_errors)
             self._sync_header_status(
                 "error", f"{count} sync error{'s' if count != 1 else ''}"
@@ -4731,6 +4866,9 @@ class SchedulesWorkbench(BaseAppScreen):
                     self._sync_header_status("loading", "Checking sync status…")
             else:
                 self._sync_header_status("empty", "Server configured but not reachable")
+        elif self._sync_state_owner != service.owner_id:
+            # Not read yet: a stored sync error may still turn up.
+            self._sync_header_status("loading", "Checking sync status…")
         elif service.owner_id.startswith("server:"):
             self._sync_header_status("ready", "Synced with server")
         else:
@@ -5000,7 +5138,6 @@ class SchedulesWorkbench(BaseAppScreen):
         )
         self._refresh_owner_select()
         self._request_tasks_refresh(refresh_definitions=False)
-        self._refresh_conflicts_badge()
 
     @on(Button.Pressed, "#scheduling-clear-error")
     def _on_clear_sync_errors(self) -> None:
@@ -5046,8 +5183,6 @@ class SchedulesWorkbench(BaseAppScreen):
             )
         self._refresh_owner_select()
         self._request_tasks_refresh()
-        self._refresh_conflicts_badge()
-        self._refresh_results_badge()
 
     @on(SyncFailed)
     def _on_sync_failed(self, event: SyncFailed) -> None:
@@ -5069,8 +5204,6 @@ class SchedulesWorkbench(BaseAppScreen):
             )
         self._refresh_owner_select()
         self._request_tasks_refresh()
-        self._refresh_conflicts_badge()
-        self._refresh_results_badge()
 
     @on(ConflictsTab.ConflictResolved)
     def _on_conflict_resolved(self, event: ConflictsTab.ConflictResolved) -> None:
@@ -5082,55 +5215,7 @@ class SchedulesWorkbench(BaseAppScreen):
         `route_message` relay -- see `_route_conflicts_message`.
         """
         self._request_tasks_refresh(refresh_definitions=False)
-        self._refresh_conflicts_badge()
-
-    def _refresh_conflicts_badge(self) -> None:
-        """Re-count this owner's reminder sync conflicts onto the status
-        strip's badge (UX-063's count, plan ruling 4's home).
-
-        redesign PR-4 task 5: this used to ALSO populate the mounted
-        Conflicts tab and relabel its tab (`_set_tab_label`, deleted with
-        the `TabbedContent`). The conflicts view is pushed now
-        (`_push_conflicts_overlay`, task 1), pre-read at push time from
-        this same `get_conflicts` shape, so only the badge is left to
-        keep current -- and it is the affordance that opens the view.
-        """
-        service = self._service()
-        if service is None:
-            return
-        conflicts = service.db.get_conflicts(
-            service.owner_id, primitive="reminder_task"
-        )
-        label = f"Conflicts ({len(conflicts)})" if conflicts else "Conflicts"
-        try:
-            self.query_one("#scheduling-conflicts-badge", Button).label = label
-        except Exception:  # noqa: BLE001 - strip not mounted yet
-            pass
-
-    def _refresh_results_badge(self) -> None:
-        """Re-count unread results onto the rail's `Results` button
-        (schedules-handoff PR-6 task 3's badge, redesign PR-4 task 2's
-        home). Direct `service.db.*` calls (`count_unread_results` spans
-        every owner -- Task 1), no worker: a local DB-only read, same
-        cost class as `get_conflicts`. Called after Task 4's
-        notification-triggered pull and after every results mutation.
-
-        redesign PR-4 task 5: this used to also list `RESULTS_INBOX_LIMIT`
-        rows and populate the mounted Results tab. The pushed results view
-        (task 2) runs that listing itself, at push time and after each of
-        its own mutations, so the listing here had no consumer left -- the
-        count is all that is mirrored now, and it is one query instead of
-        four.
-        """
-        service = self._service()
-        if service is None:
-            return
-        unread = service.db.count_unread_results(owner_id=None)
-        label = f"Results ({unread})" if unread else "Results"
-        try:
-            self.query_one("#scheduling-results-badge", Button).label = label
-        except Exception:  # noqa: BLE001 - rail not mounted yet
-            pass
+        self._request_status_read()
 
     def _refresh_results_surfaces(self) -> None:
         """Every surface a results MUTATION moves: the rail's `Results`
@@ -5148,7 +5233,7 @@ class SchedulesWorkbench(BaseAppScreen):
         Called from the mutation paths only, never from the mount/reload
         paths that already run their own `_request_tasks_refresh`.
         """
-        self._refresh_results_badge()
+        self._request_status_read()
         self._request_tasks_refresh(refresh_definitions=False)
 
     def action_delete(self) -> None:
