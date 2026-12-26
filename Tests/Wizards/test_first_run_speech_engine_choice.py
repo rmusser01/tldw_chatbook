@@ -829,6 +829,11 @@ def test_the_cloud_choice_never_sends_a_retained_key_to_openai(tmp_path, monkeyp
         sent.append((url, dict(kwargs.get("headers") or {})))
         raise _Sent()
 
+    from tldw_chatbook.Utils import egress, tls_trust
+
+    monkeypatch.setattr(egress, "get_cli_setting", fresh.get_cli_setting)
+    monkeypatch.setattr(tls_trust, "get_cli_setting", fresh.get_cli_setting)
+    monkeypatch.setattr(egress, "_resolve", lambda _host: ["93.184.216.34"])
     monkeypatch.setattr(ts.requests, "post", _post)
     with pytest.raises(Exception):
         ts._LegacyTranscriptionBackend._transcribe_with_remote_whisper(
@@ -887,6 +892,11 @@ def test_the_cloud_choice_never_sends_a_gateway_key_to_openai(tmp_path, monkeypa
         sent.append(dict(kwargs.get("headers") or {}))
         raise _Sent()
 
+    from tldw_chatbook.Utils import egress, tls_trust
+
+    monkeypatch.setattr(egress, "get_cli_setting", fresh.get_cli_setting)
+    monkeypatch.setattr(tls_trust, "get_cli_setting", fresh.get_cli_setting)
+    monkeypatch.setattr(egress, "_resolve", lambda _host: ["93.184.216.34"])
     monkeypatch.setattr(ts.requests, "post", _post)
     with pytest.raises(ts.TranscriptionError):  # the service wraps _Sent
         ts._LegacyTranscriptionBackend._transcribe_with_remote_whisper(

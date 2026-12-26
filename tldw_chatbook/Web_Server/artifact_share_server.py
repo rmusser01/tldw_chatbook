@@ -20,6 +20,7 @@ import signal
 import threading
 import time
 import urllib.parse
+from collections import OrderedDict
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -39,6 +40,7 @@ from .artifact_share_manifest import (
 _AUTH_FAILURE_THRESHOLD = 10
 _AUTH_LOCKOUT_SECONDS = 30.0
 _VERIFIED_CACHE_LIMIT = 64
+_MAX_FAILURE_TRACKED_PEERS = 2048
 
 _BASE_HEADERS = {
     "X-Content-Type-Options": "nosniff",
@@ -113,7 +115,7 @@ class ArtifactShareServer:
         # Qodo #16: SHA-256 digests of verified (username, password) pairs,
         # never the plaintext pairs themselves.
         self._verified: set[str] = set()
-        self._failures: dict[str, tuple[int, float]] = {}
+        self._failures: OrderedDict[str, tuple[int, float]] = OrderedDict()
         # Qodo #10: bounds how many PBKDF2 verifications run concurrently in
         # the default executor (Semaphore binds its loop lazily on first
         # await, so constructing it here is safe without a running loop).
@@ -202,6 +204,17 @@ class ArtifactShareServer:
         count = failures + 1
         locked_until = now + _AUTH_LOCKOUT_SECONDS if count >= _AUTH_FAILURE_THRESHOLD else 0.0
         self._failures[peer] = (count, locked_until)
+        self._failures.move_to_end(peer)
+        if len(self._failures) > _MAX_FAILURE_TRACKED_PEERS:
+            expired = [
+                key
+                for key, (_cnt, until) in self._failures.items()
+                if until > 0.0 and until <= now
+            ]
+            for key in expired:
+                self._failures.pop(key, None)
+            while len(self._failures) > _MAX_FAILURE_TRACKED_PEERS:
+                self._failures.popitem(last=False)
         logger.warning(f"Artifact share auth failure from {peer} (attempt {count})")
         raise web.HTTPUnauthorized(
             headers={"WWW-Authenticate": 'Basic realm="tldw chatbook artifact share"'}

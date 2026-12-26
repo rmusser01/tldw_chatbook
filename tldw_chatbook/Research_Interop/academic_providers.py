@@ -24,6 +24,15 @@ import httpx
 from loguru import logger
 
 from tldw_chatbook.config import get_cli_setting, without_ciphertext
+from tldw_chatbook.Utils.egress import (
+    EgressBlockedError,
+    EgressFetchError,
+    GuardedResponse,
+    MAX_FETCH_BYTES_PAGE,
+    check_url_or_raise,
+    guarded_fetch_httpx,
+)
+from tldw_chatbook.Utils.tls_trust import build_httpx_client
 
 from .research_source_catalog import expand_source_selection
 
@@ -90,9 +99,31 @@ def _request_with_retries_json(
 ) -> Any:
     """JSON-body variant of the retry ladder (Figshare's POST search)."""
     last_failure: Exception | None = None
+    is_real_httpx = isinstance(client, httpx.Client)
     for attempt in range(max_retries + 1):
         try:
-            response = client.request(method, url, json=body, timeout=timeout)
+            if is_real_httpx:
+                check_url_or_raise(url)
+                with client.stream(
+                    method, url, json=body, timeout=timeout, follow_redirects=False
+                ) as raw_resp:
+                    collected = bytearray()
+                    for chunk in raw_resp.iter_bytes():
+                        collected += chunk
+                        if len(collected) > MAX_FETCH_BYTES_PAGE:
+                            raise EgressFetchError(
+                                f"response exceeds {MAX_FETCH_BYTES_PAGE} bytes",
+                                url=url,
+                            )
+                    response: Any = GuardedResponse(
+                        status_code=raw_resp.status_code,
+                        headers=raw_resp.headers,
+                        content=bytes(collected),
+                        final_url=str(raw_resp.url),
+                        _response=raw_resp,
+                    )
+            else:
+                response = client.request(method, url, json=body, timeout=timeout)
             status = int(getattr(response, "status_code", 0) or 0)
             if status in _RETRYABLE_STATUS:
                 last_failure = AcademicProviderError(f"http {status} from {url}")
@@ -103,6 +134,8 @@ def _request_with_retries_json(
             if status >= 400:
                 raise AcademicProviderError(f"http {status} from {url}")
             return response
+        except (EgressBlockedError, EgressFetchError) as exc:
+            raise AcademicProviderError(f"{url} blocked/failed: {exc}") from exc
         except httpx.TransportError as exc:
             last_failure = exc
             if attempt < max_retries:
@@ -131,15 +164,25 @@ def _request_with_retries(
     params: Mapping[str, Any] | None = None,
 ) -> Any:
     last_failure: Exception | None = None
+    is_real_httpx = isinstance(client, httpx.Client) and method.upper() == "GET"
     for attempt in range(max_retries + 1):
         try:
-            response = client.request(
-                method,
-                url,
-                headers=dict(headers or {}),
-                params=dict(params or {}),
-                timeout=timeout,
-            )
+            if is_real_httpx:
+                response: Any = guarded_fetch_httpx(
+                    url,
+                    client=client,
+                    max_bytes=MAX_FETCH_BYTES_PAGE,
+                    headers=dict(headers or {}),
+                    params=dict(params or {}),
+                )
+            else:
+                response = client.request(
+                    method,
+                    url,
+                    headers=dict(headers or {}),
+                    params=dict(params or {}),
+                    timeout=timeout,
+                )
             status = int(getattr(response, "status_code", 0) or 0)
             if status in _RETRYABLE_STATUS:
                 last_failure = AcademicProviderError(f"http {status} from {url}")
@@ -150,6 +193,8 @@ def _request_with_retries(
             if status >= 400:
                 raise AcademicProviderError(f"http {status} from {url}")
             return response
+        except (EgressBlockedError, EgressFetchError) as exc:
+            raise AcademicProviderError(f"{url} blocked/failed: {exc}") from exc
         except httpx.TransportError as exc:
             last_failure = exc
             if attempt < max_retries:
@@ -206,7 +251,7 @@ def search_arxiv(
     }
 
     owned_client = client is None
-    http = client or httpx.Client()
+    http = client or build_httpx_client(follow_redirects=False, timeout=timeout)
     try:
         response = _request_with_retries(
             http,
@@ -369,7 +414,7 @@ def search_semantic_scholar(
     headers = {"x-api-key": api_key} if api_key else {}
 
     owned_client = client is None
-    http = client or httpx.Client()
+    http = client or build_httpx_client(follow_redirects=False, timeout=timeout)
     try:
         response = _request_with_retries(
             http,
@@ -540,7 +585,7 @@ def search_openalex(
         )
         data = _json_or_error(response, "openalex")
     else:
-        with httpx.Client() as http:
+        with build_httpx_client(follow_redirects=False, timeout=timeout) as http:
             response = _request_with_retries(
                 http,
                 "GET",
@@ -622,7 +667,7 @@ def search_crossref(
         )
         data = _json_or_error(response, "crossref")
     else:
-        with httpx.Client() as http:
+        with build_httpx_client(follow_redirects=False, timeout=timeout) as http:
             response = _request_with_retries(
                 http,
                 "GET",
@@ -708,7 +753,7 @@ def search_zenodo(
         )
         data = _json_or_error(response, "zenodo")
     else:
-        with httpx.Client() as http:
+        with build_httpx_client(follow_redirects=False, timeout=timeout) as http:
             response = _request_with_retries(
                 http,
                 "GET",
@@ -792,7 +837,7 @@ def search_figshare(
         )
         data = _json_or_error(response, "figshare")
     else:
-        with httpx.Client() as http:
+        with build_httpx_client(follow_redirects=False, timeout=timeout) as http:
             response = _request_with_retries_json(
                 http,
                 "POST",
@@ -885,9 +930,9 @@ def search_osf(
         )
         data = _json_or_error(response, "osf")
     else:
-        # OSF intermittently 301s (first-hit redirects); httpx does not
-        # follow redirects by default, which yielded empty 301 bodies.
-        with httpx.Client(follow_redirects=True) as http:
+        # OSF intermittently 301s; guarded_fetch_httpx follows redirects
+        # manually with per-hop egress re-validation and a byte cap.
+        with build_httpx_client(follow_redirects=False, timeout=timeout) as http:
             response = _request_with_retries(
                 http,
                 "GET",
@@ -992,7 +1037,7 @@ def search_biorxiv(
         )
         data = _json_or_error(response, "biorxiv")
     else:
-        with httpx.Client() as http:
+        with build_httpx_client(follow_redirects=False, timeout=timeout) as http:
             response = _request_with_retries(
                 http, "GET", url, timeout=timeout, max_retries=max_retries
             )
@@ -1135,7 +1180,7 @@ def search_pubmed(
     if client is not None:
         idlist, total, result = _run(client)
     else:
-        with httpx.Client() as http:
+        with build_httpx_client(follow_redirects=False, timeout=timeout) as http:
             idlist, total, result = _run(http)
     if not idlist:
         return {

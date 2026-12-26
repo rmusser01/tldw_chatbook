@@ -150,8 +150,14 @@ def _exclusion_aware_context() -> SensitivePathContext:
     base = resolve_sensitive_context()
     try:
         extra = current_folder_binding_exclusions()
-    except Exception:  # exclusion lookup failure falls back to the base denylist
-        return base
+    except Exception as exc:
+        logger.error(
+            "Failed to load folder binding exclusions; failing closed (error_type={})",
+            type(exc).__name__,
+        )
+        raise RuntimeError(
+            "Could not verify workspace exclusions; refusing file operation"
+        ) from exc
     if not extra:
         return base
     return merge_sensitive_context(

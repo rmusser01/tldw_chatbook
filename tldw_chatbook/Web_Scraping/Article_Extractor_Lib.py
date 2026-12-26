@@ -2038,11 +2038,13 @@ async def recursive_scrape(
             finally:
                 await browser.close()
 
-    finally:
-        # These statements are now guaranteed to be reached after the scraping is done
+    except BaseException:
+        await save_progress()
+        raise
+    else:
         await save_progress()
 
-        # Remove the progress file when scraping is completed successfully
+        # Remove the progress file only when scraping completed successfully
         if os.path.exists(resume_file):
             os.remove(resume_file)
 

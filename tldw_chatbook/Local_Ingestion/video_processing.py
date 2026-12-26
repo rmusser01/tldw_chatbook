@@ -1192,7 +1192,9 @@ class LocalVideoProcessor:
             logger.info(f"Running ffmpeg command: {' '.join(command)}")
             logger.info(f"Extracting audio to: {audio_path}")
 
-            subprocess.run(command, capture_output=True, text=True, check=True)
+            subprocess.run(
+                command, capture_output=True, text=True, check=True, timeout=600
+            )
 
             logger.info("ffmpeg completed successfully")
             logger.info(
@@ -1206,6 +1208,11 @@ class LocalVideoProcessor:
 
             return audio_path
 
+        except subprocess.TimeoutExpired as e:
+            logger.error("ffmpeg timed out after 600s extracting audio")
+            raise VideoProcessingError(
+                "Failed to extract audio: ffmpeg timed out after 600 seconds"
+            ) from e
         except subprocess.CalledProcessError as e:
             logger.error(f"ffmpeg failed with exit code {e.returncode}")
             logger.error(f"ffmpeg stderr: {e.stderr}")

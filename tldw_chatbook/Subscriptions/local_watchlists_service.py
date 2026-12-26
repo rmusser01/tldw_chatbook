@@ -2612,10 +2612,7 @@ class LocalWatchlistsService:
     async def _urls_for_sitemap(cls, subscription: Mapping[str, Any]) -> list[str]:
         import httpx
 
-        try:
-            import defusedxml.ElementTree as ET
-        except ImportError:
-            import xml.etree.ElementTree as ET
+        import defusedxml.ElementTree as ET
 
         source = str(subscription.get("source") or "").strip()
         if not source:

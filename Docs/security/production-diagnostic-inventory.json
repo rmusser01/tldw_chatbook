@@ -141,8 +141,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 7,
-      "diagnostic_digest": "26098d43e11e6b7a7130",
+      "call_count": 9,
+      "diagnostic_digest": "5df5fd8036a670e6beb5",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Agents/local_tool_provider.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -2053,14 +2053,14 @@
     },
     {
       "call_count": 285,
-      "diagnostic_digest": "fb6af095854d6e6e42ba",
+      "diagnostic_digest": "ca899b4ba61912c68cc5",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/transcription_service.py",
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 80,
-      "diagnostic_digest": "6ea68234a2ebc1712b2f",
+      "call_count": 81,
+      "diagnostic_digest": "c46b9c074fae5f70d7e6",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Local_Ingestion/video_processing.py",
       "reason": "remaining Chatbook production diagnostic owner"
@@ -3186,8 +3186,8 @@
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {
-      "call_count": 9,
-      "diagnostic_digest": "6d1577ee8cf698f7fbcd",
+      "call_count": 10,
+      "diagnostic_digest": "e7375fa8dde036beb048",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Tools/file_operation_tools.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
@@ -3267,6 +3267,13 @@
       "diagnostic_digest": "ff72e345f0152ead161c",
       "owner": "TASK-492",
       "path": "tldw_chatbook/Tools/workspace_file_roots.py",
+      "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
+    },
+    {
+      "call_count": 1,
+      "diagnostic_digest": "7abb92c6eee13b2f8aff",
+      "owner": "TASK-492",
+      "path": "tldw_chatbook/Tools/workspace_tool_executor.py",
       "reason": "high-risk Chat/provider/summarization/tool/MCP diagnostic owner"
     },
     {

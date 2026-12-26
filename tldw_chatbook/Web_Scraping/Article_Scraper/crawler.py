@@ -31,6 +31,7 @@ Example:
 #
 # Imports
 import asyncio
+from collections import deque
 import logging
 import time
 from typing import List, Set, Callable
@@ -186,8 +187,10 @@ async def crawl_site(
 
     # Use a set for visited URLs to avoid duplicates and ensure fast lookups
     visited: Set[str] = set()
-    # Use a list as a queue for URLs to visit, storing (url, depth)
-    to_visit: List[tuple[str, int]] = [(base_url, 0)]
+    # Use a deque as a bounded FIFO queue for URLs to visit, storing (url, depth)
+    to_visit: deque[tuple[str, int]] = deque([(base_url, 0)])
+    queued: Set[str] = {base_url}
+    max_queue_size = max(max_pages * 4, 1)
 
     # Keep track of the domain to stay on the same site
     base_domain = urlparse(base_url).netloc
@@ -201,7 +204,7 @@ async def crawl_site(
         connector=aiohttp.TCPConnector(ssl=ssl_context_for_transport())
     ) as session:
         while to_visit and len(visited) < max_pages:
-            current_url, current_depth = to_visit.pop(0)
+            current_url, current_depth = to_visit.popleft()
 
             if current_url in visited or not url_filter(current_url):
                 log_counter(
@@ -272,7 +275,10 @@ async def crawl_site(
                     if (
                         urlparse(full_url).netloc == base_domain
                         and full_url not in visited
+                        and full_url not in queued
+                        and len(to_visit) < max_queue_size
                     ):
+                        queued.add(full_url)
                         to_visit.append((full_url, current_depth + 1))
                         new_links_added += 1
 
