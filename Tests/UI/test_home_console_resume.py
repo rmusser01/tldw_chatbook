@@ -391,8 +391,6 @@ async def test_character_commit_supersedes_queued_home_resume(
         ConsoleActivationResultKind,
     )
     from tldw_chatbook.config import save_settings_to_cli_config
-    from tldw_chatbook.Constants import TAB_PERSONAS
-    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 
     assert save_settings_to_cli_config(
         {
@@ -445,7 +443,8 @@ async def test_character_commit_supersedes_queued_home_resume(
             lambda: app.screen is console and console._console_resume_handoff_timers
         )
         assert console._pending_resume_local_conversation_id == old_home
-        app.post_message(NavigateToScreen(TAB_PERSONAS))
+        # The click highlights Roleplay on Console's own bar, which is kept.
+        console.query_one("#nav-personas", Button).press()
         await _until(lambda: type(app.screen).__name__ == "PersonasScreen")
         assert console._pending_resume_local_conversation_id == old_home
         monkeypatch.setattr(console, "CONSUMER_SETTLE_HEDGE_SECONDS", 0.15)
@@ -467,6 +466,9 @@ async def test_character_commit_supersedes_queued_home_resume(
         assert console._workspace._character_conversation_target_visible(activation)
         assert console._pending_resume_local_conversation_id is None
         assert not console._resume_navigation_startup_in_progress
+        assert console.query_one("#nav-console", Button).has_class("is-active")
+        console.query_one("#nav-personas", Button).press()
+        await _until(lambda: type(app.screen).__name__ == "PersonasScreen")
         await _press_until_screen(pilot, "ctrl+1", "HomeScreen")
         await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
         assert app.screen is console
