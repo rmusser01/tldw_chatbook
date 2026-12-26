@@ -1419,12 +1419,14 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
         ("after_opening_focus", "#library-media-trash-search"),
         ("before_page_result", "#library-media-trash-search"),
         ("in_page_rebuild", "#library-media-trash-search"),
+        ("in_page_rebuild_unhandled", "#library-media-trash-search"),
         ("before_new_request", "#library-media-trash-search"),
         # Loading disables Next, so focus has to wait elsewhere for the result.
         ("before_new_request", "#library-media-trash-next"),
         ("on_return", "#library-media-trash-search"),
         ("before_opening_focus", "#library-search-input"),
-        ("in_page_rebuild", "#library-search-input"),
+        ("before_page_result", "#library-search-input"),
+        ("after_choosing_search", "#library-search-input"),
     ],
 )
 async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted(
@@ -1432,11 +1434,12 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
 ):
     """The control the user chose keeps focus through Trash's own focus moves.
 
-    The app's move runs before the screen has counted the user's: the user's
-    focus event is still queued (``before_*``, ``after_*``), or is handled while
-    a rebuild has focus events marked as the app's (``in_page_rebuild``).
-    ``on_return`` is the refresh a return to the Library makes, which claims no
-    focus of its own.
+    The app's move or claim comes before the screen has handled the user's focus
+    event (``before_*``, ``after_opening_focus``), or a rebuild removes the
+    control the user just chose, with its event handled or not
+    (``in_page_rebuild*``). ``on_return`` is the refresh a return to the Library
+    makes, which claims no focus of its own. ``after_choosing_search`` leaves
+    Trash again: the choice made there must not bring focus back.
     """
     from textual.events import DescendantFocus
 
@@ -1456,7 +1459,6 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
     feed = _MountedTrashFeed(_canonical_trash_items(21), gate_first=True)
     feed.install(app.media_reading_scope_service)
     host = LibraryHarness(app)
-    in_trash = selector.startswith("#library-media-trash-")
     moved_to: list[Widget] = []
 
     try:
@@ -1468,14 +1470,14 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
             screen.query_one("#library-row-browse-media", Button).press()
             await _wait_for_first_media_page(screen, pilot)
 
-            def user_moves(*, event_handled: bool = False) -> None:
-                target = screen.query_one(selector)
-                if not in_trash:
-                    screen._library_input_focus = target  # as a click or Tab does
+            def user_moves(to: str = selector, *, event_handled: bool = False) -> None:
+                """Move focus as a click or Tab does, up to its queued event."""
+                target = screen.query_one(to)
+                screen._mark_library_notes_user_interaction()
+                screen._library_input_focus = target
                 screen.set_focus(target)
                 assert screen.focused is target
                 if event_handled:
-                    assert screen._library_notes_restoring_focus
                     screen.on_descendant_focus(DescendantFocus(target))
                 moved_to.append(target)
 
@@ -1495,23 +1497,26 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
             def forced_after_paint(identity, generation):
                 if moment == "before_opening_focus" and not moved_to:
                     user_moves()
+                if moment == "after_choosing_search" and not moved_to:
+                    user_moves("#library-media-trash-search")
                 after_paint(identity, generation)
                 if moment == "after_opening_focus" and not moved_to:
                     user_moves()
 
             def forced_sync(focus_identity):
-                due = not moved_to and (
-                    moment == "before_new_request"
-                    and trash.state.loading
-                    and trash.state.applied_result is not None
-                    or moment in ("before_page_result", "in_page_rebuild")
-                    and not trash.state.loading
-                )
-                if due and moment != "in_page_rebuild":
+                in_rebuild = moment.startswith("in_page_rebuild")
+                if moment == "before_new_request":
+                    due = trash.state.loading and trash.state.applied_result is not None
+                else:
+                    due = not trash.state.loading and (
+                        in_rebuild or moment == "before_page_result"
+                    )
+                due = due and not moved_to
+                if due and not in_rebuild:
                     user_moves()
                 sync(focus_identity)
-                if due and moment == "in_page_rebuild":
-                    user_moves(event_handled=True)
+                if due and in_rebuild:
+                    user_moves(event_handled=moment == "in_page_rebuild")
 
             monkeypatch.setattr(
                 media, "_focus_library_media_trash_after_paint", forced_after_paint
@@ -1534,6 +1539,15 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                 await pilot.pause()
                 assert screen.focused is moved_to[0]
                 assert moved_to[0].value == "draft"
+            elif moment == "after_choosing_search":
+                await _wait_for_condition(
+                    pilot,
+                    lambda: bool(moved_to),
+                    message="The app's opening focus move never ran.",
+                )
+                await settle_with_focus_on("#library-media-trash-search")
+                user_moves()
+                await pilot.pause()
             else:
                 await settle_with_focus_on("#library-media-trash-back")
 
@@ -1546,7 +1560,9 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
                 if moment == "on_return":
                     user_moves()
                     await pilot.pause()
-                    trash.request(MediaTrashScope(), origin="entry", focus_identity=None)
+                    trash.request(
+                        MediaTrashScope(), origin="entry", focus_identity=None
+                    )
                 else:
                     trash.retry(focus_identity="#library-media-trash-back")
                 await _wait_for_condition(
@@ -1611,6 +1627,8 @@ async def test_media_trash_app_focus_does_not_yield_to_its_own_earlier_move(
         monkeypatch.setattr(
             media, "_focus_library_media_trash_after_paint", forced_after_paint
         )
+        # As the click or key that opens Trash does; a move counts only then.
+        screen._mark_library_notes_user_interaction()
         screen.query_one("#library-media-trash-open", Button).press()
         await _wait_for_condition(
             pilot,

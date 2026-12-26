@@ -47,6 +47,13 @@ def note_media_reset_landing(
     removed control (or its row) instead of keeping the filter box, where the
     next printable key would land as filter text.
     """
+    if (
+        owner._media_state.view == "trash"
+        and owner._library_selected_row_id == browse_media_id
+    ):
+        count_trash_user_focus(owner, removed)
+        # The landing is Textual's, whenever its event is handled (TASK-50412).
+        owner._library_notes_programmatic_focus_target = landing
     removed_id = getattr(removed, "id", None)
     if (
         landing is None
@@ -165,42 +172,68 @@ def restore_preserved_media_control(owner: Any, selector: str) -> None:
     _focus_preserved_media_target(owner, target)
 
 
-def count_trash_user_focus(owner: Any) -> None:
+def _trash_selector(focused: Any) -> str | None:
+    """Return the selector of a control inside Trash, or None."""
+    if any(node.id == "library-media-trash-canvas" for node in focused.ancestors):
+        return f"#{focused.id}" if focused.id else None
+    return None
+
+
+def note_trash_choice(owner: Any, focused: Any) -> None:
+    """Remember a Trash control the user chose, at the move's own generation."""
+    if owner._media_state.view == "trash" and (selector := _trash_selector(focused)):
+        owner._media_state.trash_chosen = (
+            selector,
+            owner._notes_state.focus_intent_generation,
+        )
+
+
+def wanted_trash_focus(media_state: Any, generation: int) -> str | None:
+    """Return the Trash control that should have focus after a rebuild.
+
+    Args:
+        media_state: The Media state, holding the app's claim and the choice.
+        generation: The current focus generation.
+
+    Returns:
+        The app's own target while no user move is newer than its claim, else
+        the control the user's latest move chose, else None (that move left
+        Trash, so nothing may take focus back).
+    """
+    if media_state.trash_focus_authority_generation == generation:
+        return media_state.trash_focus_identity
+    selector, chosen_at = media_state.trash_chosen or (None, None)
+    return selector if chosen_at == generation else None
+
+
+def count_trash_user_focus(owner: Any, focused: Any) -> None:
     """Count a user's focus move from Trash that the screen has not counted.
 
-    The screen counts a move when it handles the queued focus event, which can
-    be after the app's own Trash focus move runs, or while a rebuild has focus
-    events marked as the app's. Counting it here makes the app's older move
-    give way. A Trash control also becomes the one a rebuild gives focus back
-    to; one outside Trash counts only when a click or Tab put focus there.
+    The screen counts a move when it handles the queued focus event. That can be
+    after the app's own Trash focus move runs, or never, when a rebuild removes
+    the control first. Counting it here makes the app's older move give way.
+    A control outside Trash counts only when a click, Tab or F6 put focus there.
 
     Args:
         owner: The Library screen.
+        focused: The control that has focus, or is losing it to a rebuild.
 
     Returns:
         None.
     """
-    focused = getattr(owner, "focused", None)
     if focused is None:
         return
     media_state = owner._media_state
     if (
         focused is media_state.counted_focus
-        or focused is owner._library_reset_landing
         or focused is owner._library_notes_programmatic_focus_target
         or owner._notes_state.resize_settling
+        or not (_trash_selector(focused) or focused is owner._library_input_focus)
     ):
-        return
-    in_trash = any(
-        node.id == "library-media-trash-canvas" for node in focused.ancestors
-    )
-    if not in_trash and focused is not owner._library_input_focus:
         return
     media_state.counted_focus = focused
     owner._notes_state.focus_intent_generation += 1
-    if in_trash and focused.id:
-        media_state.trash_focus_identity = f"#{focused.id}"
-        media_state.trash_chosen_generation = owner._notes_state.focus_intent_generation
+    note_trash_choice(owner, focused)
 
 
 def handle_library_focus_reset(
@@ -214,12 +247,6 @@ def handle_library_focus_reset(
 ) -> bool:
     """Classify Textual ``_reset_focus`` landings and retain/clear Media row restore."""
     media_state = owner._media_state
-    if (
-        media_state.view == "trash"
-        and owner._library_notes_restoring_focus
-        and focused is not reset_landing
-    ):
-        count_trash_user_focus(owner)
     media_state.counted_focus = focused
     is_retained_media_reset = (
         focused is not None
