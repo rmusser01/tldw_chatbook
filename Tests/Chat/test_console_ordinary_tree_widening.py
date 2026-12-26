@@ -616,6 +616,44 @@ async def test_light_surface_fixed_at_capture_cannot_widen_at_reply(
         await task
 
 
+@pytest.mark.parametrize(
+    "change, refused",
+    [("saved", False), ("reachable", True), ("runtime", True)],
+)
+async def test_a_settings_save_leaves_a_running_turns_tools_usable(
+    ordinary_host, change, refused
+):
+    """A save replaces ``app_config``; only a shell the turn never had refuses (TASK-49480)."""
+    from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
+
+    def runtime():
+        return RawCliRuntime(
+            read_permitted=lambda: h.app.app_config["console"]["raw_cli_permitted"]
+        )
+
+    h = ordinary_host
+    h.app.app_config = {"console": {"raw_cli_permitted": False}}
+    h.app.raw_cli_runtime = runtime()
+    turn, held, task = await _held_turn(h, "tools after a save")
+    # This fixture has no MCP service, so its turn offers no shell of its own.
+    turn.raw_projection = (h.app.raw_cli_runtime, False)
+    try:
+        turn.check_local_sources()
+        h.app.app_config = {"console": {"raw_cli_permitted": change == "reachable"}}
+        if change == "reachable":
+            assert h.app.raw_cli_runtime.arm().armed
+        elif change == "runtime":
+            h.app.raw_cli_runtime = runtime()
+        if refused:
+            with pytest.raises(RuntimeError, match="raw shell maximum changed"):
+                turn.check_local_sources()
+        else:
+            turn.check_local_sources()
+    finally:
+        held.release.set()
+        await task
+
+
 async def _eventually(probe, seconds=20):
     try:
         await asyncio.wait_for(until(probe), seconds)

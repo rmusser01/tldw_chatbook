@@ -7,7 +7,6 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from tldw_chatbook.app_services import (
-    read_app_config,
     read_mcp_service,
     read_workspace_registry,
 )
@@ -66,15 +65,42 @@ def _retained_source_stack(tree, databases):
             cleanup[0] = True
 
 
+def _config_state(config):
+    """A cheap key that moves with every save, reload and config path change.
+
+    A forced reload installs a config without a new generation, so the install
+    count is part of the key.
+    """
+    return config.current_config_identity(), config._CONFIG_CACHE_INSTALLS
+
+
+def _config_storage(config):
+    """Where the config readers get keeps the profile's data and agent output.
+
+    The loader waits for a write to finish, and serves its fallback when the
+    file cannot be loaded.
+    """
+    setting = config.profile_paths.setting
+    try:
+        values = config.load_cli_config_and_ensure_existence()
+        return (
+            config._storage_selection(values),
+            setting(values, "tools", "file_sandbox_root"),
+            setting(values, "skills", "script_scratch_root"),
+        )
+    except (ValueError, OSError):
+        return object()  # Unreadable: equal to nothing, so a change counts as a move.
+
+
 class _AgentSources:
     def __init__(self, controller, runtime, bridge, session, configuration):
         from tldw_chatbook import config
 
         self.controller, self.runtime, self.bridge = controller, runtime, bridge
         self.app, self.store, self.session = controller.app, controller.store, session
-        self.app_config = read_app_config(self.app)
         self.configuration = configuration
-        self.config_identity = config.current_config_identity()
+        self.config_state = _config_state(config)
+        self.config_storage = _config_storage(config)
         self.persistence = self.store.persistence
         self.registry = read_workspace_registry(self.app)
         self.databases = (
@@ -144,8 +170,18 @@ class _AgentSources:
         from tldw_chatbook import config
 
         self._check_original_bindings()
-        if config.current_config_identity() != self.config_identity:
+        # A save that leaves storage where it is changes later turns only: this
+        # turn keeps the settings it captured (TASK-49480). Refusing it here
+        # held the turn's claim until restart, and every later send with it.
+        state = _config_state(config)
+        if state == self.config_state:
+            return
+        if (
+            state[0][1] != self.config_state[0][1]
+            or _config_storage(config) != self.config_storage
+        ):
             raise OriginalSourceChanged("original agent storage source changed")
+        self.config_state = state
 
     def _check_original_bindings(self):
         tree = getattr(self, "ordinary_tree", None)
@@ -186,7 +222,6 @@ class _AgentSources:
             or getattr(self.registry, "db", None) is not self.databases[2]
             or tuple(getattr(db, "db_path", None) for db in self.databases)
             != self.database_paths
-            or read_app_config(self.app) is not self.app_config
             or read_mcp_service(self.app) is not self.mcp
             or getattr(self.mcp, "_permission_store", None) is not self.permission
             or getattr(self.permission, "path", None) != self.permission_path
