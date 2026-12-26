@@ -55,7 +55,7 @@ Trust reuses the TASK-47859 workspace acknowledgement, so one record answers bot
    - Fully decoupling the root from the toggle, as §2 asks ("the toggle only controls whether AGENTS.md is sent"), would rework the selection and authority chain. That chain lives in `console_agent_reply.py`; the cost is the rework, not the lines (it has 30 lines of headroom on dev `a475cb983f`).
    - **Slice 1 keeps instructions on in folder workspaces, and never overrides the user to do it.** New folder sessions start enabled and the trust prompt is the consent. A folder session whose instructions are off (the user pressed Disable, or a legacy disabled session in a converted workspace) is **not sent**: the pre-send step refuses with copy that says why and how to turn them back on, and keeps the draft. Silently re-enabling would undo a choice the user can still see in the UI. There is no "don't send AGENTS.md" switch in slice 1 (open question Q1).
 7. **Indexes are already off.** Project indexes have "one application-owned, explicitly started writer" (`Workspaces/project_index/service.py:1`) and never auto-start. Nothing to do.
-8. **The "Manage" link** in the §3 mock-up would open Settings mid-send. In slice 1 the line reads "Hidden from the assistant: .env, and any secret files added later". A run that can reach a model on another machine never sees them; a run whose every model is on this machine reads them, and switching a chat that holds one's contents to another machine warns first. That is owner decision 9: Task 3 hides them from every run, and Task 3b relaxes that for local runs and adds the warning. The line shows only for a model on another machine. Slice 1 has no control to turn hiding off; slice 3's Manage adds one. The Manage link moves to slice 3, with the Settings-return work in §6.
+8. **The "Manage" link** in the §3 mock-up would open Settings mid-send. In slice 1 the line reads "Hidden from the assistant: .env, and any secret files added later". A run that can reach a model on another machine never sees them; a run whose every model is on this machine can open, create and edit one by name, and switching a chat that holds one's contents to another machine warns first. That is owner decision 9: Task 3 hides them from every run, and Task 3b relaxes that for local runs and adds the warning. The line shows only for a model on another machine. Slice 1 has no control to turn hiding off; slice 3's Manage adds one. The Manage link moves to slice 3, with the Settings-return work in §6.
 9. **The spec's other citations check out:**
    - `first_request_window.py:29-31`;
    - `change_tracking.py:54-72`;
@@ -83,7 +83,7 @@ Trust reuses the TASK-47859 workspace acknowledgement, so one record answers bot
 - **Q2.** Should a server-level `ask` on the `local:__local__` key block the read lift? [Yes. The lift applies only to a state whose `origin == "global_default"`, so a server-level (`server_default`) or per-tool (`tool_override`) Ask wins, as does a changed definition. A profile-wide Ask set as the `global_default` of the folder's own `ws-<id>` profile is still lifted: that profile exists only for this folder, and the trust prompt is the newer, more specific choice.]
 - **Q3.** Do archived **named** workspaces count for overlap? [No. Only non-archived named workspaces count; an archived **folder** workspace on the exact path gets the restore offer.]
 - **Q4.** How do non-queue routes (wake, goal, workflow, mobile companion) behave in an untrusted folder? [No prompt. They run without the read lift, and the project-instruction consent returns cancel in folder workspaces (Task 3).]
-- **Q5.** What happens to hidden secret files after switching to a local provider? [They become readable: a run whose every model, fallbacks included, is on this machine reads and writes them (Task 3b). Switching back to a model on another machine while the chat holds their contents warns first, and a fallback to one is skipped with a reason. Routes that pass no destination classifier (workflows, goals, scheduled and mobile runs) keep hiding them. User-added ADR-174 exclusions are untouched either way.]
+- **Q5.** What happens to hidden secret files after switching to a local provider? [A run whose every model, fallbacks included, is on this machine can open, create and edit them by name; listings, searches and git still leave them out (Task 3b). Switching to a model on another machine while the chat holds their contents warns first; other sends to one (retry, regenerate, workflows, goals, scheduled and mobile runs) and fallbacks to one are refused with a reason, and so is a sub-agent on one after its parent read a secret. Routes that pass no `secret_scope` keep hiding them. User-added ADR-174 exclusions are untouched either way.]
 - **Q6.** What does the trust check cost? [Each queued send in a folder workspace pays one extra bounded provider resolution (`_resolve_for_send_bounded`).]
 - **Q7.** How are plain-chain (ADR-110) fallback candidates keyed? [As `(provider, None)`. Hosted engine providers resolve with an empty `base_url` (`console_library_destination.py:144-150`), so they match. Local providers whose resolution carries a URL (llama.cpp) are refused until trusted under that key. This fails closed.]
 
@@ -152,7 +152,7 @@ Each line names the input most likely to hurt a user, and the test that pins it 
 1. **A second "Add folder" on a folder workspace** must end folder mode: no read lift, no folder tool set. Pinned by Task 1, `test_adding_a_second_folder_makes_the_workspace_ordinary`.
 2. **Trusting provider A must not cover provider B.** That includes a fallback candidate and a sub-agent `override_provider`. Pinned by Task 3, `test_fallback_to_an_untrusted_provider_is_refused_with_a_reason` and `test_subagent_override_to_untrusted_provider_is_refused`. The inverse also holds: a child routed to an already-trusted provider is admitted (`test_subagent_to_a_trusted_second_provider_is_admitted`, which builds both keys from real `ConsoleProviderResolution` objects so a `base_url` mismatch fails the test).
 3. **A folder that was deleted or moved after trust** must refuse the send with a plain reason. It must not fall back to scratch silently. Pinned by Task 3, `test_missing_folder_refuses_the_send`.
-4. **`.env.example` and a `.key` Keynote file must stay visible**, while `.env`, `.env.production` and `id_ed25519` are hidden on every workspace-confined read path from any run that can reach a model on another machine, including files added later and nested repositories, and readable by a run whose every model is on this machine. Pinned by Task 3, Step 4b, and Task 3b, Step 1 (`Tests/Chat/test_console_folder_secret_scopes.py`).
+4. **`.env.example` and a `.key` Keynote file must stay visible**, while `.env`, `.env.production` and `id_ed25519` are hidden on every workspace-confined read path from any run that can reach a model on another machine, including files added later and nested repositories, and openable by name by a run whose every model is on this machine. Pinned by Task 3, Step 4b, and Task 3b, Step 1 (`Tests/Chat/test_console_folder_secret_scopes.py`).
 5. **An explicit per-tool Ask in Tools & MCP beats the read lift.** So does a Persona `require_confirmation` rule. Pinned by Task 4, `test_explicit_tool_ask_beats_folder_trust` and `test_persona_confirmation_still_floors_a_lifted_read`.
 6. **Switching a chat that holds `.env`'s contents to a model on another machine** must warn before anything is sent, and Cancel must keep the current model. Pinned by Task 3b, `test_switching_to_a_remote_model_warns_when_the_chat_holds_secrets`.
 
@@ -750,99 +750,134 @@ git commit -m "feat(console): one trust prompt per folder and provider; fallback
 
 ---
 
-### Task 3b: Local models read secret files; a warning before they reach another machine (PR 3b)
+### Task 3b: Local models open secret files by name; a warning before they reach another machine (PR 3b)
 
 Owner decision 9 (2026-12-26): hide secret files only from a run that can reach a model on another machine, and warn when a chat that holds one's contents is switched to such a model. Task 3 ships the safe half, hidden from every run in a folder workspace. This task relaxes that for runs whose every model is on this machine and adds the warning in the same PR, so no merged state lets a local model read `.env` without the warning behind it.
 
-**Files:**
-- Modify: `tldw_chatbook/Utils/sensitive_paths.py`. Task 3's run-scoped map becomes **scopes**: `enter_secret_scope(run_id, root, *, on_device)` and `leave_secret_scope(run_id)` replace `add_run_secret_hiding_root` / `remove_run_secret_hiding_root`.
-  - A path under a published root or a scope root is hidden **unless** at least one live scope covers it and every live scope covering it is on device. When that exception lets a secret name through, the covering scopes are marked as having read one; `secret_scope_has_read(run_id) -> bool` reports it.
-  - So while a run on another machine is live in a folder, a concurrent local chat in the same folder hides too, and a reader outside any run (the index fence, code review, an external scan) always hides.
-  - `sensitive_exclusions_under(root)` applies the same test to `root`.
-  - Regenerate the bundle and raise its pin by exactly the lines it grows.
-- Modify: `tldw_chatbook/Agents/agent_service.py`:
-  - a ctor arg `destination_on_device: Callable[[str, str | None], bool] | None = None`, stored beside `destination_refusal`;
-  - every run with an admitted workspace root, parent or child, enters a scope when it starts and leaves it in the run's `finally`. `on_device` is True only when the classifier is set and says True for the run's own destination and for every fallback candidate, both the preset targets (`config.preset_fallback_targets`, :6463) and the plain chain (`resolve_fallback_chain`, :6481-6489); both build a `FallbackRuntime` (`Agents/fallback_chain.py:51`) from a list known when the run starts. A child uses its own destination and root (its worktree when it has one); this replaces Task 3's worktree add and remove;
-  - a route that passes no classifier (workflows, goals, wakes, mobile) gets `on_device=False`, so it hides whatever its model;
-  - plain-chain candidates are keyed `(provider, None)` (Q7), and a missing URL counts as another machine, so a run with any plain-chain fallback hides. That fails closed; letting a local-only plain chain read needs the candidates' URLs and is left for later;
-  - Task 3 uses about +3 of the file's 9 lines of headroom and this adds about +5: raise the pin by the lines that do not fit, with a dated comment.
-- Modify: `tldw_chatbook/Chat/console_library_destination.py`. Add `egress_class_for_endpoint(base_url: str | None) -> ConsoleEgressClass` beside `_resolve_origin_destination` (:164), built from `_parse_endpoint_origin`, `_LOCAL_TRANSPORT_SCHEMES` and `_classify_origin`, and have `_resolve_origin_destination` call it, so the classifier and `resolve_console_destination` (:94) cannot disagree. A missing or unparseable URL is `UNKNOWN`, which counts as another machine.
-- Modify: `tldw_chatbook/Chat/console_agent_preparation.py:2374`. Pass `destination_on_device=lambda _provider, base_url: egress_class_for_endpoint(base_url) is ConsoleEgressClass.ON_DEVICE`.
-- Modify: `tldw_chatbook/Chat/console_folder_trust.py` (Task 3):
-  - `secret_files_in_context(messages)`: the secret-named files whose contents may be in a chat. It reads the session's stored history, not the projection, so a summary made while they were in context still counts. Only content-bearing tool calls count:
-    - `fs_read` and the virtual CLI's `cat`: the path argument;
-    - `fs_grep` and the virtual CLI's `grep`: each result line's path;
-    - `git_diff` and `git_show`: the `diff --git` headers.
+**What a model on this machine gets (planner's call, 2026-12-26).** It can open, create and edit a secret file **by name** (`fs_read`, `fs_write`, `fs_edit` naming that path), and each such call is recorded exactly. Listings, searches, the virtual CLI and git output keep leaving secret files out for every run. A search runs in the worker process and cannot report which secret files it returned, so letting searches through would mean marking every chat that ever searched, and warning on nearly every switch.
 
-    A listing that only names `.env` does not count.
+**Who is reading.** `is_sensitive_path` has no caller identity (`SensitivePathContext`, `sensitive_paths.py:590-621`), so the exception keys off the run whose tool call is executing on this thread: `Agents/run_context.current_run_id()` (:144), which `agent_request_execution.py:764-768` binds on the per-call daemon thread, the documented way a tool thread finds its run. Anything with no bound run hides. That includes an `@` reference composed in another chat, workflow reads, code review, the external MCP server, the worker process and tests.
+
+**Files:**
+- Modify: `tldw_chatbook/Utils/sensitive_paths.py`. It stays stdlib-only because it is vendored into the bundle. Task 3's run-scoped map becomes **scopes**:
+  - `set_current_run_id_source(source: Callable[[], str])`. `app.py` passes `run_context.current_run_id` once at start-up (+1 line, after Task 3's +2). With no source, every run id is `""`.
+  - `enter_secret_scope(run_id, root, *, on_device, parent_run_id=None)` and `leave_secret_scope(run_id) -> tuple[str, ...]`, which returns the names the scope recorded.
+  - `allow_secret_path(run_id, path) -> bool`. It adds the exact resolved path to the scope's allow set and records its root-relative name on that scope and every ancestor scope. It refuses, and returns False, when:
+    - the scope is missing or not on device;
+    - the published set is stale;
+    - the path is not under the scope's root.
+  - `secret_scope_reads(run_id) -> tuple[str, ...]`.
+  - The rule:
+    - `is_sensitive_path` lets a secret name through only for an exact path the current run's scope allowed;
+    - `sensitive_exclusions_under(root)` drops a name exclusion only when the current run's scope allowed a path with that name under `root`. That is how the worker process, which has no scopes, gets the decision for that one call.
+    - A stale mark hides for everyone, an on-device scope included.
+  - Regenerate the bundle, and raise its pin by exactly the lines it grows.
+- Modify: `tldw_chatbook/Agents/agent_request_execution.py`, inside `_invoke` (:764), after `use_run_actor`. For `fs_read`, `fs_write` and `fs_edit` (confirm the names against Task 2's folder tool set), when the path argument is a secret name, call `allow_secret_path(actor.run_id, path)`. Resolve the path exactly as `resolve_workspace_path` does, and allow nothing when that resolution fails. This is the only place a secret name is let through.
+- Modify: `tldw_chatbook/Agents/agent_service.py`:
+  - a run argument `secret_scope: tuple[Path, bool] | None` for the main run. Enter the scope at run start and leave it in the run's `finally`.
+  - A child gets a scope only when its root is the parent's root, or the worktree of a source under a hiding root (`is_under_secret_hiding_root`). Its `on_device` is its own classification **and** its parent's.
+  - A child that inherits the provider inherits the parent's classification, because its `config.base_url` is None (`agent_models.py:1341-1343`). Otherwise it is `egress_class_for_endpoint(target.base_url) is ON_DEVICE`.
+  - This replaces Task 3's worktree add and remove, so that the run id, not the handle, owns the scope.
+  - When the main run's scope is left, the names go to the Console with the run's result.
+  - Task 3 uses about +3 of the file's 9 lines of headroom and this adds about +6. Raise the pin by the lines that do not fit, with a dated comment.
+- Modify: `tldw_chatbook/Chat/console_library_destination.py` (403 lines, no pin). Add `egress_class_for_endpoint(base_url: str | None) -> ConsoleEgressClass` beside `_resolve_origin_destination` (:164), built from `_parse_endpoint_origin` (:261), `_LOCAL_TRANSPORT_SCHEMES` (:28) and `_classify_origin` (:373). Have `_resolve_origin_destination` call it, so the two cannot disagree. A missing or unparseable URL is `UNKNOWN`, which counts as another machine. Any localhost or loopback address counts as this machine (:378-386), so a local proxy or an SSH tunnel to another box does too; the User Guide says so.
+- Modify: `tldw_chatbook/Chat/console_agent_preparation.py` (2,981 lines, no pin), at Task 3's `destination_refusal` site (:2374).
+  - Only in a folder workspace, pass `secret_scope=(binding root, on_device)`. `on_device` means `resolve_console_destination(resolution).egress_class is ConsoleEgressClass.ON_DEVICE` and every fallback candidate is on device:
+    - the preset targets by their `base_url`;
+    - the plain chain, keyed `(provider, None)` (Q7). Its missing URL counts as another machine, so a run with any plain-chain fallback hides. That fails closed.
+  - **The send refusal.** When the session's record is not empty, the destination is not on this machine and the pair is not accepted, refuse the send: "Not sent to {provider}: this chat includes .env. Send from the composer to be asked." `retry_message` (`console_chat_controller.py:18490`), `continue_from_message` (:18636), `regenerate_message` (:18809) and `edit_and_resend_message` (:19922) can run without the queue's preflight, and this check catches them.
+- Modify: `tldw_chatbook/Chat/console_workflow_preparation.py` (3,527 lines, no pin). Add the same send refusal for goals, wakes, workflows and mobile runs that carry the session's history. These routes pass no `secret_scope`, so they hide whatever their model.
+- Modify: `tldw_chatbook/Chat/console_folder_trust.py` (Task 3):
+  - **The record.** `ConsoleSecretReads`, the session's record of the secret files read by a model on this machine:
+    - persisted in the conversation's metadata under `console_secret_reads`, by a store method beside `update_conversation_console_session_settings` (`console_chat_store.py:1211`); an unpersisted session keeps it in memory and promotion writes it (:19102);
+    - copied on fork (`_fork_session_transition`, :3401, and the fork sites at :3898, :4777, :5179 and :5854);
+    - marked `pending` when a run with an on-device scope starts, and given that run's names when the run ends. A record left pending by a crash counts as holding secrets, and so does one that can't be read. The copy then says "secret files".
+
+    History is not a substitute: stored steps drop tool arguments and file-tool results (`agent_service.py:1574-1590`, `console_chat_store.py:14777-14836`), and tool markers are display-only (:11235-11242).
   - `SecretContextWarnings`, an in-memory set of the `(session_id, destination)` pairs the user accepted. A restart forgets it, so the next switch warns again.
 - Create: `tldw_chatbook/Widgets/Console/secret_context_warning_modal.py`, `SecretContextWarningModal(SafeModalDismissMixin, ModalScreen[bool])`, with the `FolderTrustModal` pattern. It dismisses with True for "Switch anyway" (or "Send anyway") and False for Cancel and Escape.
-- Modify: `tldw_chatbook/UI/Console_Modules/model_switcher.py`, the switcher's `commit` (:769-813). Before `_commit_console_settings_submission_live`, warn when all of these hold:
-  - the pick's destination is not on this machine;
-  - the active chat's `secret_files_in_context` is non-empty;
-  - the pair is not accepted.
-
-  Cancel commits nothing and keeps the current model. The committer runs inside the switcher, so settle at build time how it waits; dismissing the switcher and re-running the commit after the warning is one way. Check the file's pin.
-- Modify: `tldw_chatbook/UI/Console_Modules/folder_send_preflight.py`, after the trust step. Apply the same check to the send's own destination, for a model on another machine reached without the switcher (a Settings or Persona change). Cancel keeps the draft.
-- Modify: `folder_destination_refusal` (Task 3). A fallback candidate not on this machine is also refused while the chat holds secret contents the user has not accepted for it: "Skipped {provider}: this chat includes .env, which stays on this machine." This is a refusal, not a mid-run prompt (ADR-317 amendment). A sub-agent whose destination is not on this machine is refused too when its parent's scope has read a secret name, because the parent can quote the file in the task. `folder_destination_refusal` has no run id, so that check sits in `agent_service` beside the sub-agent's `destination_refusal` call: `secret_scope_has_read(parent_run_id)` and not `destination_on_device(child destination)`. Its copy is "Not sent to {provider}: this run read .env, which stays on this machine."
-- Modify: `tldw_chatbook/Widgets/Console/folder_trust_modal.py` and `gather_folder_trust_facts`. The "Hidden from the assistant" line again shows only for a destination not on this machine, so `on_device: bool` returns to `FolderTrustFacts`. It comes from `resolve_console_destination(resolution).egress_class is ConsoleEgressClass.ON_DEVICE`.
+- Modify: `tldw_chatbook/UI/Console_Modules/model_switcher.py` (1,084 lines, no pin), the switcher's `commit` (:769-813).
+  - Before `_commit_console_settings_submission_live`, classify the pick from its own readiness resolution: `readiness`, with the `with_provider_endpoint` app config when a server was detected (:762-765), through `resolve_console_destination`. Fall back to `egress_class_for_endpoint(submission.draft.settings.base_url)`. Unknown counts as another machine, so an unknown pick warns, which is safe.
+  - Warn when the pick is not on this machine, the active chat's record is not empty, and the pair is not accepted.
+  - `commit` is synchronous and returns `live_commit`, so dismiss the switcher, show the warning, and re-run the commit after "Switch anyway". Cancel commits nothing and keeps the current model.
+- Modify: `tldw_chatbook/UI/Console_Modules/folder_send_preflight.py`, after the trust step. Apply the same check to the send's own destination, for a model on another machine reached without the switcher, such as a Settings or Persona change. Cancel keeps the draft, and "Send anyway" accepts the pair.
+- Modify: `folder_destination_refusal` (Task 3), for fallback candidates. A candidate not on this machine is also refused while the session's record is not empty and the pair is not accepted: "Skipped {provider}: this chat includes .env, which stays on this machine." This is a refusal, not a mid-run prompt (ADR-317 amendment). A run's own reads never meet such a candidate, because a run with one has no on-device scope.
+- Modify: `tldw_chatbook/Agents/agent_run_tools.py` (2,236 lines, no pin), the spawn admission, beside Task 3's `destination_refusal` call (:610). Refuse a child whose classification (above) is not on device when `secret_scope_reads(parent_run_id)` is not empty, because the parent can quote the file in the task: "Not sent to {provider}: this run read .env, which stays on this machine." Children's reads are recorded on their ancestors, so a local worktree child's read counts for its parent.
+- Modify: `tldw_chatbook/Widgets/Console/folder_trust_modal.py` and `gather_folder_trust_facts`. The "Hidden from the assistant" line shows only for a destination not on this machine, so `on_device: bool` returns to `FolderTrustFacts`, computed the way `secret_scope` is. For an on-device destination the line reads "Secret files such as .env are opened only when asked by name, and never sent to a model on another machine."
 - Modify ADRs, with dated notes:
-  - `backlog/decisions/174-workspace-binding-exclusions.md`: scopes;
-  - `backlog/decisions/317-...md`: the warning and the fallback refusal.
-- Modify: `Docs/User_Guide/console/agent-runs-and-tools.md`, "Folder trust". Say that models on this machine read secret files, that a model on another machine never does, and what the warning means.
+  - `backlog/decisions/174-workspace-binding-exclusions.md`: scopes and the by-name exception;
+  - `backlog/decisions/317-...md`: the warning, the send, fallback and sub-agent refusals, and that localhost counts as this machine.
+- Modify: `Docs/User_Guide/console/agent-runs-and-tools.md`, "Folder trust". Say what a model on this machine can do with secret files, that a model on another machine never sees them, what the warning means, and that a local proxy or tunnel counts as this machine.
 - Test:
   - `Tests/Chat/test_console_folder_secret_scopes.py` (new)
+  - `Tests/Chat/test_console_secret_reads.py` (new)
   - `Tests/UI/test_console_secret_context_warning.py` (new)
   - `Tests/Chat/test_console_folder_secret_hiding.py`
   - `Tests/Agents/test_fallback_chain.py`
   - `Tests/UI/test_console_folder_trust_modal.py`
 
 **Interfaces:**
-- Consumes: Task 3's root sets, `folder_destination_refusal`, the trust step of `run_folder_send_preflight`, `FolderTrustFacts`, `dispatch_destination`.
+- Consumes:
+  - Task 3: the root sets, the stale mark, `is_under_secret_hiding_root`, `folder_destination_refusal`, the trust step of `run_folder_send_preflight`, `FolderTrustFacts` and `dispatch_destination`;
+  - `run_context.current_run_id`;
+  - `resolve_console_destination`.
 - Produces:
-  - `enter_secret_scope(run_id: str, root: Path, *, on_device: bool) -> None`, `leave_secret_scope(run_id: str) -> None` and `secret_scope_has_read(run_id: str) -> bool`;
-  - `AgentService(..., destination_on_device: Callable[[str, str | None], bool] | None = None)`;
-  - `secret_files_in_context(messages) -> tuple[str, ...]`, over the Console store's stored messages for a session;
+  - in `Utils/sensitive_paths`:
+    - `set_current_run_id_source(source: Callable[[], str]) -> None`;
+    - `enter_secret_scope(run_id: str, root: Path, *, on_device: bool, parent_run_id: str | None = None) -> None`;
+    - `leave_secret_scope(run_id: str) -> tuple[str, ...]`;
+    - `allow_secret_path(run_id: str, path: Path) -> bool`;
+    - `secret_scope_reads(run_id: str) -> tuple[str, ...]`;
+  - `egress_class_for_endpoint(base_url: str | None) -> ConsoleEgressClass` in `Chat/console_library_destination`;
+  - `AgentService` run argument `secret_scope: tuple[Path, bool] | None`;
+  - `ConsoleSecretReads` and the store's `update_conversation_secret_reads(*, conversation_id: str, reads: ConsoleSecretReads) -> bool`;
   - `SecretContextWarnings.accepted(session_id: str, destination: tuple[str, str | None]) -> bool` and `.accept(...)`;
   - `SecretContextWarningModal`.
 
-- [ ] **Step 1: Write the failing scope tests** in `Tests/Chat/test_console_folder_secret_scopes.py`, against a real registry, a real `WorkspaceToolExecutor` and a `tmp_path` folder workspace:
-  - `test_local_run_reads_and_writes_secret_files`: an on-device scope; `fs_read` of `.env` reads, `fs_grep` finds its token, and `fs_write` of `.env` succeeds;
+- [ ] **Step 1: Write the failing scope tests** in `Tests/Chat/test_console_folder_secret_scopes.py`. Use a real registry, a real `WorkspaceToolExecutor` reached through `agent_request_execution`'s `_invoke` (so a lost thread binding fails the test), and a `tmp_path` folder workspace:
+  - `test_local_run_opens_and_writes_a_secret_by_name`: an on-device scope; `fs_read` of `.env` reads it, `fs_write` of `.env` succeeds, and both names are recorded;
+  - `test_local_run_listing_and_search_still_hide_secrets`: `fs_list`, `fs_grep`, `grep_files` and git leave `.env` out;
   - `test_remote_run_hides_secret_files`;
   - `test_local_run_with_a_remote_fallback_hides`;
-  - `test_remote_run_hides_from_a_concurrent_local_run_in_the_same_folder`;
-  - `test_reads_outside_any_run_hide`: the index fence and an external scan;
-  - `test_route_without_a_classifier_hides`: an `AgentService` with no `destination_on_device`;
-  - `test_local_child_of_a_local_parent_reads_and_a_remote_child_hides`: worktree sub-agents;
-  - `test_scope_is_left_when_the_run_fails`;
-  - `test_scope_records_a_secret_read`: only an allowed read of a secret name sets `secret_scope_has_read`.
+  - `test_at_reference_in_another_chat_hides_while_a_local_run_is_live`;
+  - `test_reader_outside_any_run_hides`: no bound run, as for workflow reads, the index fence and an external scan;
+  - `test_stale_mark_hides_from_an_on_device_scope`;
+  - `test_named_workspace_reads_are_unchanged`: no scope is entered outside folder workspaces;
+  - `test_local_main_run_with_no_base_url_reads`: a localhost resolution whose `config.base_url` is None, from Console preparation;
+  - `test_local_worktree_child_of_a_remote_parent_hides`;
+  - `test_child_read_is_recorded_on_its_parent`;
+  - `test_scope_is_left_when_the_run_fails`.
 
   Run them and confirm they fail.
 
-- [ ] **Step 2: Implement the scopes and the AgentService wiring, and regenerate the bundle.** In Task 3's `test_console_folder_secret_hiding.py`, `test_hiding_does_not_depend_on_the_provider` becomes `test_on_device_runs_read_and_others_hide`. Run Step 1's tests, that file, `Tests/Tools/test_git_tool_sensitive_paths.py` and `Tests/Tools/test_remote_worker_bundle.py`.
+- [ ] **Step 2: Implement the scopes, `allow_secret_path`, the AgentService and preparation wiring, and regenerate the bundle.** In Task 3's `test_console_folder_secret_hiding.py`, `test_hiding_does_not_depend_on_the_provider` becomes `test_on_device_runs_open_by_name_and_others_hide`. Run Step 1's tests, that file, `Tests/Tools/test_git_tool_sensitive_paths.py` and `Tests/Tools/test_remote_worker_bundle.py`.
   Expected: PASS.
 
-- [ ] **Step 3: Write the failing context tests:**
-  - `fs_read` of `.env` counts;
-  - `fs_list` naming `.env` does not;
-  - an `fs_grep` result line `backend/.env:3:` counts;
-  - a `git_diff` header `diff --git a/.env b/.env` counts;
-  - `.env.example` never counts.
+- [ ] **Step 3: Write the failing record tests** in `Tests/Chat/test_console_secret_reads.py`:
+  - a run's names reach the session and its conversation metadata;
+  - a fork copies them;
+  - a run left `pending` by a crash, and an unreadable record, count as holding secrets;
+  - a promoted session writes its in-memory record.
 
-- [ ] **Step 4: Write the failing warning tests** in `Tests/UI/test_console_secret_context_warning.py`:
-  - **Copy.** The title is "Send .env to OpenAI?". The text is "This chat includes the contents of .env and backend/.env.local, read while using a model on this machine. If you switch, they're sent to OpenAI with the rest of the chat. To leave them behind, start a new chat." The buttons are "Switch anyway" and "Cancel". With more than three files, it names three and says "and N more".
+- [ ] **Step 4: Write the failing warning and refusal tests** in `Tests/UI/test_console_secret_context_warning.py`.
+  - **Copy.** The title is "Send .env to OpenAI?". The text is "This chat includes the contents of .env and backend/.env.local, read while using a model on this machine. If you switch, they're sent to OpenAI with the rest of the chat. To leave them behind, start a new chat." The buttons are "Switch anyway" and "Cancel". With more than three files, it names three and says "and N more". A pending or unreadable record says "secret files".
   - `test_switching_to_a_remote_model_warns_when_the_chat_holds_secrets`: Cancel keeps the current model, and Switch anyway commits and is remembered for this chat and destination.
   - `test_switching_without_secrets_in_context_does_not_warn` and `test_switching_to_another_local_model_does_not_warn`.
   - `test_send_to_a_remote_destination_set_elsewhere_warns_once`: the send-preflight check, with "Send anyway".
+  - One refusal test each for retry, continue, regenerate, edit-and-resend and a workflow run, against a remote destination with a non-empty record.
   - `test_markup_in_file_names_renders_literally`.
 
-- [ ] **Step 5: Implement `secret_files_in_context`, `SecretContextWarnings`, the modal and both call sites.** Run Steps 3-4.
+- [ ] **Step 5: Implement `ConsoleSecretReads`, the store method, `SecretContextWarnings`, the modal, both warning call sites and both send refusals.** Run Steps 3-4.
   Expected: PASS.
 
-- [ ] **Step 6: The fallback refusal.** Write `test_remote_fallback_is_skipped_while_the_chat_holds_secrets` in `Tests/Agents/test_fallback_chain.py` and `test_remote_subagent_is_refused_after_a_local_secret_read` in `Tests/Chat/test_console_folder_secret_scopes.py`, then extend `folder_destination_refusal`.
+- [ ] **Step 6: The fallback and sub-agent refusals.**
+  - Write `test_remote_fallback_is_skipped_while_the_chat_holds_secrets` in `Tests/Agents/test_fallback_chain.py`.
+  - Write `test_remote_subagent_is_refused_after_a_local_secret_read` and `test_remote_child_refused_after_a_local_childs_secret_read` in `Tests/Chat/test_console_folder_secret_scopes.py`.
+  - Then extend `folder_destination_refusal` and the spawn admission.
+
   Expected: FAIL first, then PASS.
 
-- [ ] **Step 7: The trust prompt line.** `test_hidden_secrets_line_when_secret_files_exist` becomes `test_hidden_secrets_line_only_for_another_machine`: the line shows when `on_device` is false and `hidden` is non-empty, and not otherwise. Restore `on_device`.
+- [ ] **Step 7: The trust prompt line.** `test_hidden_secrets_line_when_secret_files_exist` becomes `test_hidden_secrets_line_only_for_another_machine`. The line shows when `on_device` is false and `hidden` is not empty; for an on-device destination the by-name line shows. Restore `on_device`.
 
 - [ ] **Step 8: Update the ADRs (dated) and the User Guide.**
 
@@ -851,7 +886,7 @@ Owner decision 9 (2026-12-26): hide secret files only from a run that can reach 
 ```bash
 git add tldw_chatbook/ Tests/ backlog/decisions/ Docs/User_Guide/
 git status --short   # nothing left unstaged, and nothing staged that this task did not change
-git commit -m "feat(console): local models read folder secrets; warn before they reach another machine (TASK-<id>)"
+git commit -m "feat(console): local models open folder secrets by name; warn before they reach another machine (TASK-<id>)"
 ```
 
 ---
@@ -1004,7 +1039,7 @@ git commit -m "feat(console): reads without prompts in a trusted folder; palette
 | Leaving folder mode | Task 1, the Step 3 trigger |
 | Tool set; scratch tools hidden; promotion trimmed; minimum window | Task 2 (the window refusal is gated on TASK-47843) |
 | Trust keyed per folder + provider and merged with TASK-47859 | Task 3, Steps 3, 8 |
-| Secret files hidden from runs that can reach a model on another machine | Task 3, Steps 3 and 4b (from every run); Task 3b (local runs read) |
+| Secret files hidden from runs that can reach a model on another machine | Task 3, Steps 3 and 4b (from every run); Task 3b (local runs open them by name) |
 | A warning before a chat holding one is switched to another machine | Task 3b |
 | Fallback and sub-agent enforcement | Task 3, Steps 9-10 |
 | Git and size checks | Moved to slice 2 by correction 2 |
