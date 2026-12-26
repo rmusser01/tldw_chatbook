@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import functools
+from contextlib import ExitStack
+
 from . import console_chat_controller as host
 from .console_ordinary_tree import run_ordinary_preparation as prepare
 
@@ -13,6 +16,18 @@ def _keep_unsent_recovery_card(*args) -> None:
     keep_unsent_recovery_card(*args)
 
 
+def _with_reply_end(reply):
+    """Give the reply ``_reply_end``: its callbacks run however the reply ends."""
+
+    @functools.wraps(reply)
+    async def wrapped(self, **kwargs):
+        with ExitStack() as reply_end:
+            return await reply(self, _reply_end=reply_end, **kwargs)
+
+    return wrapped
+
+
+@_with_reply_end
 async def _run_agent_reply(
     self,
     *,
@@ -56,6 +71,7 @@ async def _run_agent_reply(
     work_chain_id: str | None = None,
     wake_authorization: host.AgentWakeAuthorization | None = None,
     chat_start_authorization: host.AgentChatStartAuthorization | None = None,
+    _reply_end: ExitStack,
 ) -> host.ConsoleSubmitResult:
     """Run the agent loop as the reply engine, streaming into the target row."""
     host.logger.info(
@@ -729,6 +745,7 @@ async def _run_agent_reply(
             conversation_id=conversation_id,
             assistant_message_id=assistant_message_id,
             session=session,
+            reply_end=_reply_end,
         )
     if setup_stop.stopped:  # TASK-33621.22: Stop while "Connecting tools…"
         return await setup_stop.settle(session_id)

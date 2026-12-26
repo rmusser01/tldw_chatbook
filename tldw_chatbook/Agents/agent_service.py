@@ -77,6 +77,7 @@ from tldw_chatbook.Utils.token_counter import (
     get_model_token_limit,
 )
 from tldw_chatbook.Utils.log_sanitizer import REDACTION_MARKER, redact_log_line
+from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
 from tldw_chatbook.Chat.console_history_budget import count_console_messages_tokens
 
@@ -7131,12 +7132,14 @@ class AgentService:
                     termination_reason=error.termination_reason,
                 )
             except _ProjectInstructionPayloadError as error:
+                persist_failure("agents", "agent_run_failed", error)
                 budget_tokens_known = False
                 outcome = RunOutcome(
                     status=RUN_ERROR,
                     steps=[self._service_error_step(run_id, str(error))],
                 )
             except Exception as exc:  # noqa: BLE001 — a run never raises out
+                persist_failure("agents", "agent_run_failed", exc)
                 from tldw_chatbook.Provider_Contract import ChatAPIError
                 from tldw_chatbook.Chat.console_trace_service import (
                     TraceCallPersistenceError,

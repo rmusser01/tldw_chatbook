@@ -1374,6 +1374,22 @@ class ConsoleCanvasController:
             self._prune_closed_stages()
             return True
 
+    def end_reply(self, run_id: str) -> None:
+        """Forget a run whose reply has ended, unless its turn was committed.
+
+        A reply that ends without its turn's closing write discards what it
+        staged (ADR-121). Its settlement goes too: a retry that registers no
+        run of its own must not show the ended attempt's cards.
+
+        Args:
+            run_id: The run the reply registered.
+        """
+        with self._lock:
+            self.abort_settlement(run_id, "reply_ended")
+            stage = self._runs.get(run_id)
+            if stage is not None and stage.state is CanvasRunState.DISCARDED:
+                del self._runs[run_id]
+
     def confirm_exact_settlement(self, settlement: CanvasRunSettlement) -> bool:
         """Commit only the stage represented by this immutable settlement."""
 
