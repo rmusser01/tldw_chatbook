@@ -16,6 +16,7 @@
   - Inside `on_mount`, `is_mounted` is still `False`; gating mount-time apply on it turns mount setup into a no-op.
   - A one-shot close gated on `is_mounted` is lost if it lands between `push_screen` and mount.
   - During removal, `is_mounted` and `is_attached` stay `True` while `_pruning` is set; validate cached widget refs against pruning/recompose state, not just `is_mounted`.
+  - `is_mounted` never turns `False` again in Textual 8.2.8, not even once the widget is gone, so `if not self.is_mounted: return` after an `await` stops nothing. Backup & Restore's guard (TASK-45308) trusted it and `is_attached`, and leaving while a list was being filled still ended the app; check `_pruning`. A guard around a callback also misses a worker that the callback starts: on the same screen the credential reviews ended the app past the repaired guard until they got the same rule (TASK-49467).
   - Textual still sends `Mount` to a screen it is removing, or one caught mounting past `App._exit`, though its children were never created. Guard the lookups once, in `on_event`, for all three flags: `_pruning`, `_closing`, `App._exit` (TASK-48461).
   - In a test, await what `remove()` returns before asserting a widget is gone: checking after one `pilot.pause()` failed 3 of 3 runs at a load average of 70 (TASK-48461).
   - A guard that drops `Mount` only hides the crash if other code still counts the widget as shown. With it, quick Speech rail presses left a blank Voice Mixer: test the view the user ends up on, not just that nothing raised (TASK-48547).

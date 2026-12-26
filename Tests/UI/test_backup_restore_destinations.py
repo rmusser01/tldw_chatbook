@@ -205,9 +205,11 @@ async def _inspect_with_hook(tmp_path, hook, *, before=False):
     op = service.start_inspection(profile_archive(tmp_path), password=None)
     assert service.wait(op)["state"] == "succeeded"
 
+    restore_screen = BackupRestoreScreen(service)
+
     class Harness(App):
         def on_mount(self):
-            self.push_screen(BackupRestoreScreen(service))
+            self.push_screen(restore_screen)
 
     original = module.BackupDataGroupSelector.set_groups
     seen = {}
@@ -216,11 +218,11 @@ async def _inspect_with_hook(tmp_path, hook, *, before=False):
         app = self.app
         if before:
             seen["hooked"] = True
-            await hook(app, app.screen)
+            await hook(app, restore_screen)
         result = await original(self, *args, **kwargs)
         if not before:
             seen["hooked"] = True
-            await hook(app, app.screen)
+            await hook(app, restore_screen)
         return result
 
     real_deliver = BackupRestoreScreen._deliver
@@ -231,21 +233,26 @@ async def _inspect_with_hook(tmp_path, hook, *, before=False):
         except BaseException as error:
             seen["raised"] = error
             raise
+        finally:
+            seen["delivered"] = True
 
     module.BackupDataGroupSelector.set_groups = set_then_hook
     BackupRestoreScreen._deliver = recording_deliver
     app = Harness()
     try:
         async with app.run_test(size=(110, 40)) as pilot:
-            screen = pilot.app.screen
-            seen["screen"] = screen
-            screen.query_one("#backup-open-inspect", Button).focus()
-            await pilot.press("enter")
-            await pilot.pause()
+            seen["screen"] = restore_screen
+            if not seen.get("hooked") and pilot.app.screen is restore_screen:
+                restore_screen.query_one("#backup-open-inspect", Button).focus()
+                await pilot.press("enter")
+                await pilot.pause()
             async with asyncio.timeout(10):
-                while not seen.get("hooked"):
+                # The worker leaves the list once the app has its error, if any.
+                while not seen.get("delivered") or any(
+                    worker.group == "backup-summary" for worker in app.workers
+                ):
                     await asyncio.sleep(0.02)
-            await asyncio.sleep(0.5)
+            assert seen.get("hooked"), "the update never reached the hook"
             seen["running"] = app.is_running
     finally:
         module.BackupDataGroupSelector.set_groups = original
