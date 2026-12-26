@@ -29,7 +29,7 @@ from creation through the required aggregate before reporting an end-to-end numb
 all transitive effects of a changed module. Most coverage is intentionally nightly.
 
 The light job runs each selected file in its own pytest process, one after
-another (Tests/CI and the `PARALLEL_SUITES` files on four xdist workers),
+another (Tests/CI and the `PARALLEL_SUITES` files on two or four xdist workers),
 within 40 minutes. Since TASK-47841 (owner decision 2026-12-19: split
 the job rather than raise that limit) it is a matrix: preflight writes
 `light_shards`, one shard per `LIGHT_SHARD_FILES` (9) files with `Tests/CI`
