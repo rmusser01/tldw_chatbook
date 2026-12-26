@@ -4,6 +4,7 @@ import pytest
 from Tests.Chat.console_controller_factory import bind_app
 
 from Tests.agent_runs_owner import owned_agent_runs_db
+from Tests.Plugins.platform_support import managed_runtime
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
@@ -16,6 +17,7 @@ def test_explicit_workspace_disable_beats_global_default():
     assert effective_activation(False, "enabled")
 
 
+@managed_runtime
 @pytest.mark.asyncio
 async def test_native_plugin_reaches_actual_console_provider_payload(
     tmp_path, native_package
@@ -87,6 +89,7 @@ async def test_native_plugin_reaches_actual_console_provider_payload(
         await service.aclose()
 
 
+@managed_runtime
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("agent_lane", "pii"), [(True, False), (False, True)], ids=["agent", "direct-pii"]
@@ -1119,6 +1122,7 @@ async def test_actual_submit_refuses_opaque_edits_to_live_plugin_material(
     assert len(calls) == 1
 
 
+@managed_runtime
 @pytest.mark.asyncio
 async def test_live_service_authority_uses_protected_skills_directory():
     from Tests.Plugins.test_authority_store import MemoryMarker

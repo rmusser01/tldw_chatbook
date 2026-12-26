@@ -59,6 +59,7 @@ Only the skill was enabled in these runs; the plugin's rule and hook are not nee
 
 **Tests**
 - `Tests/Plugins/test_native_skill_flow.py::test_plugin_skill_mentions_are_sent_and_captured`: real plugin service, controller, bridge, gateway and trace factory, only provider HTTP faked. Agent lane, and direct lane with PII redaction on; a skill at the start of one message and inside the next. Red on the old code with `trace_owner_unavailable`.
+- `Tests/Chat/test_console_project_instruction_traces.py::test_plugin_attributed_text_keeps_its_saved_owner`: the same two lanes with plugin text put in at the substitution step. The plugin service runs only on macOS, so this is the test Linux CI runs. Red on the old code in both lanes, and in the direct lane with the relaxed check alone.
 - `Tests/Chat/test_console_archive_recovery_followup.py::test_archive_rider_composes_existing_transform_without_changing_its_source[True]`: red with the old check.
 
 **Found on the way, not fixed here:** always-on rules, fork skills and manual rules, a PII setting changed after a skill message, and mix-ins with a plugin skill's tool limit. Each has its own task that names this one.
