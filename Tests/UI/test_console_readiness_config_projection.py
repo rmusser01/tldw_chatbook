@@ -1057,7 +1057,7 @@ async def test_a_retry_delivered_after_its_tick_keeps_the_newer_timer(monkeypatc
     owed = []
 
     def request(**_):
-        owed.append(projection.retry_owed is not None)
+        owed.append(projection.retry_owed)
         projection.run(lambda: None)
 
     screen._request_console_control_bar_sync = request
@@ -1083,6 +1083,35 @@ async def test_a_retry_delivered_after_its_tick_keeps_the_newer_timer(monkeypatc
         for handle in handles:
             handle.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+@pytest.mark.asyncio
+async def test_a_retry_that_can_no_longer_run_is_not_owed(monkeypatch):
+    """TASK-48992: unmount cancels the timer, and a failed arm leaves none."""
+    screen, _owner, _identity, tasks, _published = _screen(monkeypatch)
+
+    def read():
+        raise RuntimeError("persistent refusal")
+
+    async def fail_one_read():
+        assert projection.run(lambda: None) is False
+        await asyncio.gather(tasks.pop(), return_exceptions=True)
+
+    def refuse_timer(*_args):
+        raise RuntimeError("no timer")
+
+    projection = spend.ConsoleReadinessConfigProjection(screen, read_current=read)
+    screen.set_timer = lambda *_: SimpleNamespace(stop=lambda: None)
+    await fail_one_read()
+    assert projection.retry_owed
+    screen._closing = True
+    assert not projection.retry_owed
+    screen._closing = False
+    assert projection.retry_owed
+
+    screen.set_timer = refuse_timer
+    await fail_one_read()
+    assert not projection.retry_owed
 
 
 @pytest.mark.asyncio

@@ -24,6 +24,8 @@ priority: medium
 - [x] #2 Each of the six failures is traced to a cause and to the change behind it
 - [x] #3 With the cursor on a chat, moving the pointer over another tree row highlights that row, and the tooltip never describes a different row
 - [x] #4 No assertion is dropped without a reason, no sleep is added and no limit is raised
+- [x] #5 Collapsing a workspace while one of its rows is selected selects that workspace, whether a click or a refresh collapsed it
+- [x] #6 When a refresh removes the selected row, the selection moves to the neighbor the tree chose, even if other rows go in the same refresh
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -74,9 +76,19 @@ The check is deleted. It was meant for rows that change under a still pointer. `
 - The name follows the timer, not the failure back-off (`_retry_delay`). A retry that finds the display still fresh starts no read, so nothing resets the back-off, and a name read from it would hold every quiet wait to its 15 s limit. `test_console_pending_startup_work_names_each_pending_producer` covers a retry that reads again and one that starts no read, each after a read that a held lock really refuses; the second replaces the control-bar request with a no-op, because the timing that leaves a display fresh cannot be held still.
 - Textual can run a retry after a newer timer was armed. Each timer has its own token, so the late one does not hide the newer; `test_a_retry_delivered_after_its_tick_keeps_the_newer_timer` checks that.
 
+**The last review found three more points, and checking them a fourth.** The first, second and fourth are older than this task.
+- Collapsing a workspace with the mouse could select the workspace below it. The click rebuilds the rows before `NodeCollapsed` is handled, and Textual then puts the cursor on the hidden chat's old line, which another workspace owns by then. Enter, `m` and "Selected:" acted on that one. A collapse under a hovered row and one pushed by a refresh did the same. Textual assigns the public `cursor_line` in every rebuild, so `validate_cursor_line` now sends a hidden cursor to its topmost collapsed ancestor. That covers all three, and the check in `on_tree_node_collapsed` is gone. `test_a_hidden_cursor_moves_to_its_own_collapsed_workspace` covers each.
+- Removing the selected chat and one above it in the same refresh selected the row after the right one, because the first removal left the line numbers stale. `_remove_node_with_cursor_fallback` now builds the rows first.
+- A refused config read's retry stayed counted after the Console unmounted, because unmounting cancels the timer. Nothing asks an unmounted Console today. `retry_owed` is now a property that is false once the screen is closing. The old token also goes before the new timer is started, so a timer that cannot start leaves nothing owed.
+- A refresh that collapsed a workspace and also removed its selected "Load more…" row selected another workspace, because the neighbor it picked was hidden. The same early rebuild fixes it: the cursor has left the workspace before a neighbor is picked.
+
+The first was also seen fixed in the running app (scratch profile, tmux): with "Alpha chat 3" selected, clicking Alpha's ▾ leaves Alpha selected, and `m` opens Alpha's menu.
+
+Not changed here: Space with no row selected, in a tree that was emptied and refilled, expands or collapses the last workspace. PR 4446 guards that key.
+
 **Not done.** The two repaired files are not in the UI gate (`scripts/ui_pr_gate_census.txt`). A PR's CI runs them only when it changes them or a test module they import, so they can go stale again. Adding them costs every PR 20 mounted Console tests, and the cursor-layout file is in the same position, so that is one decision for all three. Changing `test_console_workspace_tree.py` also makes CI run `test_console_durable_progress.py`, where two cases have failed on dev since 40dc6c053a; that is separate work. `test_console_workspace_tree_performance.py::test_old_projection_baseline_is_reproducible` fails with and without this change (fixture digest).
 
 **Evidence** (macOS, load 80-115, scratch profile, on dev 7c141bbab4 plus TASK-48976): both files, `test_console_workspace_tree.py` and `test_console_workspace_tree_cursor_layout.py` pass. The pointer test fails on the old code with `hover_line` -1, and each of the two later fixes has its own reorder test that fails without it.
 
-**Changed files:** `Widgets/Console/console_workspace_tree.py`, `UI/Console_Modules/left_rail.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (four new tests), `UI/Console_Modules/console_spend_projection.py` and `UI/Screens/chat_screen.py` with `Tests/UI/test_console_rail_reconciliation.py` and `Tests/UI/test_console_readiness_config_projection.py` (the retry's name), and the tree's hover line in the User Guide.
+**Changed files:** `Widgets/Console/console_workspace_tree.py`, `UI/Console_Modules/left_rail.py`, the two test files, `Tests/UI/test_console_workspace_tree.py` (seven new tests), `UI/Console_Modules/console_spend_projection.py` and `UI/Screens/chat_screen.py` with `Tests/UI/test_console_rail_reconciliation.py` and `Tests/UI/test_console_readiness_config_projection.py` (the retry's name), and the tree's hover line in the User Guide.
 <!-- SECTION:NOTES:END -->

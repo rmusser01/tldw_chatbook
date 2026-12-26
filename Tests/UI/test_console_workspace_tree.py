@@ -1005,6 +1005,54 @@ async def test_removal_cursor_fallback_uses_logical_neighbors_before_hidden_root
 
 
 @pytest.mark.asyncio
+async def test_removing_the_row_above_too_keeps_the_cursor_on_its_neighbor() -> None:
+    """TASK-48992: the first removal leaves the neighbor's line number stale."""
+
+    chats = tuple((name, f"Chat {name}") for name in "abcde")
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(
+        (_workspace("w1", "One", *chats),), expanded_workspace_ids={"w1"}
+    )
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["b"])
+
+        tree.sync_projection(
+            (_workspace("w1", "One", *chats[2:]),), expanded_workspace_ids={"w1"}
+        )
+        await pilot.pause()
+
+        assert tree.cursor_node is tree.conversation_nodes["c"]
+
+
+@pytest.mark.asyncio
+async def test_a_push_that_collapses_and_removes_the_cursor_row_keeps_its_workspace() -> (
+    None
+):
+    """TASK-48992: the removed row's neighbors are hidden, so none may be picked."""
+
+    others = (_workspace("w2", "Two"), _workspace("w3", "Three"))
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(
+        (_workspace("w1", "One", ("c1", "First"), next_cursor="more"), *others),
+        expanded_workspace_ids={"w1"},
+    )
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.auxiliary_nodes["action:w1:load-more"])
+
+        tree.sync_projection(
+            (_workspace("w1", "One", ("c1", "First")), *others),
+            expanded_workspace_ids=set(),
+        )
+        await pilot.pause()
+
+        assert tree.cursor_node is tree.workspace_nodes["w1"]
+
+
+@pytest.mark.asyncio
 async def test_collapsing_workspace_moves_descendant_cursor_to_workspace() -> None:
     tree = _tree()
     app = _TreeHarness(tree)
@@ -1016,6 +1064,41 @@ async def test_collapsing_workspace_moves_descendant_cursor_to_workspace() -> No
         await pilot.pause()
         assert tree.cursor_node is tree.workspace_nodes["w1"]
         assert tree.workspace_nodes["w1"].is_collapsed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("collapse", ["click", "hover", "push"])
+async def test_a_hidden_cursor_moves_to_its_own_collapsed_workspace(
+    collapse: str,
+) -> None:
+    """TASK-48992: the rows can be rebuilt before NodeCollapsed is handled."""
+
+    projection = (
+        _workspace("w1", "One", ("c1", "First"), ("c2", "Second")),
+        _workspace("w2", "Two"),
+        _workspace("w3", "Three"),
+    )
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection, expanded_workspace_ids={"w1"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["c1"])
+        await pilot.pause()
+
+        if collapse == "click":
+            assert await pilot.click(tree, offset=(0, 0))
+        elif collapse == "hover":
+            assert await pilot.hover(tree, offset=(6, 2))
+            assert tree.hover_line == 2
+            tree.workspace_nodes["w1"].collapse()
+        else:
+            tree.sync_projection(projection, expanded_workspace_ids=set())
+        await pilot.pause()
+
+        assert tree.workspace_nodes["w1"].is_collapsed
+        assert tree.cursor_node is tree.workspace_nodes["w1"]
+        assert tree.cursor_line == tree.workspace_nodes["w1"].line
 
 
 @pytest.mark.asyncio

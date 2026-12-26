@@ -861,6 +861,10 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         """Remove a true deletion after choosing its logical cursor neighbor."""
 
         if self._contains_node(node, self.cursor_node):
+            # TASK-48992: earlier changes in this push leave line numbers stale. A
+            # rebuild also moves the cursor out of a workspace that just collapsed.
+            _ = self._tree_lines
+        if self._contains_node(node, self.cursor_node):
             parent = node.parent
             siblings = tuple(parent.children) if parent is not None else ()
             index = siblings.index(node)
@@ -1222,18 +1226,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         self.hover_line = -1
         # TASK-22202: see on_tree_node_expanded.
         self._projection_memo = None
-        node = event.node
-        cursor = self.cursor_node
-        ancestor = cursor.parent if cursor is not None else None
-        cursor_was_descendant = False
-        while ancestor is not None:
-            if ancestor is node:
-                cursor_was_descendant = True
-                break
-            ancestor = ancestor.parent
-        if cursor_was_descendant:
-            self.move_cursor(node)
-        self._record_expansion_gesture(node)
+        self._record_expansion_gesture(event.node)
         self._update_tooltip()
 
     def _record_expansion_gesture(self, node: TreeNode[WorkspaceTreeNodeData]) -> None:
@@ -1341,19 +1334,33 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
             self.move_cursor(target, animate=True)
 
     def validate_cursor_line(self, value: int) -> int:
-        """Keep an empty tree without a cursor line.
+        """Keep the cursor off lines that belong to no row, or to another one.
 
-        TASK-48992: Textual allows line 0 there. After a refill the cursor then
-        sat on a line with no node, where Enter and ``m`` did nothing.
+        TASK-48992: Textual allows line 0 in an empty tree. After a refill the
+        cursor then sat on a line with no node, where Enter and ``m`` did nothing.
+
+        Textual also re-assigns the cursor's line on every row rebuild, and a row
+        a collapse has hidden keeps its old line, which another row may own now.
+        The cursor goes to the collapsed row instead. Once rows are built, only
+        that re-assignment can see a hidden cursor row.
 
         Args:
             value: The proposed cursor line.
 
         Returns:
-            The clamped line, or -1 when the tree has no rows.
+            The collapsed ancestor's line when the cursor row is hidden, else the
+            clamped line, or -1 when the tree has no rows.
         """
 
-        return super().validate_cursor_line(value) if self._tree_lines else -1
+        if not self._tree_lines:
+            return -1
+        if self.cursor_line >= 0 and self.cursor_node is not None:
+            ancestor = self.cursor_node.parent
+            while ancestor is not None:
+                if ancestor.is_collapsed:
+                    value = ancestor.line  # The topmost one wins: it is visible.
+                ancestor = ancestor.parent
+        return super().validate_cursor_line(value)
 
     def watch_cursor_line(self, old_value: int, new_value: int) -> None:
         super().watch_cursor_line(old_value, new_value)
