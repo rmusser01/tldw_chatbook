@@ -68,6 +68,10 @@ from tldw_chatbook.Provider_Contract.sampling_params import (
 from tldw_chatbook.config import save_settings_to_cli_config
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 from tldw_chatbook.DB.base_db import run_owned_db_call
+from tldw_chatbook.DB.console_execution_owner import (
+    ConsoleExecutionBusy,
+    ConsoleExecutionUnavailable,
+)
 from tldw_chatbook.Widgets.state_checkbox import StateCheckbox
 from tldw_chatbook.Widgets.status_line import set_status_line
 
@@ -100,7 +104,12 @@ def _parse_requested_tools(raw: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
 def _derive_runs_db(app_instance) -> AgentRunsDB | None:
     """Same derivation as UI/Console_Modules/agent.py:337 — the runs DB
     lives next to the ChaChaNotes file; a :memory: ChaChaNotes (tests,
-    ephemeral) means no durable definitions store."""
+    ephemeral) means no durable definitions store.
+
+    Raises:
+        ConsoleExecutionBusy: Another window has Console, which owns this store.
+        ConsoleExecutionUnavailable: The store cannot be owned safely.
+    """
     db = getattr(app_instance, "chachanotes_db", None)
     db_path = getattr(db, "db_path", None) if db is not None else None
     if not db_path or str(db_path) == ":memory:":
@@ -117,6 +126,8 @@ def _derive_runs_db(app_instance) -> AgentRunsDB | None:
             reconcile_on_init=False,
             execution_owner=runtime.ensure_execution_owner(path),
         )
+    except (ConsoleExecutionBusy, ConsoleExecutionUnavailable):
+        raise
     except Exception as exc:  # noqa: BLE001 - any failure means "no DB"
         logger.warning(
             "Settings ▸ Agents: could not open agent runs database (error_type={})",
@@ -207,9 +218,19 @@ class AgentsSettingsPanel(Vertical):
         """
         super().__init__(**kwargs)
         self._app_instance = app_instance
-        self._runs_db = (
-            runs_db if runs_db is not None else _derive_runs_db(app_instance)
+        self._no_db_notice = (
+            "Agent definitions need a saved (non-temporary) profile "
+            "database; none is available in this session."
         )
+        self._runs_db = runs_db
+        if runs_db is None:
+            try:
+                self._runs_db = _derive_runs_db(app_instance)
+            except (ConsoleExecutionBusy, ConsoleExecutionUnavailable):
+                self._no_db_notice = (
+                    "Agent definitions can't open in this window, because "
+                    "Console can't. The Console tab says why."
+                )
         self._owns_runs_db = runs_db is None and self._runs_db is not None
         self._selected_id: str | None = None
         self._rows: list[dict] = []
@@ -248,8 +269,7 @@ class AgentsSettingsPanel(Vertical):
     def compose(self) -> ComposeResult:
         if self._runs_db is None:
             yield Static(
-                "Agent definitions need a saved (non-temporary) profile "
-                "database; none is available in this session.",
+                self._no_db_notice,
                 id="agents-no-db-notice",
                 classes="settings-detail-row",
             )

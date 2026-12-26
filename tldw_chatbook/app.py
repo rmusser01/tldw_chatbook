@@ -2963,6 +2963,7 @@ class TldwCli(
         if getattr(self, "_screen_navigation_paused", False) or getattr(
             self, "_shutting_down", False
         ):
+            message.report_completion(False)
             return
         worker = self.run_worker(
             self._run_admitted_screen_navigation(message),
@@ -3759,7 +3760,8 @@ class TldwCli(
         ingest restart sweeps, MCP permission store) are last-write-wins /
         accepted-but-unwarned under concurrent instances by design -- the
         owner runs concurrent instances deliberately. This is a one-time
-        advisory toast, never a lock-out.
+        advisory toast, never a lock-out. Console alone is exclusive
+        (ADR-244): its tab shows ``ConsoleUnavailableScreen`` instead.
         """
         status = getattr(self, "_instance_lock_status", None)
         if status is None or status.acquired:
@@ -3769,7 +3771,8 @@ class TldwCli(
             detail = f" (pid {status.holder_pid})"
         self.notify(
             "Another copy of tldw is already using this profile"
-            f"{detail}. Everything keeps working, but the last instance to "
+            f"{detail}. Only one window at a time can use Console, Settings ▸ "
+            "Agents, and chats from Roleplay or Buddy. The last instance to "
             "change settings or permissions wins, and a restart sweep may mark "
             "the other instance's running jobs as interrupted.",
             title="Profile already open",
@@ -4272,7 +4275,10 @@ class TldwCli(
         # feature CSS exactly like an in-app navigation does.
         self._ensure_screen_owned_css(resolved_tab)
 
-        new_screen = screen_class(self)
+        if resolved_tab == TAB_CHAT:  # may be owned by another window (TASK-48530)
+            new_screen = self._create_navigation_screen(TAB_CHAT, screen_class)
+        else:
+            new_screen = screen_class(self)
         # TASK-31520: retain the initial screen exactly like a navigated-to
         # one. Without this, a reusable initial tab (chat is the default!)
         # built here was never installed, so the first navigation away
@@ -4315,7 +4321,7 @@ class TldwCli(
         self.current_tab = resolved_tab
         self._initial_screen_pushed = True
         logger.info(
-            f"Screen navigation: Pushed initial {screen_class.__name__}"
+            f"Screen navigation: Pushed initial {type(new_screen).__name__}"
             f" (target={resolved_screen_name})"
         )
         wizard_offered = self._maybe_offer_first_run_wizard()

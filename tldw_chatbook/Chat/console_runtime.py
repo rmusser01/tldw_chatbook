@@ -4695,6 +4695,37 @@ class ConsoleRuntime:
             self._execution_owner.require_current(run_store)
             return self._execution_owner
 
+    def _durable_chat_path(self) -> Any | None:
+        """The profile's chat database path, or None for a temporary profile."""
+        db = getattr(self._app, "chachanotes_db", None)
+        db_path = getattr(db, "db_path", None) if db is not None else None
+        return None if not db_path or str(db_path) == ":memory:" else db_path
+
+    def claim_execution(self) -> RuntimeError | None:
+        """Claim Console for this process, before any Console screen is built.
+
+        Returns:
+            The refusal, or None when Console may open here. A temporary profile
+            has no run store to claim.
+        """
+        from tldw_chatbook.DB.console_execution_owner import (
+            ConsoleExecutionBusy,
+            ConsoleExecutionUnavailable,
+        )
+
+        db_path = self._durable_chat_path()
+        if not isinstance(db_path, (str, Path)):
+            return None
+        if self._disposed or self._activity_receipts is not None:
+            # Shutting down, or already claimed: each run-store operation then
+            # checks the lease itself.
+            return None
+        try:
+            self.ensure_execution_owner(Path(db_path).parent / "agent_runs.db")
+        except (ConsoleExecutionBusy, ConsoleExecutionUnavailable) as refusal:
+            return refusal
+        return None
+
     def ensure_activity_receipt_service(self) -> Any | None:
         """Create local result storage without constructing Console or a provider.
 
@@ -4711,9 +4742,8 @@ class ConsoleRuntime:
                 return None
             if self._activity_receipts is not None:
                 return self._activity_receipts
-            db = getattr(self._app, "chachanotes_db", None)
-            db_path = getattr(db, "db_path", None) if db is not None else None
-            if not db_path or str(db_path) == ":memory:":
+            db_path = self._durable_chat_path()
+            if db_path is None:
                 return None
             from tldw_chatbook.config import preflight_selected_console_stores
             from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB

@@ -2129,7 +2129,8 @@ Past around 20 **enabled** definitions the status line adds a warning —
 disabling some." — because every enabled definition's name and description
 ride the model's context on every turn; it's advisory, not a hard limit.
 Needs a saved (non-temporary) profile database — an in-memory or unsaved
-session shows a notice instead of the panel.
+session shows a notice instead of the panel. So does a second window on the same
+profile while another window has Console.
 
 ### Expert — Internal Prompts
 

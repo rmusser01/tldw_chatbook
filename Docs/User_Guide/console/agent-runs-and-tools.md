@@ -1908,9 +1908,8 @@ overlap rather than implying sole authorship.
 survive the process. The next time Console opens the run database (once
 per app run), every row left `running` is swept to **error** with the
 result "Interrupted by app restart" — so a killed child shows up as
-errored, not silently missing. The sweep assumes one app instance per data
-directory; a second instance sharing the same directory would flip the
-first's genuinely-running rows.
+errored, not silently missing. Only one window at a time can use Console for a
+profile, so a second window cannot sweep the first one's running rows.
 
 **Honest limits of the current release:**
 

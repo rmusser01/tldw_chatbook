@@ -258,5 +258,10 @@ def run_retention_with_app_owner(app: object, db_path: str | Path) -> None:
 
         from tldw_chatbook.Chat.console_runtime import ensure_console_runtime
 
-        owner = ensure_console_runtime(app).ensure_execution_owner(runs_path)
+        from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionBusy
+
+        try:
+            owner = ensure_console_runtime(app).ensure_execution_owner(runs_path)
+        except ConsoleExecutionBusy:
+            return  # The window that has Console prunes this store (ADR-244).
         run_retention_for_app(db_path, execution_owner=owner)

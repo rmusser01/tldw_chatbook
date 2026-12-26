@@ -780,6 +780,9 @@ class TestQuickActionsProvider:
         message = quick_actions_provider.app.post_message.call_args.args[0]
         assert isinstance(message, NavigateToScreen)
         assert message.screen_name == TAB_CHAT
+        # Said only once Console is open (TASK-48530).
+        quick_actions_provider.app.notify.assert_not_called()
+        message.report_completion(True)
         quick_actions_provider.app.notify.assert_called_once()
         call_args = quick_actions_provider.app.notify.call_args[0]
         assert "Console" in call_args[0]
