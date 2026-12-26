@@ -24,6 +24,7 @@ from textual.message import Message
 from textual.widgets import Button, Checkbox, Input, Select, Static
 
 from tldw_chatbook.Utils.input_validation import validate_url
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 
 _TRANSPORT_OPTIONS: list[tuple[str, str]] = [
     ("HTTP", "http"),
@@ -87,6 +88,8 @@ class MCPServerMutationsPanel(Vertical):
     BINDINGS = [Binding("escape", "cancel_panel", "Cancel", show=False)]
 
     def on_mount(self) -> None:
+        if is_retired(self):
+            return
         # F-056: opening the panel moves keyboard focus into its first
         # reachable input (the server-id Input is disabled in edit mode, so
         # the Name input takes it there) -- `call_after_refresh` so this
@@ -125,7 +128,7 @@ class MCPServerMutationsPanel(Vertical):
 
         if not self.is_edit:
             yield Static("Connection", classes="form-label")
-            yield Select(
+            yield PruneSafeSelect(
                 _TRANSPORT_OPTIONS,
                 id="mcp-srv-transport",
                 allow_blank=False,
@@ -229,7 +232,7 @@ class MCPServerMutationsPanel(Vertical):
             value="", id="mcp-slot-display", placeholder="Read-only token", compact=True
         )
         yield Static("Secret kind", classes="form-label")
-        yield Select(
+        yield PruneSafeSelect(
             _SECRET_KIND_OPTIONS,
             id="mcp-slot-kind",
             allow_blank=False,
@@ -237,7 +240,7 @@ class MCPServerMutationsPanel(Vertical):
             compact=True,
         )
         yield Static("Privilege class", classes="form-label")
-        yield Select(
+        yield PruneSafeSelect(
             _PRIVILEGE_OPTIONS,
             id="mcp-slot-privilege",
             allow_blank=False,

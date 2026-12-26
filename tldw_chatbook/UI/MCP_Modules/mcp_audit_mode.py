@@ -34,6 +34,7 @@ from tldw_chatbook.MCP.readiness import HubAction
 from tldw_chatbook.UI.MCP_Modules.mcp_inspector import format_duration_ms
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import state_text
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 
 _TABLE_COLUMNS = ("When", "Tool", "Initiator", "Decision", "Duration", "Outcome")
 
@@ -510,14 +511,14 @@ class MCPAuditMode(DataTableClickSelectMixin, Vertical):
                     placeholder="Filter tool or server…", id="mcp-audit-filter-text"
                 )
                 with Vertical(id="mcp-audit-filter-decision-slot"):
-                    yield Select(
+                    yield PruneSafeSelect(
                         _DECISION_OPTIONS,
                         id="mcp-audit-filter-decision",
                         prompt="All decisions",
                         value=Select.NULL,
                     )
                 with Vertical(id="mcp-audit-filter-initiator-slot"):
-                    yield Select(
+                    yield PruneSafeSelect(
                         _INITIATOR_OPTIONS,
                         id="mcp-audit-filter-initiator",
                         prompt="All initiators",
@@ -536,6 +537,8 @@ class MCPAuditMode(DataTableClickSelectMixin, Vertical):
                 yield Static("", id="mcp-audit-findings-empty-message", markup=False)
 
     async def on_mount(self) -> None:
+        if is_retired(self):
+            return
         table = self.query_one("#mcp-audit-table", DataTable)
         table.add_columns(*_TABLE_COLUMNS)
         self._apply_filter()

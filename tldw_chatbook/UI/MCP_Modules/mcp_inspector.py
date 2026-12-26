@@ -63,6 +63,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
     tool_state_kind,
 )
 from tldw_chatbook.UI.MCP_Modules.mcp_schema_form import MCPSchemaForm, parse_schema
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 from tldw_chatbook.Widgets.detach_safe_text_area import DetachSafeTextArea
 
 _TOOL_TEST_TEXT_LIMIT = 480
@@ -1582,7 +1583,7 @@ class MCPInspector(VerticalScroll):
             Static(self._advanced_object_label(), id="mcp-adv-object", markup=False),
             VerticalScroll(
                 Label("Section", classes="form-label"),
-                Select(
+                PruneSafeSelect(
                     self._sections,
                     id="mcp-adv-section-select",
                     allow_blank=False,
@@ -1590,7 +1591,7 @@ class MCPInspector(VerticalScroll):
                 ),
                 Static("", id="mcp-adv-content", classes="ds-field-row", markup=False),
                 Label("Action", classes="form-label"),
-                Select(
+                PruneSafeSelect(
                     [("No actions available", Select.BLANK)],
                     id="mcp-adv-action-select",
                     value=Select.BLANK,
@@ -1687,7 +1688,11 @@ class MCPInspector(VerticalScroll):
                 ),
             )
         await self._persist_advanced_open(True)
+        if is_retired(self):
+            return
         await self.mount(self._build_advanced_collapsible(force_open=True))
+        if is_retired(self):
+            return
         toggle = self.query_one("#mcp-inspector-advanced-reveal", Button)
         toggle.label = "Hide advanced"
         toggle.tooltip = "Hide the legacy control-plane action runner."
@@ -1754,6 +1759,8 @@ class MCPInspector(VerticalScroll):
             pass
         else:
             await collapsible.remove()
+        if is_retired(self):
+            return
         toggle = self.query_one("#mcp-inspector-advanced-reveal", Button)
         toggle.label = "Advanced…"
         toggle.tooltip = "Show the legacy control-plane action runner."
@@ -2848,7 +2855,7 @@ class MCPInspector(VerticalScroll):
         documents in mcp_workbench.py) by checking for the panel first.
         """
         tool = self._current_tool
-        if tool is None:
+        if tool is None or is_retired(self):
             return
         container = self.query_one("#mcp-inspector-tool", Vertical)
         try:
@@ -2909,7 +2916,7 @@ class MCPInspector(VerticalScroll):
         )
         panel_token = self._test_panel_token = object()
         await container.mount(panel)
-        if self._test_panel_token is not panel_token or self._pruning or self._closing:
+        if self._test_panel_token is not panel_token or is_retired(self):
             return  # Superseded, or removed while mounting (TASK-47106).
         self.post_message(
             self.ToolTestPreviewRequested(

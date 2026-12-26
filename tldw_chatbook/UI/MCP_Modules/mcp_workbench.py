@@ -130,6 +130,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_server_mutations import MCPServerMutations
 from tldw_chatbook.UI.MCP_Modules.mcp_servers_mode import MCPServersMode
 from tldw_chatbook.UI.MCP_Modules.mcp_tools_mode import MCPToolsMode
 from tldw_chatbook.Utils.path_validation import is_safe_path, validate_path
+from tldw_chatbook.Utils.prune_safe_select import is_retired
 
 # Sentinel distinguishing "key absent from a restore blob" from "key present
 # with value None" -- see `_apply_view_state()`'s scope_ref handling.
@@ -1108,10 +1109,9 @@ class MCPWorkbench(Container):
                 return
             await self.reload()
         except Exception as exc:
-            # `reload()` clears `is_loading` in its own `finally`, but only for
-            # paths that reach it; anything raised earlier would otherwise leave
-            # the canvas spinning forever, telling the user data is coming when
-            # nothing is.
+            if is_retired(self):
+                return
+            # An error before `reload()` would leave the canvas spinning forever.
             self.is_loading = False
             self._reloading = False
             # Do not attach Loguru's implicit traceback here: exception text can

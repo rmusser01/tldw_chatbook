@@ -26,6 +26,7 @@ from textual.app import ComposeResult
 from textual.containers import Vertical
 from textual.widgets import Checkbox, Input, Select, Static, TextArea
 
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 from tldw_chatbook.Widgets.detach_safe_text_area import DetachSafeTextArea
 
 _SIMPLE_KINDS = ("string", "number", "integer", "boolean")
@@ -270,9 +271,9 @@ class MCPSchemaForm(Vertical):
                     else None
                 )
                 if default_str is not None and default_str in schema_field.choices:
-                    yield Select(options, id=widget_id, value=default_str)
+                    yield PruneSafeSelect(options, id=widget_id, value=default_str)
                 else:
-                    yield Select(options, id=widget_id)
+                    yield PruneSafeSelect(options, id=widget_id)
             elif schema_field.kind == "array":
                 default_items = (
                     schema_field.default

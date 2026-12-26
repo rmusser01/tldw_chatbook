@@ -19,6 +19,7 @@ from tldw_chatbook.MCP.readiness import (
     STATE_LABELS,
     ReadinessSnapshot,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 
 # Task 4: one-shot mount-echo consumption sentinel. `on_select_changed`'s
@@ -392,7 +393,7 @@ class MCPRail(RecomposeCaptureGuard, Vertical):
     def compose(self) -> ComposeResult:
         yield Static("Source", classes="destination-section mcp-rail-heading")
         source_value = self.source if self.source in ("local", "server") else "local"
-        source_select = Select(
+        source_select = PruneSafeSelect(
             [("Local", "local"), ("Server", "server")],
             id="mcp-rail-source",
             allow_blank=False,
@@ -501,7 +502,7 @@ class MCPRail(RecomposeCaptureGuard, Vertical):
                     if self.scope_value in scope_option_values
                     else scope_option_values[0]
                 )
-                scope_select = Select(
+                scope_select = PruneSafeSelect(
                     scope_options,
                     id="mcp-rail-scope-select",
                     allow_blank=False,
@@ -537,7 +538,7 @@ class MCPRail(RecomposeCaptureGuard, Vertical):
                 else:
                     ref_options = [("No scope entities", Select.BLANK)]
                     ref_value = Select.BLANK
-                scope_ref_select = Select(
+                scope_ref_select = PruneSafeSelect(
                     ref_options,
                     id="mcp-rail-scope-ref",
                     value=ref_value,
