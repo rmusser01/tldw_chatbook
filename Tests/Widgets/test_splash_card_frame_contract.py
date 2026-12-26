@@ -173,10 +173,22 @@ def test_shared_style_frame_paints_the_same_cells_as_content(width, height):
     assert _cells(frame, width, height) == _cells(plain, width, height)
 
 
-@pytest.mark.parametrize("rows", [["\ta", "\tb"], ["～", "ab", "x"], ["", ""]])
+@pytest.mark.parametrize(
+    "rows", [["\ta", "\tb"], ["～", "ab", "x"], ["", ""], ["👨\u200d👨"]]
+)
 def test_frame_the_fast_path_cannot_measure_is_laid_out_by_content(rows):
     frame = SplashFrame("\n".join(rows))
     assert _cells(frame, 20, 5) == _cells(Content(frame.plain), 20, 5)
+
+
+def test_control_code_in_a_cell_does_not_move_the_styles():
+    """Content drops the code, so a span measured with it ended past the text."""
+    frame = BaseEffect(None)._grid_to_string(
+        [["\x08", "b"], ["a", "\x07"]], [["bold", None], [None, "red"]]
+    )
+    assert frame.plain == "b\na"
+    assert all(span.end <= len(frame.plain) for span in frame.spans)
+    assert [[cell[0] for cell in row] for row in _cells(frame, 1, 2)] == [["b"], ["a"]]
 
 
 def test_frames_that_differ_only_in_style_are_not_equal():

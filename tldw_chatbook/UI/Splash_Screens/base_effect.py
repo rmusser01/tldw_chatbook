@@ -11,6 +11,7 @@ from operator import itemgetter
 from typing import List, Optional, Any, Dict
 from dataclasses import dataclass
 from rich.cells import cell_len
+from rich.control import strip_control_codes
 from rich.segment import Segment
 from rich.style import Style
 from textual.content import Content, Span
@@ -51,19 +52,18 @@ class SplashFrame(Content):
 
     def render_strips(self, width, height, style, options) -> List[Strip]:
         """Render the frame. Part of Textual's ``Visual`` protocol."""
-        widths = {cell_len(line) for line in self.plain.split("\n")}
-        frame_width = max(widths)
+        rows = self.plain.split("\n")
+        frame_width = len(rows[0])
         if (
-            len(widths) > 1
+            any(len(row) != frame_width or cell_len(row) != frame_width for row in rows)
             or not 0 < frame_width <= width
             or (frame_width < width and options.rules.get("text_align") != "center")
-            or "\t" in self.plain
             or options.rules.get("line_pad")
             or options.selection is not None
             or options.post_style is not None
         ):
-            # Wrapping, tabs, padding, selection and any other alignment are
-            # Content's job.
+            # Anything but equal rows of one-cell characters, and wrapping,
+            # padding, selection or another alignment, is Content's job.
             return super().render_strips(width, height, style, options)
         segments = [
             Segment(text, (style + text_style).rich_style)
@@ -126,7 +126,8 @@ class BaseEffect:
             for style, cells in groupby(
                 zip(row, styles, strict=True), key=itemgetter(1)
             ):
-                run = "".join(char for char, _ in cells)
+                # Content drops control codes; spans must be measured without them.
+                run = strip_control_codes("".join(char for char, _ in cells))
                 end = position + len(run)
                 if style:
                     spans.append(Span(position, end, style))

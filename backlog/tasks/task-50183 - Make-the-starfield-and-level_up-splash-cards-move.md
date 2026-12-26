@@ -13,7 +13,7 @@ priority: low
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Two splash cards look frozen. Ten frames in a row of `starfield` and of `level_up` are identical. `starfield` keeps its stars within a few cells of the centre, and `level_up` changes nothing until its hundredth frame. `starfield` is in the shipped `active_cards`. `Tests/Widgets/test_splash_screen_fixes.py` already describes the intended behaviour; both tests failed on `dev` and are marked as expected failures.
+Two splash cards look frozen when they start: the first ten frames of `starfield` and of `level_up` are identical. `starfield` first changes after about 0.8 s and then keeps its stars within about 8 cells of the centre, and `level_up` changes nothing until its hundredth frame. `starfield` is in the shipped `active_cards`. `Tests/Widgets/test_splash_screen_fixes.py` already describes the intended behaviour; both tests failed on `dev` and are marked as expected failures.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

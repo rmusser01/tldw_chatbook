@@ -43,7 +43,7 @@ Building the frame was never the problem (0.4 ms). Two other costs were paid onc
 - **Parsing.** Each cell had its own markup tag, so 3,200 tag pairs were parsed per frame.
 - **Painting.** Textual writes a unique `(x, y)` offset into the style of every segment. Its colour and ANSI caches are keyed by style, so every segment missed them. Merging equal runs alone left 37 ms at 100x32 and 148 ms at 235x60.
 
-`BaseEffect._grid_to_string`, which about 40 cards already used, now returns a `SplashFrame`: parsed content with one span per style run, painted with shared styles. Its name is unchanged to keep the diff small. A frame that is not rectangular, is wider than its box or holds a tab is still laid out by Textual as before. `digital_rain` and six cards with the same per-cell loop (`sound_bars`, `raindrops_pond`, `spotlight_reveal`, `maze_generator`, `ant_colony`, `zen_garden`) now call the helper.
+`BaseEffect._grid_to_string`, which about 40 cards already used, now returns a `SplashFrame`: parsed content with one span per style run, painted with shared styles. Its name is unchanged to keep the diff small. A frame that is not rectangular, is wider than its box or holds anything but one-cell characters is still laid out by Textual as before. `digital_rain` and six cards with the same per-cell loop (`sound_bars`, `raindrops_pond`, `spotlight_reveal`, `maze_generator`, `ant_colony`, `zen_garden`) now call the helper.
 
 Median UI-thread CPU per frame in ms (`time.thread_time`; old and new code run at the same time on a Mac at load 120):
 
