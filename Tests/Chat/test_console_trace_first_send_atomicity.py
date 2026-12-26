@@ -8,6 +8,7 @@ from dataclasses import replace
 import json
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -677,11 +678,21 @@ async def test_postcommit_trace_provenance_cancel_retires_all_durable_owners(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "library_error, settings_saved",
+    [(None, True), (RuntimeError("policy"), True), (asyncio.CancelledError(), False)],
+    ids=["saved", "library-save-fails", "task-cancelled"],
+)
 async def test_cancel_saves_edits_made_while_the_trace_card_was_up(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    library_error: BaseException | None,
+    settings_saved: bool,
 ) -> None:
-    """Edits staged before the session learned it was saved outlive Cancel."""
+    """Edits staged before the session learned it was saved outlive Cancel.
+
+    A failed Library save must not cost the settings; a cancelled task just stops.
+    """
     db, store, controller, _gateway = _controller(tmp_path)
     _force_capture_on(monkeypatch)
     _fail_trace_request_once("missing_repository", store=store, monkeypatch=monkeypatch)
@@ -719,14 +730,24 @@ async def test_cancel_saves_edits_made_while_the_trace_card_was_up(
     )
     store.stage_session_library_policy("session-1", edited)
 
+    if library_error is not None:
+        monkeypatch.setattr(
+            store, "save_session_library_policy", AsyncMock(side_effect=library_error)
+        )
     controller.cancel_library_preparation(paused.preparation_id)
     assert store.session_library_policy_candidate("session-1") == edited
-    await asyncio.gather(*controller._maintenance_background)
+    (outcome,) = await asyncio.gather(
+        *controller._maintenance_background, return_exceptions=True
+    )
+    assert type(outcome) is type(library_error)
 
     saved_id = store.sessions()[0].persisted_conversation_id
     service = ChatPersistenceService(db)
     durable = service.get_conversation_generation_settings(saved_id)
-    assert durable.snapshot is not None and durable.snapshot.temperature == 0.33
+    temperature = durable.snapshot and durable.snapshot.temperature
+    assert (temperature == 0.33) is settings_saved
+    if library_error is not None:
+        return
     policy = service.console_library_policy_repository.read(saved_id).durable_policy
     assert policy.assistant_access is edited.assistant_access
 

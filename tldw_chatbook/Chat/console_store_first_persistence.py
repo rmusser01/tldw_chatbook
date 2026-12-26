@@ -383,9 +383,15 @@ def publish_cancelled_turn_identity(store, session_id: str, commit) -> None:
 async def save_edits_staged_before_identity(store, session_id: str, commit) -> None:
     """Save what was edited while the session still counted as unsaved."""
     holder = store._session_or_raise(session_id).library_policy_holder
+
+    async def save_settings() -> None:
+        await store.reconcile_durable_turn_settings(session_id, commit)
+        await store.reconcile_durable_turn_roleplay_context(session_id, commit)
+
     try:
         if holder.explicitly_staged:
             await store.save_session_library_policy(session_id)
-    finally:
-        await store.reconcile_durable_turn_settings(session_id, commit)
-        await store.reconcile_durable_turn_roleplay_context(session_id, commit)
+    except Exception:  # not a cancelled task: quitting must not wait for the settings
+        await save_settings()
+        raise
+    await save_settings()
