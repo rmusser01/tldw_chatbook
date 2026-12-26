@@ -619,7 +619,7 @@ async def _wait_for_first_media_page(screen, pilot) -> None:
 
 
 def _trash_canvas_repainted(screen) -> bool:
-    """Whether the Trash canvas is fully mounted with no repaint left to do.
+    """Whether the Trash canvas is fully mounted with no rebuild of its own left.
 
     Each Trash state change rebuilds its controls. Until then a query can find
     nothing or a control about to be removed, and focus rests on a pane grip.
@@ -2405,12 +2405,12 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
         records_before = screen._local_source_records.get("media", ())
 
         if operation == "restore":
-            action = screen.query_one("#library-media-trash-restore", Button)
+            action_selector = "#library-media-trash-restore"
             expected_error = "Could not restore this media item."
         else:
-            action = screen.query_one("#library-media-trash-delete", Button)
+            action_selector = "#library-media-trash-delete"
             expected_error = "Could not delete this media item permanently."
-        action.focus()
+        screen.query_one(action_selector, Button).focus()
         await pilot.press("enter")
         if operation == "permanent-delete":
             await _wait_for_trash_focus(
@@ -2448,7 +2448,7 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
         assert screen._local_source_records.get("media", ()) is records_before
         assert len(feed.calls) == 1
         await _wait_for_trash_painted(screen, pilot)
-        assert not screen.query_one(f"#{action.id}", Button).disabled
+        assert not screen.query_one(action_selector, Button).disabled
 
 
 def test_media_trash_restore_summary_accepts_blank_persisted_type():
