@@ -16427,7 +16427,8 @@ class ConsoleChatController:
             return
         from tldw_chatbook.Agents.plain_chat_tool_surface import offered_builtin_tool_count
 
-        getattr(self.app, "console_tool_surfaces", {}).pop(session_id, None)
+        with contextlib.suppress(AttributeError):  # no surface published yet
+            self.app.console_tool_surfaces.pop(session_id, None)
         self.app.console_tool_count = offered_builtin_tool_count(
             self._agent_bridge, session_id, composed_switch=composed_switch
         )
@@ -16439,9 +16440,10 @@ class ConsoleChatController:
     ) -> None:
         """Publish the selected first request on the controller loop."""
         if self.app is not None:
-            surfaces = getattr(self.app, "console_tool_surfaces", {})
-            surfaces[session_id] = selection
-            self.app.console_tool_surfaces = surfaces
+            try:
+                self.app.console_tool_surfaces[session_id] = selection
+            except AttributeError:  # the app's first published surface
+                self.app.console_tool_surfaces = {session_id: selection}
 
     def _console_tool_kill_switch_reader(self) -> Callable[[], bool] | None:
         """Forward to the documented InterruptRoundHost implementation."""

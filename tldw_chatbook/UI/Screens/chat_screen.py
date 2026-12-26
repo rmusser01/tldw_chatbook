@@ -10629,7 +10629,10 @@ class ChatScreen(BaseAppScreen):
 
     def _console_tool_surface(self, session: Any) -> "ToolSurfaceSelection | None":
         """Read the current session's selected-tool projection from its app owner."""
-        surfaces = getattr(self.app_instance, "console_tool_surfaces", {})
+        try:
+            surfaces = self.app_instance.console_tool_surfaces
+        except AttributeError:  # the controller has published no surface yet
+            return None
         return surfaces.get(getattr(session, "id", None))
 
     def _sync_console_cost_chip(self) -> None:

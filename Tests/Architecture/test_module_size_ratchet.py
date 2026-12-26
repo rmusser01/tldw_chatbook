@@ -616,7 +616,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-48402 review round 13 rebased onto dev b1fa51f79b (owner rule
     # 2026-10-04: raise by the change's own lines): dev measures 28,980; the run's
     # resolution reaching the stuck row's cut-off advice adds 2: 28,982, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28982,
+    # 2026-12-26, stream A1 on dev's app-lookup census (owner rule 2026-10-04): +2,
+    # exact. The tool-surface map is read as an attribute, not by name: 28,984.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28984,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
