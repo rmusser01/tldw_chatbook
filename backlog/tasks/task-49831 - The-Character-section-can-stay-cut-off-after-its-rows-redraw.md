@@ -15,7 +15,7 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-When a search or a refresh changes the chats listed in the Console's open Character section, the section can keep its old height. The new rows are then cut off: no result is in view, no hint says there is more, and the section cannot take focus to scroll. It stays that way until something else causes a layout.
+When a search or a refresh changes the chats listed in the Console's open Character section, the section can keep its old height. The new rows are then cut off: no result is in view, no hint says there is more, and the section cannot take focus to scroll. It stays that way until something else asks the rail to measure again, such as a resize, a section toggle or another update.
 
 The rail measures the section once per update (`ConsoleLeftRail.sync_character_context`), but the browser mounts its new rows in a separate task. When the measurement runs first, nothing asks for another.
 
