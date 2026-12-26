@@ -1574,6 +1574,7 @@ class ConsoleSessionSwitcherModal(
             if (
                 self._closed
                 or self._pruning
+                or self._closing
                 or self._activation_in_flight
                 or self._mode is not SwitcherMode.CHARACTER_CHATS
                 or self._page_offset
