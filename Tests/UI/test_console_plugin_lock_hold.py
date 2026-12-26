@@ -472,13 +472,15 @@ async def test_queue_manager_and_feedback_wait_too(restarted, monkeypatch):
     from tldw_chatbook.UI.Console_Modules import sent_draft
 
     service = await restarted.install()
-    host = ConsoleHarness(_app(service))
+    app = _app(service)
+    host = ConsoleHarness(app)
     try:
         async with host.run_test(size=(160, 45)):
             console = host.screen
             controller = console._ensure_console_chat_controller()
             session = controller.store.active_session_id
             queue, calls, kept = console._prompt_queue, [], []
+            notices = _record_notices(app)
 
             async def act(*args, **_kwargs):
                 calls.append(args)
@@ -509,6 +511,12 @@ async def test_queue_manager_and_feedback_wait_too(restarted, monkeypatch):
                 assert await _until(lambda worker=worker: worker.is_finished, 10)
                 await asyncio.sleep(0.2)
             assert kept == ["feedback"] and not calls
+            # Only a refused message is told that its text was kept.
+            assert [n.split(":")[0] for n in notices] == [
+                "Not started",
+                "Not started",
+                "Not sent",
+            ]
     finally:
         await restarted.close()
 

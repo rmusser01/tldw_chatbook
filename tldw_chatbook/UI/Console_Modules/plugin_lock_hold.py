@@ -12,12 +12,14 @@ unauthenticated: it only decides whether to ask, never what may run.
 
 Imported by the first action that starts a reply, so it adds nothing to the
 ADR-097 boot census.
-A send loads it on a worker thread (``wiring._plugins_answered``).
+The composer's send and the queue load it on a worker thread
+(``wiring._plugins_answered``).
 """
 
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 from pathlib import Path
 from typing import Any
 
@@ -191,6 +193,8 @@ async def plugins_answered(
     root = getattr(service, "profile_root", None)
     names = await asyncio.to_thread(_enabled_plugins, root, workspace_id)
     if names != ():
+        # Heavy to import, so not on the UI loop, where the next line runs.
+        await asyncio.to_thread(import_module, "tldw_chatbook.Plugins.service")
         service = build()
         try:
             posture = await service.authority_status()

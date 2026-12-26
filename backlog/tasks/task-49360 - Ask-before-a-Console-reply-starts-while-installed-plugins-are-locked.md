@@ -55,7 +55,7 @@ Decisions:
 - One answer covers every chat, as the question says. Resetting plugin authority makes Chatbook ask again.
 - Over a goal or workflow dialog the question never switches to Plugins: that would close the form and lose what was typed. It names the screen instead.
 - No answer has focus when the question opens, so a key typed for the composer cannot choose one.
-- A send loads `plugin_lock_hold.py` on a worker thread. The first-send warm-up list is at its ADR-097 limit (203), and its rule is that a module it cannot list leaves the UI loop another way.
+- The composer's send and the queue load `plugin_lock_hold.py` on a worker thread; the other actions import it where they start. With a plugin enabled, the plugin service's modules are also imported off the UI loop. The first-send warm-up list is at its ADR-097 limit (203), and its rule is that a module it cannot list leaves the UI loop another way.
 - Diagnostic inventory: 4 new log lines in `plugin_lock_hold.py`; three carry an exception type name, one is fixed text.
 
 Not covered: chats and wakes that an agent starts by itself. They have no one to ask, and need an earlier reply in the same app run.
