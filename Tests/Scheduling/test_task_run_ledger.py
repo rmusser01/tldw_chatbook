@@ -91,12 +91,9 @@ async def test_dispatch_writes_a_run_row_and_excludes_server_scoped(tmp_path):
     async def ok_handler(task):
         return None
 
-    loop = SchedulerLoop.__new__(SchedulerLoop)
-    loop.db = real_db
-    loop.clock = lambda: _t(0)
-    loop.missed_fire_grace_seconds = 0.0
-    loop.handler_timeout_seconds = None
-    loop._effective_timeout_seconds = lambda task: None
+    loop = SchedulerLoop(
+        real_db, handlers={}, clock=lambda: _t(0), handler_timeout_seconds=0
+    )
 
     # a local reminder -> ledgered
     await loop.dispatch_reminder(
@@ -138,13 +135,9 @@ async def test_dispatch_records_a_failed_run_with_error(tmp_path):
     async def boom(task):
         raise RuntimeError("handler kaboom")
 
-    loop = SchedulerLoop.__new__(SchedulerLoop)
-    loop.db = real_db
-    loop.clock = lambda: _t(0)
-    loop.missed_fire_grace_seconds = 0.0
-    loop.handler_timeout_seconds = None
-    loop._effective_timeout_seconds = lambda task: None
-    loop._report_lateness_cause = lambda *a, **k: None
+    loop = SchedulerLoop(
+        real_db, handlers={}, clock=lambda: _t(0), handler_timeout_seconds=0
+    )
 
     ok = await loop.dispatch_reminder(
         {"id": "r1", "owner_id": "local", "type": "reminder"},
