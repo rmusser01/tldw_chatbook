@@ -128,6 +128,7 @@ def _verify_caldav_archive_identity(
 ) -> None:
     """Confirm active account identity fields for secret_ref match the sealed archive."""
     from tldw_chatbook.DB.private_sqlite import open_recovery_validation
+    from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 
     query = (
         "SELECT id, provider, server_url, username, secret_ref "
@@ -144,6 +145,8 @@ def _verify_caldav_archive_identity(
             "calendar.local", leaf, writable=False
         ) as leaf_conn:
             leaf_rows = leaf_conn.execute(query, (secret_ref,)).fetchall()
+    except HelperTimeoutError:  # says nothing about the account (TASK-49520)
+        raise
     except Exception:  # noqa: BLE001 - DB errors fail closed without leaking content
         raise ValueError("rollback_credential_scope_changed") from None
     if not archive_rows or leaf_rows != archive_rows:

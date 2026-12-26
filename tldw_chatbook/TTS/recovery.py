@@ -85,12 +85,15 @@ class _Profiles(_SQLiteDeclaration):
 
     def validate(self, candidate: Path) -> tuple[str, ...]:
         from tldw_chatbook.DB.private_sqlite import connect_private_sqlite
+        from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 
         try:
             with closing(
                 connect_private_sqlite("recovery.files.tts", candidate, read_only=True)
             ) as connection:
                 return self._validate_connection(connection)
+        except HelperTimeoutError:  # not a damaged store (TASK-49520)
+            raise
         except (OSError, ValueError, sqlite3.Error, RuntimeError):
             return ("tts_validation_unavailable",)
 
