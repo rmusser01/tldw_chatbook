@@ -62,6 +62,7 @@ from tldw_chatbook.css.Themes.themes import ALL_THEMES, printable
 from tldw_chatbook.Utils.input_validation import escape_markup
 
 from .config import get_cli_config_path
+from .UI.Navigation.lab_palette_actions import LAB_PALETTE_ENTRIES, open_lab_action
 from .UI.Navigation.main_navigation import NavigateToScreen
 from .UI.Navigation.shell_destinations import (
     SHELL_DESTINATION_ORDER,
@@ -501,6 +502,7 @@ FOCUS_TOGGLE_PALETTE_ENTRY = (
 )
 
 _QUICK_ACTIONS = {
+    **LAB_PALETTE_ENTRIES,
     "new_chat": ("Quick Actions: New Chat Conversation", "Start a new chat conversation"),
     "new_character": (
         "Quick Actions: New Character Chat",
@@ -522,10 +524,6 @@ _POPULAR_QUICK_ACTIONS = (
 
 class QuickActionsProvider(Provider):
     """Provider for quick action commands."""
-
-    def __init__(self, screen, *args, **kwargs):
-        """Initialize the QuickActionsProvider with required screen parameter."""
-        super().__init__(screen, *args, **kwargs)
 
     async def search(self, query: str) -> Hits:
         matcher = self.matcher(query)
@@ -553,6 +551,8 @@ class QuickActionsProvider(Provider):
     def execute_quick_action(self, action_id: str) -> None:
         """Execute the specified quick action."""
         try:
+            if open_lab_action(self.app, action_id):
+                return
             if action_id == "new_chat":
                 _navigate_via_screen(
                     self.app, TAB_CHAT, "Opened Console for a new conversation"

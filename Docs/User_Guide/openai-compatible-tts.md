@@ -69,7 +69,7 @@ with a **Save** / **Revert** action row at the bottom.
 - **Console:** select a completed assistant message and press its **🔊**
   action — you should hear your server's voice. Press **⏹** to stop.
 - **Speech Lab:** open **Lab** in the nav bar, switch the mode chip to
-  **Speech**, pick **🎤 TTS Playground**, enter text, and press
+  **Speech**, pick **🎤 Generate speech**, enter text, and press
   **Generate**. With OpenAI selected, its Model and Voice start on the exact
   names you saved; a custom name shows as "*your-name* (no catalog check)"
   and is sent unmodified.

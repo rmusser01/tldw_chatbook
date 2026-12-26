@@ -1,6 +1,7 @@
 """Privacy contracts for Evals screen worker diagnostics."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -33,12 +34,15 @@ def _bare_screen(notifications: list[tuple[str, dict]]) -> EvalsScreen:
     screen._sample_bench_client_factory = None
     screen._view_model = object()
     screen._refresh_rail_for_settled_run = lambda: None
+    screen._validate_execution = AsyncMock()
     screen._set_sample_bench_running_ui = lambda: None
     screen._reset_sample_bench_running_ui = lambda: None
     screen._set_bench_run_running_ui = lambda: None
     screen._reset_bench_run_running_ui = lambda: None
     screen._on_sample_bench_progress = lambda _done, _total: None
     screen._on_bench_run_progress = lambda _done, _total: None
+    screen._sample_bench_launch_selection = evals_screen_module.EvalsSelection()
+    screen.query = lambda _selector: []  # nothing is mounted
     screen._sample_bench_running = False
     screen._sample_bench_cancel_token = None
     screen._bench_run_running = False

@@ -247,6 +247,24 @@ ADR-011/031/150/161).
 ## Foreground Speech Recognition capture
 
 The Speech Lab's `ImprovedDictationWindow` owns its lazy dictation service.
+Before Start, `confirm_capture_route` checks the displayed provider, language
+and local-only policy against the idle service (ADR-403). Auto resolves to an
+installed local engine. Remote Whisper requires an explicit selection, standard
+mode and the configured remote opt-in. Changing the route retires the recorder
+and abandons queued audio, leaving the last displayed transcript available.
+Another Start is required. This verifies routing, not model quality or availability
+of every model file, and cannot retract audio already dispatched. The processing
+thread checks for abandonment just before each segment it sends, so a segment that
+passed that check still goes to the previous route; its result is discarded.
+Pause keeps the recorder open but drops every frame at the capture callback, before
+buffering or queueing. A failed segment reports its error but leaves the capture
+`LISTENING` or `PAUSED`, because the recorder is still open; Pause, Resume and Stop
+keep working. The window shows a short reason after the capture status, without
+paths, addresses or `name=value` parts, because a connection error quotes the request
+URL. Stop reports an error whose queued callback it retired, and says when its join
+timed out (`transcription_complete=False`). Stop from Pause also drops the tail the
+recorder flushes.
+A blocked check leaves its reason in `route_block_reason` for the status line.
 Its idempotent `cleanup()` revokes transcript, state, error and command callbacks
 before invoking the existing nonjoining `abandon()` for active or failed-start
 processing. STTS view replacement invokes this cleanup seam; direct removal and
@@ -256,8 +274,8 @@ recheck retirement there, so an already-entered callback also loses publication
 authority. Saved callbacks cannot update retired controls or a replacement view.
 Start and completed Stop advance capture authority so queued updates cannot cross
 into a restarted capture. Stop renders its complete returned transcript after the
-service clears private buffers. A paused capture resumes into the same normal
-Stop path so it returns its transcript and releases the recorder. Later cleanup
+service clears private buffers. A paused capture takes the same Stop path, so it
+returns its transcript and releases the recorder. Later cleanup
 does not stop the recorder again. An unopened view never constructs a service
 (TASK-36693; ADR-025/033).
 

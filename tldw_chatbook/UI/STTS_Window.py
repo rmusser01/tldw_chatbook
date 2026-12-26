@@ -51,6 +51,10 @@ from tldw_chatbook.TTS.studio_preferences import (
 from tldw_chatbook.TTS.legacy_catalogs import legacy_voice_options
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.UI.Speech.speech_effects_pane import SpeechEffectsPane
+from tldw_chatbook.UI.Speech.speech_playback_mixin import (
+    PREVIEW_OPERATION_PREFIX,
+    confirm_preview_replaces_take,
+)
 from tldw_chatbook.UI.Speech.speech_playground_pane import (
     OpenStudioPreferencesRequested,
     OpenVoiceProfilesRequested,
@@ -1443,23 +1447,24 @@ class AudioBookGenerationWidget(Widget):
                 STTSPlaygroundGenerateEvent,
             )
 
-            # Post event to generate preview
-            self.post_message(
-                STTSPlaygroundGenerateEvent(
-                    STTSPlaygroundRequest(
-                        operation_id=str(uuid4()),
-                        provider_id=provider,
-                        model_id=self._get_model_for_provider(provider),
-                        text=preview_text,
-                        voice_id=narrator_voice,
-                        response_format="mp3",
-                        speed=1.0,
-                        options={"preview_chapter": chapter.title},
-                    )
+            event = STTSPlaygroundGenerateEvent(
+                STTSPlaygroundRequest(
+                    operation_id=f"{PREVIEW_OPERATION_PREFIX}{uuid4()}",
+                    provider_id=provider,
+                    model_id=self._get_model_for_provider(provider),
+                    text=preview_text,
+                    voice_id=narrator_voice,
+                    response_format="mp3",
+                    speed=1.0,
+                    options={"preview_chapter": chapter.title},
                 )
             )
 
-            log.write("[green]Preview generation started...[/green]")
+            def send() -> None:
+                self.post_message(event)
+                log.write("[green]Preview generation started...[/green]")
+
+            confirm_preview_replaces_take(self.app, send)
 
         except Exception as e:
             logger.error(f"Failed to preview chapter audio: {e}")
@@ -1651,9 +1656,12 @@ class STTSWindow(Container):
     class ContentChanged(Message):
         """The exact window removed or finished replacing its active content."""
 
-        def __init__(self, window: "STTSWindow") -> None:
+        def __init__(
+            self, window: "STTSWindow", mounted_view: str | None = None
+        ) -> None:
             super().__init__()
             self.window = window
+            self.mounted_view = mounted_view
 
     current_view = reactive("playground")
 
@@ -1911,9 +1919,9 @@ class STTSWindow(Container):
         return await pane.confirm_leave()
 
     @staticmethod
-    def _global_provider_configuration_states() -> dict[
-        str, SpeechTTSConfigurationState
-    ]:
+    def _global_provider_configuration_states() -> (
+        dict[str, SpeechTTSConfigurationState]
+    ):
         """Return safe provider setup states without contacting a provider."""
 
         try:
@@ -2108,7 +2116,7 @@ class STTSWindow(Container):
                 )
                 break
 
-        self.post_message(self.ContentChanged(self))
+        self.post_message(self.ContentChanged(self, new_view))
 
         # Selection styling is the rail's job now. These lines used to
         # `query_one("#view-*-btn")` for the four view buttons; those live on

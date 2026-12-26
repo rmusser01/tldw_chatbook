@@ -754,11 +754,40 @@ class TestQuickActionsProvider:
         async for hit in quick_actions_provider.search("quick"):
             hits.append(hit)
 
-        assert len(hits) == 7  # Includes Report a bug.
+        # Seven Quick Actions (Report a bug included) plus the Lab tasks.
+        assert len([hit for hit in hits if hit.text.startswith("Lab: ")]) == 7
+        assert len(hits) == 14
         action_texts = [hit.text for hit in hits]
         assert any("New Chat Conversation" in text for text in action_texts)
         assert any("Import Media" in text for text in action_texts)
         assert any("Toggle Focus Mode" in text for text in action_texts)
+
+    @pytest.mark.parametrize(
+        ("action_id", "route", "context"),
+        [
+            ("lab_provider", "settings", {"category": "providers-models"}),
+            ("lab_endpoint", "llm_management", {"lab_action": "connect"}),
+            ("lab_install", "llm_management", {"lab_action": "install"}),
+            ("lab_transcribe", "library", None),
+            ("lab_dictate", "stts", {"view": "dictation"}),
+            ("lab_generate", "stts", {"view": "playground"}),
+            ("lab_evals", "evals", {}),
+        ],
+    )
+    def test_lab_actions_only_navigate(
+        self, quick_actions_provider, action_id, route, context
+    ):
+        """No Lab entry may start a download, a recording or a model request."""
+        quick_actions_provider.execute_quick_action(action_id)
+
+        app = quick_actions_provider.app
+        app.post_message.assert_called_once()
+        message = app.post_message.call_args.args[0]
+        assert isinstance(message, NavigateToScreen)
+        assert message.screen_name == route
+        if context is not None:
+            assert message.screen_context == context
+        app.run_worker.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_search_excludes_unwired_actions(self, quick_actions_provider):

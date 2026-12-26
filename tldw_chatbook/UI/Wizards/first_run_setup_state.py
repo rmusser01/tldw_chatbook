@@ -2551,7 +2551,7 @@ def build_summary_rows(
             # Review Important 1: there is no Settings speech/model category
             # -- the real, reachable destination for installing/deleting
             # this managed model is the Lab nav destination's Models screen
-            # (screen_registry TAB_LLM "Models", rail rows Curated/Installed).
+            # (screen_registry TAB_LLM "Models", rail rows Speech models/Installed).
             "configured but not installed — revisit Lab ▸ Models",
         )
 

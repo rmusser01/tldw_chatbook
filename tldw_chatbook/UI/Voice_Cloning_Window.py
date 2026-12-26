@@ -43,6 +43,10 @@ from ..Widgets.enhanced_file_picker import (
 from ..Third_Party.textual_fspicker import Filters
 from ..Event_Handlers.STTS_Events.stts_events import STTSPlaygroundGenerateEvent
 from ..TTS import STTSPlaygroundRequest
+from tldw_chatbook.UI.Speech.speech_playback_mixin import (
+    PREVIEW_OPERATION_PREFIX,
+    confirm_preview_replaces_take,
+)
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
 
 #######################################################################################################################
@@ -806,7 +810,7 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
 
         event = STTSPlaygroundGenerateEvent(
             STTSPlaygroundRequest(
-                operation_id=str(uuid4()),
+                operation_id=f"{PREVIEW_OPERATION_PREFIX}{uuid4()}",
                 provider_id=provider,
                 model_id="default",
                 text=test_text,
@@ -817,19 +821,22 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
             )
         )
 
-        # Post the event to be handled by the main app
-        self.app.post_message(event)
+        def send() -> None:
+            # Post the event to be handled by the main app
+            self.app.post_message(event)
+            if not self.is_attached:
+                return
+            test_log.write("[green]Generation request sent![/green]")
+            # Enable play button (actual audio will be handled by STTS handler)
+            self.query_one("#test-play-btn", Button).disabled = False
 
-        test_log.write("[green]Generation request sent![/green]")
-
-        # Enable play button (actual audio will be handled by STTS handler)
-        self.query_one("#test-play-btn", Button).disabled = False
+        confirm_preview_replaces_take(self.app, send)
 
     async def _test_play_audio(self) -> None:
         """Play the generated test audio"""
         # This would be handled by the main STTS audio player
         self.notify(
-            "Use the main TTS Playground to play generated audio",
+            "Use Generate speech to play generated audio",
             severity="information",
         )
 
@@ -837,7 +844,7 @@ Tags: {", ".join(profile["tags"]) if profile["tags"] else "None"}
         """Save the generated test audio"""
         # This would be handled by the main STTS export functionality
         self.notify(
-            "Use the main TTS Playground to save generated audio",
+            "Use Generate speech to save generated audio",
             severity="information",
         )
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from itertools import product
 from pathlib import Path
 from typing import AsyncIterator
 
@@ -73,7 +74,15 @@ VLLM_GEOMETRY_STATES = (
     "existing_ready",
 )
 
-VLLM_GEOMETRY_SIZES = ((80, 24), (100, 30), (120, 40))
+# 80x24 and 60x24 show one Lab pane at a time, so the body gets the full width.
+VLLM_GEOMETRY_SIZES = ((80, 24), (105, 30), (120, 40))
+_NARROWEST = (60, 24)
+_WIDTH_CLASS = {
+    _NARROWEST: "vllm-compact",
+    (80, 24): "vllm-wide",
+    (105, 30): "vllm-medium",
+    (120, 40): "vllm-wide",
+}
 
 _PROFILE_TAB_IDS = (
     "vllm-start-local-button",
@@ -459,13 +468,26 @@ async def _wait_for_profile_mutation_idle(screen: LLMScreen, pilot) -> None:
     raise AssertionError("profile mutation did not settle")
 
 
-@pytest.mark.parametrize("size", VLLM_GEOMETRY_SIZES)
-@pytest.mark.parametrize("state", VLLM_GEOMETRY_STATES)
+@pytest.mark.parametrize(
+    ("size", "state"),
+    [
+        *product(VLLM_GEOMETRY_SIZES, VLLM_GEOMETRY_STATES),
+        (_NARROWEST, "preflight_ready"),
+    ],
+)
 async def test_every_visible_focusable_is_inside_its_owner(size, state):
     async with _run_vllm_geometry_app(size) as (app, pilot):
         screen, view = await _mounted_vllm_view(app, pilot)
-        view.apply_state(**_state_projection(state))
-        await pilot.pause()
+        expected_class = _WIDTH_CLASS[size]
+        # Mounting can still re-project and resize the view once after it appears.
+        for _ in range(40):
+            view.apply_state(**_state_projection(state))
+            await pilot.pause()
+            if view.has_class(expected_class) and all(
+                copy in str(view.query_one(f"#{widget_id}", Label).renderable)
+                for widget_id, copy in _STATE_OUTCOME_COPY[state]
+            ):
+                break
 
         for widget_id, expected_copy in _STATE_OUTCOME_COPY[state]:
             widget = view.query_one(f"#{widget_id}", Label)
@@ -486,11 +508,6 @@ async def test_every_visible_focusable_is_inside_its_owner(size, state):
                 Select.NULL if state == "existing_discovery" else "org/model-b"
             )
 
-        expected_class = {
-            (80, 24): "vllm-compact",
-            (100, 30): "vllm-medium",
-            (120, 40): "vllm-wide",
-        }[size]
         assert view.has_class(expected_class), (
             f"{size} body width {view.size.width} did not select {expected_class}"
         )
@@ -505,18 +522,17 @@ async def test_every_visible_focusable_is_inside_its_owner(size, state):
                 f"widget={widget.region}, viewport={view.content_region}"
             )
 
-        inspector = screen.query_one("#lab-inspector")
-        if size != (120, 40):
-            assert inspector.display is False
-            handle = screen.query_one("#lab-inspector-handle")
-            assert handle.display
-            assert handle in app.screen._compositor.visible_widgets
+        if screen.lab_compact:
+            for pane, shown in (
+                ("lab-rail", False),
+                ("lab-body", True),
+                ("lab-inspector", False),
+            ):
+                assert screen.query_one(f"#{pane}").display is shown
+                switch = screen.query_one(f"#show-{pane}", Button)
+                assert switch in app.screen._compositor.visible_widgets
 
         if size == (80, 24):
-            assert screen.query_one("#lab-rail").display is False
-            reopen = screen.query_one("#lab-rail-open", Button)
-            assert reopen.display
-            assert reopen in app.screen._compositor.visible_widgets
             painted = "\n".join(
                 strip.text for strip in app.screen._compositor.render_strips()
             )

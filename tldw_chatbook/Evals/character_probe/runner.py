@@ -43,6 +43,10 @@ ChatCallable = Callable[..., str]
 ProgressCallback = Callable[[int, int], None]
 
 
+#: Marks a conversation cut short by Stop, as opposed to a provider failure.
+CANCELLED_ERROR = "Cancelled before this turn ran."
+
+
 def _sample_seed(bench_seed: Optional[int], sample_index: int) -> Optional[int]:
     """The seed for one sample of a cell.
 
@@ -145,7 +149,7 @@ class CharacterProbeRunner:
         error = ""
         for turn_index, user_turn in enumerate(turns):
             if self._cancel.is_cancelled:
-                error = "Cancelled before this turn ran."
+                error = CANCELLED_ERROR
                 break
             messages = build_messages(card, steering, turns, replies)
             try:

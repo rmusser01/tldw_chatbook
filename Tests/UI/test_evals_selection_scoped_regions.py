@@ -28,7 +28,11 @@ from .test_evals_screen import (  # noqa: F401 -- fixture re-export
     seeded_bench as seeded_bench,
 )
 
-pytestmark = pytest.mark.asyncio
+# EvalsScreen reads the config when it is built, so it needs the admitted profile.
+pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
+
+#: Rail and detail are on screen together only above Lab's compact limit.
+_WIDE = (160, 45)
 
 #: Chrome a selection change has no business rebuilding.
 _STABLE_CHROME = (
@@ -50,7 +54,7 @@ async def test_rail_click_leaves_the_chrome_and_the_rail_widget_in_place(
     evals_app, seeded_bench
 ):
     """AC#1: the rail click path rebuilds the detail/inspector regions only."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
         before = _identities(screen, _STABLE_CHROME)
@@ -78,7 +82,7 @@ async def test_rail_click_marks_the_selected_row_active_in_place(
 ):
     """The active marker is what the rail rebuild used to provide; patching
     it in place has to give the same result."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
         row = screen.query_one("#evals-rail-row-benches-0", Button)
@@ -96,7 +100,7 @@ async def test_rail_click_marks_the_selected_row_active_in_place(
 async def test_rail_click_keeps_focus_on_the_clicked_row(evals_app, seeded_bench):
     """The screen recompose destroyed the button under the user's cursor and
     dropped focus with it; the row survives a scoped swap, so focus stays."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         await pilot.click("#evals-rail-row-benches-0")
         await pilot.pause()
@@ -123,7 +127,7 @@ async def test_region_swaps_never_destroy_the_frames_collapse_headers(
     Driven through EvalsScreen, not a probe LabScreen: the defect only exists
     on the path a real selection takes.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
 
@@ -176,7 +180,7 @@ async def test_rail_rebuild_returns_focus_to_the_row_the_user_was_on(
     one Space away from collapsing the section the user is working in. Rail
     row ids are stable across the rebuild, so the swap restores the identity.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
         row = screen.query_one("#evals-rail-row-benches-0", Button)
@@ -205,7 +209,7 @@ async def test_a_burst_of_selections_leaves_every_region_populated(
     swap does not rebuild the rail). Superseded swaps now lose a revision
     check and return before touching a widget instead.
     """
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
 
@@ -236,7 +240,7 @@ async def test_rail_initiated_creation_still_refreshes_the_rail(
     those DO change its rows. Treating "came from the rail" as "rows
     unchanged" left the newly created bench missing from the rail -- caught
     by the continuation e2e, pinned here at the seam."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
         assert not screen.query("#evals-rail-row-benches-1")
@@ -254,7 +258,7 @@ async def test_rail_initiated_creation_still_refreshes_the_rail(
 async def test_select_rebuilds_the_rail_by_default(evals_app, seeded_bench):
     """A mutation caller (save, finished run, delete) changes the rail's rows,
     so the DEFAULT must still rebuild it -- only the rail-click path opts out."""
-    async with evals_app.run_test() as pilot:
+    async with evals_app.run_test(size=_WIDE) as pilot:
         await pilot.pause()
         screen = evals_app.screen
         rail_before = id(screen.query_one(LibraryRail))
@@ -270,3 +274,24 @@ async def test_select_rebuilds_the_rail_by_default(evals_app, seeded_bench):
         assert screen.query_one("#evals-rail-row-benches-0", Button).has_class(
             "is-active"
         )
+
+
+async def test_choosing_in_the_compact_catalog_moves_focus_into_the_task(
+    evals_app, seeded_bench
+):
+    """At compact sizes one pane shows, so the click leads to the bench itself."""
+    async with evals_app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        screen = evals_app.screen
+        await pilot.click("#show-lab-rail")
+        await pilot.pause()
+        await pilot.click("#evals-rail-row-benches-0")
+        await screen.workers.wait_for_complete()
+        for _ in range(100):
+            if screen.focused in screen.query("#lab-body *"):
+                break
+            await pilot.pause(0.02)
+        assert screen.query_one("#lab-body").display
+        assert not screen.query_one("#lab-rail").display
+        assert screen.focused in screen.query("#lab-body *")
+        assert screen.query_one("#evals-bench-name", Input).value == "loaded-nouns v1"

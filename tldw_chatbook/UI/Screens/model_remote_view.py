@@ -13,6 +13,7 @@ from textual import events, on, work
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import NoMatches
+from textual.geometry import Size
 from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Input, Select, Static
@@ -65,6 +66,8 @@ if TYPE_CHECKING:
 
 
 _SINGLE_PANE_WIDTH = 72
+# Below this height two panes leave the file list only a couple of rows.
+_SINGLE_PANE_HEIGHT = 18
 
 
 def _default_credential_resolver() -> "CredentialResolver":
@@ -651,15 +654,17 @@ class RemoteView(Widget):
 
     def on_mount(self) -> None:
         """Apply the measured compact layout without creating dependencies."""
-        self._set_responsive(self.size.width or self.app.size.width)
+        self._set_responsive(self.size or self.app.size)
 
     def on_resize(self, event: events.Resize) -> None:
         """Keep the internal browser usable inside the real Models body."""
-        self._set_responsive(event.size.width)
+        self._set_responsive(event.size)
 
-    def _set_responsive(self, width: int) -> None:
+    def _set_responsive(self, size: Size) -> None:
         """Stack the action bar and release pane floors below the breakpoint."""
-        single_pane = width < _SINGLE_PANE_WIDTH
+        single_pane = (
+            size.width < _SINGLE_PANE_WIDTH or size.height < _SINGLE_PANE_HEIGHT
+        )
         self.set_class(single_pane, "-narrow")
         self.set_class(single_pane, "-single-pane")
         if not self._machine_details_touched:
