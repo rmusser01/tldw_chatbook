@@ -712,6 +712,7 @@ async def test_mounted_server_run_deep_link_reseeds_server_rerun_identity():
             "job_id": "server-job-8",
             "source_title": "Server feed",
             "status": "failed",
+            "stats": {"failure_category": "connection_failure"},
         }
         screen._controller.list_runs = AsyncMock(return_value=[server_run])
         screen._controller.list_items = AsyncMock(return_value=[])
@@ -2085,8 +2086,7 @@ async def test_a_running_run_poll_cannot_resurrect_a_cleared_tree_scope():
     async with host.run_test(size=(180, 50)) as pilot:
         await pilot.pause(0.1)
         screen = host.screen_stack[-1]
-        screen.active_section = "runs"
-        await pilot.pause(0.2)
+        await _open_runs_tab(pilot, screen)
 
         runs_pane = screen.query_one("#watchlists-runs-pane", RunsPane)
         runs_pane.runs = [_running_run_row()]

@@ -111,31 +111,16 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
     _highlighted_run_key: str | None = None
 
     def compose(self):
-        rerun_target, _ = self._rerun_target_and_name(
-            self.selected_run, self.runtime_backend
-        )
-        operation_key = self.selected_operation_key
-        rerun_busy = operation_key is not None and (
-            operation_key in self.busy_operation_keys
-            or operation_key in self.rerun_operation_keys
-        )
-        rerun_origin = (
-            operation_key is not None and operation_key in self.rerun_operation_keys
-        )
-        rerun_label = (
-            "Re-running..."
-            if rerun_origin
-            else "Checking..."
-            if rerun_busy
-            else "Re-run source"
-        )
+        cancel_disabled, rerun_disabled, rerun_label = self._action_button_state()
         with Horizontal(id="runs-toolbar", classes="destination-filter-strip"):
             yield Button("Refresh", id="runs-refresh-button", variant="primary")
-            yield Button("Cancel run", id="runs-cancel-button", disabled=True)
+            yield Button(
+                "Cancel run", id="runs-cancel-button", disabled=cancel_disabled
+            )
             yield Button(
                 rerun_label,
                 id="runs-rerun-button",
-                disabled=not self._has_rerun_target(rerun_target) or rerun_busy,
+                disabled=rerun_disabled,
             )
 
         selected_key = str(self.selected_run.get("id")) if self.selected_run else None
@@ -537,42 +522,49 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
                     pass
         self._highlighted_run_key = new_key
 
+    def _action_button_state(self) -> tuple[bool, bool, str]:
+        """Return the toolbar state for the selected run.
+
+        The one rule for both `compose()` and `_update_action_buttons`: a new
+        `runs` list rebuilds the toolbar after the watchers have run, so
+        whatever `compose()` yields is what the user is left with.
+
+        Returns:
+            Cancel's disabled flag, Re-run's disabled flag, Re-run's label.
+        """
+        run = self.selected_run
+        status = str(run.get("status") or "").lower() if run else ""
+        rerun_target, _ = self._rerun_target_and_name(run, self.runtime_backend)
+        operation_key = self.selected_operation_key
+        rerun_origin = (
+            operation_key is not None and operation_key in self.rerun_operation_keys
+        )
+        rerun_busy = rerun_origin or (
+            operation_key is not None and operation_key in self.busy_operation_keys
+        )
+        recovery = project_watchlist_failure(
+            run, failed=status in {"failed", "error", "errored"}
+        )
+        can_rerun = self._has_rerun_target(rerun_target) and bool(
+            recovery and recovery["retry_capable"]
+        )
+        label = (
+            "Re-running..."
+            if rerun_origin
+            else "Checking..."
+            if rerun_busy
+            else "Re-run source"
+        )
+        return status != "running", not can_rerun or rerun_busy, label
+
     def _update_action_buttons(self) -> None:
         try:
             cancel_button = self.query_one("#runs-cancel-button", Button)
             rerun_button = self.query_one("#runs-rerun-button", Button)
         except Exception:
             return
-        run = self.selected_run
-        can_cancel = run is not None and str(run.get("status", "")).lower() == "running"
-        rerun_target, _ = self._rerun_target_and_name(run, self.runtime_backend)
-        operation_key = self.selected_operation_key
-        rerun_busy = operation_key is not None and (
-            operation_key in self.busy_operation_keys
-            or operation_key in self.rerun_operation_keys
-        )
-        rerun_origin = (
-            operation_key is not None and operation_key in self.rerun_operation_keys
-        )
-        recovery = project_watchlist_failure(
-            run,
-            failed=(
-                run is not None
-                and str(run.get("status") or "").lower()
-                in {"failed", "error", "errored"}
-            ),
-        )
-        can_rerun = self._has_rerun_target(rerun_target) and bool(
-            recovery and recovery["retry_capable"]
-        )
-        cancel_button.disabled = not can_cancel
-        rerun_button.disabled = not can_rerun or rerun_busy
-        rerun_button.label = (
-            "Re-running..."
-            if rerun_origin
-            else "Checking..."
-            if rerun_busy
-            else "Re-run source"
+        cancel_button.disabled, rerun_button.disabled, rerun_button.label = (
+            self._action_button_state()
         )
 
     def watch_selected_operation_key(self, _value: str | None) -> None:
@@ -685,9 +677,9 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         assign the `selected_run` reactive normally: this is the SAME run
         progressing, not a new selection, and `watch_selected_run` would post
         `RunSelected`, wipe the detail and restart the poll. `set_reactive`
-        updates the value with the watcher suppressed, and the two things that
-        genuinely change -- the row's cells and the stats block -- are
-        repainted directly.
+        updates the value with the watcher suppressed, and the things that
+        genuinely change -- the row's cells, the stats block and the action
+        buttons -- are repainted directly.
 
         Args:
             run: The freshly-read record for a run already in `runs`.
@@ -705,6 +697,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         if selected is not None and str(selected.get("id") or "") == key:
             self.set_reactive(RunsPane.selected_run, run)
             self._update_detail_stats(run)
+            self._update_action_buttons()
 
     def _refresh_run_row(self, run: dict[str, Any]) -> None:
         """Repaint one run's row cells in place, keeping its highlight."""
