@@ -46,15 +46,24 @@ Found on 2026-12-25 by the code review of PR #4438 (TASK-49221), which fixed the
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-The recorded scope now always names the one the listed groups were read at, so the check on return finds the change and reloads.
+These detours no longer record a scope the listed groups were not read at, so the check on return finds the change and reloads.
 
 - `UI/Console_Modules/character_context.py`: `open_unavailable`, `_prepare_unavailable_repair` and `refresh_unavailable_details` read a fresh scope but no groups, and no longer publish it as `scope_fingerprint`. `refresh_unavailable_details` has no production caller; it was changed so the rule has no exception for the next one.
-- Clearing a search restores the revision from that fingerprint, so old rows are no longer labelled with a newer revision. Nothing changed in `search()`.
-- `search()` without a database still records the empty scope. From reading the code this is harmless: a returning database has a different scope and reloads the list, and until then the revision is 0, which activation refuses.
+- The controller now remembers the revision its listed groups were read at (`_groups_revision`), and clearing a search restores that one. It used the recorded scope, which a failed detour drops, and then kept the search's newer revision for the old rows. Falling back to 0 instead would have refused every listed chat until the next reload.
+- Without a database, `refresh()` and `search()` still record the empty scope over the retained rows. That is needed, or every check would retry while the database is missing. It is harmless: activation refuses without a database, and a returning one has a different scope and reloads the list.
 
 An idle Console runs no periodic scope check, so the window is any time since the last check, not a fraction of a second.
 
-Stacked on PR #4438. The tests were rerun on 2026-12-26 on its head 2d593d3a57: the Character controller, display and refresh files and the size ratchets, with the one failure named below. The running-app check was made on 2026-12-25 on its earlier head 63bd975dd8. The new test covers the three paths and fails without the fix; it also asserts one reload and then none. In the running app (scratch profile, a second process saving a chat before "Open in Library"), the unfixed code came back to "Ada · 2 chats" while Library listed the new one, and the fixed code listed it. The repair path was checked with a real database and the return check, not in the running app.
+Verified on 2026-12-26 on PR #4438's head 2d593d3a57, before that PR merged:
 
-`test_actual_full_reuses_successful_character_display` fails on this loaded Mac with and without the change (3 of 3 runs each on 63bd975dd8, then 1 of 1 each on 2d593d3a57).
+- The Character controller file passes (84), as do the related refresh, display and ownership files and the size ratchets, except the failures named below.
+- The detour test fails without the fix, and so do the two failed-detour cases where a chat was saved since. The two cases where none was saved pass either way.
+- Running app on a scratch profile, with a second process saving a chat before each step: the list showed the new chat after "Open in Library" and after opening and cancelling "Repair in Library". After a search was cleared, a listed chat still opened; once another chat had been saved, opening one was refused and Retry reloaded the list. On 2026-12-25 the unfixed code had come back from "Open in Library" without the new chat.
+
+`test_character_mount_loads_groups_without_duplicate_cold_resume_worker` failed in CI on this PR. It returned to the Console before the mount's own resume had run, and such a return starts no read. Delaying the mount by four seconds made the old test fail the same way (`0 == 1`); it now waits for the mount, and passes with that delay.
+
+Two failures were not from this change:
+
+- `test_original_character_avatar_repaint_with_bootstrap_profile` called another test without the `monkeypatch` argument that 2d593d3a57 (PR #4438) gave it. PR #4438 fixed it before it merged.
+- `test_actual_full_reuses_successful_character_display` fails on this loaded Mac with and without it (3 of 3 runs each on 63bd975dd8, then 1 of 1 each on 2d593d3a57).
 <!-- SECTION:NOTES:END -->

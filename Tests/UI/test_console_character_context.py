@@ -346,6 +346,12 @@ async def test_character_mount_loads_groups_without_duplicate_cold_resume_worker
             await pilot.pause(0.05)
         assert await settled_groups() == 4
         assert screen._character_context.state.scope_fingerprint.data_revision == 7
+        # Until the mount's own resume has run, ours folds into it and starts no read.
+        for _ in range(200):
+            if screen._console_attach_reconciled:
+                break
+            await pilot.pause(0.05)
+        assert screen._console_attach_reconciled
         assert refresh_workers == []
         assert recent_loads == [7]
         revision[0] = 8
@@ -1990,12 +1996,23 @@ async def test_an_unavailable_chat_read_over_moved_data_still_reloads_the_groups
     await controller.refresh()
     revision[0] = 8  # a chat is saved before the next check
     key = UnresolvedConversationKey("authority", "lost")
+    lost = CharacterConversationRow.unavailable(
+        key,
+        reason=UnavailableCharacterReason.DELETED_CARD,
+        character_label="Historical Ada",
+        title="Lost chat",
+        last_modified="2026-09-03T12:00:00Z",
+        created_at="2026-09-01T00:00:00Z",
+    )
     if operation == "inspect":
         assert await controller.open_unavailable(key, row_key="lost-row")
     elif operation == "repair":
         assert await controller.repair_unavailable(key, row_key="lost-row")
     else:
-        await controller.refresh_unavailable_details(controller.state.groups)
+        await controller.refresh_unavailable_details(
+            (CharacterConversationGroup(key, "Unavailable", (lost,), 1, False),)
+        )
+        assert controller.state.unavailable_details[0].candidate_count == 1
 
     await controller.search("needle")
     await controller.search("")
@@ -2007,6 +2024,29 @@ async def test_an_unavailable_chat_read_over_moved_data_still_reloads_the_groups
     assert len(_Service.recent_calls) == 1
     assert controller.state.data_revision == 8
     assert not await controller.refresh_if_scope_changed()  # settled: no reload loop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["open_unavailable", "repair_unavailable"])
+@pytest.mark.parametrize("now", [7, 8])
+async def test_a_failed_detour_does_not_relabel_the_listed_groups(
+    operation, now
+) -> None:
+    """The failure drops the scope; clearing a search took the search's revision."""
+    controller, revision = _revisioned_controller()
+    await controller.refresh()
+    revision[0] = now
+    await controller.search("needle")
+    assert controller.state.data_revision == now
+    foreign = UnresolvedConversationKey("another profile", "lost")
+    assert not await getattr(controller, operation)(foreign, row_key="lost-row")
+    assert controller.state.scope_fingerprint is None
+
+    await controller.search("")
+    # Read at 7: refused if a chat was saved since, still openable if none was.
+    assert controller.state.data_revision == 7
+    assert await controller.refresh_if_scope_changed()
+    assert controller.state.data_revision == now
 
 
 @pytest.mark.asyncio

@@ -774,6 +774,8 @@ class ConsoleCharacterContextController:
         self._successful_refresh_generation: int | None = None
         self.return_reveal = False
         self._browse_snapshot: ConsoleCharacterBrowseSnapshot | None = None
+        # The listed groups' own revision; the scope can be dropped, this cannot.
+        self._groups_revision: int | None = None
         self._activation_cancellation: asyncio.Event | None = None
         self._scope_checked: tuple[float, Any, tuple[int, str] | None, str] | None = None
         self._scope_invalidations = 0
@@ -1906,6 +1908,7 @@ class ConsoleCharacterContextController:
         row_keys = {detail.row_key for detail in details}
         if selected not in row_keys:
             selected = ""
+        self._groups_revision = fingerprint.data_revision
         self._publish(
             ConsoleCharacterContextState(
                 groups=groups,
@@ -2288,14 +2291,14 @@ class ConsoleCharacterContextController:
                 group.key for group in self.state.groups
             }:  # A reload under the search can retire the group it left open.
                 expanded = _default_expanded_key(self.state.groups)
-            scope = self.state.scope_fingerprint
+            revision = self._groups_revision
             self._publish(
                 replace(
                     self.state,
                     # Back to the revision the listed groups were read at: a
                     # search may have published its own rows at a later one.
                     data_revision=(
-                        scope.data_revision if scope else self.state.data_revision
+                        self.state.data_revision if revision is None else revision
                     ),
                     query="",
                     search_rows=(),
