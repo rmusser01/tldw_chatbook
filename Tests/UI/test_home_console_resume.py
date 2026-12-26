@@ -422,6 +422,12 @@ async def test_character_commit_supersedes_queued_home_resume(
                 "assistant_authority_id": authority,
             }
         )
+        # Never opened: opening it saves this leaf, which moves the search
+        # revision below. That must not undo the open (TASK-49970).
+        leaf = db.add_message(
+            {"conversation_id": character_chat, "sender": "user", "content": "hi"}
+        )
+        assert db.get_conversation_active_leaf(character_chat) is None
         old_home = _seed_resume_target(app, "Older queued Home target")
         release_hedge = asyncio.Event()
         actual_timer = console.set_timer
@@ -462,6 +468,7 @@ async def test_character_commit_supersedes_queued_home_resume(
         release_hedge.set()
         await _until(lambda: not console._resume_navigation_startup_in_progress)
         await pilot.pause()
+        assert db.get_conversation_active_leaf(character_chat) == leaf
         assert result.kind is ConsoleActivationResultKind.OPENED
         assert app.screen is console
         assert console._workspace._character_conversation_target_visible(activation)

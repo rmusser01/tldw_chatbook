@@ -28,6 +28,9 @@ from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
 from tldw_chatbook.UI.Persona_Modules.personas_conversations_controller import (
     PersonasConversationsController,
 )
+from tldw_chatbook.Widgets.Persona_Widgets.personas_conversation_transcript_widget import (
+    PersonasConversationTranscriptWidget,
+)
 from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
     PersonasInspectorPane,
 )
@@ -705,6 +708,7 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
         queued = []
         callbacks = []
         notifications = []
+        returned = []
         inspector = _Inspector()
 
         class _Screen:
@@ -732,6 +736,10 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
             def query_one(self, selector, *_args, **_kwargs):
                 if selector is PersonasInspectorPane:
                     return inspector
+                if selector is PersonasConversationTranscriptWidget:
+                    return SimpleNamespace(
+                        display=not returned, invalidate_render=lambda _attempt: None
+                    )
                 raise QueryError("not mounted")
 
             def run_worker(self, work, **_kwargs):
@@ -739,6 +747,9 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
 
             def _notify(self, message, severity):
                 notifications.append((message, severity))
+
+            def _return_to_conversations(self):
+                returned.append(True)
 
         controller = PersonasConversationsController(_Screen())
         controller._list_character_id = str(character_id)
@@ -751,6 +762,7 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
 
         assert activation_requests == [stale_request]
         assert queued, "FAILED recovery must start a fresh results generation"
+        assert returned, "the refresh closed the preview, so its button is dead"
         assert all(
             "character is unavailable" not in message for message, _ in notifications
         )

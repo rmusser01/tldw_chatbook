@@ -6525,7 +6525,7 @@ class ConsoleWorkspaceController:
             owned_runtime = opened.owned_runtime_token
             if opened.opened:
                 validation = await self._revalidate_character_conversation_target(
-                    request
+                    request.target  # opening saves the leaf: the revision has moved
                 )
                 if validation is None and self._character_conversation_target_visible(
                     request
