@@ -185,9 +185,11 @@ It is the only question before the first send.
 
 **Secrets.**
 - Every folder workspace hides well-known secret files from the assistant: `.env` and its usual variants, plus private-key files. They are matched **by name**, in the check every read path already makes (reading, listing, searching file contents, the git tools), so a secret file created after the prompt is hidden too. It writes no ADR-174 exclusions, so the user's own exclusions keep their meaning.
-- The hiding does not depend on the provider. A file read on a local provider stays in the chat's history and would reach a remote provider after a later switch, a fallback or a sub-agent. To give the assistant one such file on purpose, the user references it with `@`.
+- The hiding does not depend on the provider. A file read on a local provider stays in the chat's history and would reach a remote provider after a later switch, a fallback or a sub-agent. Slice 1 has no way to give the assistant one of them, and it cannot write them either: "create .env from .env.example" is refused, so the user does that step.
 - The prompt lists the ones that exist now, under "Hidden from the assistant", and says later ones are hidden too. Manage (slice 3) turns the hiding off for this folder. The exact name list is left to the builder; it is a list of names, so a secret file under another name stays visible.
 - Today `.env` is deliberately readable (`Utils/sensitive_paths.py:104-106`), so this is new, scoped to folder workspaces.
+- Folder workspaces are local. Adding an SSH folder makes the workspace an ordinary one, because the remote worker has no copy of the rule.
+- Not covered: an armed `shell_exec`, which is not confined to the workspace and can read anything the user can.
 
 **The undo line is honest about storage.** Change review keeps a shadow history of the whole folder, not just changed files, so the copy says "a private history of this folder".
 - Choosing the edit option is the user's opt-in to Change review. This needs a dated ADR-084 amendment: opting in may happen in the folder trust prompt as well as in Settings.

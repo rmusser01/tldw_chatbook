@@ -20,7 +20,7 @@ Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game int
 <!-- AC:BEGIN -->
 - [ ] #1 The header shows voice controls only when voice is set up
 - [ ] #2 The status strip fits at 160 columns without overflowing
-- [ ] #3 The first view of the Console on a fresh profile shows fewer navigation, rail and footer items than the walkthrough counted (17, about 20 and 12)
+- [ ] #3 The first view of the Console on a fresh profile shows fewer than 17 top-navigation items, fewer than 20 rail items and fewer than 12 footer items
 - [ ] #4 A test pins the header without voice controls on a profile with no voice setup
 <!-- AC:END -->
 
