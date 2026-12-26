@@ -276,7 +276,7 @@ async def test_a_failed_agent_started_turn_is_closed(
     (
         controller,
         store,
-        _runs,
+        runs,
         _source,
         target,
         _chain,
@@ -293,3 +293,4 @@ async def test_a_failed_agent_started_turn_is_closed(
         assert _count(store.persistence.db, "console_dispatch_checkpoints") == 0
     finally:
         await controller.shutdown()
+        runs.close()

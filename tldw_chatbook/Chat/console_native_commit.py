@@ -639,8 +639,8 @@ def close_turn_failed_before_publication(
             ),
         )
     # ponytail: writes on the event loop, like the trace record that just failed;
-    # a locked database holds the UI for the connection timeout. Move both off the
-    # loop together (settle_accepted_durable_turn_owned).
+    # a locked database holds the UI for the connection timeout. TASK-49401 moves
+    # both off the loop (settle_accepted_durable_turn_owned).
     settled = bool(
         attempt(
             "settlement",
