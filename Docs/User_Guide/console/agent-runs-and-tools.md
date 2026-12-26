@@ -1184,6 +1184,11 @@ marker stays the durable pointer to what finished.
   they never resolve themselves.
 - A background run that ends also toasts once: "Agent in <tab> (<workspace>)
   finished." (or "failed.").
+- If a background run could not be closed after a failure, its chat waits for
+  you to choose **Retry response** (or **Retry anyway**) or **Discard**. You get
+  one toast, "Agent in <tab> (<workspace>) needs you to retry or discard its
+  response.", and its tab shows `✗` until you visit it. A chat that is already
+  open shows its recovery card and no toast.
 - The left rail pins a fleet summary line whenever other tabs are busy:
   "N other agents running, M waiting for approval."
 - Open session tabs show `Qn`, and open conversation rows show `Queue n`,

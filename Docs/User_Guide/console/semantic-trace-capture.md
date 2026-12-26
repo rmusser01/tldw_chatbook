@@ -102,7 +102,9 @@ message was saved, its reply is marked failed ("Accepted turn failed before
 provider dispatch.") and the queue stops. You can then send the next message in
 the same chat; if other messages are still queued, press **Resume** first. If
 the failed reply cannot be saved either, the chat shows response recovery
-instead: choose **Retry response** or **Discard** to go on.
+instead: choose **Retry response** or **Discard** to go on. If you are in
+another chat by then, a toast names the chat that needs you (see
+[Background & parked runs](agent-runs-and-tools.md#background--parked-runs)).
 
 When the provider answers with an error such as HTTP 429 (rate limited), 500
 or 504, Console retries the call automatically. If that retry's trace record

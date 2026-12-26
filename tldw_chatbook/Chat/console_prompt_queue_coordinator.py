@@ -2625,6 +2625,50 @@ def notify_terminal_audio_event(
         )
 
 
+def _recovery_announced(controller: Any, session_id: str) -> bool:
+    """Whether the chat's unvisited marker already stands for its recovery."""
+    recovery = controller.store.dispatch_recovery_for_session(session_id)
+    return bool(
+        recovery is not None
+        and recovery.recovery_needed
+        and controller.run_state_for(session_id).status is ConsoleRunStatus.BLOCKED
+        and controller._unvisited_outcomes.get(session_id)
+        is ConsoleRunMarker.FINISHED_FAILED
+    )
+
+
+def publish_background_recovery(
+    controller: Any,
+    session_id: str,
+    status: ConsoleRunStatus,
+    previous_status: ConsoleRunStatus | None,
+) -> None:
+    """Announce a chat that is not open and waits for Retry or Discard (TASK-49402).
+
+    Called on every run-state change, because recovery is entered from many
+    exits and all of them end in a blocked chat. It uses the failed turn's
+    marker, toast and sound, once until the chat is opened. It adds no activity
+    receipt: one would still say "Failed" after the response was recovered.
+    """
+    if (
+        status is not ConsoleRunStatus.BLOCKED
+        or session_id == (controller.store.active_session_id or "")
+        or _setup_probe_in_flight(session_id)
+    ):
+        return
+    recovery = controller.store.dispatch_recovery_for_session(session_id)
+    if recovery is None or not recovery.recovery_needed:
+        return
+    if previous_status is status and _recovery_announced(controller, session_id):
+        return
+    controller._unvisited_outcomes[session_id] = ConsoleRunMarker.FINISHED_FAILED
+    if controller.notify_run_outcome is not None:
+        controller.notify_run_outcome(session_id, status)
+    notify_terminal_audio_event(
+        controller.notify_audio_event, session_id, ConsoleRunStatus.FAILED, None
+    )
+
+
 def publish_queue_chain_terminal(
     controller: Any,
     session_id: str,
@@ -2637,6 +2681,8 @@ def publish_queue_chain_terminal(
     if not controller.activity_for(session_id).terminal_notification_eligible:
         return
     active_id = controller.store.active_session_id or ""
+    if session_id != active_id and _recovery_announced(controller, session_id):
+        return
     if (
         session_id != active_id or controller._interrupt_host.view_visible is False
     ) and logical_outcome_id:
