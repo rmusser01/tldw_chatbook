@@ -32,6 +32,9 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.UI.Console_Modules.left_rail import ConsoleLeftRail
+from tldw_chatbook.Widgets.Console.console_bounded_section import (
+    ConsoleBoundedSection,
+)
 from tldw_chatbook.Widgets.Console.console_workspace_context import (
     ConsoleWorkspaceContextTray,
 )
@@ -284,10 +287,20 @@ async def test_rows_added_while_a_section_is_collapsed_fit_when_it_reopens(
         await _settle(pilot)
         rail = app.query_one(ConsoleLeftRail)
         tray = app.query_one(f"#{tray_id}", ConsoleWorkspaceContextTray)
+        section = app.query_one(
+            f"#console-bounded-section-{section_id}", ConsoleBoundedSection
+        )
 
         def bottom() -> int:
             shown = [child for child in tray.children if child.display]
             return shown[-1].virtual_region.bottom
+
+        def section_shows_all() -> bool:
+            # The Workspaces viewport is the tree, which sits below the tray.
+            return all(
+                section.region.contains_region(widget.region)
+                for widget in (tray, section.viewport)
+            )
 
         async def wait_until(condition, description: str) -> None:
             await _wait_for_right_rail_condition(
@@ -295,12 +308,16 @@ async def test_rows_added_while_a_section_is_collapsed_fit_when_it_reopens(
                 condition,
                 description=lambda: (
                     f"{description}; {tray.region}, content {bottom()}, "
-                    f"height {tray.styles.height}"
+                    f"height {tray.styles.height}, section {section.region}, "
+                    f"viewport {section.viewport.region}"
                 ),
                 stable_polls=3,
             )
 
-        await wait_until(lambda: tray.region.height == bottom() > 1, "a settled tray")
+        await wait_until(
+            lambda: tray.region.height == bottom() > 1 and section_shows_all(),
+            "a settled tray",
+        )
         # An earlier fit can leave an explicit height; only a new fit corrects it.
         old_height = tray.region.height
         tray.set_styles(height=old_height)
@@ -324,8 +341,10 @@ async def test_rows_added_while_a_section_is_collapsed_fit_when_it_reopens(
         for callback in held:
             tray.call_after_refresh(callback)
 
+        # The section keeps its own height, so it has to measure the tray again.
         await wait_until(
-            lambda: old_height < tray.region.height == bottom(), "the rows to fit"
+            lambda: old_height < tray.region.height == bottom() and section_shows_all(),
+            "the rows to fit the tray and its section",
         )
 
 
