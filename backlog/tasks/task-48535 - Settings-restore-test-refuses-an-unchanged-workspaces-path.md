@@ -1,8 +1,9 @@
 ---
 id: TASK-48535
 title: Settings restore test refuses an unchanged workspaces path
-status: To Do
-assignee: []
+status: Done
+assignee:
+- '@claude'
 created_date: 2026-12-24 19:00
 updated_date: 2026-12-24 19:00
 labels:
@@ -24,7 +25,41 @@ On a busy Mac the test stops earlier, because its helper process has a fixed 30 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 It is known which owner reports different path evidence, and why
-- [ ] #2 A settings-only restore of an unchanged profile passes the check for preserved groups
-- [ ] #3 The test passes on `dev`, also on a slow machine
+- [x] #1 It is known which owner reports different path evidence, and why
+- [x] #2 A settings-only restore of an unchanged profile passes the check for preserved groups
+- [x] #3 The test passes on `dev`, also on a slow machine
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Compare each reviewed row with the row its owner reports on rediscovery
+2. Decide whether the test or the app is wrong
+3. Fix the cause and cover an absent and a populated legacy mobile folder
+4. Remove the fixed 30 seconds from the test's helper process
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The test was right and the app was wrong: a settings-only restore in replace mode was refused for an ordinary, unchanged profile. ADR required: no. Reason: a bug fix inside existing behaviour (ADR-244).
+
+**Cause**
+
+- The row is `db.agent_runs:legacy-mobile` (`<user>/mobile/runs.db`, status `unused`). `db.chachanotes.primary` and `db.workspaces` have the same kind of row.
+- No owner reports these rows. The full inventory adds them itself through `mobile_inventory`, also when the folder does not exist. `check_preserved_group_paths` asked only each owner's `discover()`, so the row was missing on rediscovery and it raised `owner_path_changed`.
+- The rows came with 40dc6c053a (2026-12-07). `workspaces` was named only because its owner is checked first.
+
+**Fix**
+
+- `preserved_groups.py`: when an owner's own discovery lacks an expected row, the check also asks `mobile_inventory` with the final settings. As in the inventory, an owner's own row wins. Nothing is skipped: a legacy folder that moves, or a file that appears or disappears, is still refused.
+
+**Tests**
+
+- `test_preserved_group_paths.py`: new cases with an absent and a populated legacy folder: unchanged, moved, and one store changed. Five existing tests in this file failed on `dev` for the same cause and pass now.
+- `test_preserved_absent_scope.py`: removed the fixed 30 seconds of the helper process. `_run` already watches the whole process tree, stops a hang and ends its children. Its limits are raised from 60 to 150 seconds without CPU use, and from 240 to 600 seconds in all: the test took 77 seconds at a load of about 90, but more than 240 at about 145.
+
+**Checked end to end**
+
+- `test_settings_finish.py[paired]`, in scratch copies with longer limits: `dev` refuses the restore preview with this error; with the fix the restore commits. In the repository both cases of that test still stop at their own fixed 30 seconds on a busy machine. That limit is not changed here.
+<!-- SECTION:NOTES:END -->
