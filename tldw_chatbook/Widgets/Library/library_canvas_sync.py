@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import dataclasses
 from bisect import insort
+from functools import partial
 from typing import Any, Callable, Optional
 
 from loguru import logger
@@ -307,9 +308,10 @@ class WaitingKeys:
       or ``/`` still goes to the old control.
 
     So a key waits until the repaint is done and the key before it has taken
-    effect. A click drops the waiting keys, and so does a dialog. A key is
-    dropped too if it would do what nobody asked for: a second Enter on a note
-    row must not add a line to the note that the first one opened.
+    effect. A click on a control drops the keys that have not acted yet, and a
+    dialog those that wait. A key is dropped too if it would do what nobody
+    asked for: a second Enter on a note row must not add a line to the note that
+    the first one opened.
     """
 
     def __init__(self, screen: Any) -> None:
@@ -321,6 +323,9 @@ class WaitingKeys:
     def drop(self) -> None:
         """Drop the keys: the user clicked a control after them."""
         self._keys.clear()
+        if self._sent:  # still on its way up, it would act on that control
+            self._sent.stop().prevent_default()
+            self._sent = None
 
     def hold(self, event: Key) -> bool:
         """Keep a key back if it has to wait.
@@ -334,11 +339,13 @@ class WaitingKeys:
         Returns:
             Whether the key waits. The caller must then leave it alone.
         """
-        if event.key == "ctrl+q":
+        if event.key == "ctrl+q" or event._no_default_action:  # or dropped
             return False
         screen, waiting = self._screen, bool(self._keys or self._sent)
         came_up, again = event.is_forwarded, event is self._sent
-        if not self._wait(event) and (came_up or again or not waiting):
+        # Typed before all that wait, if any do.
+        first = came_up or again or not waiting
+        if first and not self._wait(event):
             # It acts now. The next key waits until it has, except in a field,
             # where keys act in order anyway. If this one came up while others
             # wait, it was typed before them: then they wait for it.
@@ -346,7 +353,7 @@ class WaitingKeys:
             if ahead and not again and screen._library_notes_workflow_active():
                 self._follow(event)
             return False
-        if not waiting:
+        if first:
             self._aim = self._name(screen.focus_place)
         if again:
             self._sent = None
@@ -384,7 +391,7 @@ class WaitingKeys:
                     or getattr(pane, "recompose_in_flight", False)
                 )
                 # Behind the keys that this repaint keeps in the pane's queue.
-                and pane.call_later(self._behind, pane.ancestors, self._send)
+                and self._after(pane, partial(self._behind, pane.ancestors, self._send))
             ):
                 return True
         return False
@@ -400,13 +407,38 @@ class WaitingKeys:
     def _behind(self, queues: list[Any], then: Callable[[], Any]) -> None:
         """Go up queue by queue, behind all that is on its way, then call."""
         while queues:
-            if queues.pop(0).call_later(self._behind, queues, then):
+            if self._after(queues.pop(0), partial(self._behind, queues, then)):
                 return
         self._screen.app.call_later(then)
+
+    @staticmethod
+    def _after(queue: Any, step: Callable[[], Any]) -> bool:
+        """Call ``step`` once ``queue`` has worked through what it holds.
+
+        Or once it has ended: an error in a handler, which the app survives
+        (TASK-33621.13), leaves a queue that takes callbacks but never runs them.
+        The keys would then wait for good.
+
+        Returns:
+            Whether the queue took it. One that is closing or has ended does not.
+        """
+        task = queue._task
+
+        def once(_ended: Any = None) -> None:
+            if task is not None:
+                task.remove_done_callback(once)
+            step()
+
+        if not queue.is_running or not queue.call_later(once):
+            return False
+        if task is not None:  # the app has none outside of tests
+            task.add_done_callback(once)
+        return True
 
     async def _send(self) -> None:
         """Send the first key, unless a repaint is in the way again."""
         screen, keys = self._screen, self._keys
+        app = screen.app
         if not screen.is_active:
             keys.clear()
         if self._sent or not keys or self._wait(keys[0]):
@@ -416,7 +448,8 @@ class WaitingKeys:
             # r and x restore and delete the note of a focused Trash row.
             acting = ("enter", "slash") if field else ("enter", "space", "r", "x")
             while keys and keys[0].key in acting:
-                keys.pop(0)
+                if keys.pop(0).key == "slash":
+                    keys.clear()  # the text behind it was for the filter
         while keys:
             key = self._sent = keys.pop(0)
             # Text needs no following: it all goes to the field, in order.
@@ -432,7 +465,7 @@ class WaitingKeys:
                 ):
                     keys.clear()
                 self._follow(key)
-            await screen.app.on_event(key)
+            await app.on_event(key)  # in the app's own queue, like any key
             if not text or key is not self._sent:  # else it waits again
                 return
             self._sent = None

@@ -27,6 +27,7 @@ from uuid import uuid4
 
 import pytest
 from textual import events
+from textual._context import active_message_pump
 from textual.widgets import Button
 
 import tldw_chatbook.Notes.note_folder_repository as folder_repository_module
@@ -79,6 +80,7 @@ from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderTargetDialog,
 )
+from tldw_chatbook.app_keep_alive import _exception_frames, retire_dead_pump
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -1011,6 +1013,30 @@ def _hold_the_next_repaint(canvas, monkeypatch, moment: str):
     return reached, release
 
 
+async def _on_the_notes_list(host, pilot, row: str = NOTE_ROW):
+    """Open Library ▸ Notes and wait until it has settled on its list."""
+    screen = _active_library_screen(host)
+    await _wait_for_library_shell(screen, pilot)
+    screen.query_one("#library-row-browse-notes").press()
+    await _wait(
+        pilot,
+        lambda: screen.query(f"#{row}")
+        and not screen._library_pending_list_entry_focus
+        and notes_settled(screen),
+        "the list, and its entry window to close",
+    )
+    return screen
+
+
+async def _soon(predicate, what: str) -> None:
+    """``_wait`` without ``pilot``, which first waits for every widget's queue:
+    here one is blocked, or has ended."""
+    late = time.monotonic() + WAIT
+    while not predicate():
+        assert time.monotonic() < late, f"timed out waiting for {what}"
+        await asyncio.sleep(0.01)
+
+
 async def _send_input(host, screen, act: str, control=None, at=None) -> None:
     """Send one real key, or a click at ``at``, and let the app act on it.
 
@@ -1246,16 +1272,7 @@ async def test_keys_typed_during_a_notes_repaint_act_in_order(monkeypatch) -> No
     ]
     host, _hold, _release = _fake_notes_library(notes=notes)
     async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
-        screen = _active_library_screen(host)
-        await _wait_for_library_shell(screen, pilot)
-        screen.query_one("#library-row-browse-notes").press()
-        await _wait(
-            pilot,
-            lambda: screen.query("#library-notes-tree-note-4")
-            and not screen._library_pending_list_entry_focus
-            and notes_settled(screen),
-            "the list, and its entry window to close",
-        )
+        screen = await _on_the_notes_list(host, pilot, "library-notes-tree-note-4")
         canvas = screen.query_one("#library-notes-canvas")
 
         listing = screen._notes_state
@@ -1306,9 +1323,8 @@ async def test_keys_typed_during_a_notes_repaint_act_in_order(monkeypatch) -> No
             for key in keys.split():
                 await _send_input(host, screen, key)
             release.set()
-            async with asyncio.timeout(WAIT):
-                while moment == "busy" and not _focus_is(screen, start):
-                    await asyncio.sleep(0.01)
+            if moment == "busy":
+                await _soon(lambda: _focus_is(screen, start), "the restore")
             free.set()
             # Not only the repaint: the last key can ask for another one.
             with contextlib.suppress(AssertionError):
@@ -1333,6 +1349,84 @@ async def test_keys_typed_during_a_notes_repaint_act_in_order(monkeypatch) -> No
                     "#library-notes-sort", lambda: not listing.sort_choices_visible
                 )
         assert not wrong, f"focus, and the filter, after: {wrong}"
+
+
+async def test_a_key_on_its_way_when_a_click_or_a_repaint_comes(monkeypatch) -> None:
+    """TASK-49587, second review: the screen is busy, so a key that the app has
+    handed out has not acted yet. A click drops it, and what is typed after the
+    click does not wait. If a repaint starts now, the key waits and is not lost."""
+    host, _hold, _release = _fake_notes_library()
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = await _on_the_notes_list(host, pilot)
+
+        @contextlib.asynccontextmanager
+        async def on_its_way(key: str, control: str):
+            screen.set_focus(screen.query_one(f"#{control}"))
+            await pilot.pause()
+            free = asyncio.Event()
+            screen.call_later(free.wait)
+            try:
+                await _send_input(host, screen, key)
+                yield
+            finally:
+                free.set()
+
+        box = screen.query_one(f"#{FILTER}")
+        async with on_its_way("tab", "library-notes-new"):
+            await _send_input(host, screen, "click", box, box.region.center)
+            for letter in "abc":
+                await _send_input(host, screen, letter)
+            await _soon(lambda: box.value == "abc", "the letters")
+        await pilot.pause(0.5)
+        # Tab would have moved on from the box.
+        assert _focus_is(screen, FILTER) and screen.focused.value == "abc"
+
+        canvas = screen.query_one("#library-notes-canvas")
+        async with on_its_way("enter", "library-notes-new"):
+            reached, release = _hold_the_next_repaint(canvas, monkeypatch, "mounted")
+            library_screen_module._sync_library_canvas(screen, "notes")
+            await asyncio.wait_for(reached.wait(), WAIT)
+        await _soon(lambda: screen._waiting_keys._keys, "Enter to come up")
+        release.set()
+        await _wait(
+            pilot, lambda: screen.query("#library-notes-create-blank"), "New to act"
+        )
+
+
+@pytest.mark.parametrize("dies", ["library-notes-new", "library-notes-canvas"])
+async def test_an_error_in_a_handler_leaves_the_keyboard_alive(dies) -> None:
+    """TASK-49587, second review: an error that the app survives ends the queue
+    of a widget, which still takes callbacks but never runs them. If a key was
+    in there, or waited for a repaint of that widget, all later ones waited for
+    good: the keyboard was dead on every Library page."""
+    host, _hold, _release = _fake_notes_library()
+    errors = []
+
+    def survive(error: Exception) -> None:
+        errors.append(str(error))
+        retire_dead_pump(host, active_message_pump.get(), _exception_frames(error))
+
+    def fail() -> None:
+        raise RuntimeError("planned")
+
+    host._handle_exception = survive  # as the app does outside of tests
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = await _on_the_notes_list(host, pilot)
+        screen.set_focus(screen.query_one("#library-notes-new"))
+        await pilot.pause()
+        widget, free = screen.query_one(f"#{dies}"), asyncio.Event()
+        widget.call_later(free.wait)
+        widget.call_later(fail)
+        if dies == "library-notes-canvas":
+            widget.refresh(recompose=True)
+        await _send_input(host, screen, "tab")
+        free.set()
+        await _soon(lambda: not widget.is_attached, f"{dies} to go")
+        await asyncio.sleep(0.5)
+        before = screen.focused
+        await _send_input(host, screen, "tab")
+        await _soon(lambda: screen.focused is not before, "Tab to work")
+        assert errors == ["planned"]
 
 
 async def test_enter_twice_during_a_notes_repaint_does_one_thing(
@@ -1372,23 +1466,35 @@ async def test_enter_twice_during_a_notes_repaint_does_one_thing(
                 await _send_input(host, screen, key)
             release.set()
 
+        async def open_note(note_id: str, keys: str) -> tuple[str, str]:
+            """Its title and its text, with what ``keys`` typed into it."""
+            row = next(
+                row
+                for row in screen.query(".library-notes-tree-note-row")
+                if row.note_id == note_id
+            )
+            await press_twice(f"#{row.id}", "#library-note-work-pane", keys)
+            title = seed.profile.note(note_id)["title"]
+            await _until(
+                pilot,
+                lambda: _focus_is(screen, "library-note-body")
+                and screen.query_one("#library-note-title").value == title
+                and notes_settled(screen),
+                "the note",
+                timeout=3 * WAIT,  # the first editor in a process is slow
+            )
+            await pilot.pause(0.3)
+            return title, screen.focused.text
+
+        # Open a note, but look for another one: that text is for the filter.
+        note_id, other_id = seed.profile.note_id, seed.profile.other_id
+        _title, text = await open_note(other_id, "enter slash f o o")
+        assert text == seed.profile.note(other_id)["content"]
+
         # Open a note and start to type.
-        note_id = seed.profile.note_id
-        title, body = (seed.profile.note(note_id)[key] for key in ("title", "content"))
-        row = next(
-            row
-            for row in screen.query(".library-notes-tree-note-row")
-            if row.note_id == note_id
-        )
-        await press_twice(f"#{row.id}", "#library-note-work-pane", "enter enter h i")
-        await _until(
-            pilot,
-            lambda: _focus_is(screen, "library-note-body") and notes_settled(screen),
-            "the note",
-            timeout=3 * WAIT,  # the first editor in a process is slow
-        )
-        await pilot.pause(0.3)
-        assert screen.focused.text in (f"hi{body}", f"{body}hi")
+        body = seed.profile.note(note_id)["content"]
+        title, text = await open_note(note_id, "enter enter h i")
+        assert text in (f"hi{body}", f"{body}hi")
 
         # Delete it. Focus ends on Undo.
         screen.query_one("#library-note-context").press()
@@ -1455,6 +1561,30 @@ async def test_enter_twice_during_a_notes_repaint_does_one_thing(
         release.set()
         await _until(pilot, lambda: host.screen is not screen, "the question")
         await pilot.pause(0.3)
+        assert seed.deleted() == still_deleted
+
+        # In the app it waits for a deletion plan, with focus still on Restore.
+        host.screen.dismiss(False)
+        await _settled_on(
+            pilot, host, screen, lambda: _focus_is(screen, top), "the row again"
+        )
+        asked, ready = asyncio.Event(), asyncio.Event()
+
+        async def plan(*_note, **_server) -> None:
+            asked.set()
+            await ready.wait()
+
+        app.server_sync_service = SimpleNamespace(prepare_library_note_purge=plan)
+        app.chachanotes_db = seed.profile.db
+        await _send_input(host, screen, "x")
+        await asyncio.wait_for(asked.wait(), WAIT)
+        await _send_input(host, screen, "enter")
+        await pilot.pause(0.3)
+        ready.set()
+        await _until(pilot, lambda: host.screen is not screen, "the question")
+        # A press can also arrive when the question is already open.
+        screen.query_one(f"#{top}").press()
+        await pilot.pause(0.5)
         assert seed.deleted() == still_deleted
 
 
@@ -1567,6 +1697,8 @@ async def test_the_identity_a_notes_repaint_restores(
         ("focus goes elsewhere", ["down", "enter"]),
         # It has no more callbacks to give, so the key goes on as it is.
         ("the canvas closes", None),
+        # After an error it still took the callback, but never runs it.
+        ("the canvas dies", ["down", "enter"]),
     ],
 )
 async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
@@ -1592,10 +1724,13 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
     def control(name: str) -> SimpleNamespace:
         return SimpleNamespace(id=name, ancestors=[app], ancestors_with_self=[app])
 
-    app = SimpleNamespace(id=None, call_later=later, on_event=on_event)
+    app = SimpleNamespace(
+        id=None, call_later=later, on_event=on_event, _task=None, is_running=True
+    )
     canvas = control("library-notes-canvas")
     canvas.call_later = lambda *call: after_the_repaint.append(call) or True
-    canvas._recompose_required = True
+    canvas._recompose_required = canvas.is_running = True
+    canvas._task = asyncio.get_running_loop().create_future()
     screen = SimpleNamespace(
         app=app,
         focused=control("a neighbour"),
@@ -1620,13 +1755,26 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
         screen.is_active = False
     elif happens == "focus goes elsewhere":
         screen.focus_place = control("undo")
-    canvas._recompose_required = False
     screen.focused = screen.focus_place
-    queue += after_the_repaint
+    if happens == "the canvas dies":
+        canvas.is_running = False
+        canvas._task.set_result(None)
+        await asyncio.sleep(0)
+    else:
+        canvas._recompose_required = False
+        queue += after_the_repaint
     await work()
     assert got == sent
-    screen.is_active = True
-    assert not waiting.hold(events.Key("enter", None))
+    screen.is_active = canvas.is_running = True
+    key = events.Key("enter", None)
+    assert not waiting.hold(key)
+    # A click drops it while it is on its way. It can come up to the app all the
+    # same, and must not start to wait there.
+    waiting.drop()
+    canvas._recompose_required, screen.focused = True, control("a neighbour")
+    key._set_forwarded()
+    assert not waiting.hold(key)
+    assert waiting.hold(events.Key("enter", None))
 
 
 async def test_a_notes_canvas_sync_still_restores_a_grip_the_user_did_not_choose() -> None:

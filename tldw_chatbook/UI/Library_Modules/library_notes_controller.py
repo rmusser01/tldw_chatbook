@@ -8448,6 +8448,10 @@ class LibraryNotesController:
                 button = getattr(event, "button", None)
                 LibraryNotesController._say_library_notes_trash_busy(self, button)
             return
+        if getattr(
+            self, "_trash_purge_preview_pending", False
+        ) or LibraryNotesController._library_notes_purge_confirm_open(self):
+            return  # typed after Delete forever, so it was for that question
         button = event.button
         note_id = getattr(button, "note_id", "")
         if not note_id:
