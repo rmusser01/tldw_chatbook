@@ -281,3 +281,20 @@ def test_verified_server_copy_waits_for_the_final_server_receipt(setup_copy):
     )
     assert completed.lease_token == "" and completed.server_migration_finalized
     assert store.list_recoverable(SERVER) == ()
+
+
+def test_one_unreadable_receipt_does_not_hide_the_others(setup_copy):
+    _, db, store, _, manifest, confirmation = setup_copy
+    first = store.create_from_manifest(manifest, confirmation)
+    other = ResearchCopyManifest(LOCAL, SERVER, (item("43"),), TIME)
+    store.create_from_manifest(
+        other, ResearchCopyConfirmation(other.manifest_hash, confirmed=True)
+    )
+    damage = "UPDATE research_copy_operations SET manifest_json = '{}'"
+    with db.transaction() as conn:
+        conn.execute(damage + " WHERE transfer_id = ?", (other.transfer_id,))
+    assert store.list_history(LOCAL) == (first,)
+    with db.transaction() as conn:
+        conn.execute(damage)
+    with pytest.raises(ValueError, match="could not be read"):
+        store.list_history(LOCAL)

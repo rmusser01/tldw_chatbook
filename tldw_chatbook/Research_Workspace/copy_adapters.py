@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from uuid import UUID
 
@@ -46,6 +47,19 @@ class CopyTextArtifact:
 
 async def _off_loop(function, *args, **kwargs):
     return await asyncio.to_thread(run_finite_local_worker, function, *args, **kwargs)
+
+
+async def chatbook_call(method, *args, **kwargs):
+    """Run a Chatbook service method in a worker thread.
+
+    The methods are coroutines, but each one reads, and a write rewrites, the whole
+    registry file without ever yielding to the event loop.
+    """
+
+    def run():
+        return asyncio.run(method(*args, **kwargs))
+
+    return await _off_loop(run)
 
 
 class LocalCopyNoteOwner:
@@ -102,6 +116,25 @@ class LocalCopyNoteOwner:
             raise CopyOwnerActionError(CopyReceiptFailure.VERIFICATION_FAILED)
         return CopyOwnerRef(workspace, item.source.kind, note.note_id, note.version)
 
+    async def finish_earlier_copy(self, item, source, saved, item_key):
+        note = await self.local_port.get_note(saved.workspace, saved.owner_id)
+        if note is None:
+            return None
+        title = source.body.title.strip() or "Untitled Note"
+        if (note.title, note.content) != (title, source.body.content):
+            if note.version != saved.version:
+                raise CopyOwnerActionError(CopyReceiptFailure.DESTINATION_CHANGED)
+            note = await self.local_port.save_note(
+                saved.workspace,
+                ResearchNoteSaveRequest(
+                    title=title,
+                    content=source.body.content,
+                    note_id=saved.owner_id,
+                    expected_version=saved.version,
+                ),
+            )
+        return replace(saved, version=note.version)
+
     async def replace_destination(self, item, source, item_key):
         raise CopyOwnerActionError(CopyReceiptFailure.OWNER_UNAVAILABLE)
 
@@ -143,6 +176,20 @@ class TextArtifactCopyOwner:
         self.chatbooks = chatbooks
         self.client_for = client_for
         self.policy_enforcer = policy_enforcer
+        self._listed: dict | None = None
+
+    @contextmanager
+    def one_listing(self):
+        """Read each Server workspace once for the duration of one preflight or run.
+
+        The Server has no route for a single artifact, only the whole list with its
+        content. A manifest freezes the versions it copies, so one read is enough.
+        """
+        self._listed = {}
+        try:
+            yield
+        finally:
+            self._listed = None
 
     def _server(self, ref: QualifiedWorkspaceRef):
         client = self.client_for(ref)
@@ -161,10 +208,13 @@ class TextArtifactCopyOwner:
                 CopyReceiptFailure.AUTHORITY_CHANGED, retryable=True
             )
 
-    async def _associated(self, ref: CopyOwnerRef, *, outbound: bool = False) -> bool:
-        links = await _off_loop(
+    async def _links(self, ref: CopyOwnerRef):
+        return await _off_loop(
             self.registry.get_item_memberships, "chatbook", ref.owner_id
         )
+
+    async def _associated(self, ref: CopyOwnerRef, *, outbound: bool = False) -> bool:
+        links = await self._links(ref)
         return any(
             link.workspace_id == ref.workspace.workspace_id
             and link.role == "output"
@@ -191,17 +241,24 @@ class TextArtifactCopyOwner:
             raise CopyOwnerActionError(CopyReceiptFailure.OWNER_UNAVAILABLE)
         return CopyTextArtifact(title, kind, content)
 
-    async def _read_server(self, ref: CopyOwnerRef, client, service):
-        rows = await service.list_workspace_artifacts(
-            workspace_id=ref.workspace.workspace_id
-        )
-        self._check_server(ref.workspace, client)
-        for row in rows:
-            if row.get("workspace_id") != ref.workspace.workspace_id:
+    async def _read_server(
+        self, ref: CopyOwnerRef, client, service, *, fresh: bool = False
+    ):
+        listed = self._listed
+        rows = listed.get(ref.workspace) if listed is not None and not fresh else None
+        if rows is None:
+            found = await service.list_workspace_artifacts(
+                workspace_id=ref.workspace.workspace_id
+            )
+            self._check_server(ref.workspace, client)
+            if any(
+                row.get("workspace_id") != ref.workspace.workspace_id for row in found
+            ):
                 raise CopyOwnerActionError(CopyReceiptFailure.AUTHORITY_CHANGED)
-            if row.get("id") == ref.owner_id:
-                return row
-        return None
+            rows = {row.get("id"): row for row in found}
+            if listed is not None:
+                listed[ref.workspace] = rows
+        return rows.get(ref.owner_id)
 
     async def _read(self, ref: CopyOwnerRef, *, require_link: bool = True):
         if ref.kind is not CopyItemKind.ARTIFACT:
@@ -210,7 +267,7 @@ class TextArtifactCopyOwner:
             if require_link and not await self._associated(ref):
                 return None
             try:
-                return await self.chatbooks.get_chatbook(ref.owner_id)
+                return await chatbook_call(self.chatbooks.get_chatbook, ref.owner_id)
             except KeyError:
                 return None
         client, service = self._server(ref.workspace)
@@ -262,7 +319,8 @@ class TextArtifactCopyOwner:
         body = source.body
         if workspace.data_source is WorkspaceDataSource.LOCAL:
             await self._require_local_target(workspace)
-            row = await self.chatbooks.create_chatbook(
+            row = await chatbook_call(
+                self.chatbooks.create_chatbook,
                 copy_operation_key=item_key,
                 **self._local_fields(body),
             )
@@ -291,7 +349,7 @@ class TextArtifactCopyOwner:
             except APIResponseError as exc:
                 if exc.status_code != 409:
                     raise
-                row = await self._read_server(target, client, service)
+                row = await self._read_server(target, client, service, fresh=True)
         self._check_server(workspace, client)
         if (
             not row
@@ -304,7 +362,27 @@ class TextArtifactCopyOwner:
             or self._body(target, row, local=False) != body
         ):
             raise CopyOwnerActionError(CopyReceiptFailure.VERIFICATION_FAILED)
+        if self._listed is not None:
+            # The Server's own reply, checked above, stands in for another full read.
+            self._listed.setdefault(workspace, {})[artifact_id] = row
         return replace(target, version=row["version"])
+
+    async def finish_earlier_copy(
+        self,
+        item: ResearchCopyItem,
+        source: CopySourceSnapshot,
+        saved: CopyOwnerRef,
+        item_key: str,
+    ) -> CopyOwnerRef | None:
+        links = await self._links(saved)
+        row = await self._read(saved, require_link=False)
+        if not row or any(
+            link.workspace_id != saved.workspace.workspace_id or link.metadata
+            for link in links
+        ):
+            return None
+        await self._require_local_target(saved.workspace)
+        return await self._overwrite(saved, row, source.body, item_key)
 
     async def replace_destination(
         self,
@@ -329,8 +407,13 @@ class TextArtifactCopyOwner:
             "artifact_source"
         ) != "research" or not await self.can_replace(target):
             raise CopyOwnerActionError(CopyReceiptFailure.OWNER_UNAVAILABLE)
+        return await self._overwrite(target, row, source.body, item_key)
+
+    async def _overwrite(
+        self, target: CopyOwnerRef, row, body: CopyTextArtifact, item_key: str
+    ) -> CopyOwnerRef:
+        """Write this Copy over the exact captured revision, once."""
         before = row.get("artifact_revision")
-        body = source.body
         if (
             before == target.version + 1
             and row.get("metadata", {}).get("research_copy_replacement") == item_key
@@ -339,7 +422,8 @@ class TextArtifactCopyOwner:
             return replace(target, version=before)
         if before != target.version:
             raise CopyOwnerActionError(CopyReceiptFailure.DESTINATION_CHANGED)
-        saved = await self.chatbooks.update_chatbook(
+        saved = await chatbook_call(
+            self.chatbooks.update_chatbook,
             target.owner_id,
             expected_revision=target.version,
             **self._local_fields(body, research_copy_replacement=item_key),
@@ -352,20 +436,20 @@ class TextArtifactCopyOwner:
     async def can_replace(self, target: CopyOwnerRef) -> bool:
         if target.workspace.data_source is not WorkspaceDataSource.LOCAL:
             return False
-        links = await _off_loop(
-            self.registry.get_item_memberships, "chatbook", target.owner_id
-        )
+        links = await self._links(target)
         return len(links) == 1 and (
             links[0].workspace_id == target.workspace.workspace_id
             and links[0].role == "output"
             and not links[0].metadata
         )
 
-    async def current_local_destination(self, target: CopyOwnerRef) -> CopyOwnerRef:
+    async def current_local_destination(
+        self, target: CopyOwnerRef, *, require_link: bool = True
+    ) -> CopyOwnerRef:
         """Refresh a previously copied destination through its canonical owner."""
         if target.workspace.data_source is not WorkspaceDataSource.LOCAL:
             raise ValueError("Choose a Local artifact destination")
-        row = await self._read(target)
+        row = await self._read(target, require_link=require_link)
         version = row.get("artifact_revision") if row else None
         return replace(target, version=version, snapshot_hash="")
 

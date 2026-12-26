@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bisect import bisect_left
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -20,6 +21,7 @@ from .contracts import (
 
 _IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]{0,255}\Z")
 _HASH = re.compile(r"[a-f0-9]{64}\Z")
+_MAX_TITLE = 80
 
 
 class CopyTreatment(StrEnum):
@@ -134,6 +136,19 @@ class CopyOwnerRef:
         return self.version is not None or bool(self.snapshot_hash)
 
 
+def _title_key(owner: CopyOwnerRef) -> str:
+    return f"{owner.kind.value}:{owner.owner_id}"
+
+
+def copy_titles(pairs: Iterable[tuple[CopyOwnerRef, str]]) -> dict[str, str]:
+    """Shorten known item titles for ``ResearchCopyManifest.titles``."""
+    return {
+        _title_key(owner): short
+        for owner, title in pairs
+        if (short := " ".join(title.split())[:_MAX_TITLE])
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class ResearchCopyItem:
     source: CopyOwnerRef
@@ -223,6 +238,8 @@ class ResearchCopyManifest:
     items: tuple[ResearchCopyItem, ...]
     created_at: str
     target_name: str = ""
+    # Shown to the user only: outside the hash, and never sent to a Server.
+    titles: Mapping[str, str] = field(default_factory=dict, compare=False, repr=False)
     manifest_hash: str = field(init=False)
     transfer_id: str = field(init=False)
 
@@ -275,6 +292,14 @@ class ResearchCopyManifest:
         object.__setattr__(self, "target_name", target_name)
         object.__setattr__(self, "manifest_hash", digest)
         object.__setattr__(self, "transfer_id", f"copy-{digest}")
+
+    def title_of(self, item: ResearchCopyItem) -> str:
+        """Name an item for the user, by its ID when its title is unknown."""
+        return self.titles.get(_title_key(item.source)) or item.source.owner_id
+
+    @property
+    def omitted_count(self) -> int:
+        return sum(item.treatment is CopyTreatment.OMIT for item in self.items)
 
     @property
     def estimated_bytes(self) -> int:

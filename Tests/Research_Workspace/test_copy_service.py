@@ -386,3 +386,45 @@ async def test_an_edited_earlier_copy_is_reported_as_a_changed_destination(
         assert not failed.items[0].retryable
     finally:
         db.close()
+
+
+async def test_a_verified_server_item_only_repeats_its_acknowledgement(tmp_path):
+    from types import SimpleNamespace
+
+    db = WorkspaceDB(tmp_path / "workspaces.sqlite")
+    manifest = scoped_copy_manifest(LOCAL, SERVER)
+    owner = ItemOwner(SERVER)
+    replies = [None, TimeoutError("no reply")]
+    accepted = []
+
+    class Migrations:
+        async def begin(self, manifest, *, target_name):
+            return SimpleNamespace(id="migration-1", status="open")
+
+        async def ack_item(self, manifest, item):
+            if replies and (error := replies.pop(0)):
+                raise error
+            accepted.append(item.item.source.owner_id)
+
+        async def finalize(self, manifest):
+            return SimpleNamespace(id="migration-1", status="finalized")
+
+    try:
+        service = ResearchCopyService(
+            ResearchCopyReceiptStore(db),
+            lambda _item, _target: owner,
+            assert_current=lambda _manifest: None,
+            migrations=Migrations(),
+        )
+        partial = await service.execute_copy(
+            manifest, ResearchCopyConfirmation(manifest.manifest_hash, confirmed=True)
+        )
+        assert partial.status is ResearchCopyStatus.PARTIALLY_COMPLETED
+        owner.saved.clear()  # Someone edited both copies on the Server since.
+        done = await service.resume_copy(manifest.transfer_id, workspace=LOCAL)
+        assert done.status is ResearchCopyStatus.COMPLETED
+        assert done.server_migration_finalized
+        assert accepted == ["41", "41", "42"]
+        assert owner.calls.count("create") == 2
+    finally:
+        db.close()

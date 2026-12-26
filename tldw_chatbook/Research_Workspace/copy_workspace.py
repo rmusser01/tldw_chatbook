@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import replace
 
 from tldw_chatbook.Utils.timestamps import utc_now_iso
@@ -13,7 +14,11 @@ from .contracts import (
     WorkspaceDataSource,
 )
 from .copy_adapters import CopyTextArtifact, LocalCopyNoteOwner, TextArtifactCopyOwner
-from .copy_catalog import capture_copy_candidates, get_local_copy_policy
+from .copy_catalog import (
+    capture_copy_candidates,
+    find_local_link,
+    get_local_copy_policy,
+)
 from .copy_manifest import ResearchCopyCandidate, ResearchCopyPreflightBuilder
 from .copy_models import (
     CopyConflictChoice,
@@ -22,7 +27,11 @@ from .copy_models import (
     ResearchCopyItem,
     ResearchCopyManifest,
 )
-from .copy_receipts import CopyReceiptFailure, ResearchCopyReceiptStore
+from .copy_receipts import (
+    CopyItemStage,
+    CopyReceiptFailure,
+    ResearchCopyReceiptStore,
+)
 from .copy_service import CopyOwnerActionError, ResearchCopyService
 from .quick_notes import ResearchQuickNote
 from .server_migration_receipts import ServerMigrationReceiptService
@@ -54,7 +63,11 @@ class ResearchWorkspaceCopy:
             self._owner_for,
             assert_current=self._assert_current,
             migrations=ServerMigrationReceiptService(server_port.copy_client),
+            run_scope=self._one_listing,
         )
+
+    def _one_listing(self):
+        return self.artifacts.one_listing() if self.artifacts else nullcontext()
 
     def _assert_current(self, manifest: ResearchCopyManifest) -> None:
         if manifest.destination.data_source is WorkspaceDataSource.SERVER:
@@ -123,6 +136,13 @@ class ResearchWorkspaceCopy:
         *,
         target_name: str = "",
     ) -> ResearchCopyManifest:
+        """Freeze what a Copy would do with each item, without writing anything."""
+        with self._one_listing():
+            return await self._preflight(source, destination, candidates, target_name)
+
+    async def _preflight(
+        self, source, destination, candidates, target_name
+    ) -> ResearchCopyManifest:
         if source.data_source is destination.data_source:
             raise ValueError("Copy requires workspaces in different authorities")
         server_ref = (
@@ -150,7 +170,7 @@ class ResearchWorkspaceCopy:
         rows = await self.candidates(source) if candidates is None else candidates
         previous = (
             await self.service._off_loop(
-                self.service.receipts.previous_destinations, source, destination
+                self.service.receipts.earlier_items, source, destination
             )
             if candidates is None
             and destination.data_source is WorkspaceDataSource.LOCAL
@@ -165,10 +185,14 @@ class ResearchWorkspaceCopy:
             )
             if candidate.source.workspace != source:
                 raise ValueError("The selected item belongs to another workspace")
-            target = previous.get((candidate.source.kind, candidate.source.owner_id))
-            if target and candidate.source.kind in available:
+            earlier = previous.get((candidate.source.kind, candidate.source.owner_id))
+            if earlier and candidate.source.kind in available:
+                target = earlier.destination
+                finished = earlier.stage is CopyItemStage.VERIFIED
                 if candidate.source.kind is CopyItemKind.ARTIFACT:
-                    target = await self.artifacts.current_local_destination(target)
+                    target = await self.artifacts.current_local_destination(
+                        target, require_link=finished
+                    )
                 elif candidate.source.kind is CopyItemKind.NOTE:
                     note = await self.local.get_note(destination, target.owner_id)
                     version = (
@@ -178,7 +202,13 @@ class ResearchWorkspaceCopy:
                         else None
                     )
                     target = replace(target, version=version, snapshot_hash="")
-                candidate = replace(candidate, destination=target)
+                # Copy itself finishes or remakes an item that an earlier transfer
+                # left behind. Only one the user has edited since needs a choice.
+                if finished or target.version not in {
+                    None,
+                    earlier.destination.version,
+                }:
+                    candidate = replace(candidate, destination=target)
             if source.data_source is WorkspaceDataSource.LOCAL:
                 candidate = replace(
                     candidate,
@@ -186,6 +216,9 @@ class ResearchWorkspaceCopy:
                         self.registry, candidate
                     ),
                 )
+                if not candidate.title:
+                    link = await find_local_link(self.registry, candidate.source)
+                    candidate = replace(candidate, title=link.title if link else "")
             if (
                 candidate.source.kind is CopyItemKind.ARTIFACT
                 and candidate.destination is not None
@@ -218,7 +251,10 @@ class ResearchWorkspaceCopy:
                         else 0
                     )
                     candidate = replace(
-                        candidate, source=snapshot.owner, estimated_bytes=size
+                        candidate,
+                        source=snapshot.owner,
+                        estimated_bytes=size,
+                        title=getattr(body, "title", "") or candidate.title,
                     )
             projected.append(candidate)
         self.server.copy_client(server_ref)

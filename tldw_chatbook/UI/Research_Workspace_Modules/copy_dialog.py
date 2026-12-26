@@ -359,6 +359,14 @@ class ResearchCopyPreview(
     def __init__(self, manifest: ResearchCopyManifest) -> None:
         super().__init__()
         self.manifest = manifest
+        self._unsupported = {
+            position
+            for position, item in enumerate(manifest.items)
+            if item.treatment is CopyTreatment.BLOCKED
+            and item.conflict is None
+            and item.reason
+            in {CopyReason.OWNER_UNSUPPORTED, CopyReason.SOURCE_REVISION_REQUIRED}
+        }
 
     def _can_confirm(self) -> bool:
         return any(row.actionable for row in self.manifest.items) and all(
@@ -392,6 +400,13 @@ class ResearchCopyPreview(
                     markup=False,
                 )
                 yield Static(
+                    f"{sum(item.actionable for item in manifest.items)} to copy · "
+                    f"{len(self._unsupported)} unsupported · "
+                    f"{manifest.omitted_count} left out",
+                    id="research-copy-preview-counts",
+                    markup=False,
+                )
+                yield Static(
                     "Device-only pane preferences, folders, annotations, and drafts are excluded.",
                     markup=False,
                 )
@@ -406,7 +421,7 @@ class ResearchCopyPreview(
                         else ""
                     )
                     yield Static(
-                        f"{_TREATMENT_LABELS[item.treatment]} · {item.source.kind.value.replace('_', ' ')} {item.source.owner_id}{version} · {item.estimated_bytes:,} bytes",
+                        f"{_TREATMENT_LABELS[item.treatment]} · {item.source.kind.value.replace('_', ' ')} {manifest.title_of(item)}{version} · {item.estimated_bytes:,} bytes",
                         markup=False,
                     )
                     if item.reason is not CopyReason.NONE:
@@ -443,6 +458,12 @@ class ResearchCopyPreview(
                                 else "Choose whether to omit this item"
                             ),
                         )
+            if self._unsupported:
+                yield Button(
+                    "Omit all unsupported items",
+                    id="research-copy-omit-unsupported",
+                    compact=True,
+                )
             if has_choices:
                 yield Button(
                     "Review Copy choices", id="research-copy-resolve", compact=True
@@ -456,25 +477,29 @@ class ResearchCopyPreview(
             )
             yield Button("Cancel", id="research-copy-preview-cancel", compact=True)
 
+    def _choices(self) -> dict[int, CopyConflictChoice | None]:
+        return {
+            int(widget.id.rsplit("-", 1)[-1]): (
+                widget.value if isinstance(widget.value, CopyConflictChoice) else None
+            )
+            for widget in self.query(Select)
+        }
+
     @on(Button.Pressed, "#research-copy-resolve")
     def resolve(self) -> None:
+        self.dismiss(self._choices())
+
+    @on(Button.Pressed, "#research-copy-omit-unsupported")
+    def omit_unsupported(self) -> None:
         self.dismiss(
-            {
-                int(widget.id.rsplit("-", 1)[-1]): (
-                    widget.value
-                    if isinstance(widget.value, CopyConflictChoice)
-                    else None
-                )
-                for widget in self.query(Select)
-            }
+            self._choices() | dict.fromkeys(self._unsupported, CopyConflictChoice.OMIT)
         )
 
     @on(Select.Changed)
     def conflict_changed(self) -> None:
         changed = any(
-            (widget.value if isinstance(widget.value, CopyConflictChoice) else None)
-            != self.manifest.items[int(widget.id.rsplit("-", 1)[-1])].conflict
-            for widget in self.query(Select)
+            choice != self.manifest.items[position].conflict
+            for position, choice in self._choices().items()
         )
         self.query_one("#research-copy-confirm", Button).disabled = (
             changed or not self._can_confirm()

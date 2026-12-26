@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from tldw_chatbook.Workspaces.models import WorkspaceTransferPolicy
 
@@ -16,6 +16,7 @@ from .copy_models import (
     CopyTreatment,
     ResearchCopyItem,
     ResearchCopyManifest,
+    copy_titles,
 )
 
 
@@ -48,6 +49,7 @@ class ResearchCopyCandidate:
     membership_id: str = ""
     estimated_bytes: int = 0
     replacement_available: bool = True
+    title: str = field(default="", repr=False)
 
 
 class ResearchCopyPreflightBuilder:
@@ -68,7 +70,14 @@ class ResearchCopyPreflightBuilder:
             self._item(candidate, available, versioned_replacements)
             for candidate in candidates
         )
-        return ResearchCopyManifest(source, destination, items, created_at, target_name)
+        return ResearchCopyManifest(
+            source,
+            destination,
+            items,
+            created_at,
+            target_name,
+            copy_titles((row.source, row.title) for row in candidates),
+        )
 
     @staticmethod
     def _item(candidate, available, versioned_replacements) -> ResearchCopyItem:

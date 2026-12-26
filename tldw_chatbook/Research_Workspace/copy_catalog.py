@@ -57,7 +57,7 @@ async def capture_copy_candidates(
             source.catalog_item_version,
         )
         candidates[owner.kind, owner.owner_id] = ResearchCopyCandidate(
-            owner, membership_id=source.source_id
+            owner, membership_id=source.source_id, title=source.title
         )
     try:
         notes = await _page_items(
@@ -70,13 +70,22 @@ async def capture_copy_candidates(
     for note in notes:
         owner = CopyOwnerRef(ref, CopyItemKind.NOTE, note.note_id, note.version)
         candidates[owner.kind, owner.owner_id] = ResearchCopyCandidate(
-            owner, estimated_bytes=len(note.content.encode("utf-8"))
+            owner,
+            estimated_bytes=len(note.content.encode("utf-8")),
+            title=note.title,
         )
+    records = {}
+    list_records = getattr(port, "list_output_records", None)
+
+    async def output_page(offset):
+        if not callable(list_records):
+            return await port.list_outputs(ref, limit=100, offset=offset)
+        page, rows = await list_records(ref, limit=100, offset=offset)
+        records.update(rows)
+        return page
+
     try:
-        outputs = await _page_items(
-            lambda offset: port.list_outputs(ref, limit=100, offset=offset),
-            sparse=True,
-        )
+        outputs = await _page_items(output_page, sparse=True)
     except CapabilityUnavailableError:
         outputs = ()
     for output in outputs:
@@ -98,29 +107,30 @@ async def capture_copy_candidates(
         else:
             kind = CopyItemKind.ARTIFACT
         owner = CopyOwnerRef(ref, kind, output.owner_id, output.owner_version)
-        candidates[kind, owner.owner_id] = ResearchCopyCandidate(owner)
+        record = records.get(output) or {}
+        candidates[kind, owner.owner_id] = ResearchCopyCandidate(
+            owner, title=str(record.get("title") or record.get("name") or "")
+        )
     return tuple(candidates.values())
 
 
-async def get_local_copy_policy(
-    registry, candidate: ResearchCopyCandidate, *, require_membership: bool = False
-) -> WorkspaceTransferPolicy:
-    """Apply the outbound policy on the exact workspace membership."""
-    ref = candidate.source
-    item_type, role = {
-        CopyItemKind.MEDIA: ("media", "source"),
-        CopyItemKind.NOTE: ("note", "note"),
-        CopyItemKind.ARTIFACT: ("chatbook", "output"),
-        CopyItemKind.STUDY_DECK: ("study_deck", "output"),
-        CopyItemKind.QUIZ: ("study_quiz", "output"),
-        CopyItemKind.AUDIO: ("tts_audio", "output"),
-    }.get(ref.kind, ("", ""))
-    if not item_type:
-        return candidate.transfer_policy
+_MEMBERSHIPS = {
+    CopyItemKind.MEDIA: ("media", "source"),
+    CopyItemKind.NOTE: ("note", "note"),
+    CopyItemKind.ARTIFACT: ("chatbook", "output"),
+    CopyItemKind.STUDY_DECK: ("study_deck", "output"),
+    CopyItemKind.QUIZ: ("study_quiz", "output"),
+    CopyItemKind.AUDIO: ("tts_audio", "output"),
+}
+
+
+async def find_local_link(registry, ref: CopyOwnerRef):
+    """Return the membership that puts this item in its workspace, if any."""
+    item_type, role = _MEMBERSHIPS[ref.kind]
     links = await asyncio.to_thread(
         run_finite_local_worker, registry.get_item_memberships, item_type, ref.owner_id
     )
-    match = next(
+    return next(
         (
             link
             for link in links
@@ -128,6 +138,15 @@ async def get_local_copy_policy(
         ),
         None,
     )
+
+
+async def get_local_copy_policy(
+    registry, candidate: ResearchCopyCandidate, *, require_membership: bool = False
+) -> WorkspaceTransferPolicy:
+    """Apply the outbound policy on the exact workspace membership."""
+    if candidate.source.kind not in _MEMBERSHIPS:
+        return candidate.transfer_policy
+    match = await find_local_link(registry, candidate.source)
     if match is None and require_membership:
         raise ValueError(
             "A workspace membership changed. Review the selection and try again."

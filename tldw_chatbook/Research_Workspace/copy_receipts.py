@@ -9,6 +9,8 @@ import json
 from time import time
 from uuid import uuid4
 
+from loguru import logger
+
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
 
 from .contracts import QualifiedWorkspaceRef, WorkspaceDataSource
@@ -45,6 +47,10 @@ class CopyReceiptFailure(StrEnum):
 
 class CopyReceiptConflict(ValueError):
     """The requested transition no longer matches the durable Copy state."""
+
+
+# What decoding a stored receipt raises when its row does not hold together.
+_UNREADABLE = (ValueError, TypeError, LookupError, AttributeError)
 
 
 _STAGE_ORDER = {stage: index for index, stage in enumerate(CopyItemStage)}
@@ -106,26 +112,26 @@ def _decode_owner(payload: dict) -> CopyOwnerRef:
     return CopyOwnerRef(workspace, **fields)
 
 
+def _decode_item(payload: dict) -> ResearchCopyItem:
+    fields = dict(payload)
+    source = _decode_owner(fields.pop("source"))
+    destination = fields.pop("destination")
+    return ResearchCopyItem(
+        source,
+        destination=_decode_owner(destination) if destination else None,
+        **fields,
+    )
+
+
 def _decode_manifest(row) -> ResearchCopyManifest:
     payload = json.loads(row["manifest_json"])
-    items = []
-    for entry in payload["items"]:
-        fields = dict(entry)
-        source = _decode_owner(fields.pop("source"))
-        destination = fields.pop("destination")
-        items.append(
-            ResearchCopyItem(
-                source,
-                destination=_decode_owner(destination) if destination else None,
-                **fields,
-            )
-        )
     manifest = ResearchCopyManifest(
         QualifiedWorkspaceRef(**payload["source"]),
         QualifiedWorkspaceRef(**payload["destination"]),
-        tuple(items),
+        tuple(_decode_item(entry) for entry in payload["items"]),
         payload["created_at"],
         payload.get("target_name", ""),
+        dict(payload.get("titles") or {}),
     )
     if (manifest.transfer_id, manifest.manifest_hash) != (
         row["transfer_id"],
@@ -161,7 +167,30 @@ class ResearchCopyReceiptStore:
         return int(self._clock())
 
     @staticmethod
-    def _read(conn, transfer_id: str) -> ResearchCopyReceipt | None:
+    def _item_receipt(
+        stored, item: ResearchCopyItem, workspace: QualifiedWorkspaceRef
+    ) -> CopyItemReceipt:
+        destination = None
+        if stored["destination_owner_id"]:
+            destination = CopyOwnerRef(
+                workspace,
+                item.source.kind,
+                stored["destination_owner_id"],
+                stored["destination_owner_version"],
+                stored["destination_snapshot_hash"],
+            )
+        return CopyItemReceipt(
+            stored["item_key"],
+            item,
+            CopyItemStage(stored["stage"]),
+            destination,
+            CopyReceiptFailure(stored["failure"]),
+            bool(stored["retryable"]),
+            bool(stored["rolled_back"]),
+        )
+
+    @classmethod
+    def _read(cls, conn, transfer_id: str) -> ResearchCopyReceipt | None:
         row = conn.execute(
             "SELECT * FROM research_copy_operations WHERE transfer_id = ?",
             (transfer_id,),
@@ -185,26 +214,7 @@ class ResearchCopyReceiptStore:
                 raise CopyReceiptConflict(
                     "A Copy receipt item does not match the frozen manifest"
                 )
-            destination = None
-            if stored["destination_owner_id"]:
-                destination = CopyOwnerRef(
-                    manifest.destination,
-                    item.source.kind,
-                    stored["destination_owner_id"],
-                    stored["destination_owner_version"],
-                    stored["destination_snapshot_hash"],
-                )
-            receipts.append(
-                CopyItemReceipt(
-                    stored["item_key"],
-                    item,
-                    CopyItemStage(stored["stage"]),
-                    destination,
-                    CopyReceiptFailure(stored["failure"]),
-                    bool(stored["retryable"]),
-                    bool(stored["rolled_back"]),
-                )
-            )
+            receipts.append(cls._item_receipt(stored, item, manifest.destination))
         return ResearchCopyReceipt(
             manifest,
             ResearchCopyStatus(row["status"]),
@@ -321,35 +331,58 @@ class ResearchCopyReceiptStore:
                    ORDER BY updated_at DESC, transfer_id LIMIT ?""",
                 (int(recoverable_only), *identity, *identity, limit),
             ).fetchall()
-            return tuple(self._require(conn, row["transfer_id"]) for row in rows)
+            if recoverable_only:
+                return tuple(self._require(conn, row["transfer_id"]) for row in rows)
+            receipts, problem = [], None
+            for row in rows:
+                try:
+                    receipts.append(self._require(conn, row["transfer_id"]))
+                except _UNREADABLE as exc:
+                    problem = exc
+                    logger.warning(
+                        "Skipped an unreadable Copy receipt (exception_category={})",
+                        type(exc).__name__,
+                    )
+        if problem is not None and not receipts:
+            raise ValueError(
+                "The Copy receipts of this workspace could not be read."
+            ) from problem
+        return tuple(receipts)
 
-    def previous_destinations(
+    def earlier_items(
         self, source: QualifiedWorkspaceRef, destination: QualifiedWorkspaceRef
-    ) -> dict[tuple[CopyItemKind, str], CopyOwnerRef]:
-        """Find the last receipted owner for each item in this exact authority pair."""
+    ) -> dict[tuple[CopyItemKind, str], CopyItemReceipt]:
+        """Find what each item of this workspace pair last left at the destination.
+
+        A verified copy wins over one that was saved but never finished. A transfer
+        that is still running keeps its unfinished items to itself.
+        """
         validate_copy_workspace(source)
         validate_copy_workspace(destination)
-        targets = {}
+        found = {}
         with self.db.transaction() as conn:
             rows = conn.execute(
-                """SELECT transfer_id FROM research_copy_operations
+                """SELECT copies.*, json_extract(operations.manifest_json,
+                              '$.items[' || copies.ordinal || ']') AS item_json
+                   FROM research_copy_operations AS operations
+                   JOIN research_copy_items AS copies USING (transfer_id)
                    WHERE (source_data_source, source_server_profile_id, source_principal_id, source_workspace_id) = (?, ?, ?, ?)
                      AND (destination_data_source, destination_server_profile_id, destination_principal_id, destination_workspace_id) = (?, ?, ?, ?)
-                     AND status IN ('completed', 'partially_completed')
-                   ORDER BY updated_at DESC, created_at DESC, transfer_id LIMIT 20""",
-                (*_identity(source), *_identity(destination)),
+                     AND copies.destination_owner_id <> '' AND copies.rolled_back = 0
+                     AND (copies.stage = 'verified' OR operations.status <> 'in_progress'
+                          OR operations.lease_expires_at <= ?)
+                   ORDER BY copies.stage = 'verified' DESC, operations.updated_at DESC,
+                            operations.created_at DESC, transfer_id""",
+                (*_identity(source), *_identity(destination), self._now()),
             ).fetchall()
-            for row in rows:
-                for item in self._require(conn, row["transfer_id"]).items:
-                    if (
-                        item.destination
-                        and item.stage is CopyItemStage.VERIFIED
-                        and not item.rolled_back
-                    ):
-                        targets.setdefault(
-                            item.item.canonical_identity, item.destination
-                        )
-        return targets
+        for row in rows:
+            try:
+                item = _decode_item(json.loads(row["item_json"]))
+                receipt = self._item_receipt(row, item, destination)
+            except _UNREADABLE:
+                continue
+            found.setdefault(item.canonical_identity, receipt)
+        return found
 
     def _require(
         self, conn, transfer_id: str, expected_revision: int | None = None

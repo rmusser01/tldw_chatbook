@@ -10,7 +10,7 @@ from textual.containers import Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Select, Static
 
-from ...Research_Workspace.copy_models import ResearchCopyStatus
+from ...Research_Workspace.copy_models import CopyTreatment, ResearchCopyStatus
 from ...Research_Workspace.copy_receipts import CopyItemStage, ResearchCopyReceipt
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
@@ -107,6 +107,16 @@ class ResearchCopyReceiptView(SafeModalDismissMixin, ModalScreen[str | None]):
                         or receipt.manifest.destination.workspace_id
                     )
                     yield Static(f"Destination · {target}", markup=False)
+                    omitted = sum(
+                        row.item.treatment is CopyTreatment.OMIT
+                        for row in receipt.items
+                    )
+                    if omitted:
+                        yield Static(
+                            f"{omitted} of {len(receipt.items)} items left out",
+                            id="research-copy-receipt-omitted",
+                            markup=False,
+                        )
                     for row in receipt.items:
                         state = (
                             row.failure.value.replace("_", " ")
@@ -115,8 +125,10 @@ class ResearchCopyReceiptView(SafeModalDismissMixin, ModalScreen[str | None]):
                         )
                         if row.rolled_back:
                             state = "rolled back"
+                        elif row.item.treatment is CopyTreatment.OMIT:
+                            state = "left out"
                         yield Static(
-                            f"{row.item.source.kind.value} {row.item.source.owner_id} · {state}",
+                            f"{row.item.source.kind.value.replace('_', ' ')} {receipt.manifest.title_of(row.item)} · {state}",
                             markup=False,
                         )
                 elif self.open_receipts:

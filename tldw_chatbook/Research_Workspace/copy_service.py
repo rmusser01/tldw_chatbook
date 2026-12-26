@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
@@ -71,6 +72,16 @@ class CopyItemAdapter(Protocol):
         item_key: str,
     ) -> CopyOwnerRef: ...
 
+    async def finish_earlier_copy(
+        self,
+        item: ResearchCopyItem,
+        source: CopySourceSnapshot,
+        saved: CopyOwnerRef,
+        item_key: str,
+    ) -> CopyOwnerRef | None:
+        """Take over what an earlier transfer saved, or return None if it is gone."""
+        ...
+
     async def reference_destination(
         self,
         item: ResearchCopyItem,
@@ -91,16 +102,15 @@ def _retryable(error: Exception) -> bool:
         return error.retryable
     if isinstance(error, APIResponseError):
         return error.status_code in {408, 425, 429} or error.status_code >= 500
-    return isinstance(
-        error,
-        (
-            APIConnectionError,
-            AuthenticationError,
-            OSError,
-            TimeoutError,
-            sqlite3.OperationalError,
-        ),
-    )
+    if isinstance(error, (APIConnectionError, AuthenticationError, OSError)):
+        return True
+    # The Local owners wrap a locked database in their own error types.
+    cause: BaseException | None = error
+    while cause is not None:
+        if isinstance(cause, sqlite3.OperationalError):
+            return True
+        cause = cause.__cause__
+    return False
 
 
 def _notify_progress(
@@ -132,17 +142,25 @@ class ResearchCopyService:
         *,
         assert_current: Callable[[ResearchCopyManifest], None],
         migrations: ServerMigrationReceiptService | None = None,
+        run_scope: Callable[[], AbstractContextManager] = nullcontext,
     ) -> None:
         self.receipts = receipts
         self.owner_for = owner_for
         self.assert_current = assert_current
         self.migrations = migrations
+        self.run_scope = run_scope
 
     @staticmethod
     async def _off_loop(function, *args, **kwargs):
-        return await asyncio.to_thread(
-            run_finite_local_worker, function, *args, **kwargs
+        call = asyncio.ensure_future(
+            asyncio.to_thread(run_finite_local_worker, function, *args, **kwargs)
         )
+        try:
+            return await asyncio.shield(call)
+        except asyncio.CancelledError:
+            # The thread runs on. Let it settle so a release can see what it wrote.
+            await asyncio.wait({call})
+            raise
 
     def _require_migrations(
         self, manifest: ResearchCopyManifest
@@ -174,9 +192,10 @@ class ResearchCopyService:
         stored = await self._off_loop(
             self.receipts.create_from_manifest, manifest, confirmation
         )
-        return await self._execute(
-            stored, cancel_event=cancel_event, on_progress=on_progress
-        )
+        with self.run_scope():
+            return await self._execute(
+                stored, cancel_event=cancel_event, on_progress=on_progress
+            )
 
     async def get_copy_receipt(
         self,
@@ -205,9 +224,10 @@ class ResearchCopyService:
             raise ValueError(
                 "This Copy receipt belongs to another workspace or is unavailable"
             )
-        return await self._execute(
-            receipt, cancel_event=cancel_event, on_progress=on_progress
-        )
+        with self.run_scope():
+            return await self._execute(
+                receipt, cancel_event=cancel_event, on_progress=on_progress
+            )
 
     async def _finish(
         self, receipt: ResearchCopyReceipt, status: ResearchCopyStatus
@@ -235,12 +255,18 @@ class ResearchCopyService:
             ResearchCopyStatus.FAILED_TERMINAL,
         }:
             return receipt
-        receipt = await self._off_loop(
-            self.receipts.claim,
-            manifest.transfer_id,
-            expected_revision=receipt.revision,
-        )
+        held, revision = "", receipt.revision
+
+        def claim() -> ResearchCopyReceipt:
+            nonlocal held
+            claimed = self.receipts.claim(
+                manifest.transfer_id, expected_revision=revision
+            )
+            held = claimed.lease_token
+            return claimed
+
         try:
+            receipt = await self._off_loop(claim)
             _notify_progress(on_progress, receipt)
             if cancel_event is not None and cancel_event.is_set():
                 return await self._finish(receipt, ResearchCopyStatus.FAILED_RETRYABLE)
@@ -261,6 +287,14 @@ class ResearchCopyService:
                     finalized=state.status == "finalized",
                     **_checkpoint(receipt),
                 )
+            # A Server destination is always a new workspace, so nothing is there yet.
+            earlier = (
+                await self._off_loop(
+                    self.receipts.earlier_items, manifest.source, manifest.destination
+                )
+                if migrations is None
+                else {}
+            )
             all_acknowledged = True
             for item in receipt.items:
                 if cancel_event is not None and cancel_event.is_set():
@@ -279,7 +313,9 @@ class ResearchCopyService:
                     manifest.transfer_id,
                     **_checkpoint(receipt),
                 )
-                receipt, acknowledged = await self._apply_item(receipt, item, migrations)
+                receipt, acknowledged = await self._apply_item(
+                    receipt, item, migrations, earlier.get(item.item.canonical_identity)
+                )
                 all_acknowledged &= acknowledged
                 _notify_progress(on_progress, receipt)
             if cancel_event is not None and cancel_event.is_set():
@@ -303,19 +339,25 @@ class ResearchCopyService:
                     **_checkpoint(receipt),
                 )
             return await self._finish(receipt, ResearchCopyStatus.COMPLETED)
-        except asyncio.CancelledError:
-            try:
-                # An item may have saved progress since the last returned receipt.
-                current = await self._off_loop(
-                    self.receipts.get, manifest.transfer_id
-                )
-                if current and current.lease_token == receipt.lease_token:
-                    await self._finish(
-                        current, self._failure_status(current, TimeoutError())
-                    )
-            except BaseException:
-                pass
+        except (asyncio.CancelledError, Exception):
+            if held:
+                await self._release(manifest.transfer_id, held)
             raise
+
+    async def _release(self, transfer_id: str, lease_token: str) -> None:
+        """Give up a held lease so the Copy can be resumed at once."""
+        try:
+            # An item may have saved progress since the last returned receipt.
+            current = await self._off_loop(self.receipts.get, transfer_id)
+            if current and current.lease_token == lease_token:
+                await self._finish(
+                    current, self._failure_status(current, TimeoutError())
+                )
+        except (asyncio.CancelledError, Exception) as exc:
+            logger.warning(
+                "Copy lease stays held until it expires (exception_category={})",
+                type(exc).__name__,
+            )
 
     @staticmethod
     def _failure_status(
@@ -360,6 +402,7 @@ class ResearchCopyService:
         manifest: ResearchCopyManifest,
         item: CopyItemReceipt,
         owner: CopyItemAdapter,
+        earlier: CopyItemReceipt | None,
     ) -> CopyOwnerRef:
         source = await owner.inspect_source(item.item.source)
         self.assert_current(manifest)
@@ -369,6 +412,16 @@ class ResearchCopyService:
             return await owner.replace_destination(item.item, source, item.item_key)
         if item.item.treatment is CopyTreatment.REFERENCE:
             return await owner.reference_destination(item.item, source)
+        if (
+            item.item.destination is None
+            and earlier is not None
+            and earlier.stage is not CopyItemStage.VERIFIED
+        ):
+            finished = await owner.finish_earlier_copy(
+                item.item, source, earlier.destination, item.item_key
+            )
+            if finished is not None:
+                return finished
         return await owner.create_destination(
             item.item, source, manifest.destination, item.item_key
         )
@@ -378,7 +431,12 @@ class ResearchCopyService:
         receipt: ResearchCopyReceipt,
         item: CopyItemReceipt,
         migrations: ServerMigrationReceiptService | None,
+        earlier: CopyItemReceipt | None = None,
     ) -> tuple[ResearchCopyReceipt, bool]:
+        # A verified item is done. The user may have edited or deleted it since, so
+        # checking it again would block the rest; a Server still needs its receipt.
+        if item.stage is CopyItemStage.VERIFIED and migrations is None:
+            return receipt, True
         manifest = receipt.manifest
         failure = CopyReceiptFailure.OWNER_UNAVAILABLE
         try:
@@ -387,7 +445,7 @@ class ResearchCopyService:
             if owner is None:
                 raise CopyOwnerActionError(failure)
             if item.stage is CopyItemStage.PLANNED:
-                destination = await self._create(manifest, item, owner)
+                destination = await self._create(manifest, item, owner, earlier)
                 self.assert_current(manifest)
                 receipt, item = await self._record(
                     receipt,
@@ -402,12 +460,12 @@ class ResearchCopyService:
                 receipt, item = await self._record(
                     receipt, item, CopyItemStage.ASSOCIATED
                 )
-            failure = CopyReceiptFailure.VERIFICATION_FAILED
-            verified = await owner.verify_destination(item.item, item.destination)
-            self.assert_current(manifest)
-            if verified is not True:
-                raise CopyOwnerActionError(failure)
             if item.stage is not CopyItemStage.VERIFIED:
+                failure = CopyReceiptFailure.VERIFICATION_FAILED
+                verified = await owner.verify_destination(item.item, item.destination)
+                self.assert_current(manifest)
+                if verified is not True:
+                    raise CopyOwnerActionError(failure)
                 receipt, item = await self._record(
                     receipt, item, CopyItemStage.VERIFIED
                 )

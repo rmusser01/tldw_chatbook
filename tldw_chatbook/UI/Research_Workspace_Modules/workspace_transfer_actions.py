@@ -14,6 +14,7 @@ from ...Research_Workspace.copy_models import (
     ResearchCopyConfirmation,
     ResearchCopyStatus,
 )
+from ...Research_Workspace.copy_receipts import CopyReceiptConflict
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Workspaces.models import WorkspaceTransferPolicy
 from ..Navigation.main_navigation import NavigateToScreen
@@ -131,6 +132,11 @@ async def show_workspace_actions(screen, capture) -> None:
         if current():
             if isinstance(exc, CapabilityUnavailableError):
                 message = f"{exc.capability.user_message} {exc.capability.recovery_action}".strip()
+            elif isinstance(exc, CopyReceiptConflict):
+                message = (
+                    "This Copy is still running, or it stopped moments ago. Wait two "
+                    "minutes, then open Copy receipts and resume it."
+                )
             else:
                 message = (
                     str(exc) if type(exc) is ValueError
@@ -175,6 +181,7 @@ async def _prepare_copy(screen, capture, *, share: bool) -> None:
                 conflict=reviewed.get(index, item.conflict),
                 membership_id=item.membership_id,
                 estimated_bytes=item.estimated_bytes,
+                title=manifest.title_of(item),
             )
             for index, item in enumerate(manifest.items)
         )

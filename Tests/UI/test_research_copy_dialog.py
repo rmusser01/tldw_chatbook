@@ -24,7 +24,10 @@ from tldw_chatbook.Research_Workspace.copy_models import (
     ResearchCopyManifest,
     ResearchCopyStatus,
 )
-from tldw_chatbook.Research_Workspace.copy_receipts import ResearchCopyReceiptStore
+from tldw_chatbook.Research_Workspace.copy_receipts import (
+    CopyReceiptConflict,
+    ResearchCopyReceiptStore,
+)
 from tldw_chatbook.Research_Workspace.copy_service import ResearchCopyService
 from tldw_chatbook.Research_Workspace.server_migration_receipts import (
     ServerMigrationReceiptService,
@@ -375,3 +378,178 @@ async def test_workspace_actions_reopen_completed_receipt_without_resuming(
                 app.screen.query_one("#research-copy-receipt-status", Static).render()
             )
             assert not app.screen.query("#research-copy-resume")
+
+
+async def test_one_action_omits_every_unsupported_item_and_rows_show_titles(
+    tmp_path, monkeypatch
+):
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    target = QualifiedWorkspaceRef(
+        "server", "b5abc8e3-b12e-4caa-9238-280394803454", "profile-1", "principal-1"
+    )
+    owner, remote, revisions = ItemOwner(target), RecordingServer(), []
+    service = ResearchCopyService(
+        ResearchCopyReceiptStore(app.workspace_registry_service.db),
+        lambda item, _: owner if item.source.kind is CopyItemKind.ARTIFACT else None,
+        assert_current=lambda _: None,
+        migrations=ServerMigrationReceiptService(lambda _: remote),
+    )
+
+    async def preflight(source, destination, candidates=None, *, target_name):
+        if candidates is None:
+            candidates = (
+                ResearchCopyCandidate(
+                    CopyOwnerRef(source, "artifact", "report", 1), title="Field report"
+                ),
+                *(
+                    ResearchCopyCandidate(
+                        CopyOwnerRef(source, "media", str(number), 1),
+                        title=f"[b]Paper {number}[/i]",
+                    )
+                    for number in range(3)
+                ),
+                ResearchCopyCandidate(CopyOwnerRef(source, "media", "untitled", 1)),
+            )
+        revisions.append(
+            ResearchCopyPreflightBuilder().build(
+                source,
+                destination,
+                candidates,
+                available={CopyItemKind.ARTIFACT: frozenset({CopyTreatment.CONTENT})},
+                created_at="2026-11-24T19:00:00Z",
+                target_name=target_name,
+            )
+        )
+        return revisions[-1]
+
+    def shown():
+        return "\n".join(str(widget.render()) for widget in app.screen.query(Static))
+
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(100, 30)) as pilot:
+            screen, _ = await open_chat(app, pilot)
+            screen.copy_workspace = SimpleNamespace(
+                new_server_target=lambda: target,
+                preflight_copy=preflight,
+                service=service,
+            )
+            screen.query_one("#research-workspace-actions", Button).press()
+            for selector, step in (
+                ("#research-action-copy-server", "Local workspace actions"),
+                ("#research-copy-preview", "Server target"),
+                ("#research-copy-omit-unsupported", "first Copy preview"),
+            ):
+                await _until(
+                    pilot,
+                    lambda selector=selector: bool(app.screen.query(selector)),
+                    step,
+                )
+                button = app.screen.query_one(selector, Button)
+                if selector != "#research-copy-omit-unsupported":
+                    button.press()
+            first = app.screen
+            assert first.query_one("#research-copy-confirm", Button).disabled
+            assert "1 to copy · 4 unsupported · 0 left out" in shown()
+            assert "Field report" in shown() and "[b]Paper 2[/i]" in shown()
+            assert "media untitled" in shown()
+            assert len(revisions) == 1
+
+            button.press()
+            await _until(
+                pilot,
+                lambda: (
+                    app.screen is not first
+                    and bool(app.screen.query("#research-copy-confirm"))
+                ),
+                "revised Copy preview",
+            )
+            assert "1 to copy · 0 unsupported · 4 left out" in shown()
+            assert "[b]Paper 2[/i]" in shown()
+            assert not app.screen.query("#research-copy-omit-unsupported")
+            assert owner.saved == {}
+            app.screen.query_one("#research-copy-confirm", Button).press()
+            await _until(
+                pilot,
+                lambda: bool(app.screen.query("#research-copy-receipt-status")),
+                "Copy receipt",
+            )
+            assert "4 of 5 items left out" in shown()
+            assert "artifact Field report · verified" in shown()
+            assert "media [b]Paper 2[/i] · left out" in shown()
+            assert len(owner.saved) == 1
+
+
+async def test_a_copy_that_another_window_runs_says_when_to_try_again(
+    tmp_path, monkeypatch
+):
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    messages = []
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(100, 30)) as pilot:
+            screen, _ = await open_chat(app, pilot)
+
+            async def busy(_ref):
+                raise CopyReceiptConflict("owned by another worker")
+
+            screen.copy_workspace = SimpleNamespace(list_history=busy)
+            monkeypatch.setattr(
+                screen, "notify", lambda text, **_: messages.append(text)
+            )
+            screen.query_one("#research-workspace-actions", Button).press()
+            await _until(
+                pilot,
+                lambda: bool(app.screen.query("#research-action-receipts")),
+                "workspace actions",
+            )
+            app.screen.query_one("#research-action-receipts", Button).press()
+            await _until(pilot, lambda: bool(messages), "plain message")
+            assert "Wait two minutes" in messages[0]
+
+
+async def test_a_paused_import_shows_the_workspace_and_a_repeat_says_what_it_kept(
+    tmp_path, monkeypatch
+):
+    from Tests.Research_Workspace.test_workspace_import import _artifact_bundle
+    from tldw_chatbook.Chatbooks.local_chatbook_service import LocalChatbookService
+    from tldw_chatbook.UI.Research_Workspace_Modules.workspace_export import (
+        import_local_workspace,
+    )
+
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    registry = app.workspace_registry_service
+    bundle, messages = _artifact_bundle(tmp_path), []
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(100, 30)) as pilot:
+            screen, _ = await open_chat(app, pilot)
+            app.local_chatbook_service = LocalChatbookService(
+                registry_path=tmp_path / "chatbooks.json"
+            )
+            monkeypatch.setattr(
+                screen, "notify", lambda text, **_: messages.append(text)
+            )
+
+            async def run(name):
+                answers = [bundle, name]
+
+                async def answer(_dialog):
+                    return answers.pop(0)
+
+                with monkeypatch.context() as patch:
+                    patch.setattr(app, "push_screen_wait", answer)
+                    await import_local_workspace(screen, lambda: True)
+
+            with monkeypatch.context() as patch:
+
+                def locked(*_args, **_kwargs):
+                    raise RuntimeError("locked")
+
+                patch.setattr(registry, "link_membership", locked)
+                await run("Reading")
+            assert "Import paused" in messages.pop()
+            names = {row.name for row in screen.controller.catalog_state.workspaces}
+            assert "Reading" in names
+
+            await run("Another name")
+            [message] = messages
+            assert "existing workspace “Reading”" in message
+            assert "name you typed was not used" in message
