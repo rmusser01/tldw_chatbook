@@ -10,7 +10,7 @@ async def _open_character_conversation_activation(
     request: host.LocalCharacterConversationTarget
     | host.CharacterConversationActivationRequest,
 ) -> host.ConsoleActivationCommit:
-    """Open a target and capture only a runtime session created by this call."""
+    """Open a target and capture only this call's claim on its runtime session."""
     from ...Chat.console_conversation_activation import (
         CharacterConversationActivationRequest,
         ConsoleActivationCommit,
@@ -25,11 +25,23 @@ async def _open_character_conversation_activation(
     from ...Chat.console_chat_store import ConsoleSavedSessionCleanup
 
     cleanup_owner = object()
-    opened = bool(
-        await self.open_console_workspace_conversation(
-            target.conversation_id, restore_cleanup_owner=cleanup_owner
+    try:
+        opened = bool(
+            await self.open_console_workspace_conversation(
+                target.conversation_id, restore_cleanup_owner=cleanup_owner
+            )
         )
-    )
+    except BaseException:
+        # The caller has no handle yet, so release a claim on a joined load here.
+        joined = store.restored_cleanup_session(cleanup_owner)
+        if joined is not None:
+            store.rollback_restored_session(
+                joined.id,
+                expected_session=joined,
+                prior_active_session_id=None,
+                cleanup_owner=cleanup_owner,
+            )
+        raise
     session = next(
         (
             row

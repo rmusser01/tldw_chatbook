@@ -122,8 +122,7 @@ def publish_restored_session(
     ):
         raise RuntimeError("Saved conversation is not ready.")
     operation.published = True
-    operation.cleanup_owner = None
-    operation.abandoned = False
+    operation.cleanup_owners = None
 
 
 def restored_cleanup_session(
@@ -132,8 +131,8 @@ def restored_cleanup_session(
     return next(
         (
             op.session
-            for op in self._saved_session_operations.values()
-            if op.cleanup_owner is cleanup_owner and not op.published
+            for op in tuple(self._saved_session_operations.values())
+            if cleanup_owner in (op.cleanup_owners or ()) and not op.published
         ),
         None,
     )
@@ -148,7 +147,12 @@ async def resolve_saved_session(
     session_id: str | None = None,
     producer: host._SavedSessionOperation | None = None,
 ) -> host.ConsoleChatSession:
-    """Await one authoritative ready owner; no observer owns its task."""
+    """Await one authoritative ready owner; no observer owns its task.
+
+    Every opener that passes ``cleanup_owner`` shares custody of a provisional
+    row until it is published. Cancellation releases only that opener's claim;
+    the row is rolled back once no claim is left.
+    """
     if self._saved_session_admission_closed:
         raise RuntimeError("Saved-session admission is closed.")
     operation = self._saved_operation(conversation_id)
@@ -161,7 +165,7 @@ async def resolve_saved_session(
             operation = host._SavedSessionOperation(
                 conversation_id,
                 future=host.asyncio.get_running_loop().create_future(),
-                cleanup_owner=cleanup_owner,
+                cleanup_owners=None if cleanup_owner is None else [],
             )
             operation.future.add_done_callback(host._consume_saved_outcome)
             self._saved_session_operations[conversation_id] = operation
@@ -189,7 +193,7 @@ async def resolve_saved_session(
                     raise RuntimeError("Saved conversation owner changed.")
                 operation.session = session
                 operation.ready = True
-                if operation.cleanup_owner is None:
+                if operation.cleanup_owners is None:
                     operation.published = True
                 operation.future.set_result(session)
             except BaseException as error:  # noqa: BLE001 - settle detached native ownership even on cancellation.
@@ -197,7 +201,7 @@ async def resolve_saved_session(
             finally:
                 operation.task = None
                 if (
-                    operation.abandoned
+                    operation.cleanup_owners == []
                     and operation.waiters == 0
                     and operation.session is not None
                     and not operation.published
@@ -213,6 +217,12 @@ async def resolve_saved_session(
             build(), name="hydrate-canonical-console"
         )
         operation.task.add_done_callback(host._consume_saved_outcome)
+    if (
+        cleanup_owner is not None
+        and operation.cleanup_owners is not None
+        and cleanup_owner not in operation.cleanup_owners
+    ):
+        operation.cleanup_owners.append(cleanup_owner)
     operation.waiters += 1
     try:
         session = (
@@ -231,14 +241,15 @@ async def resolve_saved_session(
         if cleanup_owner is None:
             self.publish_restored_session(session)
         return session
-    except host.asyncio.CancelledError:
-        if cleanup_owner is not None and operation.cleanup_owner is cleanup_owner:
-            operation.abandoned = True
+    except BaseException:
+        # The caller never received this session, so it cannot release its claim.
+        if cleanup_owner in (operation.cleanup_owners or ()):
+            operation.cleanup_owners.remove(cleanup_owner)
         raise
     finally:
         operation.waiters -= 1
         if (
-            operation.abandoned
+            operation.cleanup_owners == []
             and operation.waiters == 0
             and operation.task is None
             and operation.session is not None
@@ -386,16 +397,17 @@ def rollback_restored_session(
     cleanup_owner: object | None = None,
     _operation: host._SavedSessionOperation | None = None,
 ) -> bool:
-    """Remove only an unpublished runtime under exact creator cleanup custody.
+    """Release one opener's cleanup claim; remove the runtime with the last one.
 
     Args:
         session_id: Runtime session identifier to remove.
         expected_session: Exact restored session instance that still owns cleanup.
         prior_active_session_id: Session to reactivate when it still exists.
+        cleanup_owner: The opener's token, whose claim this call releases.
 
     Returns:
         True when the exact restored session was removed; False when ownership
-        had changed and no cleanup was performed.
+        had changed or another opener still holds a claim on it or awaits it.
     """
 
     if self._sessions.get(session_id) is not expected_session:
@@ -409,11 +421,16 @@ def rollback_restored_session(
         or operation.session is not expected_session
         or operation.published
         or not (
-            _operation is operation
-            or (cleanup_owner is not None and operation.cleanup_owner is cleanup_owner)
+            _operation is operation or cleanup_owner in (operation.cleanup_owners or ())
         )
     ):
         return False
+    if _operation is not operation:
+        operation.cleanup_owners.remove(cleanup_owner)
+        # A waiter without a claim was promised this row; it publishes it, or
+        # rolls it back itself on the way out.
+        if operation.cleanup_owners or operation.waiters:
+            return False
     self._purge_session_runtime_state(session_id)
     if self.active_session_id == session_id:
         self._activate_session(
@@ -550,7 +567,8 @@ def restore_persisted_session(
             existing_session = None
             if operation is None:
                 operation = host._SavedSessionOperation(
-                    conv_key, cleanup_owner=cleanup_owner
+                    conv_key,
+                    cleanup_owners=None if cleanup_owner is None else [cleanup_owner],
                 )
                 self._saved_session_operations[conv_key] = operation
                 created_operation = True
