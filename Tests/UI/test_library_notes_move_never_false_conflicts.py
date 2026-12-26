@@ -1156,29 +1156,55 @@ async def test_a_newer_click_or_key_beats_an_older_repaints_restore(monkeypatch)
         assert not lost, f"focus went elsewhere after: {lost}"
 
 
+#: The control the repaint was asked on, the one focus was last put on, what the
+#: latter's successor does, the captured identity, and the one to restore (its
+#: last item: does the list scroll there).
+FOLLOWED = {
+    # Nobody moved: what the capture says, unless it caught no role.
+    "nobody moved": ("it", "gone", "on", ("notes", "old"), ("notes", "old", 7, False)),
+    "asked for while parked": (
+        "it", "gone", "on", ("notes", ""), ("notes", "new", 7, False),
+    ),
+    "no role, not replaced": (
+        "it", "here", "on", ("notes", ""), ("notes", "", 7, False),
+    ),
+    "no focus yet": ("it", None, "on", ("notes", ""), ("notes", "", 7, False)),
+    # Nor here: a newer request's restore just gave focus to its successor.
+    "its successor": (
+        "its old self", "here", "on", ("notes", "old"), ("notes", "old", 7, False),
+    ),
+    "its successor, no role": (
+        "its old self", "here", "on", ("notes", ""), ("notes", BY_ID, 7, False),
+    ),
+    # Moved, and the old scroll offset may hide the control.
+    "moved": ("another", "gone", "on", ("notes", "old"), ("notes", "new", 7, True)),
+    "moved, no roles": (
+        "another, no role", "gone, no role", "on",
+        ("notes", ""), ("notes", BY_ID, 7, True),
+    ),
+    # By then an action's own follow-up has put focus elsewhere.
+    "moved, and on": (
+        "another", "gone", "left", ("notes", "old"), ("notes", "new", 7, False),
+    ),
+    # The rail's scroll offset must not be applied to the list.
+    "moved from the rail": (
+        "another", "gone", "on", ("rail", "old"), ("notes", "new", None, True),
+    ),
+    # Still there, on any pane: found by its id.
+    "moved, not replaced": (
+        "another", "here", "on", ("notes", "old"), ("notes", BY_ID, 7, True),
+    ),
+    # Its successor is off: a restore there would leave focus on the grip.
+    "moved, turned off": (
+        "another", "gone", "off", ("notes", "old"), ("notes", "old", 7, False),
+    ),
+}
+
+
 @pytest.mark.parametrize(
     ("asked_on", "place", "target", "asked", "expected"),
-    [
-        # Nobody moved: what the capture says, unless it caught no role (focus
-        # was parked when a second repaint was asked for).
-        ("it", "gone", "on", ("notes", "old"), ("notes", "old", 7, False)),
-        ("it", "gone", "on", ("notes", ""), ("notes", "new", 7, False)),
-        ("it", "here", "on", ("notes", ""), ("notes", "", 7, False)),
-        ("it", None, "on", ("notes", ""), ("notes", "", 7, False)),
-        # Nor here: a newer request's restore just gave focus to its successor.
-        ("its old self", "here", "on", ("notes", "old"), ("notes", "old", 7, False)),
-        ("its old self", "here", "on", ("notes", ""), ("notes", BY_ID, 7, False)),
-        # Moved, and the old scroll offset may hide the control.
-        ("another", "gone", "on", ("notes", "old"), ("notes", "new", 7, True)),
-        # By then an action's own follow-up has put focus elsewhere.
-        ("another", "gone", "left", ("notes", "old"), ("notes", "new", 7, False)),
-        # The rail's scroll offset must not be applied to the list.
-        ("another", "gone", "on", ("rail", "old"), ("notes", "new", None, True)),
-        # Still there, on any pane: found by its id.
-        ("another", "here", "on", ("notes", "old"), ("notes", BY_ID, 7, True)),
-        # Its successor is off: a restore there would leave focus on the grip.
-        ("another", "gone", "off", ("notes", "old"), ("notes", "old", 7, False)),
-    ],
+    FOLLOWED.values(),
+    ids=FOLLOWED,
 )
 async def test_the_identity_a_notes_repaint_restores(
     asked_on, place, target, asked, expected
@@ -1187,21 +1213,20 @@ async def test_the_identity_a_notes_repaint_restores(
     scrolls there."""
     from tldw_chatbook.Widgets.Library.library_canvas_sync import follow_notes_focus
 
-    def widget(role, attached):
-        return SimpleNamespace(
-            id="control", role=role, is_attached=attached, note_id=None
-        )
+    def widget(role, attached=False, id="control"):
+        return SimpleNamespace(id=id, role=role, is_attached=attached, note_id=None)
 
     scrolled, later = [], []
-    control = place and widget("new", place == "here")
+    control = place and widget("" if "no role" in place else "new", place == "here")
     successor = SimpleNamespace(
         focusable=target != "off", scroll_visible=lambda **how: scrolled.append(how)
     )
     screen = SimpleNamespace(
         focus_place={
             "it": control,
-            "its old self": widget("new", False),
-            "another": widget("old", False),
+            "its old self": widget("new"),
+            "another": widget("old"),
+            "another, no role": widget("", id="other"),
         }[asked_on],
         focused=control if place == "here" else None,
         _library_notes_semantic_role=lambda widget: getattr(widget, "role", ""),

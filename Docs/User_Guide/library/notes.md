@@ -576,7 +576,7 @@ files** on the source strip, keeps focus when the list repaints beside it.
 Your newest move counts: a click, **Tab**, **/** or **F6** that comes after the
 list was told to refresh, but before it has repainted, is not undone. A key
 pressed while the list repaints acts right after that, on the control you were on;
-only **F6** acts at once.
+only **Shift+F6** acts at once.
 
 **Ctrl+S** saves the open note now, without waiting for the 2-second autosave,
 from anywhere in the note's pane: the body, Title, Keywords, the

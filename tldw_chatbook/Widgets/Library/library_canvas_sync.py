@@ -235,7 +235,7 @@ def follow_notes_focus(screen: Any) -> Callable[[Any], Any]:
     Returns:
         A function from the captured identity to the one to restore. It returns
         the captured one if the newer control is gone or cannot take focus, and
-        if nobody moved; then it only adds a missing role.
+        if nobody moved, except that it completes one that has no role.
     """
     owner = getattr(screen, "_screen", screen)
     asked_on = getattr(owner, "focus_place", None)
@@ -292,7 +292,7 @@ def key_waits_for_notes_repaint(screen: Any, event: Key) -> bool:
     back to, not for the neighbour Textual parked focus on. So it is sent again
     once the repaint is done, unless the user clicked something in the
     meantime. Every key the screen gets waits, or the next one would overtake a
-    waiting Tab. F6 and Shift+F6 never come here: Textual runs them first.
+    waiting Tab. Shift+F6 never comes here: it is a priority binding.
 
     Args:
         screen: The Library screen, from its ``on_key`` or its Tab action.
