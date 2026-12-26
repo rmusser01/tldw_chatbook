@@ -1411,6 +1411,180 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
 
 @pytest.mark.asyncio
 @pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
+@pytest.mark.parametrize(
+    "moment",
+    ["before_opening_focus", "before_page_result", "in_opening", "in_page_rebuild"],
+)
+async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted(
+    monkeypatch, moment
+):
+    """Search keeps the focus the user gave it while Trash was opening.
+
+    The app's own focus move runs before the screen has counted the user's: its
+    focus event is still queued (``before_*``), or it is handled while a rebuild
+    has focus events marked as the app's (``in_*``).
+    """
+    from textual.events import DescendantFocus
+
+    from Tests.UI.app_factory import _build_test_app
+    from Tests.UI.test_library_shell import (
+        LibraryHarness,
+        _active_library_screen,
+        _seed_conversations,
+        _two_media_items,
+        _wait_for_condition,
+        _wait_for_library_shell,
+    )
+
+    app = _build_test_app()
+    app.library_new_profile_admission = False
+    _seed_conversations(app, [], media=_two_media_items())
+    feed = _MountedTrashFeed(_canonical_trash_items(), gate_first=True)
+    feed.install(app.media_reading_scope_service)
+    host = LibraryHarness(app)
+    moved_to: list[Input] = []
+
+    try:
+        async with host.run_test(size=(100, 30)) as pilot:
+            screen = _active_library_screen(host)
+            media = screen._media_controller
+            trash = screen._library_media_trash_browse_controller
+            await _wait_for_library_shell(screen, pilot)
+            screen.query_one("#library-row-browse-media", Button).press()
+            await _wait_for_first_media_page(screen, pilot)
+
+            def user_picks_search(*, event_handled: bool) -> None:
+                search = screen.query_one("#library-media-trash-search", Input)
+                screen.set_focus(search)
+                if event_handled:
+                    assert screen._library_notes_restoring_focus
+                    screen.on_descendant_focus(DescendantFocus(search))
+                moved_to.append(search)
+
+            after_paint = media._focus_library_media_trash_after_paint
+            intent = media._focus_library_media_trash_intent
+            sync = media._sync_library_media_trash_state
+
+            def forced_after_paint(identity, generation):
+                if moment == "before_opening_focus" and not moved_to:
+                    user_picks_search(event_handled=False)
+                after_paint(identity, generation)
+
+            def forced_intent():
+                if moment == "in_opening" and not moved_to:
+                    user_picks_search(event_handled=True)
+                intent()
+
+            def forced_sync(focus_identity):
+                page_result = not trash.state.loading and not moved_to
+                if moment == "before_page_result" and page_result:
+                    user_picks_search(event_handled=False)
+                sync(focus_identity)
+                if moment == "in_page_rebuild" and page_result:
+                    user_picks_search(event_handled=True)
+
+            monkeypatch.setattr(
+                media, "_focus_library_media_trash_after_paint", forced_after_paint
+            )
+            monkeypatch.setattr(
+                media, "_focus_library_media_trash_intent", forced_intent
+            )
+            monkeypatch.setattr(media, "_sync_library_media_trash_state", forced_sync)
+
+            screen.query_one("#library-media-trash-open", Button).press()
+            await _wait_for_condition(
+                pilot,
+                feed.entered.is_set,
+                message="Initial Trash request never reached its gate.",
+            )
+            if moment in ("before_opening_focus", "in_opening"):
+                await _wait_for_condition(
+                    pilot,
+                    lambda: bool(moved_to),
+                    message=f"The {moment} step never ran.",
+                )
+                await pilot.press("d", "r", "a", "f", "t")
+                await pilot.pause()
+                assert screen.focused is moved_to[0]
+                assert moved_to[0].value == "draft"
+            else:
+                await _wait_for_condition(
+                    pilot,
+                    lambda: (
+                        getattr(screen.focused, "id", None)
+                        == "library-media-trash-back"
+                    ),
+                    message=lambda: f"Opening focus is on {screen.focused!r}.",
+                )
+
+            feed.release.set()
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    bool(screen.query("#library-media-trash-row-0"))
+                    and screen.query_one("#library-media-trash-search", Input)
+                    is not moved_to[0]
+                ),
+                message="The page result never rebuilt Trash.",
+            )
+            for _ in range(5):
+                await pilot.pause(0.05)
+            assert screen.focused is screen.query_one(
+                "#library-media-trash-search", Input
+            )
+    finally:
+        feed.release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
+async def test_media_trash_app_focus_does_not_yield_to_its_own_earlier_move(
+    monkeypatch,
+):
+    """A control the app itself just focused does not block the first row."""
+    from Tests.UI.test_library_shell import (
+        _active_library_screen,
+        _wait_for_condition,
+        _wait_for_library_shell,
+    )
+
+    host = _trash_production_host()
+    async with host.run_test(size=(100, 30)) as pilot:
+        screen = _active_library_screen(host)
+        media = screen._media_controller
+        await _wait_for_library_shell(screen, pilot)
+        _MountedTrashFeed(_one_trash_item()).install(
+            host.app_instance.media_reading_scope_service
+        )
+        screen.query_one("#library-row-browse-media", Button).press()
+        await _wait_for_first_media_page(screen, pilot)
+        after_paint = media._focus_library_media_trash_after_paint
+        forced: list[bool] = []
+
+        def forced_after_paint(identity, generation):
+            if not forced and screen.query("#library-media-trash-row-0"):
+                forced.append(True)
+                back = screen.query_one("#library-media-trash-back", Button)
+                screen._library_notes_programmatic_focus_target = back
+                screen.set_focus(back)
+            after_paint(identity, generation)
+
+        monkeypatch.setattr(
+            media, "_focus_library_media_trash_after_paint", forced_after_paint
+        )
+        screen.query_one("#library-media-trash-open", Button).press()
+        await _wait_for_condition(
+            pilot,
+            lambda: (
+                bool(forced)
+                and getattr(screen.focused, "id", None) == "library-media-trash-row-0"
+            ),
+            message=lambda: f"The first row never took focus: {screen.focused!r}.",
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_render_retry_matches_recoverable_browse_authority():
     """Retry copy, control, and focus exist only for a retryable browse."""
     from Tests.UI.app_factory import _build_test_app
