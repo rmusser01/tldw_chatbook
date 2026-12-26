@@ -48,6 +48,7 @@ Handler = Callable[[dict[str, Any]], Coroutine[Any, Any, None]]
 
 #: TASK-49037: between tries to record a dispatch in a slow-to-open database.
 MARK_RETRY_PAUSE_SECONDS = 1.0
+MARK_RETRY_MAX_PAUSE_SECONDS = 30.0
 
 
 def _admitted_dispatch(method):
@@ -215,6 +216,7 @@ class SchedulerLoop:
             allow_zero=True,
         )
         self.running = False
+        self._stop_generation = 0
         #: When this loop last started polling, or None while it is not
         #: running (task-19562). Necessary but NOT sufficient to name the
         #: cause of a late dispatch: if a task's scheduled time fell before
@@ -1033,6 +1035,8 @@ class SchedulerLoop:
         deliver it again. A timed-out open wrote nothing, so trying again is
         safe, and nothing can be dispatched while the database will not open.
         """
+        pause = MARK_RETRY_PAUSE_SECONDS
+        stop_generation = getattr(self, "_stop_generation", 0)
         while True:
             try:
                 await self._offload(
@@ -1045,11 +1049,20 @@ class SchedulerLoop:
                 )
                 return
             except HelperTimeoutError:
+                if (
+                    getattr(self, "_stop_generation", 0) != stop_generation
+                    or (
+                        getattr(self, "_running_since", None) is not None
+                        and not getattr(self, "running", True)
+                    )
+                ):
+                    raise
                 logger.warning(
                     "Scheduler: the private database helper timed out while "
                     "recording a dispatch; trying again"
                 )
-            await asyncio.sleep(MARK_RETRY_PAUSE_SECONDS)
+            await asyncio.sleep(pause)
+            pause = min(pause * 2.0, MARK_RETRY_MAX_PAUSE_SECONDS)
 
     def _notify_reminder_dispatched(self, task_id: Any) -> None:
         """Tell the app a reminder's row just changed (finding 3a).
@@ -1359,6 +1372,7 @@ class SchedulerLoop:
         """
         with self._reload_condition:
             self.running = False
+            self._stop_generation = getattr(self, "_stop_generation", 0) + 1
             owner_loop = self._owner_loop
             reload_event = self._reload_event
             self._reload_condition.notify_all()

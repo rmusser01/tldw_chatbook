@@ -397,6 +397,26 @@ def test_racing_first_readers_share_one_plugin_service(tmp_path, monkeypatch):
     assert local._plugin_service_factory is app._local_skills_callbacks[1]
 
 
+def test_build_plugin_service_works_without_prewired_lock(tmp_path, monkeypatch):
+    """Lightweight SkillServiceWiringMixin harnesses need not pre-initialize the lock."""
+    from types import SimpleNamespace
+
+    import tldw_chatbook.app_service_wiring as wiring_module
+    from tldw_chatbook import app_skill_wiring
+
+    class MinimalApp(app_skill_wiring.SkillServiceWiringMixin):
+        local_mcp_control_service = None
+        local_llm_provider_catalog_service = None
+        workspace_registry_service = SimpleNamespace(get_workspace=lambda _: None)
+
+    monkeypatch.setattr(wiring_module, "get_user_data_dir", lambda: tmp_path / "unstarted")
+    app = MinimalApp()
+    first = app._build_plugin_service()
+    second = app._build_plugin_service()
+    assert first is second
+    assert first._thread is None
+
+
 @pytest.mark.asyncio
 async def test_manual_fork_skill_model_reaches_real_provider(
     native_console, native_package, monkeypatch

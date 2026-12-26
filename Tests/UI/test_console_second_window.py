@@ -336,3 +336,39 @@ async def test_second_window_stays_usable_and_retry_opens_the_requested_chat() -
             assert app._exception is None
     finally:
         other.close()
+
+
+def test_change_retention_ignores_unavailable_execution_owner(tmp_path, monkeypatch):
+    """An unavailable Console owner skips retention quietly without logging a warning."""
+    from loguru import logger
+
+    from tldw_chatbook.Chat import console_runtime as runtime_module
+    from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionUnavailable
+    from tldw_chatbook.Workspaces import change_retention
+
+    db_path = tmp_path / "chachanotes.db"
+    runs_path = tmp_path / "agent_runs.db"
+    runs_path.write_bytes(b"")
+
+    def unavailable(_path):
+        raise ConsoleExecutionUnavailable("profile directory permissions too open")
+
+    monkeypatch.setattr(
+        runtime_module,
+        "ensure_console_runtime",
+        lambda _app: SimpleNamespace(ensure_execution_owner=unavailable),
+    )
+    ran: list[object] = []
+    monkeypatch.setattr(
+        change_retention,
+        "run_retention_for_app",
+        lambda *args, **kwargs: ran.append((args, kwargs)),
+    )
+    logged: list[str] = []
+    sink = logger.add(logged.append, level="WARNING", format="{message}")
+    try:
+        change_retention.run_retention_with_app_owner(SimpleNamespace(), db_path)
+    finally:
+        logger.remove(sink)
+    assert ran == []
+    assert logged == []

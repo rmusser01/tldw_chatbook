@@ -529,3 +529,60 @@ async def test_a_delivered_manual_run_is_not_reported_as_failed(tmp_path, monkey
         assert delivered == [task_id] and reloads == [True]
     finally:
         db.close()
+
+
+@pytest.mark.asyncio
+async def test_startup_resume_cancellation_skips_readiness_stage(monkeypatch):
+    """Cancelling startup association resume must not open readiness during shutdown."""
+    readiness: list[int] = []
+
+    async def resume_readiness(*, limit: int) -> None:
+        readiness.append(limit)
+
+    async def cancelled_resume(*, limit: int) -> None:
+        raise asyncio.CancelledError()
+
+    scheduler = ResearchSourceAssociationScheduler(
+        coordinator=SimpleNamespace(),
+        operation_store=SimpleNamespace(),
+        readiness_coordinator=SimpleNamespace(resume_incomplete=resume_readiness),
+    )
+    monkeypatch.setattr(scheduler, "resume_incomplete", cancelled_resume)
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler.resume_startup()
+    assert readiness == []
+
+
+@pytest.mark.asyncio
+async def test_mark_dispatched_stops_and_backs_off_when_stopped(tmp_path, monkeypatch):
+    """Calling stop() must terminate _mark_dispatched instead of spinning forever."""
+    from tldw_chatbook.Scheduling.scheduler import loop as loop_module
+
+    sleeps: list[float] = []
+    attempts = 0
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        if len(sleeps) >= 2:
+            loop.stop()
+
+    def always_timeout(*_args, **_kwargs) -> None:
+        nonlocal attempts
+        attempts += 1
+        raise process.HelperTimeoutError()
+
+    monkeypatch.setattr(loop_module, "MARK_RETRY_PAUSE_SECONDS", 1.0)
+    monkeypatch.setattr(loop_module, "MARK_RETRY_MAX_PAUSE_SECONDS", 30.0)
+    monkeypatch.setattr(loop_module.asyncio, "sleep", fake_sleep)
+
+    db = SimpleNamespace(mark_reminder_dispatched=always_timeout)
+    loop = loop_module.SchedulerLoop(
+        db,
+        {},
+        heartbeat_path=tmp_path / "heartbeat.json",
+        emergency_stop_path=tmp_path / "emergency_stop.json",
+    )
+    with pytest.raises(process.HelperTimeoutError):
+        await loop._mark_dispatched("task-1", datetime.now(timezone.utc), True)
+    assert attempts == 3
+    assert sleeps == [1.0, 2.0]

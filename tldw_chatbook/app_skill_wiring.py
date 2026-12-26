@@ -616,7 +616,10 @@ class SkillServiceWiringMixin:
         Built under a lock: only one service can own the plugin store, so a
         second one from a racing first reader would stay without plugins.
         """
-        with self._plugin_service_build_lock:
+        lock = getattr(self, "_plugin_service_build_lock", None)
+        if lock is None:
+            lock = vars(self).setdefault("_plugin_service_build_lock", threading.Lock())
+        with lock:
             service = getattr(self, "_plugin_service", None)
             if service is None:
                 from tldw_chatbook.Plugins.service import PluginService

@@ -28,6 +28,7 @@ from .source_operations import (
 from ..Backup_Recovery.runtime_producer_lifetime import (
     call_research_local as call_local,
 )
+from ..DB.private_sqlite_process import HelperTimeoutError
 
 
 class ResearchSourceAssociationCoordinator:
@@ -569,10 +570,14 @@ class ResearchSourceAssociationScheduler:
     ) -> None:
         """Restore bounded association work before bounded readiness work."""
 
+        timeout: HelperTimeoutError | None = None
         try:
             await self.resume_incomplete(limit=association_limit)
-        finally:  # a slow open in one stage must not cost the other its turn
-            await self.resume_readiness_incomplete(limit=readiness_limit)
+        except HelperTimeoutError as exc:
+            timeout = exc  # a slow open in one stage must not cost the other its turn
+        await self.resume_readiness_incomplete(limit=readiness_limit)
+        if timeout is not None:
+            raise timeout
 
 
 def _server_source_id(idempotency_key: str, media_id: str) -> str:
