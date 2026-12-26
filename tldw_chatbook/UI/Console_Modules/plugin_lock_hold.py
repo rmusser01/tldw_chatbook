@@ -12,6 +12,7 @@ unauthenticated: it only decides whether to ask, never what may run.
 
 Imported by the first action that starts a reply, so it adds nothing to the
 ADR-097 boot census.
+A send loads it on a worker thread (``wiring._plugins_answered``).
 """
 
 from __future__ import annotations
@@ -58,12 +59,6 @@ class ConsolePluginsLockedDialog(ConfirmationDialog):
     """
 
     AUTO_FOCUS = "#confirmation-dialog"
-    DEFAULT_CSS = """
-    ConsolePluginsLockedDialog > .confirmation-scroll {
-        width: 76;
-        max-width: 95%;
-    }
-    """
 
     def __init__(
         self, names: tuple[str, ...], *, can_unlock: bool, can_leave: bool = True
@@ -78,7 +73,11 @@ class ConsolePluginsLockedDialog(ConfirmationDialog):
         )
 
     def compose(self) -> ComposeResult:
-        with VerticalScroll(id="confirmation-dialog", classes="confirmation-scroll"):
+        with VerticalScroll(
+            id="confirmation-dialog", classes="confirmation-scroll"
+        ) as dialog:
+            dialog.styles.width = 76  # Room for three buttons.
+            dialog.styles.max_width = "95%"
             yield Static(self.title, classes="dialog-title", markup=False)
             yield Label(self.message, classes="dialog-message", markup=False)
             with Horizontal(classes="button-container"):

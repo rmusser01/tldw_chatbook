@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25 23:55'
-updated_date: '2026-12-26 07:57'
+updated_date: '2026-12-26 15:03'
 labels:
   - console
   - plugins
@@ -55,6 +55,7 @@ Decisions:
 - One answer covers every chat, as the question says. Resetting plugin authority makes Chatbook ask again.
 - Over a goal or workflow dialog the question never switches to Plugins: that would close the form and lose what was typed. It names the screen instead.
 - No answer has focus when the question opens, so a key typed for the composer cannot choose one.
+- A send loads `plugin_lock_hold.py` on a worker thread. The first-send warm-up list is at its ADR-097 limit (203), and its rule is that a module it cannot list leaves the UI loop another way.
 - Diagnostic inventory: 4 new log lines in `plugin_lock_hold.py`; three carry an exception type name, one is fixed text.
 
 Not covered: chats and wakes that an agent starts by itself. They have no one to ask, and need an earlier reply in the same app run.
@@ -63,6 +64,7 @@ Verified on `fix/console-first-send-plugins`, 2026-12-25 local time, macOS (the 
 - Before the change, 5 of the first 9 tests failed: the message went out with no question. All tests in the new file pass now.
 - The real app on a scratch profile with a plugin that has a skill, a rule and a required hook, on both send routes: the question opens with nothing sent; Escape keeps the text; Unlock sends once, with the rule and the hook's context in the request. This check ran before the review fixes, which left that path's behaviour unchanged.
 - In the related files, 36 tests fail the same way on plain `dev` (03ada2ae09), and none fails only here. The largest groups are the composer undo (19), hook review (4), typed answer (3) and late canvas refusal (3) tests. The workflow control test failed in some cases under load on both sides, then passed 14 of 14 on both.
+- The first CI run failed four UI fast lane tests for three reasons, all from this change: the module loaded on the UI loop during a first send, the dialog's width was class-level CSS (now set in `compose`), and a goal dialog stand-in could not answer the new question. All four pass now.
 
 Found while testing, not changed here: once plugins run in a chat, `dev` can stop its second message: after a command hook ran, or with an always-on plugin rule. Each has its own session.
 

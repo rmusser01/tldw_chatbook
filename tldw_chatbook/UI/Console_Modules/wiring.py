@@ -51,6 +51,7 @@ from collections.abc import Callable
 from contextlib import suppress
 from pathlib import Path
 from functools import partial
+from importlib import import_module
 from types import CodeType as _CharacterViewCodeType
 from types import MethodType
 from typing import TYPE_CHECKING, Any
@@ -878,10 +879,16 @@ async def _precapture_turn_authority(screen: Any, session_id: str) -> Any:
     return partial(applied, _OwnedTurnPreparation(owner, session_id, configuration, consume_check))
 
 
-async def _plugins_answered(screen: Any, session_id: str) -> bool:
-    from .plugin_lock_hold import plugins_answered
+_plugin_lock_hold: Any = None
 
-    return bool(await plugins_answered(screen, session_id))
+
+async def _plugins_answered(screen: Any, session_id: str, *, sending: bool = False) -> bool:
+    global _plugin_lock_hold
+    if _plugin_lock_hold is None:  # Loaded off the UI loop: a first send reaches this.
+        _plugin_lock_hold = await asyncio.to_thread(import_module, ".plugin_lock_hold", __package__)
+    hold = _plugin_lock_hold
+    notice = hold.NOT_SENT_NOTICE if sending else hold.NOT_STARTED_NOTICE
+    return bool(await hold.plugins_answered(screen, session_id, notice=notice))
 
 
 async def _resend_refused_console_echo(screen: Any, echo: Any) -> str | None:
