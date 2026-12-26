@@ -595,6 +595,26 @@ def _first_media_page_settled(screen) -> bool:
         and not browse.facet_loading
         and not screen._library_pending_list_entry_focus
         and _media_canvas_repainted(screen)
+        and bool(screen.query("#library-media-trash-open"))
+    )
+
+
+async def _wait_for_first_media_page(screen, pilot) -> None:
+    """Wait until the Trash button can be pressed, or say what is stuck."""
+    from Tests.UI.test_library_shell import _wait_for_condition
+
+    browse = screen._library_media_browse_controller
+    await _wait_for_condition(
+        pilot,
+        lambda: _first_media_page_settled(screen),
+        message=lambda: (
+            "The first Media page never settled: "
+            f"applied={browse.applied_result is not None} "
+            f"loading={browse.loading} facet_loading={browse.facet_loading} "
+            f"entry_focus_pending={screen._library_pending_list_entry_focus} "
+            f"trash_button={bool(screen.query('#library-media-trash-open'))} "
+            f"error={browse.error_copy!r}"
+        ),
     )
 
 
@@ -602,7 +622,6 @@ async def _open_media_trash_with_items(host, pilot, trash_items):
     """Drive the real screen into the Trash view over a seeded trash page."""
     from Tests.UI.test_library_shell import (
         _active_library_screen,
-        _wait_for_condition,
         _wait_for_library_shell,
         _wait_for_selector,
     )
@@ -615,11 +634,7 @@ async def _open_media_trash_with_items(host, pilot, trash_items):
 
     await _wait_for_selector(screen, pilot, "#library-row-browse-media")
     screen.query_one("#library-row-browse-media").press()
-    await _wait_for_condition(
-        pilot,
-        lambda: _first_media_page_settled(screen),
-        message="The first Media page never settled.",
-    )
+    await _wait_for_first_media_page(screen, pilot)
     screen.query_one("#library-media-trash-open").press()
     await _wait_for_selector(
         screen, pilot, f"#library-media-trash-row-{len(trash_items) - 1}"
@@ -850,11 +865,7 @@ async def test_media_trash_focus_initial_success_and_empty_fallback(
         media_row = screen.query_one("#library-row-browse-media", Button)
         media_row.focus()
         await pilot.press("enter")
-        await _wait_for_condition(
-            pilot,
-            lambda: _first_media_page_settled(screen),
-            message="The first Media page never settled.",
-        )
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")
@@ -903,11 +914,7 @@ async def test_media_trash_initial_entry_failure_sets_retry_focus_intent():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_condition(
-            pilot,
-            lambda: _first_media_page_settled(screen),
-            message="The first Media page never settled.",
-        )
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")
@@ -977,11 +984,7 @@ async def test_media_trash_focus_falls_back_when_next_becomes_disabled():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_condition(
-            pilot,
-            lambda: _first_media_page_settled(screen),
-            message="The first Media page never settled.",
-        )
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")
@@ -1046,11 +1049,7 @@ async def test_media_trash_filter_retry_page_and_type_use_applied_scope():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_condition(
-            pilot,
-            lambda: _first_media_page_settled(screen),
-            message="The first Media page never settled.",
-        )
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         controller = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -1187,11 +1186,7 @@ async def test_media_trash_filter_type_focus_and_escape_use_real_keyboard_inputs
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_condition(
-            pilot,
-            lambda: _first_media_page_settled(screen),
-            message="The first Media page never settled.",
-        )
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")
@@ -1426,7 +1421,6 @@ async def test_media_trash_render_retry_matches_recoverable_browse_authority():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -1440,7 +1434,7 @@ async def test_media_trash_render_retry_matches_recoverable_browse_authority():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         controller = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -1632,6 +1626,7 @@ async def test_media_trash_compact_status_folds_after_two_readable_rows():
                 lambda: screen._media_state.reader_layout.items_open,
                 message="Compact Items pane never opened.",
             )
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")
@@ -1707,7 +1702,7 @@ async def test_media_trash_focus_recovers_after_suppressed_canvas_sync(monkeypat
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         controller = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -1759,7 +1754,6 @@ async def test_media_trash_disabled_browse_controls_name_mutation_interlock():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -1773,7 +1767,7 @@ async def test_media_trash_disabled_browse_controls_name_mutation_interlock():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         controller = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -2581,6 +2575,7 @@ async def test_media_trash_geometry_four_sizes_paints_all_fixed_controls(size):
                 message="Items pane never opened for compact Trash inspection.",
             )
         await pilot.pause()
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")
@@ -2909,7 +2904,7 @@ async def test_media_trash_back_generation_fences_late_reactivated_completion():
             screen = _active_library_screen(host)
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-media", Button).press()
-            await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+            await _wait_for_first_media_page(screen, pilot)
             screen.query_one("#library-media-trash-open", Button).press()
             await _wait_for_condition(
                 pilot,
@@ -3060,7 +3055,7 @@ async def test_media_trash_unmount_fences_inflight_restore_completion():
             screen = _active_library_screen(host)
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-media", Button).press()
-            await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+            await _wait_for_first_media_page(screen, pilot)
             screen.query_one("#library-media-trash-open", Button).press()
             await _wait_for_selector(screen, pilot, "#library-media-trash-row-0")
             await _wait_for_condition(
@@ -4681,7 +4676,7 @@ async def _open_trash_production(host, pilot, items):
     feed = _MountedTrashFeed(list(items))
     feed.install(host.app_instance.media_reading_scope_service)
     screen.query_one("#library-row-browse-media", Button).press()
-    await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+    await _wait_for_first_media_page(screen, pilot)
     screen.query_one("#library-media-trash-open", Button).press()
     controller = screen._library_media_trash_browse_controller
     await _wait_for_condition(

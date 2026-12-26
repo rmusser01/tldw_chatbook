@@ -4133,11 +4133,12 @@ def _media_canvas_repainted(screen) -> bool:
     repaints can pick the instance the repaint is already removing, and that
     press is dropped. A test that presses a Media control after an event that
     repaints the canvas (a page result, a failure) waits for this first. The
-    results, toolbar included, also repaint on their own.
+    results, toolbar included, also repaint on their own. A canvas or results
+    being removed still answers queries, so neither counts as painted.
     """
     canvas = screen.query_one("#library-media-canvas", LibraryMediaCanvas)
     return not canvas.has_pending_recompose_callback and not any(
-        owner._recompose_required or owner.recompose_in_flight
+        owner._pruning or owner._recompose_required or owner.recompose_in_flight
         for owner in (canvas, canvas.results)
     )
 
