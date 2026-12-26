@@ -110,14 +110,24 @@ Report, and Compare Sources from the selected workspace's capture of ready
 Media sources and its processing route. Compare Sources requires two eligible
 sources. `ResearchStudioGenerator` rechecks the captured sources and outbound
 processing consent before using excerpts. Studio retains the captured route and
-generation settings across a retry.
+generation settings across a retry. The app holds the bounded attempts and known
+Server speech jobs for each authority, so Retry survives a rebuilt screen. They
+are not written to disk. Quit asks when a finished result has no saved owner.
+
+Provenance records the sources whose excerpts were sent, not the whole
+selection. Data Tables and Slides record every submitted source because their
+owners read it. The generator does not check sources again once the provider has
+answered: a finished result is always saved. History compares the catalog item
+and association versions of a selected source, and only the catalog item version
+of an attached one that is no longer selected.
 
 Local Summary, Report, and Compare Sources save to Chatbooks. Flashcards and
 Quiz save to the canonical Study deck/cards and Quiz/questions stores. A
 workspace output membership carries bounded provenance and refers to the owner
 ID. WorkspaceDB v17 adds the membership metadata column and v18 the Copy receipts. The saved-output
 selector keys each item by its owner kind and ID. It can still inspect an output
-after a source version changes and can remove a missing owner's Local link.
+after a source version changes and can remove a missing owner's Local link. An
+unreadable TTS history is reported as unreadable, never as a missing owner.
 
 Server text generation uses the selected server's chat completion route with
 chat persistence disabled. The canonical workspace artifact stores the output,
@@ -146,8 +156,8 @@ controls without adding a second command for a primary card. Unsupported
 owners show their recovery and the three Planned labels are static text.
 
 Server Mind Map and Timeline save bounded Mermaid and chronological Markdown
-as `mindmap` and `timeline` workspace artifacts. Studio checks source versions
-again after generation and retains the resolved citation references. The same
+as `mindmap` and `timeline` workspace artifacts. Studio retains the resolved
+citation references. The same
 review and exact-version export flow applies to both diagrams.
 
 Executive Brief, Evidence-Bound Hypotheses, and Research Proposal Pack use
@@ -164,7 +174,7 @@ server-managed credentials and disabled usage quotas on this route. Studio
 opens the published revision and exports CSV, JSON, or XLSX through Data Tables.
 
 Server Slides uses the native structured Slides route and visual-style catalog
-for one versioned Media item. Studio checks the source before and after
+for one versioned Media item. Studio checks the source before
 generation and exports the native Markdown, JSON, and Reveal.js ZIP. If a
 launch response is lost, Studio asks the user to check Server Slides because
 the generation endpoint has no replay receipt.
@@ -174,12 +184,18 @@ model, and voice. Local saves in TTS history and links the history ID. Server
 saves through the Speech job owner and links its output artifact. Preview
 voice synthesizes a fixed sample through the selected authority. Stop waiting
 detaches Studio from a Server speech job and retry reconnects to a known job.
+After a failed job, retry submits the same script as a new job.
 
 Native table, presentation, and speech content is reopened through a saved
 Workspace reference. Studio deletes supported Server Slides and Speech items
 through their owners, then uses a version-checked update to retire the
 Workspace reference. If the reference update fails, the missing-link action
-can retry it. Data Tables deletion remains with its native Server owner.
+can retry it. Data Tables deletion remains with its native Server owner. An item
+whose native version moved on is shown as changed and its reference is kept.
+
+Each Server owner is probed on its own. If Study cannot be read, history still
+lists the other outputs with an unknown total. `list_outputs` then raises, so
+Copy cannot treat the partial list as complete.
 
 ## Workspace menu and search
 

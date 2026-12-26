@@ -333,6 +333,38 @@ Choose a provider and model in Studio and select **Check processing route**.
 sources. On Server, **Stop** asks Data Tables to cancel its generation job. If
 the Server confirms cancellation, start a new generation from **More outputs…**.
 
+Studio writes most outputs from excerpts, not from the full text of your
+sources. The options show how many of the selected sources it can read. Raise
+**Top K** in **Advanced options** to include more. Audio Summary includes up to
+50 sources. The saved message says how many were used, and the output lists only
+those. Data Tables and Slides are different: the Server reads the sources itself.
+
+If an output reaches **Max output tokens**, Studio keeps it and marks it as
+incomplete. Local providers do not report this, so check the end of a long Local
+output. Raise the limit and generate again if text is missing.
+
+If a generation stops or cannot be saved, choose **Retry output**. You can leave
+Research and come back first. Studio does not repeat a provider request that
+already finished. Unfinished operations are kept only until you close the app,
+which asks first if a finished result is not saved yet. Retry is not offered when
+the owner cannot continue the operation, for example after a failed Data Tables
+job.
+
+**Output history** can add these notes:
+
+- **Sources changed since generation**: a source was updated or removed after
+  Studio read it. The output is kept. Clearing a source's checkbox does not count
+  as a change.
+- **The owner could not be read** or **Some outputs could not be loaded**: the
+  items may still exist. Try again before you remove anything.
+
+If a table or presentation was edited on the Server, **Output actions** says that
+it changed. Open it there. Studio does not offer to remove it.
+
+**Regenerate and replace** starts with the title of the saved output, and with its
+earlier options if you made it since opening the app. Deleting a Local Audio
+Summary also deletes its script and audio.
+
 ## Deep Research
 
 Deep Research runs a longer investigation in **Runs** and can bring its Report
