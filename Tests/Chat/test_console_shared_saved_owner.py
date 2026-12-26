@@ -20,6 +20,36 @@ shared_mobile_case = _shared_fixture
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.loopback_network]
 
 
+#: Only guards against a hang: a send ends the wait itself, whatever its outcome.
+#: The random splash card stays on. ``digital_rain`` held one send for 29 s, but
+#: without a splash the Library screen mounts and saves its rail state, and a
+#: config write during a send can make it fail.
+COLD_SEND_SECONDS = 60.0
+
+
+async def _send_reaches(case, receipt, reached, missed):
+    """Wait until an accepted send sets ``reached``; if it ends first, say how.
+
+    Returns the send's own task, still running, for the caller to await.
+    """
+    turn = asyncio.create_task(
+        case.app.console_runtime.wait_for_turn(receipt.native_id)
+    )
+    arrival = asyncio.create_task(asyncio.to_thread(reached.wait, COLD_SEND_SECONDS))
+    await asyncio.wait({turn, arrival}, return_when=asyncio.FIRST_COMPLETED)
+    arrived = reached.is_set()
+    reached.set()  # Frees the waiting thread when the send ended first.
+    await arrival
+    if arrived:
+        return turn
+    ended = "still running"
+    if turn.done():
+        [ended] = await asyncio.gather(turn, return_exceptions=True)
+        if isinstance(ended, KeyError):  # It ended before this wait began.
+            ended = await case.service.query_command(receipt.command_id)
+    pytest.fail(f"{missed}; the send: {ended!r} {getattr(ended, 'reason', '')}")
+
+
 async def _native_hydrate(case, conversation_id, **kwargs):
     tree = await load_console_conversation_tree(case.app, conversation_id)
     settings = hydrate_console_generation_settings(
@@ -390,8 +420,8 @@ async def test_terminal_presentation_cleanup_preserves_adopted_native_turn(
                 )
                 submitted = await case.service.submit_command(ticket["ticket"], payload)
                 assert submitted.state == "pending"
-                assert await asyncio.to_thread(provider_entered.wait, 5), (
-                    "Native provider did not enter"
+                turn = await _send_reaches(
+                    case, submitted, provider_entered, "Native provider did not enter"
                 )
             if fault == "supersede":
                 current[0] = False
@@ -417,12 +447,11 @@ async def test_terminal_presentation_cleanup_preserves_adopted_native_turn(
             release_provider.set()
             await asyncio.gather(terminal, return_exceptions=True)
         if shared:
-            async with asyncio.timeout(5):
-                while not any(
-                    "shared accepted turn survives" in str(m.content)
-                    for m in store.messages_for_session(opened.id)
-                ):
-                    await asyncio.sleep(0.01)
+            await asyncio.wait_for(turn, COLD_SEND_SECONDS)
+            assert any(
+                "shared accepted turn survives" in str(m.content)
+                for m in store.messages_for_session(opened.id)
+            )
             assert store.active_session_id == prior.id
 
 
@@ -736,7 +765,7 @@ async def test_durable_first_send_bridge_preserves_original_live_target(
         assert sent.state == "pending"
         phone = None
         try:
-            assert await asyncio.to_thread(committed.wait, 5)
+            turn = await _send_reaches(case, sent, committed, "Send did not commit")
             phone = asyncio.create_task(
                 case.app.console_runtime.open_remote_conversation(ids[0])
             )
@@ -758,16 +787,15 @@ async def test_durable_first_send_bridge_preserves_original_live_target(
         finally:
             release.set()
             if phone is not None:
-                opened = await asyncio.wait_for(phone, 5)
+                opened = await asyncio.wait_for(phone, COLD_SEND_SECONDS)
         assert opened is live
         assert live.id != live.persisted_conversation_id == ids[0]
         assert len(store.sessions()) == 1
-        async with asyncio.timeout(5):
-            while not any(
-                m.content == "durable first Send finished"
-                for m in store.messages_for_session(live.id)
-            ):
-                await asyncio.sleep(0.01)
+        await asyncio.wait_for(turn, COLD_SEND_SECONDS)
+        assert any(
+            m.content == "durable first Send finished"
+            for m in store.messages_for_session(live.id)
+        )
         assert store.active_session_id is None
 
 
