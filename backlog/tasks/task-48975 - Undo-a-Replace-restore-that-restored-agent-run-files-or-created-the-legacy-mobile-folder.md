@@ -64,5 +64,5 @@ All three refusals were real, and each is fixed. `Tests/Backup_Recovery/test_rol
 
 **Code review.** A local review found that the first version took the identity of a database from the live file and so accepted a swapped one, and that nothing tested the promise that the undo keeps later writes. Both are fixed: the `new-computer` case now writes to a restored database after the restore, leaves the change in the `-wal` file, undoes the restore and then undoes the undo.
 
-Modified: `later_rollback.py`, `restore_groups.py`, `Docs/Backup-and-Recovery.md`, `test_selected_owner_absence.py`. Added: the two test files.
+Modified: `later_rollback.py`, `restore_groups.py`, `Docs/Backup-and-Recovery.md`, `test_selected_owner_absence.py`, `test_mobile_consolidation_preview.py`. Added: the two test files.
 <!-- SECTION:NOTES:END -->

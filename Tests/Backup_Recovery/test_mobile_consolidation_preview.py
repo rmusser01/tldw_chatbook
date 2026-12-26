@@ -210,6 +210,23 @@ def test_unknown_non_database_source_content_blocks_even_without_stores(tmp_path
     assert "mobile_unknown_source_content" in preview.issues
 
 
+def test_partly_removed_history_is_reported(tmp_path):
+    """A later rollback relies on this to refuse a partial folder (TASK-48975)."""
+    from Tests.Backup_Recovery.mobile_consolidation_fixture import seed_legacy_mobile
+    from tldw_chatbook.Backup_Recovery.mobile_consolidation import (
+        preview_mobile_consolidation,
+    )
+
+    for leaf in ("chat.db", "runs.db", "workspaces.db"):
+        source = tmp_path / leaf / "mobile"
+        source.parent.mkdir(mode=0o700)
+        seed_legacy_mobile(source)
+        for path in source.glob(leaf + "*"):
+            path.unlink()
+        preview = preview_mobile_consolidation(source, _stores(tmp_path))
+        assert "mobile_missing_store" in preview.issues, leaf
+
+
 def _config(tmp_path, name, canonical):
     path = tmp_path / (name + ".toml")
     path.write_text(
