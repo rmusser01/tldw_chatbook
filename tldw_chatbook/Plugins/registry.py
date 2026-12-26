@@ -386,15 +386,16 @@ class PluginRegistry:
         """Name the trusted plugins enabled for a workspace, as stored.
 
         Untrusted intent, for deciding whether to ask about a locked plugin;
-        it never authorizes one (``PluginAdmission`` does).
+        it never authorizes one (``PluginAdmission`` does). A plugin still waiting
+        for its alias review is left out: it cannot run, unlocked or not.
         """
         rows = self._connection.execute(
-            "SELECT COALESCE(i.alias, i.installation_id) AS name FROM installations i"
+            "SELECT i.alias AS name FROM installations i"
             " JOIN revision_trust t ON t.installation_id=i.installation_id"
             " AND t.revision_digest=i.revision_digest AND t.reviewed=1"
             " LEFT JOIN activation a ON a.installation_id=i.installation_id"
             " AND a.workspace_id=?"
-            " WHERE CASE COALESCE(a.intent, 'inherit') WHEN 'inherit'"
+            " WHERE i.alias IS NOT NULL AND CASE COALESCE(a.intent, 'inherit') WHEN 'inherit'"
             " THEN i.activation_default=1 ELSE a.intent='enabled' END"
             " ORDER BY name LIMIT ?",
             (workspace_id, PAGE_SIZE),

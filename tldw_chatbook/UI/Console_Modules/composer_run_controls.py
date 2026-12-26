@@ -1100,8 +1100,21 @@ async def _dispatch_console_draft_send(
             stash = composer.capture_draft_for_send() if composer else None
         from ..Console_Modules.wiring import _plugins_answered, receive_console_visible_intent
 
-        if session_id and not await _plugins_answered(self, session_id, sending=True):  # TASK-49360
-            return False
+        if session_id:  # TASK-49360
+            was_visible = self._console_visible_draft_session_id == session_id
+            if not await _plugins_answered(self, session_id, sending=True):
+                diagnostic.outcome = "refused"
+                return False
+            if was_visible and (
+                self._console_visible_draft_session_id != session_id
+                or not self.is_attached
+            ):
+                diagnostic.outcome = "refused"
+                self.app_instance.notify(
+                    "Console chat changed before send; the draft was kept in its original chat.",
+                    severity="warning",
+                )
+                return False
 
         try:
             # TASK-41904: a Send pressed while the one-time first-send save

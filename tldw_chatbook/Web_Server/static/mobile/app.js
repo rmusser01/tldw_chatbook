@@ -571,6 +571,10 @@
       for (const control of card.querySelectorAll("button, select, input, textarea")) setDisabled(control, !ready || state.view !== "chat" || blockedFor(card.commandTarget));
     }
   }
+  const refusalCopy = {
+    plugins_locked: "Plugins are locked. In the Chatbook terminal, unlock them (F8, Authority…) or send one message without them, then send again here.",
+    plugins_unavailable: "Plugins cannot run right now. In the Chatbook terminal, see Plugins (F8) or send one message without them, then send again here."
+  };
   function receiptLabel(receipt, unknown) {
     if (unknown) return "Response lost · checking command ID; no replay";
     if (!receipt) return "Submitting…";
@@ -579,7 +583,8 @@
     if (receipt.action.includes("stop") && receipt.state === "accepted") return "Stop requested · physical exit not confirmed";
     if (receipt.state === "queued") return action + ": queued · consumption not confirmed";
     if (receipt.state === "outcome_unknown") return action + ": outcome unknown · open terminal";
-    return action + ": " + receipt.state + (receipt.reason ? " · " + receipt.reason : "");
+    const reason = refusalCopy[receipt.reason] || receipt.reason;
+    return action + ": " + receipt.state + (reason ? " · " + reason : "");
   }
   function pruneTerminalCommands() {
     let terminal = 0;

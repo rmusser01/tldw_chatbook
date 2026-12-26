@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 from dataclasses import fields
 from functools import partial
 from typing import ClassVar
@@ -259,14 +260,13 @@ class ConsoleWorkflowSetup(SafeModalDismissMixin, ModalScreen):
             return
 
     async def _submit(self, setup, generation):
-        from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import (
-            require_plugins_answered,
-        )
-
         try:
             try:
                 try:
-                    await require_plugins_answered(
+                    hold = await asyncio.to_thread(
+                        import_module, "tldw_chatbook.UI.Console_Modules.plugin_lock_hold"
+                    )
+                    await hold.require_plugins_answered(
                         self,
                         setup.binding.workspace_id,
                         error="plugins_not_answered",

@@ -7306,9 +7306,14 @@ class ConsoleChatController:
                 )
             configuration = replace(configuration, skill_context_maximum=maximum)
         except (OSError, ValueError, PermissionError, RuntimeError, TypeError):
+            from tldw_chatbook.Plugins.availability import authority_locked  # TASK-49360
+
             self.store.set_provider_continuation_warning(
                 message.id,
-                "Managed continuation no longer matches its original authority. Start a new run or discard it.",
+                "This run used plugins, and they are locked. Unlock them in Plugins (F8, Authority…), then try again."
+                if checkpoint.managed_resume is not None
+                and await authority_locked(plugin_service)
+                else "Managed continuation no longer matches its original authority. Start a new run or discard it.",
             )
             return False
         (

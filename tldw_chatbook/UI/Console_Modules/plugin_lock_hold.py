@@ -6,21 +6,24 @@ send, and until this module nothing said so. The first Console action that
 would start a reply now waits for an answer: unlock, send without plugins, or
 not now. One answer covers the rest of the app run.
 
-The check never opens plugin storage on the UI loop, and never at all when no
-trusted plugin is enabled where the reply would run. Stored intent read here is
-unauthenticated: it only decides whether to ask, never what may run.
+``Plugins/availability.py`` decides whether there is anything to ask: plugin
+storage is never opened on the UI loop, and never at all when no trusted plugin
+is enabled where the reply would run.
 
-Imported by the first action that starts a reply, so it adds nothing to the
-ADR-097 boot census.
-The composer's send and the queue load it on a worker thread
-(``wiring._plugins_answered``).
+A new way to start a reply must ask here first. Search for callers of
+``submit_draft``, ``accept_received_intent`` and
+``recover_provider_continuation``. A phone send has nobody to ask, so
+``Chat/console_remote_commands.py`` refuses it instead.
+
+Imported by the first action that starts a reply, on a worker thread
+(``wiring._plugins_answered``), so it adds nothing to the ADR-097 boot census.
 """
 
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from importlib import import_module
-from pathlib import Path
 from typing import Any
 
 from loguru import logger
@@ -30,24 +33,31 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.widgets import Button, Label, Static
 from textual.worker import WorkerCancelled, WorkerFailed
 
+from tldw_chatbook.Plugins.availability import (
+    CLEARED,
+    UnavailablePlugins,
+    unavailable_plugins,
+)
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 from tldw_chatbook.Widgets.confirmation_dialog import (
     ConfirmationDialog,
     await_quit_prompt,
+    confirm_quit_discarding_edits,
 )
+
+from .sent_draft import PLUGINS_REFUSED
 
 UNLOCK_LABEL = "Unlock…"
 OPEN_LABEL = "Open Plugins"
 SEND_WITHOUT_LABEL = "Send without plugins"
 NOT_NOW_LABEL = "Not now"
-NOT_SENT_NOTICE = "Not sent: plugins are not available yet. Your text was kept."
+NOT_SENT_NOTICE = f"{PLUGINS_REFUSED} Your text was kept."
 NOT_STARTED_NOTICE = "Not started: plugins are not available yet."
 RUN_NOT_STARTED = f"{NOT_STARTED_NOTICE} See the Plugins screen (F8)."
 ALREADY_ASKING_NOTICE = "Answer the open question about plugins first."
 
-#: App attributes. ``True``, or the workspace ids found to have nothing to ask.
-_CLEARED = "_console_plugin_hold_cleared"
+#: App attribute: true while the question is open.
 _ASKING = "_console_plugin_hold_asking"
 _NAMES_SHOWN = 3
 _VANISHED = object()  # The question left the screen unanswered.
@@ -126,28 +136,6 @@ def question_copy(
     )
 
 
-def _enabled_plugins(root: Path | None, workspace_id: str) -> tuple[str, ...] | None:
-    """Names of the plugins this reply would lose; ``None`` if unreadable."""
-    if root is None:
-        from tldw_chatbook.config import get_user_data_dir
-
-        root = get_user_data_dir()
-    path = Path(root) / "plugins" / "registry.sqlite3"
-    if not path.is_file():
-        return ()
-    from tldw_chatbook.Plugins.registry import PluginRegistry
-
-    try:
-        registry = PluginRegistry(path)
-        try:
-            return registry.enabled_names(workspace_id)
-        finally:
-            registry.close()
-    except Exception as error:  # noqa: BLE001 - e.g. an older schema: ask the owner
-        logger.info("Plugin registry not readable yet ({})", type(error).__name__)
-        return None
-
-
 async def plugins_answered(
     screen: Any,
     session_id: str | None,
@@ -156,6 +144,7 @@ async def plugins_answered(
     workspace_id: str | None = None,
     notice: str | None = NOT_STARTED_NOTICE,
     can_leave: bool = True,
+    unsent: str | None = None,
 ) -> bool | None:
     """Whether a reply may start now; asks once per app run when plugins cannot run.
 
@@ -168,15 +157,17 @@ async def plugins_answered(
         workspace_id: The workspace itself, for work that has no chat yet.
         notice: What to say when nothing starts; ``None`` when the caller says it.
         can_leave: Whether an answer may switch to the Plugins screen.
+        unsent: Text only the caller still holds, as "edited message". Quitting
+            while the question is open asks before discarding it.
 
     Returns:
-        True to go on, False to stop here, or None to stop because the user is
-        leaving the screen, so nothing new may open on it.
+        True to go on, False to stop here, or None to stop with nothing new
+        opened: the user is leaving the screen, or the question is already open.
     """
     app = getattr(screen, "app_instance", None) or screen.app
-    cleared = vars(app).get(_CLEARED)
-    build = getattr(app, "_build_plugin_service", None)
-    if cleared is True or not callable(build):
+    if vars(app).get(CLEARED) or not callable(
+        getattr(app, "_build_plugin_service", None)
+    ):
         return True
     if workspace_id is None:
         try:
@@ -184,55 +175,28 @@ async def plugins_answered(
             workspace_id = store.session_workspace_id(session_id)
         except KeyError:
             return True  # The chat is gone; the send's own checks say so.
-    if cleared is None:
-        cleared = set()
-        setattr(app, _CLEARED, cleared)
-    if workspace_id in cleared:
+    lost = await unavailable_plugins(app, workspace_id)
+    if lost is None:
         return True
-    service = vars(app).get("_plugin_service")
-    root = getattr(service, "profile_root", None)
-    names = await asyncio.to_thread(_enabled_plugins, root, workspace_id)
-    if names != ():
-        # Heavy to import, so not on the UI loop, where the next line runs.
-        await asyncio.to_thread(import_module, "tldw_chatbook.Plugins.service")
-        service = build()
-        try:
-            posture = await service.authority_status()
-        except Exception as error:  # noqa: BLE001 - unknown is not usable
-            logger.warning(
-                "Plugin authority state unavailable ({})", type(error).__name__
-            )
-            posture = "unavailable"
-        if posture in {"ready", "ready_reduced"}:
-            setattr(app, _CLEARED, True)
-            return True
-        if names is None:  # The owner has now brought an older schema up to date.
-            names = await asyncio.to_thread(_enabled_plugins, root, workspace_id)
-    if names == ():
-        # Enabling a plugin needs unlocked authority, so this holds all run.
-        cleared.add(workspace_id)
-        return True
-    if vars(app).get(_CLEARED) is True:  # Answered while this one was reading.
-        return True
+    answer = None
     if vars(app).get(_ASKING):
-        app.notify(ALREADY_ASKING_NOTICE, severity="warning", markup=False)
-        return False
-    setattr(app, _ASKING, True)
-    try:
-        answer = await screen.run_worker(
-            _ask(screen, service, names or (), posture == "locked", can_leave),
-            group="console-plugin-lock-question",
-            exit_on_error=False,
-        ).wait()
-    except (WorkerCancelled, WorkerFailed) as error:
-        logger.warning("Plugin question ended early ({})", type(error).__name__)
-        answer = None
-        if isinstance(error, WorkerCancelled):  # The screen it was about is gone.
-            notice = None
-    finally:
-        setattr(app, _ASKING, False)
+        notice = notice and ALREADY_ASKING_NOTICE
+    elif screen.is_attached:
+        setattr(app, _ASKING, True)
+        try:
+            answer = await screen.run_worker(
+                _ask(screen, lost, can_leave, unsent),
+                group="console-plugin-lock-question",
+                exit_on_error=False,
+            ).wait()
+        except (WorkerCancelled, WorkerFailed) as error:
+            logger.warning("Plugin question ended early ({})", type(error).__name__)
+            if isinstance(error, WorkerCancelled):  # The screen it was about is gone.
+                notice = None
+        finally:
+            setattr(app, _ASKING, False)
     if answer:
-        setattr(app, _CLEARED, True)
+        setattr(app, CLEARED, True)
     elif notice:
         app.notify(notice, severity="warning", markup=False)
     return answer
@@ -250,21 +214,20 @@ async def require_plugins_answered(
 
 def ask_again(app: Any) -> None:
     """Forget this app run's answer, once plugin authority was reset."""
-    vars(app).pop(_CLEARED, None)
+    vars(app).pop(CLEARED, None)
 
 
 async def _ask(
-    screen: Any,
-    service: Any,
-    names: tuple[str, ...],
-    can_unlock: bool,
-    can_leave: bool,
+    screen: Any, lost: UnavailablePlugins, can_leave: bool, unsent: str | None
 ) -> bool | None:
     """Show the question, and the unlock dialog when that is the answer."""
     app = screen.app
     choice = await _answer(
         app,
-        ConsolePluginsLockedDialog(names, can_unlock=can_unlock, can_leave=can_leave),
+        ConsolePluginsLockedDialog(
+            lost.names, can_unlock=lost.can_unlock, can_leave=can_leave
+        ),
+        unsent,
     )
     if choice == "send":
         logger.info("Console replies continue without plugins for this app run")
@@ -272,17 +235,17 @@ async def _ask(
     if choice is not True:
         # Its own "not now" is False; None is navigation closing every dialog.
         return False if choice is False else None
-    if can_unlock:
-        from tldw_chatbook.Widgets.plugin_review_modal import PluginAuthorityDialog
-
-        result = await _answer(app, PluginAuthorityDialog(service, "unlock"))
+    if lost.can_unlock:
+        modal = await asyncio.to_thread(
+            import_module, "tldw_chatbook.Widgets.plugin_review_modal"
+        )
+        dialog = modal.PluginAuthorityDialog(lost.service, "unlock")
+        result = await _answer(app, dialog, unsent)
         if result is True:
             return True
-        if result is _VANISHED:
-            return None
-        # Closed: "not now". Its Cancel is also None, so navigation reads the same.
-        if result is None:
-            return False
+        if result is None or result is _VANISHED:
+            # Its own Cancel is "not now"; anything else that closed it is not.
+            return False if dialog.cancelled else None
         # A restored profile needs the Plugins screen's recovery review.
         if not can_leave:
             return False
@@ -290,7 +253,11 @@ async def _ask(
     return None
 
 
-async def _answer(app: Any, dialog: Any) -> Any:
+async def _answer(app: Any, dialog: Any, unsent: str | None) -> Any:
+    if unsent:
+        dialog.confirm_quit = partial(
+            confirm_quit_discarding_edits, dialog, f"Quitting discards your {unsent}."
+        )
     try:
         return await await_quit_prompt(
             app, dialog, no_answer=_VANISHED, vanished_notice=None

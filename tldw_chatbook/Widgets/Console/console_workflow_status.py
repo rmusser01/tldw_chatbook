@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 from functools import partial
 from uuid import uuid4
 
@@ -1202,13 +1203,12 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
             current = await self.reads.read(self.coordinator.view, self.workflow_id)
             if (current.control_revision, current.status) != (expected, full.status):
                 raise ValueError("This review changed. Review the refreshed revision.")
-            from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import (
-                require_plugins_answered,
-            )
-
             co = self.coordinator
             if action in {"approve", "revise", "resume"}:  # TASK-49360
-                await require_plugins_answered(
+                hold = await asyncio.to_thread(
+                    import_module, "tldw_chatbook.UI.Console_Modules.plugin_lock_hold"
+                )
+                await hold.require_plugins_answered(
                     self,
                     current.request.binding.workspace_id,
                     error="plugins_not_answered",

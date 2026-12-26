@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 from datetime import datetime
 
 from textual import on, work
@@ -377,14 +378,15 @@ class ConsoleGoalStatus(SafeModalDismissMixin, ModalScreen[None]):
 
     @work(exclusive=True, group="goal-resume")
     async def resume_goal(self, goal, *, relaunch: bool = False) -> None:
-        from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import (
-            require_plugins_answered,
-        )
-
         coordinator = self.coordinator
         try:
             # TASK-49360: asked in this worker, never on the dialog's pump.
-            await require_plugins_answered(self, goal.request.binding.workspace_id)
+            hold = await asyncio.to_thread(
+                import_module, "tldw_chatbook.UI.Console_Modules.plugin_lock_hold"
+            )
+            await hold.require_plugins_answered(
+                self, goal.request.binding.workspace_id
+            )
             await asyncio.shield(
                 coordinator.launch(goal.request, goal.launch_id, app=self.app_instance)
                 if relaunch

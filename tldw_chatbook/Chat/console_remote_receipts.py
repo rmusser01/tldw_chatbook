@@ -188,7 +188,12 @@ class ConsoleRemoteReceipts:
                     ),
                     "queued": "queued_consumption_unconfirmed",
                     "applied": None,
-                    "refused": "command_refused",
+                    "refused": (
+                        outcome.get("reason")
+                        if outcome.get("reason")
+                        in {"plugins_locked", "plugins_unavailable"}
+                        else "command_refused"
+                    ),
                     "outcome_unknown": "handoff_interrupted",
                 }[outcome["state"]],
             )

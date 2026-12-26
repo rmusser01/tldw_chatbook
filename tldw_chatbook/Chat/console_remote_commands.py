@@ -23,6 +23,11 @@ REVISION_FIELDS = (
 )
 
 
+#: Refusals a phone may name (``static/mobile/app.js`` holds their words).
+PLUGINS_LOCKED = "plugins_locked"
+PLUGINS_UNAVAILABLE = "plugins_unavailable"
+
+
 class ConsoleRemoteCommands:
     """Route commands without borrowing a view, composer or execution authority."""
 
@@ -164,6 +169,14 @@ class ConsoleRemoteCommands:
             observers=(self.runtime._preparation_reads,),
             require_current=require_current,
         )
+        # TASK-49360: nobody at the terminal to ask, so a phone send is refused.
+        from tldw_chatbook.Plugins.availability import unavailable_plugins
+
+        lost = await unavailable_plugins(
+            controller.app, store.session_workspace_id(session.id)
+        )
+        if lost is not None:
+            raise ValueError(PLUGINS_LOCKED if lost.can_unlock else PLUGINS_UNAVAILABLE)
         require_current()
         inputs = store.command_input_snapshot(
             session.id, text=text, command_id=command_id

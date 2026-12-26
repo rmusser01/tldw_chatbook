@@ -5,10 +5,12 @@ import base64
 import json
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from Tests.agent_runs_owner import owned_agent_runs_db
+from tldw_chatbook import Web_Server as served
 from tldw_chatbook.Chat.console_remote_models import ConsoleHostIdentity, ConsoleTarget
 from tldw_chatbook.Chat.console_remote_receipts import (
     ConsoleRemoteReceipts,
@@ -864,3 +866,24 @@ async def test_prior_owner_unknown_discovery_preserves_current_native_decision(
     assert commands.calls == 1
     with pytest.raises(ValueError):
         await successor.submit(pending.token, {})
+
+
+@pytest.mark.parametrize(
+    ("reason", "stored"),
+    [
+        ("plugins_locked", "plugins_locked"),
+        ("plugins_unavailable", "plugins_unavailable"),
+        ("Unknown chat body text", "command_refused"),
+    ],
+)
+async def test_only_a_plugin_refusal_is_named_to_the_phone(
+    receipt_owner, reason, stored
+):
+    """TASK-49360: a receipt stores fixed codes only, and the page words these."""
+    owner, commands, _advance = receipt_owner
+    commands.result = {"state": "refused", "reason": reason}
+    payload = {"text": "hello"}
+    receipt = await owner.submit(owner.issue("send", target(), payload).token, payload)
+    assert (receipt.state, receipt.reason) == ("refused", stored)
+    page = Path(served.__file__).parent / "static" / "mobile" / "app.js"
+    assert stored == "command_refused" or f'{stored}: "' in page.read_text("utf-8")

@@ -239,8 +239,9 @@ Console, including hooks marked as required.
 
 The first time you ask for a reply in Console, Chatbook asks what to do if a
 trusted plugin is enabled for that chat's workspace. The same goes for
-Regenerate, Retry, Continue, a resumed queue, Buddy replies, and starting or
-resuming a goal or workflow run:
+Regenerate, Retry, Continue, Resend, Edit & resend, feedback on selected text, a
+resumed queue, **Resume** and **Take over** on an interrupted tool run, Buddy
+replies, and starting or resuming a goal or workflow run:
 
 - **Unlock…** asks for the plugin passphrase, then sends your message with the
   plugins on.
@@ -253,6 +254,11 @@ the plugins, the question offers **Open Plugins** instead of **Unlock…**. When
 you are starting or resuming a goal or workflow run, it only names the Plugins
 screen, so what you typed in the setup form stays. Resetting plugin authority
 makes Chatbook ask again.
+
+The question opens in the terminal only. A message sent from the
+[phone page](console.md#phone-supervision-in-served-mode) is refused instead, and
+its draft stays on the phone. Unlock plugins in the terminal, or send one message
+there without them, then send again from the phone.
 
 You are not asked if you have already unlocked plugins, or if no trusted plugin
 is enabled there.

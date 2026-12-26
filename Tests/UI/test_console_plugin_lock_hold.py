@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import sqlite3
+import threading
 from types import SimpleNamespace
 
 import pytest
 from textual.widgets import Button, Input
 
+from Tests.Chat import test_console_received_intent_custody as custody_controls
 from Tests.Plugins import platform_support
 from Tests.Plugins.conftest import native_package as _native_package
 from Tests.UI.test_console_hook_review_send_freeze import (
@@ -32,6 +35,7 @@ from Tests.UI.test_console_workbench_contract import (
 from Tests.UI.test_destination_shells import _build_test_app
 
 native_package = _native_package
+intent_case = custody_controls.intent_case
 
 pytestmark = [
     pytest.mark.bootstrap_profile,
@@ -479,14 +483,11 @@ async def test_queue_manager_and_feedback_wait_too(restarted, monkeypatch):
             console = host.screen
             controller = console._ensure_console_chat_controller()
             session = controller.store.active_session_id
-            queue, calls, kept = console._prompt_queue, [], []
+            queue, calls = console._prompt_queue, []
             notices = _record_notices(app)
 
             async def act(*args, **_kwargs):
                 calls.append(args)
-
-            async def keep(_screen, text, _session_id):
-                kept.append(text)
 
             monkeypatch.setattr(controller, "skip_and_resume_prompt_queue", act)
             monkeypatch.setattr(controller, "resume_prompt_queue", act)
@@ -496,7 +497,6 @@ async def test_queue_manager_and_feedback_wait_too(restarted, monkeypatch):
                 lambda _id: SimpleNamespace(mode=PromptQueueMode.PAUSED),
             )
             monkeypatch.setattr(queue, "dispatch", act)
-            monkeypatch.setattr(sent_draft, "_keep_refused_text", keep)
             for start in (
                 lambda: queue.recover(
                     session, action="resume-next", expected_revision=0
@@ -510,13 +510,14 @@ async def test_queue_manager_and_feedback_wait_too(restarted, monkeypatch):
                 _key(host, "escape")
                 assert await _until(lambda worker=worker: worker.is_finished, 10)
                 await asyncio.sleep(0.2)
-            assert kept == ["feedback"] and not calls
-            # Only a refused message is told that its text was kept.
+            assert controller.store.session_draft(session) == "feedback" and not calls
+            # One notice each, and only the refused message is said to be kept.
             assert [n.split(":")[0] for n in notices] == [
                 "Not started",
                 "Not started",
                 "Not sent",
             ]
+            assert notices[-1].endswith("Your feedback is in the message box.")
     finally:
         await restarted.close()
 
@@ -561,7 +562,7 @@ async def test_the_workspace_decides_which_plugins_count(
     enabled, disabled_in, expected, restarted, tmp_path
 ):
     """One workspace's own choice wins over the default, both ways."""
-    from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import _enabled_plugins
+    from tldw_chatbook.Plugins.availability import enabled_plugins
 
     service = await restarted.install(enabled=enabled)
     if disabled_in:
@@ -572,7 +573,7 @@ async def test_the_workspace_decides_which_plugins_count(
         await service.commit(off, off.operation_id)
     await restarted.close()
     root = tmp_path / "plugin-profile"
-    asked = {w for w in ("workspace-a", "workspace-b") if _enabled_plugins(root, w)}
+    asked = {w for w in ("workspace-a", "workspace-b") if enabled_plugins(root, w)}
     assert asked == expected
 
 
@@ -840,5 +841,342 @@ async def test_an_edit_is_kept_as_the_draft_when_the_user_leaves_for_plugins(
             composer = console._console_composer_or_none()
             assert await _until(lambda: composer.draft_text() == "edited", 10)
             assert opened == ["plugins"] and not reopened
+    finally:
+        await restarted.close()
+
+
+def _hold_the_read(monkeypatch):
+    """Stop the check in its first read, before any question can open."""
+    from tldw_chatbook.Plugins import availability
+
+    read, reading, release = (
+        availability.enabled_plugins,
+        threading.Event(),
+        threading.Event(),
+    )
+
+    def held(*args):
+        reading.set()
+        release.wait(20)
+        return read(*args)
+
+    monkeypatch.setattr(availability, "enabled_plugins", held)
+    return reading, release
+
+
+def _start_with_text(console, start: str):
+    """Start a reply whose text only its worker holds from now on."""
+    from tldw_chatbook.UI.Console_Modules import sent_draft
+
+    if start == "feedback":
+        return console.run_worker(sent_draft.dispatch_feedback(console, "typed text"))
+    return console.run_worker(
+        console._message._edit_resend_console_message(
+            console._ensure_console_chat_controller(), "m1", "typed text"
+        )
+    )
+
+
+@pytest.mark.parametrize("start", ["edit", "feedback"])
+async def test_text_survives_a_check_cancelled_before_it_asks(
+    start, restarted, monkeypatch
+):
+    """Leaving Console cancels the worker that holds the only copy."""
+    service = await restarted.install()
+    host = ConsoleHarness(_app(service))
+    try:
+        async with host.run_test(size=(160, 45)):
+            console = host.screen
+            store = console._ensure_console_chat_store()
+            reading, release = _hold_the_read(monkeypatch)
+            worker = _start_with_text(console, start)
+            assert await _until(reading.is_set, 20)
+            worker.cancel()
+            assert await _until(lambda: worker.is_finished, 10)
+            release.set()
+            assert store.session_draft(store.active_session_id) == "typed text"
+            assert console._console_composer_or_none().draft_text() == "typed text"
+            assert not _asked(host)
+    finally:
+        await restarted.close()
+
+
+async def _open_unlock(host) -> None:
+    assert await _until(lambda: _asked(host), 20)
+    await _choose(host, "confirm-button")
+    assert await _until(
+        lambda: (
+            type(host.screen).__name__ == "PluginAuthorityDialog"
+            and host.screen.is_mounted
+        ),
+        10,
+    )
+
+
+async def test_navigation_closing_the_unlock_dialog_keeps_the_edit_as_a_draft(
+    restarted, monkeypatch
+):
+    """Navigation dismisses it with None, as Cancel does, but reopens nothing."""
+    service = await restarted.install()
+    host = ConsoleHarness(_app(service))
+    reopened = []
+    try:
+        async with host.run_test(size=(160, 45)):
+            console = host.screen
+            store = console._ensure_console_chat_store()
+
+            async def reopen(**kwargs):
+                reopened.append(kwargs)
+
+            monkeypatch.setattr(
+                console._message, "_open_console_message_edit_modal", reopen
+            )
+            worker = _start_with_text(console, "edit")
+            await _open_unlock(host)
+            host.screen.dismiss(None)
+            assert await _until(lambda: worker.is_finished, 10)
+            assert not reopened
+            assert store.session_draft(store.active_session_id) == "typed text"
+    finally:
+        await restarted.close()
+
+
+@pytest.mark.parametrize("dialog", ["question", "unlock"])
+async def test_quitting_over_the_question_asks_about_the_edit(dialog, restarted):
+    from tldw_chatbook.Widgets.confirmation_dialog import confirm_quit_screens
+
+    service = await restarted.install()
+    host = ConsoleHarness(_app(service))
+    answers = []
+    try:
+        async with host.run_test(size=(160, 45)):
+            _start_with_text(host.screen, "edit")
+            if dialog == "unlock":
+                await _open_unlock(host)
+            assert await _until(lambda: _asked(host) or dialog == "unlock", 20)
+            asked = host.screen
+
+            async def quit_walk():
+                answers.append(await confirm_quit_screens([asked]))
+
+            host.run_worker(quit_walk())
+            assert await _until(
+                lambda: host.screen is not asked and host.screen.is_mounted, 10
+            )
+            assert "edited message" in host.screen.message
+            _key(host, "escape")  # Keep editing.
+            assert await _until(lambda: answers == [False], 10)
+            assert host.screen is asked
+    finally:
+        await restarted.close()
+
+
+async def test_a_second_start_never_covers_the_open_question(restarted, monkeypatch):
+    service = await restarted.install()
+    host = ConsoleHarness(_app(service))
+    reopened = []
+    try:
+        async with host.run_test(size=(160, 45)):
+            console = host.screen
+            store = console._ensure_console_chat_store()
+
+            async def reopen(**kwargs):
+                reopened.append(kwargs)
+
+            monkeypatch.setattr(
+                console._message, "_open_console_message_edit_modal", reopen
+            )
+            controller = console._ensure_console_chat_controller()
+            console.run_worker(
+                console._message._regenerate_console_message(controller, "m1")
+            )
+            assert await _until(lambda: _asked(host), 20)
+            question = host.screen
+            worker = _start_with_text(console, "edit")
+            assert await _until(lambda: worker.is_finished, 10)
+            assert host.screen is question and not reopened
+            assert store.session_draft(store.active_session_id) == "typed text"
+    finally:
+        await restarted.close()
+
+
+async def test_a_service_that_cannot_be_built_still_asks(restarted):
+    """The workspace storage it needs may be missing; a send must not end the app."""
+    service = await restarted.install()
+    app = _app(service)
+
+    def broken():
+        raise AttributeError("get_workspace")
+
+    app._build_plugin_service = broken
+    host = ConsoleHarness(app)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            calls = _record_dispatch(host.screen)
+            await _press_send(host, pilot)
+            assert await _until(lambda: _asked(host), 20)
+            button = host.screen.query_one("#confirm-button", Button)
+            assert str(button.label) == "Open Plugins"
+            await _choose(host, "send-without-button")
+            assert await _until(lambda: calls == [DRAFT], 10), calls
+    finally:
+        await restarted.close()
+
+
+async def test_a_chat_switched_during_the_check_is_not_sent(restarted, monkeypatch):
+    service = restarted.reopen()
+    app = _app(service)
+    host = ConsoleHarness(app)
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            console = host.screen
+            calls, notices = _record_dispatch(console), _record_notices(app)
+            reading, release = _hold_the_read(monkeypatch)
+            await _press_send(host, pilot)
+            assert await _until(reading.is_set, 20)
+            sent_from = console._console_visible_draft_session_id
+            console._console_visible_draft_session_id = "another-chat"
+            release.set()
+            assert await _until(lambda: notices, 10)
+            assert "original chat" in notices[-1] and not calls
+            store = console._ensure_console_chat_store()
+            assert store.session_draft(sent_from) == DRAFT
+            console._console_visible_draft_session_id = sent_from
+    finally:
+        await restarted.close()
+
+
+async def test_a_plugin_enabled_later_is_asked_about(restarted, monkeypatch):
+    """Another running Chatbook can enable one after this app found none."""
+    from tldw_chatbook.Plugins import availability
+
+    service = await restarted.install()
+    found = [(), ("late",)]
+    monkeypatch.setattr(availability, "enabled_plugins", lambda *_args: found.pop(0))
+    host = ConsoleHarness(_app(service))
+    try:
+        async with host.run_test(size=(160, 45)) as pilot:
+            calls = _record_dispatch(host.screen)
+            await _press_send(host, pilot)
+            assert await _until(lambda: calls == [DRAFT], 20), calls
+            await asyncio.sleep(0.2)
+            await _press_send(host, pilot, "second")
+            assert await _until(lambda: _asked(host), 20)
+            assert calls == [DRAFT]
+    finally:
+        await restarted.close()
+
+
+async def test_a_plugin_waiting_for_its_alias_review_is_not_asked_about(
+    restarted, tmp_path
+):
+    """It cannot run, unlocked or not (installed before aliases existed)."""
+    from tldw_chatbook.Plugins.availability import enabled_plugins
+
+    await restarted.install()
+    await restarted.close()
+    root = tmp_path / "plugin-profile"
+    assert len(enabled_plugins(root, "workspace-a")) == 1
+    with sqlite3.connect(root / "plugins" / "registry.sqlite3") as db:
+        db.execute("UPDATE installations SET alias=NULL")
+    assert enabled_plugins(root, "workspace-a") == ()
+
+
+@pytest.mark.parametrize("action", ["resume", "take_over"])
+async def test_resuming_an_interrupted_tool_run_waits_too(
+    action, restarted, monkeypatch
+):
+    """Right after a crash plugins are locked, and the run may need them."""
+    service = await restarted.install()
+    host = ConsoleHarness(_app(service))
+    try:
+        async with host.run_test(size=(160, 45)):
+            console = host.screen
+            controller = console._ensure_console_chat_controller()
+            calls, warnings = [], []
+
+            async def recover(*args):
+                calls.append(args)
+                return True
+
+            monkeypatch.setattr(controller, "recover_provider_continuation", recover)
+            monkeypatch.setattr(
+                controller.store,
+                "set_provider_continuation_warning",
+                lambda message_id, warning: warnings.append((message_id, warning)),
+            )
+
+            def press(name):
+                return console.run_worker(
+                    console._message.recover_provider_continuation(name, "m1", 1)
+                )
+
+            press("discard")  # Starts no reply.
+            assert await _until(lambda: calls == [("discard", "m1", 1)], 10)
+            worker = press(action)
+            assert await _until(lambda: _asked(host) or len(calls) > 1, 20)
+            assert len(calls) == 1
+            _key(host, "escape")
+            assert await _until(lambda: worker.is_finished, 10)
+            assert worker.result is False and len(calls) == 1
+            assert warnings and "plugins are not available" in warnings[0][1]
+            press(action)
+            assert await _until(lambda: _asked(host), 20)
+            await _choose(host, "send-without-button")
+            assert await _until(lambda: calls[-1] == (action, "m1", 1), 10)
+    finally:
+        await restarted.close()
+
+
+async def test_a_phone_send_is_refused_until_plugins_are_answered(
+    intent_case, restarted
+):
+    """Nobody is at the terminal to ask, so the phone is told instead."""
+    from Tests.Chat.test_console_remote_commands import _commands
+    from tldw_chatbook.Chat.console_remote_commands import (
+        PLUGINS_LOCKED,
+        REVISION_FIELDS,
+    )
+
+    service = await restarted.install()
+    commands, target = _commands(intent_case)
+    commands._configuration_metadata_loader = lambda: None
+    runtime, _store, session, _request = intent_case
+    runtime._chat_controller.app = SimpleNamespace(
+        _plugin_service=service, _build_plugin_service=lambda: service
+    )
+    payload = {
+        "text": "from the phone",
+        "expected_revisions": {key: getattr(session, key) for key in REVISION_FIELDS},
+    }
+    try:
+        refused = await commands.execute("send", target, payload, "phone-1")
+        assert refused == {"state": "refused", "reason": PLUGINS_LOCKED}
+        assert not runtime.has_received_intents(session.id)
+        await service.unlock(PASSPHRASE)
+        after = await commands.execute("send", target, payload, "phone-2")
+        assert after.get("reason") != PLUGINS_LOCKED
+    finally:
+        await restarted.close()
+
+
+async def test_feedback_never_goes_to_a_chat_switched_to_during_the_check(
+    restarted, monkeypatch
+):
+    host = ConsoleHarness(_app(restarted.reopen()))
+    try:
+        async with host.run_test(size=(160, 45)):
+            console = host.screen
+            calls = _record_dispatch(console)
+            store = console._ensure_console_chat_store()
+            reading, release = _hold_the_read(monkeypatch)
+            sent_from = store.active_session_id
+            worker = _start_with_text(console, "feedback")
+            assert await _until(reading.is_set, 20)
+            store.switch_session(store.create_session(title="Other").id)
+            release.set()
+            assert await _until(lambda: worker.is_finished, 10)
+            assert not calls
+            assert store.session_draft(sent_from) == "typed text"
     finally:
         await restarted.close()

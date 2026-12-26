@@ -575,6 +575,7 @@ class PluginAuthorityDialog(PasswordDialog):
         )
         self.service = service
         self._submitting = False
+        self.cancelled = False  # Closed by its own Cancel, not by navigation.
 
     def on_mount(self):
         self.call_after_refresh(self.query_one("#password-input", Input).focus)
@@ -642,6 +643,7 @@ class PluginAuthorityDialog(PasswordDialog):
 
     def on_cancel(self):
         self._clear()
+        self.cancelled = True
         self.dismiss(None)
 
 
