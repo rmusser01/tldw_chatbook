@@ -1991,15 +1991,15 @@ async def test_an_undo_held_for_the_check_captures_after_it_wrote_and_is_not_ref
     from tldw_chatbook import config
     from tldw_chatbook.Workspaces import change_revert_ownership as owner
 
-    baselines: list[int] = []
+    baselines: list[tuple[int, str]] = []
 
     class _Confirmation:
         def __init__(self, issuer, provider):
-            self.config_generation = config.get_runtime_config_generation()
-            baselines.append(self.config_generation)
+            self.config_identity = config.config_source_identity()
+            baselines.append(self.config_identity)
 
         def still_current(self):  # what check_memory compares
-            return config.get_runtime_config_generation() == self.config_generation
+            return config.config_source_identity() == self.config_identity
 
     monkeypatch.setattr(owner, "_UndoConfirmation", _Confirmation)
     gate = _boot_gate("in_flight")
@@ -2008,10 +2008,12 @@ async def test_an_undo_held_for_the_check_captures_after_it_wrote_and_is_not_ref
     task = asyncio.create_task(owner.capture_undo(_undo_provider(runtime)))
     await _until(lambda: len(polls) >= 2)  # the hold is polling the check
     assert not task.done() and baselines == [], "captured while the check could write"
-    monkeypatch.setattr(config, "_CONFIG_GENERATION", config._CONFIG_GENERATION + 1)
+    monkeypatch.setattr(
+        config, "_CONFIG_SOURCE_GENERATION", config._CONFIG_SOURCE_GENERATION + 1
+    )
     gate.complete(_CHECK)  # the check wrote, then its worker ended
     undo = await asyncio.wait_for(task, 30)
-    assert baselines == [config.get_runtime_config_generation()]
+    assert baselines == [config.config_source_identity()]
     assert undo.still_current()
 
 

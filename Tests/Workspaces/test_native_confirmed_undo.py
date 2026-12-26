@@ -301,16 +301,20 @@ async def test_recheck_after_confirmation_names_the_turns_folders():
 
 
 async def test_confirmed_restore_records_original_row_and_retires(undo_host):
+    from tldw_chatbook.config import save_setting_to_cli_config
+
     h = undo_host
     async with h.app.run_test(size=(120, 40)) as pilot:
         screen = await open_confirmation(h, pilot)
+        # TASK-48853: view state saved while the dialog is open changes no source.
+        assert save_setting_to_cli_config("console.rail_state", "k", {"left_open": True})
         await confirm_and_settle(pilot, screen)
         assert (h.root / "edit.txt").read_text() == "before\n"
         assert '"edit.txt"' in h.db.change_snapshots_for_run(h.run)[0]["reverted"]
         assert h.runtime.execution_capacity.snapshot().executions == ()
 
 
-@pytest.mark.parametrize("change", ["disk", "row", "provider", "capacity"])
+@pytest.mark.parametrize("change", ["disk", "row", "provider", "setting", "capacity"])
 async def test_confirmation_never_reselects_changed_sources(undo_host, change):
     h = undo_host
     async with h.app.run_test(size=(120, 40)) as pilot:
@@ -327,6 +331,10 @@ async def test_confirmation_never_reselects_changed_sources(undo_host, change):
         elif change == "provider":
             restore = h.provider._service
             h.provider._service = ShadowRepoService(h.tmp_path / "replacement")
+        elif change == "setting":
+            from tldw_chatbook.config import save_setting_to_cli_config
+
+            assert save_setting_to_cli_config("tools", "calculator_enabled", False)
         else:
             from tldw_chatbook.Agents.execution_capacity import RuntimeCapacity
 

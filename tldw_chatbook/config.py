@@ -387,6 +387,8 @@ def _take_startup_unlock() -> tuple[Optional[str], bool]:
 _ENCRYPTION_PASSWORD, _STARTUP_UNLOCK_PENDING = _take_startup_unlock()
 _ENCRYPTION_MODULE = None  # Lazily loaded encryption module
 _CONFIG_GENERATION = 0
+#: The generation of the last write that was not view state only (TASK-48853).
+_CONFIG_SOURCE_GENERATION = 0
 _CONFIG_PERSISTENCE_ERROR = None
 #: TASK-38949: a fresh number for each successful config or settings cache
 #: install (a failed load takes none); ``next`` on one count is atomic, so two
@@ -5516,10 +5518,83 @@ def _install_bootstrap_cache_from_raw(
     return loaded_config
 
 
+#: What the app only remembers about its own screens. No running agent, workflow,
+#: command or Undo reads these, so saving one must not end their work (TASK-48853).
+#: Add a path only when that holds for it; every other setting stays a source.
+_VIEW_STATE_PATHS = frozenset(
+    {
+        ("_first_run",),  # in-memory marker, gone after a new profile's first write
+        ("console", "conversation_browser"),
+        ("console", "onboarding", "fleet_coachmark_seen"),
+        ("console", "rail_state"),
+        ("file_notes", "browse"),
+        ("filepicker",),
+        ("general", "default_theme"),
+        ("home", "kanban_widget"),
+        ("home", "rail_state"),
+        ("kanban", "last_board_key"),
+        ("lab", "collapsed_rails"),
+        ("library", "artifacts_reader"),
+        ("library", "collections_reader"),
+        ("library", "conversations_reader"),
+        ("library", "ingest", "last_directory"),
+        ("library", "media_reader"),
+        ("library", "notes_import", "last_directory"),
+        ("library", "notes_reader"),
+        ("library", "notes_sync", "last_directory"),
+        ("library", "prompt_editor_mode"),
+        ("library", "prompts_reader"),
+        ("library", "rail_state"),
+        ("library", "reader"),
+        ("library", "search", "history"),
+        ("library", "skill_editor_mode"),
+        ("library", "skills_reader"),
+        ("logs", "last_filter"),
+        ("logs", "last_level_chip"),
+        ("mcp", "hub_state"),
+        ("persona_buddy",),
+        ("scheduling", "daily_report_demo_banner_dismissed"),
+        ("watchlists", "collapsed_regions"),
+        ("watchlists", "content_reader_migrated"),
+        ("watchlists", "layout_version"),
+    }
+)
+
+
+def _sets_only_view_state(mutation: LiteralSettingsMutation) -> bool:
+    """Whether every key ``mutation`` sets or deletes is view state."""
+    targets = [
+        (*path, key)
+        for part in (mutation.section_values, mutation.delete_keys)
+        for path, keys in part.items()
+        for key in keys
+    ]
+    return bool(targets) and all(
+        any(target[:end] in _VIEW_STATE_PATHS for end in range(1, len(target) + 1))
+        for target in targets
+    )
+
+
+def _without_view_state(value: Any, path: tuple[str, ...] = ()) -> Any:
+    """``value`` less its view state, and less tables that hold nothing else."""
+    # Every write of an encrypted config makes a new salted verifier.
+    if path in _VIEW_STATE_PATHS or path == ("encryption", "password_verifier"):
+        return None
+    if not isinstance(value, dict):
+        return value
+    kept = {}
+    for key, item in value.items():
+        rest = _without_view_state(item, (*path, key))
+        if rest is not None:
+            kept[key] = rest
+    return kept or None
+
+
 @_config_participants.guarded
 def _publish_runtime_config_unlocked(
     raw_config: Mapping[str, Any] | None = None,
     config_path: Optional[Path] = None,
+    view_state_over: Mapping[str, Any] | None = None,
 ) -> Dict[str, Any]:
     """Reload caches and publish one complete in-process config generation.
 
@@ -5536,6 +5611,11 @@ def _publish_runtime_config_unlocked(
             actually read from even if ``TLDW_CONFIG_PATH`` flips mid-write.
             Omitted by callers with no path of their own (the raw-less
             reload path recomputes it under the same lock).
+        view_state_over: TASK-48853: for a write that set only view state,
+            the config in force before it. When nothing else differs from it,
+            `_CONFIG_SOURCE_GENERATION` stays. A write re-reads the file, so
+            it can also bring in an edit made outside the app; that edit
+            advances the source generation like any other change.
 
     Advance `_CONFIG_GENERATION` after installing the bootstrap cache and
     before deriving settings, so directory memos built by that derivation
@@ -5546,6 +5626,7 @@ def _publish_runtime_config_unlocked(
     """
 
     global settings, _CONFIG_GENERATION, _CONFIG_PERSISTENCE_ERROR
+    global _CONFIG_SOURCE_GENERATION
 
     loaded: Optional[Dict[str, Any]] = None
     if raw_config is not None:
@@ -5558,6 +5639,10 @@ def _publish_runtime_config_unlocked(
             raise ValueError("Configuration runtime reload failed")
         loaded = bootstrap.config
     _CONFIG_GENERATION += 1
+    if view_state_over is None or _without_view_state(
+        loaded
+    ) != _without_view_state(view_state_over):
+        _CONFIG_SOURCE_GENERATION = _CONFIG_GENERATION
     settings = load_settings(force_reload=True, reload_bootstrap=False)
     _CONFIG_PERSISTENCE_ERROR = None
     return loaded
@@ -6824,6 +6909,11 @@ def _apply_literal_settings_transaction_locked(
         if not changed and not publish_noop:
             return LiteralConfigMutationResult(False, False, None, None)
 
+        in_force = (
+            _CONFIG_CACHE
+            if _CONFIG_CACHE_SOURCE == config_path and _sets_only_view_state(mutation)
+            else None
+        )
         raw_written: Mapping[str, Any] | None = None
         if changed:
             persisted: Mapping[str, Any] | None = None
@@ -6877,7 +6967,9 @@ def _apply_literal_settings_transaction_locked(
 
         try:
             _publish_runtime_config_unlocked(
-                raw_config=raw_written, config_path=config_path
+                raw_config=raw_written,
+                config_path=config_path,
+                view_state_over=in_force,
             )
             settings_view = _current_settings_view()
         except Exception as error:
@@ -7259,6 +7351,19 @@ def current_config_identity() -> tuple[int, str]:
         ``(configuration generation, effective config path)``.
     """
     return (_CONFIG_GENERATION, str(_get_effective_config_path()))
+
+
+def config_source_identity() -> tuple[int, str]:
+    """``current_config_identity`` for work that is already running.
+
+    It does not move for a write that changed only ``_VIEW_STATE_PATHS``: an
+    opened rail is no reason to refuse an agent's return (TASK-48853). A
+    memoisation key must use ``current_config_identity`` instead.
+
+    Returns:
+        ``(source generation, effective config path)``.
+    """
+    return (_CONFIG_SOURCE_GENERATION, str(_get_effective_config_path()))
 
 
 def get_cli_setting(

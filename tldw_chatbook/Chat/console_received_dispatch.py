@@ -621,7 +621,7 @@ async def _run_received_intent_bound(runtime, record, source):
         raise_on_refusal=True,
         hook_read=hook_read,
         first_send_source=(
-            source.config_identity,
+            source.config.config_source_identity(),
             source.app_config,
             source.controller,
             source.store,
@@ -786,7 +786,7 @@ def accept_turn(
         from tldw_chatbook import config
 
         first_send_source = (
-            config.current_config_identity(),
+            config.config_source_identity(),
             read_app_config(self._app),
             self._chat_controller,
             self._chat_store,
@@ -1134,7 +1134,7 @@ async def _persist_first_send_when_quiescent(
                 and vars(self._app).get("app_config") is app_config
                 and self._chat_controller is controller
                 and self._chat_store is store
-                and config_module.current_config_identity() == identity
+                and config_module.config_source_identity() == identity
             )
 
         if not current():
