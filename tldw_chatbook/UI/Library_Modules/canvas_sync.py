@@ -800,7 +800,7 @@ def _sync_library_canvas(
     note_work: LibraryNoteWorkPane | None = None
     note_work_kwargs: dict[str, Any] = {}
     note_work_surface_changed = False
-    notes_editor_owned = False
+    notes_editor_owned = notes_page_kept = False
     prompt_work: LibraryPromptWorkPane | None = None
     prompt_work_kwargs: dict[str, Any] = {}
     skill_work: LibrarySkillWorkPane | None = None
@@ -908,18 +908,19 @@ def _sync_library_canvas(
                 note_work_surface_changed = (
                     note_work_kwargs.get("mode") != note_work.mode
                 )
-                # task-32062 fix round 2: the reader's own title/body keeps
-                # this pane's children (``sync_state`` skips the rebuild), so
-                # the focus restore below has nothing to repair -- and queuing
-                # it anyway left it pending until some LATER recompose, which
-                # then dragged focus back out of the field the reader had
-                # moved to. Same lateness for ``EditorReady``, posted from
+                # ``sync_state`` may keep this pane's children. A focus restore
+                # queued here then has nothing to repair, waits for some LATER
+                # recompose and drags focus out of wherever the reader has moved
+                # to. Same lateness for ``EditorReady``, posted from
                 # ``_after_recompose``, whose handler re-lands an untouched
-                # create on the title.
+                # create on the title. task-32062: the reader's own title/body.
                 notes_editor_owned = (
                     not note_work_surface_changed and note_work.editor_has_focus()
                 )
                 note_work.sync_state(**note_work_kwargs)
+                # TASK-50217: the Add from files page, which rebuilds itself.
+                notes_page_kept = (note_work.mode == "lasting_add"
+                                   and not note_work._recompose_required)
                 if notes_editor_owned:
                     # task-32185 AC#5: that skipped rebuild is the ONE case
                     # ``sync_state`` stores a fresh presentation state and
@@ -1027,7 +1028,7 @@ def _sync_library_canvas(
             kind == "notes"
             and sync_notes_work
             and not note_work_surface_changed
-            and not notes_editor_owned
+            and not (notes_editor_owned or notes_page_kept)
             and sync_kwargs.get("mode") == getattr(canvas, "mode", None)
         ):
             # ...and only for an IN-SURFACE sync. On a surface TRANSITION
@@ -1147,7 +1148,7 @@ def _sync_library_canvas(
         follow_up_canvas = canvas
         if (
             note_work is not None
-            and not notes_editor_owned
+            and not (notes_editor_owned or notes_page_kept)
             and note_work_kwargs.get("mode") != "list"
         ):
             # Notes keeps its navigator mounted in Items while editor/load

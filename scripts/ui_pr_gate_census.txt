@@ -4993,3 +4993,5 @@ Tests/UI/test_chunking_lab_edit_publication.py::test_the_message_line_follows_a_
 Tests/UI/test_chunking_lab_edit_publication.py::test_keys_do_nothing_while_the_fields_are_locked_or_hidden
 Tests/UI/test_chunking_lab_shortcuts.py::test_recovery_and_leaving_refresh_hints_without_focus_change
 Tests/UI/test_chunking_lab_shortcuts.py::test_candidate_readiness_hides_pin_hint_but_keeps_refusal_guidance
+# TASK-50217: the Add from files page keeps the keyboard when it changes. 14 tests, 112 s whole, locally at a load of about 55.
+Tests/UI/test_library_notes_add_from_files_page_focus.py

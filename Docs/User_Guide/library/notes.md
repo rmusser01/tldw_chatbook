@@ -778,6 +778,19 @@ action: Import once." under it.
   with the reason on the row (".trash/Old idea.md · Obsidian trash —
   skipped", "Inbox/Untitled.md · Empty file — nothing to import").
 
+The keyboard follows each step of **Keep a folder synced**, and the page scrolls
+to show where it is. When the page changes, focus stays on the control you used
+if the new page still has it, such as **Next** in a long review; on the last
+page it moves to **Previous**. Otherwise it goes to a safe place to continue
+from: **Display name** in the setup form, **‹ Notes** or **‹ Sync folders** in a
+review or a receipt, **Check again** in an outdated review, **View comparison**
+of the first conflict that an Apply leaves open, and **‹ Notes** in the list of
+sync folders if a step ends there. After **Dismiss** or **Undo** it is on the
+page itself, so a second Enter does nothing; **Tab** goes on from there. If you
+click or move elsewhere before the page has changed, focus stays where you put
+it. Closing the picker of **Import once** without a choice leaves focus on
+**Choose a file or folder**.
+
 Both folder pickers remember where you were. Each reopens at the directory it
 last picked in *that* flow, so Import once and Keep a folder synced never move
 each other's starting point, and neither borrows the Library ingest browser's.
