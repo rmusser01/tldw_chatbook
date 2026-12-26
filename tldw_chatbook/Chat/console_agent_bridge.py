@@ -205,7 +205,7 @@ from tldw_chatbook.Chat.console_prepared_request import (
     PreparedConsoleRequest,
     PreparedProviderRequest as PreparedProviderRequest,
     build_console_request,
-    freeze_json,
+    freeze_json, without_plugin_rules,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
@@ -5507,7 +5507,7 @@ def build_console_first_request_plan(
             if message.get("role") == ConsoleMessageRole.USER.value and isinstance(
                 content, str
             ):
-                current_user_text = content
+                current_user_text = without_plugin_rules(content)
                 break
         try:
             input_limit = get_model_token_limit(resolved_model, api_endpoint)

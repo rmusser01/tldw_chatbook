@@ -98,6 +98,7 @@ def _native_selector(source, entries):
 
 async def _legacy_native_substitution(self, messages, turn_context, invocation_source):
     from . import console_chat_controller as _owner
+    from .console_prepared_request import PluginRuleRow
 
     maximum = turn_context.skill_context_maximum if turn_context is not None else {}
     final = next(
@@ -131,13 +132,17 @@ async def _legacy_native_substitution(self, messages, turn_context, invocation_s
         admission_token=row["plugin_admission"],
         args=arguments if kind == "command" else "",
     )
-    blocks = [{"role": "user", "content": rendered["rendered_prompt"]}]
+    # The user's row keeps the ids that tie it to its saved message.
+    blocks = [{**messages[final], "content": rendered["rendered_prompt"]}]
     if kind == "rule":
         _, expanded_rest = _owner._split_skill_command_word(
             messages[final]["content"].lstrip()
         )
         if expanded_rest:
-            blocks.append({"role": "user", "content": expanded_rest})
+            blocks = [
+                PluginRuleRow(role="user", content=rendered["rendered_prompt"]),
+                {**messages[final], "content": expanded_rest},
+            ]
     result = [*messages[:final], *blocks, *messages[final + 1 :]]
     from tldw_chatbook.Agents.agent_models import check_host_context
 
@@ -302,7 +307,11 @@ async def _apply_skill_substitution(
         if plugins is None:
             raise PermissionError("plugin_owner_unavailable")
         admitted = await plugins.admit(maximum, maximum["plugin_run_id"])
-        blocks = await plugins.render_rules(admitted["available_skills"])
+        from .console_prepared_request import PluginRuleRow
+
+        blocks = map(
+            PluginRuleRow, await plugins.render_rules(admitted["available_skills"])
+        )
         # A legacy rule can replace one user row with body + remainder.
         # Always rules precede that whole contribution, not just its tail.
         source_rows = provider_messages if legacy_result else messages

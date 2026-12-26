@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -116,6 +117,76 @@ def compose_current_mixin_messages(
         },
         *messages[index + 1 :],
     ]
+
+
+class PluginRuleRow(dict):
+    """A plugin rule's text while the user's own text is still being prepared.
+
+    Dictionaries and world info rewrite the last user row and refuse to touch
+    plugin text, so a rule waits in its own row until they are done. Then
+    :func:`join_plugin_rules` puts it at the front of the user's row.
+    """
+
+
+def join_plugin_rules(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Put the waiting plugin rules at the front of the last user row.
+
+    A rule is renewed with every send and never saved. As a row of its own it
+    vanished from the next request, which trace capture refuses
+    (TASK-49394); inside the user's row it is that saved message's text
+    transform, as a skill's text is.
+
+    Args:
+        messages: Provider rows whose text transforms are done.
+
+    Returns:
+        The rows without :class:`PluginRuleRow` items, or ``messages``
+        unchanged when there are none.
+    """
+    from tldw_chatbook.Agents.agent_models import carry_plugin_context
+
+    rules = [row["content"] for row in messages if isinstance(row, PluginRuleRow)]
+    if not rules:
+        return messages
+    rows = [row for row in messages if not isinstance(row, PluginRuleRow)]
+    index = max(i for i, row in enumerate(rows) if row.get("role") == "user")
+
+    def joined(*text: str) -> str:
+        return carry_plugin_context("\n\n".join([*rules, *text]), *rules, *text)
+
+    content = rows[index]["content"]
+    if isinstance(content, str):
+        content = joined(content)
+    else:
+        content = list(content)
+        part = next((i for i, p in enumerate(content) if p.get("type") == "text"), None)
+        if part is None:
+            content.insert(0, {"type": "text", "text": joined()})
+        else:
+            content[part] = {**content[part], "text": joined(content[part]["text"])}
+    rows[index] = {**rows[index], "content": content}
+    return rows
+
+
+#: The run of rule blocks (``Plugins.context.instruction_block``) joined to a text.
+_JOINED_RULES = re.compile(
+    r'(?:<untrusted-plugin-context>\n\{.*?"component_id": "rule:.*\}\n'
+    r"</untrusted-plugin-context>\n\n)+"
+)
+
+
+def without_plugin_rules(text: str) -> str:
+    """Return a user row's text without the rules joined to it.
+
+    Args:
+        text: The text :func:`join_plugin_rules` returned, or any other.
+
+    Returns:
+        The text without its first run of rule blocks, which only a prompt
+        mix-in can come before. Other plugin material and a rule with no text
+        after it stay.
+    """
+    return _JOINED_RULES.sub("", text, count=1)
 
 
 MEMORY_OPEN_TAG = "<chatbook_conversation_memory>"
@@ -2359,13 +2430,17 @@ def _is_current_user_text_transform(
     } != {key: value for key, value in visible.items() if key != "content"}:
         return False
     before, after = source.get("content"), visible.get("content")
-    if type(before) is str and type(after) is str:
+    # Live plugin text is a ``str`` subclass.
+    if isinstance(before, str) and isinstance(after, str):
         return True
-    if (
-        type(before) is not list
-        or type(after) is not list
-        or len(before) != len(after)
+    if type(before) is not list or type(after) is not list:
+        return False
+    if len(after) == len(before) + 1 and all(
+        type(part) is dict and part.get("type") != "text" for part in before
     ):
+        # An image-only message has no text to change, so it gains one part.
+        before = [{"type": "text", "text": ""}, *before]
+    if len(before) != len(after):
         return False
     for original, transformed in zip(before, after, strict=True):
         if original == transformed:
@@ -2374,8 +2449,8 @@ def _is_current_user_text_transform(
             type(original) is not dict
             or type(transformed) is not dict
             or original.get("type") != "text"
-            or type(original.get("text")) is not str
-            or type(transformed.get("text")) is not str
+            or not isinstance(original.get("text"), str)
+            or not isinstance(transformed.get("text"), str)
             or {key: value for key, value in original.items() if key != "text"}
             != {key: value for key, value in transformed.items() if key != "text"}
         ):
