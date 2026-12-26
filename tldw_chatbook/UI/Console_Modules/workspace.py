@@ -5363,11 +5363,11 @@ class ConsoleWorkspaceController:
                 if not _current():
                     return
                 self._sync_console_chat_core_state()
+                suffix = ""
                 if was_active:
                     self._activate_console_session_for_workspace(DEFAULT_WORKSPACE_ID)
-                suffix = (
-                    " Console switched to the Default workspace." if was_active else ""
-                )
+                    suffix = " Console switched to the Default workspace."
+                self._sync_console_workspace_context()  # Receipt holds full sync.
                 self.app_instance.notify(
                     f"Archived {record.name}. Its conversations stay saved in "
                     f"Library.{suffix}",

@@ -29,6 +29,11 @@ from tldw_chatbook.Widgets.Console.console_transcript import (
     get_console_transcript_window_lines,
 )
 
+# The mounted transcript reads settings through the real config readers, which
+# refuse the per-test profile sandbox (RecoveryRequired:
+# raw_source_selection_changed).
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class ReconcileHarness(App):
     """Transcript host with explicit watermarks and window settings."""
@@ -120,7 +125,6 @@ async def _settle(pilot, *, times: int = 8) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_plain_streaming_renders_new_content_in_the_existing_focused_window():
     app = ReconcileHarness()
     history = _messages(200)
@@ -244,10 +248,18 @@ async def test_selecting_a_windowed_out_message_reveals_it_contiguously():
             "the revealed selection must show its action row"
         )
 
-        mounted = _mounted_message_ids(transcript)
-        expected = [message.id for message in history[history.index(history[10]) :]]
-        assert mounted == expected[: len(mounted)], "the reveal must stay contiguous"
-        assert mounted[-1] == "m299"
+        # Scrolling the target to the top reaches the scroll-back boundary, so
+        # an earlier chunk may still be mounting above it: wait for the rows to
+        # match the window instead of reading them once.
+        def contiguous_through_the_tail() -> bool:
+            first = transcript._first_visible_message_index()
+            return first <= 10 and _mounted_message_ids(transcript) == [
+                message.id for message in history[first:]
+            ]
+
+        assert await _wait_for(pilot, contiguous_through_the_tail), (
+            "the reveal must stay contiguous"
+        )
 
 
 @pytest.mark.asyncio
