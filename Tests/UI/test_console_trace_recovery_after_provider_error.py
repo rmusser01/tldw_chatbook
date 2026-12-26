@@ -1345,12 +1345,13 @@ async def test_the_first_plugin_build_during_a_send_does_not_refuse_it(
             )
             # Both toggles save the rail on a worker, and a config save landing
             # during the send refuses it for a reason of its own.
+            rail_save = type(h.console)._save_console_rail_preferences.__name__
             await _until(
                 h.pilot,
                 lambda: all(
                     worker.is_finished
                     for worker in h.console.workers
-                    if worker.name == "_save_console_rail_preferences"
+                    if worker.name == rail_save
                 ),
                 timeout=30.0,
                 what="the Inspector's rail state was not saved",

@@ -599,14 +599,31 @@ def _change_plugin_service(case, local, service, change):
         assert local.plugin_service is case.app._plugin_service is not None
     elif change == "replaced":
         local._plugin_service = case.app._plugin_service = service("replacement")
+    elif change == "built_then_replaced":
+        assert local.plugin_service is not None
+        local._plugin_service = case.app._plugin_service = service("second")
     elif change == "foreign":
         local._plugin_service = service("foreign")
     else:
-        assert change == "not_stock"
-        case.app._plugin_service = SimpleNamespace(capture_maximum=dict)
+        other = service("other")
+        if change == "subclass":
+            other.__class__ = type("OtherPluginService", (type(other),), {})
+        else:
+            assert change == "overridden"
+            other.capture_maximum = dict
+        local._plugin_service = case.app._plugin_service = other
 
 
-_PLUGIN_CHANGES = ["first_build", "replaced", "foreign", "not_stock"]
+# The capture read no plugin input, so which stock service the app has published
+# by the time of the comparison does not matter.
+_ACCEPTED_PLUGIN_CHANGES = ["first_build", "built_then_replaced"]
+_PLUGIN_CHANGES = [
+    *_ACCEPTED_PLUGIN_CHANGES,
+    "replaced",
+    "foreign",
+    "subclass",
+    "overridden",
+]
 
 
 @pytest.mark.asyncio
@@ -620,7 +637,7 @@ async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
     Opening the Inspector's Tools section builds the service. During a send's
     capture that changed the recorded source from ``None`` to an object, so the
     send was refused as "Chat or settings changed". Another service in place of
-    a recorded one, or one the app did not build, still refuses.
+    a recorded one, or one that is not the app's own stock service, still refuses.
     """
     from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
     from tldw_chatbook.Chat.console_configuration_preparation import (
@@ -669,7 +686,7 @@ async def test_only_the_apps_first_plugin_build_may_happen_during_a_capture(
             require_current=require_current,
         )
 
-    if change == "first_build":
+    if change in _ACCEPTED_PLUGIN_CHANGES:
         captured = await capture()
         # As a send captured just before the build: no plugin input is read.
         if captured is not None:
@@ -708,7 +725,7 @@ async def test_a_finished_capture_still_matches_after_the_first_plugin_build(
 
     assert matches()
     _change_plugin_service(case, local, service, change)
-    assert matches() is (change == "first_build")
+    assert matches() is (change in _ACCEPTED_PLUGIN_CHANGES)
 
 
 @pytest.mark.asyncio
