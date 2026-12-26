@@ -6198,7 +6198,7 @@ def build_tool_review_hook(
                 read_global_BUILTIN_TOOL_SERVER_KEY(),
                 call.name,
                 call.args,
-                tuple(tool.risk_tags),
+                tuple(getattr(tool, "risk_tags", ()) or ()),
                 "risk_floored" if state.risk_floored else "ask",
             )
             if not is_owd and (
