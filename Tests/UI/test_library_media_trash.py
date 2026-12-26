@@ -1287,7 +1287,7 @@ async def test_media_trash_filter_type_focus_and_escape_use_real_keyboard_inputs
 
         calls_before_open = len(feed.calls)
         await pilot.press("tab")
-        assert getattr(screen.focused, "id", None) == "library-media-trash-type-filter"
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-type-filter")
         await pilot.press("enter")
         chooser = await _wait_for_selector(
             screen, pilot, "#library-media-trash-type-choices"
@@ -1453,10 +1453,10 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
             await _wait_for_selector(screen, pilot, "#library-media-trash-search")
             screen.query_one("#library-media-trash-search", Input).focus()
             await pilot.press("tab")
-            newer_focus = screen.focused
-            assert getattr(newer_focus, "id", None) == (
-                "library-media-trash-type-filter"
+            await _wait_for_trash_focus(
+                screen, pilot, "library-media-trash-type-filter"
             )
+            newer_focus = screen.focused
 
             feed.release.set()
             controller = screen._library_media_trash_browse_controller
@@ -1465,7 +1465,9 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
                 lambda: controller.state.applied_result is not None,
                 message="Gated Trash page never applied.",
             )
-            await pilot.pause()
+            await _wait_for_trash_focus(
+                screen, pilot, "library-media-trash-type-filter"
+            )
             assert getattr(screen.focused, "id", None) == (
                 "library-media-trash-type-filter"
             )
@@ -1955,8 +1957,8 @@ async def test_media_trash_confirmation_focus_cancel_escape_and_explicit_commit(
             message="Reopened confirmation did not focus Cancel.",
         )
         await pilot.press("tab")
-        assert getattr(screen.focused, "id", None) == (
-            "library-media-trash-delete-confirm"
+        await _wait_for_trash_focus(
+            screen, pilot, "library-media-trash-delete-confirm"
         )
         await pilot.press("enter")
         await _wait_for_condition(
@@ -2267,7 +2269,11 @@ async def test_media_trash_precommit_failure_releases_mounted_controls_without_r
                 ),
                 message="Permanent-delete confirmation never focused Cancel.",
             )
-            await pilot.press("tab", "enter")
+            await pilot.press("tab")
+            await _wait_for_trash_focus(
+                screen, pilot, "library-media-trash-delete-confirm"
+            )
+            await pilot.press("enter")
 
         def settled_with_enabled_controls() -> bool:
             if (
@@ -2416,7 +2422,11 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
             await _wait_for_trash_focus(
                 screen, pilot, "library-media-trash-delete-cancel"
             )
-            await pilot.press("tab", "enter")
+            await pilot.press("tab")
+            await _wait_for_trash_focus(
+                screen, pilot, "library-media-trash-delete-confirm"
+            )
+            await pilot.press("enter")
 
         await _wait_for_condition(
             pilot,
@@ -2428,7 +2438,6 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
             message="Malformed mutation response did not settle.",
         )
 
-        assert mutation_calls
         if operation == "restore":
             assert mutation_calls == [
                 {
