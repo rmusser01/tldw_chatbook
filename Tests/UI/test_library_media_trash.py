@@ -74,6 +74,11 @@ def _canonical_trash_items(count: int = 45) -> list[dict[str, object]]:
     ]
 
 
+# A held call gives up after this long. Every test releases it by hand, so this
+# only ends a stuck run; it must outlast the 15 s waits a loaded machine needs.
+_GATE_SECONDS = 60.0
+
+
 class _MountedTrashFeed:
     """Production-shaped exact Trash source with deterministic gates/failures."""
 
@@ -96,7 +101,7 @@ class _MountedTrashFeed:
         self.calls.append(dict(kwargs))
         if len(self.calls) == 1:
             self.entered.set()
-            await asyncio.to_thread(self.release.wait, 10.0)
+            await asyncio.to_thread(self.release.wait, _GATE_SECONDS)
         query = str(kwargs.get("query") or "")
         offset = int(kwargs["offset"])
         key = (query, offset)
@@ -1427,7 +1432,6 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -1450,7 +1454,9 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
                 feed.entered.is_set,
                 message="Initial Trash request never reached its gate.",
             )
-            await _wait_for_selector(screen, pilot, "#library-media-trash-search")
+            # Opening Trash queues a focus move of its own: Back, while there are
+            # no rows. Let it land first, or it can take focus from Search.
+            await _wait_for_trash_focus(screen, pilot, "library-media-trash-back")
             screen.query_one("#library-media-trash-search", Input).focus()
             await pilot.press("tab")
             await _wait_for_trash_focus(
@@ -1614,12 +1620,36 @@ async def test_media_trash_filter_draft_survives_background_recompose():
                 message="Initial Trash request never reached its gate.",
             )
 
-            await _wait_for_trash_painted(screen, pilot)
+            # Opening Trash queues a focus move of its own: Back, while there are
+            # no rows. Let it land first, or it can take focus from Search.
+            await _wait_for_trash_focus(screen, pilot, "library-media-trash-back")
             search_before = screen.query_one("#library-media-trash-search", Input)
             search_before.focus()
+            await _wait_for_trash_focus(screen, pilot, "library-media-trash-search")
+            # Until the screen has handled this focus change, the page landing may
+            # still move focus elsewhere.
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    screen._notes_state.focus_intent_generation
+                    != screen._media_state.trash_focus_authority_generation
+                ),
+                message="The screen never counted Search as the user's choice.",
+            )
             await pilot.press("d", "r", "a", "f", "t")
-            await pilot.pause()
-            assert search_before.value == "draft"
+            await _wait_for_condition(
+                pilot,
+                lambda: (
+                    search_before.value == "draft"
+                    and screen._media_state.trash_query_draft == "draft"
+                ),
+                message=lambda: (
+                    f"Only {search_before.value!r} was typed: "
+                    f"draft={screen._media_state.trash_query_draft!r} "
+                    f"attached={search_before.is_attached} "
+                    f"focused={screen.focused!r}."
+                ),
+            )
 
             feed.release.set()
             controller = screen._library_media_trash_browse_controller
@@ -2096,13 +2126,13 @@ async def test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandon
         list_calls += 1
         if list_calls > 1:
             refresh_entered.set()
-            await asyncio.to_thread(release_refresh.wait, 10.0)
+            await asyncio.to_thread(release_refresh.wait, _GATE_SECONDS)
         return await feed.list_library_media_trash(**kwargs)
 
     async def permanently_delete(_service, *, mode, media_id):
         assert mode == "local"
         commit_entered.set()
-        await asyncio.to_thread(release_commit.wait, 10.0)
+        await asyncio.to_thread(release_commit.wait, _GATE_SECONDS)
         feed.items[:] = [
             item for item in feed.items if item["backing_media_id"] != media_id
         ]
@@ -3097,7 +3127,7 @@ async def test_media_trash_unmount_fences_inflight_restore_completion():
         async def restore(self, **kwargs: object) -> dict[str, object]:
             self.calls.append(dict(kwargs))
             self.entered.set()
-            await asyncio.to_thread(self.release.wait, 10.0)
+            await asyncio.to_thread(self.release.wait, _GATE_SECONDS)
             media_id = int(kwargs["media_id"])
             return {
                 "id": media_id,
