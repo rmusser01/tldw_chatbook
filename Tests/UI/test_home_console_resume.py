@@ -422,6 +422,12 @@ async def test_character_commit_supersedes_queued_home_resume(
                 "assistant_authority_id": authority,
             }
         )
+        # Never opened: opening it saves this leaf, which moves the search
+        # revision below. That must not undo the open (TASK-49970).
+        leaf = db.add_message(
+            {"conversation_id": character_chat, "sender": "user", "content": "hi"}
+        )
+        assert db.get_conversation_active_leaf(character_chat) is None
         old_home = _seed_resume_target(app, "Older queued Home target")
         release_hedge = asyncio.Event()
         actual_timer = console.set_timer
@@ -462,6 +468,7 @@ async def test_character_commit_supersedes_queued_home_resume(
         release_hedge.set()
         await _until(lambda: not console._resume_navigation_startup_in_progress)
         await pilot.pause()
+        assert db.get_conversation_active_leaf(character_chat) == leaf
         assert result.kind is ConsoleActivationResultKind.OPENED
         assert app.screen is console
         assert console._workspace._character_conversation_target_visible(activation)
@@ -471,6 +478,106 @@ async def test_character_commit_supersedes_queued_home_resume(
         await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
         assert app.screen is console
         assert console._workspace._character_conversation_target_visible(activation)
+
+
+@pytest.mark.asyncio
+@pytest.mark.ui
+@private_profile_test
+async def test_roleplay_open_rolled_back_by_console_can_be_retried(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+):
+    """Console is shown, fails and is removed; Roleplay must be usable again."""
+    from textual.widgets import ListView
+
+    from Tests.UI.roleplay_frame_harness import select_roleplay_item, visible_item_ids
+    from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+    from tldw_chatbook.app import TldwCli
+    from tldw_chatbook.config import save_settings_to_cli_config
+    from tldw_chatbook.Constants import TAB_PERSONAS
+    from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+
+    assert save_settings_to_cli_config(
+        {
+            "first_run": {"setup_completed": True},
+            "splash_screen": {"enabled": False},
+            "general": {"default_tab": "home"},
+            "model_catalog": {"auto_refresh_enabled": False},
+        }
+    )
+    app = TldwCli()
+    _configure_native_ready_console(app)
+    async with app.run_test(size=(170, 48)) as pilot:
+        await _boot_settled(app, pilot)
+        await _press_until_screen(pilot, "ctrl+2", "ChatScreen")
+        console = app.screen
+        db = app.chachanotes_db
+        character_id = db.add_character_card({"name": "Retry character"})
+        chat = "rolled-back-then-opened"
+        assert db.add_conversation(
+            {
+                "id": chat,
+                "title": "Rolled back chat",
+                "character_id": character_id,
+                "assistant_kind": "character",
+                "assistant_id": str(character_id),
+                "assistant_authority_id": db.get_local_authority_id(),
+            }
+        )
+        db.add_message({"conversation_id": chat, "sender": "user", "content": "hi"})
+        app.post_message(NavigateToScreen(TAB_PERSONAS))
+        await _until(lambda: type(app.screen).__name__ == "PersonasScreen", timeout=30)
+        roleplay = app.screen
+        item = f"character:{character_id}"
+        await _until(
+            lambda: (
+                roleplay.query("#personas-library-rows")
+                and item in visible_item_ids(roleplay)
+                # The first item is selected on arrival; choose after that.
+                and roleplay.state.selected_entity_id is not None
+            ),
+            timeout=30,
+        )
+        await select_roleplay_item(pilot, roleplay, item, via="enter")
+        conversations = roleplay.conversations
+        await _until(
+            lambda: chat in conversations._conversation_activation_requests, timeout=30
+        )
+        listing = roleplay.query_one("#personas-conversations-list", ListView)
+        resume = roleplay.query_one("#personas-conversation-resume", Button)
+        listing.focus()
+        listing.index = 0
+
+        visible = console._workspace._character_conversation_target_visible
+        shown = []
+
+        def fail_first(target):
+            shown.append(app.screen)
+            return len(shown) > 1 and visible(target)
+
+        monkeypatch.setattr(
+            console._workspace, "_character_conversation_target_visible", fail_first
+        )
+        for attempt in (1, 2):
+            await pilot.press("enter")
+            await _until(lambda: resume.region and not resume.disabled, timeout=30)
+            resume.press()
+            if attempt == 1:
+                await _until(
+                    lambda: (
+                        shown
+                        and app.screen is roleplay
+                        and not resume.region
+                        and conversations._conversation_list_phase == "ready"
+                        and listing.highlighted_child is not None
+                    ),
+                    timeout=30,
+                )
+                assert shown == [console]
+                assert listing.region
+                assert listing.has_focus
+        await _until(lambda: app.screen is console and len(shown) > 1, timeout=30)
+        await _until(lambda: not conversations._resume_in_flight_attempts, timeout=30)
+        assert app.screen is console
 
 
 @pytest.mark.asyncio
