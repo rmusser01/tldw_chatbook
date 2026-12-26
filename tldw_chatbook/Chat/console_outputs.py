@@ -29,6 +29,10 @@ if TYPE_CHECKING:
 OUTPUTS_SECTION_ID = "outputs"
 MAX_OUTPUT_ROWS = 50
 
+#: Where every title starts, and every status under it: "Chatbook" and one space.
+#: ``_console_panels.tcss`` repeats this number for the status.
+TITLE_COLUMN = 9
+
 _MAX_TITLE_CHARS = 80
 #: Textual paints ESC and C1 bytes as they are, so a saved title could drive
 #: the terminal; bidirectional controls would reorder the rest of the line, and
@@ -94,7 +98,8 @@ class OutputEntry:
         status: What is known about the item now, e.g. ``saved``.
         tone: Row status class: ``""``, ``blocked`` or ``error``.
         reply: The source reply, or ``None`` when it cannot be found.
-        created_at: The item's own time, used only when ``reply`` is ``None``.
+        created_at: The item's own time, if it has one. It orders items of one
+            reply, and stands in for the reply's time when ``reply`` is ``None``.
     """
 
     key: str
@@ -382,15 +387,17 @@ def chatbook_entries(
     return _on_branch(map(entry, records))
 
 
-def _sort_key(entry: OutputEntry) -> tuple[datetime, int]:
-    """Order by time, then reply number.
+def _sort_key(entry: OutputEntry) -> tuple[datetime, int, datetime]:
+    """Order by the reply's time, then its number, then the item's own time.
 
     A known reply with no time is not saved yet, so it is the newest. In a
     temporary chat that is every reply, which leaves their numbers to decide.
+    An item with no time of its own was made with the reply, so before the rest.
     """
+    own = entry.created_at or _EARLIEST
     if entry.reply is None:
-        return entry.created_at or _EARLIEST, 0
-    return entry.reply.created_at or _LATEST, entry.reply.ordinal or 0
+        return own, 0, own
+    return entry.reply.created_at or _LATEST, entry.reply.ordinal or 0, own
 
 
 def _reply_label(reply: ReplyRef | None, now: datetime) -> str:
@@ -430,7 +437,7 @@ def outputs_section_state(
     rows = tuple(
         InspectorSectionRow(
             row_id=entry.key,
-            primary_text=f"{entry.kind:<6}  {entry.title}",
+            primary_text=f"{entry.kind:<{TITLE_COLUMN}}{entry.title}",
             secondary_text=f"{entry.status} · {_reply_label(entry.reply, now)}",
             status=entry.tone,
             # The narrowest panel would cut the reply label off one line.

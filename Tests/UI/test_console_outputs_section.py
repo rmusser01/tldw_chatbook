@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 from contextlib import asynccontextmanager
 from dataclasses import replace
@@ -31,6 +32,7 @@ from tldw_chatbook.Chat.console_chat_models import (
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_outputs import (
+    TITLE_COLUMN,
     MediaFact,
     OutputEntry,
     OutputsSnapshot,
@@ -117,8 +119,10 @@ def reader(monkeypatch):
 
 
 @asynccontextmanager
-async def _console(tmp_path):
-    async with _console_pilot_with_temp_db(tmp_path, name="outputs.sqlite") as parts:
+async def _console(tmp_path, size=(160, 45)):
+    async with _console_pilot_with_temp_db(
+        tmp_path, size=size, name="outputs.sqlite"
+    ) as parts:
         pilot, screen, store, session, db, _persistence, _conversation = parts
         await _wait_for_console_quiet(pilot, screen)
         yield SimpleNamespace(
@@ -163,6 +167,12 @@ async def _landed(console, section):
     )
 
 
+async def _press_refresh(console):
+    """Press Refresh once it is mounted: a landed read may still be rebuilding it."""
+    await _until(console.pilot, lambda: console.screen.query(REFRESH), "Refresh")
+    console.screen.query_one(REFRESH, Button).press()
+
+
 def _reading(console):
     """Return whether any read, replaced ones included, has yet to end."""
     return any(
@@ -172,7 +182,7 @@ def _reading(console):
 
 
 def _titles(section):
-    return [row.primary_text.split("  ", 1)[1].strip() for row in section.rows]
+    return [row.primary_text[TITLE_COLUMN:] for row in section.rows]
 
 
 def _add(console, role, text, *, session=None):
@@ -353,14 +363,14 @@ async def test_mixed_kinds_empty_tracking_off_and_over_fifty_rows_paint(
 
             shown = {row.primary_text: row.secondary_text for row in section.rows}
             statuses = {t: s.split(" · ")[0] for t, s in shown.items()}
-            assert statuses["Image   Red dragon, 2 versions"] == (
+            assert statuses["Image    Red dragon, 2 versions"] == (
                 "1 of 2 versions missing"
             )
-            assert statuses["Video   Flight"] == "temporary"
-            assert statuses["Canvas  Planner, rev 1"] == "saved"
-            assert statuses["Files   5 changed, project"] == "on disk"
-            assert statuses["Note    Checklist"] == "saved"
-            assert shown["Chatbook  Answer"] == "saved · source reply unknown"
+            assert statuses["Video    Flight"] == "temporary"
+            assert statuses["Canvas   Planner, rev 1"] == "saved"
+            assert statuses["Files    5 changed, project"] == "on disk"
+            assert statuses["Note     Checklist"] == "saved"
+            assert shown["Chatbook Answer"] == "saved · source reply unknown"
             assert section.notice == ""
             painted = [
                 str(
@@ -390,6 +400,52 @@ async def test_mixed_kinds_empty_tracking_off_and_over_fifty_rows_paint(
         chat.close()
 
 
+def _painted_lines(console, widget):
+    """Return the text on screen inside a widget's own content region."""
+    area = widget.content_region
+    strips = console.screen._compositor.render_strips()
+    return [strips[y].crop(area.x, area.right).text for y in range(area.y, area.bottom)]
+
+
+@pytest.mark.parametrize("size", [(80, 45), (235, 60)], ids=["narrowest", "normal"])
+async def test_statuses_paint_whole_under_the_titles(tmp_path, reader, size):
+    then = datetime(2025, 12, 22, 14, 2).astimezone()
+    kinds = {
+        "Chatbook": "saved",
+        "Files": "folder no longer linked",
+        "Image": "1 of 3 versions missing",
+    }
+    reader.answers[0] = OutputsSnapshot(
+        tuple(
+            OutputEntry(kind, kind, "Plan", status, "", ReplyRef(True, then, 1), None)
+            for kind, status in kinds.items()
+        )
+    )
+    async with _console(tmp_path, size) as console:
+        section = await _open_section(console)
+        await _landed(console, section)
+        body = console.screen.query_one("#console-inspector-rail-body")
+
+        def painted(index):
+            row = section.query(".console-inspector-section-row")[index]
+            if row.region.area and body.region.contains_region(row.region):
+                return _painted_lines(console, row)
+            row.scroll_visible(animate=False, immediate=True, force=True)
+            return [""]
+
+        for index, (kind, status) in enumerate(kinds.items()):
+            await _until(
+                console.pilot, lambda i=index: painted(i)[0].strip(), f"{kind} painted"
+            )
+            title, *lines = painted(index)
+            assert title.rstrip() == f"{kind:<{TITLE_COLUMN}}Plan"
+            indent = " " * TITLE_COLUMN
+            assert all(re.match(rf"{indent}\S", line) for line in lines), lines
+            assert " ".join(line.strip() for line in lines) == (
+                f"{status} · reply Dec 22, 14:02"
+            )
+
+
 async def test_a_video_of_an_unknown_format_is_missing_and_does_not_stop_the_read(
     tmp_path,
 ):
@@ -415,7 +471,7 @@ async def test_switching_chats_during_a_slow_read_never_shows_the_old_chats_rows
         assert _titles(section) == ["read 0"]
 
         slow = reader.hold(1)
-        console.screen.query_one(REFRESH, Button).press()
+        await _press_refresh(console)
         await _until(console.pilot, lambda: len(reader.requests) == 2, "a slow read")
         shown = []
         original = section.sync_state
@@ -440,7 +496,7 @@ async def test_switching_chats_during_a_slow_read_never_shows_the_old_chats_rows
         await _landed(console, section)
 
         assert reader.requests[2].session_id == other.id
-        assert shown == [[], ["Note    read 2"]]
+        assert shown == [[], ["Note     read 2"]]
 
 
 async def test_closing_the_section_during_a_read_leaves_it_empty(tmp_path, reader):
@@ -466,7 +522,7 @@ async def test_only_the_last_of_several_overlapping_reads_is_shown(tmp_path, rea
         await _landed(console, section)
         gates = [reader.hold(number) for number in (1, 2, 3)]
         for number in (1, 2, 3):
-            console.screen.query_one(REFRESH, Button).press()
+            await _press_refresh(console)
             await _until(
                 console.pilot,
                 lambda n=number: len(reader.requests) == n + 1,
@@ -496,7 +552,7 @@ async def test_quitting_waits_for_a_read_and_a_replaced_read_to_end(tmp_path, re
         await _landed(console, section)
         gates = [reader.hold(number) for number in (1, 2)]
         for number in (1, 2):
-            console.screen.query_one(REFRESH, Button).press()
+            await _press_refresh(console)
             await _until(
                 console.pilot,
                 lambda n=number: len(reader.requests) == n + 1,
@@ -858,4 +914,4 @@ async def test_markup_in_a_title_paints_literally(tmp_path, reader):
         await _landed(console, section)
 
         primary = section.query_one(".console-inspector-section-row-primary", Static)
-        assert primary.render().plain == f"Note    {title}"
+        assert primary.render().plain == f"Note     {title}"

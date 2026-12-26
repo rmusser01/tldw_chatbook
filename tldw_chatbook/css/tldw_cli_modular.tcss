@@ -9430,6 +9430,10 @@ Button.console-inspector-action:disabled {
     text-overflow: ellipsis;
 }
 
+#console-outputs-section .console-inspector-section-row-secondary {
+    padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-size-9;
+}
+
 .console-inspector-section-row-running .console-inspector-section-row-primary {
     color: $ds-status-running;
 }

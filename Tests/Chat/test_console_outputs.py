@@ -10,6 +10,7 @@ import pytest
 from tldw_chatbook.Canvas.models import CanvasListItem, CanvasOrigin
 from tldw_chatbook.Chat.console_outputs import (
     MAX_OUTPUT_ROWS,
+    TITLE_COLUMN,
     MediaFact,
     OutputEntry,
     OutputsSnapshot,
@@ -397,6 +398,27 @@ def test_more_than_fifty_rows():
     assert section(*entries[:50]).notice == ""
 
 
+def test_more_than_fifty_rows_of_one_reply_drop_the_oldest():
+    entries = [
+        entry(f"note:{i}", created_at=NOW + timedelta(minutes=i)) for i in range(53)
+    ]
+    untimed = [entry("canvas:1"), entry("canvas:2")]  # Made with the reply itself.
+    for given in (entries, entries[::-1]):
+        shown = [row.row_id for row in section(*untimed, *given).rows]
+        assert shown == [f"note:{i}" for i in range(52, 2, -1)]
+    few = [row.row_id for row in section(*untimed, entries[0], entries[1]).rows]
+    assert few == ["note:1", "note:0", "canvas:1", "canvas:2"]
+
+
+@pytest.mark.parametrize(
+    "kind", ["Image", "Video", "Canvas", "Files", "Note", "Chatbook"]
+)
+def test_every_title_starts_in_the_same_column(kind):
+    [row] = section(OutputEntry(kind, kind, "Title", "saved", "", HERE, NOW)).rows
+    assert row.primary_text == f"{kind:<{TITLE_COLUMN}}Title"
+    assert row.primary_text[TITLE_COLUMN - 1] == " "
+
+
 def test_empty_failed_and_tracking_off_notices_are_separate_lines():
     assert section().notice == EMPTY
     assert section(tracking_off=True).notice.splitlines() == [
@@ -451,13 +473,14 @@ def test_hostile_titles_are_one_plain_line(raw, shown):
 
 
 def test_rows_are_never_clickable_or_cancellable():
-    entries = [found for make in MAKERS.values() for found in make("here")]
-    rows = section(*entries).rows
-    assert len(rows) == len(MAKERS)
-    for row, found in zip(rows, entries, strict=True):
+    entries = {e.key: e for make in MAKERS.values() for e in make("here")}
+    rows = section(*entries.values()).rows
+    assert {row.row_id for row in rows} == set(entries) and len(rows) == len(MAKERS)
+    for row in rows:
+        found = entries[row.row_id]
         assert not row.clickable and not row.cancellable
         assert row.wrap_secondary  # The reply label is cut off otherwise.
-        assert row.row_id == found.key and row.status == found.tone
+        assert row.status == found.tone
         assert row.primary_text.split(maxsplit=1) == [found.kind, found.title]
 
 
