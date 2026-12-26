@@ -115,7 +115,9 @@ async def test_actual_archive_inspection_survives_navigation(tmp_path, monkeypat
                 app.screen.query_one("#backup-status", Static).render()
             )
             await pilot.click("#backup-open-inspect")
-            for _ in range(100):
+            # The first summary in a process imports about 100 modules on its
+            # worker thread: 2 s at load 36, 7 to 12 s at load 70 to 108.
+            for _ in range(3000):
                 summary = str(
                     app.screen.query_one("#backup-inspection-summary", Static).render()
                 )
