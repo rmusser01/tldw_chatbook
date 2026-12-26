@@ -882,14 +882,14 @@ async def _precapture_turn_authority(screen: Any, session_id: str) -> Any:
 _plugin_lock_hold: Any = None
 
 
-async def _plugins_answered(screen: Any, session_id: str | None, *, sending: bool = False, **options: Any) -> bool | None:
+async def _plugins_answered(screen: Any, session_id: str | None, *, sending: bool = False) -> bool | None:
     """TASK-49360: ``plugin_lock_hold.plugins_answered``, for a send or another reply."""
     global _plugin_lock_hold
     if _plugin_lock_hold is None:  # Loaded off the UI loop: a first send reaches this.
         _plugin_lock_hold = await asyncio.to_thread(import_module, ".plugin_lock_hold", __package__)
     hold = _plugin_lock_hold
-    options.setdefault("notice", hold.NOT_SENT_NOTICE if sending else hold.NOT_STARTED_NOTICE)
-    return await hold.plugins_answered(screen, session_id, **options)
+    notice = hold.NOT_SENT_NOTICE if sending else hold.NOT_STARTED_NOTICE
+    return await hold.plugins_answered(screen, session_id, notice=notice)
 
 
 async def _resend_refused_console_echo(screen: Any, echo: Any) -> str | None:

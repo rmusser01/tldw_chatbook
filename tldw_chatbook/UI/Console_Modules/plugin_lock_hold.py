@@ -15,8 +15,8 @@ A new way to start a reply must ask here first. Search for callers of
 ``recover_provider_continuation``. A phone send has nobody to ask, so
 ``Chat/console_remote_commands.py`` refuses it instead.
 
-Imported by the first action that starts a reply, on a worker thread
-(``wiring._plugins_answered``), so it adds nothing to the ADR-097 boot census.
+Imported by the first action that starts a reply, never at boot (ADR-097). A
+send may be that action, so ``wiring`` and ``sent_draft`` load it on a thread.
 """
 
 from __future__ import annotations
