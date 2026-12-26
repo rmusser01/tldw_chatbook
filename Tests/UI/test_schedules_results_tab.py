@@ -27,7 +27,10 @@ from textual.widgets import Button, DataTable, Static
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import BUNDLED_STYLESHEET, ConsolidatedCSSApp
-from Tests.UI.schedules_test_helpers import rendered_row_cells
+from Tests.UI.schedules_test_helpers import (
+    rendered_row_cells,
+    settle_schedules_workbench,
+)
 from tldw_chatbook.Scheduling.db.scheduled_tasks_db import ScheduledTasksDB
 from tldw_chatbook.Scheduling.services import SchedulingService
 from tldw_chatbook.Scheduling.services.server_client import SchedulingServerClient
@@ -46,6 +49,9 @@ from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
     RESULTS_INBOX_LIMIT,
     SchedulesWorkbench,
 )
+
+# Mounted workbenches read the guarded profile via AppFooterStatus.
+pytestmark = pytest.mark.bootstrap_profile
 
 # ---------------------------------------------------------------------------
 # Pure-function pins
@@ -527,6 +533,10 @@ async def _open_results_overlay(pilot, *, row: int = 0):
     """
     workbench = pilot.app.screen
     workbench.query_one("#scheduling-results-badge", Button).press()
+    # The push follows off-thread reads, so one idle turn is not enough.
+    async with asyncio.timeout(30):
+        while not isinstance(pilot.app.screen, ResultsHostScreen):
+            await pilot.pause(0.02)
     await pilot.pause()
     screen = pilot.app.screen
     assert isinstance(screen, ResultsHostScreen), screen
@@ -564,7 +574,7 @@ async def test_badge_and_table_span_every_owner(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         # redesign PR-4 task 5: the unread count is read off the rail's
         # `Results (N)` button, the badge that survived the retirement --
@@ -605,7 +615,7 @@ async def test_conflicts_badge_renders_too(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         assert (
             _rendered_badge_label(pilot.app.screen, "#scheduling-conflicts-badge")
@@ -646,7 +656,7 @@ async def test_mark_solved_resolves_a_server_keyed_result(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         _workbench, screen = await _open_results_overlay(pilot)
 
         # The eligibility gate resolves through the server id space...
@@ -681,7 +691,7 @@ async def test_read_action_marks_local_result_read(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench, screen = await _open_results_overlay(pilot)
         assert (
             _rendered_badge_label(workbench, "#scheduling-results-badge")
@@ -728,7 +738,7 @@ async def test_dismiss_action_queues_server_pushback_mutation(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         _workbench, screen = await _open_results_overlay(pilot)
 
         screen.action_review_dismiss()
@@ -765,7 +775,7 @@ async def test_mark_all_read_fans_out_per_row(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         workbench.action_mark_all_results_read()
@@ -816,7 +826,7 @@ async def test_mark_all_read_reaches_unread_rows_beyond_the_inbox_window(
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench, screen = await _open_results_overlay(pilot)
 
         # Sanity: the loaded table window is capped, so the old result is
@@ -868,7 +878,7 @@ async def test_rail_mark_all_read_button_fans_out_and_hides_itself(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         await pilot.app.workers.wait_for_complete()
         await pilot.pause()
         workbench = pilot.app.screen
@@ -886,6 +896,8 @@ async def test_rail_mark_all_read_button_fans_out_and_hides_itself(results_db):
         notifications = list(pilot.app._notifications)
         assert any("Marked 2 result" in n.message for n in notifications)
 
+        # The refresh that hides it is a worker the first drain can miss.
+        await settle_schedules_workbench(pilot)
         assert button.display is False
 
 
@@ -902,7 +914,7 @@ async def test_mark_solved_local_round_trip(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         _workbench, screen = await _open_results_overlay(pilot)
 
         screen.action_mark_solved()
@@ -932,7 +944,7 @@ async def test_mark_solved_refuses_failure_row_without_reaching_the_service(
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         _workbench, screen = await _open_results_overlay(pilot)
 
         screen.action_mark_solved()
@@ -970,7 +982,7 @@ async def test_mark_solved_server_round_trip(results_db):
     app = ResultsWorkbenchTestApp(db, server_client=server_client)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         _workbench, screen = await _open_results_overlay(pilot)
 
         screen.action_mark_solved()
@@ -1006,7 +1018,7 @@ async def test_mark_solved_refused_offline_surfaces_the_reason(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         _workbench, screen = await _open_results_overlay(pilot)
 
         screen.action_mark_solved()
@@ -1060,7 +1072,7 @@ async def test_inbox_lists_the_sync_window_and_says_what_it_hides(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench, screen = await _open_results_overlay(pilot)
 
         table = screen.query_one("#scheduling-results-table", DataTable)
@@ -1090,7 +1102,7 @@ async def test_inbox_heading_stays_plain_when_everything_fits(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         _workbench, screen = await _open_results_overlay(pilot)
 
         heading = screen.query_one("#scheduling-results-heading")
@@ -1310,7 +1322,7 @@ async def test_definition_results_query_merges_local_and_server_id_spaces(result
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
         service = pilot.app.scheduling_service
 
@@ -1343,7 +1355,7 @@ async def test_definition_unread_result_ids_merges_both_id_spaces(results_db):
     app = ResultsWorkbenchTestApp(db)
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
         service = pilot.app.scheduling_service
 
