@@ -111,6 +111,10 @@ _OPTIONS = RenderOptions(
 )
 
 
+# Not the null style: a wrong pad colour or base must show.
+_BASE_STYLE = Style.parse("white on blue")
+
+
 def _cells(content, width, height):
     """Every painted cell as (character, style without selection offsets)."""
     return [
@@ -124,7 +128,7 @@ def _cells(content, width, height):
             for segment in strip
             for char in segment.text
         ]
-        for strip in content.render_strips(width, height, Style(), _OPTIONS)
+        for strip in content.render_strips(width, height, _BASE_STYLE, _OPTIONS)
     ]
 
 
@@ -160,12 +164,19 @@ def test_dense_card_frame_is_cheap_to_paint(card_name, width, height):
     ]
 
 
+@pytest.mark.parametrize("height", [32, 20])
 @pytest.mark.parametrize("width", [100, 101, 131, 60])
-def test_shared_style_frame_paints_the_same_cells_as_content(width):
-    """In a box it fills, one it is centred in, and one too narrow for it."""
+def test_shared_style_frame_paints_the_same_cells_as_content(width, height):
+    """In a box it fills, one it is centred in, one too narrow, and one too short."""
     frame = _frame("digital_rain", 100, 32)
     plain = Content(frame.plain, spans=frame.spans)
-    assert _cells(frame, width, 32) == _cells(plain, width, 32)
+    assert _cells(frame, width, height) == _cells(plain, width, height)
+
+
+@pytest.mark.parametrize("rows", [["\ta", "\tb"], ["～", "ab", "x"], ["", ""]])
+def test_frame_the_fast_path_cannot_measure_is_laid_out_by_content(rows):
+    frame = SplashFrame("\n".join(rows))
+    assert _cells(frame, 20, 5) == _cells(Content(frame.plain), 20, 5)
 
 
 def test_frames_that_differ_only_in_style_are_not_equal():

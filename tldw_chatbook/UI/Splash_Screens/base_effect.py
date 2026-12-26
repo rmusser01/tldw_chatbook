@@ -54,12 +54,16 @@ class SplashFrame(Content):
         widths = {cell_len(line) for line in self.plain.split("\n")}
         frame_width = max(widths)
         if (
-            options.selection is not None
-            or len(widths) > 1
-            or frame_width > width
+            len(widths) > 1
+            or not 0 < frame_width <= width
             or (frame_width < width and options.rules.get("text_align") != "center")
+            or "\t" in self.plain
+            or options.rules.get("line_pad")
+            or options.selection is not None
+            or options.post_style is not None
         ):
-            # Selection, wrapping and any other alignment are Content's job.
+            # Wrapping, tabs, padding, selection and any other alignment are
+            # Content's job.
             return super().render_strips(width, height, style, options)
         segments = [
             Segment(text, (style + text_style).rich_style)

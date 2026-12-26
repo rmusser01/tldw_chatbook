@@ -78,11 +78,6 @@ def test_game_of_life_splash_effect_renders_without_missing_escape_constant() ->
             {},
         ),
         (
-            "tldw_chatbook.Utils.Splash_Screens.gaming.maze_generator",
-            "MazeGeneratorEffect",
-            {},
-        ),
-        (
             "tldw_chatbook.Utils.Splash_Screens.classic.pixel_dissolve",
             "PixelDissolveEffect",
             {},
@@ -127,11 +122,6 @@ def test_game_of_life_splash_effect_renders_without_missing_escape_constant() ->
             "CircuitBoardEffect",
             {},
         ),
-        (
-            "tldw_chatbook.Utils.Splash_Screens.tech.digital_rain",
-            "DigitalRainEffect",
-            {},
-        ),
     ],
 )
 def test_sibling_splash_effects_render_without_missing_escape_constant(
@@ -145,7 +135,8 @@ def test_sibling_splash_effects_render_without_missing_escape_constant(
     module-level assertion makes that NameError class impossible even for
     effects whose escape path only fires once time-based content appears; the
     frame advances exercise the escape sites for effects that render styled
-    cells immediately.
+    cells immediately. Effects that encode a grid with ``_grid_to_string`` never
+    escape, so they are not listed; test_splash_card_frame_contract.py renders them.
     """
     module = importlib.import_module(module_name)
 

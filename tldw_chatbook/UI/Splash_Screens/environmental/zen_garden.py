@@ -5,6 +5,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -82,7 +84,7 @@ class ZenGardenEffect(BaseEffect):
 
         return " "
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         """Update the zen garden animation."""
         elapsed = time.time() - self.start_time
 

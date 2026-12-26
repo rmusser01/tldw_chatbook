@@ -6,6 +6,8 @@ import time
 from typing import Optional, Any, List
 from dataclasses import dataclass
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -72,7 +74,7 @@ class RaindropsEffect(BaseEffect):
                 )
             )
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         current_time = time.time()
         delta_time = current_time - self.time_at_last_frame
         self.time_at_last_frame = current_time
