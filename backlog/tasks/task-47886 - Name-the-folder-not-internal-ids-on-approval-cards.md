@@ -13,7 +13,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Approval cards show 'Profile: ws-workspace-local-1 · folder-554ec70f8f01' (Widgets/chat_approval_card.py:249) and the 'Until Chatbook exits' scope text names the profile id.
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Approval cards show 'Profile: ws-workspace-local-1 · folder-554ec70f8f01' (Widgets/Chat_Widgets/chat_approval_card.py:254) and the 'Until Chatbook exits' scope text names the profile id.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

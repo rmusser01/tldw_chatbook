@@ -13,7 +13,7 @@ priority: medium
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). After binding a folder, the first fs_list of that folder still raised 'Approval required · List directory · may read private local data'. Risk-tagged tools are floored to ask by design. Decide with an ADR whether binding a folder can grant read/list inside it.
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). After binding a folder, the first fs_list of that folder still raised 'Approval required · List directory · may read private local data'. The file list and read tools carry no risk tags (Agents/local_tool_provider.py, tags=()); they ask because the permission default is Ask. Decide with an ADR whether binding a folder can grant read/list inside it.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
