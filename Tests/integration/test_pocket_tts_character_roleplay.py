@@ -756,6 +756,9 @@ async def import_character_and_start_chat(app, character_png: Path) -> None:
             else None
         ),
     )
+    # Roleplay opens its first character by itself. An import still running at
+    # that moment counts as overtaken and is not shown in the list.
+    await _wait_for(app, lambda: personas.state.selected_entity_id)
     await personas._import_character_from_path(str(character_png))
     await context.pilot.pause(0.3)
     imported = [
@@ -1069,6 +1072,9 @@ async def test_clean_profile_character_roleplay_uses_pocket_tts(
         assert {(request.method, request.path) for request in fake_chat.requests} <= {
             ("GET", "/v1/models"),
             ("GET", "/health"),
+            # A send also reads llama.cpp's own settings, in the background.
+            ("GET", "/props"),
+            ("GET", "/props?model=test-chat-model&autoload=false"),
             ("POST", "/v1/chat/completions"),
         }
         assert any(
