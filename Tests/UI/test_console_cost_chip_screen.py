@@ -1118,7 +1118,8 @@ async def test_historical_text_without_a_draft_is_not_sendable():
             content="already sent",
         )
         console._sync_console_settings_summary()
-        state = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        state = context_spend_for_test(console)._last_console_cost_state
         assert state is not None
         assert "On next send —" in state.label
 
@@ -1143,7 +1144,8 @@ async def test_seeded_leading_assistant_greeting_counts_in_context_not_current()
             content="A long seeded greeting. " * 2_000,
         )
         console._sync_console_settings_summary()
-        state = context_spend_for_test(console)._build_console_cost_state()
+        await _sync_console_control_bar_now(console)
+        state = context_spend_for_test(console)._last_console_cost_state
 
         assert context_spend_for_test(console)._last_console_context_control_state.request_tokens > before
         assert state is not None

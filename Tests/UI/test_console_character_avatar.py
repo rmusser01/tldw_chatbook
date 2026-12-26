@@ -72,13 +72,13 @@ pytestmark = pytest.mark.bootstrap_profile
 
 
 async def _refresh_avatar(screen, **kwargs) -> None:
-    """Refresh the active avatar and return once the newest request is done.
+    """Refresh the active avatar; return once idle with a current request.
 
     The Console's own sync refreshes it too. One that already claimed the
     repaint makes this call return before anything is painted. And when the
     saved display mode loads during the call, its paint is dropped as outdated
     and the next sync paints instead. Nothing awaits between the first check
-    and the call.
+    and the call. This does not prove a paint: some requests paint nothing.
     """
     character = screen._character
 
@@ -99,7 +99,7 @@ async def _avatar_fit_settled(screen, left_rail, monkeypatch) -> None:
 
     A resize still due counts as a new source, so a pass the caller runs next
     would apply it. Nothing awaits after the last pass here. The Console's own
-    chat-list refresh stays stopped: a new row would call for another fit.
+    chat-list refresh stays stopped: changed rows would call for another fit.
     """
 
     def geometry():
@@ -125,6 +125,7 @@ async def _avatar_fit_settled(screen, left_rail, monkeypatch) -> None:
             or bounded.desired_content_lines != body.virtual_region_with_margin.height
         ):
             # Not laid out or not measured yet: a pass would fit stale sizes.
+            # The rail can leave redrawn rows unmeasured (TASK-49831), so ask.
             left_rail.request_allocation_reconcile()
             return False
         before = geometry()
@@ -1628,6 +1629,8 @@ async def test_late_avatar_load_never_overwrites_a_new_manual_reaction(
     assert await until(lambda: screen._active_character_avatar is not None, 4)
     release.set()
     await stale
+    # The sync may hold A instead: let it finish, or an overwrite goes unseen.
+    assert await until(lambda: not screen._console_sync_in_progress, 4)
 
     assert screen._active_character_avatar["manual_expression_key"] == "custom:relief"
     assert (
@@ -1931,8 +1934,8 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
     )
 
     _app, screen, db, pilot = console_screen_with_db_and_pilot
-    # The Console's own chat-list refresh would add a row under the image and
-    # replace the synthetic results below.
+    # The Console's own chat-list refresh would change the rows under the image
+    # and replace the synthetic results below.
     controller = screen._character_context
     monkeypatch.setattr(controller, "refresh", AsyncMock())
     assert await until(lambda: not controller.state.loading, 10)
@@ -2026,8 +2029,8 @@ async def test_character_shapes_and_controls_settle_inside_current_budget(
     )
 
     def results_fit() -> bool:
-        # The rail measures once per publish, sometimes before the rows mount,
-        # so this keeps asking.
+        # Works around TASK-49831: the rail measures once per publish, and if
+        # the rows mount after that they stay cut off. Drop this ask with the fix.
         left_rail.request_allocation_reconcile()
         results = screen.query(".console-character-search-row")
         return (
