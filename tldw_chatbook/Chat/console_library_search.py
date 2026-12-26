@@ -30,6 +30,7 @@ from typing import Any
 from loguru import logger
 
 from tldw_chatbook.Chat.console_chat_models import CONSOLE_LIBRARY_SEARCHING_COPY
+from tldw_chatbook.Chat.console_prompt_queue_coordinator import known_recovery
 from tldw_chatbook.Chat.console_turn_preparation import (
     LIBRARY_INITIALIZATION_TIMEOUT_SECONDS,
 )
@@ -197,7 +198,8 @@ async def automatic_search_outcome(
         # Hand the chip back: a Retry's continuation is admitted only from a
         # settled run state, and a first send resumes "Validating provider.".
         if controller.run_state_for(session_id) == searching:
-            controller._set_run_state(previous, session_id=session_id)
+            with known_recovery(session_id):
+                controller._set_run_state(previous, session_id=session_id)
 
 
 async def capture_automatic_evidence(

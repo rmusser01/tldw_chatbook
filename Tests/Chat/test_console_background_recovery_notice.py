@@ -9,10 +9,20 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from Tests.Chat.console_controller_factory import bind_app
+from Tests.Chat.test_console_automatic_library_preparation import (
+    ConsoleChatStore as _AutomaticStore,
+)
+from Tests.Chat.test_console_automatic_library_preparation import (
+    _PolicyCoordinator,
+    _RagService,
+    _StreamingFence,
+)
 from Tests.Chat.test_console_first_send_atomicity import _until, _WriteLockHolder
 from Tests.Chat.test_console_queued_trace_failure import (
     _SESSION,
@@ -23,13 +33,17 @@ from Tests.Chat.test_console_trace_first_send_atomicity import (
     _fail_trace_request_once,
 )
 from tldw_chatbook.Chat import console_prompt_queue_coordinator as coordinator_module
+from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleRunMarker,
     ConsoleRunState,
     ConsoleRunStatus,
 )
 from tldw_chatbook.Chat.console_chat_store import ConsoleDispatchSettlementError
+from tldw_chatbook.Chat.console_library_policy import ConsoleAutoRetrieve
 from tldw_chatbook.Chat.console_trace_errors import TraceCallPersistenceError
+from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -153,7 +167,8 @@ async def test_a_retry_that_ends_with_delivery_unknown_is_announced(
     controller.switch_session(_SESSION)
     controller.switch_session(other)
     notices.clear()
-    # The retry took the owner back in flight, so it is not in recovery yet.
+    # A trace pause leaves the owner out of recovery until this exit marks it.
+    # Written here directly: that pause needs a gateway with a trace verifier.
     owner = store.dispatch_recovery_for_session(_SESSION)
     store._dispatch_recoveries_by_session[_SESSION] = owner.with_runtime_truth(
         runtime_active=True, recovery_needed=False
@@ -265,3 +280,148 @@ async def test_a_blocked_background_chat_with_nothing_to_choose_raises_no_notice
     assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.BLOCKED
     assert (notices.outcomes, notices.sounds) == ([], [])
     assert controller.run_marker_for(_SESSION) is ConsoleRunMarker.NONE
+
+
+@pytest.mark.asyncio
+async def test_a_retry_left_while_it_searches_is_announced_only_if_it_fails(
+    tmp_path: Path,
+) -> None:
+    """The search hands the blocked state back, though the Retry goes on."""
+    db = CharactersRAGDB(tmp_path / "retry.sqlite", "task49402")
+    store = _AutomaticStore(persistence=ChatPersistenceService(db))
+    store.library_policy_coordinator = _PolicyCoordinator(ConsoleAutoRetrieve.AUTOMATIC)
+    store.create_session(session_id=_SESSION)
+    service = _RagService()
+    gateway = _StreamingFence()
+    controller = ConsoleChatController(
+        store=store,
+        provider_gateway=gateway,
+        provider="llama_cpp",
+        model="test-model",
+        agent_runtime_enabled=False,
+    )
+    bind_app(controller, SimpleNamespace(library_rag_search_service=service))
+    notices = _Notices(controller)
+    raised_before_the_request: list[int] = []
+
+    async def refuse(*_args: Any, **_kwargs: Any) -> Any:
+        raised_before_the_request.append(len(notices.outcomes) + len(notices.sounds))
+        raise ConsoleDispatchSettlementError("settlement failed")
+        yield
+
+    gateway.stream_chat = refuse
+    search = service.search
+
+    async def leave_then_search(*args: Any, **kwargs: Any) -> Any:
+        if service.calls:
+            store.create_session()
+        return await search(*args, **kwargs)
+
+    service.search = leave_then_search
+    await controller.submit_draft("tell me", session_id=_SESSION)
+    assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.BLOCKED
+
+    await controller.retry_dispatch_recovery(_SESSION)
+
+    assert len(service.calls) == 2
+    assert store.active_session_id != _SESSION
+    assert raised_before_the_request == [0, 0]
+    assert notices.outcomes == [(_SESSION, ConsoleRunStatus.BLOCKED)]
+    assert notices.sounds == [("run_failed", _SESSION)]
+
+
+@pytest.mark.asyncio
+async def test_a_compaction_left_in_a_chat_in_recovery_raises_no_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The compaction hands the blocked state back when it ends."""
+    _db, store, controller = _console(tmp_path, monkeypatch)
+    _refuse_to_settle_the_reply(store, controller, monkeypatch, leave_chat=False)
+    await controller.run_prompt_chain("first", session_id=_SESSION)
+    blocked = controller.run_state_for(_SESSION)
+    notices = _Notices(controller)
+
+    async def leave_then_find_no_hooks(*_args: Any, **_kwargs: Any) -> None:
+        assert controller.run_state_for(_SESSION).status is ConsoleRunStatus.VALIDATING
+        store.create_session()
+
+    controller._hooks_v2_runtime = SimpleNamespace(
+        prepare_hooks_v2=leave_then_find_no_hooks
+    )
+    await controller._hooks_for_compaction(
+        _SESSION, None, reason="manual", current=lambda: True, configuration=object()
+    )
+
+    assert controller.run_state_for(_SESSION) is blocked
+    assert (notices.outcomes, notices.sounds) == ([], [])
+    assert controller.run_marker_for(_SESSION) is ConsoleRunMarker.NONE
+
+
+@pytest.mark.asyncio
+async def test_a_discard_left_while_it_finishes_the_send_raises_no_notice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Discard restores the owner before it settles it."""
+    _db, store, controller = _console(tmp_path, monkeypatch)
+    publish = store.publish_durable_turn_identity
+    attempts: list[bool] = []
+
+    def fail_then_leave(*args: Any, **kwargs: Any) -> Any:
+        attempts.append(True)
+        if len(attempts) == 1:
+            raise RuntimeError("injected publication failure")
+        store.create_session()
+        return publish(*args, **kwargs)
+
+    monkeypatch.setattr(store, "publish_durable_turn_identity", fail_then_leave)
+    await controller.submit_draft("first", session_id=_SESSION)
+    assert store.dispatch_recovery_for_presentation(_SESSION) is not None
+    notices = _Notices(controller)
+
+    discarded = await controller.discard_dispatch_recovery(_SESSION)
+
+    assert (discarded.accepted, len(attempts)) == (True, 2)
+    assert store.active_session_id != _SESSION
+    assert (notices.outcomes, notices.sounds) == ([], [])
+    assert controller.run_marker_for(_SESSION) is ConsoleRunMarker.NONE
+
+
+@pytest.mark.asyncio
+async def test_an_earlier_failure_does_not_hide_a_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failed turn left the same marker, and its chat was not opened since."""
+    _db, store, controller = _console(tmp_path, monkeypatch)
+    notices = _Notices(controller)
+    await _send_then_fail_the_queued_follow_up(
+        store, controller, monkeypatch, leave_chat=True
+    )
+    assert notices.outcomes == [(_SESSION, ConsoleRunStatus.FAILED)]
+    assert controller.run_marker_for(_SESSION) is ConsoleRunMarker.FINISHED_FAILED
+
+    _refuse_to_settle_the_reply(store, controller, monkeypatch, leave_chat=False)
+    await controller.run_prompt_chain("third", session_id=_SESSION)
+
+    assert notices.outcomes[1:] == [(_SESSION, ConsoleRunStatus.BLOCKED)]
+
+
+@pytest.mark.asyncio
+async def test_a_notice_that_fails_does_not_stop_the_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The queued turn's owner is handed to its queue after the notice."""
+    _db, store, controller = _console(tmp_path, monkeypatch)
+    notices = _Notices(controller)
+
+    def fail(*_args: Any) -> None:
+        raise RuntimeError("no screen")
+
+    controller.notify_run_outcome = fail
+    _refuse_the_closing_write(store, monkeypatch)
+    await _send_then_fail_the_queued_follow_up(
+        store, controller, monkeypatch, leave_chat=True
+    )
+
+    assert controller.prompt_queue_coordinator.controls_generation(_SESSION)
+    assert _SESSION in controller.prompt_queue_coordinator._dispatch_recoveries
+    assert notices.sounds == [("run_failed", _SESSION)]

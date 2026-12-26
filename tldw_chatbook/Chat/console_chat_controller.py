@@ -428,6 +428,7 @@ from tldw_chatbook.Chat.console_prompt_queue import (
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import (
     ConsolePromptQueueCoordinator,
     QueueGenerationAuthorization,
+    known_recovery,
     notify_terminal_audio_event,
     publish_background_recovery,
     publish_queue_chain_terminal,
@@ -14634,10 +14635,10 @@ class ConsoleChatController:
                     preparation_id = claimed.preparation_id
                     if preparation_id is None:  # pragma: no cover - authenticated above
                         raise _DispatchRecoveryRefusal(CONSOLE_DISPATCH_NOT_HELD_REASON)
-                    prerequisite_result = await self.resume_durable_postcommit(
-                        preparation_id,
-                        continue_to_provider=False,
-                    )
+                    with known_recovery(session_id):
+                        prerequisite_result = await self.resume_durable_postcommit(
+                            preparation_id, continue_to_provider=False
+                        )
                     fingerprint = self.store.durable_acceptance_fingerprint_for(
                         preparation_id
                     )
@@ -28541,7 +28542,7 @@ class ConsoleChatController:
             notify_terminal_audio_event(
                 self.notify_audio_event, target, run_state.status, previous_status
             )
-        publish_background_recovery(self, target, run_state.status, previous_status)
+        publish_background_recovery(self, target, run_state.status)
 
     def _publish_inactive_outcome(
         self,
