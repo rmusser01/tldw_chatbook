@@ -220,6 +220,14 @@ CONSOLE_RUN_MARKER_MEANINGS: dict[ConsoleRunMarker, str] = {
     ConsoleRunMarker.SUBAGENT_UNSEEN: "sub-agent ended in background — unseen",
 }
 
+#: How the toast for a chat that is not open ends ("Agent in <chat> ...").
+#: BLOCKED is only sent when a response waits for recovery (TASK-49402).
+CONSOLE_RUN_OUTCOME_VERBS: dict[ConsoleRunStatus, str] = {
+    ConsoleRunStatus.COMPLETED: "finished",
+    ConsoleRunStatus.FAILED: "failed",
+    ConsoleRunStatus.BLOCKED: "needs you to retry or discard its response",
+}
+
 #: Reverse lookup from rendered glyph to its meaning, for callers along the
 #: sidebar conversation-browser pipeline that thread the resolved glyph
 #: *string* rather than the `ConsoleRunMarker` enum itself (the pipeline

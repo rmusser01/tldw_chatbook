@@ -1,7 +1,7 @@
 ---
 id: TASK-49402
 title: Tell the user when a background chat needs response recovery
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-26 02:42'
 labels:
@@ -20,7 +20,38 @@ When a turn cannot be closed after a failure, its chat waits for the user to cho
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 When a turn in a chat that is not open goes to response recovery, the user gets a notice that names the chat
-- [ ] #2 A chat that is open gets no extra notice
-- [ ] #3 A turn that completed or failed still produces exactly one notice
+- [x] #1 When a turn in a chat that is not open goes to response recovery, the user gets a notice that names the chat
+- [x] #2 A chat that is open gets no extra notice
+- [x] #3 A turn that completed or failed still produces exactly one notice
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace every exit that leaves a chat in response recovery, and which surfaces already show it.
+2. Write tests that reach those exits with another chat open, and watch them fail without the change.
+3. Announce recovery where every exit passes, with the failed turn's marker, toast and sound.
+4. Update the User Guide, then compare neighbouring tests with the base.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+A chat that is not open now says so when its response needs Retry or Discard: one toast ("Agent in <tab> (<workspace>) needs you to retry or discard its response."), the `✗` tab marker, and the "run failed" sound and OS notification when those are turned on.
+
+- **What was already shown:** only the `⛔` icon on the chat's row in the left rail. The toast, tab marker, sound, OS notification and activity receipt were all missing.
+- **Where it is announced:** `publish_background_recovery` (`console_prompt_queue_coordinator.py`), called by `_set_run_state` on every state change. All recovery exits end in a blocked chat, but two of them (delivery unknown, and a cancelled send that cannot be closed) do not use `_restore_dispatch_recovery_after_settlement_failure`. `publish_queue_chain_terminal` could not do it: a queued chat in recovery is not eligible there, and turns outside a queue never reach it.
+- **Once per recovery:** the marker is the guard, and opening the chat clears it. A retry that fails again after that is announced again. A queue chain that ends on an exception no longer adds a "failed" toast to a recovery already announced.
+- **Order changed:** the delivery-unknown exit now marks the recovery owner before it blocks the chat, so the state change can see it.
+- **No activity receipt:** it would still say "Failed" after the response was recovered.
+- **No notice:** a refused send, a send paused on the trace callout, and the hidden chat of a setup probe.
+- **Left as it is:** an open chat gets no notice even when the user is on another screen of the app.
+- **Size limits:** the controller is one line shorter and `chat_screen.py` is unchanged in length. The sound call dropped a check that `notify_terminal_audio_event` already makes.
+
+Evidence, 2026-12-26, on PR 4466's head `3022fa4413`:
+- `Tests/Chat/test_console_background_recovery_notice.py`: 10 pass with the change; without it the 4 that expect a notice fail. Removing any one of the six guards or orderings makes a test fail.
+- `test_background_run_toast_escapes_projected_raw_identity` gains the new wording and `bootstrap_profile`; without that mark it stops at `RecoveryRequired: raw_source_selection_changed` before it reaches the toast.
+- Related Console suites: 346 tests ran, 342 passed. Three failures also fail on the base: `test_retry_cancel_settlement_failure_retains_exact_preterminal_owner`, `test_a_reply_that_could_not_be_saved_is_named` and `test_a_reply_whose_complete_write_alone_failed_is_not_saved`. The fourth, `test_cancelled_session_hook_drain_still_finalizes_exact_close`, hit its 1-second wait under load and passes alone with and without the change.
+- Running app (scratch profile, slow local model server, the write that closes the reply refused): leaving the chat gave one toast naming it and `✗` on its tab. Opening the chat cleared the mark and showed the card, and Discard worked. The same fault in an open chat showed the card and no toast. The sound and the OS notification were not checked live.
+- Seen there and not changed: after Discard the chat's row keeps `⛔` until you switch chats, because Discard does not reset the blocked run state.
+<!-- SECTION:NOTES:END -->

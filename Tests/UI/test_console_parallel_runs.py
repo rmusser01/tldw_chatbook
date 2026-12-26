@@ -1117,11 +1117,13 @@ async def test_background_approval_toast_escapes_projected_raw_identity():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
     ("status", "verb"),
     (
         (ConsoleRunStatus.COMPLETED, "finished"),
         (ConsoleRunStatus.FAILED, "failed"),
+        (ConsoleRunStatus.BLOCKED, "needs you to retry or discard its response"),
     ),
 )
 async def test_background_run_toast_escapes_projected_raw_identity(
