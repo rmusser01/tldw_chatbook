@@ -713,6 +713,7 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
 
         class _Screen:
             is_mounted = True
+            focused = None
             app_instance = _ActivationApp()
             state = SimpleNamespace(
                 active_mode="characters",
@@ -747,6 +748,9 @@ async def test_failed_stale_revision_refreshes_results_before_retry(
 
             def _notify(self, message, severity):
                 notifications.append((message, severity))
+
+            def _focus_steal_blocked(self):
+                return False
 
             def _return_to_conversations(self):
                 returned.append(True)

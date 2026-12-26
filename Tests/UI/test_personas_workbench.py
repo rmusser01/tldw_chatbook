@@ -7581,15 +7581,24 @@ class TestConversationsPanel:
 
                 assert app.activation_requests == [request] * attempts
                 assert listing.has_focus
-                assert listing.highlighted_child.id == "personas-conversation-row-conv-1"
+                assert (
+                    listing.highlighted_child.id == "personas-conversation-row-conv-1"
+                )
 
     @pytest.mark.parametrize(
-        "moved_to", ("new_character", "edit_character", "other_chat")
+        "moved_to",
+        (
+            "new_character",
+            "edit_character",
+            "other_chat",
+            "library_search",
+            "conversation_list",
+        ),
     )
     async def test_resume_failure_leaves_what_the_user_moved_on_to(
         self, mock_app_instance, stub_characters, stub_conversations, moved_to
     ):
-        """A late failure must not hide an editor or relabel another chat."""
+        """A late failure must not take the screen or focus from the user."""
         from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
             ConversationRowSelected,
             EditCharacterRequested,
@@ -7619,6 +7628,13 @@ class TestConversationsPanel:
                 editor = screen.query_one("#ccp-character-editor-view")
                 editor.query(Input).first().focus()
                 await wait_until(pilot, lambda: editor.has_focus_within)
+            elif moved_to == "library_search":
+                search = screen.query_one("#personas-library-search", Input)
+                search.focus()
+                await wait_until(pilot, lambda: search.has_focus)
+            elif moved_to == "conversation_list":
+                screen.query_one("#personas-conversation-back", Button).press()
+                await wait_until(pilot, lambda: not resume.region)
             else:
                 screen.post_message(ConversationRowSelected("conv-2"))
                 await wait_until(
@@ -7629,15 +7645,34 @@ class TestConversationsPanel:
             await wait_until(
                 pilot,
                 lambda: (
-                    toasts
-                    and screen.conversations._conversation_list_phase == "ready"
+                    toasts and screen.conversations._conversation_list_phase == "ready"
                 ),
             )
             await pilot.pause()
 
+            # Neither other_chat nor new_character has conv-1's list to return to.
+            refreshed = moved_to not in ("other_chat", "new_character")
+            assert toasts == [
+                "Case 1: The conversation could not be opened. "
+                + (
+                    "The list was refreshed; open it again to retry."
+                    if refreshed
+                    else "Retry."
+                )
+            ]
             if moved_to == "edit_character":
                 assert editor.region
                 assert editor.has_focus_within
+            elif moved_to == "library_search":
+                assert not resume.region
+                assert search.has_focus
+            elif moved_to == "conversation_list":
+                listing = screen.query_one("#personas-conversations-list", ListView)
+                await wait_until(pilot, lambda: listing.highlighted_child is not None)
+                assert listing.has_focus
+                assert (
+                    listing.highlighted_child.id == "personas-conversation-row-conv-1"
+                )
             elif moved_to == "new_character":
                 assert screen.query_one("#ccp-character-editor-view").region
             else:
@@ -7645,14 +7680,17 @@ class TestConversationsPanel:
                 assert resume.region
                 assert str(resume.label) == "Resume chat"
                 assert resume.disabled is False
-                assert toasts == [
-                    "Case 1: The conversation could not be opened. Retry."
-                ]
 
+    @pytest.mark.parametrize("leave_by", ("back", "failed_open", "other_character"))
     async def test_opening_a_chat_drops_a_search_still_waiting_to_start(
-        self, mock_app_instance, stub_characters, stub_conversations, monkeypatch
+        self,
+        mock_app_instance,
+        stub_characters,
+        stub_conversations,
+        monkeypatch,
+        leave_by,
     ):
-        """The debounced search must not close the chat just opened."""
+        """The debounced search must not close the chat, and runs on leaving it."""
         from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import (
             ConversationRowSelected,
         )
@@ -7662,7 +7700,8 @@ class TestConversationsPanel:
             "PERSONAS_CONVERSATION_SEARCH_DEBOUNCE_SECONDS",
             60,
         )
-        app = PersonasTestApp(mock_app_instance)
+        app = _RoleplayActivationApp(mock_app_instance)
+        app.activation_release.set()
         async with app.run_test(size=(120, 50)) as pilot:
             screen = await self._select_first_character(pilot)
             screen.query_one("#personas-conversations-search", Input).value = "case"
@@ -7670,11 +7709,39 @@ class TestConversationsPanel:
                 pilot, lambda: screen._conversation_search_debounce_timer is not None
             )
 
+            with monkeypatch.context() as refused:
+                refused.setattr(
+                    screen,
+                    "_character_db",
+                    lambda: SimpleNamespace(get_local_authority_id=lambda: "authority"),
+                )
+                await screen.conversations.open_conversation("conv-1")
+            assert screen.conversations._open_conversation_id is None
+            assert screen._conversation_search_debounce_timer is not None
+
             screen.post_message(ConversationRowSelected("conv-1"))
             resume = screen.query_one("#personas-conversation-resume", Button)
             await wait_until(pilot, lambda: resume.region)
 
             assert screen._conversation_search_debounce_timer is None
+
+            if leave_by == "back":
+                screen.query_one("#personas-conversation-back", Button).press()
+            elif leave_by == "failed_open":
+                self._bind_resume_request(screen)
+                resume.press()
+            else:
+                await select_roleplay_item(pilot, screen, "character:2", via="enter")
+            await wait_until(
+                pilot,
+                lambda: (
+                    screen.conversations._conversation_query == "case"
+                    and screen.conversations._conversation_list_phase == "ready"
+                ),
+            )
+            if leave_by == "failed_open":
+                listing = screen.query_one("#personas-conversations-list", ListView)
+                await wait_until(pilot, lambda: listing.highlighted_child is not None)
 
     async def test_searching_conversations_closes_the_open_preview(
         self, mock_app_instance, stub_characters, stub_conversations

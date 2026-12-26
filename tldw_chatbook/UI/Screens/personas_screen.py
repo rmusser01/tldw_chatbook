@@ -5509,6 +5509,7 @@ class PersonasScreen(BaseAppScreen):
                 group="inspector-avatar",
                 exclusive=True,
             )
+            self.conversations.adopt_typed_query()
             await self.conversations.load_conversations(entity_id)
         else:
             inspector.set_avatar_thumbnail(None)
@@ -7219,8 +7220,6 @@ class PersonasScreen(BaseAppScreen):
             or self.state.selected_entity_kind != "character"
         ):
             return
-        # A search still waiting to start would close the chat being opened.
-        self._cancel_conversation_search_debounce()
         conversation_id = str(message.conversation_id)
         if self.size.width <= 60:
             self._compact_active_pane = "work"
@@ -7298,6 +7297,11 @@ class PersonasScreen(BaseAppScreen):
         self.conversations.close_conversation_preview()
         self._show_center("#ccp-character-card-view")
         self._sync_title_and_console_actions()
+        query = self.query_one("#personas-conversations-search", Input).value
+        if query.strip() != self.conversations._conversation_query:
+            # Opening a chat dropped this search before it could start.
+            self._cancel_conversation_search_debounce()
+            self._start_debounced_conversation_search(query)
         if self.size.width <= 60:
             # Reveal the destination before hiding the currently focused work
             # pane.  Otherwise Textual repairs focus to the first control in
