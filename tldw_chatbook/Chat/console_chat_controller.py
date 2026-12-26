@@ -26009,7 +26009,7 @@ class ConsoleChatController:
                 )
             if prefill and not prepare_retry:
                 try:
-                    self.store.append_stream_chunk(assistant_message_id, prefill)
+                    self.store.start_stream_content(assistant_message_id, prefill)
                 except KeyError:
                     generation_store.retire_generation_attempt(
                         assistant_message_id,
