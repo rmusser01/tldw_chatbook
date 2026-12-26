@@ -42,7 +42,7 @@ With the replacement pointed at the right module, two of the tests still fail. T
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Both tests were out of date; the app is right. Only the two test files changed.
+Both tests were out of date. Behind that, the second one shows three faults in the app; its expectations are right and stay. Only the two test files changed.
 
 - **`test_a_sink_eligible_wav_response_streams_live_and_deletes_its_artifact`**
   - A spoken reply now reserves its turn in the app's shared audio output (`9ec50c6143`, merged with PR 4035). The app is the only place that builds the handler, and it always gives it that output (`app_speech.py`).
@@ -53,6 +53,17 @@ Both tests were out of date; the app is right. Only the two test files changed.
   - `8c434090e8` (2026-10-29): an import counts as overtaken when Roleplay opens its first character meanwhile, and then never reaches the list. The journey waits for that first selection before it imports.
   - September 2026: a send also reads llama.cpp's own settings in the background (`GET /props`). The journey allows exactly those two addresses; any other request still fails it.
   - PR 4035: a stop counts only when the sink confirms it (`retire()`). The journey's fake sink now stops and confirms, as the real one does.
+  - Three waits were missing, which shows on a busy machine:
+    - The journey asked for Roleplay before the app had handled the finished setup. Such a request, posted straight to the app, can overtake the setup's result, and Home then replaced Roleplay. A real key or click cannot overtake it. The journey now lets the app handle the result first.
+    - The consent dialog counts as open a moment before its buttons exist, and a message is on the screen a moment before its text is. The journey waits for the button and for the text.
+  - Its end is stricter now: after Stop, no file may have reached the file player. A sink that the app itself had given up on looked the same as one that was stopped.
+- **Faults in the app that this journey shows**
+  - **Stop in a message's header does nothing.** While a message is read aloud, its header shows "Playing" and a Stop button, so that the sound can be stopped when the message is not selected (`8ae87242a2`).
+    - `f0df0b9b8f` (2026-08-14) gave the button an id of its own, `console-message-speech-action-...`, and taught the message handler to read it. `ChatScreen.on_button_pressed` still forwards only ids that start with `console-message-action-`. The Speak button that takes its place after a stop or a failure is dead for the same reason.
+    - Seen three times on a Mac and once on Linux (CI): 20 s after the press the app was still playing the reply. Stop in the button row of a selected message has an id the screen forwards.
+    - No test noticed. The header's tests only look at it, the tests of Stop build their own button and call the handler directly, and no CI job names this journey.
+  - **The header is not updated in a quiet chat.** Since `c6d91555a4` (2026-10-14) the transcript is repainted only when one of a list of inputs has changed, and the speech state is not on it (`transcript_gate_inputs`). In a trial with the press forwarded, the sound stopped after about a second and the header still said "Playing" 20 s later.
+  - **The first spoken reply of a new profile is often lost.** Every save empties the settings in memory for a moment. The app saves "first send completed" just when it looks up the voice for that reply. The voice store then counts as unavailable (`TTS/profile_source.py`, `b5251e9a6e`), and the reply is not spoken, or "Use global voice?" opens. Three of four traced runs on a busy Mac. This is in the settings code and needs a task of its own.
 - **No real sound:** the wizard hands its sample to a system player, on a Mac the real `afplay`. The journey uses the shared fake player (`capture_file_playback`) and checks that exactly one sample reached it.
 
 Found along the way, not part of this task: `Tests/Chat/test_console_generation_actions.py` and `scripts/validate_live_tts.py` still look for the sink in its old place, and an overtaken import is announced but its row is missing from the list.
