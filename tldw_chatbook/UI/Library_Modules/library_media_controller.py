@@ -9206,15 +9206,16 @@ class LibraryMediaController:
                 page_index = 0
             if page_index > 0:
                 selectors.append(f"#library-media-trash-row-{page_index - 1}")
-            selectors.append("#library-media-trash-back")
+            # Retry is mounted only after a failure; with no rows it is the way on.
+            selectors.extend(
+                ("#library-media-trash-retry", "#library-media-trash-back")
+            )
         elif identity == "#library-media-trash-next":
             selectors.extend(
                 ("#library-media-trash-previous", "#library-media-trash-back")
             )
         elif identity == "#library-media-trash-previous":
             selectors.extend(("#library-media-trash-next", "#library-media-trash-back"))
-        elif identity == "#library-media-trash-retry":
-            selectors.append("#library-media-trash-back")
         elif identity == "#library-media-trash-type-choices":
             selectors.extend(
                 ("#library-media-trash-type-filter", "#library-media-trash-back")
