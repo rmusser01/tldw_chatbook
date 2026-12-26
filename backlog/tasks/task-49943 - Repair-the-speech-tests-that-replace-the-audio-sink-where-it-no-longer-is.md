@@ -27,6 +27,8 @@ With the replacement pointed at the right module, two of the tests still fail. T
 - [ ] #3 Every test in `Tests/integration/test_pocket_tts_character_roleplay.py` passes within CI's limit of 180 s per test
 - [ ] #4 No check is dropped or loosened, and the repaired tests fail when the app behaviour they guard is broken on purpose
 - [ ] #5 Neither file opens an audio device or starts a system audio player
+- [ ] #6 Stop and Speak in a message's header act on that message, also when it is not selected
+- [ ] #7 The header shows a changed speech state by itself, also in a chat where nothing else happens
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -37,12 +39,13 @@ With the replacement pointed at the right module, two of the tests still fail. T
 3. Bring the stale setup and steps up to date, reusing the fakes other tests already use.
 4. Break the app on purpose in a throwaway copy to see that the tests notice.
 5. Run both files completely, locally and in CI on Linux.
+6. Repair the two faults in a message's header that the journey uncovers, as approved on 2026-12-26: forward its buttons, and let a changed speech state repaint it. The third fault, in the settings code, gets a task of its own.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-Both tests were out of date. Behind that, the second one shows three faults in the app; its expectations are right and stay. Only the two test files changed.
+Both tests were out of date. Behind that, the second one shows three faults in the app; its expectations are right and stay. Two of the faults are repaired here, as approved on 2026-12-26. The third is in the settings code and is repaired separately.
 
 - **`test_a_sink_eligible_wav_response_streams_live_and_deletes_its_artifact`**
   - A spoken reply now reserves its turn in the app's shared audio output (`9ec50c6143`, merged with PR 4035). The app is the only place that builds the handler, and it always gives it that output (`app_speech.py`).
@@ -57,13 +60,12 @@ Both tests were out of date. Behind that, the second one shows three faults in t
     - The journey asked for Roleplay before the app had handled the finished setup. Such a request, posted straight to the app, can overtake the setup's result, and Home then replaced Roleplay. A real key or click cannot overtake it. The journey now lets the app handle the result first.
     - The consent dialog counts as open a moment before its buttons exist, and a message is on the screen a moment before its text is. The journey waits for the button and for the text.
   - Its end is stricter now: after Stop, no file may have reached the file player. A sink that the app itself had given up on looked the same as one that was stopped.
-- **Faults in the app that this journey shows**
-  - **Stop in a message's header does nothing.** While a message is read aloud, its header shows "Playing" and a Stop button, so that the sound can be stopped when the message is not selected (`8ae87242a2`).
-    - `f0df0b9b8f` (2026-08-14) gave the button an id of its own, `console-message-speech-action-...`, and taught the message handler to read it. `ChatScreen.on_button_pressed` still forwards only ids that start with `console-message-action-`. The Speak button that takes its place after a stop or a failure is dead for the same reason.
-    - Seen three times on a Mac and once on Linux (CI): 20 s after the press the app was still playing the reply. Stop in the button row of a selected message has an id the screen forwards.
-    - No test noticed. The header's tests only look at it, the tests of Stop build their own button and call the handler directly, and no CI job names this journey.
-  - **The header is not updated in a quiet chat.** Since `c6d91555a4` (2026-10-14) the transcript is repainted only when one of a list of inputs has changed, and the speech state is not on it (`transcript_gate_inputs`). In a trial with the press forwarded, the sound stopped after about a second and the header still said "Playing" 20 s later.
-  - **The first spoken reply of a new profile is often lost.** Every save empties the settings in memory for a moment. The app saves "first send completed" just when it looks up the voice for that reply. The voice store then counts as unavailable (`TTS/profile_source.py`, `b5251e9a6e`), and the reply is not spoken, or "Use global voice?" opens. Three of four traced runs on a busy Mac. This is in the settings code and needs a task of its own.
+- **Repaired in the app: Stop in a message's header.** While a reply is read aloud, its header has the only Stop that works without selecting the reply (`8ae87242a2`).
+  - **Its buttons did nothing.** `f0df0b9b8f` (2026-08-14) gave them ids of their own, `console-message-speech-action-...`, and taught the message handler to read them. `ChatScreen.on_button_pressed` forwarded only `console-message-action-...`; now it forwards both. In all four runs that got this far, three on a Mac and one on Linux (CI), the app was still playing the reply 20 s after the press.
+  - **The header did not change in a quiet chat.** Since `c6d91555a4` (2026-10-14) the transcript is repainted only when one of a list of inputs has changed. The speech state is now on that list (`transcript_gate_inputs`).
+  - No test noticed. The header's tests only look at it, the tests of Stop build their own button and call the handler directly, and no CI job names this journey. Two small tests now cover both.
+  - Checked with mouse clicks in the running app (scratch profile, fake model, silent stand-in for the player). Before: while the reply played, the header stayed empty in one run, with no Stop anywhere on the screen, and in another stayed on "Generating", with its Stop switched off. After: "Playing"; Stop ended the player at once and the header said "Stopped" within 0.6 s; Speak there started the reply again. The same with no message selected.
+- **Still open: the first spoken reply of a new profile is often lost.** Every save empties the settings in memory for a moment. The app saves "first send completed" just when it looks up the voice for that reply. The voice store then counts as unavailable (`TTS/profile_source.py`, `b5251e9a6e`), and the reply is not spoken, or "Use global voice?" opens. Three of four traced runs on a busy Mac. Until that is repaired, the journey can still fail, waiting for "Playing".
 - **No real sound:** the wizard hands its sample to a system player, on a Mac the real `afplay`. The journey uses the shared fake player (`capture_file_playback`) and checks that exactly one sample reached it.
 
 Found along the way, not part of this task: `Tests/Chat/test_console_generation_actions.py` and `scripts/validate_live_tts.py` still look for the sink in its old place, and an overtaken import is announced but its row is missing from the list.
