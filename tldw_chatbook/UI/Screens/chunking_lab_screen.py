@@ -588,8 +588,8 @@ class ChunkingLabScreen(BaseAppScreen):
                         lab_state.is_result_stale, session, candidate_id
                     )
                 )
-        # The consumer owns its final sample echo: a same-session status
-        # render may have deferred that echo while this edit task was running.
+        # The consumer owns its final echo of the sample and the fields: a newer
+        # same-session status render skips both while this edit task is running.
         # A removal can drop the siblings before the probe (TASK-47111).
         if (
             (generation != self._render_generation and not edit_complete)
@@ -629,8 +629,7 @@ class ChunkingLabScreen(BaseAppScreen):
                 if editor.text != sample:
                     editor.load_text(sample)
                     self._sample_input_revision = sample_editor.revision
-            if generation == self._render_generation:
-                self.query_one(EditorRegion).present(draft, validation, document)
+            self.query_one(EditorRegion).present(draft, validation, document)
         self.query_one(SampleRegion).disabled = (
             self.coordinator.guarded or self._leaving
         )

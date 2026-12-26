@@ -105,6 +105,16 @@ async def test_undo_publishes_after_competing_status_preparation(
             assert sample(screen)["text"] == ""
             assert screen.coordinator.session.undo == ()
             assert editor.text == ""
+        # The configure fields too: a status render that is ready first skips them.
+        name = screen.query_one("#lab-name", Input)
+        await changes_applied(screen, 1, partial(setattr, name, "value", "1"))
+        await settle_lab(host, screen, pilot)
+        with held_final_refresh(monkeypatch, screen, ordering) as gate:
+            screen.queue_edit(lab_state.undo_edit)
+            await entered_read(gate.entered)
+            await entered_read(gate.worker_entered)
+            await screen.drain_edits()
+            assert name.value == "", "Undo left the field unchanged"
 
 
 @pytest.mark.asyncio
@@ -303,7 +313,7 @@ async def test_status_preparation_preserves_unhandled_json_input(request):
         assert screen.query_one("#lab-max-size", Input).disabled
 
 
-#: Every configure field that is typed into; the method picker is the other one.
+#: Every configure Input. The method picker and the JSON editor have their own tests.
 TYPED_FIELDS = (
     "name",
     "description",
@@ -411,7 +421,10 @@ async def test_render_keeps_a_method_choice_that_is_not_handled_yet(
         method.focus()
         await pilot.pause()
         with held_changes(monkeypatch, region) as held:
-            await pilot.press("enter", "down")
+            await pilot.press("enter")
+            # An arrow key that comes before the open list has focus does nothing.
+            await until(lambda: rows.has_focus, "the list never opened", 10)
+            await pilot.press("down")
             await until(lambda: rows.highlighted == 1, "the list never moved", 10)
             await screen._refresh_session()
             assert rows.highlighted == 1, "the open list lost its row"
