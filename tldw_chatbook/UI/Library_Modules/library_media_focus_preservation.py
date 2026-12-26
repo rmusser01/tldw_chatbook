@@ -165,6 +165,40 @@ def restore_preserved_media_control(owner: Any, selector: str) -> None:
     _focus_preserved_media_target(owner, target)
 
 
+def count_trash_user_focus(owner: Any, reset_landing: Any = None) -> None:
+    """Count a user's focus move inside Trash that the screen has not counted.
+
+    The screen counts a move when it handles the queued focus event, which can
+    be after the app's own Trash focus move runs, or while a rebuild has focus
+    events marked as the app's. Counting it here makes the app's older move
+    give way; the control also becomes the one a rebuild gives focus back to.
+
+    Args:
+        owner: The Library screen.
+        reset_landing: Where Textual's own focus reset landed, if the caller
+            already took it off the screen.
+
+    Returns:
+        None.
+    """
+    focused = getattr(owner, "focused", None)
+    media_state = owner._media_state
+    if (
+        focused is None
+        or focused is media_state.counted_focus
+        or focused is reset_landing
+        or focused is owner._library_reset_landing
+        or focused is owner._library_notes_programmatic_focus_target
+        or not focused.focusable
+        or not any(node.id == "library-media-trash-canvas" for node in focused.ancestors)
+    ):
+        return
+    media_state.counted_focus = focused
+    owner._notes_state.focus_intent_generation += 1
+    if focused.id:
+        media_state.trash_focus_identity = f"#{focused.id}"
+
+
 def handle_library_focus_reset(
     owner: Any,
     focused: Any,
@@ -176,6 +210,9 @@ def handle_library_focus_reset(
 ) -> bool:
     """Classify Textual ``_reset_focus`` landings and retain/clear Media row restore."""
     media_state = owner._media_state
+    if media_state.view == "trash" and owner._library_notes_restoring_focus:
+        count_trash_user_focus(owner, reset_landing)
+    media_state.counted_focus = focused
     is_retained_media_reset = (
         focused is not None
         and focused is reset_landing

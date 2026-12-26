@@ -124,7 +124,10 @@ methods (``_show_library_file_notes``, ``_show_library_database_notes``,
 ``_return_to_library_database_notes``) plus one ``__init__`` binding lambda --
 and of the media series' own ruling for ``view``, read by a Notes-named guard
 without being owned by it. A cross-subsystem READ is a route guard; a
-cross-subsystem WRITE is co-ownership.
+cross-subsystem WRITE is co-ownership. TASK-50412: ``count_trash_user_focus``
+(``library_media_focus_preservation.py``) also raises
+``focus_intent_generation``, on the shell's behalf, for a Trash focus move the
+shell has not counted yet.
 
 **Shell/plumbing readers and writers recorded rather than waved past** (the
 recipe's caveat that the census's tags are name-based, not body-based):

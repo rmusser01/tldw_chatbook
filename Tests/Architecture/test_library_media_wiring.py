@@ -131,7 +131,10 @@ _LIBRARY_SCREEN_PATH = _REPO_ROOT / "tldw_chatbook/UI/Screens/library_screen.py"
 #: while Textual's reset parked it on retained Media chrome, and that landing;
 #: shims ``_library_media_pending_row_focus`` /
 #: ``_library_media_pending_row_focus_reset_target``).
-_EXPECTED_MEDIA_STATE_FIELD_COUNT = 94
+#: 2026-12-26, TASK-50412: 94 -> 95, ``counted_focus`` beside
+#: ``pending_row_focus_reset_target`` (the control whose focus event the screen
+#: last handled; shim ``_library_media_counted_focus``).
+_EXPECTED_MEDIA_STATE_FIELD_COUNT = 95
 
 #: The 2 WIRING attributes the state PR deliberately left on
 #: ``LibraryScreen`` (the ``_conversation_reader_controller``/``_library_
