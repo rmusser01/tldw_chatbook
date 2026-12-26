@@ -273,6 +273,9 @@ class ConsoleReadinessConfigProjection:
         self._retry_delay = 0.0
         self._failed_key = None
         self._retry_timer = None
+        #: The newest timer's own token until its retry runs, else None; a
+        #: quiet-Console wait reads it (TASK-48992).
+        self.retry_owed: object | None = None
         self._settled = asyncio.Event()
         self._settled.set()
 
@@ -688,11 +691,13 @@ class ConsoleReadinessConfigProjection:
             or getattr(_readiness_runtime(self.screen), "_disposed", False)
         )
 
-    def _retry(self) -> None:
+    def _retry(self, owed: object) -> None:
         """Ask for the coalesced control-bar sync a failed cold read owes."""
         # Keep the handle: Textual delivers this through call_next, after a
         # newer failure may already have stored its own timer, and stopping
         # a timer that has fired is a no-op.
+        if owed is self.retry_owed:
+            self.retry_owed = None
         if not self._retired():
             self.screen._request_console_control_bar_sync()
 
@@ -889,9 +894,11 @@ class ConsoleReadinessConfigProjection:
                 # failure replaces the pending retry instead of adding a chain.
                 if self._retry_timer is not None:
                     self._retry_timer.stop()
+                owed = object()
                 self._retry_timer = self.screen.set_timer(
-                    self._retry_delay, self._retry
+                    self._retry_delay, partial(self._retry, owed)
                 )
+                self.retry_owed = owed
         if changed:
             try:
                 self.screen.run_worker(
