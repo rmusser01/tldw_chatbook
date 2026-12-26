@@ -145,6 +145,63 @@ def context_overflow_alert_copy(
     )
 
 
+def agent_context_overflow_copy(
+    *,
+    model: str,
+    window_tokens: int | None,
+    window_estimated: bool,
+    cause: str = "over_budget",
+    used_tokens: int | None = None,
+    available_tokens: int | None = None,
+) -> str:
+    """Compose the alert for an agent run stopped by its context budget.
+
+    TASK-47846: mid-run the message was already sent and history has grown,
+    so this is not ``context_overflow_alert_copy``'s "not sent" refusal.
+
+    Args:
+        model: The selected model's name.
+        window_tokens: The context window the request was compared within.
+        window_estimated: True when that window is assumed, not known.
+        cause: ``ContextBudgetExceeded.cause``; only ``"over_budget"`` is
+            about the window (review).
+        used_tokens: The request's tokens, when counted.
+        available_tokens: The input tokens it was compared with.
+
+    Returns:
+        Copy naming the model, the window (and whether it is assumed), and
+        the ways to make room; or, when the request could not be measured,
+        that cause in plain words.
+    """
+
+    if cause == "count_failed":
+        return (
+            "Agent run stopped: the size of its next request could not be "
+            "counted, so it was not sent. Try again, or start a new chat."
+        )
+    if cause == "invalid_limit":
+        return (
+            "Agent run stopped: there is no usable context window or Max "
+            f"tokens to check {model}'s next request against, so it was not "
+            f"sent. Set the model's context window in {MODEL_WINDOW_SETTING}, "
+            f"or check {MAX_TOKENS_SETTING}."
+        )
+    window = _window_phrase(window_tokens, estimated=window_estimated)
+    if used_tokens is None or available_tokens is None:
+        need = f"does not fit {model}'s {window} with room kept for the reply"
+    else:
+        left = _tokens(available_tokens) if available_tokens > 0 else "no room"
+        need = (
+            f"needs {_tokens(used_tokens)} tokens, but {model}'s {window} "
+            f"leaves {left} with room kept for the reply"
+        )
+    return (
+        f"Agent run stopped: its next request {need}. Run /compact to "
+        f"summarize older turns, start a new chat, or lower {MAX_TOKENS_SETTING}."
+        f"{_estimate_hint(window_estimated)}"
+    )
+
+
 def _estimate_window_sentence(estimated: bool) -> str:
     if not estimated:
         return ""

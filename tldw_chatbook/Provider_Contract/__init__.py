@@ -145,6 +145,89 @@ class ChatProviderError(ChatAPIError):
         super().__init__(message, status_code=status_code, provider=provider)
 
 
+class ChatReplyBudgetExhaustedError(ChatProviderError):
+    """The model stopped on the Max tokens limit before it wrote any reply.
+
+    A reasoning model can spend the whole budget thinking: the reply ends with
+    finish_reason ``length``, no content and no tool call. TASK-33504 raised
+    this for hosted presets; TASK-47844 gave it a type and raised it on the
+    local OpenAI-compatible paths too. ``message`` reaches every caller (a
+    summarizer too), so only ``console_copy``, the finished Console sentence,
+    names where the settings are. A 400: the same request stops the same way,
+    so ``Agents/model_retry`` never retries it. ``reasoning=False`` (a
+    provider with no reasoning) leaves thinking and Reasoning effort out.
+    """
+
+    def __init__(
+        self, display_name: str, provider: str | None = None, *, reasoning: bool = True
+    ) -> None:
+        lead = f"{display_name} reached the max-tokens limit before writing a reply"
+        if reasoning:
+            lead += (
+                ": the model used its whole Max tokens budget thinking. Raise Max "
+                "tokens or lower "
+            )
+            message = lead + "the reasoning effort, then try again."
+            console = lead + "Reasoning effort (Chat settings ▸ Model and generation, "
+        else:
+            message = lead + ". Raise Max tokens, then try again."
+            console = lead + ". Raise Max tokens (Chat settings ▸ Model and generation, "
+        super().__init__(message, status_code=400, provider=provider)
+        self.console_copy = console + "Ctrl+O), then send again."
+        self.gateway_sentence = True
+
+
+class ChatToolCallTooLargeError(ChatProviderError):
+    """A streamed reply's tool-call arguments passed their size cap.
+
+    TASK-47845 review: a server ignoring Max tokens could stream one tool
+    call, or call after call, forever, its growth feeding the stall
+    watchdog. A 413 that ``Agents/model_retry`` never retries (a retry can
+    stream the cap again); ``message`` is the finished sentence on every
+    route.
+    """
+
+    def __init__(self, limit_bytes: int, *, total: bool = False) -> None:
+        what = "This reply's tool calls" if total else "Its arguments"
+        together = " together" if total else ""
+        message = (
+            f"Tool call stopped: it was too large. {what} passed "
+            f"{limit_bytes / 1_048_576:g} MB{together}, more than any tool "
+            "accepts, which usually means the server is ignoring Max tokens. "
+            "Lower Max tokens or ask for a smaller change."
+        )
+        super().__init__(message, status_code=413)
+        self.console_copy = message
+        self.gateway_sentence = True
+
+
+def length_stop_facts(payload: object) -> tuple[bool, bool]:
+    """Read one OpenAI-shaped completion or stream chunk (TASK-47844).
+
+    Args:
+        payload: A decoded completion or ``data:`` chunk; anything else reads
+            as neither.
+
+    Returns:
+        Whether it stopped on the token limit (finish_reason ``length``), and
+        whether it carried reply content or a tool call, including the legacy
+        ``choices[0].text`` and ``function_call`` shapes. Reasoning is neither.
+    """
+    choices = payload.get("choices") if isinstance(payload, dict) else None
+    choice = choices[0] if isinstance(choices, list) and choices else None
+    if not isinstance(choice, dict):
+        return False, False
+    part = choice.get("delta") or choice.get("message")
+    part = part if isinstance(part, dict) else {}
+    replied = bool(
+        part.get("content")
+        or part.get("tool_calls")
+        or part.get("function_call")
+        or choice.get("text")
+    )
+    return choice.get("finish_reason") == "length", replied
+
+
 class ChatModelUnavailableError(ChatProviderError):
     """Provider explicitly classified this model as unavailable."""
 

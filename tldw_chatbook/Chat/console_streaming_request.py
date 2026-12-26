@@ -771,6 +771,24 @@ def chat_call_impl(
                 if stream_cut():
                     break
                 continue
+            if isinstance(chunk, bridge.ProviderToolCallProgress):
+                # TASK-47845: arriving reset the stall watchdog; it is
+                # activity, never text, so only the live status hears it.
+                if attributed is not None:
+                    self._emit_live_usage(
+                        bridge.AgentLiveUsageEvent(
+                            "tool_call",
+                            usage_run_id,
+                            usage_agent_kind,
+                            usage_sequence,
+                            bridge.time.monotonic(),
+                            text=chunk.name,
+                            tool_call_bytes=chunk.argument_bytes,
+                        )
+                    )
+                if stream_cut():
+                    break
+                continue
             visible = gate.feed(chunk)
             if (
                 isinstance(chunk, str)

@@ -55,6 +55,7 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleViewHookSlot as ConsoleViewHookSlot,
 )
 from tldw_chatbook.Chat.console_display_state import console_sent_source_count
+from tldw_chatbook.Chat.console_provider_support import warm_session_context_window
 from tldw_chatbook.Chat.console_library_policy import (
     ConsoleAssistantLibraryAccess,
     ConsoleAutoRetrieve,
@@ -2061,6 +2062,7 @@ class ConsoleRuntime:
 
         if value is not None and hasattr(value, "on_active_session_changed"):
             value.on_active_session_changed = self._on_active_session_changed
+            value.on_session_settings_changed = functools.partial(warm_session_context_window, self)
 
     def set_provider_gateway(self, value: Any) -> None:
         """Replace the provider-gateway handle."""
@@ -2377,6 +2379,7 @@ class ConsoleRuntime:
         if callable(callback := getattr(controller, "active_session_changed", None)):
             callback()
         self._schedule_project_instruction_projection()
+        warm_session_context_window(self, active, opened=True)  # TASK-47843
         getattr(controller, "review_session_activated", lambda: None)()
         shown = self._staged_evidence_shown()
         self._prune_staged_evidence()

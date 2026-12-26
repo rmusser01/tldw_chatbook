@@ -2959,6 +2959,57 @@ def test_qwencloud_terminal_usage_reaches_agent_native_budget_without_fallback(
     assert signals.usage_payloads() == [usage]
 
 
+@pytest.mark.bootstrap_profile
+def test_an_oversized_tool_call_stops_the_agent_run_without_a_retry(
+    tmp_path, monkeypatch
+):
+    """P0 review round 2: the tool-call cap was raised as a retryable 502, so
+    the run re-generated the reply up to three times, each able to stream the
+    cap again, and then blamed the provider."""
+    from tldw_chatbook.Chat import console_tool_call_stream as stream_module
+
+    monkeypatch.setattr(stream_module, "MAX_TOOL_CALL_ARGUMENT_BYTES", 1_048_576)
+    calls = []
+
+    def chat_api_call(**_kwargs):
+        calls.append(1)
+        opening = {"index": 0, "id": "w1", "type": "function"}
+        yield {"choices": [{"delta": {"tool_calls": [
+            {**opening, "function": {"name": "fs_write", "arguments": ""}}
+        ]}}]}
+        for _ in range(3):
+            yield {"choices": [{"delta": {"tool_calls": [
+                {"index": 0, "function": {"arguments": "x" * 400_000}}
+            ]}}]}
+
+    gateway = ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
+    bridge, _db, store, session, aid = _bridge_with_gateway(
+        tmp_path, gateway, native_tools_enabled=lambda: True
+    )
+    resolution = ConsoleProviderResolution(
+        provider="Groq",
+        base_url="",
+        model="llama3-groq",
+        ready=True,
+        readiness_key="groq",
+        execution_key="groq",
+        api_key="sk-test",
+        streaming=True,
+    )
+
+    outcome = _run(bridge, store, session, aid, resolution=resolution, model="llama3-groq")
+
+    assert calls == [1]
+    assert outcome.status == "error"
+    # The gateway's finished sentence is shown alone, as its others are.
+    assert ConsoleChatController._agent_failure_visible_copy(outcome) == (
+        "Tool call stopped: it was too large. Its arguments "
+        "passed 1 MB, more than any tool accepts, which usually means the "
+        "server is ignoring Max tokens. Lower Max tokens or ask for a smaller "
+        "change."
+    )
+
+
 # TASK-18603: `expected_total` is now CACHE-WEIGHTED, not the flat sum.
 # 6,656 of these input tokens are cache reads, billed at 0.3 vs 3.0 per
 # mtok for claude-sonnet-4-6 -- a tenth -- so they consume a tenth of the
@@ -11254,6 +11305,113 @@ def test_live_usage_scalar_arbitration_sequence_and_cleanup():
     observe(event("finished", "run", "primary", 2, 22.0))
     assert bridge._live_usage_snapshot("run") is None
     assert bridge._live_turn_usage == {}
+
+
+def test_live_usage_tool_call_progress_publishes_the_tool_and_its_growth():
+    """TASK-47845: a streaming tool call names itself and counts as output."""
+    bridge = _make_bridge()
+    bridge._live_usage_owners["run"] = ("conv", "primary", "turn")
+    bridge._live_primary_keys["conv"] = "turn"
+    observe = functools.partial(bridge._observe_live_usage, conversation_id="conv")
+    event = console_agent_bridge.AgentLiveUsageEvent
+    observe(event("started", "run", "primary", 1, 10.0))
+    observe(event("text", "run", "primary", 1, 10.0, text="abcd"))
+    observe(event("tool_call", "run", "primary", 1, 11.0, text="fs_write", tool_call_bytes=4000))
+    usage = bridge._live_usage_snapshot("run")
+    assert (usage.tool_name, usage.tool_call_bytes) == ("fs_write", 4000)
+    assert usage.output_tokens == 1001  # (4 + 4000) bytes / 4, rounded up
+    for invalid in (None, -1, True, 1.5):
+        observe(event("tool_call", "run", "primary", 1, 12.0, text="x", tool_call_bytes=invalid))
+    observe(event("tool_call", "run", "primary", 1, 12.0, text="fs_write", tool_call_bytes=8000))
+    usage = bridge._live_usage_snapshot("run")
+    assert (usage.tool_name, usage.tool_call_bytes, usage.output_tokens) == (
+        "fs_write",
+        8000,
+        2001,
+    )
+
+
+def _progress_adapter_run(gateway, monkeypatch):
+    """One primary chat_call against ``gateway`` under a 0.1 s stall window."""
+    monkeypatch.setattr(console_agent_bridge, "_stall_timeout_seconds", lambda: 0.1)
+    store = ConsoleChatStore()
+    session = store.ensure_session()
+    assistant = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content=""
+    )
+    loop = asyncio.new_event_loop()
+    loop_thread = threading.Thread(target=loop.run_forever, daemon=True)
+    events = []
+    loop_thread.start()
+    adapter = _StreamingModelAdapter(
+        store=store,
+        provider_gateway=gateway,
+        resolution=_test_resolution(),
+        assistant_message_id=assistant.id,
+        should_cancel=lambda: False,
+        loop=loop,
+        native_tools=False,
+        live_usage_sink=events.append,
+    )
+    try:
+        with adapter.run_scope("run", "primary"):
+            return (
+                adapter.chat_call(messages_payload=[{"role": "user", "content": "hi"}]),
+                events,
+                store.get_message(assistant.id).content,
+            )
+    finally:
+        loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(2)
+        loop.close()
+
+
+@pytest.mark.bootstrap_profile
+def test_streamed_tool_call_progress_keeps_the_turn_alive_past_the_stall_window(
+    monkeypatch,
+):
+    """TASK-47845: a 1 s tool call under a 0.1 s window completes, shows its size,
+    and never reaches the transcript as text."""
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCallProgress
+
+    call = {
+        "id": "w1",
+        "type": "function",
+        "function": {"name": "fs_write", "arguments": "{}"},
+    }
+
+    class ProgressGateway(ConsoleProviderGateway):
+        async def stream_chat(self, *_args, **_kwargs):
+            for step in range(1, 21):
+                await asyncio.sleep(0.05)
+                yield ProviderToolCallProgress("fs_write", step * 1024)
+            yield ProviderToolCalls((call,))
+
+    response, events, content = _progress_adapter_run(ProgressGateway(), monkeypatch)
+
+    assert response["choices"][0]["message"]["tool_calls"] == [call]
+    assert content == ""
+    progress = [event for event in events if event.kind == "tool_call"]
+    assert [event.tool_call_bytes for event in progress] == [
+        step * 1024 for step in range(1, 21)
+    ]
+    assert {event.text for event in progress} == {"fs_write"}
+
+
+@pytest.mark.bootstrap_profile
+def test_a_tool_call_that_stops_streaming_still_ends_as_a_stall(monkeypatch):
+    """TASK-47845 AC#3: progress only counts while it keeps arriving."""
+    from tldw_chatbook.Chat.console_provider_gateway import ProviderToolCallProgress
+    from tldw_chatbook.Chat.stream_stall_watchdog import StreamStallError
+
+    class SilentGateway(ConsoleProviderGateway):
+        async def stream_chat(self, *_args, **_kwargs):
+            yield ProviderToolCallProgress("fs_write", 1024)
+            await asyncio.sleep(5)
+            yield ProviderToolCallProgress("fs_write", 2048)
+
+    with pytest.raises(StreamStallError):
+        _progress_adapter_run(SilentGateway(), monkeypatch)
 
 
 @pytest.mark.bootstrap_profile
