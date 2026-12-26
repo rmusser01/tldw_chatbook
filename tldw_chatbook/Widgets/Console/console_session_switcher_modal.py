@@ -1466,6 +1466,8 @@ class ConsoleSessionSwitcherModal(
         if not self._query_pending and event.value == self._rendered_query:
             return
         if self._mode is SwitcherMode.CHARACTER_CHATS:
+            if event.value == self._character_query:
+                return  # Opening or restored text: its search has already started.
             try:
                 validate_console_character_query(event.value)
             except ValueError:

@@ -138,6 +138,13 @@ def _active_character_entry(
     )
 
 
+async def opening_results(app) -> None:
+    """Wait for the search a dialog opened in Character chats runs in a worker."""
+    for worker in list(app.workers):
+        if worker.group == "console-session-switcher-search":
+            await worker.wait()
+
+
 class _CharacterSwitcherApp(ConsolidatedCSSApp):
     CSS_PATH: ClassVar[list[str]] = [str(path) for path in APP_STYLESHEETS]
 
@@ -156,8 +163,10 @@ class _CharacterSwitcherApp(ConsolidatedCSSApp):
         character_open_library=None,
         initial_mode: SwitcherMode = SwitcherMode.ACTIVE,
         initial_character_query: str = "",
+        await_results: bool = True,
     ) -> None:
         super().__init__()
+        self.await_results = await_results
         self.active = active
         self.history_loader = history_loader
         self.character_loader = character_loader
@@ -184,6 +193,8 @@ class _CharacterSwitcherApp(ConsolidatedCSSApp):
             ),
             callback=lambda result: setattr(self, "result", result),
         )
+        if self.initial_mode is SwitcherMode.CHARACTER_CHATS and self.await_results:
+            await opening_results(self)
 
     async def action_show_workbench_help(self) -> None:
         handler = getattr(self.screen, "action_show_workbench_help", None)
@@ -305,6 +316,7 @@ async def test_the_dialog_stays_usable_while_a_search_waits_for_the_index_build(
         character_loader=held.controller.keyword_page,
         initial_mode=SwitcherMode.CHARACTER_CHATS if opened else SwitcherMode.ACTIVE,
         initial_character_query="lantern" if opened else "",
+        await_results=False,
     )
     async with app.run_test(size=(80, 24)) as pilot:
         await pilot.pause()
