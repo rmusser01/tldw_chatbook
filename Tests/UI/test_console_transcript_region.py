@@ -81,6 +81,8 @@ from tldw_chatbook.Widgets.Console.console_selection_menu import (
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleMarkdownMessage
 from tldw_chatbook.Widgets.Console.console_selection_menu import transcript_callback
 
+pytestmark = pytest.mark.bootstrap_profile
+
 
 class _SpeechHeaderHarness(App):
     """Mount completed assistant rows without selecting either one."""
@@ -285,7 +287,6 @@ async def test_transcript_region_composes_its_ids_in_the_documented_nesting():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_console_reads_and_focuses_surface_owned_transcript():
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:
@@ -332,8 +333,9 @@ async def test_console_reads_and_focuses_surface_owned_transcript():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
-async def test_queued_transcript_quote_expires_even_when_original_chat_returns():
+async def test_queued_transcript_quote_expires_even_when_original_chat_returns(
+    wait_for_condition,
+):
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:
         console = await _mounted_console(host, pilot)
@@ -361,12 +363,13 @@ async def test_queued_transcript_quote_expires_even_when_original_chat_returns()
         assert transcript.post_message(
             ConsoleSelectionQuoteRequested("current quote").set_sender(transcript)
         )
-        await pilot.pause()
-        assert "current quote" in composer.draft_text()
+        # The quote bubbles up to the screen, which can outlast one pause.
+        await wait_for_condition(
+            lambda: "current quote" in composer.draft_text(), timeout=30.0
+        )
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_active_switch_reuses_previous_rows_and_reprojects_background_edit(
     monkeypatch,
 ):
@@ -449,7 +452,6 @@ async def test_active_switch_reuses_previous_rows_and_reprojects_background_edit
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_warm_swap_hides_outgoing_hit_targets_without_disabled_restyles(
     monkeypatch,
 ):
@@ -546,7 +548,6 @@ async def _open_overlay(console, pilot, viewport, message_id, overlay):
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("overlay", ["more", "selection"])
 async def test_keyboard_switch_to_retained_chat_removes_message_overlays(overlay):
     host = _ready_console_host()
@@ -572,7 +573,6 @@ async def test_keyboard_switch_to_retained_chat_removes_message_overlays(overlay
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_mid_switch_transcript_keys_reach_screen_bindings_only(monkeypatch):
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:
@@ -625,7 +625,6 @@ def test_more_menu_focus_restore_ignores_a_detached_owner():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_retention_checks_mounted_controls_without_css_matching(monkeypatch):
     from tldw_chatbook.Widgets.Console.console_transcript import ConsoleRoleplayMarkdown
 
@@ -668,7 +667,6 @@ async def test_retention_checks_mounted_controls_without_css_matching(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_chat_switch_after_the_app_stopped_mounts_no_second_transcript():
     """TASK-49460: a transcript mounted then never starts and cannot be retired."""
     host = _ready_console_host()
@@ -700,7 +698,6 @@ async def test_chat_switch_after_the_app_stopped_mounts_no_second_transcript():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_cancelled_viewport_stage_is_retired_before_switch_retries(monkeypatch):
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:

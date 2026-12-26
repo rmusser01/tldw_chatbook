@@ -61,6 +61,8 @@ Console tests fail now and then with `DuplicateIds: 'console-transcript-empty-st
 
 **Final runs.** On the final code: the activation file (30 passed, and the second flake's test 6 of 6), the switcher file (17), the rename file (17), the transcript region file (28) and the size limits pass. The store-offload scan timed out at 300 s while the machine was loaded and passed alone (20). The review's probe, which stops the switcher's 0.2 s poll, failed the second flake's test before the added refresh and passes now. The five cases for the stopped app fail on `dev` `a475cb983f`, two of them with `DuplicateIds`.
 
+**Transcript region file in CI.** Twelve older tests in `test_console_transcript_region.py` had no `bootstrap_profile` marker, so they failed with `raw_source_selection_changed` once CI ran the file on its own. The throwaway plugin below had hidden that locally. The whole file now carries the marker and is run without the plugin. Its quote test also read the composer after one pause; a probe found the quote needed a second pause in 1 of 15 repeats and was never dropped, so the test now waits for it.
+
 Other tests that use the changed guard or files were run with the `bootstrap_profile` marker added by a throwaway plugin. Every failure was compared with `dev`:
 
 - Fail on both: three inspector and bounded-section tests, two in `test_console_chat_store.py`, and `test_selecting_a_windowed_out_message_reveals_it_contiguously`.
