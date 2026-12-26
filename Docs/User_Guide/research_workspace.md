@@ -45,6 +45,69 @@ An enrolled **Owned workspaces** exchange lets Local Research open and rename th
 
 After enabling the workspace categories you want on this device, choose **Settings → Overview → Automatic Research sync… → Start**. This includes shared workspaces you own. Chatbook checks for edits on both sides after startup and every minute in Server mode from Default. Use automatic Database Notes for Quick Note text and automatic Media for library originals. Opening the same Research sync control shows the last check and lets you stop. [Setup, file choices and review](../Development/Owned-workspace-sync.md#automatic-research-sync)
 
+The status beside the **Research Workspace** title shows **Loading**, **Ready**,
+**No workspaces**, or **Unavailable** for the selected authority. When it shows
+**Unavailable**, the line below the header explains what to do.
+
+## Manage workspaces
+
+Open **Actions** beside the workspace picker. These commands work in the
+authority you selected:
+
+- **New workspace** asks for a name and opens the new workspace.
+- **Workspace templates…** offers **Literature Review**, **Interview Analysis**,
+  and **Product Brief**. Chatbook creates the workspace and opens a matching
+  plan as an unsaved Quick Note. Save the note to keep it.
+- **Rename workspace** changes the name.
+- **Duplicate workspace details** starts a new Local workspace with the same
+  description. Sources, notes, and conversations are not copied. Server
+  workspaces do not offer this.
+- **Archive workspace** removes the workspace from the picker after you confirm.
+  Choose **Archived workspaces** to restore it.
+- **Delete in Settings…** opens Settings, where Local workspaces are deleted.
+  Server workspaces can only be archived here.
+
+These commands change this device only:
+
+- **Recent workspaces** and **Pinned workspaces** list up to 25 workspaces and
+  open the one you choose. **Pin workspace** and **Unpin workspace** control the
+  pinned list.
+- **Customize banner…** shows a line of text under the header of this workspace.
+  Clear the text to remove the banner.
+- **Split workspace…** chooses whether Sources and Studio are shown, and which
+  one stays beside Chat when space is limited.
+
+Chatbook saves your Chat and Quick Note drafts before it creates, renames,
+archives, or opens a workspace. If a draft cannot be saved, it asks what to do.
+
+## Search workspaces
+
+Press **/** when you are not typing in a field, enter your text, and press
+**Enter**. Search covers workspace names, source titles, notes, and Studio outputs
+in every active workspace of the selected authority. Choose a result and select
+**Open** to go to it.
+
+Start with a prefix to search one kind of item:
+
+| Prefix | Finds |
+|---|---|
+| `workspace:` | Workspace names |
+| `source:` | Sources |
+| `note:` | Quick Notes |
+| `output:` | Studio outputs |
+
+For example, `note: interview` searches only Quick Notes. **Previous** and
+**Next** page through the results.
+
+## Get help
+
+Press **F1**, or choose **Help** in the workspace bar, for:
+
+- **First-source tour**: the first steps, with a shortcut to **Add source**.
+- **Keyboard shortcuts**: the keys that work on this screen.
+- **Storage and operation status**: recent source, Copy, and Runs activity.
+- Links to related screens such as Console, Library, Study, and Runs.
+
 ## Collapse Sources and Studio
 
 Sources and Studio are independently collapsible around the central Grounded
@@ -249,6 +312,35 @@ Choose a provider and model in Studio and select **Check processing route**.
 **More outputs…** shows the actions available for the selected workspace and
 sources. On Server, **Stop** asks Data Tables to cancel its generation job. If
 the Server confirms cancellation, start a new generation from **More outputs…**.
+
+## Deep Research
+
+Deep Research runs a longer investigation in **Runs** and can bring its Report
+back to your workspace.
+
+1. Select at least one ready source.
+2. In Studio, choose **Deep Research**. To start from a saved text output, choose
+   **Launch Deep Research** on that output.
+3. Enter the question and choose **Launch in Runs**.
+
+Runs opens with the new run selected. A Local run starts at once. The run records
+which versions of your selected sources it was launched from; it does not limit
+its search to them.
+
+A Local run continues while you use other screens. When you come back to Runs with
+nothing selected, Chatbook shows the run that is still working. **Pause** and
+**Cancel** take effect before the next phase. If you quit Chatbook, the run stops.
+Select it in Runs and choose **Resume**: it starts again from the planning phase
+and keeps what it has already spent of its limits.
+
+When the run is complete, select it and choose **Return to Workspace**. Chatbook
+opens the workspace the run came from and shows the Report. Choose **Save draft
+Report** to add it to Studio. If you already saved it, choose **Open saved Report**
+or **Create new version**.
+
+If Runs says that a run is no longer available or belongs to a different
+workspace launch, launch it again from the workspace. After a lost connection,
+Chatbook tries to open the run again the next time you visit Runs.
 
 ## Copy and sharing
 

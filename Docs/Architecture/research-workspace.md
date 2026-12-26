@@ -252,7 +252,7 @@ the Server migration is finalized and Copy reports completion.
 
 ## Runs lifecycle
 
-The Runs screen creates a run through the scope service; the local engine executes in an exclusive worker group per run, persisting progress/events/artifacts and a budget ledger, honoring pause/cancel **between phases**, and on completion optionally inserting an assistant message via the chat handoff (which never raises — failure degrades to a notification). Outputs land in the research DB and as chat messages — not as Library media or workspace quick notes. The server side declares session CRUD and filtered run lists unsupported; see the gotcha below about run deletion.
+The Runs screen creates a run through the scope service; the local engine executes in one app-owned worker per run (group `research-engine-<run id>`), persisting progress/events/artifacts and a budget ledger, honoring pause/cancel **between phases**, and on completion optionally inserting an assistant message via the chat handoff (which never raises — failure degrades to a notification). Outputs land in the research DB and as chat messages — not as Library media or workspace quick notes. The server side declares session CRUD and filtered run lists unsupported; see the gotcha below about run deletion.
 
 Studio can launch Deep Research from the current selected sources or a saved
 text output. The launch retains the origin, selected source versions, normalized
@@ -260,6 +260,17 @@ question, and initiating references. Local Runs stores that context on the
 native run. Server uses `research-workspace-runs.v1`, which commits the origin,
 native run, and first phase intent together. Device overlay v4 retains recent
 launches for navigation. Workspace launches leave Chat completion delivery unset.
+
+The app, not the Runs window, owns that worker, so leaving Runs does not stop the
+engine and a second start for a live run is refused. Runs reattaches by selecting
+the still-executing run when nothing else is selected. Quit cancels the worker;
+the engine releases its lease on the way out, and the run stays `running` until
+the user resumes it.
+
+Runs loads its list under one lock, and the newest request wins, so the source
+chooser's initial event cannot displace a launch handoff. A handoff is released
+for another visit only after an interruption or a retryable read failure
+(`research_run_retryable`). A deleted or mismatched run is acknowledged.
 
 The Runs detail can return to the verified Workspace. Chatbook compares the
 native backend, run ID, launch identity, profile and account, and the saved
