@@ -155,6 +155,7 @@ from ...Chat.console_provider_support import (
     MODEL_FIELD_LABELS,
     ConsoleProviderCatalogEntry,
     reasoning_effort_values_sent,
+    server_effort_note,
     supported_generation_fields,
 )
 from ...Chat.console_session_settings import (
@@ -329,7 +330,9 @@ from .settings_context_memory import (
     load_context_memory_values,
     load_show_model_thinking,
     load_thinking_history_policy_default,
+    endpoint_edit_override,
     model_context_window_state,
+    override_saved_elsewhere,
     normalize_context_memory_values,
     ratio_from_percent,
     resolve_model_context_window,
@@ -1652,6 +1655,7 @@ CONSOLE_BEHAVIOR_CHAT_DEFAULT_KEYS = frozenset(
         "verbosity",
         "thinking_effort",
         "thinking_budget_tokens",
+        "stream_stall_timeout_seconds",  # TASK-47852
     }
 )
 CONSOLE_BEHAVIOR_SAVE_ORDER = (
@@ -1686,6 +1690,7 @@ CONSOLE_BEHAVIOR_SAVE_ORDER = (
     "verbosity",
     "thinking_effort",
     "thinking_budget_tokens",
+    "stream_stall_timeout_seconds",
     *CONSOLE_BACKGROUND_EFFECT_SAVE_ORDER,
     "os_notifications.enabled",
     "os_notifications.run_finished",
@@ -3898,6 +3903,7 @@ class SettingsScreen(BaseAppScreen):
         # Add to model list is serialised, never cancelled (TASK-19559's rule).
         self._discovered_models_save_lock = asyncio.Lock()
         self._discovered_pick: tuple[str, str] | None = None  # TASK-35011
+        self._endpoint_override: tuple[str, str, int] | None = None  # TASK-47853
         self._model_catalog_form_values: dict[str, dict[str, object]] | None = None
         self._model_catalog_save_status = ""
         self._model_catalog_save_failed = False
@@ -13566,10 +13572,13 @@ class SettingsScreen(BaseAppScreen):
         edited = tokens != (state.effective_tokens or 0) or bool(
             self._provider_draft_value("model_context_window_reset")
         )
+        if self._provider_draft_value("endpoint") is None:  # A2 review round 1:
+            self._endpoint_override = None  # Revert, Save or a switch dropped the edit
+        note = override_saved_elsewhere(self._endpoint_override, provider, model_id)
         if tokens <= 0 and not edited and state.server_reported:
-            return "not set", state.unknown_copy  # no assumed size is true
+            return "not set", state.unknown_copy + note  # no assumed size is true
         if tokens <= 0 and not edited and state.assumed_tokens:
-            return "not set", f"{state.unknown_copy} · budgets use it until set"
+            return "not set", f"{state.unknown_copy} · budgets use it until set{note}"
         if tokens <= 0:
             return ("edited *" if edited else "not set"), CONTEXT_WINDOW_REQUIRED_HELP
         detected = (
@@ -14022,6 +14031,7 @@ class SettingsScreen(BaseAppScreen):
         provider: object,
         model: object,
         app_config: Mapping[str, object] | None = None,
+        endpoint: object = None,
     ) -> tuple[str, ...]:
         # TASK-19170: derive the curated lists from the 18803 request-side
         # family predicates -- the same gates the builders enforce -- so a
@@ -14035,9 +14045,11 @@ class SettingsScreen(BaseAppScreen):
             return KIMI_REASONING_EFFORT_SELECT_OPTIONS
         if provider_key == "zai" and zai_model_supports_reasoning_effort(model_key):
             return GLM_REASONING_EFFORT_SELECT_OPTIONS
-        # TASK-33002.1: never offer a level the local request silently drops.
+        # TASK-33002.1: never offer a level the local request silently drops;
+        # TASK-47850: nor one the endpoint's server reported it rejects.
         return reasoning_effort_values_sent(
-            str(provider or ""), REASONING_EFFORT_SELECT_OPTIONS, app_config
+            str(provider or ""), REASONING_EFFORT_SELECT_OPTIONS, app_config,
+            endpoint=endpoint, model=model,
         )
 
     def _model_profile_enum_options(
@@ -14057,10 +14069,12 @@ class SettingsScreen(BaseAppScreen):
                     PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
                 ]
             ]
+        endpoint = self._provider_display_setting_values().get("endpoint")
         offered = self._model_profile_reasoning_effort_options(
-            provider, model, self._app_config_mapping()
+            provider, model, self._app_config_mapping(), endpoint
         )
-        options = [(value, value) for value in offered]
+        # A2 review round 1: "high (sent as xhigh)" where the server lists xhigh.
+        options = [(v + server_effort_note(v, endpoint, model), v) for v in offered]
         saved_text = str(saved or "").strip()
         if saved_text in REASONING_EFFORT_OPTIONS - {""} - set(offered):
             options.append((f"{saved_text} (not supported here)", saved_text))
@@ -20303,7 +20317,9 @@ class SettingsScreen(BaseAppScreen):
             from ..Settings_Modules.console_audio_notifications import (
                 compose_console_audio_notifications,
             )
+            from ..Settings_Modules.console_stream_stall import compose_console_stream_stall
 
+            yield from compose_console_stream_stall(self)  # TASK-47852
             yield from compose_console_os_notifications(self)
             yield from compose_console_audio_notifications(self)
             yield SettingsResultLine(
@@ -28868,6 +28884,12 @@ class SettingsScreen(BaseAppScreen):
 
         handle_os_notifications_checkbox_changed(self, event)
 
+    @on(Input.Changed, "#settings-console-stream-stall-timeout")
+    def handle_console_stream_stall_changed(self, event: Input.Changed) -> None:
+        from ..Settings_Modules.console_stream_stall import handle_stream_stall_changed
+
+        handle_stream_stall_changed(self, event)  # TASK-47852
+
     @on(
         Checkbox.Changed,
         "#settings-console-audio-notifications-enabled, #settings-console-audio-notifications-suppress-speech, "
@@ -30565,6 +30587,9 @@ class SettingsScreen(BaseAppScreen):
             ).strip()
         ):
             return
+        self._endpoint_override = endpoint_edit_override(  # TASK-47853
+            self._app_config_mapping(), self._provider_display_setting_values(), self._endpoint_override
+        )
         self._stage_provider_value("endpoint", event.value.strip())
         self._reset_provider_model_discovery_state(forget_pick=True)
         self._update_provider_dynamic_widgets()
@@ -33054,6 +33079,9 @@ class SettingsScreen(BaseAppScreen):
                             dirty_values["tool_result_display_chars"]
                         )
                     )
+                if (stall := dirty_values.get("stream_stall_timeout_seconds")) is not None:
+                    from ..Settings_Modules.console_stream_stall import normalise_stream_stall_seconds
+                    dirty_values["stream_stall_timeout_seconds"] = normalise_stream_stall_seconds(stall)
                 if "sidechat_model" in dirty_values:
                     # Plain strings: strip only, mirroring the loader's
                     # presence-validation coercion (config.py). An empty model
@@ -34630,7 +34658,9 @@ class SettingsScreen(BaseAppScreen):
         from ..Settings_Modules.console_audio_notifications import (
             sync_console_audio_notifications,
         )
+        from ..Settings_Modules.console_stream_stall import sync_console_stream_stall
 
+        sync_console_stream_stall(self)
         sync_console_os_notifications(self)
         sync_console_audio_notifications(self)
         self._set_static_text(

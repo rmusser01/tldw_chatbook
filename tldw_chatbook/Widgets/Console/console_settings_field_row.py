@@ -49,6 +49,8 @@ from tldw_chatbook.Chat.console_provider_support import (
     console_generation_control_support,
     provider_request_keys,
     reasoning_effort_values_sent,
+    reasoning_max_tokens_default,
+    server_effort_note,
     supported_generation_fields,
 )
 from tldw_chatbook.Chat.console_roleplay_identity import (
@@ -159,6 +161,12 @@ GENERATION_CONTROL_UNKNOWN_COPY = "Support not verified for this model."
 #: Settings labels it, and its row says why (TASK-33002.7).
 UNSENT_CHOICE_SUFFIX = "(not supported here)"
 UNSENT_CHOICE_COPY = "{level} is not supported here, so it is not sent."
+#: An inherited 4,096 a reasoning model is sent more of (A2 review round 1):
+#: the Source cell (18 cells) and the help line name what goes on the wire.
+REASONING_MAX_TOKENS_SOURCE = "auto · {budget:,}"
+REASONING_MAX_TOKENS_HELP = (
+    "Sends {budget:,} for this reasoning model; a value you type is sent as typed."
+)
 #: Ends the Sampling line that names the hidden fields (TASK-33006.2).
 HIDDEN_FIELDS_REASON = "(this provider does not accept them)"
 #: Ends the Sampling line that counts them when the names do not fit.
@@ -476,7 +484,8 @@ class ConsoleSettingsFieldRowsMixin:
     mixin cannot carry ``@on`` handlers.
     """
 
-    _field_source_cache: tuple[tuple[object, ...], dict[str, str]] | None = None
+    #: (key, Source words, whether Max tokens inherits the provider table's).
+    _field_source_cache: tuple[tuple[object, ...], dict[str, str], bool] | None = None
     _unknown_support_fields: frozenset[str] = frozenset()
     #: The MODEL row's last readiness word, kept for context-window refreshes.
     _model_row_word = ""
@@ -995,11 +1004,22 @@ class ConsoleSettingsFieldRowsMixin:
 
         domain = _PROVIDER_CHOICE_VALUES[control_id]
         offered = domain
+        endpoint = model = None  # no server note for the other choices
         if control_id == field_control_id("reasoning_effort"):
+            provider = self._active_provider
+            model = self._current_model_value()
+            try:  # TASK-47850: the levels this endpoint's server accepts
+                endpoint = self._discovery_endpoint_value(provider)
+            except (NoMatches, QueryError):  # composing: the field is not mounted
+                endpoint = None
+            endpoint = endpoint or self._base_url_for_provider(provider)
             offered = reasoning_effort_values_sent(
-                self._active_provider, domain, self._app_config
+                provider, domain, self._app_config, endpoint=endpoint, model=model
             )
-        options = [(_choice_label(choice), choice) for choice in offered]
+        options = [
+            (_choice_label(choice) + server_effort_note(choice, endpoint, model), choice)
+            for choice in offered
+        ]
         if value in domain and value not in offered:
             label = f"{_choice_label(str(value))} {UNSENT_CHOICE_SUFFIX}"
             options.append((label, str(value)))
@@ -1160,6 +1180,9 @@ class ConsoleSettingsFieldRowsMixin:
         edited = frozenset(
             name for name in FIELD_ROW_FIELDS if MODEL_FIELD_LABELS[name] in labels
         )
+        # A2 review round 1: a typed Max tokens is the chat's own even at the
+        # value it showed, so a reasoning model is sent what was typed.
+        edited |= {"max_tokens"} & getattr(self, "_edited_generation_fields", set())
         key = (provider, model, edited, chat_pair)
         if self._field_source_cache is None or self._field_source_cache[0] != key:
             layers = resolve_console_value_layers(
@@ -1173,20 +1196,48 @@ class ConsoleSettingsFieldRowsMixin:
             words = {
                 name: CONSOLE_VALUE_SOURCE_WORDS[layer] for name, layer in layers.items()
             }
-            self._field_source_cache = (key, words)
-        words = self._field_source_cache[1]
+            inherits = layers.get("max_tokens") is ConsoleValueLayer.PROVIDER_SCALARS
+            self._field_source_cache = (key, words, inherits)
+        _key, words, inherits = self._field_source_cache
+        budget = self._reasoning_max_tokens() if inherits else None
         for row in self.query(".console-settings-field-row"):
             control_id, name = field_row_names(row)
             control = row.get_child_by_id(control_id)
             source = row.get_child_by_id(f"{control_id}-source", Static)
-            _show(source, self._field_source(words[name], control))
             help_line = row.get_child_by_id(f"{control_id}-help", Static)
-            _show(help_line, self._field_help(name, control))
+            if name == "max_tokens" and budget is not None:
+                _show(source, REASONING_MAX_TOKENS_SOURCE.format(budget=budget))
+                _show(help_line, REASONING_MAX_TOKENS_HELP.format(budget=budget))
+            else:
+                _show(source, self._field_source(words[name], control))
+                _show(help_line, self._field_help(name, control))
             # An obsolete restored choice's recovery copy takes the help
             # line's room while it shows (it needs about 84 cells).
             help_line.display = not any(
                 error.display for error in row.query(".console-settings-error")
             )
+
+    def _reasoning_max_tokens(self) -> int | None:
+        """Return what a send carries for the inherited Max tokens, if it differs.
+
+        A2 review round 1: a self-hosted model known to reason is sent more
+        than the provider table's 4,096 (``reasoning_reply_max_tokens``).
+
+        Returns:
+            The budget sent, or None when the field's own value is sent.
+        """
+        provider = self._active_provider
+        try:
+            value = int(self.query_one(f"#{field_control_id('max_tokens')}", Input).value)
+            endpoint = self._discovery_endpoint_value(provider)
+        except (NoMatches, QueryError, ValueError):
+            return None
+        return reasoning_max_tokens_default(
+            provider,
+            self._current_model_value(),
+            endpoint or self._base_url_for_provider(provider),
+            value,
+        )
 
     def _focus_view_open_target(self) -> None:
         """Focus where the shown view opens (R13 of the Phase 6 plan).

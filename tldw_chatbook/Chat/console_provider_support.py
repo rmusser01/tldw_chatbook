@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from threading import get_ident
 from typing import Any, Literal
+from weakref import WeakKeyDictionary
 
 from loguru import logger
 
@@ -123,7 +126,10 @@ _TEMPLATE_KWARGS_THINKING_KEYS = frozenset({"local_mlx_lm"})
 # Qwen3.8's validate reasoning_effort and raise on unknown values ("minimal"
 # -> HTTP 500). "high" is aliased to "xhigh" by the template and is safe;
 # "none" is safe because we pair it with enable_thinking=false which
-# short-circuits the template's validation block.
+# short-circuits the template's validation block. A2 review round 1
+# (2026-12-21): that server reports only low/medium/xhigh in /props, so
+# server_sent_effort sends "high" as "xhigh"; a re-read of the walkthrough
+# server's /props (0.0.0.0:9931) was not possible, it was not running.
 _TEMPLATE_SAFE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "none"})
 
 _LOCAL_REASONING_EXECUTION_KEYS = (
@@ -424,10 +430,282 @@ def _registry_family_provider(
     return provider or ""
 
 
+#: TASK-47850: what a local server's chat template reports about reasoning
+#: (llama.cpp ``/props`` ``chat_template_caps``), by ``(_server_root, model)``:
+#: the reasoning-effort levels it accepts (None when it lists none) and
+#: whether it reports reasoning support. Written by the Console's ``/props``
+#: reads (the chat-open window probe and the send-time reasoning metadata
+#: read), and the window the same read reported (TASK-47851). A router serves
+#: each model's own ``/props?model=`` (A2 review round 1: keyed by server, an
+#: 8k model was sent a 131k reasoner's budget); model "" is a read that named
+#: no model, the one-model server's answer for every model.
+_SERVER_REASONING: dict[
+    tuple[str, str], tuple[frozenset[str] | None, bool, int | None]
+] = {}
+_SERVER_REASONING_MAX_ENTRIES = 64
+#: A2 review round 2: the model a send that named none resolved to, per
+#: server (llama.cpp's first ``/v1/models`` entry). That send's reads name it
+#: (``?model=``) and record under it, so a blank-model chat's lookups read it
+#: there (``_report_key``).
+_SERVER_DEFAULT_MODEL: dict[str, str] = {}
+#: A2 review round 3: whether a server's no-model report may stand for a
+#: model with no read of its own: True when its ``/v1/models`` listed exactly
+#: one model, False for more, or when a ``/props`` read answered as a router.
+#: Unknown (absent) counts as one model.
+_SERVER_ONE_MODEL: dict[str, bool] = {}
+
+
+def _server_root(endpoint: object) -> str:
+    """One spelling per server, the send's: no chat or ``/props`` route, no
+    ``/v1`` or slash, and a scheme-less loopback read as ``http://`` (A2
+    review round 3: the editors passed the Endpoint text as typed)."""
+    from .console_session_settings import normalize_llamacpp_base_url
+
+    text = str(endpoint or "").strip()
+    text = normalize_llamacpp_base_url(text).lower().rstrip("/") if text else ""
+    for suffix in ("/props", "/chat/completions", "/v1"):
+        text = text.removesuffix(suffix).rstrip("/")
+    return text
+
+
+def note_server_default_model(
+    endpoint: object, model: object, listing: object = None
+) -> None:
+    """Remember the model a send naming none resolved to on this server, and
+    how many models its ``/v1/models`` response (``listing``) listed."""
+    root, named = _server_root(endpoint), str(model or "").strip()
+    try:
+        data = listing.json().get("data")  # type: ignore[union-attr]
+    except Exception:  # noqa: BLE001 -- no listing, or not one we can read
+        data = None
+    for store, value in (
+        (_SERVER_DEFAULT_MODEL, named or None),
+        (_SERVER_ONE_MODEL, len(data) == 1 if isinstance(data, list) else None),
+    ):
+        if root and value is not None:
+            store.pop(root, None)
+            store[root] = value
+            while len(store) > _SERVER_REASONING_MAX_ENTRIES:
+                store.pop(next(iter(store)))
+
+
+def _report_key(endpoint: object, model: object) -> tuple[str, str]:
+    """The store key a lookup for ``model`` reads: a blank model is the one a
+    send resolved it to (and named on the wire), once a send has."""
+    root = _server_root(endpoint)
+    return root, str(model or "").strip() or _SERVER_DEFAULT_MODEL.get(root, "")
+
+
+def record_server_reasoning_caps(
+    endpoint: object,
+    caps: object,
+    window: int | None = None,
+    *,
+    model: object = None,
+    router: bool = False,
+) -> None:
+    """Keep what one ``/props`` read said about the server's reasoning.
+
+    A report without levels forgets earlier ones: the server may now run
+    another model and template. It is kept as that model's own "no
+    reasoning", so the lookup does not fall back to a no-model read's report
+    (A2 review round 2).
+
+    Args:
+        endpoint: The URL that was read.
+        caps: Its ``chat_template_caps`` object, or anything else.
+        window: The context window the same read reported, if any.
+        model: The model the read named (``?model=``), or None.
+        router: The read answered as a llama.cpp router (``"role": "router"``).
+    """
+    key = (_server_root(endpoint), str(model or "").strip())  # what the read named
+    if not key[0]:
+        return
+    if router:  # a listing, when one is known, says how many models it serves
+        _SERVER_ONE_MODEL.setdefault(key[0], False)
+    caps = caps if isinstance(caps, Mapping) else {}
+    raw = caps.get("reasoning_effort_levels")
+    levels = (
+        frozenset(level.strip().lower() for level in raw)
+        if isinstance(raw, list) and raw and all(isinstance(level, str) for level in raw)
+        else None
+    )
+    reasons = caps.get("supports_reasoning_effort") is True or levels is not None
+    _SERVER_REASONING.pop(key, None)
+    _SERVER_REASONING[key] = (levels, reasons, window)
+    while len(_SERVER_REASONING) > _SERVER_REASONING_MAX_ENTRIES:
+        _SERVER_REASONING.pop(next(iter(_SERVER_REASONING)))
+
+
+def server_reasoning_report(
+    endpoint: object, model: object = None
+) -> tuple[frozenset[str] | None, bool, int | None]:
+    """Return ``(accepted levels or None, reports reasoning, window)``.
+
+    ``model``'s own report, else, only when it has none and the server serves
+    one model, what a read naming no model got. A router's unread model keeps
+    the factory budget and the full level list until its own read lands (A2
+    review round 3): over-budgeting an unknown 8k model is the worse error.
+    """
+    key = _report_key(endpoint, model)
+    report = _SERVER_REASONING.get(key)
+    if report is None and _SERVER_ONE_MODEL.get(key[0], True):
+        report = _SERVER_REASONING.get((key[0], ""))
+    return report or (None, False, None)
+
+
+def server_sent_effort(
+    effort: str | None, endpoint: object, model: object = None
+) -> str | None:
+    """Return the level a request for ``effort`` carries to this server.
+
+    "none" is the thinking switch (sent with ``enable_thinking`` false, which
+    skips the template's level check), not a level, so it is never rejected.
+    A listed "xhigh" carries an unlisted "high": live (llama.cpp b10430 +
+    Qwen3.8) the template aliases "high" to "xhigh" while ``/props`` lists
+    only low/medium/xhigh (A2 review round 1). Another unlisted level is
+    rejected (None).
+    """
+    levels = server_reasoning_report(endpoint, model)[0]
+    if effort in (None, "none") or levels is None or effort in levels:
+        return effort
+    return "xhigh" if effort == "high" and "xhigh" in levels else None
+
+
+def server_effort_note(effort: str, endpoint: object, model: object = None) -> str:
+    """Return the label suffix for a level sent as another, e.g. " (sent as xhigh)"."""
+    sent = server_sent_effort(effort, endpoint, model)
+    return f" (sent as {sent})" if sent not in (None, effort) else ""
+
+
+def server_accepted_effort(
+    effort: str | None, endpoint: object, model: object = None
+) -> str | None:
+    """Return the level to send for ``effort``, or None when the server rejects it."""
+    sent = server_sent_effort(effort, endpoint, model)
+    if sent is None and effort is not None:
+        logger.debug(
+            "reasoning effort '{}' is not accepted by the server; dropped", effort
+        )
+    return sent
+
+
+#: TASK-47851: the ``max_tokens`` every ``[api_settings.*]`` table in the
+#: shipped config template carries (``Config_Files/default_config.toml``).
+FACTORY_PROVIDER_MAX_TOKENS = 4096
+#: TASK-47851: what a self-hosted model known to reason is sent in place of
+#: that factory value, so it can think and still answer.
+REASONING_DEFAULT_MAX_TOKENS = 32768
+#: (provider config key, model) pairs this process saw stream thinking.
+_REASONING_OBSERVED: set[tuple[str, str]] = set()
+
+
+def note_reasoning_observed(provider: object, model: object) -> None:
+    """Remember that ``provider``/``model`` streamed thinking (TASK-47851)."""
+    key = (provider_config_key(str(provider or "")), str(model or "").strip())
+    if key not in _REASONING_OBSERVED and len(_REASONING_OBSERVED) < 256:
+        _REASONING_OBSERVED.add(key)
+
+
+def reasoning_reply_max_tokens(
+    settings: Any,
+    app_config: Mapping[str, Any],
+    *,
+    provider: str,
+    model: str | None,
+    endpoint: str | None,
+) -> int | None:
+    """Return the Max tokens a send of ``settings`` carries (TASK-47851).
+
+    The factory 4,096 left a local reasoning model nothing to answer with. A
+    self-hosted model known to reason -- its server reports reasoning support
+    (``/props``) or this process saw it stream thinking -- gets
+    ``REASONING_DEFAULT_MAX_TOKENS`` instead, at most half the known window
+    so the rest stays for input. Only the provider table's template value is
+    replaced: a Max tokens set on this chat, as a model default, as a saved
+    Console default or in Console Behavior is the user's, whatever its value.
+
+    Args:
+        settings: The chat's ``ConsoleSessionSettings``.
+        app_config: The configuration the default chain reads.
+        provider: The send's provider identity.
+        model: The send's model, or None.
+        endpoint: The send's endpoint, or None.
+
+    Returns:
+        The Max tokens to send, or None to send none.
+    """
+    value = settings.max_tokens
+    budget = _reasoning_default_budget(provider, model, endpoint, value)
+    if budget is None:
+        return value
+    from .console_session_settings import (
+        ConsoleValueLayer,
+        resolve_console_value_layers,
+    )
+
+    layer = resolve_console_value_layers(
+        app_config,
+        settings.provider,
+        settings.model,
+        ("max_tokens",),
+        chat_settings=settings,
+    )["max_tokens"]
+    return budget if layer is ConsoleValueLayer.PROVIDER_SCALARS else value
+
+
+def _reasoning_default_budget(
+    provider: str, model: object, endpoint: object, value: object
+) -> int | None:
+    """What an inherited factory ``value`` becomes for a known reasoner, or None."""
+    if value != FACTORY_PROVIDER_MAX_TOKENS:
+        return None
+    from .console_session_settings import CONSOLE_SEND_OUTCOMES
+    from .provider_readiness import is_self_hosted_provider
+
+    model_id = _report_key(endpoint, model)[1]  # a blank model: the resolved one
+    _levels, reasons, window = server_reasoning_report(endpoint, model_id)
+    if not is_self_hosted_provider(provider) or not (
+        reasons or (provider_config_key(provider), model_id) in _REASONING_OBSERVED
+    ):
+        return None
+    if window is None:
+        observed = CONSOLE_SEND_OUTCOMES.window_for(provider, model_id, endpoint)
+        window = observed[0] if observed and observed[1] else None
+    budget = REASONING_DEFAULT_MAX_TOKENS
+    if window is not None:
+        budget = min(budget, window // 2)
+    budget = max(FACTORY_PROVIDER_MAX_TOKENS, budget)
+    return budget if budget != FACTORY_PROVIDER_MAX_TOKENS else None
+
+
+def reasoning_max_tokens_default(
+    provider: str, model: object, endpoint: object, value: object
+) -> int | None:
+    """Return the Max tokens a send carries for an inherited ``value``, if other.
+
+    Chat settings shows the provider table's 4,096 while a reasoning model is
+    sent more (A2 review round 1); the field names what goes on the wire.
+
+    Args:
+        provider: The draft's provider.
+        model: The draft's model.
+        endpoint: The draft's endpoint.
+        value: The field's inherited value.
+
+    Returns:
+        The budget sent, or None when a send carries ``value`` itself.
+    """
+    return _reasoning_default_budget(provider, model, endpoint, value)
+
+
 def reasoning_effort_values_sent(
     provider: str | None,
     values: tuple[str, ...],
     app_config: Mapping[str, object] | None = None,
+    *,
+    endpoint: object = None,
+    model: object = None,
 ) -> tuple[str, ...]:
     """Return the reasoning-effort ``values`` a request for ``provider`` carries.
 
@@ -436,12 +714,16 @@ def reasoning_effort_values_sent(
     would save a value that is never sent (TASK-33002.1). An engine preset
     with ``reasoning_effort_values`` (Fireworks) keeps the levels it sends,
     after its ``reasoning_effort_map`` (Fireworks sends "minimal" as "low").
-    Every other provider keeps ``values`` unchanged.
+    A server that reported the levels it accepts keeps only those
+    (TASK-47850), and "high" where it lists "xhigh" (sent as that). Every
+    other provider keeps ``values`` unchanged.
 
     Args:
         provider: Provider identity, config key or ``custom-ep`` id.
         values: Candidate levels, in display order.
         app_config: Config holding the ADR-343 endpoint registry.
+        endpoint: The endpoint a request would use, when the caller knows it.
+        model: The model a request would name, when the caller knows it.
 
     Returns:
         The subset of ``values`` the request builder forwards, in order.
@@ -452,16 +734,18 @@ def reasoning_effort_values_sent(
     engine_record = RECORDS_BY_KEY.get(execution_key or "")
     if engine_record is not None and engine_record.reasoning_effort_values is not None:
         mapped = engine_record.reasoning_effort_map
-        return tuple(
+        values = tuple(
             value for value in values
             if mapped.get(value, value) in engine_record.reasoning_effort_values
         )
-    if not build_local_thinking_payload_fields(execution_key, "low", None):
-        return values
+    elif build_local_thinking_payload_fields(execution_key, "low", None):
+        values = tuple(
+            value
+            for value in values
+            if build_local_thinking_payload_fields(execution_key, value, None)
+        )
     return tuple(
-        value
-        for value in values
-        if build_local_thinking_payload_fields(execution_key, value, None)
+        value for value in values if server_sent_effort(value, endpoint, model)
     )
 
 
@@ -829,3 +1113,154 @@ def supported_console_provider_readiness_keys(
         ).readiness_key
         for handler_key in handlers
     )
+
+
+@dataclass
+class _WarmState:
+    """One gateway's warms (P0 review round 2): what is in flight, what resolved."""
+
+    #: Chat -> whether a trigger arrived while its warm runs; it then runs
+    #: once more (not once per trigger), for a target changed meanwhile.
+    queued: dict[str, bool] = field(default_factory=dict)
+    #: Chat -> (its settings' window target, the send's resolved target).
+    resolved: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+
+
+_WARM_STATES: WeakKeyDictionary[Any, _WarmState] = WeakKeyDictionary()
+
+
+def warm_session_context_window(
+    runtime: Any, session_id: str | None, *, opened: bool = False
+) -> None:
+    """Start the probe for a chat's chosen server window, off the send path.
+
+    TASK-47843: a send attaches only a window already cached, so the first
+    send after a chat opened or its model was chosen always planned against
+    the unverified fallback (4,096 tokens for a self-hosted server). The
+    runtime calls this on session activation (``opened``) and on every
+    settings write. It runs on the app's own loop (a worker thread's
+    short-lived loop would cancel the probe and leave a failure record),
+    never blocks or raises, and waits for ``_ui_ready``: serving-metadata
+    discovery stays off the boot census (ADR-097). Review round 2: one warm
+    per chat at a time, none for a write that cannot change the target, and
+    no I/O on open while its window is fresh.
+
+    Args:
+        runtime: The ``ConsoleRuntime`` that owns the store and gateway.
+        session_id: The chat whose selection changed or that opened.
+        opened: True when the chat was opened rather than its settings written.
+    """
+    if not session_id:
+        return
+    app_loop = getattr(getattr(runtime, "app", None), "_loop", None)
+    try:
+        if app_loop is not None:
+            app_loop.call_soon_threadsafe(_warm_when_ready, runtime, session_id, opened)
+        elif get_ident() == getattr(runtime, "_receipt_owner_thread_id", None):
+            asyncio.get_running_loop().call_soon(
+                _warm_when_ready, runtime, session_id, opened
+            )
+    except RuntimeError:  # no live app loop: the chat's first send refreshes
+        return
+
+
+def _warm_when_ready(runtime: Any, session_id: str, opened: bool) -> None:
+    if getattr(runtime, "_disposed", False):
+        return
+    loop = asyncio.get_running_loop()
+    try:
+        ui_ready = runtime.app._ui_ready
+    except AttributeError:  # an app without the boot flag counts as ready
+        ui_ready = True
+    if not ui_ready:
+        # ponytail: one 50 ms poll per pre-ready call (boot is ~1 s); coalesce
+        # per runtime if a long pre-ready phase ever makes these pile up.
+        loop.call_later(0.05, _warm_when_ready, runtime, session_id, opened)
+        return
+    gateway, store = runtime.provider_gateway, runtime.chat_store
+    refreshes = getattr(gateway, "_context_window_refreshes", None)
+    if store is None or refreshes is None:
+        return
+    state = _WARM_STATES.setdefault(gateway, _WarmState())
+    if session_id in state.queued:  # in flight: it runs once more when done
+        state.queued[session_id] = True
+        return
+    state.queued[session_id] = False
+    task = loop.create_task(_warm_send_target(gateway, store, session_id, opened, state))
+    refreshes.add(task)
+    task.add_done_callback(refreshes.discard)
+
+
+async def _warm_send_target(
+    gateway: Any, store: Any, session_id: str, opened: bool, state: _WarmState
+) -> None:
+    """Warm one chat, then once more if a trigger arrived meanwhile.
+
+    The warm that just ran already serves a chat opened meanwhile, so the
+    second pass only catches a target its settings changed to.
+    """
+    try:
+        while True:
+            await _warm_once(gateway, store, session_id, opened, state)
+            if not state.queued.get(session_id):
+                return
+            state.queued[session_id], opened = False, False
+    finally:
+        state.queued.pop(session_id, None)
+
+
+async def _warm_once(
+    gateway: Any, store: Any, session_id: str, opened: bool, state: _WarmState
+) -> None:
+    """Resolve the chat exactly as its send does; that schedules the probe.
+
+    The send's model can be explicit, the configured default, or the one a
+    llama.cpp server lists, so the warm uses the send's own selection builder
+    and ``resolve_for_send`` rather than the settings' Model field. It is
+    skipped when the settings' target is the one last resolved and, on open,
+    that window is fresh or being probed.
+    """
+    try:
+        from .console_chat_controller import (
+            build_console_provider_selection_from_settings,
+        )
+        from .console_context_window import (
+            SERVER_REPORTED_WINDOW_FAMILIES,
+            ContextWindowTarget,
+        )
+
+        settings = store.effective_session_settings(session_id)
+        if settings is None:
+            return
+        chosen = gateway._context_window_target(settings)
+        if chosen.family not in SERVER_REPORTED_WINDOW_FAMILIES:
+            return
+        last = state.resolved.get(session_id)
+        # A2 review round 3: a blank Model always re-resolves, which re-notes
+        # the server's model (a router reload) before the chat's next send.
+        if last is not None and last[0] == chosen and chosen.model and not (
+            opened and gateway._get_context_windows().needs_refresh(last[1])
+        ):
+            return
+        selection = build_console_provider_selection_from_settings(
+            settings,
+            app_config=gateway._config_provider() or {},
+            workspace_context=store.workspace_context,
+            endpoint_policy=store.session_ephemeral_endpoint_policy(session_id),
+        )
+        resolution = await gateway.resolve_for_send(selection)
+        if resolution.ready:  # the target resolve_for_send keyed its probe by
+            state.resolved[session_id] = (
+                chosen,
+                ContextWindowTarget(
+                    selection.provider,
+                    resolution.readiness_key or resolution.provider,
+                    resolution.base_url,
+                    resolution.model or "",
+                    resolution.api_key,
+                ),
+            )
+    except Exception as exc:  # noqa: BLE001 -- an optional warm must never raise
+        logger.debug(
+            "Context-window warm skipped (error_type={})", type(exc).__name__
+        )

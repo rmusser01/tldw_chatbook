@@ -24,6 +24,7 @@
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
+- **A timeout at a consumption boundary sees only what crosses that boundary (TASK-47845).** The stall watchdog's docstring said tool-call deltas reset its clock, but the gateway kept them, so a 642 s `fs_write` stream failed as a 90 s stall. When a timeout lists the item kinds that keep it alive, test each kind through the real producer, with gaps shorter than the window and a total longer than it, plus a negative control that goes silent. Size the first-item window separately: request setup can take over 0.6 s on a loaded machine.
 
 ## UI, Layout & State Evidence
 
@@ -48,6 +49,7 @@
   - Inside `run_test`, Textual redirects `sys.stdout`; write emergency diagnostics to fd 1 (`os.write(1, ...)`).
   - A timeout stack dump on an awaited `Event` hides the hung owner; dump every non-idle task's await chain (following `asend` via `frame.f_locals['self'].gen`).
   - Record failing line numbers (`traceback.extract_tb`) when `sys.monitoring` swallows bare `AssertionError`.
+- **A runner that resets its scratch HOME and `--basetemp` is single-use while it runs (TASK-47844).** A second call, even for one file, deleted the profile under a background sweep's workers, and about an hour of results (5,401 setup errors) had to be thrown away. Read the running sweep's own log for an early look; give a parallel run its own runner and home.
 
 ## Static Censuses, Benchmarks & Assertions
 

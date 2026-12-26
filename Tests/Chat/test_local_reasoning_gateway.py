@@ -594,3 +594,184 @@ async def test_metadata_cache_evicts_old_targets_instead_of_growing():
         await asyncio.gather(*gateway._reasoning_metadata_refreshes.values())
         assert len(requests) == 34
         assert len(gateway._reasoning_metadata_cache) == 32
+
+
+# --- TASK-47844: a reply budget spent thinking ---------------------------------
+#
+# Live (2026-12-19): llama.cpp serving a Qwen 27B reasoning model with Max
+# tokens 4096 spent every token in reasoning_content and stopped with
+# finish_reason "length" and no content. The Console run counted it as an empty
+# turn, generated it again, and ended "Agent run stuck: 2 consecutive empty
+# responses". Both Console routes to a local server now stop at once with the
+# hosted presets' max-tokens copy (TASK-33504) and send the request once.
+
+
+def _assert_max_tokens_console_copy(exc):
+    from tldw_chatbook.Agents.model_retry import is_transient_model_error
+    from tldw_chatbook.Chat.provider_failures import console_failure_copy
+    from tldw_chatbook.Provider_Contract import ChatProviderError
+
+    assert isinstance(exc, ChatProviderError)
+    assert exc.status_code == 400
+    assert not is_transient_model_error(exc)
+    copy = console_failure_copy(exc, "Agent run failed")
+    assert "max-tokens limit before writing a reply" in copy
+    assert "thinking" in copy
+    assert "Max tokens" in copy and "Ctrl+O" in copy
+    assert "Reasoning effort" in copy
+    assert "Agent run failed" not in copy and "Status:" not in copy
+
+
+def _length_stop_wire(request, content):
+    """One llama.cpp reply: thinking, then ``content``, then the length stop."""
+    message = {"reasoning_content": "thinking until the limit", "content": content}
+    if json.loads(request.content).get("stream"):
+        return httpx.Response(
+            200,
+            text="".join(
+                f"data: {json.dumps(item)}\n\n"
+                for item in (
+                    {"choices": [{"delta": {"reasoning_content": message["reasoning_content"]}}]},
+                    {"choices": [{"delta": {"content": content}, "finish_reason": "length"}]},
+                )
+            )
+            + "data: [DONE]\n\n",
+        )
+    return httpx.Response(
+        200, json={"choices": [{"message": message, "finish_reason": "length"}]}
+    )
+
+
+def _llama_resolution(streaming, disposition):
+    return ConsoleProviderResolution(
+        provider="llama_cpp",
+        execution_key="llama_cpp",
+        model="alias",
+        base_url="http://localhost:9099",
+        ready=True,
+        streaming=streaming,
+        thinking_stream_disposition=disposition,
+        thinking_round_trip_version=None if disposition == "ignored" else 1,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disposition", ["displayable", "ignored"])
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_llama_reply_spent_thinking_stops_with_max_tokens_copy(
+    streaming, disposition
+):
+    from tldw_chatbook.Provider_Contract import ChatProviderError
+
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        return _length_stop_wire(request, "")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        with pytest.raises(ChatProviderError) as caught:
+            async for _item in gateway.stream_chat(
+                _llama_resolution(streaming, disposition),
+                [{"role": "user", "content": "13*17"}],
+            ):
+                pass
+    _assert_max_tokens_console_copy(caught.value)
+    assert len(sent) == 1, "the same request would stop the same way"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_llama_truncated_reply_with_content_is_kept(streaming):
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        return _length_stop_wire(request, "A truncated rep")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        result = [
+            item
+            async for item in gateway.stream_chat(
+                _llama_resolution(streaming, "displayable"),
+                [{"role": "user", "content": "13*17"}],
+            )
+        ]
+    assert "".join(x for x in result if isinstance(x, str)) == "A truncated rep"
+    assert len(sent) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider", ["llama_cpp", "local_vllm"])
+@pytest.mark.parametrize("disposition", ["displayable", "ignored"])
+@pytest.mark.parametrize("streaming", [True, False])
+@pytest.mark.bootstrap_profile
+async def test_real_local_dispatcher_reply_spent_thinking_stops_with_max_tokens_copy(
+    monkeypatch, provider, disposition, streaming
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Provider_Contract import ChatProviderError
+
+    monkeypatch.setattr(
+        "tldw_chatbook.LLM_Calls.LLM_API_Calls_Local.get_runtime_config_snapshot",
+        lambda: SimpleNamespace(values={"api_settings": {}}),
+    )
+    sent = []
+    thought = {"reasoning_content": "thinking until the limit"}
+
+    def respond(session, url, **kwargs):
+        sent.append((url, kwargs["json"]))
+        response = Mock(status_code=200)
+        response.headers = {"Content-Type": "text/event-stream"}
+        response.json.return_value = {
+            "choices": [
+                {"message": {"content": "", **thought}, "finish_reason": "length"}
+            ]
+        }
+        response.iter_lines.return_value = iter(
+            [
+                "data: " + json.dumps({"choices": [{"delta": thought}]}),
+                "data: "
+                + json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}]}),
+                "data: [DONE]",
+            ]
+        )
+        return response
+
+    monkeypatch.setattr("requests.Session.post", respond)
+    template = Path("Tests/fixtures/reasoning_templates/gemma4.jinja").read_text()
+    resolution = ConsoleProviderResolution(
+        provider=provider,
+        execution_key=provider,
+        model="alias",
+        base_url="http://localhost:12345",
+        ready=True,
+        streaming=streaming,
+        thinking_stream_disposition=disposition,
+        thinking_round_trip_version=None if disposition == "ignored" else 1,
+        reasoning_replay=resolve_reasoning_policy(
+            "auto", template=template, native_tools=True
+        ),
+    )
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "calculator",
+                "description": "Calculate",
+                "parameters": {"type": "object", "properties": {}},
+            },
+        }
+    ]
+    gateway = ConsoleProviderGateway()
+    with pytest.raises(ChatProviderError) as caught:
+        async for _item in gateway.stream_chat(
+            resolution, [{"role": "user", "content": "13*17"}], tools=tools
+        ):
+            pass
+    _assert_max_tokens_console_copy(caught.value)
+    assert len(sent) == 1, "the same request would stop the same way"
+    assert sent[0][1]["tools"] == tools

@@ -219,6 +219,17 @@ larger window (Alt+M) also works. [When a chat reaches its context
 limit](context-and-rag.md#when-a-chat-reaches-its-context-limit) lists each
 cause and its fix.
 
+An agent run can also outgrow the window part-way, once its tool rounds have
+added to the conversation. It then stops with one line naming the model, the
+window the request was checked against and the numbers, for example "Agent run
+stopped: its next request needs 5,210 tokens, but qwen3-8b's 4,096-token
+context window (assumed) leaves 3,072 with room kept for the reply. Run
+/compact to summarize older turns, start a new chat, or lower Max tokens in
+Chat settings ▸ Model and generation (Ctrl+O)." When the window is assumed,
+the line goes on to say where to set the real one (Settings ▸ Providers &
+Models (F4)). If the request's size could not be counted, or the model has no
+usable window to check it against, the line says that instead.
+
 A message that was already accepted when it was refused (a queued prompt, for
 example) gets a recovery card above the composer instead: "Not sent — this
 message doesn't fit the selected model. Change a setting above, then Discard
@@ -243,8 +254,8 @@ conversation holds one, the row adds how to switch to a vision-capable model
 or **/rewind** past the image. A 401 never gets either hint. Only the provider's one-line
 message is shown, capped at 200 characters and with anything shaped like a
 key hidden. A provider that stops sending mid-reply reads "no reply for 90 s
-— the provider stopped sending. Retry, or wait longer by raising
-chat_defaults.stream_stall_timeout_seconds in config.toml."
+— the provider stopped sending. Retry, or wait longer by raising Stream
+stall timeout (Settings ▸ Console Behavior)."
 When OpenRouter, Groq, Mistral, Moonshot or Z.ai answers but chatbook cannot
 read the reply, the row reads "Provider error from OpenRouter: the app could
 not read the reply." with no status, and the run does not send it again on
@@ -763,6 +774,18 @@ to hidden chain-of-thought.
   occurs, the terminal state is the fallback boundary. Expanding or collapsing
   it manually cancels that pending automatic transition. Reopened conversation
   history starts collapsed.
+- Long live thinking folds: once a live block passes 1,200 characters it
+  collapses to its title, which shows its size and its latest words, for
+  example **▸ Thinking · 48,210 chars · …so the ghost at (3, 4) moves left
+  · live**. Click it to open it, as with any Thinking row; a block you
+  open or close stays that way. When the block ends the title is
+  **Thinking** again.
+- While the model thinks, the status row reads **Run: Thinking…**; it reads
+  **Run: Streaming reply…** once the answer itself starts.
+- While thinking streams, an open disclosure shows only its last 6,000
+  characters, under "… 182,320 earlier characters, shown in full when
+  thinking ends", so a long block does not slow the transcript. Once the
+  block ends it shows in full, and copying it always takes the whole text.
 - Stopped and failed replies retain only evidence that actually arrived. They
   do not synthesize a completed thought. A no-event turn remains without a
   Thinking row.

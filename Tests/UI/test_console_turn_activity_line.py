@@ -15,6 +15,7 @@ the model.
 
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, Mock
 
@@ -157,6 +158,27 @@ def test_live_usage_augments_generating_and_thinking_with_call_elapsed():
     assert console_turn_activity_text(thinking, now=106.0) == (
         f"{CONSOLE_TURN_ACTIVITY_THINKING} · 3s · 9 provider output tok"
     )
+
+
+def test_a_streaming_tool_call_names_the_tool_and_its_growing_size():
+    """TASK-47845: a long fs_write used to read as a frozen Generating line."""
+    writing = replace(_usage(9), tool_name="fs_write", tool_call_bytes=43008)
+    before_any_step = AgentLiveSnapshot(status="running", turn_usage=writing)
+    after_a_tool = AgentLiveSnapshot(
+        status="running",
+        step=1,
+        steps=(AgentLiveStep(STEP_TOOL_RESULT, "ok", AGENT_KIND_PRIMARY, 103.0),),
+        turn_usage=writing,
+    )
+
+    for snapshot in (before_any_step, after_a_tool):
+        assert console_turn_activity_text(snapshot, now=105.0) == (
+            "Writing fs_write… · 5s · 42.0 KB"
+        )
+    # Even after the first-token wait, the writing line wins.
+    assert console_turn_activity_text(
+        before_any_step, now=160.0, self_hosted=True
+    ).startswith("Writing fs_write…")
 
 
 @pytest.mark.parametrize(

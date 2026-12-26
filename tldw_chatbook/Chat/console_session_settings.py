@@ -7,7 +7,7 @@ import json
 import math
 import os
 import re
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime
 from enum import Enum
 from ipaddress import ip_address
@@ -448,6 +448,29 @@ class ConsoleSessionSettings:
     #: means the session has no workspace-default persona provenance.
     #: Snapshot semantics: stamped once at creation, never re-resolved.
     persona_memory_mode: str | None = None
+    #: Generation fields the user set on this chat (A2 review round 1), so a
+    #: value equal to its default still reads as the chat's own.
+    explicit_fields: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        if any(type(name) is not str for name in self.explicit_fields):
+            raise TypeError("explicit_fields must name fields")
+        object.__setattr__(
+            self, "explicit_fields", tuple(sorted(set(self.explicit_fields)))
+        )
+
+
+#: A2 review round 2: the v1 snapshot's fields. ``explicit_fields`` lives in
+#: the sibling metadata key, so older builds' exact-key parse still accepts v1.
+_V1_FIELD_NAMES = tuple(
+    item.name for item in fields(ConsoleSessionSettings) if item.name != "explicit_fields"
+)
+
+
+def console_settings_v1_values(settings: ConsoleSessionSettings) -> dict[str, object]:
+    """Return the ``console_session_settings`` v1 body (without ``version``)."""
+    values = asdict(settings)
+    return {name: values[name] for name in _V1_FIELD_NAMES}
 
 
 def parse_persisted_console_session_settings(
@@ -462,7 +485,7 @@ def parse_persisted_console_session_settings(
     if not isinstance(metadata, dict):
         return None
     payload = metadata.get("console_session_settings")
-    field_names = {field.name for field in fields(ConsoleSessionSettings)}
+    field_names = set(_V1_FIELD_NAMES)
     if (
         not isinstance(payload, dict)
         or set(payload) != {"version", *field_names}
@@ -1315,7 +1338,8 @@ def resolve_console_value_layers(
         names: Generation fields to resolve.
         edited: Fields the user edited in the open draft.
         chat_settings: This chat's committed settings when the shown pair is
-            its pair; a value that differs from the default chain is the chat's.
+            its pair; a field it set, or a value that differs from the default
+            chain, is the chat's.
         extra_sources: ADR-344 registry params, as the builder takes them.
         excluded_model_profile_fields: Model-default fields to skip, so a
             blank Settings model default names the layer it inherits from
@@ -1347,8 +1371,9 @@ def resolve_console_value_layers(
     for name in names:
         if name in edited:
             resolved[name] = ConsoleValueLayer.EDITED_DRAFT
-        elif defaults is not None and getattr(chat_settings, name) != getattr(
-            defaults, name
+        elif defaults is not None and (
+            name in chat_settings.explicit_fields
+            or getattr(chat_settings, name) != getattr(defaults, name)
         ):
             resolved[name] = ConsoleValueLayer.THIS_CHAT
         else:

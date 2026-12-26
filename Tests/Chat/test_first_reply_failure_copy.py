@@ -234,7 +234,9 @@ def test_a_stream_stall_has_its_own_category_and_offers_retry_or_wait() -> None:
     assert "unexpected provider error" not in copy
     assert "no reply" in copy.lower() or "stopped sending" in copy.lower()
     assert "Retry" in copy
-    assert "stream_stall_timeout_seconds" in copy
+    # TASK-47852: the Settings control, not config.toml.
+    assert "Stream stall timeout (Settings ▸ Console Behavior)" in copy
+    assert "config.toml" not in copy
 
 
 def test_plain_provider_unavailable_copy_is_unchanged_without_a_body() -> None:

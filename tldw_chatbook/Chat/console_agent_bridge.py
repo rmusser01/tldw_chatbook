@@ -232,6 +232,7 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ConsoleProviderStreamSignals,
     ProviderProprietaryThinkingEvidence,  # noqa: F401 - lazy request helper compatibility seam
     ProviderThinkingDelta,  # noqa: F401 - lazy request helper compatibility seam
+    ProviderToolCallProgress,  # noqa: F401 - lazy request helper compatibility seam
     ProviderToolCalls,  # noqa: F401 - lazy request helper compatibility seam
     ProviderTurnMetadata,
 )
@@ -2495,12 +2496,16 @@ class AgentLiveTurnUsage:
         started_at: Call-start time in ``time.monotonic()`` seconds.
         sequence: Adapter-issued increasing call identifier, shared by all
             events for this call; distinguishes successive calls in one run.
+        tool_name: TASK-47845: the tool call the model is writing, if any.
+        tool_call_bytes: Its arguments so far; ``None`` until one streams.
     """
 
     output_tokens: int
     source: LiveUsageSource
     started_at: float
     sequence: int
+    tool_name: str = ""
+    tool_call_bytes: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2509,7 +2514,8 @@ class AgentLiveUsageEvent:
 
     Attributes:
         kind: ``started`` opens call state, ``text`` adds streamed text,
-            ``provider_usage`` supplies a cumulative count, and ``finished``
+            ``provider_usage`` supplies a cumulative count, ``tool_call``
+            reports a streaming tool call (TASK-47845), and ``finished``
             removes call state. Consumers reject events for stale sequences.
         run_id: Owning primary or child run identifier from the run scope.
         agent_kind: Primary or subagent attribution captured with ``run_id``.
@@ -2521,15 +2527,18 @@ class AgentLiveUsageEvent:
             empty for other kinds. The bridge counts bytes without retaining it.
         provider_output_tokens: Cumulative output count for ``provider_usage``
             events, otherwise ``None``; only nonnegative integers are accepted.
+            ``tool_call`` events carry the tool name in ``text`` instead.
+        tool_call_bytes: Cumulative argument bytes for ``tool_call`` events.
     """
 
-    kind: Literal["started", "text", "provider_usage", "finished"]
+    kind: Literal["started", "text", "provider_usage", "tool_call", "finished"]
     run_id: str
     agent_kind: str
     sequence: int
     observed_at: float
     text: str = ""
     provider_output_tokens: int | None = None
+    tool_call_bytes: int | None = None
 
 
 @dataclass(slots=True)
@@ -2540,6 +2549,8 @@ class _LiveTurnUsageAccumulator:
     provider_output_tokens: int | None = None
     last_published_at: float | None = None
     published: AgentLiveTurnUsage | None = None
+    tool_name: str = ""
+    tool_call_bytes: int | None = None
 
 
 @dataclass
@@ -8301,6 +8312,15 @@ class ConsoleAgentBridge:
                 return
             if event.kind == "text":
                 current.received_utf8_bytes += len(event.text.encode("utf-8"))
+            elif event.kind == "tool_call":
+                size = event.tool_call_bytes
+                if type(size) is not int or size < 0:
+                    return
+                # The arguments are streamed output too: count their growth.
+                current.received_utf8_bytes += max(
+                    0, size - (current.tool_call_bytes or 0)
+                )
+                current.tool_name, current.tool_call_bytes = event.text, size
             elif event.kind == "provider_usage":
                 value = event.provider_output_tokens
                 if type(value) is int and value >= 0:
@@ -8323,7 +8343,12 @@ class ConsoleAgentBridge:
                 or event.observed_at - current.last_published_at >= 1.0
             ):
                 current.published = AgentLiveTurnUsage(
-                    value, source, current.started_at, current.sequence
+                    value,
+                    source,
+                    current.started_at,
+                    current.sequence,
+                    current.tool_name,
+                    current.tool_call_bytes,
                 )
                 current.last_published_at = event.observed_at
             if (

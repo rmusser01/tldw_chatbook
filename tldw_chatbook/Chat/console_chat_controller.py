@@ -337,7 +337,11 @@ from tldw_chatbook.Chat.console_session_settings import (
     normalize_console_model_value,
     normalized_console_model_profile_overrides,
 )
-from tldw_chatbook.Chat.console_provider_support import supported_generation_fields
+from tldw_chatbook.Chat.console_provider_support import (
+    reasoning_reply_max_tokens,
+    server_accepted_effort,
+    supported_generation_fields,
+)
 from tldw_chatbook.Chat.custom_endpoint_registry import provider_identity_key
 from tldw_chatbook.Chat.console_settings_apply import (
     FULL_MODEL_DEFAULT_FIELDS,
@@ -808,11 +812,22 @@ def build_console_provider_selection_from_settings(
         top_p=settings.top_p,
         min_p=settings.min_p,
         top_k=settings.top_k,
-        max_tokens=settings.max_tokens,
+        max_tokens=reasoning_reply_max_tokens(  # TASK-47851
+            settings,
+            app_config,
+            provider=core.provider,
+            model=core.explicit_model or core.configured_model,
+            endpoint=core.base_url,
+        ),
         seed=settings.seed,
         presence_penalty=settings.presence_penalty,
         frequency_penalty=settings.frequency_penalty,
-        reasoning_effort=settings.reasoning_effort,
+        # TASK-47850: never send a level the server reported it rejects.
+        reasoning_effort=server_accepted_effort(
+            settings.reasoning_effort,
+            core.base_url,
+            core.explicit_model or core.configured_model,
+        ),
         reasoning_summary=settings.reasoning_summary,
         verbosity=settings.verbosity,
         thinking_effort=settings.thinking_effort,

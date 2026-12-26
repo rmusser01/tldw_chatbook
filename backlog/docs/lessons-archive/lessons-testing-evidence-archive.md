@@ -1,5 +1,17 @@
 # Lessons: what counts as evidence a change works
 
+## A second call to your own isolated pytest runner wiped the sweep it was already running (TASK-47844, 2026-12-19)
+
+**Incident.** TASK-47844's importer sweep (456 files, `-n 4`) ran in the background through the per-worktree scratch runner, which begins with `rm -rf` of its scratch HOME and `--basetemp`. To diagnose early F's, the same agent started a second run of the same runner, and later a focused rerun. Each call deleted the profile and basetemp the sweep's workers were using. From 54% on, the sweep logged 5,401 setup errors and 267 failures, arriving at the pace of the 300 s per-test timeout. The side run, sharing the same HOME at the same time, failed `test_chat_functions.py` with `RecoveryRequired('raw_source_selection_changed')`. About an hour of results had to be thrown away and the sweep rerun alone.
+
+**What to do.** A runner that resets its home is single-use while it runs: do not invoke it again, even for one file, until the background run has printed its summary. For an early look, read that run's own log. If you need a second run at the same time, give it its own runner with its own home.
+
+## The stall watchdog's docstring said tool-call deltas reset its clock; they never reached it (TASK-47845, 2026-12-19)
+
+**Incident.** A Console agent run on llama.cpp failed with "no reply for 90 s" while a logging proxy showed the server streaming an `fs_write` call's arguments continuously for 642 s (5 MB). `stream_stall_watchdog.py` (TASK-26003) said "Only real items (content, thinking, tool-call deltas) reach the consumer, so only they reset the clock". In fact both gateway paths fed the deltas to `_ToolCallAccumulator` and yielded nothing until the merged `ProviderToolCalls` at the end of the stream. No test streamed a tool call past the stall window, so the claim was never exercised.
+
+**What to do.** A timeout at a consumption boundary sees only what crosses that boundary. When its docstring lists the item kinds that keep it alive, test each kind through the real producer (both gateway paths here), with gaps shorter than the window and a total length longer than it, plus a negative control that goes silent. Size the first-item window separately: request setup took over 0.6 s at load 80+, so a first draft that held the whole stream to 0.1 s failed in isolation. Keep that window shorter than the time a broken producer takes to yield anything, or the red on base disappears.
+
 ## Focus can survive while the text under it disappears (TASK-47950.16, 2026-12-19)
 
 **Incident.** At 80×24 the Watchlists URL field held `bad` and had focus, but its outline covered the text. The compositor also listed Open latest as visible when the button had scrolled under the header. Inspecting the painted cells found both failures.

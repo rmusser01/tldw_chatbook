@@ -299,6 +299,93 @@ async def test_stream_fallback_preserves_same_native_owner(case):
 
 
 @pytest.mark.asyncio
+async def test_direct_llama_stream_tool_call_arguments_keep_the_watchdog_fed(
+    monkeypatch,
+):
+    """TASK-47845: the direct llama.cpp path accumulates tool calls too.
+
+    Its argument fragments, one every 0.05 s for about a second, must reach a
+    0.3 s stall watchdog as progress; the merged call still ends the stream.
+    """
+    import asyncio
+
+    from tldw_chatbook.Chat import console_tool_call_stream as stream_module
+    from tldw_chatbook.Chat.console_provider_gateway import (
+        ProviderToolCallProgress,
+        ProviderToolCalls,
+    )
+    from tldw_chatbook.Chat.stream_stall_watchdog import watch_content_stalls
+
+    monkeypatch.setattr(stream_module, "_TOOL_CALL_PROGRESS_INTERVAL_SECONDS", 0.02)
+    tools = [{"type": "function", "function": {"name": "calculator"}}]
+    pieces = ['{"expression": "'] + ["1+"] * 18 + ['1"}']
+    frames = [{"reasoning_content": SEED.value.text + "continued"}]
+    frames.append(
+        {
+            "tool_calls": [
+                {
+                    "index": 0,
+                    "id": "tool-1",
+                    "type": "function",
+                    "function": {"name": "calculator", "arguments": ""},
+                }
+            ]
+        }
+    )
+    frames += [
+        {"tool_calls": [{"index": 0, "function": {"arguments": piece}}]}
+        for piece in pieces
+    ]
+
+    async def body():
+        for delta in frames:
+            await asyncio.sleep(0.05)
+            yield ("data: " + json.dumps({"choices": [{"delta": delta}]}) + "\n\n").encode()
+        yield b"data: [DONE]\n\n"
+
+    def respond(request):
+        if request.url.path == "/props":
+            return httpx.Response(
+                200,
+                json={
+                    "build_info": "build",
+                    "chat_template": "template",
+                    "model_path": "/private/model",
+                },
+            )
+        return httpx.Response(200, content=body())
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        gateway.resolve_reasoning_prefill = lambda target: replace(
+            supported(target), supports_tools=True
+        )
+        resolution = ConsoleProviderResolution(
+            provider="llama_cpp",
+            model="alias",
+            base_url="http://localhost:9099",
+            ready=True,
+        )
+        await gateway.refresh_native_continuation_identity(resolution)
+        stream = gateway.stream_chat(
+            resolution,
+            [{"role": "user", "content": "Solve"}],
+            tools=tools,
+            reasoning_prefill=SEED,
+        )
+        # The first window also covers request setup; the gaps are the point.
+        watched = watch_content_stalls(stream, 0.3, first_item_timeout_seconds=5.0)
+        items = [item async for item in watched]
+
+    assert isinstance(items[-1], ProviderToolCalls)
+    assert items[-1].tool_calls[0]["function"]["arguments"] == "".join(pieces)
+    progress = [item for item in items if isinstance(item, ProviderToolCallProgress)]
+    assert len(progress) >= 10
+    assert {item.name for item in progress} == {"calculator"}
+    assert not any(isinstance(item, str) and item.strip() for item in items)
+
+
+@pytest.mark.asyncio
 async def test_controller_readiness_bootstrap_refreshes_before_sync_custody():
     from uuid import uuid4
 

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from typing import Iterable, Iterator
 from uuid import NAMESPACE_URL, uuid5
 
+import regex
+
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleActivityStatus,
     ConsoleChatMessage,
@@ -33,6 +35,74 @@ def thinking_activity_id(*, assistant_message_id: str, block_id: str) -> str:
         (assistant_message_id, block_id), ensure_ascii=False, separators=(",", ":")
     )
     return f"thinking-{uuid5(NAMESPACE_URL, identity).hex}"
+
+
+#: TASK-47854: the most of a live thinking block the transcript paints. The
+#: whole text was wrapped on every 0.2 s refresh: 258 ms a refresh at 182k
+#: characters (235x52), so a long block left the Console behind its own
+#: refreshes and a click waited seconds. The full text is painted once the
+#: block ends, and copy always takes all of it.
+LIVE_THINKING_TAIL_CHARS = 6000
+
+
+def live_thinking_view(text: str, status: str) -> str:
+    """Return what a thinking body paints: a live block's end, else all of it."""
+    if status != "live" or len(text) <= LIVE_THINKING_TAIL_CHARS:
+        return text
+    tail = text[_char_start(text, len(text) - LIVE_THINKING_TAIL_CHARS) :]
+    hidden = len(text) - len(tail)
+    return f"… {hidden:,} earlier characters, shown in full when thinking ends\n{tail}"
+
+
+#: TASK-47855: past this many characters a live block folds to its title,
+#: which says its size and its latest words: minutes of reasoning filled the
+#: transcript. A block the user opens or closes stays as they left it.
+LIVE_THINKING_FOLD_CHARS = 1200
+
+
+def live_thinking_label(text: str) -> str:
+    """Title a live block: its live size and a preview of its latest words."""
+    words = " ".join(text[_char_start(text, len(text) - 160) :].split())
+    preview = words[_char_start(words, len(words) - 72) :]
+    return f"Thinking · {len(text):,} chars · …{preview}"
+
+
+_GRAPHEME = regex.compile(r"\X")
+_REGIONAL_INDICATOR = regex.compile(r"\p{Regional_Indicator}")
+
+
+def _char_start(text: str, start: int) -> int:
+    """Move a cut at ``start`` to the first grapheme boundary at or after it.
+
+    A2 review rounds 1-2: a tail cut inside a character (a combining or
+    spacing mark, a skin tone, a keycap, a tag sequence, a ZWJ sequence, half
+    a flag) painted half of it. Only a window around the cut is segmented; it
+    starts before any regional-indicator run so flags pair from the run's
+    start.
+
+    ponytail: one grapheme longer than the 64-code-point window (Zalgo text)
+    keeps the raw cut.
+    """
+    start = max(0, start)
+    if start == 0 or start >= len(text):
+        return min(start, len(text))
+    origin = max(0, start - 32)
+    while origin and _REGIONAL_INDICATOR.match(text, origin - 1):
+        origin -= 1
+    for match in _GRAPHEME.finditer(text, origin, start + 64):
+        if match.start() >= start:
+            return match.start()
+    return start
+
+
+def thinking_is_long(assistant: ConsoleChatMessage, block_id: str) -> bool:
+    """Whether one displayable block is past ``LIVE_THINKING_FOLD_CHARS``."""
+    return any(
+        isinstance(block, DisplayableThinkingBlock)
+        and block.block_id == block_id
+        and len(block.text) > LIVE_THINKING_FOLD_CHARS
+        for block in getattr(assistant.thinking, "blocks", ())
+    )
 
 
 def project_thinking_activities(
@@ -69,7 +139,9 @@ def project_thinking_activities(
                 ),
                 assistant_message_id=assistant.id,
                 block_id=block.block_id,
-                label="Thinking",
+                label=(
+                    live_thinking_label(block.text) if status == "live" else "Thinking"
+                ),
                 status=status,
             )
         )

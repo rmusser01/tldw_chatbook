@@ -1,0 +1,87 @@
+---
+id: TASK-47850
+title: Offer only the reasoning-effort levels the server accepts
+status: Done
+created_date: 2026-12-19 21:09
+labels:
+- providers
+- ux
+priority: medium
+assignee:
+- '@claude'
+updated_date: 2026-12-21 17:18
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+Found in the 2026-12-19 live Console UX walkthrough (building a Pac-Man game into a folder with a local llama.cpp reasoning model; critique snapshot .impeccable/critique/2026-12-19T19-31-14Z__tldw-chatbook-ui-screens-chat-screen-py.md). Settings ▸ Providers & Models offered none/low/medium/high/xhigh for llama.cpp while the server's /props chat_template_caps listed reasoning_effort_levels low/medium/xhigh and rejected minimal/high/max. Trace and record the cause (file:line) before changing behaviour.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 When the server reports accepted reasoning-effort levels, the selector offers only those (plus Inherit, and None, the thinking-off switch: it is sent as enable_thinking=false, which skips the template's level check, so it is not a level the server lists)
+- [x] #2 When nothing is reported, today's list is unchanged
+- [x] #3 Regression test covers both cases
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the offered list: reasoning_effort_values_sent (Chat/console_provider_support.py) filters the static REASONING_EFFORT_SELECT_OPTIONS through _TEMPLATE_SAFE_EFFORTS; nothing reads chat_template_caps.reasoning_effort_levels.
+2. Record the levels a server's /props reports, by server root, from both /props reads in Chat/console_context_window.py (the send-time reasoning metadata read and the window probe the chat-open warm runs).
+3. reasoning_effort_values_sent takes the endpoint; with reported levels it offers only those (None, the thinking-off switch, stays); without, the list is unchanged. Settings and Chat settings pass their endpoint.
+4. The local wire builders drop a level the server reported it rejects, so the editors' 'not supported here, so it is not sent' stays true.
+5. Tests: both cases through reasoning_effort_values_sent fed by a real /props read; the wire drop.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:IMPLEMENTATION_NOTES:BEGIN -->
+Cause: the offered list is `reasoning_effort_values_sent` (Chat/console_provider_support.py:430 on base), which filters the static `REASONING_EFFORT_SELECT_OPTIONS` (UI/Screens/settings_screen.py:1052) through `_TEMPLATE_SAFE_EFFORTS` (console_provider_support.py:130, {low, medium, high, xhigh, none}). Both `/props` readers (Chat/console_context_window.py `read_local_reasoning_metadata` and `ContextWindowCache._fetch_capacity`) read only the tool flags and n_ctx; nothing read `chat_template_caps.reasoning_effort_levels`, so llama.cpp got none/low/medium/high/xhigh and a saved "high" went on the wire.
+
+- Both `/props` reads now record the template's reported levels (and whether it reports reasoning) by server root (`record_server_reasoning_caps`, a 64-entry process store in console_provider_support). A read without levels forgets earlier ones (a restarted server may run another template). The chat-open warm (TASK-47843) runs the window probe, so the levels are known once a chat on that server is opened, not only after a send.
+- `reasoning_effort_values_sent(..., endpoint=)` keeps only reported levels. Settings ▸ Providers & Models passes the card's (draft-aware) endpoint, Chat settings its Endpoint field or the provider's configured URL. With no endpoint, or a server that lists nothing, the list is unchanged.
+- The send selection (`build_console_provider_selection_from_settings`, the one funnel for direct and agent routes) drops a saved level the server rejects (`server_accepted_effort`, debug log names the level only), so the editors' "not supported here, so it is not sent" stays true.
+- Decision: "none" stays offered and sent. It is the thinking-off switch (`enable_thinking=false`), which short-circuits the template's level validation (live-verified note at console_provider_support.py:125). AC #1 updated with this reason.
+- Ceiling: endpoints are matched by a normalized URL, so `localhost` and `127.0.0.1` for one server are two keys; a miss shows today's list.
+- Size pins (owner decision 2026-10-04): console_chat_controller.py 29248 -> 29252 and settings_screen.py 35137 -> 35141, each by this change's own lines.
+- Docs: Docs/User_Guide/settings.md (the Model defaults row).
+- Tests: Tests/Chat/test_server_reasoning_effort_levels.py (13): the chat-open probe and the send-time read narrow the list; five "nothing reported" shapes keep it; a later report without levels forgets; the send selection drops "high", keeps "xhigh"/"none", and another server is untouched; Settings' model-default selector. Before the fix: 9 failed (TypeError on `endpoint=`, and `'high' == None` on the send).
+- Verification (2026-12-21, fix/console-ux-A2-reasoning on cea07dab0e): with test_strata_providers, test_console_settings_hidden_fields, test_model_config_field_labels, test_settings_kimi_zai, test_console_context_window, test_deepseek_explicit_mode and test_local_reasoning_gateway at -n 3: 270 passed, 8 failed. The 6 test_settings_kimi_zai reds raise RecoveryRequired raw_source_selection_changed and fail identically on base; the 2 context-window reds pass serially.
+
+Diagnostic inventory (reviewed 2026-12-21): the one changed row is Chat/console_provider_support.py, 6 -> 7 calls. It is the new logger.debug in server_accepted_effort, which logs only the dropped effort level (a setting value such as "high"), with no prompt, key or model output. Docs/security/production-diagnostic-inventory.json was regenerated with --write.
+
+A2 review round 1 (2026-12-21):
+- MAJOR, fixed: the `/props` store was keyed by server root while a llama.cpp router answers per model, so one model's levels narrowed another's. `_SERVER_REASONING` is keyed (root, model); a read that names no model is stored under (root, "") and is the fallback for a lookup with no exact entry. Both writers pass the model (the window probe's `?model=`, the send-time read), and the send-time read now asks `/props?model=<m>&autoload=false` for llama.cpp, Strata and PolyStrata (Chat/console_gateway_reasoning.py). The send selection filters with the send's own model.
+- Model swap: the editors read the store when they build the list; a settings write that changes the target runs the existing window warm, which reads the new model's `/props`, so the list and the next send use that model's levels. Decision: the send-time read stays in the background (task-33081: sends never wait on it); a send before the warm answers carries the chosen level unfiltered, as before any report.
+- MAJOR, fixed: "high" was dropped where the server lists xhigh but not high. llama.cpp's Qwen3.8 template treats the two alike, so `server_sent_effort` keeps High and sends xhigh; the editors label it "High (sent as xhigh)" (Chat settings) and "high (sent as xhigh)" (Settings, whose choice labels are lowercase). Re-verification against the walkthrough server was not possible: on 2026-12-21 nothing listened on 0.0.0.0:9931 or 127.0.0.1:9931 (curl 000, no listener), so no `/props` was read and no chat request was sent. The `_TEMPLATE_SAFE_EFFORTS` comment says so.
+- Size pins (owner rule 2026-10-04): console_chat_controller.py 29259 -> 29263 (+4); settings_screen.py +2 of its +4 (see TASK-47853).
+- Tests: Tests/Chat/test_server_reasoning_effort_levels.py (high kept and sent as xhigh; the Settings label; a two-model router keeps each report apart; a model swap uses the new model's levels; the send-time read names the model), Tests/UI/test_console_settings_reasoning_max_tokens.py (the Chat settings label), Tests/Chat/test_console_provider_gateway.py (the send-time URL now carries ?model=), and Tests/Chat/test_console_context_window.py, whose tests told the two reads apart by the old query-less URL: the four that count window probes take the reasoning read out (`_window_probe_only`), and the single-flight test counts both consumers (2 requests for three sends). Negative controls: a root-only lookup fails the three router/swap tests; removing the alias fails six; removing the Chat settings note fails its label test.
+- Docs: Docs/User_Guide/settings.md (the Model defaults row).
+Verification for review round 1: TASK-47851's review round 1 entry (one run covered the round).
+
+A2 review round 2 (2026-12-21):
+- MAJOR, fixed (a round 1 regression): both `/props` reads record under the model the gateway resolved (a blank-model llama.cpp chat sends `?model=<first /v1/models id>`), while the send selection and the editors looked up the chat's blank model, so a blank-model chat lost the effort filter and the reasoning budget. Decision: `note_server_default_model` remembers, per server, the model a send naming none resolved to (called where llama.cpp resolves it, console_provider_gateway.py); `_report_key` maps a blank lookup to it, and every lookup (`server_reasoning_report`, so the send filter, the budget and both editors) goes through it. Writers keep the key the read named on the wire, so a no-model read is never filed under another model. Test: test_a_chat_with_no_model_reads_the_report_its_send_recorded, through `resolve_for_send` with a blank model; it failed first ('high' sent).
+- Minor, fixed: a per-model "no reasoning" dropped its key, so the lookup fell back to a no-model read's report. It is now stored as that model's own negative entry; the no-model fallback applies only to a model with no entry. Test: test_a_model_that_reports_no_reasoning_never_reads_the_no_model_report (failed first: 32768 for "small").
+- Minor, fixed: test_overlapping_sends_share_one_reasoning_metadata_refresh counts the reasoning reads through a call-through wrapper and the window probe as the rest: one of each. Negative control: with the in-flight share disabled it fails.
+- Size pin: console_provider_gateway.py 8352 -> 8354 (+2: the import and the note; owner rule 2026-10-04).
+Verification for review round 2: TASK-47851's review round 2 entry.
+
+A2 review round 3 (2026-12-21):
+- Minor, fixed: a blank-model chat's send selection is built before its resolve, so it reads the model a warm resolved, and the warm skipped a chat whose target was unchanged, so after a router reload the next send read the old default model's report. The warm now always re-resolves a chat with a blank Model (`_warm_once`), and that resolve notes the model (the one note site, the gateway's blank-model llama.cpp resolve, which every send and warm goes through). Cost: a `/health` and `/v1/models` GET per open or settings write of a blank-model chat; a fresh window is still not re-probed. Test: test_a_blank_model_chats_send_reads_the_report_its_warm_resolved (runtime warm, then a reload and reopen); it failed first at the reload.
+- Minor, fixed: an unread router model read the no-model report (an unknown 8k model was sent 32,768). Decision: that fallback stands only for a one-model server: the blank-model resolve's `/v1/models` listed exactly one model, or no listing is known and no `/props` read answered `"role": "router"` (`_SERVER_ONE_MODEL`; a known listing wins over the router signal). Otherwise the model keeps the factory budget and the full level list until its own read: one under-budgeted send is the lesser harm. Test: test_the_no_model_report_stands_only_for_a_one_model_server (plain, one listed, router role, two listed), replacing round 2's test, which asserted the unread model got the no-model report.
+- Minor, fixed: the editors named the server by the Endpoint text as typed, the send by its normalized URL, so a scheme-less `127.0.0.1:8080` missed. `_server_root` now normalizes with `normalize_llamacpp_base_url`, so every caller agrees. Test: test_a_scheme_less_loopback_editor_reads_the_sends_report (failed first).
+- Docs: Docs/User_Guide/settings.md (the max-tokens paragraph).
+- Verification (2026-12-21, review round 3 on 4e4e5c7bd5): the round 2 file set at -n 3: 2,886 passed, 2 red, the same two that are red on base cea07dab0e (see TASK-47851's round 2 entry). Size ratchets pass; ruff --select F clean; ruff_gate exit 0; markup check OK; preflight passes.
+<!-- SECTION:IMPLEMENTATION_NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+
+<!-- SECTION:FINAL_SUMMARY:END -->
+
+## Definition of Done
+<!-- DOD:BEGIN -->
+<!-- DOD:END -->

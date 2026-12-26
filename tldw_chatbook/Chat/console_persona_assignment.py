@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Callable, Mapping
 from copy import deepcopy
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,6 +13,7 @@ from ..Persona_Buddy.interaction import BuddyBinding
 from ..Workspaces.models import DEFAULT_WORKSPACE_ID, WorkspaceAssistantDefaults
 from .console_assistant_defaults import build_persona_agent_system_prompt
 from .console_chat_store import ConsoleSettingsComponent
+from .console_session_settings import console_settings_v1_values
 from .console_generation_settings_metadata import (
     ConsoleGenerationSettingsReadStatus,
     merge_console_generation_settings,
@@ -333,7 +334,7 @@ def prepare_buddy_persona_assignment(
                     metadata = merge_console_generation_settings(metadata, snapshot)
                     metadata["console_session_settings"] = {
                         "version": 1,
-                        **asdict(stored_settings),
+                        **console_settings_v1_values(stored_settings),
                     }
                     if not db.update_conversation(
                         conversation_id,

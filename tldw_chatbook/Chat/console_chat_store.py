@@ -13,7 +13,7 @@ from collections import OrderedDict, deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, suppress
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field, fields, is_dataclass, replace
+from dataclasses import dataclass, field, fields, is_dataclass, replace
 from collections.abc import Iterator
 from datetime import datetime, timezone
 from enum import Enum
@@ -274,12 +274,13 @@ from tldw_chatbook.Chat.console_session_endpoint_policy import (
     ConsoleEndpointRollbackOutcome,
     ConsoleEphemeralEndpointPolicy,
 )
-from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings, console_settings_v1_values
 from tldw_chatbook.Chat.console_settings_apply import (
     ConsoleSettingsLiveCommit,
     ConsoleSettingsOrigin,
     ConsoleSettingsSubmission,
     ConsoleSettingsSurface,
+    committed_explicit_fields,
     validate_console_settings_origin,
 )
 from tldw_chatbook.Chat.console_speech import (
@@ -2043,6 +2044,7 @@ class ConsoleChatStore(
         self.on_persisted_identity: Callable[[str, str | None], None] | None = None
         self._saved_session_operations: dict[str, _SavedSessionOperation] = {}
         self._saved_session_admission_closed = False
+        self.on_session_settings_changed: Callable[[str], None] = lambda _sid: None
         self._speech_preference_epoch_sequence = 0
         self._progress_identity_lock = threading.RLock()
         self._progress_message_store: MessageStore | None = None
@@ -9101,6 +9103,7 @@ class ConsoleChatStore(
         settings = replace(
             submission.draft.settings,
             source="user",
+            explicit_fields=committed_explicit_fields(submission.draft),
             system_prompt=(
                 current_settings.system_prompt if current_settings is not None else None
             ),
@@ -12184,6 +12187,10 @@ class ConsoleChatStore(
 
     def has_live_reply_output(self, session_id: str) -> bool:
         """Read current reply output without copying history or persisting chunks."""
+        return bool(self.live_reply_phase(session_id))
+
+    def live_reply_phase(self, session_id: str) -> str:
+        """``"writing"`` once answer text streams, ``"thinking"`` before, else ``""``."""
         self._session_or_raise(session_id)
         for message in reversed(self._messages_by_session[session_id]):
             if message.role is ConsoleMessageRole.ASSISTANT:
@@ -12191,23 +12198,22 @@ class ConsoleChatStore(
                     message.status not in {"pending", "streaming"}
                     or message.generation_projection_quarantined
                 ):
-                    return False
-                return bool(
-                    message.content.strip()
-                    or any(
-                        chunk.strip()
-                        for chunk in self._stream_chunks_by_message.get(message.id, ())
-                    )
-                    # TASK-34100.5.2.1: only displayable reasoning is output.
-                    # A proprietary block is content-free (no ``text``), so
-                    # reading it here crashed the status sync mid-stream.
-                    or any(
-                        isinstance(block, DisplayableThinkingBlock)
-                        and block.text.strip()
-                        for block in getattr(message.thinking, "blocks", ())
-                    )
+                    return ""
+                if message.content.strip() or any(
+                    chunk.strip()
+                    for chunk in self._stream_chunks_by_message.get(message.id, ())
+                ):
+                    return "writing"
+                # TASK-34100.5.2.1: only displayable reasoning is output.
+                # A proprietary block is content-free (no ``text``), so
+                # reading it here crashed the status sync mid-stream.
+                thought = any(
+                    isinstance(block, DisplayableThinkingBlock)
+                    and block.text.strip()
+                    for block in getattr(message.thinking, "blocks", ())
                 )
-        return False
+                return "thinking" if thought else ""
+        return ""
 
     def read_only_messages_for_session(
         self, session_id: str
@@ -19096,7 +19102,7 @@ class ConsoleChatStore(
         )
         metadata: dict[str, object] = json.loads(pin_metadata) if pin_metadata else {}
         if persisted_settings is not None:
-            serialized_settings = asdict(persisted_settings)
+            serialized_settings = console_settings_v1_values(persisted_settings)
             if session.ephemeral_endpoint_policy is not None:
                 serialized_settings.pop("base_url", None)
             metadata["console_session_settings"] = {
@@ -21753,6 +21759,7 @@ class ConsoleChatStore(
 
     def _bump_settings_revision(self, session_id: str) -> None:
         self._session_or_raise(session_id).settings_revision += 1
+        self.on_session_settings_changed(session_id)  # TASK-47843: warm its window
 
     def get_payload_revision(self, session_or_conversation_id: str) -> int:
         """Return the payload-revision counter for a session or conversation.

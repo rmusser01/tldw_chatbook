@@ -36,6 +36,14 @@ METADATA_SUCCESS_TTL = 60
 # TASK-32923: a 5 s failure TTL re-probed an unreachable or slow endpoint on
 # nearly every send, each costing up to the 1 s timeout before the message left.
 METADATA_FAILURE_TTL = METADATA_SUCCESS_TTL
+#: TASK-47843 review: a server's last reported window outlives that report by
+#: at most this many success TTLs while re-probes fail or report no window.
+STALE_WINDOW_TTLS = 3
+#: Families whose metadata endpoint reports the server's own window, so the
+#: probe needs no model id (llama.cpp and llamafile ``/props``).
+PER_SERVER_WINDOW_FAMILIES = frozenset(
+    {"llama_cpp", "local_llamacpp", "llamafile", "local_llamafile"}
+)
 #: The families whose server reports the loaded model's window to the probe
 #: below. Settings reads it too: it prints no assumed size for them
 #: (TASK-33007, review of #3057, R3 #4).
@@ -124,6 +132,17 @@ async def read_local_reasoning_metadata(
             metadata.get("build_info"), template, metadata.get("model_path")
         )
     caps = metadata.get("chat_template_caps", {})
+    if url.endswith("/props"):
+        from tldw_chatbook.LLM_Management.llamacpp_connection import (
+            context_per_slot_from_props,
+        )
+
+        from .console_provider_support import record_server_reasoning_caps
+
+        record_server_reasoning_caps(
+            url, caps, context_per_slot_from_props(metadata), model=model,
+            router=metadata.get("role") == "router",
+        )
     tools = (
         isinstance(caps, Mapping)
         and caps.get("supports_tool_calls") is True
@@ -173,9 +192,10 @@ class ContextWindowCache:
         self.success_ttl = success_ttl
         self.failure_ttl = failure_ttl
         self._lock = threading.Lock()
-        self._cache: OrderedDict[tuple[str, ...], tuple[float, int | None]] = (
-            OrderedDict()
-        )
+        # (fresh until, window, when the server last reported that window)
+        self._cache: OrderedDict[
+            tuple[str, ...], tuple[float, int | None, float]
+        ] = OrderedDict()
         self._pending: dict[tuple[str, ...], Future] = {}
 
     def needs_refresh(self, target: ContextWindowTarget) -> bool:
@@ -190,26 +210,42 @@ class ContextWindowCache:
         Returns:
             True when no unexpired record exists for ``target`` and a
             background refresh would perform real work; False when the
-            cached record is still fresh.
+            cached record is still fresh, or a probe for it is in flight
+            (another refresh would only join it).
         """
         with self._lock:
             record = self._cache.get(target.key)
+            if target.key in self._pending:
+                return False
             return not (record and record[0] > monotonic())
 
     def cached(self, target: ContextWindowTarget) -> ContextWindowResolution:
         """Read current cached capacity without starting network work.
 
+        TASK-47843: the last window this exact target's server reported stays
+        in effect after its freshness TTL, for ``STALE_WINDOW_TTLS`` TTLs
+        after that report; ``needs_refresh`` still asks for a background
+        re-probe. Dropping it at 60 s planned every later send of a long
+        agent run against the unverified fallback.
+
         Args:
             target: Exact provider, endpoint, model, and credential identity.
 
         Returns:
-            The unexpired server capacity, or the model/API/system fallback
-            when no current serving metadata is available.
+            The last server-reported capacity, or the model/API/system
+            fallback when the server never reported one or last reported it
+            too long ago.
         """
         with self._lock:
-            record = self._cache.get(target.key)
-            value = record[1] if record and record[0] > monotonic() else None
+            value = self._reported(self._cache.get(target.key))
         return resolve_context_window(target.family, target.model, server_tokens=value)
+
+    def _reported(self, record: tuple[float, int | None, float] | None) -> int | None:
+        """The record's window while its last report is recent enough."""
+        if record is None or record[1] is None:
+            return None
+        age = monotonic() - record[2]
+        return record[1] if age <= STALE_WINDOW_TTLS * self.success_ttl else None
 
     async def resolve(
         self, target: ContextWindowTarget, client: httpx.AsyncClient
@@ -234,7 +270,7 @@ class ContextWindowCache:
             if record and record[0] > monotonic():
                 self._cache.move_to_end(key)
                 return resolve_context_window(
-                    target.family, target.model, server_tokens=record[1]
+                    target.family, target.model, server_tokens=self._reported(record)
                 )
             pending = self._pending.get(key)
             leader = pending is None
@@ -271,12 +307,20 @@ class ContextWindowCache:
             stable = False
         finally:
             with self._lock:
+                now = monotonic()
                 ttl = self.success_ttl if stable else self.failure_ttl
-                self._cache[key] = (monotonic() + ttl, value)
+                record = (now + ttl, value, now)
+                # TASK-47843: a re-probe that finds no window (a restarting
+                # server) keeps the window this exact server last reported,
+                # on the clock of that report, never relabelled as fresh.
+                if value is None and (previous := self._cache.get(key)):
+                    record = (now + ttl, previous[1], previous[2])
+                self._cache[key] = record
                 self._cache.move_to_end(key)
                 while len(self._cache) > self.max_entries:
                     self._cache.popitem(last=False)
                 self._pending.pop(key, None)
+                value = self._reported(record)
                 pending.set_result(value)
         return resolve_context_window(target.family, target.model, server_tokens=value)
 
@@ -304,9 +348,11 @@ class ContextWindowCache:
     async def _fetch_capacity(
         self, target: ContextWindowTarget, client: httpx.AsyncClient
     ) -> int | None:
-        if not target.model or not target.endpoint:
-            return None
         family = target.family
+        if not target.endpoint or not (
+            target.model or family in PER_SERVER_WINDOW_FAMILIES
+        ):
+            return None
         if family not in SERVER_REPORTED_WINDOW_FAMILIES:
             return None
         endpoint = resolve_provider_endpoint(
@@ -315,7 +361,7 @@ class ContextWindowCache:
         if endpoint.errors or not endpoint.models_url:
             return None
         root = endpoint.models_url.removesuffix("/v1/models")
-        if family in {"llama_cpp", "local_llamacpp", "llamafile", "local_llamafile"}:
+        if family in PER_SERVER_WINDOW_FAMILIES:
             url = root + "/props"
         elif family in {"ollama", "local_ollama"}:
             url = root + "/api/ps"
@@ -333,7 +379,7 @@ class ContextWindowCache:
         # llama.cpp router reads the selected model from this query; metadata
         # inspection must not load a model as a side effect.
         params = (
-            {"model": target.model, "autoload": "false"}
+            {**({"model": target.model} if target.model else {}), "autoload": "false"}
             if url.endswith("/props")
             else None
         )
@@ -371,7 +417,14 @@ class ContextWindowCache:
                 context_per_slot_from_props,
             )
 
-            return context_per_slot_from_props(payload)
+            from .console_provider_support import record_server_reasoning_caps
+
+            window = context_per_slot_from_props(payload)
+            record_server_reasoning_caps(
+                url, payload.get("chat_template_caps"), window, model=target.model,
+                router=payload.get("role") == "router",
+            )
+            return window
         records = payload.get("models" if url.endswith("/api/ps") else "data", [])
         if not isinstance(records, list):
             return None

@@ -100,8 +100,10 @@ from tldw_chatbook.Chat.console_turn_grouping import (
     ConsoleTranscriptUnit,
     build_transcript_unit_spans,
     group_console_transcript_messages,
+    live_thinking_view,
     ordered_assistant_activities,
     project_thinking_activities,
+    thinking_is_long,
 )
 from tldw_chatbook.Provider_Contract.thinking_blocks import (
     DisplayableThinkingBlock,
@@ -4289,16 +4291,17 @@ class ConsoleTranscript(VerticalScroll):
             ):
                 thinking_refs[ref.activity_id] = ref
                 is_live = ref.block_id == live_block_id
+                is_long = thinking_is_long(turn.assistant, ref.block_id)  # TASK-47855
                 if (
                     is_live
                     and ref.activity_id not in previous_thinking_refs
                     and not session_changed
+                    and not is_long
                 ):
                     self._expanded_tool_output_ids.add(ref.activity_id)
                     self._pending_thinking_auto_collapse.add(ref.activity_id)
-                elif (
-                    not is_live
-                    and ref.activity_id in self._pending_thinking_auto_collapse
+                elif ref.activity_id in self._pending_thinking_auto_collapse and (
+                    not is_live or is_long
                 ):
                     if ref.activity_id not in self._manual_thinking_disclosures:
                         self._expanded_tool_output_ids.discard(ref.activity_id)
@@ -7539,7 +7542,7 @@ class ConsoleTranscript(VerticalScroll):
             detail_widgets = (
                 (
                     Static(
-                        Content(detail),
+                        Content(live_thinking_view(detail, activity.status)),
                         id=f"console-thinking-detail-{message_dom_token(activity_id)}",
                         classes="console-thinking-detail",
                         markup=False,
@@ -7557,7 +7560,9 @@ class ConsoleTranscript(VerticalScroll):
                 detail_available=detail is not None,
                 action_signature=(),
                 detail_signature=(
-                    (("thinking-detail", activity_id, detail),) if expanded else ()
+                    (("thinking-detail", activity_id, detail, activity.status),)
+                    if expanded
+                    else ()
                 ),
             )
         presentation = activity.activity_presentation or ConsoleActivityPresentation(
