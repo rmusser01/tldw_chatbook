@@ -1166,7 +1166,7 @@ FOLLOWED = {
         "it", "gone", "on", ("notes", ""), ("notes", "new", 7, False),
     ),
     "no role, not replaced": (
-        "it", "here", "on", ("notes", ""), ("notes", "", 7, False),
+        "it", "here, no role", "on", ("notes", ""), ("notes", "", 7, False),
     ),
     "no focus yet": ("it", None, "on", ("notes", ""), ("notes", "", 7, False)),
     # Nor here: a newer request's restore just gave focus to its successor.
@@ -1174,7 +1174,8 @@ FOLLOWED = {
         "its old self", "here", "on", ("notes", "old"), ("notes", "old", 7, False),
     ),
     "its successor, no role": (
-        "its old self", "here", "on", ("notes", ""), ("notes", BY_ID, 7, False),
+        "its old self, no role", "here, no role", "on",
+        ("notes", ""), ("notes", BY_ID, 7, False),
     ),
     # Moved, and the old scroll offset may hide the control.
     "moved": ("another", "gone", "on", ("notes", "old"), ("notes", "new", 7, True)),
@@ -1217,7 +1218,8 @@ async def test_the_identity_a_notes_repaint_restores(
         return SimpleNamespace(id=id, role=role, is_attached=attached, note_id=None)
 
     scrolled, later = [], []
-    control = place and widget("" if "no role" in place else "new", place == "here")
+    here = bool(place) and place.startswith("here")
+    control = place and widget("" if "no role" in place else "new", here)
     successor = SimpleNamespace(
         focusable=target != "off", scroll_visible=lambda **how: scrolled.append(how)
     )
@@ -1225,10 +1227,11 @@ async def test_the_identity_a_notes_repaint_restores(
         focus_place={
             "it": control,
             "its old self": widget("new"),
+            "its old self, no role": widget(""),
             "another": widget("old"),
             "another, no role": widget("", id="other"),
         }[asked_on],
-        focused=control if place == "here" else None,
+        focused=control if here else None,
         _library_notes_semantic_role=lambda widget: getattr(widget, "role", ""),
         _library_notes_role_target=lambda identity: successor,
         call_after_refresh=lambda call, *args, **how: call(*args, **how),
