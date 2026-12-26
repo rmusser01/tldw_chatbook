@@ -563,7 +563,8 @@ async def test_quitting_waits_for_a_read_and_a_replaced_read_to_end(tmp_path, re
             drain_console_view_workers(capture_console_view_workers(console.pilot.app))
         )
         try:
-            for number, gate in enumerate(gates, 1):
+            # Newest first: waiting only for it would let quit go on under read 1.
+            for number, gate in reversed(list(enumerate(gates, 1))):
                 await asyncio.wait({drain}, timeout=0.2)
                 assert not drain.done(), f"quit went on during read {number}"
                 gate.set()
