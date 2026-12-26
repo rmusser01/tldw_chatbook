@@ -19,6 +19,9 @@ from tldw_chatbook.Chat.console_session_settings import (
 from tldw_chatbook.Widgets.Console.console_bounded_section import (
     ConsoleBoundedSection,
 )
+from tldw_chatbook.Widgets.Console.console_inspector_section import (
+    set_display_under_console_rail,
+)
 from tldw_chatbook.Widgets.recompose_capture_guard import RecomposeCaptureGuard
 
 CONSOLE_SETTINGS_BUTTON_HORIZONTAL_PADDING = 2
@@ -343,7 +346,7 @@ class ConsoleSettingsSummary(RecomposeCaptureGuard, Vertical):
                 row = self.query_one(f"#{widget_id}", Static)
                 if type(row.content) is not str or row.content != value:
                     row.update(value, layout=False)
-                row.display = bool(value)
+                set_display_under_console_rail(row, bool(value))
             button = self.query_one("#console-settings-open", Button)
         except NoMatches:
             self.refresh(recompose=True)
