@@ -1066,8 +1066,9 @@ expose them. Pure metadata reads do not adopt provisional presentation custody. 
 failure removes only that exact unpublished row. Presentation callers carry an
 opaque cleanup proof through their final visibility/focus commit. Each one that
 joins the same provisional row holds its own claim: cancelling or failing one
-releases only that claim, and the row is rolled back when the last claim goes. A
-successful remote or other opener publishes/adopts the owner and revokes cleanup.
+releases only that claim, and the row is rolled back when the last claim goes and
+no opener is still waiting for it. A successful remote or other opener
+publishes/adopts the owner and revokes cleanup.
 Runtime shutdown drains the physical read and existing native teardown before
 returning cancellation. Detached task/future failures are consumed.
 
