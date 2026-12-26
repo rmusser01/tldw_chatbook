@@ -83,6 +83,7 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
         TTSVoiceBundleReview,
     )
 from tldw_chatbook.Utils.input_validation import validate_text_input
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeMountMixin
 
 PROFILE_PAGE_SIZE = 50
 PROFILE_SEARCH_DEBOUNCE_SECONDS = 0.25
@@ -1740,7 +1741,7 @@ def _profile_library_action(function):
     return counted
 
 
-class STTSProfileLibrary(Widget):
+class STTSProfileLibrary(PruneSafeMountMixin, Widget):
     """Bounded profile list whose repository rows precede capability status."""
 
     DEFAULT_CSS = """

@@ -26,7 +26,6 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical
 from textual.css.query import NoMatches
-from textual.events import Event, Mount
 from textual.message import Message
 from textual.widget import Widget
 from textual.widgets import Button, Input, Select, Static
@@ -64,7 +63,7 @@ from tldw_chatbook.UI.Lab_Modules.lab_speech_status import (
 from tldw_chatbook.UI.Wizards.first_run_voice_step_state import synthesize_wav_sample
 from tldw_chatbook.Utils.input_validation import escape_markup
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
-from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeMountMixin, PruneSafeSelect
 
 from . import voice_mixer_model as model
 
@@ -129,7 +128,7 @@ def _label(text: str) -> Static:
     return Static(text, classes="speech-setting-label", markup=False)
 
 
-class VoiceMixerPane(Vertical):
+class VoiceMixerPane(PruneSafeMountMixin, Vertical):
     """Mix up to five Kokoro voices, preview the mix, and save or use it."""
 
     def __init__(self, **kwargs: Any) -> None:
@@ -221,19 +220,6 @@ class VoiceMixerPane(Vertical):
             _button("Delete", "voice-mixer-mine-delete", "Remove this mix from the voice lists"),
             classes="speech-setting-row voice-mixer-library",
         )
-
-    async def on_event(self, event: Event) -> None:
-        """Drop the Mount of a pane going away before it composed (TASK-48547).
-
-        Textual mounts no children into a pruning widget, or into any widget
-        once the app is exiting, but still sends it Mount, and ``on_mount``
-        queries those children.
-        """
-        if isinstance(event, Mount) and (
-            self._pruning or self._closing or self.app._exit
-        ):
-            return
-        await super().on_event(event)
 
     async def on_mount(self) -> None:
         self._reload_store()

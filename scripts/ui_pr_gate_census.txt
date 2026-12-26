@@ -4868,6 +4868,8 @@ Tests/UI/test_kokoro_mix_pickers.py
 # draft model. 148 tests, none private-profile, 25 s serially at load ~70.
 Tests/UI/test_voice_mixer_model.py
 Tests/UI/test_voice_mixer_pane.py
+# TASK-48551: every Speech pane survives going away mid-mount (16 tests, 21 s).
+Tests/UI/test_speech_pane_mount_exit.py
 # TASK-45821 (Kokoro voice mixer, task 8): the Speech rail row, the Voice
 # tools button and the playground's Kokoro-only "Mix a voice" link open the
 # mixer with no Back, and its Use selects the mix in a Kokoro playground.

@@ -35,6 +35,7 @@ from ..config import (
 from ..Audio.dictation_service_lazy import LazyLiveDictationService, DictationState
 from ..Event_Handlers.Audio_Events import VoiceCommandEvent
 from ..Widgets.audio_troubleshooting_dialog import AudioTroubleshootingDialog
+from ..Utils.prune_safe_select import PruneSafeMountMixin
 
 
 # task-15470: `_persist_settings` used to write straight to config.toml --
@@ -63,7 +64,7 @@ class _DictationActionButton(Button):
     BINDINGS = [Binding("space", "press", "Press button", show=False)]
 
 
-class ImprovedDictationWindow(Widget):
+class ImprovedDictationWindow(PruneSafeMountMixin, Widget):
     """
     Improved dictation interface with:
     - Privacy-first settings
@@ -228,6 +229,14 @@ class ImprovedDictationWindow(Widget):
         self._settings_save_timer = None
         self._settings_dirty = False
         self._settings_persist_worker = None
+        # Textual posts `Changed` when a Switch or Input is created with a
+        # value, and every one of those handlers persists settings -- so
+        # merely opening this view wrote a [dictation] section, privacy
+        # included, that the user never asked for. The flag is cleared after
+        # the first refresh, by which point the mount-time events have been
+        # delivered; anything after that is a real edit. Set here, not in
+        # `on_mount`, which a pane removed mid-mount never runs (TASK-48551).
+        self._settings_are_mounting = True
 
         # Start time tracking
         self._start_time = None
@@ -396,13 +405,6 @@ class ImprovedDictationWindow(Widget):
 
     def on_mount(self):
         """Initialize on mount."""
-        # Textual posts `Changed` when a Switch or Input is created with a
-        # value, and every one of those handlers persists settings -- so
-        # merely opening this view wrote a [dictation] section, privacy
-        # included, that the user never asked for. The flag is cleared after
-        # the first refresh, by which point the mount-time events have been
-        # delivered; anything after that is a real edit.
-        self._settings_are_mounting = True
         self.call_after_refresh(self._finish_mounting)
 
         # Update UI based on settings

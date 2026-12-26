@@ -1730,7 +1730,8 @@ MINIMUM_FILES = 3473
 # app beside another holder of the Console lease); 3473 + 1.
 # TASK-34100.16.1.3 (g12): register Tests/UI/test_backup_restore_reviewed_credentials.py,
 # Review restore's Replace credential list; 3474 + 1.
-MINIMUM_FILES = 3475
+# TASK-48551 (PR #4386): append Tests/UI/test_speech_pane_mount_exit.py; 3475 + 1.
+MINIMUM_FILES = 3476
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.
