@@ -1726,6 +1726,9 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# TASK-48530 appends 1 whole file: a second window on one profile (the real
+# app beside another holder of the Console lease); 3473 + 1.
+MINIMUM_FILES = 3474
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

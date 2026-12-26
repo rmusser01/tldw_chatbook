@@ -430,6 +430,22 @@ ChunkingLabScreen.-narrow ResultsRegion { height: 20; min-height: 20; }
 ChunkingLabScreen.-narrow #result-tables { height: 7; min-height: 7; }
 ChunkingLabScreen.-narrow #chunk-inspector { height: 5; min-height: 5; }
 
+/* ===== WIDGET: ConsoleUnavailableScreen (UI/Screens/console_unavailable_screen.py) ===== */
+
+ConsoleUnavailableScreen #console-unavailable {
+    height: 1fr;
+    align: center middle;
+}
+ConsoleUnavailableScreen #console-unavailable > Static {
+    width: 70;
+    max-width: 100%;
+    height: auto;
+    margin-bottom: 1;
+}
+ConsoleUnavailableScreen #console-unavailable-title {
+    text-style: bold;
+}
+
 /* ===== WIDGET: LabModeStrip (UI/Screens/lab_mode_strip.py) ===== */
 
 LabModeStrip {

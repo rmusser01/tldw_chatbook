@@ -554,9 +554,9 @@ class QuickActionsProvider(Provider):
         """Execute the specified quick action."""
         try:
             if action_id == "new_chat":
-                _navigate_via_screen(
-                    self.app, TAB_CHAT, "Opened Console for a new conversation"
-                )
+                from .UI.Screens.console_unavailable_screen import open_console_for_new_chat
+
+                open_console_for_new_chat(self.app)
             elif action_id == "new_character":
                 _navigate_via_screen(
                     self.app,

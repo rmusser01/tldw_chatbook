@@ -48,6 +48,9 @@ def test_warns_when_not_acquired():
     assert kwargs.get("title") == "Profile already open"
     message = _args[0] if _args else kwargs.get("message", "")
     assert "pid 4242" in message
+    # TASK-48530: Console is exclusive, so the toast must not promise it.
+    assert "Only one window at a time can use Console" in message
+    assert "Everything keeps working" not in message
 
 
 def test_warns_without_pid_detail_when_holder_pid_unknown():

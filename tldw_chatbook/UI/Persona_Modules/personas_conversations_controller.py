@@ -1237,6 +1237,7 @@ class PersonasConversationsController:
             ConsoleActivationResultKind.DATA_PROFILE_CHANGED: "The active Data Profile changed.",
             ConsoleActivationResultKind.CHARACTER_UNAVAILABLE: "The saved character is unavailable.",
             ConsoleActivationResultKind.NOT_FOUND: "Conversation is no longer available.",
+            ConsoleActivationResultKind.CONSOLE_UNAVAILABLE: "Console can't open in this window. The Console tab says why.",
         }.get(result.kind, "The conversation could not be opened. Retry.")
         self.screen._notify(copy, "warning")
 
