@@ -15308,6 +15308,27 @@ class ConsoleChatStore(
         self._bump_message_speech_revision(message.id)
         return self._snapshot(message)
 
+    def start_stream_content(self, message_id: str, text: str) -> None:
+        """Make ``text`` (a response prefill) the whole of a reply about to stream.
+
+        A send held before the provider runs again on the same row, which still
+        shows the prefill its first run wrote, so this replaces, never appends.
+
+        Args:
+            message_id: Native Console message ID of the reply.
+            text: Text the reply starts with.
+
+        Raises:
+            KeyError: If the message is unknown.
+            ValueError: If the message cannot receive stream chunks.
+        """
+        message = self._message_or_raise(message_id)
+        self._reject_quarantined_generation_mutation(message)
+        if message.status != "stopped":  # both calls below leave that row as is
+            self._validate_can_stream(message)
+        self.reset_stream_content(message_id)
+        self.append_stream_chunk(message_id, text)
+
     def set_message_usage(
         self, message_id: str, usage: ProviderUsage
     ) -> ConsoleChatMessage:
