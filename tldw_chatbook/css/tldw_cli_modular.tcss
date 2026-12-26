@@ -14363,8 +14363,7 @@ SplashScreen, .splash-screen {
 }
 
 #splash-progress, .splash-progress {
-    width: $ds-percent-80;
-    max-width: $ds-splash-progress-cap;
+    width: $ds-width-full;
     height: $ds-size-1;
     margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-0;
     align: center middle;

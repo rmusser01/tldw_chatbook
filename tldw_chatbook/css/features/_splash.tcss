@@ -1,7 +1,6 @@
 /* Splash Screen Styles */
 /* ADR-161 §3.10 in-place literal migration (2026-09-13): every dimension
-   value below is a $ds token (space/size/percent scales + named
-   \$ds-splash-progress-cap), transcribed value-identically from the raw
+   value below is a $ds token (space/size/percent scales), transcribed value-identically from the raw
    literals; comments stay load-bearing. */
 
 
@@ -74,8 +73,7 @@ SplashScreen, .splash-screen {
 
 /* Progress bar styling */
 #splash-progress, .splash-progress {
-    width: $ds-percent-80;
-    max-width: $ds-splash-progress-cap;
+    width: $ds-width-full;
     height: $ds-size-1;
     margin: $ds-space-0 $ds-space-0 $ds-space-0 $ds-space-0;
     align: center middle;

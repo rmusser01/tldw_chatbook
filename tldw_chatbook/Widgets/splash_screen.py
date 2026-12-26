@@ -571,7 +571,10 @@ class SplashScreen(Container):
         # Try to get app size
         if hasattr(self, "app") and self.app:
             width = self.app.size.width
+            # Effects ask before the first layout: leave out the rows the
+            # stylesheet gives the bar, its text (and margin) and the hint.
             height = self.app.size.height
+            height -= 3 * self.show_progress + self.skip_on_keypress
             if width > 0 and height > 0:
                 return width, height
 
@@ -589,10 +592,9 @@ class SplashScreen(Container):
         during startup, the one moment the app is already contended.
 
         Skipping layout is sound because ``#splash-display`` cannot be sized
-        by its content: both stylesheets that select it pin it to
-        ``width: 100%; height: 100%`` (``css/features/_splash.tcss`` and
-        ``css/components/_settings_splash_theme.tcss``), so its box is
-        entirely container-driven. ``Tests/UI/test_timer_path_layout_cost.py``
+        by its content: both stylesheets that select it size it from its
+        container (``height: 1fr`` in ``css/features/_splash.tcss``, 100% in
+        ``css/components/_settings_splash_theme.tcss``). ``Tests/UI/test_timer_path_layout_cost.py``
         pins that as a geometry-equivalence A/B rather than by inspection.
         """
         # Skip while the screen/tab is inactive so hidden tabs burn no CPU.

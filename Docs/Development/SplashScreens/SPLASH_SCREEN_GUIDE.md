@@ -293,8 +293,8 @@ SplashScreen, .splash-screen {
 }
 
 /* Progress elements */
-#splash-progress-bar {
-    width: 60;
+#splash-progress {
+    width: 100%;
     align: center middle;
 }
 ```
