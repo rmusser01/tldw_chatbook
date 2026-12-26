@@ -450,6 +450,94 @@ def test_decrypt_failure_publish_reports_committed_write_and_recovers(tmp_path, 
     assert config_module._CONFIG_CACHE is not None
 
 
+# --- TASK-50917: the running config stays readable while it is replaced
+
+
+_WRITES_AND_RELOADS = {
+    "save": lambda: config_module.save_setting_to_cli_config("probe", "value", "new"),
+    "save_without_a_change": lambda: (
+        config_module.apply_literal_settings_transaction_to_cli_config(
+            lambda _snapshot: config_module.LiteralSettingsMutation({}, {})
+        )
+    ),
+    "one_added_line": lambda: config_module.insert_absent_cli_config_bool(
+        "probe", "added", True
+    ),
+    "refresh": lambda: config_module.refresh_runtime_config_from_cli_config(),
+    "forced_reload": lambda: config_module.load_settings(force_reload=True),
+}
+
+
+@pytest.mark.parametrize("route", _WRITES_AND_RELOADS)
+def test_no_write_or_reload_empties_the_running_config(route):
+    """`_CONFIG_CACHE` is read without the lock, and empty means "no profile" there.
+
+    The voice store was refused in that moment, so a reply was not read aloud.
+    Every config.py line the route runs is watched: a gap of any length counts.
+    Only a change of the encryption password still empties it, on purpose.
+    """
+    assert config_module.save_setting_to_cli_config("probe", "value", "old")
+    before = config_module._CONFIG_CACHE
+    empty = []
+
+    def watch(frame, event, arg):
+        if frame.f_globals is not vars(config_module):
+            return None
+        if None in (config_module._CONFIG_CACHE, config_module._CONFIG_CACHE_SOURCE):
+            empty.append(f"{frame.f_code.co_name}:{frame.f_lineno}")
+        return watch
+
+    previous_trace = sys.gettrace()
+    sys.settrace(watch)
+    try:
+        _WRITES_AND_RELOADS[route]()
+    finally:
+        sys.settrace(previous_trace)
+
+    assert config_module._CONFIG_CACHE is not before, "nothing was loaded"
+    assert empty == []
+
+
+@pytest.mark.parametrize("fault", ["callback", "publication", "revisioned"])
+def test_a_save_that_loads_nothing_leaves_config_cold(monkeypatch, fault):
+    """Nothing installs the new settings here, so the old ones must go.
+
+    A load that fails halfway puts the old ones back, as the decrypt test above pins.
+    """
+    assert config_module.save_setting_to_cli_config("probe", "value", "old")
+
+    def fail(**_kwargs):
+        raise OSError("test publication fault")
+
+    with monkeypatch.context() as patch:
+        if fault != "callback":
+            patch.setattr(config_module, "_publish_runtime_config_unlocked", fail)
+        if fault == "revisioned":
+            result = config_module.replace_revisioned_settings_section_to_cli_config(
+                "probe", {"value": "new", "revision": 1}, expected_revision=0
+            )
+        else:
+            result = config_module.apply_settings_mutation_to_cli_config(
+                {"probe": {"value": "new"}},
+                after_replace=fail if fault == "callback" else None,
+            )
+
+    assert result.file_replaced and not result.caches_reloaded
+    assert config_module._CONFIG_CACHE is None
+    assert config_module.get_cli_setting("probe", "value") == "new"
+
+
+def test_invalidation_drops_the_running_config_of_another_file(tmp_path):
+    """Kept, its settings could be read under the path of the saved file."""
+    _warm_cache()
+    assert config_module._CONFIG_CACHE is not None
+
+    config_module._invalidate_config_caches(keep_config_of=tmp_path / "another.toml")
+
+    assert config_module._CONFIG_CACHE is None
+    assert config_module._CONFIG_CACHE_SOURCE is None
+
+
 # --- TASK-21235: the bootstrap cache is published under the path it was read from
 
 

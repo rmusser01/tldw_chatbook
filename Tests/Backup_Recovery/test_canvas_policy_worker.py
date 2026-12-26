@@ -92,8 +92,9 @@ watchdog_fired=[];writer_errors=[]
 def writer():
  try:
   with config._config_write_lock(selected):
-   # As a real write between its replace and its republish: reads miss the
-   # cache and wait for this lock. A warm read takes no lock (TASK-32804.1).
+   # As a password change before it republishes: reads miss the cache and wait
+   # for this lock. A warm read takes no lock (TASK-32804.1), and a plain save
+   # keeps the cache warm (TASK-50917).
    config._invalidate_config_caches()
    held.set()
    assert release.wait(20)

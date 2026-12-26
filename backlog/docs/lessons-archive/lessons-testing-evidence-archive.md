@@ -28146,7 +28146,7 @@ are separate pieces of evidence.
 
   TASK-33620.15.1.2.2 recorded the reds on 2026-10-27 without a cause. TASK-45800 traced them to 5e56aac410 on 2026-12-10. With the warm path disabled, the old test passes 15/15 (review C1).
 
-**What to do.** Any test that pins contention on the config lock, or a read refused by a native pause, must drop the config caches first with `config._invalidate_config_caches()`, as a real write does (`_write_raw_cli_config_unlocked`). Otherwise the read is served warm: it takes no lock and meets no pause.
+**What to do.** Any test that pins contention on the config lock, or a read refused by a native pause, must drop the config caches first with `config._invalidate_config_caches()`, as a change of the encryption password does. Otherwise the read is served warm: it takes no lock and meets no pause. Since TASK-50917 that also holds during a plain save, which keeps the old config until the new one is installed: a test of a read during a save must not empty the caches.
 
 Make the setup prove it reached the guarded path. For example, wait on an event set inside `_config_file_lock`, or assert that the pause refused the read. A test that only asserts the outcome passes or fails without ever exercising the path.
 

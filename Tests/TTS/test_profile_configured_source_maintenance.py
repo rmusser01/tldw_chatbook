@@ -125,6 +125,33 @@ async def _configured_app_child(root, change):
             assert (await repo.list_profiles()).value.profiles == ()
             assert await app._ensure_tts_profile_repository() is repo
             return
+        if change == "concurrent_save":
+            # TASK-50917: the save is held after its file is replaced and before
+            # its settings are loaded. The store looks at the config without the
+            # lock, and took an emptied one for a missing profile.
+            replaced, load = threading.Event(), threading.Event()
+
+            def hold_the_reload():
+                replaced.set()
+                assert load.wait(30)
+
+            save = asyncio.create_task(
+                asyncio.to_thread(
+                    config.apply_settings_mutation_to_cli_config,
+                    {"appearance": {"theme": "new-theme"}},
+                    after_replace=hold_the_reload,
+                )
+            )
+            try:
+                assert await asyncio.to_thread(replaced.wait, 30)
+                assert await app._ensure_tts_profile_repository() is repo
+                assert (await repo.list_profiles()).value.profiles == ()
+            finally:
+                load.set()
+            assert (await save).fully_applied
+            assert config.get_cli_setting("appearance", "theme") == "new-theme"
+            assert await app._ensure_tts_profile_repository() is repo
+            return
         if change == "custom":
             from tldw_chatbook.TTS.profile_repository import TTSProfileRepository
 
@@ -223,6 +250,7 @@ async def _configured_app_child(root, change):
         "profile",
         "harmless",
         "cache_replacement",
+        "concurrent_save",
         "custom",
         "copy",
         "subclass_copy",
