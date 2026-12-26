@@ -145,6 +145,26 @@ async def test_the_splash_draws_a_skip_hint_whenever_skip_works(skip: bool) -> N
             assert hints == []
 
 
+@pytest.mark.parametrize("size", [(100, 30), (60, 16)])
+@pytest.mark.asyncio
+async def test_the_progress_bar_and_its_text_are_drawn(size: tuple[int, int]) -> None:
+    """They were laid out, but under the skip hint and below the screen."""
+    splash = SplashScreen(
+        card_name="default", duration=30, skip_on_keypress=True, show_progress=True
+    )
+    async with _SplashHost(splash).run_test(size=size) as pilot:
+        await pilot.pause()
+        splash.update_progress(0.5, "Loading user interface...")
+        await pilot.pause()
+        rows = [
+            "".join(segment.text for segment in strip)
+            for strip in pilot.app.screen._compositor.render_strips()
+        ]
+        (bar_row,) = [y for y, row in enumerate(rows) if "%" in row]
+        assert "Loading user interface..." in rows[bar_row + 1]
+        assert "Press any key to skip" in rows[-1]
+
+
 # -- AC#16: reduce motion from the environment ---------------------------------
 
 

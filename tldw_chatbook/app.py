@@ -3401,15 +3401,6 @@ class TldwCli(
             exit_on_error=False,
         )
 
-        # Update splash screen progress only if splash screen is active
-        if self.splash_screen_active and self._splash_screen_widget:
-            try:
-                self._splash_screen_widget.update_progress(0.3, "Setting up logging...")
-            except Exception as e:
-                self.loguru_logger.warning(
-                    f"Failed to update splash screen progress: {e}"
-                )
-
         # The Logs window is now created as a real window during compose,
         # so the RichLog widget should be available for logging setup
 
@@ -3521,7 +3512,9 @@ class TldwCli(
 
             splashscreen_message_selection = random.choice(splashscreen_messages)
 
-            # Update splash screen progress only if splash screen is active
+            # The first progress the splash draws: this method is synchronous, so
+            # an earlier call would be replaced before the first paint. The
+            # warm-up scheduled below reports the rest.
             if self.splash_screen_active and self._splash_screen_widget:
                 try:
                     self._splash_screen_widget.update_progress(
@@ -4374,17 +4367,6 @@ class TldwCli(
             "App _post_mount_setup: Binding Select widgets and populating dynamic content..."
         )
 
-        # Update splash screen progress (defensive check - shouldn't happen if splash was shown)
-        if self.splash_screen_active and self._splash_screen_widget:
-            try:
-                self._splash_screen_widget.update_progress(
-                    0.7, "Configuring providers..."
-                )
-            except Exception as e:
-                self.loguru_logger.warning(
-                    f"Failed to update splash screen progress: {e}"
-                )
-
         phase_start = time.perf_counter()
         # LLM help texts are populated when the LLM tab is shown
         log_histogram(
@@ -4444,15 +4426,6 @@ class TldwCli(
 
         # Log final resource usage
         log_resource_usage()
-
-        # Update splash screen progress to completion (defensive check)
-        if self.splash_screen_active and self._splash_screen_widget:
-            try:
-                self._splash_screen_widget.update_progress(1.0, "Ready!")
-            except Exception as e:
-                self.loguru_logger.warning(
-                    f"Failed to update splash screen progress: {e}"
-                )
 
         # Footer status population is scheduled after readiness so DB-size
         # polling cannot hold the first interactive frame.
@@ -5451,15 +5424,25 @@ class TldwCli(
         route = self._initial_screen_preimport_route()
         if route is None:
             return
+
+        def warm_up() -> None:
+            self._preimport_screens((route,))
+            if route.module_path in sys.modules:  # a failed import is not progress
+                self.call_later(self._complete_splash_progress)
+
         thread = threading.Thread(
-            target=self._preimport_screens,
-            args=((route,),),
+            target=warm_up,
             name="tldw-initial-screen-preimport",
             daemon=True,
         )
         if not self._start_preimport_thread(thread):
             return
         self._initial_screen_preimport_thread = thread
+
+    def _complete_splash_progress(self) -> None:
+        """Fill the splash bar: the last work done behind the splash is over."""
+        if self.splash_screen_active and self._splash_screen_widget:
+            self._splash_screen_widget.update_progress(1.0, "User interface loaded")
 
     def _schedule_screen_preimport(self) -> None:
         """Start the background screen-module pre-importer, at most once."""

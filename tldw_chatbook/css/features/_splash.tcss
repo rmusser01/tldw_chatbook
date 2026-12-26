@@ -40,9 +40,11 @@ SplashScreen, .splash-screen {
 }
 
 /* Splash display widget - the actual content display area */
+/* The rest of the height: at 100% the progress rows were laid out under the
+   skip hint and below the screen, so nobody ever saw them. */
 #splash-display, .splash-display {
     width: $ds-width-full;
-    height: $ds-height-full;
+    height: $ds-height-fill;
     content-align: center middle;
     text-align: center;
     align: center middle;
@@ -59,7 +61,7 @@ SplashScreen, .splash-screen {
 }
 
 /* TASK-34100.13: the skip hint, drawn whenever any key skips the splash.
-   Docked: #splash-display takes the full height, so a hint in the flow below
+   Docked: #splash-display took the full height, so a hint in the flow below
    it was laid out off screen (seen live on the first build). */
 #splash-skip-hint, .splash-skip-hint {
     dock: bottom;
@@ -71,7 +73,7 @@ SplashScreen, .splash-screen {
 }
 
 /* Progress bar styling */
-#splash-progress-bar, .splash-progress-bar {
+#splash-progress, .splash-progress {
     width: $ds-percent-80;
     max-width: $ds-splash-progress-cap;
     height: $ds-size-1;
@@ -79,11 +81,11 @@ SplashScreen, .splash-screen {
     align: center middle;
 }
 
-#splash-progress-bar Bar {
+#splash-progress Bar {
     color: $success;
 }
 
-#splash-progress-bar PercentageStatus {
+#splash-progress PercentageStatus {
     text-style: dim;
 }
 
