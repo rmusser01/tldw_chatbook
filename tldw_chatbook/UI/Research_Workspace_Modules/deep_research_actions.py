@@ -28,11 +28,14 @@ from ...Research_Workspace.deep_research_context import (
 from ...Utils.timestamps import utc_now_iso
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
-from ...tldw_api.exceptions import APIConnectionError, APIResponseError
+from ...tldw_api.exceptions import APIConnectionError
 from ...tldw_api.workspace_research_runs import WorkspaceResearchRunsClient
 from ..Navigation.main_navigation import NavigateToScreen
 from ..Navigation.pending_handoff_store import HandoffChannel
-from ..Navigation.research_run_handoffs import research_run_target_current
+from ..Navigation.research_run_handoffs import (
+    research_run_retryable,
+    research_run_target_current,
+)
 from .chat_region import ResearchChatRegion
 from .studio_output_history import history_key
 from .studio_region import ResearchStudioRegion
@@ -351,12 +354,7 @@ async def _show_research_return(screen, store, claim) -> None:
         retry = True
         raise
     except Exception as exc:
-        retry = isinstance(
-            exc, (APIConnectionError, ConnectionError, TimeoutError)
-        ) or (
-            isinstance(exc, APIResponseError)
-            and exc.status_code in {408, 425, 429, 500, 502, 503, 504}
-        )
+        retry = research_run_retryable(exc)
         if (
             store.is_current_claim(claim)
             if capture is None

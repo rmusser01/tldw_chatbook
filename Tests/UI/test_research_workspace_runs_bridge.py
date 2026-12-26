@@ -1,5 +1,7 @@
 """Exercise the real Studio and Runs navigation with a native Local owner."""
 
+import asyncio
+
 import pytest
 from textual.widgets import Button, Input, Static
 
@@ -8,10 +10,13 @@ from Tests.UI.app_factory import swap_app_aliases
 from Tests.UI.library_quit_guard_support import _settings_without_splash, _until
 from Tests.UI.test_research_chat_region import build_research_app, open_chat
 from Tests.UI.test_research_studio_pane import prepare_studio
+from tldw_chatbook.Research_Interop.local_research_engine import LocalResearchEngine
 from tldw_chatbook.Research_Interop.local_research_service import LocalResearchService
 from tldw_chatbook.Research_Interop.research_scope_service import ResearchScopeService
+from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
 from tldw_chatbook.UI.Research_Window import ResearchWindow
 from tldw_chatbook.UI.Screens.research_screen import ResearchScreen
+from tldw_chatbook.UI.Screens.research_workspace_screen import ResearchWorkspaceScreen
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -101,3 +106,80 @@ async def test_deep_research_launch_returns_to_exact_workspace_before_import(
             record = await port.resolve_output(outputs[0])
             assert record["metadata"]["review_status"] == "draft"
             assert record["metadata"]["research_run_ref"]["run_id"] == run_id
+
+
+async def test_a_local_run_survives_leaving_runs_and_quits_resumable(
+    tmp_path, monkeypatch
+):
+    app, _, _ = build_research_app(tmp_path, monkeypatch)
+    owner = LocalResearchService(tmp_path / "research.sqlite")
+    scope = ResearchScopeService(local_service=owner, server_service=None)
+    swap_app_aliases(app, local_research_service=owner, research_scope_service=scope)
+    monkeypatch.setattr(
+        "tldw_chatbook.Tools.web_tool_impls.deep_search_pipeline_params", dict
+    )
+    monkeypatch.setattr(LocalResearchEngine, "_require_pipeline_params", lambda *_: None)
+    owner.create_run(query="Earlier question")
+    entered, next_step = [], asyncio.Event()
+
+    async def phases(engine, run, _ledger, _limits):
+        entered.append(run["id"])
+        engine.service.update_run_progress(
+            run["id"], status="running", progress_message="step one"
+        )
+        await next_step.wait()
+        engine.service.update_run_progress(run["id"], progress_message="step two")
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(LocalResearchEngine, "_execute_phases", phases)
+
+    async def show(pilot, route, screen_type):
+        app.post_message(NavigateToScreen(route))
+        await _until(pilot, lambda: isinstance(app.screen, screen_type), route)
+
+    async def show_runs(pilot):
+        await show(pilot, "research", ResearchScreen)
+        await _until(pilot, lambda: app.screen.query(ResearchWindow), "Runs built")
+        window = app.screen.query_one(ResearchWindow)
+        await _until(pilot, lambda: window.runs, "Runs loaded")
+        return window
+
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(160, 45)) as pilot:
+            await open_chat(app, pilot)
+            window = await show_runs(pilot)
+            run_id = (await window.create_run({"query": "Long question"}))["id"]
+            await _until(
+                pilot,
+                lambda: entered or " error: " in window.status_message,
+                "engine started",
+            )
+            assert entered == [run_id], window.status_message
+
+            await show(pilot, "research_workspace", ResearchWorkspaceScreen)
+            await _until(pilot, lambda: not window.is_attached, "Runs closed")
+            next_step.set()
+            await _until(
+                pilot,
+                lambda: owner.get_run(run_id)["progress_message"] == "step two",
+                "progress while away",
+            )
+
+            window = await show_runs(pilot)
+            detail = window.query_one("#research-run-detail", Static)
+            await _until(
+                pilot, lambda: "step two" in str(detail.render()), "run reattached"
+            )
+            window.query_one("#research-resume-run", Button).press()
+            await _until(
+                pilot,
+                lambda: "already running" in window.status_message,
+                "Resume keeps the live engine",
+            )
+            assert entered == [run_id]
+
+    run = owner.get_run(run_id)
+    assert run["status"] == "running"
+    # Quit gave the lease back, so Resume can claim the run at once.
+    assert owner.claim_run(run_id, worker_id="next-launch", lease_seconds=60)
+    owner.close()

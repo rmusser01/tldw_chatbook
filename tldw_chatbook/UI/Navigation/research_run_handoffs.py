@@ -1,6 +1,7 @@
 """Qualify native Runs navigation against the live Server profile."""
 
 from collections.abc import Mapping
+import sqlite3
 
 from ...app_services import read_server_context_provider
 
@@ -8,6 +9,17 @@ from ...Research_Workspace.contracts import QualifiedWorkspaceRef, WorkspaceData
 from ...Research_Workspace.deep_research_bridge import DeepResearchBridge
 from ...runtime_policy.server_context import ServerContextError
 from ...runtime_policy.server_event_scope import event_principal_id_from_active_context
+from ...tldw_api.exceptions import APIConnectionError, APIResponseError
+
+
+def research_run_retryable(exc: Exception) -> bool:
+    """Whether the same run handoff could succeed on a later visit."""
+    if isinstance(exc, sqlite3.OperationalError):
+        code = getattr(exc, "sqlite_errorcode", 0) & 0xFF
+        return code in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+    if isinstance(exc, APIResponseError):
+        return exc.status_code in {408, 425, 429, 500, 502, 503, 504}
+    return isinstance(exc, (APIConnectionError, ConnectionError, TimeoutError))
 
 
 def active_server_identity(app) -> tuple[str, str] | None:

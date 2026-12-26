@@ -64,6 +64,7 @@ class ResearchScreen(BaseAppScreen):
 
     async def _open_run_handoff(self, store, claim) -> None:
         from ..Navigation.research_run_handoffs import (
+            research_run_retryable,
             research_run_target_current,
             workspace_target_from_run,
         )
@@ -96,8 +97,11 @@ class ResearchScreen(BaseAppScreen):
             if not current() or revision != window._selection_revision:
                 return
             if workspace_target_from_run(app, run) != target:
+                store.acknowledge_current(claim)
                 self.notify(
-                    "This run belongs to a different workspace launch.",
+                    "This run is no longer available."
+                    if run is None
+                    else "This run belongs to a different workspace launch.",
                     severity="warning",
                 )
                 return
@@ -112,6 +116,8 @@ class ResearchScreen(BaseAppScreen):
                     "The selected run could not open. Refresh Runs and retry.",
                     severity="warning",
                 )
+            if not research_run_retryable(exc):
+                store.acknowledge_current(claim)
         finally:
             if store.is_current_claim(claim):
                 store.release(claim)

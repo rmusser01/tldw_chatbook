@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from typing import Any
 
@@ -166,6 +167,9 @@ class ResearchWindow(Vertical):
         self.runs: list[Any] = []
         self.selected_run: Any | None = None
         self._selection_revision = 0
+        self._load_lock = asyncio.Lock()
+        self._load_revision = 0
+        self._loading_source: str | None = None
         self.current_bundle: dict[str, Any] | None = None
         self.current_artifact: Any | None = None
         self.event_log_entries: list[str] = []
@@ -245,7 +249,9 @@ class ResearchWindow(Vertical):
         with Horizontal(id="research-body"):
             yield ListView(id="research-run-list")
             with Vertical(id="research-detail-panel"):
-                yield Static("No research run selected.", id="research-run-detail")
+                yield Static(
+                    "No research run selected.", id="research-run-detail", markup=False
+                )
                 with Horizontal(id="research-run-actions"):
                     yield Button("Resume", id="research-resume-run")
                     yield Button("Pause", id="research-pause-run")
@@ -271,7 +277,9 @@ class ResearchWindow(Vertical):
                         id="research-followup-input",
                     )
                     yield Button("Ask Follow-up", id="research-followup-ask")
-                yield Static("No follow-up yet.", id="research-followup-answer")
+                yield Static(
+                    "No follow-up yet.", id="research-followup-answer", markup=False
+                )
                 # Run queries, reports and claim lines are runtime text: a
                 # `[word]` would vanish as a style tag and an unmatched `[/x]`
                 # would raise inside update() (TASK-37330, CLAUDE.md markup rule).
@@ -282,7 +290,9 @@ class ResearchWindow(Vertical):
                     "No artifact loaded.", id="research-artifact-detail", markup=False
                 )
                 yield Static(
-                    "No research events captured yet.", id="research-event-log"
+                    "No research events captured yet.",
+                    id="research-event-log",
+                    markup=False,
                 )
 
     def save_state(self) -> dict[str, Any]:
@@ -470,18 +480,47 @@ class ResearchWindow(Vertical):
         return await self.load_runs(self.current_source)
 
     async def load_runs(self, source: str | None = None) -> list[Any]:
+        """Load and paint one source's runs; the newest request wins.
+
+        The initial Select event, a workspace launch and Refresh can all ask at
+        once. Loads take turns, and one overtaken by a newer request paints
+        nothing.
+        """
         selected_source = self._normalize_source(source or self.current_source)
-        self.current_source = selected_source
-        try:
-            self.runs = await self.controller.load_runs(selected_source)
-        except Exception as exc:
-            self.runs = []
-            self._set_status(str(exc))
+        self.current_source = self._loading_source = selected_source
+        self._load_revision += 1
+        revision = self._load_revision
+        async with self._load_lock:
+            if revision != self._load_revision:
+                return self.runs
+            try:
+                runs = await self.controller.load_runs(selected_source)
+                status = f"Loaded {len(runs)} {selected_source} research run(s)."
+            except Exception as exc:
+                runs, status = [], str(exc)
+            if revision != self._load_revision:
+                return self.runs
+            self.runs = runs
+            self._set_status(status)
             await self._refresh_run_list()
-            return []
-        self._set_status(f"Loaded {len(self.runs)} {selected_source} research run(s).")
-        await self._refresh_run_list()
+        self._reattach_running_run()
         return self.runs
+
+    def _engine_running(self, run_id: str) -> bool:
+        """Whether this app already has a live Local engine for ``run_id``."""
+        return self.is_mounted and any(
+            worker.group == f"research-engine-{run_id}" and not worker.is_finished
+            for worker in self.workers
+        )
+
+    def _reattach_running_run(self) -> None:
+        """With nothing selected, show the run this app is still executing."""
+        if self.current_source != "local" or self.selected_run is not None:
+            return
+        for run in self.runs:
+            if self._engine_running(str(self._record_get(run, "id"))):
+                self.select_run(run)
+                return
 
     async def create_run(self, payload: dict[str, Any]) -> Any:
         """Create a run from the payload plus this window's live inputs.
@@ -561,7 +600,12 @@ class ResearchWindow(Vertical):
 
     def _start_local_engine(self, run_id: str) -> None:
         """Start the local research execution engine for ``run_id``
-        (task-16322, ADR-315) in a Textual worker when mounted.
+        (task-16322, ADR-315) in an app-owned Textual worker when mounted.
+
+        The app owns the worker so the run survives leaving this screen; quit
+        cancels it, which releases its lease and leaves the run resumable. A
+        run whose engine is still live keeps that engine: it reads the current
+        control state at its next phase boundary.
 
         A resumed local run re-enters the engine, which restarts the phase
         machine from the top (phase-level resume is out of scope for v1).
@@ -572,6 +616,9 @@ class ResearchWindow(Vertical):
         local_service = getattr(self.app_instance, "local_research_service", None)
         if local_service is None:
             self._set_status("Local research engine unavailable (no local service).")
+            return
+        if self._engine_running(run_id):
+            self._set_status(f"Local research engine is already running {run_id}.")
             return
         # Lazy import keeps the window's module import cheap and lets tests
         # patch LocalResearchEngine on its own module.
@@ -625,10 +672,9 @@ class ResearchWindow(Vertical):
                     self._set_status(f"Local research engine error: {exc}")
 
         if self.is_mounted:
-            self.run_worker(
+            self.app.run_worker(
                 _run_engine(),
                 group=f"research-engine-{run_id}",
-                exclusive=True,
                 description=f"Local research engine: {run_id}",
             )
             self._set_status(f"Local research engine started for {run_id}.")
@@ -776,14 +822,16 @@ class ResearchWindow(Vertical):
         if not self.is_mounted:
             return
         list_view = self.query_one("#research-run-list", ListView)
-        await list_view.clear()
+        items = []
         for run in self.runs:
-            title = self._run_title(run)
             item = ListItem(
-                Static(title), id=f"research-run-{self._record_get(run, 'id')}"
+                Static(self._run_title(run), markup=False),
+                id=f"research-run-{self._record_get(run, 'id')}",
             )
             item.run_record = run
-            await list_view.append(item)
+            items.append(item)
+        await list_view.clear()
+        await list_view.extend(items)
         try:
             self.query_one("#research-status", Static).update(self.status_message)
         except Exception:
@@ -864,10 +912,7 @@ class ResearchWindow(Vertical):
         status = self._record_field(self.selected_run, "status")
         if status in {"completed", "failed", "cancelled"}:
             return
-        if status == "draft" and not any(
-            worker.group == f"research-engine-{self._selected_run_id()}" and not worker.is_finished
-            for worker in self.workers
-        ):
+        if status == "draft" and not self._engine_running(self._selected_run_id()):
             return
         try:
             source = self.current_source
@@ -1006,6 +1051,11 @@ class ResearchWindow(Vertical):
 
     @on(Select.Changed, "#research-source-select")
     async def _on_source_changed(self, event: Select.Changed) -> None:
+        # Skip a choice already replaced, and the chooser's own first event when
+        # a workspace launch has loaded that source: switching again would drop
+        # the run it selected.
+        if event.value != event.select.value or event.value == self._loading_source:
+            return
         await self.switch_source(str(event.value or "local"))
 
     @on(Button.Pressed, "#research-refresh-runs")
