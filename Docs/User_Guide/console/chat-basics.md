@@ -842,6 +842,21 @@ of the next prompt, and **Manage** plus a state-specific action such as
   confirmation. Only the prompt actively opened for editing has its full body
   loaded. Actions that do not apply to the current state are hidden, and a
   disabled action explains why when you hover it.
+- Saving a setting while a reply is running does not stop that reply or the
+  queue. The running reply keeps the model, agent mode and tools it started
+  with. A prompt already queued keeps the model and agent mode it was queued
+  with, and reads the tool gates when it starts. Prompts you send or queue
+  after the save use the new settings, and so does the model choice for a
+  sub-agent the reply starts later. Locking the raw shell and turning off
+  external folder access apply at once, even to a running reply; to stop it
+  from using any other tool, stop the reply with **Ctrl+G**. This does not
+  cover a `! ` command you typed: saving a setting while one runs can block new
+  prompts until you restart the app.
+- Moving where Chatbook keeps its data during an agent reply is different. If
+  you change the user name, a database path, the model cache, the vector store,
+  or the folder for agent files or skill script output, that reply can no longer
+  use its tools, and new and queued prompts are refused until you restart the
+  app.
 - A failed turn pauses the queue and the shelf names it, for example
   `Turn failed: "Summarize the draft"`. **Retry** (or **Retry failed** in
   Manage) runs that turn again and then keeps draining; **Resume next** in

@@ -5514,7 +5514,7 @@ def _install_bootstrap_cache_from_raw(
 
 #: What the app only remembers about its own screens. No running agent, workflow,
 #: command or Undo reads these, so saving one must not end their work (TASK-48853).
-#: Add a path only when that holds for it; every other setting stays a source.
+#: Add a path only when that holds for it; an ordinary turn checks storage instead.
 _VIEW_STATE_PATHS = frozenset(
     {
         ("_first_run",),  # in-memory marker, gone after a new profile's first write
@@ -7357,8 +7357,8 @@ def config_source_identity() -> tuple[int, str]:
     """``current_config_identity`` for work that is already running.
 
     It does not move for a write that changed only ``_VIEW_STATE_PATHS``: an
-    opened rail is no reason to refuse an agent's return (TASK-48853). A
-    memoisation key must use ``current_config_identity`` instead.
+    opened rail is no reason to refuse running work (TASK-48853). An ordinary
+    turn compares storage instead. A memo key needs ``current_config_identity``.
 
     Returns:
         ``(source generation, effective config path)``.
