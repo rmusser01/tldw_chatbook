@@ -4783,6 +4783,9 @@ class LLMScreen(LabScreen):
         view = self._remote_view()
         if view is None or not view.is_mounted:
             return False
+        if view._completed_reference == reference:
+            # Already shown. It may be mid-recompose, and restoring it then would raise.
+            return True
         if not view.restore_install_context(catalog, candidate):
             return False
         view.finish_install(

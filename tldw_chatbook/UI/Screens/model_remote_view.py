@@ -54,6 +54,7 @@ from tldw_chatbook.UI.Screens.model_memory_presenter import (
     build_candidate_memory_presentation,
     build_machine_memory_presentation,
 )
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect
 from tldw_chatbook.Widgets.ModelArtifacts import ModelInstallProgress
 from tldw_chatbook.Widgets.status_line import set_status_line
 
@@ -901,7 +902,9 @@ class RemoteView(Widget):
                 id="remote-variant-filter",
                 disabled=disabled,
             ),
-            Select(
+            # Re-showing a finished install mounts these rows, then recomposes,
+            # which can prune this before it composes.
+            PruneSafeSelect(
                 (
                     ("Source order", "source"),
                     ("Size: smallest first", "size-asc"),
