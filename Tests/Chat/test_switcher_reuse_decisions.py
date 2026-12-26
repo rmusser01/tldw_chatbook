@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
@@ -37,13 +38,20 @@ async def test_reuse_validates_saved_identity_before_selecting_runtime(
         assert target == "native:other"
         return None if missing else {"conversation": {"id": target}, "messages": []}
 
-    async def open_runtime(target, *, resume_if=None):
+    cleanup_owner = object()
+
+    async def open_runtime(target, *, resume_if=None, restore_cleanup_owner=None):
         assert resume_if is None
+        # The reopened row may still be provisional; the claim must follow it.
+        assert restore_cleanup_owner is cleanup_owner
         store.active_session_id = target.removeprefix("native:")
         return True
 
     owner = SimpleNamespace(
         app_instance=SimpleNamespace(notify=Mock()),
+        _screen=SimpleNamespace(
+            _session=SimpleNamespace(conversation_activation_window=nullcontext)
+        ),
         _begin_manual_read_visit=None,
         _ensure_console_chat_store=lambda: store,
         _capture_console_draft_switch_snapshot=lambda: None,
@@ -52,7 +60,10 @@ async def test_reuse_validates_saved_identity_before_selecting_runtime(
     )
     monkeypatch.setattr(workspace, "load_console_conversation_tree", load)
     result = await workspace.ConsoleWorkspaceController._resume_console_workspace_conversation(
-        owner, "native:other", reuse_existing=True
+        owner,
+        "native:other",
+        reuse_existing=True,
+        restore_cleanup_owner=cleanup_owner,
     )
     assert result is (not missing)
     assert store.active_session_id == (active if missing else expected)

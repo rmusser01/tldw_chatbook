@@ -267,6 +267,11 @@ class BuddyConversationCoordinator:
             self.notices[binding] = ""
             self.controller._interrupt_host.retain_decision_target(restored.id)
         except Exception:  # noqa: BLE001 - retain a bounded unavailable state
+            self.notices[binding] = (
+                "This saved conversation could not be loaded. Open Console to retry."
+            )
+        finally:
+            # Refused once published; cancellation must release the claim too.
             if restored is not None:
                 store.rollback_restored_session(
                     restored.id,
@@ -274,10 +279,6 @@ class BuddyConversationCoordinator:
                     prior_active_session_id=store.active_session_id,
                     cleanup_owner=cleanup_owner,
                 )
-            self.notices[binding] = (
-                "This saved conversation could not be loaded. Open Console to retry."
-            )
-        finally:
             self.restoring.discard(target)
 
     def decision_payloads(self, binding: BuddyBinding) -> dict[str, dict[str, Any]]:
