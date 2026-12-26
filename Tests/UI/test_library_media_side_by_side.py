@@ -13,6 +13,7 @@ from textual.widgets import Button, Static
 pytestmark = pytest.mark.bootstrap_profile
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     DoubleShrinkLibraryMediaScopeService,
@@ -1019,6 +1020,7 @@ async def test_trash_view_stays_single_column_at_wide_width() -> None:
 
     async with host.run_test(size=WIDE_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open").press()
         await _wait_for_selector(screen, pilot, "#library-media-trash-title")
 
@@ -1048,6 +1050,7 @@ async def test_media_trash_collapse_choices_survive_filter_and_page_refresh() ->
 
     async with host.run_test(size=(160, 50)) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-trash-row-0")
         controller = screen._library_media_trash_browse_controller
@@ -1138,6 +1141,7 @@ async def test_media_trash_compact_pane_priority_survives_page_and_filter_refres
 
     async with host.run_test(size=(80, 24)) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         await _wait_for_condition(
             pilot,
             lambda: (
@@ -1156,7 +1160,7 @@ async def test_media_trash_compact_pane_priority_survives_page_and_filter_refres
                 lambda: screen._media_state.reader_layout.items_open,
                 message="Compact Items pane never opened.",
             )
-        await pilot.pause()
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")

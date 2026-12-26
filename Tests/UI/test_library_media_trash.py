@@ -618,6 +618,58 @@ async def _wait_for_first_media_page(screen, pilot) -> None:
     )
 
 
+def _trash_canvas_repainted(screen) -> bool:
+    """Whether the Trash canvas has no repaint queued, running or owed a callback.
+
+    Each Trash state change rebuilds its controls. Until then a query can find
+    nothing or a control about to be removed, and focus rests on a pane grip.
+    """
+    canvas = screen.query_one("#library-media-trash-canvas", LibraryMediaTrashCanvas)
+    return not (
+        canvas.has_pending_recompose_callback
+        or canvas._pruning
+        or canvas._recompose_required
+        or canvas.recompose_in_flight
+    )
+
+
+async def _wait_for_trash_status(screen, pilot, expected: str) -> None:
+    """Wait until the rebuilt Trash canvas shows ``expected`` as its status."""
+    from Tests.UI.test_library_shell import _wait_for_condition
+
+    def shown() -> list[str]:
+        return [
+            str(status.renderable)
+            for status in screen.query("#library-media-trash-status").results(Static)
+        ]
+
+    await _wait_for_condition(
+        pilot,
+        lambda: _trash_canvas_repainted(screen) and shown() == [expected],
+        message=lambda: f"Trash status never read {expected!r}: {shown()}.",
+    )
+
+
+async def _wait_for_trash_focus(screen, pilot, identity: str) -> None:
+    """Wait until the rebuilt Trash canvas has focus on ``identity``.
+
+    Focus passes through a pane grip during a rebuild; one that stays there is
+    a failure, and the message says so.
+    """
+    from Tests.UI.test_library_shell import _wait_for_condition
+
+    await _wait_for_condition(
+        pilot,
+        lambda: (
+            _trash_canvas_repainted(screen)
+            and screen.focused is screen.query_one(f"#{identity}")
+        ),
+        message=lambda: (
+            f"Trash focus never reached {identity}: it is on {screen.focused!r}."
+        ),
+    )
+
+
 async def _open_media_trash_with_items(host, pilot, trash_items):
     """Drive the real screen into the Trash view over a seeded trash page."""
     from Tests.UI.test_library_shell import (
@@ -1075,9 +1127,8 @@ async def test_media_trash_filter_retry_page_and_type_use_applied_scope():
         assert controller.state.applied_result.scope == MediaTrashScope()
         assert controller.state.failed_scope is None
         assert screen._media_state.trash_focus_identity == "#library-media-trash-search"
-        assert (
-            screen.query_one("#library-media-trash-status", Static).renderable
-            == "Search is limited to 200 characters."
+        await _wait_for_trash_status(
+            screen, pilot, "Search is limited to 200 characters."
         )
 
         failed_input = Input(id="library-media-trash-search")
@@ -1092,9 +1143,8 @@ async def test_media_trash_filter_retry_page_and_type_use_applied_scope():
         assert controller.state.selected_id == ""
         assert controller.state.applied_result.scope == MediaTrashScope()
         assert controller.state.requested_scope == MediaTrashScope(query="failed")
-        assert (
-            screen.query_one("#library-media-trash-status", Static).renderable
-            == "Filter not applied — showing All Trash · Retry"
+        await _wait_for_trash_status(
+            screen, pilot, "Filter not applied — showing All Trash · Retry"
         )
 
         # Validation remains a Search-owned concern even when a prior
@@ -1107,9 +1157,8 @@ async def test_media_trash_filter_retry_page_and_type_use_applied_scope():
         assert len(feed.calls) == calls_before_failed_bound
         assert controller.state.failed_scope == MediaTrashScope(query="failed")
         assert screen._media_state.trash_focus_identity == "#library-media-trash-search"
-        assert (
-            screen.query_one("#library-media-trash-status", Static).renderable
-            == "Search is limited to 200 characters."
+        await _wait_for_trash_status(
+            screen, pilot, "Search is limited to 200 characters."
         )
 
         retry = Button("Retry", id="library-media-trash-retry")
@@ -1197,8 +1246,7 @@ async def test_media_trash_filter_type_focus_and_escape_use_real_keyboard_inputs
             message="Initial Trash page never applied.",
         )
 
-        await _wait_for_selector(screen, pilot, "#library-media-trash-search")
-        await pilot.pause()
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-row-0")
         search = screen.query_one("#library-media-trash-search", Input)
         search.focus()
         await pilot.press("t", "r", "a", "s", "h", "enter")
@@ -1211,7 +1259,7 @@ async def test_media_trash_filter_type_focus_and_escape_use_real_keyboard_inputs
             ),
             message="Submitted Trash query never became applied authority.",
         )
-        assert getattr(screen.focused, "id", None) == "library-media-trash-search"
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-search")
         assert (
             screen.query_one("#library-media-trash-scope", Static).renderable
             == "Query: trash"
@@ -1245,9 +1293,7 @@ async def test_media_trash_filter_type_focus_and_escape_use_real_keyboard_inputs
             ),
             message="Keyboard type choice never became applied authority.",
         )
-        assert getattr(screen.focused, "id", None) == (
-            "library-media-trash-type-filter"
-        )
+        await _wait_for_trash_focus(screen, pilot, "library-media-trash-type-filter")
 
         applied_before_escape = controller.state.applied_result.scope
         requested_before_escape = controller.state.requested_scope
@@ -1280,6 +1326,7 @@ async def test_media_trash_filter_type_focus_and_escape_use_real_keyboard_inputs
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_type_filter_uses_complete_production_facets():
     """The mounted chooser includes facets absent from the visible page."""
     from Tests.UI.app_factory import _build_test_app
@@ -1314,8 +1361,7 @@ async def test_media_trash_type_filter_uses_complete_production_facets():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
-        await pilot.pause()
+        await _wait_for_first_media_page(screen, pilot)
         opener = screen.query_one("#library-media-trash-open", Button)
         opener.focus()
         await pilot.press("enter")
@@ -1349,6 +1395,7 @@ async def test_media_trash_type_filter_uses_complete_production_facets():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
     """A gated page completion yields to a later real keyboard focus choice."""
     from Tests.UI.app_factory import _build_test_app
@@ -1374,7 +1421,7 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
             screen = _active_library_screen(host)
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-media", Button).press()
-            await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+            await _wait_for_first_media_page(screen, pilot)
             screen.query_one("#library-media-trash-open", Button).focus()
             await pilot.press("enter")
             await _wait_for_condition(
@@ -1509,6 +1556,7 @@ async def test_media_trash_render_retry_matches_recoverable_browse_authority():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_filter_draft_survives_background_recompose():
     """A typed, unsubmitted draft survives an unrelated request completion."""
     from Tests.UI.app_factory import _build_test_app
@@ -1519,7 +1567,6 @@ async def test_media_trash_filter_draft_survives_background_recompose():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -1534,7 +1581,7 @@ async def test_media_trash_filter_draft_survives_background_recompose():
             screen = _active_library_screen(host)
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-media", Button).press()
-            await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+            await _wait_for_first_media_page(screen, pilot)
             opener = screen.query_one("#library-media-trash-open", Button)
             opener.focus()
             await pilot.press("enter")
@@ -1593,7 +1640,6 @@ async def test_media_trash_compact_status_folds_after_two_readable_rows():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -1607,7 +1653,7 @@ async def test_media_trash_compact_status_folds_after_two_readable_rows():
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         await _wait_for_condition(
             pilot,
             lambda: (
@@ -1804,6 +1850,7 @@ async def test_media_trash_disabled_browse_controls_name_mutation_interlock():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_confirmation_focus_cancel_escape_and_explicit_commit():
     """Cancel owns initial focus and the opener Enter never commits deletion."""
     from Tests.UI.app_factory import _build_test_app
@@ -1841,7 +1888,7 @@ async def test_media_trash_confirmation_focus_cancel_escape_and_explicit_commit(
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         controller = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -1899,6 +1946,7 @@ async def test_media_trash_confirmation_focus_cancel_escape_and_explicit_commit(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_restore_refreshes_normal_page_without_forging_rank():
     """task-31275: Restore refreshes the page it fenced, from the service.
 
@@ -1953,17 +2001,12 @@ async def test_media_trash_restore_refreshes_normal_page_without_forging_rank():
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
         normal = screen._library_media_browse_controller
-        await _wait_for_condition(
-            pilot,
-            lambda: normal.applied_result is not None,
-            message="Normal Media page never applied.",
-        )
+        await _wait_for_first_media_page(screen, pilot)
         retained_applied = normal.applied_result
         retained_items = normal.retained_items
         retained_requested_scope = normal.requested_scope
         retained_selected_id = screen._media_state.selected_media_id
 
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
         screen.query_one("#library-media-trash-open", Button).press()
         trash = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -2001,6 +2044,7 @@ async def test_media_trash_restore_refreshes_normal_page_without_forging_rank():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandoned():
     """Only the irreversible-call phase owns the temporary Back exclusion."""
     from Tests.UI.app_factory import _build_test_app
@@ -2053,7 +2097,7 @@ async def test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandon
             screen = _active_library_screen(host)
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-media", Button).press()
-            await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+            await _wait_for_first_media_page(screen, pilot)
             screen.query_one("#library-media-trash-open", Button).press()
             controller = screen._library_media_trash_browse_controller
             await _wait_for_condition(
@@ -2130,6 +2174,7 @@ async def test_media_trash_commit_unknown_blocks_back_but_refresh_can_be_abandon
     ),
     ids=("restore", "permanent-delete"),
 )
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_precommit_failure_releases_mounted_controls_without_refresh(
     operation, error_copy, expected_focus_id
 ):
@@ -2167,7 +2212,7 @@ async def test_media_trash_precommit_failure_releases_mounted_controls_without_r
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         controller = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -2287,6 +2332,7 @@ async def test_media_trash_precommit_failure_releases_mounted_controls_without_r
         ("restore", ["malformed"]),
     ),
 )
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_malformed_mutation_results_fail_closed(operation, outcome):
     """Malformed acknowledgements retain truthful fresh action authority."""
     from Tests.UI.app_factory import _build_test_app
@@ -2324,7 +2370,7 @@ async def test_media_trash_malformed_mutation_results_fail_closed(operation, out
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         controller = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -2407,6 +2453,7 @@ def test_media_trash_restore_summary_accepts_blank_persisted_type():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_restore_bounds_request_and_retained_summary():
     """A successful restore never requests or retains unbounded detail."""
     from Tests.UI.app_factory import _build_test_app
@@ -2460,14 +2507,9 @@ async def test_media_trash_restore_bounds_request_and_retained_summary():
         await _wait_for_library_shell(screen, pilot)
         screen.query_one("#library-row-browse-media", Button).press()
         normal = screen._library_media_browse_controller
-        await _wait_for_condition(
-            pilot,
-            lambda: normal.applied_result is not None,
-            message="Normal Media page never applied.",
-        )
+        await _wait_for_first_media_page(screen, pilot)
         retained_normal_result = normal.applied_result
         retained_normal_items = normal.retained_items
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
         screen.query_one("#library-media-trash-open", Button).press()
         trash = screen._library_media_trash_browse_controller
         await _wait_for_condition(
@@ -2536,7 +2578,6 @@ async def test_media_trash_geometry_four_sizes_paints_all_fixed_controls(size):
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -2552,7 +2593,7 @@ async def test_media_trash_geometry_four_sizes_paints_all_fixed_controls(size):
         media_row = screen.query_one("#library-row-browse-media", Button)
         media_row.focus()
         await pilot.press("enter")
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         await _wait_for_condition(
             pilot,
             lambda: (
@@ -2758,6 +2799,7 @@ async def test_media_trash_geometry_four_sizes_paints_all_fixed_controls(size):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exit_key", ("button", "escape"))
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_back_and_escape_restore_distinct_media_return(exit_key):
     """A Trash round-trip restores Media without consuming Viewer receipt."""
     from Tests.UI.app_factory import _build_test_app
@@ -2802,6 +2844,7 @@ async def test_media_trash_back_and_escape_restore_distinct_media_return(exit_ke
             lambda: controller.applied_scope == MediaBrowseScope(page=2),
             message="Media page 2 never applied.",
         )
+        await _wait_for_first_media_page(screen, pilot)
         selected_id = str(controller.retained_items[4]["id"])
         screen._media_state.selected_media_id = selected_id
         row_scroll = screen.query_one("#library-media-row-scroll")
@@ -2931,6 +2974,7 @@ async def test_media_trash_back_generation_fences_late_reactivated_completion():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_unmount_generation_fences_late_completion():
     """Unmount invalidation rejects a local read even if its route reactivates."""
     from Tests.UI.app_factory import _build_test_app
@@ -2941,7 +2985,6 @@ async def test_media_trash_unmount_generation_fences_late_completion():
         _two_media_items,
         _wait_for_condition,
         _wait_for_library_shell,
-        _wait_for_selector,
     )
 
     app = _build_test_app()
@@ -2958,7 +3001,7 @@ async def test_media_trash_unmount_generation_fences_late_completion():
             screen = _active_library_screen(host)
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-media", Button).press()
-            await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+            await _wait_for_first_media_page(screen, pilot)
             screen.query_one("#library-media-trash-open", Button).press()
             await _wait_for_condition(
                 pilot,
@@ -4547,6 +4590,7 @@ async def test_trashed_item_excluded_from_search_until_restored(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_restore_from_trash_returns_a_fresh_media_list(tmp_path):
     """Restore in Trash, press "‹ Media": the list is current, with no Retry."""
     from Tests.UI.app_factory import _build_test_app
@@ -4586,14 +4630,9 @@ async def test_restore_from_trash_returns_a_fresh_media_list(tmp_path):
             await _wait_for_library_shell(screen, pilot)
             screen.query_one("#library-row-browse-media", Button).press()
             normal = screen._library_media_browse_controller
-            await _wait_for_condition(
-                pilot,
-                lambda: normal.applied_result is not None,
-                message="Normal Media page never applied.",
-            )
+            await _wait_for_first_media_page(screen, pilot)
             assert len(normal.retained_items) == 3
 
-            await _wait_for_selector(screen, pilot, "#library-media-trash-open")
             screen.query_one("#library-media-trash-open", Button).press()
             trash = screen._library_media_trash_browse_controller
             await _wait_for_condition(
@@ -4707,6 +4746,7 @@ def _trash_production_host():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_trash_actions_sit_under_the_last_row():
     """Restore renders beside the item, not ~36 rows below it (task-28015).
 
@@ -4739,6 +4779,7 @@ async def test_trash_actions_sit_under_the_last_row():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_trash_header_paints_in_full():
     """The heading paints its whole label at the Items pane width (task-28015)."""
     from Tests.UI.test_library_media_render_fixes import _painted
@@ -4810,6 +4851,7 @@ async def test_trash_status_fold_recaps_the_list_so_actions_stay_inside():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_trash_list_cap_follows_a_resize():
     """Shrinking the terminal re-measures the cap and keeps Restore inside."""
     from Tests.UI.test_library_shell import _wait_for_condition
@@ -4849,6 +4891,7 @@ async def test_trash_list_cap_follows_a_resize():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_tab_reaches_restore_from_a_trash_row():
     """AC#2: a keyboard path leads from a trash row to Restore."""
     host = _trash_production_host()
@@ -4968,6 +5011,7 @@ async def test_media_trash_delete_is_gapped_and_classed_apart_from_restore(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_keys_restore_and_arm_permanent_delete():
     """Item 3: "r" and "x" do what the two Trash row actions do.
 

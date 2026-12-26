@@ -73,6 +73,7 @@ from Tests.UI.background_signals import (
     wait_for_background_signal,
     wait_for_signal,
 )
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_shell import (
     LIBRARY_TEST_SIZE,
     LibraryHarness,
@@ -2314,6 +2315,7 @@ async def test_pending_conversation_open_retries_initial_snapshot_generation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_replaces_only_items_and_keeps_reader() -> None:
     """Media Trash swaps the Items subview while retaining the Reader."""
     app = _build_test_app()
@@ -2323,7 +2325,7 @@ async def test_media_trash_replaces_only_items_and_keeps_reader() -> None:
         screen = _active_library_screen(host)
         await _wait_for_library_shell(screen, pilot)
         await screen._select_library_rail_row(LIBRARY_ROW_BROWSE_MEDIA)
-        await _wait_for_selector(screen, pilot, "#library-media-canvas")
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open").press()
         await _wait_for_selector(screen, pilot, "#library-media-trash-title")
 
