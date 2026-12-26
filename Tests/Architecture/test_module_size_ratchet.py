@@ -613,7 +613,9 @@ _BUDGETS: dict[str, int] = {
     # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28980,
+    # 2026-12-26 (TASK-49401): the rest of a failed queued or agent-started turn's
+    # closing moved to console_native_commit. 28,979 -> 28,933 lines, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28933,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +

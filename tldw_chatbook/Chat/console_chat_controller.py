@@ -7699,7 +7699,9 @@ class ConsoleChatController:
                 committing, continuation, resolution
             )
         except Exception as exc:
-            return self._handle_durable_trace_provenance_failure(continuation, exc)
+            return await self._handle_durable_trace_provenance_failure(
+                continuation, exc
+            )
         with self.store.durable_preparation_lock:
             current = self._durable_postcommit_continuations.get(
                 preparation.preparation_id
@@ -12866,10 +12868,11 @@ class ConsoleChatController:
             },
         ]
 
-    def _handle_durable_trace_provenance_failure(
+    async def _handle_durable_trace_provenance_failure(
         self,
         continuation: _DurablePostcommitContinuation,
         error: BaseException | None = None,
+        native_owner: _OrdinaryNativeCommitOwner | None = None,
     ) -> ConsoleSubmitResult:
         """Pause manual recovery or terminally retire an autonomous failure.
 
@@ -12879,6 +12882,8 @@ class ConsoleChatController:
             error: The swallowed failure. TASK-33940.3: it used to vanish
                 without a trace; only its type is logged, never its text, which
                 can quote request content.
+            native_owner: The save's owner, which closes an autonomous turn.
+                None only for Retry, whose turn is always manual.
         """
         from .console_native_commit import close_turn_failed_before_publication
         from .console_send_diagnostics import record_send_stage
@@ -12895,6 +12900,8 @@ class ConsoleChatController:
             "or Cancel."
         )
         if continuation.origin is ConsoleSubmissionOrigin.MANUAL:
+            # The card's own actions must be able to retire the saved turn.
+            self._release_ordinary_native_commit(native_owner)
             paused = self._pause_prepared_commit(
                 continuation.preparation_id,
                 ConsolePreparationPauseKind.TRACE_PROVENANCE,
@@ -12925,61 +12932,8 @@ class ConsoleChatController:
                 provider_started=False,
             )
 
-        if continuation.origin is ConsoleSubmissionOrigin.QUEUED:
-            entry_id = continuation.queue_entry_id
-            if entry_id is None or not (
-                self.prompt_queue_coordinator.acknowledge_durable_acceptance(
-                    continuation.session_id,
-                    entry_id=entry_id,
-                    preparation_id=continuation.preparation_id,
-                    context_epoch=continuation.committed_context_epoch,
-                )
-            ):
-                self.prompt_queue_coordinator.retain_durable_acceptance(
-                    continuation.session_id
-                )
-
-        self._transition_preparation(
-            continuation.preparation_id,
-            ConsoleTurnPreparationState.COMMITTING,
-            ConsoleTurnPreparationState.ACCEPTED,
-        )
-        native = continuation.turn_context.reasoning_prefill
-        if native is not None:
-            self.release_reasoning_prefill(continuation.session_id, native.submission_id)
-        terminal_copy = "Accepted turn failed before provider dispatch."
-        settled = close_turn_failed_before_publication(
-            self, continuation, terminal_copy
-        )
-        self._settle_accepted_preparation(continuation.preparation_id)
-        with self.store.durable_preparation_lock:
-            current = self._durable_postcommit_continuations.pop(
-                continuation.preparation_id,
-                None,
-            )
-            if current is not None:
-                self._release_retired_prepared_evidence(current)
-                self.store.retire_durable_acceptance(
-                    continuation.preparation_id,
-                    continuation.fingerprint,
-                )
-        self.store.release_durable_postcommit_activity(continuation.preparation_id)
-        return ConsoleSubmitResult(
-            True,
-            True,
-            terminal_copy,
-            session_id=continuation.session_id,
-            user_message_id=continuation.commit.user_message_id,
-            assistant_message_id=continuation.commit.assistant_message_id,
-            terminal_status=(
-                ConsoleRunStatus.FAILED if settled else ConsoleRunStatus.BLOCKED
-            ),
-            blocker=None if settled else ConsoleSubmitBlocker.SETTLEMENT_FAILED,
-            origin=continuation.origin,
-            queue_entry_id=continuation.queue_entry_id,
-            committed_context_epoch=continuation.committed_context_epoch,
-            preparation_id=continuation.preparation_id,
-            provider_started=False,
+        return await close_turn_failed_before_publication(
+            self, native_owner, continuation
         )
 
     def _native_start_project_required_action(
