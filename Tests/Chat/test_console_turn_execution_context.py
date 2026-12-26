@@ -195,8 +195,11 @@ class _CustodyController:
         11d71e5db5 (TASK-39147): accept keeps only their ids; the controller
         transfers them behind its own admission.
         """
+        offered = kwargs.get("accepted_attachments")
         transferred = admit_received_attachments(self, kwargs["session_id"])
         if transferred is not None:
+            # The runtime offered these very objects before admission moved them.
+            assert [id(item) for item in offered] == [id(item) for item in transferred]
             kwargs["accepted_attachments"] = transferred
         self.calls.append({"draft": draft, **kwargs})
 
@@ -519,7 +522,7 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
     async def until_ready(workspace_id, *bindings):
         expected = {binding.locator for binding in bindings}
         async with asyncio.timeout(20):
-            while ready_roots(workspace_id) != expected:
+            while ready_roots(workspace_id) != expected:  # noqa: ASYNC110 - no event to await
                 await asyncio.sleep(0.01)
 
     for workspace_id in ("workspace-a", "workspace-b"):
@@ -984,6 +987,14 @@ async def test_captured_agent_route_survives_the_live_switch_moving_before_dispa
             yield chunk
 
     monkeypatch.setattr(h.gateway, "stream_chat", stream_chat)
+    agent_replies = []
+    run_reply = h.bridge.run_reply
+
+    def counted_reply(*args, **kwargs):
+        agent_replies.append(1)
+        return run_reply(*args, **kwargs)
+
+    monkeypatch.setattr(h.bridge, "run_reply", counted_reply)
     h.controller.update_agent_runtime(enabled=captured, bridge=h.bridge)
     configuration = await h.controller.capture_turn_configuration_snapshot(
         h.session.id
@@ -1002,6 +1013,7 @@ async def test_captured_agent_route_survives_the_live_switch_moving_before_dispa
     # Only the agent route prepares sources, for the frozen setting alone.
     assert [tree.source is not None for tree in trees] == [captured]
     assert [tree.agent_eligible for tree in trees] == [captured]
+    assert len(agent_replies) == int(captured)
 
 
 @pytest.mark.asyncio
