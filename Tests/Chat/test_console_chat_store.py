@@ -2834,6 +2834,7 @@ def test_restore_rehydrates_handoff_draft_once(real_db_store):
     row = db.get_conversation_by_id(conv)
     assert "console_agent_handoff" not in (row.get("metadata") or "{}")
     # and a later restore (post-restart reopen) no longer re-fills the draft
+    store = ConsoleChatStore(persistence=store.persistence)
     again = store.restore_persisted_session(
         title="C", workspace_id=None, persisted_conversation_id=conv,
         all_nodes=[], activate=True,
@@ -3291,6 +3292,8 @@ def test_durable_resume_starts_with_a_fresh_empty_todo_store():
     ):
         assert forbidden not in durable_projection
 
+    # A restart: while the chat is still open, resuming returns that same session.
+    store = ConsoleChatStore(persistence=persistence)
     restored = store.restore_persisted_session(
         title=live.title,
         workspace_id=live.workspace_id,
