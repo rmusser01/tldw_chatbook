@@ -1790,10 +1790,9 @@ def _rollback_publications(journal, original, prepared, rows, target):
 
     The review folder of restored run files stays: it lies outside the profile,
     for the user to read, change or remove. A created ``mobile`` folder was
-    published as one unit, so its databases are named one by one here and then
-    meet the checks for created files. Only the folder's own identity was recorded:
-    a database swapped inside it counts as a later change, which the undo's safety
-    copy keeps.
+    published as one unit, so its databases are named one by one here, each with
+    the identity recorded when it was installed, and then meet the checks for
+    created files.
     """
     from .destinations import hashlib_root
     from .mobile_consolidation import legacy_mobile_leaf
@@ -1817,6 +1816,7 @@ def _rollback_publications(journal, original, prepared, rows, target):
     synthetic = {row.logical_id for row in document.directories if row.synthetic}
     saved = _items(document, original)
     destinations = dict(original.destinations)
+    installed = {row.path: (row.device, row.inode) for row in prepared.installed_paths}
     replaced = {}
     for artifact in folders:
         path = Path(artifact.target)
@@ -1877,7 +1877,11 @@ def _rollback_publications(journal, original, prepared, rows, target):
                     )
                 except FileNotFoundError:
                     continue
-                if not stat.S_ISREG(info.st_mode):
+                identity = (info.st_dev, info.st_ino)
+                if (
+                    not stat.S_ISREG(info.st_mode)
+                    or installed.get(str(item.path)) != identity
+                ):
                     raise ValueError("local_snapshot_created_root_changed")
                 replaced[artifact.logical_id].append(
                     artifact.model_copy(

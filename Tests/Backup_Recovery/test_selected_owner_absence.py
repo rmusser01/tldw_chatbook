@@ -1,5 +1,7 @@
 """Selected replacement includes an owner's authenticated empty source state."""
 
+import json
+
 import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
@@ -317,3 +319,71 @@ def test_empty_history_slot_is_satisfied_independently_of_active_history(
         )
         == frozenset()
     )
+
+
+@pytest.mark.parametrize("place", ["mobile", "elsewhere"])
+def test_absent_legacy_history_names_only_its_fixed_place(tmp_path, place):
+    """TASK-48975: only the target still has a legacy mobile database."""
+    from tldw_chatbook.Backup_Recovery.inventory import read_profile_config
+    from tldw_chatbook.Backup_Recovery.models import Inventory, StorageItem
+    from tldw_chatbook.Backup_Recovery.profile_paths import (
+        canonical_console_paths,
+        legacy_mobile_dir,
+    )
+    from tldw_chatbook.Backup_Recovery.restore_groups import (
+        resolve_archive_groups,
+        selected_absent_target_ids,
+    )
+
+    owner = "db.workspaces"
+    doc = _document(("config", owner))
+    config_id = "profile:profile:config"
+    primary_id = "profile:profile:" + owner
+    legacy_id = primary_id + ":legacy-mobile"
+    declaration = type(doc.producer_inventory[0])(
+        logical_id=legacy_id,
+        owner_id=owner,
+        status="unused",
+        dependencies=(config_id,),
+    )
+    doc = doc.model_copy(
+        update={"producer_inventory": (*doc.producer_inventory, declaration)}
+    )
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[general]\nusers_name = "fixture"\n[paths]\ndata_dir = '
+        + json.dumps(str(tmp_path / "data"))
+        + "\n"
+    )
+    config.chmod(0o600)
+    data = read_profile_config(config)
+    mobile = legacy_mobile_dir(data)
+    legacy = (mobile if place == "mobile" else tmp_path) / "workspaces.db"
+    primary = next(
+        path for path in canonical_console_paths(data) if "workspace" in path.name
+    )
+    target = Inventory(
+        (
+            StorageItem("config", config_id, config, "included", ()),
+            StorageItem(owner, primary_id, primary, "included", (config_id,)),
+            StorageItem(owner, legacy_id, legacy, "included", (config_id,)),
+        ),
+        True,
+        "pure",
+        (),
+    )
+
+    def absent():
+        return selected_absent_target_ids(
+            doc,
+            resolve_archive_groups(doc, ("workspaces",)),
+            target,
+            ((config_id, config), (primary_id, primary)),
+            (),
+        )
+
+    if place == "elsewhere":
+        with pytest.raises(ValueError, match="selected_absence_locator_changed"):
+            absent()
+        return
+    assert absent() == frozenset({legacy_id})

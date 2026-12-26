@@ -36,7 +36,27 @@ def _artifact(key, path, info=None):
     )
 
 
-def _classify(monkeypatch, artifact, items, *, synthetic=(), current=()):
+def _installed(*paths):
+    """What publication records for every restored path, also inside a folder."""
+    return [
+        SimpleNamespace(path=str(path), device=info.st_dev, inode=info.st_ino)
+        for path in paths
+        for info in (os.stat(path),)
+    ]
+
+
+def _classify(
+    monkeypatch,
+    artifact,
+    items,
+    *,
+    synthetic=(),
+    current=(),
+    earlier=(),
+    installed=(),
+    others=(),
+    shared=(),
+):
     path = Path(artifact.target)
     monkeypatch.setattr(
         later_rollback,
@@ -55,10 +75,12 @@ def _classify(monkeypatch, artifact, items, *, synthetic=(), current=()):
         staging, "_items", lambda *args: {item.logical_id: item for item in items}
     )
     original = SimpleNamespace(
-        target=SimpleNamespace(items=()),
-        destinations=((artifact.logical_id, path),),
+        target=SimpleNamespace(items=tuple(earlier)),
+        destinations=tuple((key, path) for key in (artifact.logical_id, *shared)),
     )
-    prepared = SimpleNamespace(artifacts=[artifact])
+    prepared = SimpleNamespace(
+        artifacts=[*others[:1], artifact, *others[1:]], installed_paths=list(installed)
+    )
     prepared.model_copy = lambda update: SimpleNamespace(**update)
     return later_rollback._rollback_publications(
         None,
@@ -69,11 +91,15 @@ def _classify(monkeypatch, artifact, items, *, synthetic=(), current=()):
     ).artifacts
 
 
-@pytest.mark.parametrize("change", [None, "removed", "name", "owner", "member", "used"])
+@pytest.mark.parametrize(
+    "change", [None, "removed", "shared", "name", "owner", "member", "used", "earlier"]
+)
 def test_only_the_review_folder_of_run_files_is_left_alone(
     tmp_path, monkeypatch, change
 ):
-    path = tmp_path / ("inert-" + hashlib_root("other" if change == "name" else _ROOT))
+    # Several roots can share one folder, which then has the first root's name.
+    name = "other" if change in {"name", "shared"} else _ROOT
+    path = tmp_path / ("inert-" + hashlib_root(name))
     if change != "removed":
         path.mkdir()
     owner = "eval.definitions" if change == "owner" else "agents.history"
@@ -87,18 +113,41 @@ def test_only_the_review_folder_of_run_files_is_left_alone(
             (),
         ),
     ]
-    current = (
-        [StorageItem("agents.history", "now", path / ".agent-runs", "included", ())]
-        if change == "used"
-        else []
-    )
+    used = [StorageItem("agents.history", "now", path / ".agent-runs", "included", ())]
     artifact = _artifact(_ROOT, path)
-    kept = _classify(monkeypatch, artifact, items, current=current)
-    assert kept == ([] if change in {None, "removed"} else [artifact])
+    others = [
+        _artifact("published", tmp_path / "published").model_copy(
+            update={"action": "retire"}
+        ),
+        _artifact("elsewhere", tmp_path / "elsewhere"),
+    ]
+    kept = _classify(
+        monkeypatch,
+        artifact,
+        items,
+        current=used if change == "used" else (),
+        earlier=used if change == "earlier" else (),
+        shared=("other",) if change == "shared" else (),
+        others=others,
+    )
+    left_alone = change in {None, "removed", "shared"}
+    assert kept == (others if left_alone else [others[0], artifact, others[1]])
 
 
 @pytest.mark.parametrize(
-    "change", [None, "removed", "replaced", "link", "file", "identity", "not-synthetic"]
+    "change",
+    [
+        None,
+        "removed",
+        "one-removed",
+        "replaced",
+        "link",
+        "swapped",
+        "unrecorded",
+        "file",
+        "identity",
+        "not-synthetic",
+    ],
 )
 def test_only_the_published_mobile_folder_is_taken_apart(tmp_path, monkeypatch, change):
     path = tmp_path / "mobile"
@@ -106,6 +155,7 @@ def test_only_the_published_mobile_folder_is_taken_apart(tmp_path, monkeypatch, 
     info = os.stat(path)
     for leaf in ("chat.db", "runs.db"):
         (path / leaf).touch()
+    installed = _installed(path, path / "chat.db", path / "runs.db")
     if change == "removed":
         path.rename(tmp_path / "away")
     elif change == "replaced":
@@ -114,6 +164,14 @@ def test_only_the_published_mobile_folder_is_taken_apart(tmp_path, monkeypatch, 
     elif change == "link":
         (path / "chat.db").unlink()
         (path / "chat.db").symlink_to(path / "runs.db")
+    elif change == "one-removed":
+        (path / "chat.db").unlink()
+    elif change == "swapped":
+        # The user moved another database over the restored one.
+        (tmp_path / "another.db").touch()
+        (tmp_path / "another.db").replace(path / "chat.db")
+    elif change == "unrecorded":
+        installed = [row for row in installed if not row.path.endswith("chat.db")]
     chat, runs = "db.chachanotes.primary", "db.agent_runs"
     suffix = "" if change == "identity" else ":legacy-mobile"
     items = [
@@ -135,11 +193,12 @@ def test_only_the_published_mobile_folder_is_taken_apart(tmp_path, monkeypatch, 
     ]
     artifact = _artifact("root:one", path, info)
     synthetic = () if change == "not-synthetic" else ("root:one",)
-    if change in {"replaced", "link"}:
+    options = {"synthetic": synthetic, "installed": installed}
+    if change in {"replaced", "link", "swapped", "unrecorded"}:
         with pytest.raises(ValueError, match="local_snapshot_created_root_changed"):
-            _classify(monkeypatch, artifact, items, synthetic=synthetic)
+            _classify(monkeypatch, artifact, items, **options)
         return
-    kept = _classify(monkeypatch, artifact, items, synthetic=synthetic)
+    kept = _classify(monkeypatch, artifact, items, **options)
     if change in {"file", "identity", "not-synthetic"}:
         assert kept == [artifact]
         return
@@ -149,7 +208,7 @@ def test_only_the_published_mobile_folder_is_taken_apart(tmp_path, monkeypatch, 
         else [
             (item.logical_id, str(item.path), "file")
             for item in items
-            if item.path.name.endswith(".db")
+            if item.path.name.endswith(".db") and item.path.exists()
         ]
     )
     for row in kept:

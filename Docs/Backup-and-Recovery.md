@@ -309,7 +309,9 @@ refuses instead, and leaves the file, when such a file was replaced after the
 restore or sits beside a configuration file that another profile's configuration
 now shares. The files of agent runs that the restore put into an `inert-…` folder
 under **Files needing setup** stay there: later rollback neither reads nor removes
-that folder, and you may change, move or delete it before or after.
+that folder, and you may change, move or delete it before or after. Keep the setup
+folder itself, even empty: the restore registered it, and backups, rollbacks and the
+next start stop while it is missing.
 
 Two kinds of created data are not removed yet, so the review refuses when a restore
 created them: a Personal Context database, and Saved chatbook archives the restore
@@ -566,8 +568,10 @@ schema versions still stop a backup.
 
 **Review later rollback** undoes such a replacement. When the replacement created
 the `mobile` folder, its databases are removed again, with everything written to them
-since, and the empty folder can stay. The undo's own safety copy keeps them. The
-review refuses when that folder was replaced after the restore.
+since. The undo's own safety copy keeps them. The folder can stay, empty or with the
+hidden lock file `.runs.db.execution.lock`. The review refuses when that folder or one
+of its databases was replaced after the restore, when only some of the databases are
+left, and when the folder holds a file that Chatbook does not know.
 
 A replacement of selected groups whose backup has no legacy history removes the
 target's legacy databases of those groups, as it does for any other data that the

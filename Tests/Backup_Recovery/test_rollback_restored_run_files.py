@@ -66,6 +66,16 @@ if "runs" in kinds:
     log.chmod(0o600)
 assert not network_guard.blocked_attempts()
 """
+# The app dies with its last change still in the -wal file.
+CRASH = """
+import os, sqlite3, sys
+connection = sqlite3.connect(sys.argv[1])
+assert connection.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+connection.execute("PRAGMA wal_autocheckpoint=0")
+connection.execute("UPDATE conversations SET title='written after the restore'")
+connection.commit()
+os._exit(0)
+"""
 GROUPS = ("conversations", "workspaces")
 LEAVES = {"chat.db", "runs.db", "workspaces.db"}
 case = sys.argv[1]
@@ -186,6 +196,9 @@ try:
         log.write_text("changed by the user")
         (review / "user-note.txt").write_text("added by the user")
 
+    if case == "new-computer":
+        subprocess.run([sys.executable, "-c", CRASH, mobile / "chat.db"], check=True)
+        assert (mobile / "chat.db-wal").stat().st_size
     operation = replaced["result"]["journal_operation_id"]
     undo = service.preview_rollback(
         operation,
@@ -194,7 +207,7 @@ try:
     )
     touched = {path for _, path in (*undo.restore, *undo.retire)}
     assert not {path for path in touched if setup in path.parents}
-    succeeded(
+    undone = succeeded(
         service.start_rollback(
             operation,
             undo,
@@ -215,6 +228,24 @@ try:
     # The profile is whole again and can be backed up without the review folder.
     final = service.preview_backup((target,), options=options)
     assert final.complete, final.issues
+    if case == "new-computer":
+        # The undo's own safety copy kept what it removed, the last write included.
+        operation = undone["result"]["journal_operation_id"]
+        again = service.preview_rollback(
+            operation,
+            old_password=b"next-password",
+            target=service.preview_backup((target,), options={}),
+        )
+        succeeded(
+            service.start_rollback(
+                operation,
+                again,
+                old_password=b"next-password",
+                new_password=b"last-password",
+            )
+        )
+        assert databases(mobile) == LEAVES
+        assert titles(mobile / "chat.db") == {"written after the restore"}
     assert not network_guard.blocked_attempts()
 finally:
     service.close()

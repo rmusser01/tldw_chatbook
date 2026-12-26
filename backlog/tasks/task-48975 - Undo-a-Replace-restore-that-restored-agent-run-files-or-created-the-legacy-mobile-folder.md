@@ -52,15 +52,17 @@ All three refusals were real, and each is fixed. `Tests/Backup_Recovery/test_rol
 
 **Agent run files (`later_rollback.py`).** The new `_rollback_publications` recognizes the review folder by its owner (every member belongs to `agents.history`), its generated name and its place outside every known storage path, and leaves it alone. It stays on purpose: it lies outside the profile, it is for the user to read or remove, and an undo should not depend on what they did there.
 
-**A created `mobile` folder (`later_rollback.py`).** The archive gives each database its own root, but the folder is published as one unit that no inventory row names. After checking that the folder is the published one, the function names its databases one by one, and the existing checks for created files decide about each. The journal records only the folder's identity, so a database swapped inside the folder counts as a later change: it is removed with the others and the undo's own safety copy keeps it.
+**A created `mobile` folder (`later_rollback.py`).** The archive gives each database its own root, but the folder is published as one unit that no inventory row names. After checking that the folder is the published one, the function names its databases one by one, and the existing checks for created files decide about each. Each database must still be the one that was installed (`installed_paths` in the journal records its identity); one that was swapped is refused, like every other created file.
 
 **Legacy history only in the target (`restore_groups.py`).** A replacement of selected groups now matches a legacy database at its fixed place in the matched profile and retires it like any other recorded absence. Later rollback brings it back.
 
-**What still refuses.** `Tests/Backup_Recovery/test_rollback_publications.py` covers folders with another name, owner or member, a review folder that a profile uses, a replaced `mobile` folder, a link in place of a database, and any other file in the publication. One refusal is kept and documented: while a run folder that the restored legacy history names is missing, the profile cannot be saved completely, so a new backup and the later rollback both refuse. An empty folder in that place is enough.
+**What still refuses.** `Tests/Backup_Recovery/test_rollback_publications.py` covers folders with another name, owner or member, a review folder that a profile uses, a replaced `mobile` folder, a link or another file in place of a database, and any other file in the publication. `test_selected_owner_absence.py` covers a legacy database that is not at its fixed place. One refusal is kept and documented: while a run folder that the restored legacy history names is missing, the profile cannot be saved completely, so a new backup and the later rollback both refuse. An empty folder in that place is enough.
 
 **Seen on the way, not changed here.**
 - A later rollback also refuses after a restore that created the `chat_dicts` folder.
 - A replacement of selected groups in a different profile that already has a `tool_sandbox` folder refuses with `selected_absence_mapping_required`, also without legacy history, because the ids of run folders are made from their paths.
 
-Modified: `later_rollback.py`, `restore_groups.py`, `Docs/Backup-and-Recovery.md`. Added: the two test files.
+**Code review.** A local review found that the first version took the identity of a database from the live file and so accepted a swapped one, and that nothing tested the promise that the undo keeps later writes. Both are fixed: the `new-computer` case now writes to a restored database after the restore, leaves the change in the `-wal` file, undoes the restore and then undoes the undo.
+
+Modified: `later_rollback.py`, `restore_groups.py`, `Docs/Backup-and-Recovery.md`, `test_selected_owner_absence.py`. Added: the two test files.
 <!-- SECTION:NOTES:END -->
