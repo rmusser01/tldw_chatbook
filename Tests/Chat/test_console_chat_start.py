@@ -837,6 +837,7 @@ def test_unconfigured_destination_saves_absent_snapshot_and_reopens(
     creation_controller,
 ):
     from dataclasses import replace
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_generation_settings_metadata import (
         ConsoleGenerationSettingsReadStatus,
     )
@@ -853,12 +854,21 @@ def test_unconfigured_destination_saves_absent_snapshot_and_reopens(
     assert outcome["ok"] and outcome["launch_status"] == "not_started"
     row = db.get_conversation_by_id(outcome["conversation_id"])
     assert "console_generation_settings" not in json.loads(row["metadata"])
-    reopened = _restore_handoff(controller.store, outcome["conversation_id"])
-    assert reopened.draft == "opening"
-    assert (
-        reopened.generation_metadata_status
-        is ConsoleGenerationSettingsReadStatus.ABSENT
+    created = next(
+        session
+        for session in controller.store.sessions()
+        if session.persisted_conversation_id == outcome["conversation_id"]
     )
+    assert created.draft == "opening"
+    assert (
+        created.generation_metadata_status is ConsoleGenerationSettingsReadStatus.ABSENT
+    )
+    # `created` is still open in that store, so only a new store reads the saved draft.
+    reopened = _restore_handoff(
+        ConsoleChatStore(persistence=controller.store.persistence),
+        outcome["conversation_id"],
+    )
+    assert reopened.draft == "opening"
     assert row["system_prompt"] == settings.system_prompt
 
 
