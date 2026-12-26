@@ -22,6 +22,8 @@
 - **Never name a widget method `_detach` (TASK-37960).** It silently shadows Textual's internal `_detach`.
 - **Shutdown paths must use the module logger, never `self.log`.** Once the app exits, `self.log` raises `NoActiveAppError`.
 
+- **A render that writes an `Input`, `Select` or `TextArea` can undo a change still on its way to the screen (TASK-47537, TASK-47538).** `Changed` needs several message-loop turns to bubble there; in between, a Chunking Lab render put the old value back, and "1" then "2" left "2". Number accepted changes in the widget's `post_message` and stamp the number on the message. Reading the count when the message is handled is too late: it may already include the next key, and the render then writes "1" over "12". An action that drains the edit queue before it saves or runs misses that change too, because the queue is still empty (TASK-47541). Wait on the numbers, with a limit.
+
 ## Screens, Modals, Workers & Timers
 
 - **`Screen.dismiss()` pops the TOP screen, and re-pushing a dismissed screen before its pop finishes never mounts it again (TASK-33622.10, TASK-39165).** Verify screen ownership before dismissing and await/coordinate pop completion before re-pushing.
@@ -60,7 +62,7 @@
   - Widening `#card > .row` to `#card .row` captures nested groups' rows.
   - Widget `DEFAULT_CSS`/`BUNDLED_CSS` cannot override app-tier rules (TASK-32250).
 - **Control-specific traps:**
-  - `Select` posts `Changed` on mount when preselected, its constructor choice is not yet its reactive value (TASK-38542), and narrowing options orphans saved values (TASK-33002). Keep control sentinels outside the saved ID domain (TASK-32776).
+  - `Select` posts `Changed` on mount when preselected, its constructor choice is not yet its reactive value (TASK-38542), and narrowing options orphans saved values (TASK-33002). `set_options` drops the open list's highlighted row, so a render that calls it every time loses the choice being made: call it only when the options change (TASK-47538). Keep control sentinels outside the saved ID domain (TASK-32776).
   - `DataTable.clear()` posts `RowHighlighted` for row 0 before rows return; never carry a row index across an `await` — capture row identity.
   - `ToggleButton` / `RadioButton` is one row tall even with `text-wrap: wrap`.
   - User-visible hotkeys live in four places (bindings, footer/hints, help/command palette, docs) — sweep all four.

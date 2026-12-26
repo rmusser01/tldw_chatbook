@@ -505,7 +505,6 @@ async def test_typing_during_delayed_edit_and_completion_preserves_inputs(lab_ap
             await screen._refresh_session()
             assert screen.query_one("#lab-max-size").value == "3"
             screen.query_one("#lab-overlap").value = "1"
-            await pilot.pause()
             await screen.coordinator._accept(
                 await asyncio.to_thread(outcome, requests[0])
             )
