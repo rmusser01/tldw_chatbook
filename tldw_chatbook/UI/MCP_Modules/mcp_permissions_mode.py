@@ -34,6 +34,7 @@ from tldw_chatbook.MCP.permission_store import (
     cycle_ui_state,
 )
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 
 if TYPE_CHECKING:
     from tldw_chatbook.MCP.hub_tool_catalog import HubTool
@@ -875,19 +876,17 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         yield Static(
             "Tool policy profile", id="mcp-perm-tool-profile-label", markup=False
         )
-        profile_select = Select(
+        profile_select = PruneSafeSelect(
             [("default · local", "default")],
             value="default",
             id="mcp-perm-tool-profile",
             allow_blank=False,
         )
-        # task-35151: pin the mount-echo value this instance was actually
-        # constructed with -- `on_select_changed` consumes at most one
-        # matching Changed per instance (see `_ECHO_CONSUMED` above).
+        # task-35151: pin this instance's own mount-echo value; `on_select_changed`
+        # consumes at most one matching Changed per instance (`_ECHO_CONSUMED`).
         profile_select._mcp_mount_echo_value = "default"
         yield profile_select
-        # Wave C (F8): populated by `set_profile_hint()` -- hidden while
-        # empty (the default profile needs no Console-context caveat).
+        # Wave C (F8): `set_profile_hint()` fills it; the default needs no caveat.
         hint = Static("", id="mcp-perm-profile-hint", markup=False)
         hint.display = False
         yield hint
@@ -960,8 +959,9 @@ class MCPPermissionsMode(DataTableClickSelectMixin, VerticalScroll):
         yield Vertical(id="mcp-perm-server-profiles-slot")
 
     async def on_mount(self) -> None:
-        table = self.query_one("#mcp-perm-table", DataTable)
-        table.add_columns(*_TABLE_COLUMNS)
+        if is_retired(self):
+            return
+        self.query_one("#mcp-perm-table", DataTable).add_columns(*_TABLE_COLUMNS)
         suggestions_table = self.query_one("#mcp-perm-suggestions-table", DataTable)
         suggestions_table.add_columns("Server / tool", "Approvals", "Status")
 
