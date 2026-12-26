@@ -55,6 +55,7 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
+    message_dom_token,
 )
 from tldw_chatbook.Chat.console_prompt_queue import PromptQueuePauseReason
 from tldw_chatbook.Chat.conversation_local_marks_service import (
@@ -750,6 +751,45 @@ async def test_session_tab_button_activates_an_inactive_session():
         await pilot.pause()
 
         assert store.active_session_id == second.id
+
+
+# --------------------------------------------------------------------------
+# console-message-speech-action-  (the header of a reply being read aloud)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_header_stop_button_asks_to_stop_the_reply_being_read_aloud(monkeypatch):
+    """An unselected reply has no other Stop: its action row is not there."""
+    app = _build_test_app()
+    host = ConsoleHarness(app)
+    asked = []
+
+    async def control(event):
+        asked.append((event.action, event.message_id))
+
+    monkeypatch.setattr(app, "control_tts_playback", control, raising=False)
+
+    async with host.run_test(size=_ROUTING_SIZE) as pilot:
+        console = await _mounted_console(host, pilot, "#console-native-composer")
+        store = console._ensure_console_chat_store()
+        reply = store.append_message(
+            store.active_session_id,
+            role=ConsoleMessageRole.ASSISTANT,
+            content="Welcome back.",
+        )
+        speech = console._message
+        turn = speech._begin_console_speech_presentation(reply.id)
+        assert speech._settle_console_speech_presentation(
+            reply.id, turn, state="playing"
+        )
+        stop = f"#console-message-speech-action-{message_dom_token(reply.id)}"
+        await _wait_for_selector(console, pilot, stop)
+
+        assert await pilot.click(stop)
+        await pilot.pause()
+
+    assert asked == [("stop", reply.id)]
 
 
 # --------------------------------------------------------------------------
