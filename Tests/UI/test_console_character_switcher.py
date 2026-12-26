@@ -1045,8 +1045,15 @@ async def test_becomes_unavailable_recovery_dismisses_only_after_exact_acceptanc
 async def test_mounted_library_recovery_keeps_visit_until_app_navigation_completes():
     from types import SimpleNamespace
 
-    from Tests.UI.test_console_character_context import _controller
+    # Not that controller's own test module: importing it here loads the app config,
+    # which is refused once this test's config path differs from collection's.
+    from tldw_chatbook.UI.Console_Modules.character_context import (
+        ConsoleCharacterContextController,
+    )
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    def unused(*_args):
+        raise AssertionError("Library recovery only inspects the conversation")
 
     messages = []
     posted = asyncio.Event()
@@ -1061,7 +1068,20 @@ async def test_mounted_library_recovery_keeps_visit_until_app_navigation_complet
         return True
 
     owner = SimpleNamespace(
-        _character_context=_controller(database_accessor=lambda: database),
+        _character_context=ConsoleCharacterContextController(
+            database_accessor=lambda: database,
+            current_character_accessor=lambda: (1, "Character 1"),
+            open_conversation_accessor=lambda: None,
+            activate_target=unused,
+            navigate_roleplay=unused,
+            navigate_repair=unused,
+            navigate_inspection=unused,
+            navigate_unavailable_browse=unused,
+            navigate_roleplay_home=unused,
+            navigate_library_home=unused,
+            start_console=unused,
+            service_factory=unused,
+        ),
         post_message=post_message,
     )
 
