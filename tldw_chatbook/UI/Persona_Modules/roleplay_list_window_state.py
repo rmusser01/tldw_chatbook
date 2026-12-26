@@ -28,12 +28,65 @@ class ListFence:
 
 @dataclass(frozen=True)
 class ListAnchor:
-    """Where the list stood before a reload from the anchor (spec 1.5.6 "Writes")."""
+    """Where the list stood before a reload from the anchor (spec 1.5.6 "Writes").
+
+    Attributes:
+        cursor_id: The cursor row's option id.
+        cursor_index: Its index: where the cursor goes once that row is gone.
+        top_index: The index of the first row in view.
+        loaded: How many rows were loaded.
+        top_id: The first row in view, so a row added or deleted above it does
+            not shift the view. None at the very top, which stays the top: a
+            row added there shows.
+        top_line: How many of that row's lines were scrolled out of view.
+        cursor_shown: Whether the cursor row was in view. If not (the wheel
+            scrolled away from it), the view is not pulled back to it.
+    """
 
     cursor_id: str | None
-    cursor_index: int | None
-    top_index: int
-    loaded: int
+    cursor_index: int | None = None
+    top_index: int = 0
+    loaded: int = 0
+    top_id: str | None = None
+    top_line: int = 0
+    cursor_shown: bool = True
+
+    @classmethod
+    def of(
+        cls,
+        ids: Sequence[str],
+        cursor: int | None,
+        density: int,
+        first_line: int,
+        height: int,
+    ) -> ListAnchor:
+        """The anchor of a list as it is on screen.
+
+        Args:
+            ids: The loaded option ids, in list order.
+            cursor: The cursor row's index, if there is one.
+            density: Lines per row.
+            first_line: The line the view starts at.
+            height: The view's height in lines.
+        """
+        top, line = divmod(first_line, density)
+        shown = range(first_line, first_line + height - density + 1)
+        return cls(
+            cursor_id=None if cursor is None else ids[cursor],
+            cursor_index=cursor,
+            top_index=top,
+            loaded=len(ids),
+            top_id=ids[top] if first_line and top < len(ids) else None,
+            top_line=line,
+            cursor_shown=cursor is None or cursor * density in shown,
+        )
+
+    def first_line_in(self, ids: Sequence[str], density: int) -> int:
+        """The line the view starts at once the list holds ``ids`` (at least one)."""
+        top = min(self.top_index, len(ids) - 1)
+        if self.top_id in ids:
+            top = ids.index(self.top_id)
+        return top * density + min(self.top_line, density - 1)
 
 
 def window_wants_more(
@@ -168,6 +221,14 @@ class ListWindowState:
     def rows_current(self, live: ListFence) -> bool:
         """Whether the loaded rows are ``live``'s list, painted: only then may an append extend them."""
         return self.rows_fence == live and not self._painting
+
+    def shows(self, live: ListFence) -> bool:
+        """Whether the loaded rows are ``live``'s list, read now or before its newest reload.
+
+        False while another search, sort, tag, kind or source is on its way:
+        where the user stood in the old list means nothing in the new one.
+        """
+        return self.rows_fence is not None and same_list(self.rows_fence, live)
 
     def landing(self, fence: ListFence) -> None:
         """A replace's rows are ``fence``'s list's rows now.

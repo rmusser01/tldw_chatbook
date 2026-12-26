@@ -217,7 +217,7 @@ class RoleplayItemList(OptionList):
         Returns:
             The duplicate option ids that were dropped (logged, never raised).
         """
-        cursor_id = anchor.cursor_id if anchor is not None else self.highlighted_id()
+        anchor = anchor or frame_state.ListAnchor(self.highlighted_id())
         ids = [option_id_for(row.kind, row.item_id) for row in rows]
         keep, dropped = frame_state.new_option_ids((), ids)
         width = self._measured_width()
@@ -234,11 +234,7 @@ class RoleplayItemList(OptionList):
                 for option_id in self._rows
             ]
         )
-        self._restore(
-            cursor_id=cursor_id,
-            cursor_index=anchor.cursor_index if anchor is not None else None,
-            top_index=anchor.top_index if anchor is not None else 0,
-        )
+        self._restore(anchor)
         self._apply_pending_active()
         self._position_changed()
         return dropped
@@ -269,22 +265,18 @@ class RoleplayItemList(OptionList):
         self._position_changed()
         return dropped
 
-    def _restore(
-        self, *, cursor_id: str | None, cursor_index: int | None, top_index: int
-    ) -> None:
-        count = self.option_count
-        if not count:
+    def _restore(self, anchor: frame_state.ListAnchor) -> None:
+        if not self._rows:
             return
-        if top_index:
-            self.scroll_to(
-                y=min(top_index, count - 1) * self._density,
-                animate=False,
-                immediate=True,
-            )
-        if cursor_id is not None and cursor_id in self._rows:
-            self.highlighted = self.get_option_index(cursor_id)
-        elif cursor_index is not None:
-            self.highlighted = min(max(cursor_index, 0), count - 1)
+        first_line = anchor.first_line_in(tuple(self._rows), self._density)
+        self.scroll_to(y=first_line, animate=False, immediate=True)
+        if anchor.cursor_id is not None and anchor.cursor_id in self._rows:
+            self.highlighted = self.get_option_index(anchor.cursor_id)
+        elif anchor.cursor_index is not None:
+            self.highlighted = min(anchor.cursor_index, self.option_count - 1)
+        if not anchor.cursor_shown:
+            # Setting the cursor scrolled to it: go back to where the user looked.
+            self.scroll_to(y=first_line, animate=False, immediate=True)
 
     def _rebuild(
         self, needs: Callable[[str, frame_state.ItemPrompt], bool], *, top: int
@@ -306,7 +298,7 @@ class RoleplayItemList(OptionList):
         if changed:
             cursor = self.highlighted_id()
             self.set_options(options)
-            self._restore(cursor_id=cursor, cursor_index=None, top_index=top)
+            self._restore(frame_state.ListAnchor(cursor, top_index=top))
         return changed
 
     def _refresh_rows(self, option_ids: Sequence[str]) -> None:

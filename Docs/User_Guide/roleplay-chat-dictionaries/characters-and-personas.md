@@ -317,8 +317,10 @@ On success, when nothing is unsaved and you have not moved on since you
 picked the file: **"Character imported."**, and the list jumps to the new
 row (switching to Characters if another mode is showing); if the card
 carried a lorebook the toast gains **" Lorebook '{name}' attached (N
-entries)."** Otherwise the open draft and the list stay as they are and the
-toast names where it went: "Imported Wren · in Characters". If that name
+entries)."** Otherwise the open draft, your selection, the cursor and the
+scroll position stay as they are and the toast names where it went: "Imported
+Wren · in Characters". If the Characters list is showing, the new character
+appears in it (with a search or tag on, only if it matches). If that name
 already existed you get **"Character already existed; selected it.
 Re-importing does not update an existing character."** — delete the old
 character first, or import under a different name.

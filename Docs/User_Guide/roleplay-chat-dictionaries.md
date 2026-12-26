@@ -167,8 +167,10 @@ file, the new item opens in its own kind (the list switches to it).
 "Newer" means a create, a kind switch, a selection, a cursor move, a
 search, sort or tag change, or Escape clearing the search. Edited lore book
 Settings that are not saved yet, or a Settings save still running, count as
-unsaved here. Otherwise the open draft and the list stay as they are and a
-toast names where it went: "Imported Wren · in Lore books". Opening the new
+unsaved here. Otherwise the open draft, your selection, the cursor and the
+scroll position stay as they are and a toast names where it went: "Imported
+Wren · in Lore books". If the list of that kind is showing, the new item
+appears in it (with a search or tag on, only if it matches). Opening the new
 item clears the list's search so the item shows. If you start a draft, pick a
 row or leave Roleplay while the list reloads, the item is not opened and your
 search and sort come back. A search, sort, tag or kind change you make in

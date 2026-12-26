@@ -684,6 +684,40 @@ def test_same_list_ignores_only_the_generation():
     assert not frame_state.same_list(_fence("a"), _fence("b"))
 
 
+def test_an_anchor_finds_its_first_row_by_id_and_the_very_top_stays_the_top():
+    ids = [f"character:{index}" for index in range(20)]
+    grown = ["character:new", *ids]
+    anchor = frame_state.ListAnchor.of(ids, 7, 2, 11, 10)
+    assert anchor.first_line_in(ids, 2) == 11
+    assert anchor.first_line_in(grown, 2) == 13, "not the same rows and cut line"
+    assert anchor.first_line_in([row for row in ids if row != "character:5"], 2) == 11
+    assert anchor.first_line_in(ids[:3], 2) == 5, "not the last row left"
+    assert anchor.first_line_in(ids, 1) == 5, "a line past a one-line row"
+    top = frame_state.ListAnchor.of(ids, 0, 2, 0, 10)
+    assert top.first_line_in(grown, 2) == 0
+
+
+def test_an_anchor_knows_whether_the_cursor_row_was_wholly_in_view():
+    ids = [f"character:{index}" for index in range(20)]
+    shown = [
+        index
+        for index in range(20)
+        if frame_state.ListAnchor.of(ids, index, 2, 11, 10).cursor_shown
+    ]
+    assert shown == [6, 7, 8, 9]
+    assert frame_state.ListAnchor.of([], None, 1, 0, 10).cursor_shown
+
+
+def test_only_the_live_lists_own_rows_hold_the_users_place():
+    window = frame_state.ListWindowState()
+    assert not window.shows(_fence())
+    window.landing(_fence(generation=1))
+    assert window.shows(_fence(generation=2)), "its own newer reload"
+    assert not window.shows(_fence("typed", generation=2))
+    window.forget_rows()
+    assert not window.shows(_fence(generation=1))
+
+
 def test_a_leave_keeps_landed_rows_usable_and_forgets_the_owed_move():
     window = frame_state.ListWindowState()
     window.landing(_fence(generation=0))

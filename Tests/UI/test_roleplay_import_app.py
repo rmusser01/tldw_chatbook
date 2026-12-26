@@ -34,6 +34,7 @@ from textual.screen import Screen
 from textual.widgets import Button, Input, Static, TabbedContent
 
 import tldw_chatbook.app  # noqa: F401  -- collection-time import (lessons-testing-evidence: Tests/UI RecoveryRequired at setup)
+import tldw_chatbook.UI.Persona_Modules.roleplay_frame_state as frame_state
 import tldw_chatbook.UI.Persona_Modules.roleplay_import_parse as parse_module
 import tldw_chatbook.UI.Persona_Modules.roleplay_import_sniff as sniff_module
 from Tests.Actor_Packs.test_actor_pack_attribution import services
@@ -42,6 +43,7 @@ from Tests.UI.roleplay_frame_harness import (
     fake_file_picker,
     list_state,
     open_styled_roleplay,
+    painted_option_rows,
     painted_rows,
     painted_text,
     select_roleplay_item,
@@ -855,6 +857,7 @@ async def test_an_import_with_a_dirty_draft_lands_and_a_literal_toast_names_wher
     ) as pilot:
         screen = pilot.app.screen
         name = await _dirty_character_draft(pilot)
+        characters = _listed_names(screen)
         notices = _record_app_notices(pilot.app)
         await _press_import(pilot)
         toast = "Imported Kepler Atlas · in Lore books"
@@ -865,6 +868,7 @@ async def test_an_import_with_a_dirty_draft_lands_and_a_literal_toast_names_wher
         await settle(pilot)
         assert import_env.lore_books() == ["Kepler Atlas"]
         assert screen.state.active_mode == "characters"
+        assert _listed_names(screen) == characters
         # No unsaved-changes dialog either: the landing never asks.
         assert pilot.app.screen is screen
         assert _draft_kept(screen, name)
@@ -898,7 +902,8 @@ async def test_a_draft_started_during_a_slow_import_is_never_replaced(
             )
             await settle(pilot)
             assert pilot.app.screen is screen
-            assert _draft_kept(screen, name)
+            assert _draft_kept(screen, name) and pilot.app.focused is name
+            assert "Wren Halloway" in _listed_names(screen)
             assert notices[-1:] == ["Imported Wren Halloway · in Characters"]
 
 
@@ -950,7 +955,7 @@ async def test_a_cursor_move_during_an_import_keeps_the_cursor_and_toasts(
             item_list.focus()
             await pilot.press("end")
             await settle(pilot)
-            moved_to = item_list.highlighted
+            moved_to = item_list.highlighted_id()
             release.set()
             await wait_until(
                 pilot, lambda: _import_idle(screen), what="the import done"
@@ -958,8 +963,241 @@ async def test_a_cursor_move_during_an_import_keeps_the_cursor_and_toasts(
             await settle(pilot)
             assert "Wren Halloway" in import_env.characters()
             assert screen.state.selected_entity_id == loaded
-            assert item_list.highlighted == moved_to
+            assert item_list.highlighted_id() == moved_to
             assert notices[-1:] == ["Imported Wren Halloway · in Characters"]
+
+
+@contextmanager
+def _held_import(
+    monkeypatch,
+) -> Iterator[tuple[threading.Event, threading.Event]]:
+    """Hold the picked file's import, whatever its kind, until ``release`` is set.
+
+    The screen's own worker waits meanwhile, so ``settle`` would wait for it too.
+    """
+    entered, release = threading.Event(), threading.Event()
+    real = sniff_module.sniff_import_file
+
+    def slow(*args, **kwargs):
+        entered.set()
+        assert release.wait(30), "the held import was never released"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(sniff_module, "sniff_import_file", slow)
+    try:
+        yield entered, release
+    finally:
+        release.set()
+
+
+#: Each kind's fixture; its import sorts between "Alder" and "Zinc" rows.
+_LISTED_FIXTURES = {
+    "character": "card_v2.json",
+    "lore": "lore_tldw_export.json",
+    "dictionary": "dictionary_export.json",
+}
+
+
+def _seed_rows(env: ImportEnv, kind: str, *names: str) -> None:
+    for name in names:
+        if kind == "character":
+            env.db.add_character_card({"name": name, "description": "seed"})
+        elif kind == "lore":
+            WorldBookManager(env.db).create_world_book(name)
+        else:
+            env.dictionaries_service.create_dictionary({"name": name})
+
+
+async def _show_kind(pilot, screen, kind: str) -> None:
+    mode = frame_state.MODE_FOR_KIND[kind]
+    if screen.state.active_mode != mode:
+        assert await pilot.click(f"#personas-mode-{mode}")
+        await wait_until(
+            pilot, lambda: screen.state.active_mode == mode, what=f"{mode} showing"
+        )
+        await settle(pilot)
+
+
+def _listed_names(screen) -> list[str]:
+    return [item.name for item in list_state(screen).items]
+
+
+@pytest.mark.parametrize("meanwhile", ["pick", "cursor"])
+@pytest.mark.parametrize("kind", sorted(_LISTED_FIXTURES))
+async def test_an_import_that_was_not_selected_is_in_the_list(
+    kind, meanwhile, import_env, mock_app_instance, monkeypatch
+):
+    """The toast says "Imported X · in Kind", so the list on screen shows X too."""
+    fixture = _LISTED_FIXTURES[kind]
+    name = EXPECTED_NAMES[fixture]
+    _seed_rows(import_env, kind, "Alder", "Zinc")
+    fake_file_picker(monkeypatch, import_env.files[fixture])
+    with _held_import(monkeypatch) as (entered, release):
+        async with open_styled_roleplay(
+            "mock", mock_app_instance, size=SIZE, character_db=import_env.db
+        ) as pilot:
+            screen = pilot.app.screen
+            await _show_kind(pilot, screen, kind)
+            notices = _record_notices(monkeypatch, screen)
+            item_list = screen.query_one("#personas-library-rows")
+            await _press_import(pilot)
+            await wait_until(pilot, entered.is_set, what="the import running")
+            before = _listed_names(screen)
+            assert name not in before
+            zinc = visible_item_ids(screen)[before.index("Zinc")]
+            if meanwhile == "pick":
+                await select_roleplay_item(pilot, screen, zinc)
+                await wait_until(
+                    pilot,
+                    lambda: screen.state.selected_entity_name == "Zinc",
+                    what="the user's selection",
+                )
+            else:
+                item_list.focus()
+                await pilot.press("end")
+            await pilot.pause()
+            selected = screen.state.selected_entity_id
+            assert item_list.highlighted_id() == zinc
+            release.set()
+            await wait_until(
+                pilot, lambda: _import_idle(screen), what="the import done"
+            )
+            await settle(pilot)
+            assert name in import_env.names(kind)
+            landed = frame_state.import_landed_toast(name, kind)
+            assert notices[-1:] == [landed]
+            assert _listed_names(screen) == sorted([*before, name])
+            header = str(screen.query_one("#personas-purpose", Static).renderable)
+            assert header.endswith(f" · {len(before) + 1}")
+            assert item_list.highlighted_id() == zinc
+            assert screen.state.selected_entity_id == selected
+
+
+def _painted_ids(item_list) -> dict[str, list[int]]:
+    """The screen lines each row in view is painted on."""
+    ids = item_list.loaded_ids()
+    painted = painted_option_rows(item_list)
+    return {ids[index]: lines for index, lines in painted.items()}
+
+
+@pytest.mark.parametrize("kind", sorted(_LISTED_FIXTURES))
+async def test_an_import_that_was_not_selected_leaves_a_scrolled_list_where_it_is(
+    kind, import_env, mock_app_instance, monkeypatch
+):
+    """The row lands above the rows in view, in a list of two whole windows. The
+    scrollbar left the cursor behind and stopped between two lines, halfway
+    down a two-line row: every row stays loaded, and the same rows stay
+    painted on the same lines. 38 rows, so the import does not cross the 40
+    that make every row one line high."""
+    monkeypatch.setattr(personas_screen_module, "PERSONAS_LIBRARY_PAGE_SIZE", 19)
+    fixture = _LISTED_FIXTURES[kind]
+    name = EXPECTED_NAMES[fixture]
+    more = 38 - len(import_env.names(kind))
+    _seed_rows(import_env, kind, *(f"Zed {index:02d}" for index in range(more)))
+    fake_file_picker(monkeypatch, import_env.files[fixture])
+    with _held_import(monkeypatch) as (entered, release):
+        async with open_styled_roleplay(
+            "mock", mock_app_instance, size=(220, 55), character_db=import_env.db
+        ) as pilot:
+            screen = pilot.app.screen
+            await _show_kind(pilot, screen, kind)
+            item_list = screen.query_one("#personas-library-rows")
+            await _press_import(pilot)
+            await wait_until(pilot, entered.is_set, what="the import running")
+            item_list.focus()
+            await pilot.press("end")
+            await wait_until(
+                pilot,
+                lambda: (
+                    not item_list.more_available
+                    and item_list.highlighted == item_list.option_count - 1
+                ),
+                what="the cursor on the list's last row",
+            )
+            item_list.scroll_to(y=4.6, animate=False, immediate=True)
+            await pilot.pause()
+            names, cursor = _listed_names(screen), item_list.highlighted_id()
+            in_view = _painted_ids(item_list)
+            assert len(names) == 38 and cursor not in in_view
+            assert [len(lines) for lines in in_view.values()][:2] == [1, 2]
+            release.set()
+            await wait_until(
+                pilot, lambda: _import_idle(screen), what="the import done"
+            )
+            await settle(pilot)
+            assert _listed_names(screen) == sorted([*names, name])
+            assert _painted_ids(item_list) == in_view
+            assert item_list.highlighted_id() == cursor
+
+
+def _held_list_read(
+    monkeypatch, screen, kind: str
+) -> tuple[threading.Event, threading.Event]:
+    """Hold every read of ``kind``'s list from here on until ``read_on`` is set."""
+    reading, read_on = threading.Event(), threading.Event()
+    if kind == "character":
+        real_page = personas_screen_module.get_character_page_for_ui
+
+        def slow_page(*args, **kwargs):
+            reading.set()
+            assert read_on.wait(30), "the held read was never released"
+            return real_page(*args, **kwargs)
+
+        monkeypatch.setattr(
+            personas_screen_module, "get_character_page_for_ui", slow_page
+        )
+    else:
+        service = screen._dictionary_scope_service()
+        real_list = service.list_dictionaries
+
+        async def slow_list(*args, **kwargs):
+            reading.set()
+            released = await asyncio.to_thread(read_on.wait, 30)
+            assert released, "the held read was never released"
+            return await real_list(*args, **kwargs)
+
+        monkeypatch.setattr(service, "list_dictionaries", slow_list)
+    return reading, read_on
+
+
+@pytest.mark.parametrize("kind", ["character", "dictionary"])
+async def test_a_cursor_moved_while_the_list_reads_an_import_in_stays_there(
+    kind, import_env, mock_app_instance, monkeypatch
+):
+    """The user is at work in the list when an import lands unselected, so its
+    reload never puts the cursor back to where it stood when the read began."""
+    fixture = _LISTED_FIXTURES[kind]
+    _seed_rows(import_env, kind, "Alder", "Zinc")
+    fake_file_picker(monkeypatch, import_env.files[fixture])
+    with _held_import(monkeypatch) as (entered, release):
+        async with open_styled_roleplay(
+            "mock", mock_app_instance, size=SIZE, character_db=import_env.db
+        ) as pilot:
+            screen = pilot.app.screen
+            await _show_kind(pilot, screen, kind)
+            item_list = screen.query_one("#personas-library-rows")
+            await _press_import(pilot)
+            await wait_until(pilot, entered.is_set, what="the import running")
+            item_list.focus()
+            await pilot.press("end")
+            await pilot.pause()
+            before = item_list.highlighted_id()
+            reading, read_on = _held_list_read(monkeypatch, screen, kind)
+            release.set()
+            try:
+                await wait_until(pilot, reading.is_set, what="the list's read")
+                await pilot.press("home")
+                await pilot.pause()
+                moved_to = item_list.highlighted_id()
+            finally:
+                read_on.set()
+            await wait_until(
+                pilot, lambda: _import_idle(screen), what="the import done"
+            )
+            await settle(pilot)
+            assert moved_to != before
+            assert EXPECTED_NAMES[fixture] in _listed_names(screen)
+            assert item_list.highlighted_id() == moved_to
 
 
 async def test_a_clean_import_of_another_kind_switches_to_it_and_selects_it(
@@ -1003,6 +1241,46 @@ async def test_a_clean_import_of_another_kind_switches_to_it_and_selects_it(
         assert import_env.lore_books() == ["Kepler Atlas", "Kepler Atlas 2"]
 
 
+async def test_a_card_that_lands_after_a_switch_to_the_server_leaves_its_list_alone(
+    import_env, mock_app_instance, monkeypatch
+):
+    """The server's list does not hold a card saved here, so the landing
+    neither blanks that list nor asks the server for it again."""
+    records = [{"id": 7, "name": "Remote Elara"}]
+    server = SimpleNamespace(
+        local_service=None,
+        list_characters=AsyncMock(return_value={"items": records, "total": 1}),
+        search_characters=AsyncMock(return_value={"items": records, "total": 1}),
+        get_character=AsyncMock(return_value=dict(records[0], description="Remote")),
+    )
+    fake_file_picker(monkeypatch, import_env.files["card_v2.json"])
+    with _slow_character_import(monkeypatch) as (entered, release):
+        async with open_styled_roleplay(
+            "mock", mock_app_instance, size=SIZE, character_db=import_env.db
+        ) as pilot:
+            screen = pilot.app.screen
+            await _press_import(pilot)
+            await wait_until(pilot, entered.is_set, what="the import in its thread")
+            mock_app_instance.active_server_id = "server-a"
+            pilot.app.character_persona_scope_service = server
+            await screen.handle_runtime_backend_changed("server")
+            await wait_until(
+                pilot,
+                lambda: _listed_names(screen) == ["Remote Elara"],
+                what="the server's list",
+            )
+            await settle(pilot)
+            reads = server.list_characters.await_count
+            release.set()
+            await wait_until(
+                pilot, lambda: _import_idle(screen), what="the import done"
+            )
+            await settle(pilot)
+            assert "Wren Halloway" in import_env.characters()
+            assert _listed_names(screen) == ["Remote Elara"]
+            assert server.list_characters.await_count == reads
+
+
 async def test_an_import_that_lands_after_a_kind_switch_still_toasts(
     import_env, mock_app_instance, monkeypatch
 ):
@@ -1015,6 +1293,10 @@ async def test_an_import_that_lands_after_a_kind_switch_still_toasts(
         ) as pilot:
             screen = pilot.app.screen
             notices = _record_notices(monkeypatch, screen)
+            refresh = AsyncMock()
+            monkeypatch.setattr(
+                screen.character_handler, "refresh_character_list", refresh
+            )
             await _press_import(pilot)
             await wait_until(pilot, entered.is_set, what="the import in its thread")
             assert await pilot.click("#personas-mode-personas")
@@ -1031,6 +1313,8 @@ async def test_an_import_that_lands_after_a_kind_switch_still_toasts(
             assert "Wren Halloway" in import_env.characters()
             assert screen.state.active_mode == "personas"
             assert notices[-1:] == ["Imported Wren Halloway · in Characters"]
+            # Nor does Characters' reload, with its loading box, run over it.
+            refresh.assert_not_awaited()
 
 
 async def test_a_dictionary_import_in_dictionaries_mode_toasts(
@@ -1218,7 +1502,7 @@ async def test_end_with_rows_still_unloaded_during_an_import_keeps_the_cursor(
                 ),
                 what="the cursor on the list's last row",
             )
-            moved_to = item_list.highlighted
+            moved_to = item_list.highlighted_id()
             release.set()
             await wait_until(
                 pilot, lambda: _import_idle(screen), what="the import done"
@@ -1226,45 +1510,84 @@ async def test_end_with_rows_still_unloaded_during_an_import_keeps_the_cursor(
             await settle(pilot)
             assert "Wren Halloway" in import_env.characters()
             assert screen.state.selected_entity_id == loaded
-            assert item_list.highlighted == moved_to
+            assert item_list.highlighted_id() == moved_to
             assert notices[-1:] == ["Imported Wren Halloway · in Characters"]
 
 
+@pytest.mark.parametrize("matched", [False, True], ids=["not-matched", "matched"])
+@pytest.mark.parametrize("kind", sorted(_LISTED_FIXTURES))
 async def test_a_search_typed_during_an_import_is_kept_and_the_import_toasts(
-    import_env, mock_app_instance, monkeypatch
+    kind, matched, import_env, mock_app_instance, monkeypatch
 ):
     """A search typed after the picker opened is a newer intent: the landing
     leaves it and toasts. On dev the character landing cleared it and
     selected (exists on dev); for lore and dictionaries dev kept the query,
-    so clearing it there would have been new with B2b. B2b fixes both."""
+    so clearing it there would have been new with B2b. B2b fixes both.
+    The searched list gains the import's row only if the search matches it."""
+    fixture = _LISTED_FIXTURES[kind]
+    name = EXPECTED_NAMES[fixture]
+    _seed_rows(import_env, kind, "Zinc")
+    typed = name[:4] if matched else "Zinc"
+    found = [] if matched else ["Zinc"]
+    fake_file_picker(monkeypatch, import_env.files[fixture])
+    with _held_import(monkeypatch) as (entered, release):
+        async with open_styled_roleplay(
+            "mock", mock_app_instance, size=SIZE, character_db=import_env.db
+        ) as pilot:
+            screen = pilot.app.screen
+            await _show_kind(pilot, screen, kind)
+            notices = _record_notices(monkeypatch, screen)
+            await _press_import(pilot)
+            await wait_until(pilot, entered.is_set, what="the import running")
+            loaded = screen.state.selected_entity_id
+            search = screen.query_one("#personas-library-search", Input)
+            search.focus()
+            await pilot.press(*typed)
+            await wait_until(
+                pilot,
+                lambda: (
+                    screen.state.search_query == typed
+                    and not screen._search_rows_pending(screen._list_fence())
+                    and _listed_names(screen) == found
+                ),
+                what="the typed search's rows",
+            )
+            release.set()
+            await wait_until(
+                pilot, lambda: _import_idle(screen), what="the import done"
+            )
+            await settle(pilot)
+            assert name in import_env.names(kind)
+            assert search.value == typed and pilot.app.focused is search
+            assert screen.state.search_query == typed
+            assert _listed_names(screen) == ([name] if matched else found)
+            assert screen.state.selected_entity_id == loaded
+            assert notices[-1:] == [frame_state.import_landed_toast(name, kind)]
+
+
+@pytest.mark.parametrize("tag, listed", [("hero", []), ("imported", ["Wren Halloway"])])
+async def test_a_tag_picked_during_an_import_lists_it_only_if_it_has_that_tag(
+    tag, listed, import_env, mock_app_instance, monkeypatch
+):
     fake_file_picker(monkeypatch, import_env.files["card_v2.json"])
     with _slow_character_import(monkeypatch) as (entered, release):
         async with open_styled_roleplay(
             "mock", mock_app_instance, size=SIZE, character_db=import_env.db
         ) as pilot:
             screen = pilot.app.screen
-            notices = _record_notices(monkeypatch, screen)
             await _press_import(pilot)
             await wait_until(pilot, entered.is_set, what="the import in its thread")
-            loaded = screen.state.selected_entity_id
-            search = screen.query_one("#personas-library-search", Input)
-            search.focus()
-            await pilot.press(*"Abel")
-            await wait_until(
-                pilot,
-                lambda: screen.state.search_query == "Abel",
-                what="the typed search",
-            )
+            await screen._apply_tag_filter(tag)
+            await settle(pilot)
+            assert _listed_names(screen) == []
             release.set()
             await wait_until(
                 pilot, lambda: _import_idle(screen), what="the import done"
             )
             await settle(pilot)
             assert "Wren Halloway" in import_env.characters()
-            assert search.value == "Abel"
-            assert screen.state.search_query == "Abel"
-            assert screen.state.selected_entity_id == loaded
-            assert notices[-1:] == ["Imported Wren Halloway · in Characters"]
+            assert screen.state.tag_filter == tag
+            assert _listed_names(screen) == listed
 
 
 async def test_a_sort_cycle_and_a_tag_pick_are_newer_intents(
@@ -1461,6 +1784,7 @@ async def test_an_import_that_lands_under_the_new_chooser_toasts_and_selects_not
             )
             await settle(pilot)
             assert screen.state.selected_entity_id == loaded
+            assert "Wren Halloway" in _listed_names(screen)
             assert notices[-1:] == ["Imported Wren Halloway · in Characters"]
 
 

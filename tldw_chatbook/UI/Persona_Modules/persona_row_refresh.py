@@ -1,11 +1,17 @@
-"""The Personas library's row reload after a delete, and the delete latch that spans it (TASK-47523)."""
+"""The Personas library's row reload after a delete (and the latch that spans it, TASK-47523) or an import."""
 
 from __future__ import annotations
 
 import asyncio
 from typing import Any
 
+from textual.css.query import QueryError
 from textual.worker import Worker, WorkerCancelled
+
+from tldw_chatbook.UI.Persona_Modules.roleplay_list_window_state import ListAnchor
+from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
+    PersonasLibraryPane,
+)
 
 
 async def _wait_unless_superseded(worker: Worker[Any]) -> None:
@@ -26,14 +32,33 @@ async def _wait_unless_superseded(worker: Worker[Any]) -> None:
             raise asyncio.CancelledError from None
 
 
-async def _refresh_kind_rows(screen: Any, kind: str) -> None:
-    """Reload ``screen``'s library rows for the deleted items' ``kind`` (F-040).
+def _anchor_in_place(screen: Any) -> ListAnchor | None:
+    """Where the user stands in the live list, for a reload that keeps it there.
+
+    None when the rows on screen are another list's (a typed search or a new
+    sort is still on its way) or no list's (a server reload blanked them): a
+    place in those means nothing in the list that lands.
+    """
+    if not screen._window_state.shows(screen._list_fence()):
+        return None
+    try:
+        return screen.query_one(PersonasLibraryPane).list_anchor()
+    except QueryError:
+        return None
+
+
+async def _refresh_kind_rows(
+    screen: Any, kind: str, *, keep_place: bool = False
+) -> None:
+    """Reload ``screen``'s library rows for the deleted or imported items' ``kind`` (F-040).
 
     ``PersonasScreen._refresh_rows_after_delete`` is an alias of it.
 
     Args:
         screen: The Personas screen whose rows are reloaded.
         kind: "character", "persona", "dictionary" or "lore".
+        keep_place: Leave the user's view and cursor of a dictionary or lore
+            list where they are (a character write always does).
     """
     if kind == "character":
         await screen.character_handler.refresh_character_list()
@@ -44,9 +69,13 @@ async def _refresh_kind_rows(screen: Any, kind: str) -> None:
         # (mode button, Retry) supersedes the wait and so releases the latch.
         await _wait_unless_superseded(screen._refresh_profile_rows_worker())
     elif kind == "dictionary":
-        await screen._render_dictionary_rows(query=screen.state.search_query)
+        await screen._render_dictionary_rows(
+            query=screen.state.search_query, keep_place=keep_place
+        )
     elif kind == "lore":
-        await screen._render_lore_rows(query=screen.state.search_query)
+        await screen._render_lore_rows(
+            query=screen.state.search_query, keep_place=keep_place
+        )
 
 
 def _delete_still_finishing(screen: Any) -> bool:
