@@ -857,6 +857,26 @@ async def test_a_plugin_rule_is_captured_when_a_failed_reply_is_retried(
             assert str(messages).count("ALWAYS_RULE_BODY") == 1
 
 
+def test_only_the_rules_that_lead_a_message_are_left_out_of_its_text():
+    """TASK-49394: a skill named in a sentence, and what follows it, stays."""
+    from tldw_chatbook.Chat.console_prepared_request import without_plugin_rules
+    from tldw_chatbook.Plugins.context import instruction_block
+
+    def block(component, body="BODY"):
+        return str(instruction_block("install", component, "revision", body))
+
+    rules = "\n\n".join([block("rule:style"), block("rule:hand", 'a "rule:" }\n\nb')])
+    skill = f"compare rust using {block('skill:tidy')}\n\nBundled files: refs/a.md"
+    for text in (
+        "which framework",
+        skill,
+        block("skill:tidy") + "\n\nBundled files: refs/a.md",
+        block("skill:tidy", '"component_id": "rule:style"') + "\n\nmore",
+    ):
+        assert without_plugin_rules(text) == text
+        assert without_plugin_rules(f"{rules}\n\n{text}") == text
+
+
 def test_a_plugin_rule_is_the_only_new_part_of_an_image_message():
     """TASK-49394: joining a rule is a text transform; anything else is refused."""
     from tldw_chatbook.Chat.console_prepared_request import (

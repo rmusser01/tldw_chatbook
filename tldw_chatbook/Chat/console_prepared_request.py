@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
@@ -165,6 +166,27 @@ def join_plugin_rules(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
             content[part] = {**content[part], "text": joined(content[part]["text"])}
     rows[index] = {**rows[index], "content": content}
     return rows
+
+
+#: One or more rule blocks (``Plugins.context.instruction_block``) that lead a text.
+_LEADING_RULES = re.compile(
+    r'(?:<untrusted-plugin-context>\n\{.*?"component_id": "rule:.*\}\n'
+    r"</untrusted-plugin-context>\n\n)+"
+)
+
+
+def without_plugin_rules(text: str) -> str:
+    """Return a user row's text without the rules that lead it.
+
+    Args:
+        text: The text :func:`join_plugin_rules` returned, or any other.
+
+    Returns:
+        The text after its leading rule blocks. Other plugin material and a
+        rule with no text after it stay.
+    """
+    match = _LEADING_RULES.match(text)
+    return text[match.end() :] if match else text
 
 
 MEMORY_OPEN_TAG = "<chatbook_conversation_memory>"
