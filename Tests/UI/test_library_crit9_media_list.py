@@ -15,7 +15,6 @@ from textual.widgets.option_list import Option
 
 from tldw_chatbook.Library.library_shell_state import LIBRARY_CHOICE_ACTIVE_MARKER
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
-    LIBRARY_CHOICE_CURSOR,
     LibraryChoiceOptionList,
 )
 from tldw_chatbook.Widgets.Library.library_media_canvas import (
@@ -24,6 +23,7 @@ from tldw_chatbook.Widgets.Library.library_media_canvas import (
 
 from Tests.UI.test_library_media_render_fixes import _host, _painted
 from Tests.UI.test_library_media_side_by_side import _open_media_list
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_shell import (
     _wait_for_condition,
     _wait_for_selector,
@@ -183,6 +183,7 @@ async def _enter_select_mode(screen, pilot):
 
 @pytest.mark.parametrize("size", ((100, 30), (60, 24)))
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_the_shared_count_margin_never_clips_the_trash_heading(size):
     """task-32227 review, finding 5: the margin rides a heading too.
 
@@ -201,6 +202,7 @@ async def test_the_shared_count_margin_never_clips_the_trash_heading(size):
     host = _host()
     async with host.run_test(size=size) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         title = await _wait_for_selector(
             screen, pilot, "#library-media-trash-title"

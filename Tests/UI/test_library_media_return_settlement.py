@@ -22,6 +22,7 @@ from Tests.UI.test_library_media_side_by_side import (
     _open_media_list,
     _open_scrolled_compact_media_viewer,
 )
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_prompts_canvas import _FakePromptScopeServiceWithList
 from Tests.UI.test_library_shell import (
     LibraryProductionCSSHarness,
@@ -351,7 +352,7 @@ async def test_trash_return_capture_is_frozen_control_receipt_from_normal_media(
 
     async with host.run_test(size=COMPACT_SCROLL_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
         trash_button = screen.query_one("#library-media-trash-open", Button)
         trash_button.focus()
         content_signature = screen._media_controller._library_media_content_signature()
@@ -959,6 +960,7 @@ async def test_real_compact_transition_floors_prechange_owner_geometry(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_stale_programmatic_focus_releases_guard_before_user_refocus() -> None:
     app = _build_media_test_app()
     _seed_conversations(app, _two_conversations(), media=_many_media_items())
@@ -966,6 +968,7 @@ async def test_stale_programmatic_focus_releases_guard_before_user_refocus() -> 
 
     async with host.run_test(size=COMPACT_SCROLL_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         screen._library_notes_restoring_focus = False
         screen._mark_library_notes_user_interaction()
         target = screen.query_one("#library-media-type-filter", Button)
@@ -1549,6 +1552,7 @@ async def test_old_owner_and_below_floor_geometry_cannot_settle(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_trash_back_exact_scroll_precedes_captured_control_focus(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1561,6 +1565,7 @@ async def test_trash_back_exact_scroll_precedes_captured_control_focus(
 
     async with host.run_test(size=COMPACT_SCROLL_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-media-row-15")
         selected = screen.query_one("#library-media-row-15", Button)
         selected_id = str(selected.media_id)
@@ -1614,6 +1619,7 @@ async def test_trash_back_exact_scroll_precedes_captured_control_focus(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_unavailable_trash_control_uses_exact_scroll_row_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1626,6 +1632,7 @@ async def test_unavailable_trash_control_uses_exact_scroll_row_fallback(
 
     async with host.run_test(size=COMPACT_SCROLL_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-media-row-15")
         selected = screen.query_one("#library-media-row-15", Button)
         selected_id = str(selected.media_id)
@@ -2472,6 +2479,7 @@ async def test_post_exact_user_takeover_prevents_recompose_renewal() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_trash_capture_uses_opener_identity_without_prefocus() -> None:
     """Trash captures its semantic opener, never arbitrary current focus."""
     receipt_type, *_ = _require_return_protocol()
@@ -2481,6 +2489,7 @@ async def test_trash_capture_uses_opener_identity_without_prefocus() -> None:
 
     async with host.run_test(size=COMPACT_SCROLL_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         unrelated = screen.query_one("#library-media-type-filter", Button)
         unrelated.focus(scroll_visible=False)
         await pilot.pause()
@@ -2498,6 +2507,7 @@ async def test_trash_capture_uses_opener_identity_without_prefocus() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("semantic_row_state", ("absent", "mismatched"))
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_control_exact_return_requires_matching_semantic_row(
     monkeypatch: pytest.MonkeyPatch,
     semantic_row_state: str,
@@ -2510,6 +2520,7 @@ async def test_control_exact_return_requires_matching_semantic_row(
 
     async with host.run_test(size=COMPACT_SCROLL_SIZE) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         await _wait_for_selector(screen, pilot, "#library-media-row-15")
         semantic_row = screen.query_one("#library-media-row-15", Button)
         selected_id = str(semantic_row.media_id)

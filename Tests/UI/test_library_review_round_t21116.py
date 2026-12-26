@@ -14,6 +14,7 @@ from textual.widgets import Button
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_library_canvas_scoped_sync import _screen_recompose_spy
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_per_click_recompose_t21116 import (
     _boot_media_library,
     _media_app_host,
@@ -91,7 +92,7 @@ async def test_late_media_detail_arrival_cannot_clobber_the_trash_view() -> None
         # task-31272: "‹ Back" is not composed in the three-pane shell, so
         # leave through the seam the button and Escape both share.
         screen._media_controller._exit_library_media_viewer()
-        await _wait_for_selector(screen, pilot, "#library-media-trash-open")
+        await _wait_for_first_media_page(screen, pilot)
 
         screen.query_one("#library-media-trash-open", Button).press()
         await _wait_for_selector(screen, pilot, "#library-media-trash-canvas")
