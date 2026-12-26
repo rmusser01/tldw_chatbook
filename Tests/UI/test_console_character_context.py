@@ -2267,8 +2267,9 @@ async def test_a_waiting_search_reads_only_the_scope_it_finds_after_the_build(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("greeting_saved", [False, True])
 async def test_choosing_a_character_during_the_build_keeps_the_search(
-    held_index_build,
+    held_index_build, greeting_saved
 ) -> None:
     """TASK-49281: the refresh met the build and left "rebuilding · Retry"."""
     from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
@@ -2288,12 +2289,16 @@ async def test_choosing_a_character_during_the_build_keeps_the_search(
     search = asyncio.create_task(controller.search("lantern"))
     assert await asyncio.to_thread(held.started.wait, 20)
     controller.invalidate_scope()  # what the character picker does first
+    if greeting_saved:  # moves the revision, so the running build is refused
+        await asyncio.to_thread(
+            held.database.add_message,
+            {"conversation_id": "lit", "sender": "Keeper", "content": "Welcome"},
+        )
     refresh = asyncio.create_task(character_presentation_work(controller, screen))
     for _ in range(400):
-        if "rebuilding" in controller.state.error:
+        if controller.state.groups:
             break
         await asyncio.sleep(0.05)
-    assert "rebuilding" in controller.state.error
     assert controller.state.groups  # the panel does not wait for the build
     held.release.set()
     await asyncio.wait_for(asyncio.gather(search, refresh), 20)

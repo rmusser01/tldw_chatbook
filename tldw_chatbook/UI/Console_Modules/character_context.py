@@ -773,6 +773,7 @@ class ConsoleCharacterContextController:
         # Keyword index; one run beside it would only be told BUILDING. The
         # scope is captured inside, so a long wait cannot make it stale.
         self._keyword_search_lock = asyncio.Lock()
+        self._interrupted_query = ""
         self._presentation_scope_key: tuple | None = None
         self._presentation_scope_at = 0.0
         self._successful_refresh_generation: int | None = None
@@ -1060,6 +1061,8 @@ class ConsoleCharacterContextController:
 
         if _supersede:
             self._generation += 1
+            if self.state.phase is ConsoleCharacterOperationPhase.SEARCHING:
+                self._interrupted_query = self.state.query
         self._scope_invalidations += 1
         self._scope_checked = None
         self._publish(replace(
@@ -2280,6 +2283,7 @@ class ConsoleCharacterContextController:
         from ...Utils.input_validation import validate_console_switcher_query
 
         normalized = validate_console_switcher_query(query).strip()
+        self._interrupted_query = ""
         if not normalized:
             self._generation += 1
             snapshot = self._browse_snapshot
@@ -2421,6 +2425,24 @@ class ConsoleCharacterContextController:
                 ConsoleCharacterOperationPhase.SEARCHING,
                 error="Could not search local character chats · Retry",
             )
+
+    async def resume_interrupted_search(self) -> bool:
+        """Run the typed search again that ``invalidate_scope`` interrupted.
+
+        TASK-49281: choosing a character drops the running search but keeps its
+        query open. A passive reload never builds the Keyword index, so it could
+        only offer Retry. A query typed or cleared since then wins.
+
+        Returns:
+            True when a search ran.
+        """
+        if self.state.phase is not ConsoleCharacterOperationPhase.IDLE:
+            return False
+        query, self._interrupted_query = self._interrupted_query, ""
+        if not query or query != self.state.query:
+            return False
+        await self.search(query)
+        return True
 
     async def activate(
         self,
@@ -2946,34 +2968,18 @@ async def _read_until_scope_holds(
     Such a read publishes nothing and leaves the reload to the next check, but
     the screen's request for that check coalesced into this running one.
 
-    TASK-49281: also read again when an open search was told the Keyword index
-    is building by a typed search that this controller was still running. It
-    waits for that search, and the new read still never builds.
+    TASK-49281: a typed search that such a move interrupted runs again too.
     Returns the last read's result.
     """
-
-    def search_is_rebuilding() -> bool:
-        state = controller.state
-        return (
-            bool(state.query)
-            and state.phase is ConsoleCharacterOperationPhase.IDLE
-            and state.keyword_status is CharacterKeywordIndexStatus.BUILDING
-        )
-
     while True:
-        typed_search_ran = controller._keyword_search_lock.locked()
         scope = (
             controller._database_accessor(),
             controller._current_character_identity(),
             controller._open_conversation_identity(),
         )
         ran = await read()
-        if typed_search_ran and search_is_rebuilding():
-            async with controller._keyword_search_lock:
-                pass
-            if search_is_rebuilding():
-                controller.invalidate_scope(_supersede=False)
-                continue
+        if await controller.resume_interrupted_search():
+            continue
         if controller._ambient_scope_matches(*scope):
             return ran
 

@@ -1562,8 +1562,24 @@ class ConsoleSessionSwitcherModal(
         )
 
     async def _refresh_then_choose(self, query: str) -> None:
-        if await self._refresh_results(query, reset_page=True):
-            self._choose_submitted(query)
+        """Commit the submitted ``query``, then apply its candidate.
+
+        An Active list update can replace a Character refresh while it waits.
+        Enter still stands then, unless the user changed the dialog.
+        """
+        for _attempt in range(3):
+            if await self._refresh_results(query, reset_page=True):
+                self._choose_submitted(query)
+                return
+            if (
+                self._closed
+                or self._pruning
+                or self._activation_in_flight
+                or self._mode is not SwitcherMode.CHARACTER_CHATS
+                or self._page_offset
+                or self.query_one("#console-switcher-query", Input).value != query
+            ):
+                return
 
     def _choose_submitted(self, query: str) -> None:
         """Apply the candidate of the committed ``query``."""
@@ -2071,6 +2087,7 @@ class ConsoleSessionSwitcherModal(
         )
         input_widget = self.query_one("#console-switcher-query", Input)
         self._cancel_query_debounce()
+        self.workers.cancel_group(self, "console-session-switcher-search")
         self._suppress_query_change = True
         input_widget.value = query
         self._suppress_query_change = False

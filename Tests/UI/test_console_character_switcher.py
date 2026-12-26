@@ -325,6 +325,58 @@ async def test_the_dialog_stays_usable_while_a_search_waits_for_the_index_build(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("then", ["nothing", "list update", "typing", "mode change"])
+async def test_enter_during_the_index_build_opens_the_match_unless_it_was_withdrawn(
+    held_index_build,  # noqa: F811
+    then,
+):
+    held = held_index_build
+    opened = []
+
+    async def activate(request, _cancellation):
+        opened.append(request.target.conversation_id)
+        return ConsoleConversationActivationResult(
+            ConsoleActivationResultKind.FAILED, request.target, False
+        )
+
+    app = _CharacterSwitcherApp(
+        character_loader=held.controller.keyword_page, character_activate=activate
+    )
+    async with app.run_test(size=(80, 24)) as pilot:
+        await pilot.pause()
+        modal = app.screen
+        await pilot.press("shift+f3", "shift+f3")
+        await pilot.pause()
+        assert await asyncio.to_thread(held.started.wait, 20)
+        box = modal.query_one("#console-switcher-query", Input)
+        box.value = "lantern"
+        await pilot.press("enter")
+        if then == "list update":
+            modal.reconcile_active_results(
+                (),
+                profile_authority="profile-a",
+                authority_token="runtime-a",
+                projection_generation=modal._active_projection_generation + 1,
+            )
+        elif then == "typing":
+            box.value = "lanterns"
+        elif then == "mode change":
+            await pilot.press("shift+f3", "shift+f3", "shift+f3")
+            assert modal._mode is SwitcherMode.CHARACTER_CHATS
+        await pilot.pause()
+        assert opened == []
+        held.release.set()
+        for _ in range(200):
+            if opened or (then in {"typing", "mode change"} and not modal._query_pending):
+                break
+            await pilot.pause(0.1)
+        await app.workers.wait_for_complete()
+        await pilot.pause()
+        assert opened == (["lit"] if then in {"nothing", "list update"} else [])
+        assert modal._rendered_query == box.value
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("invalid", ["x" * 201, " " * 201, "bad\x00query"])
 async def test_character_rejected_edit_keeps_painted_page_and_target(invalid):
     calls = []
