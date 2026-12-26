@@ -24,6 +24,7 @@
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
+- **Check a Console send in both lanes, and read the captured call, not only the reply (TASK-49393).** The agent lane sends the live messages, and the direct lane sends the frozen trace request. A fix for plugin skill text passed in the real app and in a test, both on the agent lane; the direct lane also answered, but its trace recorded an omission instead of the text.
 
 ## UI, Layout & State Evidence
 

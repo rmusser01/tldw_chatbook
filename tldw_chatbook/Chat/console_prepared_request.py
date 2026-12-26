@@ -2359,7 +2359,7 @@ def _is_current_user_text_transform(
     } != {key: value for key, value in visible.items() if key != "content"}:
         return False
     before, after = source.get("content"), visible.get("content")
-    # Live plugin text is a ``str`` subclass (PluginContextText).
+    # Live plugin text is a ``str`` subclass; list parts must be exact.
     if isinstance(before, str) and isinstance(after, str):
         return True
     if (

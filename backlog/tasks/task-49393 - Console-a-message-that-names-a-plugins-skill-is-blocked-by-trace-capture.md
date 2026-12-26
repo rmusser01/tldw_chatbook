@@ -46,7 +46,7 @@ The product was at fault, not the probe. A plugin skill's rendered text is a `Pl
 
 Relaxing that check alone was not enough. The direct lane (no agent run) sends the frozen request itself, and its trace then recorded an omission instead of the skill's text. The code review found this.
 
-**Measured in the real app on `dev` 03ada2ae09** (OpenAI fixture key, `chat_api_call` stubbed, capture on). The "after" run was made with the relaxed check alone; the final code was checked by the tests below.
+**Measured in the real app on `dev` 03ada2ae09** (OpenAI fixture key, `chat_api_call` stubbed, capture on). The "after" run used the final code.
 
 | Message | Before | After |
 |---|---|---|
@@ -61,5 +61,5 @@ Only the skill was enabled in these runs; the plugin's rule and hook are not nee
 - `Tests/Plugins/test_native_skill_flow.py::test_plugin_skill_mentions_are_sent_and_captured`: real plugin service, controller, bridge, gateway and trace factory, only provider HTTP faked. Agent lane, and direct lane with PII redaction on; a skill at the start of one message and inside the next. Red on the old code with `trace_owner_unavailable`.
 - `Tests/Chat/test_console_archive_recovery_followup.py::test_archive_rider_composes_existing_transform_without_changing_its_source[True]`: red with the old check.
 
-**Found on the way, not fixed here:** TASK-49394 (always-on rules), TASK-49395 (fork skills and manual rules), TASK-49396 (PII setting changed after a skill message), TASK-49397 (mix-ins and a plugin skill's tool limit).
+**Found on the way, not fixed here:** always-on rules, fork skills and manual rules, a PII setting changed after a skill message, and mix-ins with a plugin skill's tool limit. Each has its own task that names this one.
 <!-- SECTION:NOTES:END -->

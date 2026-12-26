@@ -3,11 +3,10 @@ id: TASK-49397
 title: 'Check whether a prompt mix-in drops a plugin skill''s tool limit'
 status: To Do
 assignee: []
-created_date: '2026-12-26 00:35'
+created_date: '2026-12-26 00:23'
 labels:
   - console
   - plugins
-  - trace
 dependencies: []
 priority: high
 ---

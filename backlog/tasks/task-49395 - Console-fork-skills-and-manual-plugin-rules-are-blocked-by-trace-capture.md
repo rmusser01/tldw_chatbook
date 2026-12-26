@@ -3,7 +3,7 @@ id: TASK-49395
 title: 'Console: fork skills and manual plugin rules are blocked by trace capture'
 status: To Do
 assignee: []
-created_date: '2026-12-26 00:35'
+created_date: '2026-12-26 00:23'
 labels:
   - console
   - plugins
@@ -16,6 +16,7 @@ priority: high
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
 With trace capture on (the default), a message that names a skill with `context: fork`, or a manual plugin rule (`@plugin:rule`), stops at the "Trace capture blocked" card with `trace_owner_unavailable`. Measured on `dev` 03ada2ae09: the rule in the real app, the user's own fork skill in the controller harness. In both cases the user's message is rebuilt without the id that ties it to its saved message. By reading, plugin commands (`/plugin:command`) are built the same way; typed in the composer, one was answered with "Unknown command" before it got that far. A fork skill also drops the earlier messages from the request, so a second message needs checking too.
+Found while working on TASK-49393.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
