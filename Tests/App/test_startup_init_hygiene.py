@@ -612,21 +612,34 @@ def test_worker_swallows_a_store_failure_and_leaves_the_registry_empty(
 
 
 def test_alternate_startup_metrics_failures_are_type_only() -> None:
-    # TASK-33011: the `python -m tldw_chatbook.app` body moved verbatim from
-    # app.py's `if __name__ == "__main__":` block into
-    # `app_entry._run_module_main`; app.py's block now only delegates.
+    # TASK-33011 + P1-13b: both `_run_module_main` and `main_cli_runner` share
+    # `_run_startup_migrations_and_metrics` so both entry points run config
+    # migrations and type-only metrics initialization identically.
     source = (REPO_ROOT / "tldw_chatbook/app_entry.py").read_text(encoding="utf-8")
     tree = ast.parse(source)
-    main_blocks = [
+    helper_blocks = [
         node
         for node in tree.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_run_module_main"
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "_run_startup_migrations_and_metrics"
     ]
-    assert len(main_blocks) == 1
+    assert len(helper_blocks) == 1
+    for entry_name in ("_run_module_main", "main_cli_runner"):
+        entry_fn = next(
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == entry_name
+        )
+        assert any(
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "_run_startup_migrations_and_metrics"
+            for call in ast.walk(entry_fn)
+        ), f"{entry_name} must call _run_startup_migrations_and_metrics"
     metrics_tries = [
         node
-        for main_block in main_blocks
-        for node in main_block.body
+        for helper_block in helper_blocks
+        for node in helper_block.body
         if isinstance(node, ast.Try)
         and any(
             isinstance(call, ast.Call)

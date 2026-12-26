@@ -13,6 +13,7 @@ through this module's globals, so a patch on ``tldw_chatbook.app`` alone no long
 only have been meant for code that moved out.
 """
 
+from collections.abc import Mapping
 from dataclasses import replace
 from functools import partial
 from typing import Any, TYPE_CHECKING
@@ -61,7 +62,7 @@ from tldw_chatbook.Constants import (
 from tldw_chatbook.css.Themes.themes import ALL_THEMES, printable
 from tldw_chatbook.Utils.input_validation import escape_markup
 
-from .config import get_cli_config_path
+from .config import coerce_int_setting, get_cli_config_path, get_cli_setting
 from .UI.Navigation.main_navigation import NavigateToScreen
 from .UI.Navigation.shell_destinations import (
     SHELL_DESTINATION_ORDER,
@@ -74,6 +75,16 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     # Quoted-annotation-only names (the runtime imports stay lazy inside the
     # palette command handlers; see _switch_theme/_persist_switch).
     from .css.Themes.theme_catalog import QueuedLaunchDefault, ThemeChange
+
+
+def _palette_theme_limit(app: Any) -> int:
+    app_config = getattr(app, "app_config", None)
+    if isinstance(app_config, Mapping) and isinstance(app_config.get("general"), Mapping) and "palette_theme_limit" in app_config["general"]:
+        return coerce_int_setting(app_config["general"]["palette_theme_limit"], 1, minimum=0)
+    try:
+        return coerce_int_setting(get_cli_setting("general", "palette_theme_limit", 1), 1, minimum=0)
+    except Exception:
+        return 1
 
 
 class ThemeProvider(Provider):
@@ -125,41 +136,30 @@ class ThemeProvider(Provider):
         query_lower = query.lower().strip()
         keyword_match = any(
             term in query_lower
-            for term in [
-                "switch",
-                "theme",
-                "dark",
-                "light",
-                "color",
-                "solarized",
-                "gruvbox",
-                "dracula",
-            ]
+            for term in ("switch", "theme", "dark", "light", "color", "solarized", "gruvbox", "dracula")
         )
         name_match = bool(query_lower) and any(
             query_lower in name or query_lower in name.replace("_", " ").replace("-", " ")
             for name in available_themes
         )
         if keyword_match or name_match:
-            for theme_name in available_themes:
+            theme_limit = _palette_theme_limit(self.app)
+            candidates = (
+                [t for t in available_themes if query_lower in t or query_lower in t.replace("_", " ").replace("-", " ")]
+                if name_match and not keyword_match
+                else available_themes
+            )
+            shown = 0
+            for theme_name in candidates:
+                if theme_limit > 0 and shown >= theme_limit:
+                    break
                 command_text = f"Theme: Switch to {theme_name.replace('_', ' ').replace('-', ' ').title()}"
                 score = matcher.match(command_text)
                 if score > 0:
-                    # Both the display and the help parse markup; a saved
-                    # theme's name is untrusted file text (R28). ponytail: a
-                    # name with "[" shows unhighlighted -- highlight offsets
-                    # would not line up with an escaped candidate.
-                    display = (
-                        Content(command_text)
-                        if "[" in command_text
-                        else matcher.highlight(command_text)
-                    )
-                    yield Hit(
-                        score * 0.9,  # Slightly lower priority than main command
-                        display,
-                        partial(self.switch_theme, theme_name),
-                        help=f"Change theme to {escape_markup(theme_name)}",
-                    )
+                    # Escape markup in untrusted saved theme names (R28).
+                    display = Content(command_text) if "[" in command_text else matcher.highlight(command_text)
+                    yield Hit(score * 0.9, display, partial(self.switch_theme, theme_name), help=f"Change theme to {escape_markup(theme_name)}")
+                    shown += 1
 
     async def discover(self) -> Hits:
         """Show only the main theme command when palette is first opened."""

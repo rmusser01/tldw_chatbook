@@ -49,7 +49,21 @@ _EXPORTS = {
     ),
 }
 
-__all__ = sorted(_EXPORTS)
+__all__ = (
+    "ActiveServerStatusContract",
+    "CONTRACT_ID",
+    "CONTRACT_VERSION",
+    "FutureSyncStatusContract",
+    "NotificationFeedItemContract",
+    "SourceSelectorStateContract",
+    "UnsupportedActionPresentationContract",
+    "WorkspaceIsolationContract",
+    "build_server_parity_fixture_payloads",
+    "build_server_parity_handoff_packet",
+    "notification_feed_item_from_payload",
+    "sync_status_contract",
+    "workspace_isolation_contract",
+)
 
 
 def __getattr__(name: str) -> Any:

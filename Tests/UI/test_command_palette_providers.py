@@ -1443,7 +1443,7 @@ async def test_palette_theme_hit_shows_a_markup_name_literally():
     screen.app = app
     provider = ThemeProvider(screen=screen)
     provider.matcher = lambda query: Matcher(query)
-    hits = [hit async for hit in provider.search("theme")]
+    hits = [hit async for hit in provider.search("x[/]")]
     shown = [
         hit
         for hit in hits

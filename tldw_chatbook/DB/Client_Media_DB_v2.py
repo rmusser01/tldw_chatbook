@@ -4240,7 +4240,9 @@ class MediaDatabase:
         logger.info(f"Successfully undeleted Media ID: {media_id} and related records.")
         return True
 
-    def hard_delete_old_media(self, days_old: int = 30) -> int:
+    def hard_delete_old_media(
+        self, days_old: int = 30, limit: Optional[int] = None
+    ) -> int:
         """
         Permanently delete media items that have been soft-deleted for more than X days.
 
@@ -4250,6 +4252,8 @@ class MediaDatabase:
         Args:
             days_old: Number of days after soft deletion to wait before hard deletion.
                      Defaults to 30 days.
+            limit: Optional maximum number of items to hard-delete in this call.
+                  When positive, deletes at most ``limit`` oldest eligible items.
 
         Returns:
             Number of items permanently deleted
@@ -4276,13 +4280,17 @@ class MediaDatabase:
                 cursor = conn.cursor()
 
                 # First get the items to be deleted for logging and cleanup
-                cursor.execute(
+                query = (
                     """SELECT id, uuid, title, type 
                        FROM Media 
                        WHERE deleted = 1 AND last_modified < ?
-                       ORDER BY last_modified""",
-                    (cutoff_str,),
+                       ORDER BY last_modified"""
                 )
+                params: list[Any] = [cutoff_str]
+                if limit is not None and limit > 0:
+                    query += " LIMIT ?"
+                    params.append(int(limit))
+                cursor.execute(query, tuple(params))
                 items_to_delete = cursor.fetchall()
 
                 if not items_to_delete:

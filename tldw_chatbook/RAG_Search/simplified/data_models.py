@@ -6,7 +6,7 @@ to avoid circular imports.
 """
 
 from dataclasses import dataclass
-from typing import Optional
+from typing import Any, Dict, Optional
 
 
 @dataclass
@@ -18,13 +18,17 @@ class IndexingResult:
     time_taken: float
     success: bool = True
     error: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = None
 
     def to_dict(self) -> dict:
         """Convert to dictionary."""
-        return {
+        result = {
             "doc_id": self.doc_id,
             "chunks_created": self.chunks_created,
             "time_taken": self.time_taken,
             "success": self.success,
             "error": self.error,
         }
+        if self.metadata is not None:
+            result["metadata"] = self.metadata
+        return result

@@ -1596,7 +1596,7 @@ class LifecycleMixin:
                 return
             db = self.media_db
 
-            def run_cleanup_method(method, days):
+            def run_cleanup_method(method, *args):
                 from tldw_chatbook.Backup_Recovery.activation import execution_scope
 
                 with execution_scope(
@@ -1605,7 +1605,7 @@ class LifecycleMixin:
                     if not allowed:
                         return None
                     try:
-                        return method(days)
+                        return method(*args)
                     finally:
                         if type(db) is MediaDatabase and not db.is_memory_db:
                             db.close_connection()
@@ -1644,7 +1644,7 @@ class LifecycleMixin:
             # Perform the cleanup
             deleted_count = await asyncio.to_thread(
                 run_finite_local_worker,
-                run_cleanup_method, db.hard_delete_old_media, cleanup_days
+                run_cleanup_method, db.hard_delete_old_media, cleanup_days, max_items
             )
 
             if deleted_count is not None and deleted_count > 0:

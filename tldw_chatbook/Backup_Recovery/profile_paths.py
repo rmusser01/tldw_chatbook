@@ -452,10 +452,25 @@ def setting(
     return values.get(key, default)
 
 
+def custom_user_db_base_dir(value: object) -> object:
+    """Return ``value`` when it is an explicit non-default ``USER_DB_BASE_DIR`` override."""
+    if not value:
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        if not cleaned or lexical_path(cleaned) == lexical_path(default_base_data_dir()):
+            return None
+    return value
+
+
 def data_dir_setting(config: Mapping[str, object]) -> object:
-    """``data_dir`` as spelled: ``[paths]`` first, then the legacy ``[Paths]``."""
+    """``data_dir`` as spelled: ``[paths]``, legacy ``[Paths]``, then ``[database] USER_DB_BASE_DIR``."""
     selected = setting(config, "paths", "data_dir")
-    return setting(config, "Paths", "data_dir") if selected is None else selected
+    if selected is None:
+        selected = setting(config, "Paths", "data_dir")
+    if not selected:
+        selected = custom_user_db_base_dir(setting(config, "database", "USER_DB_BASE_DIR"))
+    return selected
 
 
 def data_base(config: Mapping[str, object]) -> Path:
@@ -662,6 +677,10 @@ def _user_data_dir_inputs(*, source_globals) -> tuple[tuple, tuple[Path, ...]]:
     if configured_data_dir is None:
         configured_data_dir = source_globals["get_cli_setting"](
             "Paths", "data_dir", None
+        )
+    if not configured_data_dir:
+        configured_data_dir = custom_user_db_base_dir(
+            source_globals["get_cli_setting"]("database", "USER_DB_BASE_DIR", None)
         )
     if configured_data_dir:
         candidates = (
