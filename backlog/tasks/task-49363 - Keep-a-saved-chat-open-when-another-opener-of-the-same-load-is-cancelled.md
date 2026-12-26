@@ -60,6 +60,15 @@ If opener A has already switched to the chat, a second opener B records that cha
 
 From reading the callers, two openers can be cancelled while the app keeps running. The Console's startup resume is cancelled by leaving the Console, without waiting for it to settle; it keeps its request, so coming back opens the chat again. A Library resume finishing on a visible Console runs in the `resume-saved-conversation` worker group, where a newer request replaces it; the newer request does its own reads and navigation before it opens anything. A click inside the Console cannot overlap the first, since leaving is queued behind the click on the same message pump.
 
+### A switcher test that fails now and then, here and on `dev`
+
+`test_ordinary_caller_cannot_claim_underlay_and_source_consumes_once` first looked like a regression: 5 of 14 runs failed here and none of 14 on the base commit. It is the dropped Enter of TASK-50118, which is older than this task.
+
+- Five versions side by side, 8 traced runs each: the base failed 4, `0978a97c8b` 3, `9756297370` 1, `b8f95b9d48` 3, and `b8f95b9d48` with the TASK-50118 fix 0.
+- All 11 failures were the same event on every version: a later list reload overtook the one Enter had started, and no open began.
+- The test's first open was rolled back in all 40 runs and left the same single chat, so this task leaves nothing behind.
+- Over all runs the base failed 4 of 22 and this branch 8 of 22. The traces show no difference in the order of events, but this many runs cannot rule out a small shift in timing.
+
 ### Slow first send in CI
 
 The first CI run (job 160471150666) failed one older case, `test_terminal_presentation_cleanup_preserves_adopted_native_turn[True-cancel]`, with "Native provider did not enter": the provider was not called within 5 s of an accepted send. The cause is the random splash card over the test, not this change. One `digital_rain` frame costs about 83 ms of UI-thread CPU at 100x32 and is due every 50 ms, so each return to the event loop was delayed about 106 ms on average (1.9 ms with the static `default` card).
