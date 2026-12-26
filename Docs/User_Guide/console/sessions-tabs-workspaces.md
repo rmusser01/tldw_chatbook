@@ -221,6 +221,10 @@ only after the exact conversation is visible. **Esc** or the always-visible
 **Cancel** button closes without switching or marking anything seen; during
 Character preflight it cancels the open, while a finishing commit must settle.
 
+If the switcher says "Could not open chat", **Retry** (or **Enter** on the same
+row) reloads the results and tries that same chat again. If the reloaded results
+no longer list it, a notice says so and nothing is opened in its place.
+
 Unavailable Character rows offer **Open Library** for the exact local chat.
 The switcher stays open while Library checks that exact local selection and pending
 saves. Cancel stops that attempt without losing the query or highlighted row;
