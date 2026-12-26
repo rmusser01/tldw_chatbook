@@ -1728,7 +1728,9 @@ MINIMUM_FILES = 3391
 MINIMUM_FILES = 3473
 # TASK-48530 appends 1 whole file: a second window on one profile (the real
 # app beside another holder of the Console lease); 3473 + 1.
-MINIMUM_FILES = 3474
+# TASK-34100.16.1.3 (g12): register Tests/UI/test_backup_restore_reviewed_credentials.py,
+# Review restore's Replace credential list; 3474 + 1.
+MINIMUM_FILES = 3475
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

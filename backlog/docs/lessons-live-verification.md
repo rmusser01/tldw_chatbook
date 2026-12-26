@@ -25,6 +25,7 @@
   - Vision/image rounds on `gpt-4.1-mini` need vision enabled in the profile first (TASK-33621.11).
   - Reused RAG fixtures must be checked for still-searchable vectors (TASK-40290); natural-language prompts find nothing on an unseeded Automatic Library profile (TASK-33620.15.19).
   - Live `Compact now` on a short chat refuses before exercising compaction (TASK-33621.29).
+- **A recorder switched on by its own environment variable goes blind in recovery mode (TASK-34100.16.1.3).** The restart passes on only an allowlist, and the real keychain is in reach there (see the TASK-48430 bullet above). Load the recorder from a `sitecustomize.py` at the root of the code under test, switched on by the scratch `HOME`, and record where a broad `except` hides the error, not only at `issue_code`.
 
 ## Terminal, tmux & Visual Captures
 
