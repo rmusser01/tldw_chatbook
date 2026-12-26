@@ -4,7 +4,9 @@ import random
 import time
 from typing import Optional, Any, List, Tuple
 
-from ..base_effect import BaseEffect, register_effect, ESCAPED_OPEN_BRACKET
+from textual.content import Content
+
+from ..base_effect import BaseEffect, register_effect
 
 
 @register_effect("digital_rain")
@@ -82,7 +84,7 @@ class DigitalRainEffect(BaseEffect):
             self.column_speeds.append(random.randint(1, 5))  # Update every 1-5 frames
             self.column_next_update.append(0)
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         self.frame_count += 1  # Manually increment as BaseEffect's update is overridden
 
         # Update columns that are due
@@ -105,18 +107,12 @@ class DigitalRainEffect(BaseEffect):
                     self.frame_count + self.column_speeds[col_idx]
                 )
 
-        # Prepare render grid (list of lists of styled characters)
-        render_grid: List[
-            List[str]
-        ] = []  # Each string is already Rich-escaped and styled
-
-        for r_idx in range(self.height):
-            line_segments = []
-            for c_idx in range(self.width):
-                char, style = self.columns[c_idx][r_idx]
-                escaped_char = char.replace("[", ESCAPED_OPEN_BRACKET)
-                line_segments.append(f"[{style}]{escaped_char}[/{style}]")
-            render_grid.append(line_segments)
+        chars = [
+            [column[row][0] for column in self.columns] for row in range(self.height)
+        ]
+        styles = [
+            [column[row][1] for column in self.columns] for row in range(self.height)
+        ]
 
         # Title and Subtitle Reveal (similar to MatrixRainEffect)
         elapsed = time.time() - self.start_time
@@ -133,14 +129,11 @@ class DigitalRainEffect(BaseEffect):
                 for i in range(len(self.title)):
                     if title_start_col + i < self.width:
                         if i < title_len_to_show:
-                            char_to_draw = self.title[i].replace("[", r"\[")
-                            render_grid[title_row][title_start_col + i] = (
-                                f"[{self.title_style}]{char_to_draw}[/{self.title_style}]"
-                            )
+                            chars[title_row][title_start_col + i] = self.title[i]
+                            styles[title_row][title_start_col + i] = self.title_style
                         else:  # Keep rain char but make it almost invisible or a background color
-                            render_grid[title_row][title_start_col + i] = (
-                                "[on black] [/on black]"
-                            )
+                            chars[title_row][title_start_col + i] = " "
+                            styles[title_row][title_start_col + i] = "on black"
 
         if elapsed > 1.0:  # Start revealing subtitle
             self.subtitle_reveal_progress = min(1.0, (elapsed - 1.0) / 1.5)
@@ -155,14 +148,14 @@ class DigitalRainEffect(BaseEffect):
                 for i in range(len(self.subtitle)):
                     if subtitle_start_col + i < self.width:
                         if i < subtitle_len_to_show:
-                            char_to_draw = self.subtitle[i].replace("[", r"\[")
-                            render_grid[subtitle_row][subtitle_start_col + i] = (
-                                f"[{self.subtitle_style}]{char_to_draw}[/{self.subtitle_style}]"
+                            chars[subtitle_row][subtitle_start_col + i] = self.subtitle[
+                                i
+                            ]
+                            styles[subtitle_row][subtitle_start_col + i] = (
+                                self.subtitle_style
                             )
                         else:
-                            render_grid[subtitle_row][subtitle_start_col + i] = (
-                                "[on black] [/on black]"
-                            )
+                            chars[subtitle_row][subtitle_start_col + i] = " "
+                            styles[subtitle_row][subtitle_start_col + i] = "on black"
 
-        final_lines = ["".join(line_segments) for line_segments in render_grid]
-        return "\n".join(final_lines)
+        return self._grid_to_string(chars, styles)
