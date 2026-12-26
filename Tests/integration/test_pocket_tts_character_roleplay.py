@@ -434,7 +434,8 @@ class _PlaybackDeviceSink:
 
     @property
     def buffered_seconds(self) -> float:
-        return 2.0
+        # Longer than any wait here: 5 s after this the app gives up on a sink.
+        return 60.0
 
 
 @dataclass(slots=True)

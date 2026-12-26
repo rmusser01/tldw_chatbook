@@ -100,7 +100,7 @@ async def test_original_attempt_toggle_reopens_the_pipeline():
 
 @pytest.mark.asyncio
 async def test_speech_state_change_reopens_the_pipeline():
-    """A reply that starts or stops being read aloud changes only its header."""
+    """A reply that starts or stops being read aloud changes no store token."""
     store = SimpleNamespace(
         active_session_id="s1", display_projection_revision=lambda sid: 7
     )

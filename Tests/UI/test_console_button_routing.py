@@ -65,6 +65,8 @@ from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.Widgets.Console import ConsoleWorkspaceContextTray
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 
+pytestmark = pytest.mark.bootstrap_profile
+
 #: Terminal size every routing test mounts at. Deliberately file-local
 #: rather than shared: the Console shell is RESPONSIVE -- regions hide and
 #: show by width, and the geometry baseline pins OBSERVED truth at specific
@@ -759,7 +761,7 @@ async def test_session_tab_button_activates_an_inactive_session():
 
 
 @pytest.mark.asyncio
-async def test_header_stop_button_asks_to_stop_the_reply_being_read_aloud(monkeypatch):
+async def test_header_stop_button_stops_the_reply_being_read_aloud(monkeypatch):
     """An unselected reply has no other Stop: its action row is not there."""
     app = _build_test_app()
     host = ConsoleHarness(app)
@@ -767,6 +769,7 @@ async def test_header_stop_button_asks_to_stop_the_reply_being_read_aloud(monkey
 
     async def control(event):
         asked.append((event.action, event.message_id))
+        event.report_outcome(True)
 
     monkeypatch.setattr(app, "control_tts_playback", control, raising=False)
 
@@ -783,13 +786,21 @@ async def test_header_stop_button_asks_to_stop_the_reply_being_read_aloud(monkey
         assert speech._settle_console_speech_presentation(
             reply.id, turn, state="playing"
         )
-        stop = f"#console-message-speech-action-{message_dom_token(reply.id)}"
-        await _wait_for_selector(console, pilot, stop)
+        token = message_dom_token(reply.id)
+        stop = f"#console-message-speech-action-{token}"
+        await _wait_for_selector(console, pilot, stop, timeout=10.0)
 
         assert await pilot.click(stop)
-        await pilot.pause()
 
-    assert asked == [("stop", reply.id)]
+        # Nothing else happens in this chat, so the header must follow by itself.
+        status = f"#console-message-speech-status-{token}"
+        for _ in range(200):
+            shown = [str(label.content) for label in console.query(status)]
+            if shown == ["Stopped"]:
+                break
+            await pilot.pause(0.05)
+        assert asked == [("stop", reply.id)]
+        assert shown == ["Stopped"]
 
 
 # --------------------------------------------------------------------------
