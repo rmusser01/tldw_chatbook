@@ -1726,6 +1726,8 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# task-32293 (2026-12-26): the three Trash type chooser nodes at the tail; 3473 + 3.
+MINIMUM_FILES = 3476
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

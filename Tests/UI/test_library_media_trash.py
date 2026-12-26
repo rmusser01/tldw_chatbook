@@ -20,6 +20,7 @@ import pytest
 # (TASK-15450); without it the widgets under test mount unstyled.
 from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.library_media_rows import summary_row
+from textual.color import Color
 from textual.containers import VerticalScroll
 from textual.widgets import Button, Input, OptionList, Static
 from textual.widgets.option_list import Option
@@ -59,6 +60,7 @@ from tldw_chatbook.UI.Library_Modules.library_media_trash_browse_controller impo
     LibraryMediaTrashBrowseController,
     MediaTrashMutationClaim,
 )
+from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT, _contrast_ratio
 
 
 def _canonical_trash_items(count: int = 45) -> list[dict[str, object]]:
@@ -531,12 +533,97 @@ async def test_media_trash_type_filter_uses_one_bounded_complete_facet_chooser()
         assert chooser.option_count == 61
         assert not app.query("#library-media-trash-type-choices Button")
         assert str(chooser.get_option_at_index(0).prompt) == "All types"
-        assert str(chooser.get_option_at_index(60).prompt).startswith("✓ type-59")
+        assert str(chooser.get_option_at_index(60).prompt) == "█ ✓ type-59"
         chooser.focus()
         await pilot.press("end")
         await pilot.pause()
         assert chooser.highlighted == 60
         assert "type-59" in _compositor_text(app.export_screenshot(simplify=True))
+
+
+@pytest.mark.parametrize("size", [(235, 52), (100, 30)], ids=["wide", "narrow"])
+@pytest.mark.asyncio
+async def test_media_trash_type_chooser_paints_its_option_and_its_focus(size):
+    """task-32293: the one painted row names the option and shows the focus.
+
+    The app-wide ``*:focus`` outline used to cover the row with a border
+    line. The ``█`` cursor is painted with or without focus, so the row's
+    background has to change for a keyboard user to see where they are.
+    """
+    app = _AppCSSTrashCanvasApp(
+        _trash_state(),
+        pager=_fresh_trash_pager(),
+        types=("audio", "video"),
+        type_choices_visible=True,
+    )
+
+    async with app.run_test(size=size) as pilot:
+        chooser = app.query_one("#library-media-trash-type-choices", OptionList)
+
+        def painted_row():
+            """The chooser's painted text and the background behind its name."""
+            region = chooser.region
+            assert region.height == 1
+            strip = app.screen._compositor.render_strips()[region.y]
+            row = strip.crop(region.x, region.right)
+            background = next(
+                segment.style.bgcolor for segment in row if segment.text.strip("█ ")
+            )
+            return row.text.rstrip(), Color.from_rich_color(background)
+
+        app.query_one("#library-media-trash-back", Button).focus()
+        await pilot.pause()
+        text, blurred = painted_row()
+        assert text == "█ ✓ All types"
+
+        chooser.focus()
+        await pilot.pause()
+        text, focused = painted_row()
+        assert text == "█ ✓ All types"
+        assert _contrast_ratio(focused, blurred) >= _FOCUS_SHIFT, (focused, blurred)
+
+        await pilot.press("down")
+        await pilot.pause()
+        assert painted_row()[0] == "█ audio"
+        assert [str(option.prompt) for option in chooser.options] == [
+            "✓ All types",
+            "█ audio",
+            "video",
+        ]
+
+
+@pytest.mark.asyncio
+async def test_media_trash_type_chooser_keeps_long_types_on_its_one_row():
+    """task-32293: a type wider than the chooser is cut short, not wrapped.
+
+    Type names are free text. A wrapped one showed only the ``█`` cursor, or
+    the end of the name, because the chooser is one row tall. 32 columns is
+    the narrowest the Library's Items pane gets.
+    """
+    types = ("interview transcripts from the archive", "x" * 60)
+    app = _AppCSSTrashCanvasApp(
+        _trash_state(),
+        pager=_fresh_trash_pager(),
+        types=types,
+        type_choices_visible=True,
+    )
+
+    async with app.run_test(size=(32, 30)) as pilot:
+        chooser = app.query_one("#library-media-trash-type-choices", OptionList)
+        chooser.focus()
+
+        for key, prompt in (
+            ("down", f"█ {types[0]}"),
+            ("down", f"█ {types[1]}"),
+            ("up", f"█ {types[0]}"),
+        ):
+            await pilot.press(key)
+            await pilot.pause()
+            region = chooser.region
+            strip = app.screen._compositor.render_strips()[region.y]
+            painted = strip.crop(region.x, region.right).text.rstrip()
+            assert painted.endswith("…"), painted
+            assert prompt.startswith(painted[:-1]) and len(painted) > 20, painted
 
 
 # ---------------------------------------------------------------------------

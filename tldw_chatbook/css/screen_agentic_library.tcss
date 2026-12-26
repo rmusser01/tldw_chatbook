@@ -3766,6 +3766,25 @@ with stray left-edge border fragments), and padding 0 1 so the full
     outline: none;
 }
 
+/* task-32293: the Trash type chooser is ONE row tall, so the outline covered
+   the only option it shows. It keeps the `█` cursor, but that is on screen
+   whether or not the list has focus, so the row also takes the focus pair.
+   A type name is free text: wrapped, a long one leaves the bar alone on the
+   row, so it is cut with an ellipsis instead. */
+#library-media-trash-type-choices {
+    text-wrap: nowrap;
+    text-overflow: ellipsis;
+}
+
+#library-media-trash-type-choices:focus {
+    outline: none;
+}
+
+#library-media-trash-type-choices:focus > .option-list--option-highlighted {
+    background: $ds-focus-bg;
+    color: $ds-focus-fg;
+}
+
 /* task-31222: the Read-mode wrapper held only a heading yet defaulted to
    1fr, inserting a blank band above the Find bar while the content sat in
    a fixed 18-row box below -- the Reader's product got ~1/3 of its pane. */

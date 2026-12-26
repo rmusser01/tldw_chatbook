@@ -4971,3 +4971,7 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachmentsTab::test_load_
 Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachFlow::test_attach_via_picker_then_detach
 # TASK-48431: the destination header's compact form at 80x24 and below, on no lane before. 19 s whole on CI.
 Tests/UI/test_destination_header_compact_floor.py
+# task-32293: the focused Trash type chooser paints its option, on no lane before (about 10 s together).
+Tests/UI/test_library_media_trash.py::test_media_trash_type_filter_uses_one_bounded_complete_facet_chooser
+Tests/UI/test_library_media_trash.py::test_media_trash_type_chooser_paints_its_option_and_its_focus
+Tests/UI/test_library_media_trash.py::test_media_trash_type_chooser_keeps_long_types_on_its_one_row
