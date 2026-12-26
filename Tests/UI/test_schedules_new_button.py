@@ -18,6 +18,7 @@ from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from Tests.UI.schedules_test_helpers import (
     MockSchedulingDB,
     MockSchedulingServiceMixin,
+    wait_for_screen,
 )
 from tldw_chatbook.UI.Screens.scheduling.forms.automation_definition_form import (
     AutomationDefinitionForm,
@@ -29,6 +30,10 @@ from tldw_chatbook.UI.Screens.scheduling.schedules_workbench import (
     ReminderForm,
     SchedulesWorkbench,
 )
+
+
+# The mounted workbench's footer reads the guarded config while it composes.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 class LocalOnlyTestApp(ConsolidatedCSSApp):
@@ -96,13 +101,10 @@ async def test_new_button_chooser_reminder_choice_opens_reminder_form():
         workbench = pilot.app.screen
 
         workbench.query_one("#scheduling-new-task", Button).press()
-        await pilot.pause()
-        assert isinstance(pilot.app.screen, NewTaskChoiceModal)
+        await wait_for_screen(pilot, NewTaskChoiceModal)
 
-        await pilot.click("#new-task-choice-reminder")
-        await pilot.pause()
-
-        assert isinstance(pilot.app.screen, ReminderForm)
+        assert await pilot.click("#new-task-choice-reminder")
+        await wait_for_screen(pilot, ReminderForm)
 
 
 @pytest.mark.asyncio
@@ -117,13 +119,10 @@ async def test_new_button_chooser_recurring_choice_opens_automation_form():
         workbench = pilot.app.screen
 
         workbench.query_one("#scheduling-new-task", Button).press()
-        await pilot.pause()
-        assert isinstance(pilot.app.screen, NewTaskChoiceModal)
+        await wait_for_screen(pilot, NewTaskChoiceModal)
 
-        await pilot.click("#new-task-choice-automation")
-        await pilot.pause()
-
-        assert isinstance(pilot.app.screen, AutomationDefinitionForm)
+        assert await pilot.click("#new-task-choice-automation")
+        await wait_for_screen(pilot, AutomationDefinitionForm)
 
 
 @pytest.mark.asyncio
