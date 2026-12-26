@@ -34,7 +34,7 @@ from pathlib import Path
 from Tests import network_guard
 network_guard.install()
 child = subprocess.run([sys.executable, '-c', CHILD], capture_output=True,
-                       text=True, timeout=90, check=False)
+                       text=True, check=False)
 assert child.returncode == 91, child.stderr[-5000:] + child.stdout[-1000:]
 
 # A new process and service acquire native authority from the existing journal.
@@ -89,7 +89,7 @@ try:
     # Real installed producer readback, in another fresh process, must also
     # traverse normal startup/admission without creating the retired history.
     reopened = subprocess.run([sys.executable, '-c', READBACK], capture_output=True,
-                              text=True, timeout=30, check=False)
+                              text=True, check=False)
     assert reopened.returncode == 0, reopened.stderr[-4000:]
     unchanged()
     with journal._locked(exclusive=False) as parent:
@@ -123,6 +123,8 @@ assert not network_guard.blocked_attempts()
 """
 
 
+# `_run` stops a hung child itself, after 600 s at most.
+@pytest.mark.timeout(900)
 @pytest.mark.parametrize(
     "boundary", ["association", "activation_recorded", "committed"]
 )

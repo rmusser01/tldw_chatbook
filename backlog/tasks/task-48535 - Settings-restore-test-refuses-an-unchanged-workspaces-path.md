@@ -58,7 +58,7 @@ The test was right and the app was wrong: a settings-only restore in replace mod
 
 - `test_preserved_group_paths.py`: new cases with an absent and a populated legacy folder: unchanged, moved, and one store changed, each with the group it is refused for. Five existing tests in this file failed on `dev` for the same cause and pass now.
 - `test_preserved_absent_scope.py`: removed the fixed 30 seconds of the helper process. `_run` already watches the whole process tree, stops a hang and ends its children. Its limits are raised from 60 to 150 seconds without CPU use, and from 240 to 600 seconds in all: the test took 77 seconds at a load of about 90, but more than 240 at about 145. The test also runs with a populated legacy folder now, and reads the way staging does.
-- The same goes for the fixed 30 or 90 seconds in the five files that run the shared selected-restore script: `test_selective_restore_service.py`, `test_settings_finish.py`, `test_selected_owner_absence.py`, `test_empty_group_restore.py` and `test_registered_root_removed.py`. Each has a pytest limit above the runner's own.
+- The same goes for the fixed 30 or 90 seconds in the six files that run the shared selected-restore script: `test_selective_restore_service.py`, `test_settings_finish.py`, `test_selected_owner_absence.py`, `test_selected_owner_finish.py`, `test_empty_group_restore.py` and `test_registered_root_removed.py`. Each has a pytest limit above the runner's own.
 
 **Checked end to end**
 
