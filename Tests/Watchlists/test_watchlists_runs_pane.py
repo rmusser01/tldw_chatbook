@@ -1,14 +1,19 @@
 """Tests for the Watchlists runs pane."""
 
+import asyncio
+from types import SimpleNamespace
+
 import pytest
 from rich.style import Style
 from textual.app import App, ComposeResult
 from textual.widgets import Button, DataTable, Static
 
+from tldw_chatbook.UI.Watchlists_Modules import runs_pane
 from tldw_chatbook.UI.Watchlists_Modules.runs_pane import (
     CancelRunRequested,
     RefreshRunsRequested,
     RerunRunRequested,
+    RunProgressTick,
     RunSelected,
     RunsPane,
 )
@@ -24,6 +29,9 @@ class RunsPaneHarness(App):
 
     def on_run_selected(self, message: RunSelected) -> None:
         self.captured_messages.append(("run_selected", message.run))
+
+    def on_run_progress_tick(self, message: RunProgressTick) -> None:
+        self.captured_messages.append(("run_progress_tick", message.run_id))
 
     def on_cancel_run_requested(self, message: CancelRunRequested) -> None:
         self.captured_messages.append(("cancel_run_requested", message.run_id))
@@ -450,6 +458,59 @@ async def test_a_progress_update_repaints_the_selected_runs_action_buttons(
         # The same widgets: a tick must not rebuild the table under the cursor.
         assert pane.query_one("#runs-cancel-button", Button) is cancel
         assert (cancel.disabled, rerun.disabled) == (not can_cancel, not can_rerun)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "ending"),
+    [
+        ("running", "finishes"),
+        ("running", "deselected"),
+        ("running", "removed"),
+        ("queued", "finishes"),
+    ],
+)
+async def test_a_run_is_followed_past_the_first_minute_until_it_ends(
+    monkeypatch, status: str, ending: str
+) -> None:
+    """The poll lasts as long as the run does, slower after the first minute."""
+    delays: list[float] = []
+
+    async def fast_sleep(delay: float) -> None:
+        delays.append(delay)
+        await asyncio.sleep(0.001)
+
+    monkeypatch.setattr(runs_pane, "asyncio", SimpleNamespace(sleep=fast_sleep))
+    run = {"id": "run-1", "source_id": "source-1", "status": status}
+    app = RunsPaneHarness()
+
+    def ticks() -> int:
+        return app.captured_messages.count(("run_progress_tick", "run-1"))
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        pane = app.query_one(RunsPane)
+        pane.runs = [run]
+        await pilot.pause()
+        pane.select_run_by_id("run-1")
+        for _ in range(200):
+            await pilot.pause(0.02)
+            if ticks() > 70:
+                break
+        assert ticks() > 70, "the poll gave up on a run that has not ended"
+        assert set(delays[:60]) == {1}
+        assert set(delays[60:]) == {5}
+        assert app.captured_messages.count(("run_selected", run)) == 1
+
+        if ending == "finishes":
+            pane.apply_run_progress({**run, "status": "completed"})
+        elif ending == "deselected":
+            pane.selected_run = None
+        else:
+            await pane.remove()
+        await pilot.pause(0.05)
+        stopped_at = len(delays)
+        await pilot.pause(0.1)
+        assert len(delays) == stopped_at, "the poll outlived its run"
 
 
 @pytest.mark.asyncio
