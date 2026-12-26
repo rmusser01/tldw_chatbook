@@ -48,13 +48,12 @@ The app now asks one question before it moves focus in Trash: has the user moved
 - The user's last Trash choice is kept apart from the app's own target (`trash_chosen`, with the focus generation of the move). `wanted_trash_focus` picks between them, or neither when the user has left Trash.
 - The app's move is made at once with `set_focus`. `Widget.focus()` queues it behind a click or Tab the app already holds, so it could still land after the user's.
 - Where Textual parks focus when a rebuild removes a control is marked as the app's move, unless the user then clicks it.
-- Only a new page request claims focus. Its result used to claim again and undo what the user had pressed while it loaded; `trash_focus_request_key` existed for that and is gone. Retry takes focus as the failure arrives, not on every redraw.
+- Only a new page request claims focus. Its result used to claim again and undo what the user had pressed while it loaded; `trash_focus_request_key` existed for that and is gone. Retry takes focus as the failure arrives, not on every redraw, and only while the request still has its claim (`trash_request_owns_focus`): anything the user presses in Trash meanwhile ends it.
 - Delete and restore compare the focus generation at their start and end (`user_moved_since`).
 - F6 and Shift+F6 move focus at once and count as the user's own move, like Tab.
 
 The branch `fix/trash-grip-focus` (TASK-49907) changes the same decision for a click on an already focused grip; the two merge cleanly.
 
-Left as it is: if the user reopens and closes the type chooser while the page they asked for from it is loading, and that load fails, Retry takes focus from the Type button. It needs no extra state to be harmless.
 
 Not part of this task: a restore that finishes while the user types in the rail search box rebuilds the rail and drops the unsubmitted text.
 

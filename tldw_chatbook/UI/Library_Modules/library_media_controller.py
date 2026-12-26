@@ -9144,7 +9144,7 @@ class LibraryMediaController:
             newer_focus_identity = wanted_trash_focus(
                 self._media_state, focus_generation
             )
-        if focus_identity is None:  # a press: any request under way lost its claim
+        if focus_identity is None:  # not a request's own target: its claim is over
             self._media_state.trash_request_owns_focus = False
         elif state.loading:
             # Only a new request claims: its result comes back with the same
