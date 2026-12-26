@@ -1005,6 +1005,172 @@ async def test_an_unreadable_sync_state_never_crashes_restored_profiles(
 
 
 
+def _refuse_a_later_rollback(screen):
+    screen._show_mode("copies")
+    screen._rollback_copy_id = "copy"
+    code = "credential_format_unreadable"
+    screen._rollback_ready(screen._revision, "copy", None, code, (code,))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "start, area, group",
+    [
+        (lambda s: s.query_one("#backup-open-copies").press(), "list", "backup-list"),
+        (lambda s: s.query_one("#backup-open-profiles").press(), "list", "backup-list"),
+        (
+            _refuse_a_later_rollback,
+            "later-credential-review",
+            "later-credential-review",
+        ),
+    ],
+    ids=["recovery-copies", "restored-profiles", "later-rollback-credentials"],
+)
+async def test_leaving_while_a_list_is_filled_never_takes_the_app_down(
+    tmp_path, start, area, group
+):
+    """TASK-49467: a leaving screen loses its widgets one by one while it still
+    says mounted and attached, so the update found no title and its NoMatches
+    ended the app. Holding the footer's exit keeps the screen in that state."""
+    import asyncio
+
+    from textual.widgets import Footer
+    from textual.worker import WorkerState
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    service = RecoveryService(tmp_path / "control")
+    app = _harness(service)
+    hold = asyncio.Event()
+    try:
+        async with app.run_test(size=(100, 36)):
+            screen = app.screen
+            container = screen.query_one("#backup-" + area)
+            clear = container.remove_children
+
+            async def clear_while_the_user_leaves():
+                await clear()
+                hold_exit(screen.query_one(Footer), hold)
+                app.pop_screen()
+                await until(lambda: not screen.query("#backup-dependent *"), timeout=10)
+
+            container.remove_children = clear_while_the_user_leaves
+            try:
+                start(screen)
+                await until(lambda: any(w.group == group for w in app.workers))
+                (worker,) = [w for w in app.workers if w.group == group]
+                await until(lambda: worker.is_finished, timeout=20)
+            finally:
+                hold.set()
+            assert worker.state is WorkerState.SUCCESS, repr(worker.error)
+            await until(lambda: not screen.is_attached, timeout=10)
+            assert app.is_running
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "missing, start",
+    [
+        ("#backup-list-title", lambda s: s.query_one("#backup-open-copies").press()),
+        (
+            "#backup-credential-review",
+            lambda s: s.run_worker(s._show_credential_review(("credential_x",))),
+        ),
+    ],
+    ids=["list", "credential-review"],
+)
+async def test_a_missing_widget_on_an_open_screen_still_raises(
+    tmp_path, missing, start
+):
+    """TASK-49467: only a leaving screen drops the error. Here it is a bug."""
+    from textual.worker import WorkerFailed
+
+    from Tests.UI.removal_window import until
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    service = RecoveryService(tmp_path / "control")
+    app = _harness(service)
+    try:
+        with pytest.raises(WorkerFailed, match=missing):
+            async with app.run_test(size=(100, 36)):
+                await app.screen.query_one(missing).remove()
+                start(app.screen)
+                await until(lambda: not app.is_running, "no error", timeout=20)
+    finally:
+        service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "kind, seen, quitting",
+    [
+        ("backup", "_review_codes_seen", False),
+        ("restore", "_restore_review_codes_seen", False),
+        ("later_rollback", "_later_review_codes_seen", False),
+        ("later_rollback", "_later_review_codes_seen", True),
+    ],
+    ids=["backup", "restore", "later-rollback", "quitting"],
+)
+async def test_a_late_credential_review_never_takes_the_app_down(
+    tmp_path, monkeypatch, kind, seen, quitting
+):
+    """TASK-49467: a status update that reaches a closing screen can still start
+    a credential review. That runs in a worker of its own, so ``_deliver`` never
+    sees its error."""
+    import asyncio
+
+    from Tests.UI.removal_window import hold_exit, until
+    from tldw_chatbook.Backup_Recovery.recovery_service import RecoveryService
+
+    codes = ("credential_format_unreadable",)
+    status = {
+        "kind": kind,
+        "operation_id": "operation",
+        "state": "failed",
+        "phase": "review",
+        "result": {},
+        "issues": (),
+        "review_issues": codes,
+    }
+    service = RecoveryService(tmp_path / "control")
+    app = _harness(service)
+    hold = asyncio.Event()
+    try:
+        async with app.run_test(size=(100, 36)):
+            screen = app.screen
+            screen._show_mode("copies")
+            screen._requested_backup_operation = "operation"
+            screen._requested_restore_operation = "operation"
+            screen._requested_rollback_operation = "operation"
+            screen._rollback_selection = screen._later_selection()
+            try:
+                if quitting:
+                    monkeypatch.setattr(service, "current", lambda: status)
+                    screen._refresh_status()
+                    app.exit()
+                else:
+                    # This form stays: the update reads the later selection there.
+                    hold_exit(screen.query_one("#backup-later-form"), hold)
+                    app.pop_screen()
+                    await until(lambda: not screen.query("#backup-create"), timeout=10)
+                    monkeypatch.setattr(service, "current", lambda: status)
+                    await asyncio.to_thread(
+                        screen._deliver, app, screen._refresh_status
+                    )
+                assert getattr(screen, seen) == codes, "no review was started"
+                await until(
+                    lambda: not any("credential-review" in w.group for w in app.workers)
+                )
+            finally:
+                hold.set()
+        assert not app.return_code
+    finally:
+        service.close()
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("installed", [True, False])
 async def test_restore_retention_review_says_when_the_restore_installs_the_key(
