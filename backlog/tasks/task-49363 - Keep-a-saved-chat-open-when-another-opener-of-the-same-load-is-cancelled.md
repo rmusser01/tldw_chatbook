@@ -48,4 +48,16 @@ A saved-session operation now records its cleanup custody as a list of live open
 Reachability: a character activation cannot be the cancelled opener, because it is shielded once it commits and activations are serialized. The cancelled opener is the Console's own saved-chat resume, which `retire_resume_navigation_startup` cancels just before a Roleplay activation. `test_character_open_survives_the_cancelled_console_resume_it_joined` drives the real Console resume and the real saved-chat open a character activation uses; before the fix it ended in `KeyError: Unknown Console chat session` and the resume-failure notice.
 
 Tests are in `Tests/Chat/test_console_shared_saved_owner.py`. `test_switcher_reuse_decisions.py` gained the claim assertion and the `_screen` stand-in that its reuse test had been missing. The fake session in `test_warm_open_scope_error_is_nonfatal_but_activation_failures_restore` gained `persisted_conversation_id`; without it the three cases already failed on `dev`.
+
+### Slow first send in CI
+
+The first CI run (job 160471150666) failed one older case, `test_terminal_presentation_cleanup_preserves_adopted_native_turn[True-cancel]`, with "Native provider did not enter": the provider was not called within 5 s of an accepted send. The cause is the random splash card over the test, not this change. One `digital_rain` frame costs about 83 ms of UI-thread CPU at 100x32 and is due every 50 ms, so each return to the event loop was delayed about 106 ms on average (1.9 ms with the static `default` card).
+
+- Side by side on unmodified `dev`, with the splash held open: 29.0 s from accepted send to provider call with `digital_rain`, 28.8 s of it event-loop lag, against 4.3 s with `default`.
+- The branch and `dev` took the same time under the same card: 18.5 s against 17.9 s, and 10.5 s against 10.4 s.
+- No `dev` log with the exact "Native provider did not enter" message survives: the early ones were lost in a reboot, and the later runs had the 5 s limit lifted to measure the send.
+
+The two first-send tests in `test_console_shared_saved_owner.py` now wait for the send to reach the point they need or to end, and show its real error. The 60 s limit only guards against a hang. The cost of `digital_rain` itself is separate work.
+
+The splash stays on for these tests. With it off, one whole-file run failed `[True-error]`: the send came back `refused`. Without a splash the Library screen mounts during these tests and a worker saves `library.rail_state.lifecycle`; with the splash on it never mounts, even after the splash closes. A config write forced in just after the send began failed 23 of 24 runs, one of them with the same `refused` receipt. The failed run did not record its own reason, so the link to that write is inferred.
 <!-- SECTION:NOTES:END -->
