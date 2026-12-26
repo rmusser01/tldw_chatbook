@@ -72,6 +72,7 @@ Limits:
 - An undo from a reply's file card shows by itself. An undo on the Change Review screen, adding an image version, unlinking or deleting a folder, and deleting a note in Library show after Refresh or the next read.
 - "On disk" means the folder is there; single files are not checked.
 - At most 50 rows, newest reply first and, within a reply, newest item first. Older notes saved without a conversation keyword stay unlisted.
+- At most two reads run at once. If both hang, for example on a network folder that stopped answering, the list waits for them, in other chats too.
 - Files rows go when Change Review deletes its records (30 days by default).
 
 Verified live on fefe41743e, 2026-12-25, in a scratch profile at 235x60 with a scripted local model: a real `fs_edit` turn whose Files row appeared without Refresh (6 s and 3 s after the reply ended, load average about 70); a note, a Chatbook and a Canvas appearing by themselves; a second Canvas revision; regenerating a reply and switching between its versions; folder missing, undone and no longer linked; a note deleted in Library; switching chats; a temporary chat; and a restart with the section open. Image, video, older-note and more-than-50 rows used seeded data. Failed reads and tracking errors are covered by tests only.

@@ -30,6 +30,18 @@ REPLIES = {"here": HERE, "elsewhere": ReplyRef(False, NOW, None)}
 EMPTY = "No outputs in this conversation yet."
 
 
+def test_window_kinds_match_the_agent_bridge():
+    from tldw_chatbook.Chat import console_agent_bridge, console_outputs
+
+    assert (
+        console_outputs._SUBAGENT_POST_TURN,
+        console_outputs._CONCURRENT_SUBAGENT,
+    ) == (
+        console_agent_bridge.CHANGE_KIND_SUBAGENT_POST_TURN,
+        console_agent_bridge.CHANGE_KIND_TURN_CONCURRENT_SUBAGENT,
+    )
+
+
 @pytest.fixture
 def utc_local(monkeypatch):
     """Make local time UTC-5 so a label that forgets to convert is caught."""

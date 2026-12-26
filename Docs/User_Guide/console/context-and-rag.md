@@ -583,7 +583,8 @@ Outputs                                5 ▾
 that sub-agents did after the reply ended is counted apart, as in **3 changed,
 then 2 by sub-agents**. A status that ends with **with sub-agent overlap**, as in
 **on disk, with sub-agent overlap**, means a sub-agent from an earlier reply was
-still working at the same time, so some of the reply's changes may be its own.
+still working at the same time, so some of the changes counted may be that
+sub-agent's and not this reply's.
 
 - **Order.** Newest reply first, and within one reply, newest item first. At most
   50 rows. The number in the header counts everything, and a line under the list

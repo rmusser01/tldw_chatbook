@@ -274,15 +274,15 @@ async def _read_and_show(
     request: OutputsRequest,
     sources: OutputsSources,
 ) -> None:
-    from ...Backup_Recovery.participants import run_finite_local_worker
-    from ...Chat.console_outputs_reader import read_outputs
-    from .view_workers import owned_display_read
-
     reads = _reads(section)
-    places = screen.__dict__.setdefault(
-        "_outputs_read_places", asyncio.Semaphore(_MAX_LIVE_READS)
-    )
     try:
+        from ...Backup_Recovery.participants import run_finite_local_worker
+        from ...Chat.console_outputs_reader import read_outputs
+        from .view_workers import owned_display_read
+
+        places = screen.__dict__.setdefault(
+            "_outputs_read_places", asyncio.Semaphore(_MAX_LIVE_READS)
+        )
         # Starting a read cancels the one before it, so at most one waits here.
         async with places:
             if number != reads.count or getattr(

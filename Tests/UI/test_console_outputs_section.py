@@ -1002,6 +1002,36 @@ async def test_opening_or_switching_during_a_reply_reads_at_once_and_at_the_end(
         await _reads(console, reader, section, 3)
 
 
+async def test_a_read_that_cannot_be_set_up_says_so(tmp_path, reader, monkeypatch):
+    async with _console(tmp_path) as console:
+        section = await _open_section(console)
+        await _reads(console, reader, section, 1)
+        with monkeypatch.context() as patch:
+            patch.delattr(console_outputs_reader, "read_outputs")
+            await _press_refresh(console)
+            await _until(
+                console.pilot,
+                lambda: section.notice == "Outputs couldn't be read",
+                "the failed set-up to show",
+            )
+        assert not section._view_all_busy
+
+
+async def test_an_undo_outside_a_worker_still_reports_its_result(monkeypatch):
+    done = [RevertOutcome("a.txt", True)]
+    monkeypatch.setattr(review_selection, "apply_console_turn_undo", lambda *_: done)
+    published = []
+    await review_selection.run_console_turn_undo(
+        None,
+        None,
+        None,
+        marshal=None,
+        current=lambda: True,
+        publish=lambda *result: published.append(result),
+    )
+    assert published == [(done, None)]
+
+
 async def test_a_read_that_cannot_run_says_so(tmp_path, reader, monkeypatch):
     async with _console(tmp_path) as console:
 

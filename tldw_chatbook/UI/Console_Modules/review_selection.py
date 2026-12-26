@@ -566,15 +566,18 @@ async def run_console_turn_undo(
     Runs as a worker of the Console screen, whose open Outputs section reads again
     if any file was restored.
     """
-    from textual.worker import get_current_worker
+    from textual.worker import NoActiveWorker, get_current_worker
 
     from .outputs_section import request_refresh
 
-    screen = get_current_worker().node
+    try:
+        screen = get_current_worker().node
+    except NoActiveWorker:
+        screen = None  # The undo matters more than the list.
 
     def publish_and_refresh(outcomes: Any, error: Exception | None) -> None:
         publish(outcomes, error)
-        if any(outcome.ok for outcome in outcomes or ()):
+        if screen is not None and any(outcome.ok for outcome in outcomes or ()):
             request_refresh(screen)
 
     try:
