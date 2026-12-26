@@ -13,6 +13,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Static, TextArea
+from textual.worker import get_current_worker
 
 from tldw_chatbook.Agents.run_log_paging import (
     RunLogPage,
@@ -132,9 +133,16 @@ class ConsoleRunLogModal(SafeModalDismissMixin, ModalScreen[None]):
         self._loading = True
         self._generation += 1
         self._refresh_controls()
+        from ...UI.Console_Modules.view_workers import agent_runs_read_to_end
+
         self.run_worker(
-            partial(self._load_page, cursor, direction, self._generation),
-            thread=True,
+            partial(
+                agent_runs_read_to_end,
+                self._load_page,
+                cursor,
+                direction,
+                self._generation,
+            ),
             exclusive=True,
             group="run-log-page",
         )
@@ -142,6 +150,8 @@ class ConsoleRunLogModal(SafeModalDismissMixin, ModalScreen[None]):
     def _load_page(
         self, cursor: RunLogPageCursor | None, direction: str, generation: int
     ) -> None:
+        if get_current_worker().is_cancelled:  # Closed while still queued.
+            return
         try:
             page = self._page_loader(cursor)
         except Exception as error:  # noqa: BLE001 - loader failures preserve the last page.

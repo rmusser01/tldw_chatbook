@@ -31,10 +31,9 @@ already names:
 1. `_load_console_agent_run_log` lost its `@work(thread=True)` decorator.
    Textual's decorator asserts `isinstance(self, DOMNode)` (`textual/
    _work_decorator.py`), and a controller is deliberately not one, so the
-   dispatch moved to its caller as an explicit `run_worker(..., thread=
-   True, group="default", name="_load_console_agent_run_log")`. Those are
-   the exact values `@work(thread=True)` itself passes -- the pre-move
-   worker group name is preserved, per the binding rule.
+   dispatch moved to its caller as an explicit `run_worker(...)`. It runs
+   on a thread through `view_workers.agent_runs_read_to_end`, in the group
+   `run-log-viewer`, so quit can wait for its read (TASK-49264).
 2. ...and its `self.app.call_from_thread(...)` became
    `self._screen.app.call_from_thread(...)`, reaching the canonical owning
    `App` bridge without adding a controller-local alias.
@@ -1743,9 +1742,19 @@ class ConsoleAgentController:
         return f"{running} other agents running, {pending} waiting for approval."
 
     def _attached_run_log_bridge(self) -> Any:
-        """Read only this screen's attached runtime; never initialize or reattach."""
+        """Read only this screen's attached runtime; never initialize or reattach.
+
+        None once the Console is closing, so quit's drain is not followed by a
+        fresh run-log read (`_agent_runs_reads_closed`'s fence, TASK-49264).
+        """
         runtime = getattr(self._screen, "_console_runtime_ref", None)
-        return runtime.agent_bridge if runtime is not None else None
+        if (
+            runtime is None
+            or getattr(self._screen, "_console_chat_tearing_down", False) is True
+            or getattr(runtime, "_disposed", False) is True
+        ):
+            return None
+        return runtime.agent_bridge
 
     def _capture_run_log_selection(self, bridge: Any) -> tuple:
         """Snapshot UI selection and process-local turn identity without I/O."""
@@ -1793,14 +1802,16 @@ class ConsoleAgentController:
             self._console_agent_full_log_probe_pending = (
                 self._console_agent_full_log_probe_generation
             )
+            from .view_workers import agent_runs_read_to_end
+
             self._console_agent_full_log_probe_worker = self.run_worker(
                 partial(
+                    agent_runs_read_to_end,
                     self._probe_console_agent_run_log,
                     bridge,
                     selection,
                     self._console_agent_full_log_probe_generation,
                 ),
-                thread=True,
                 exclusive=True,
                 group="run-log-availability",
             )
@@ -1823,6 +1834,8 @@ class ConsoleAgentController:
 
             def read():
                 nonlocal run_id
+                if worker.is_cancelled:  # Cancelled while still queued.
+                    return False
                 run_id = bridge.resolve_run_log_target(selection[0], selection[1])
                 return bool(
                     run_id
@@ -1879,16 +1892,24 @@ class ConsoleAgentController:
         selection = self._capture_run_log_selection(bridge)
         if not selection[0]:
             return
+        from .view_workers import agent_runs_read_to_end
+
         self.run_worker(
-            partial(self._load_console_agent_run_log, bridge, selection),
-            thread=True,
-            group="default",
+            partial(
+                agent_runs_read_to_end,
+                self._load_console_agent_run_log,
+                bridge,
+                selection,
+            ),
+            group="run-log-viewer",
             name="_load_console_agent_run_log",
         )
 
     def _load_console_agent_run_log(self, bridge: Any, selection: tuple) -> None:
         """Read target metadata and the first bounded page in the same worker."""
         worker = get_current_worker()
+        if worker.is_cancelled:  # Cancelled while still queued.
+            return
         try:
             run_id = bridge.resolve_run_log_target(selection[0], selection[1])
             if not run_id or worker.is_cancelled:

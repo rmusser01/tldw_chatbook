@@ -124,6 +124,7 @@ CONTROLLER_DEPENDENCIES = frozenset(
         "run_active_for_root",
         "workspace_roots_accessor",
         "agent_runs_db_accessor",
+        "agent_runs_reads_closed",
         "capture_policy_bindings_accessor",
         "native_messages_accessor",
         "run_worker",

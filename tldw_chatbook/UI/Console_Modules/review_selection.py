@@ -110,7 +110,7 @@ class ConsoleTrajectoryLaunch:
     screen_title: str
     conversation_id: str
     revision_provider: Callable[[], int]
-    snapshot_builder: Callable[[], TrajectorySnapshot]
+    snapshot_builder: Callable[[], TrajectorySnapshot | None]
     capture_policy_bindings: Any | None
 
 
@@ -604,6 +604,7 @@ class ConsoleReviewSelectionController:
         save_selection_note: Callable[[str, str], Awaitable[str | None]] | None = None,
         open_selection_note: Callable[[str], bool] | None = None,
         offer_selection_note_open: Callable[[str], Awaitable[None]] | None = None,
+        agent_runs_reads_closed: Callable[[], bool] = lambda: False,
     ) -> None:
         """Initialize the controller from explicit, late-bound collaborators.
 
@@ -629,6 +630,8 @@ class ConsoleReviewSelectionController:
             save_selection_note: Persist the full selection through Notes authority.
             open_selection_note: Hand off the exact saved note to Library.
             offer_selection_note_open: Offer retry of a failed handoff without saving again.
+            agent_runs_reads_closed: Whether the Console is closing, so no trace
+                read may start.
         """
         self._store_accessor = store_accessor
         self._agent_conversation_id_accessor = agent_conversation_id_accessor
@@ -654,6 +657,7 @@ class ConsoleReviewSelectionController:
         self._save_selection_note = save_selection_note
         self._open_selection_note = open_selection_note
         self._offer_selection_note_open = offer_selection_note_open
+        self._agent_runs_reads_closed = agent_runs_reads_closed
         self._selection_note_inflight: set[str] = set()
         self.annotation_loaded_conversation: str | None = None
         self.annotation_previews: dict[str, tuple[str, ...]] = {}
@@ -1173,6 +1177,8 @@ class ConsoleReviewSelectionController:
 
     def open_trajectory_view(self) -> None:
         """Build and present a trace for the active persisted conversation."""
+        if self._agent_runs_reads_closed():
+            return
         store = self._store_accessor()
         session = getattr(store, "_sessions", {}).get(
             getattr(store, "active_session_id", None)
@@ -1189,14 +1195,20 @@ class ConsoleReviewSelectionController:
         screen_title = str(getattr(session, "title", "") or "Console")
         agent_runs_db = self._agent_runs_db_accessor()
 
-        def build() -> TrajectorySnapshot:
+        def build() -> TrajectorySnapshot | None:
+            # Also the open trace's rebuilds: none may follow quit's drain.
+            if self._agent_runs_reads_closed():
+                return None
             return _build_trajectory_snapshot(
                 store,
                 conv_id,
                 agent_runs_db=agent_runs_db,
             )
 
-        def present(snapshot: TrajectorySnapshot) -> None:
+        def present(snapshot: TrajectorySnapshot, worker: Any) -> None:
+            # Checked on the UI thread, where quit and a newer launch cancel it.
+            if worker.is_cancelled or self._agent_runs_reads_closed():
+                return
             self._present_trajectory(
                 ConsoleTrajectoryLaunch(
                     snapshot=snapshot,
@@ -1208,12 +1220,21 @@ class ConsoleReviewSelectionController:
                 )
             )
 
+        from .view_workers import agent_runs_read_to_end, get_current_worker
+
         def build_worker() -> None:
-            self._marshal_to_ui(present, build())
+            worker = get_current_worker()
+            if worker.is_cancelled:  # Cancelled while still queued.
+                return
+            snapshot = build()
+            if snapshot is not None:
+                self._marshal_to_ui(present, snapshot, worker)
 
         self._notify("Building trace…")
         self._run_worker(
-            build_worker, thread=True, exclusive=True, group="trajectory-launch"
+            partial(agent_runs_read_to_end, build_worker),
+            exclusive=True,
+            group="trajectory-launch",
         )
 
     def open_change_review(

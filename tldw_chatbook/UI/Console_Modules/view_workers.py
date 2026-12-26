@@ -5,6 +5,9 @@ import threading
 from typing import Any
 
 from textual.worker import Worker
+
+# Re-exported for `review_selection.py`, which may not import Textual.
+from textual.worker import get_current_worker as get_current_worker  # noqa: PLC0414
 from textual.worker_manager import WorkerManager
 
 CONSOLE_BROWSER_WORKER_GROUPS = frozenset(
@@ -41,6 +44,13 @@ _GROUPS = frozenset(
         "console-recovered-images",
         "console-flat-conversation-search",
         "console-fleet-seed",  # TASK-44744: its AgentRuns read ends before quit retires it
+        # TASK-49264/49265: the run-log and trace reads, started through
+        # ``agent_runs_read_to_end``. The trace screen owns ``trajectory-live``.
+        "run-log-availability",
+        "run-log-viewer",
+        "run-log-page",
+        "trajectory-launch",
+        "trajectory-live",
     }
 )
 
@@ -66,6 +76,19 @@ async def owned_display_read(database: Any, operation: Any, /, *args: Any) -> An
     from ...DB.base_db import run_owned_db_call_to_end
 
     return await run_owned_db_call_to_end(database, operation, *args)
+
+
+async def agent_runs_read_to_end(read: Any, /, *args: Any) -> None:
+    """Run one finite run-log or trace read on a thread, joined before cancellation.
+
+    A ``thread=True`` worker ends when it is cancelled, with its thread still
+    reading. Quit then found AgentRuns in use and could not retire it
+    (TASK-49264, TASK-49265). No database is passed: the read marshals its
+    result to the UI, and no counted database operation may span that wait.
+    """
+    from ...DB.base_db import run_owned_db_call_to_end
+
+    await run_owned_db_call_to_end(None, read, *args)
 
 
 _CANCEL, _WAIT = Worker.cancel, Worker.wait
