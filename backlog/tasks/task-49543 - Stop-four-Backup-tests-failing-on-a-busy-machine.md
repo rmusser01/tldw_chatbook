@@ -25,6 +25,8 @@ In `Tests/UI/test_backup_restore_screen.py`:
 
 In `Tests/ProductionApp/test_backup_restore_composition.py`, which the nightly runs:
 - `test_mounted_isolated_restore_uses_reviewed_local_destination_slots`
+
+CI also runs `Tests/ProductionApp/test_console_radio_portraits.py` for this change, because that file imports a script from the composition test. It has not been able to pass on `dev` since PR 4035 was merged on 2026-12-10, so this PR cannot turn green until it is repaired.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -36,6 +38,8 @@ In `Tests/ProductionApp/test_backup_restore_composition.py`, which the nightly r
 - [x] #5 Ten repeats of all ten cases pass without a delay
 - [x] #6 No assertion is removed or loosened, and the tests still fail when the product misbehaves
 - [x] #7 It is measured how long the whole screen test file takes, so the owner can decide whether a CI job should run it
+- [x] #8 The radio portraits test passes, also when dialogs open late and every screen builds its widgets one second late
+- [x] #9 A failure inside the radio portraits script shows its error, not only a time limit
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -46,6 +50,7 @@ In `Tests/ProductionApp/test_backup_restore_composition.py`, which the nightly r
 3. Repeat with the delay on both sides of the start, then without a delay, then with the product broken on purpose.
 4. Do the same for the archive inspection and isolated restore tests, which the user added to this task.
 5. Time the whole screen test file.
+6. Trace the radio portraits test, find every place where it stops, and repair the test only.
 <!-- SECTION:PLAN:END -->
 
 ## Implementation Notes
@@ -58,6 +63,17 @@ Only tests changed; the product code did not.
 - **Credential review not shown yet (omissions test).** The worker also tells the screen which restore it started, and the credential review appears only after that. When this came later than the end of the restore, the test failed at `assert len(boxes) == 1` with `0 == 1`, also with PR 4078's fix. The test now waits up to 10 s for the review.
 - **Half-written record (isolated restore test).** The test polled `service.status()`, which reads the pending records on disk. The restore writes a record in place, on purpose: an incomplete one blocks the next start. In 1 of 18 runs the poll met an empty record and failed with `JSONDecodeError`. The test now polls `service.current()`, as the screen does, and reads `status()` once at the end. If the start is refused, it fails at once and prints the screen's reason.
 - **Slow first summary (archive inspection test).** The test looked for the archive summary 100 times, 10 ms apart. The first summary in a process imports about 100 modules on its worker thread, which took 2 s at load 36 and 7 to 12 s at load 70 to 108 (ten processes). The test now looks up to 3000 times. The screen cannot lose the summary: it already counts as mounted when that thread starts.
+
+**Radio portraits test**
+- **Key press on the wrong button.** When a portrait action ends, the app gives the focus back to that action's button after the next refresh. The test had already moved on to Apply, so its Enter started Regenerate again, and the open dialog then blocked the end of the test. The test now lets the screen refresh twice before it focuses a button. Then it waits until an action has started and checks that it is the right one, so a slow or misdirected key press can no longer pass unnoticed.
+- **Fake sound device in the wrong module.** Since 2026-12-10 the app creates `StreamingPcmSink` in `TTS/audio_output_runs.py`. The helper still replaced the name in `tts_events`, so the fake received no sound and the sample check failed. The helper now replaces it in the new place and first asserts that the module still holds the real class.
+- **Dialog used before its widgets exist.** A new screen is on the stack a moment before its widgets. One of 8 runs at load 40 hung between the two Applies. Repeating those steps showed why, in 1 of 21 rounds: the test found no confirm button (`NoMatches`), and the unanswered dialog then blocked the end of the test. The test now waits until each screen it opens is mounted.
+- **Chat started while the Console was still opening.** The app then loads the portrait, drops it because the screen is not mounted yet, and never loads it again. The same wait covers this. In the same window, the test's press on the Character section, meant to open it, could leave it closed, because the app also opens it by itself. The test now uses the shared helper `open_rail_section`.
+- **Hidden errors.** Leaving `run_test()` waits for an open dialog, so most of these failures showed only as a time limit. The script now prints the error and ends at once.
+
+The wrong button and the lost portrait come from small bugs in the app, which are not fixed here:
+- After a portrait action, the focus jumps back to its button even when the user has moved on to a text field. The next key goes to the button.
+- The Console can lose a character's portrait for good when the first load is dropped, fails or is cancelled (`_refresh_avatar_request` in `UI/Console_Modules/character.py`).
 
 **What did not need a change**
 - The abort press. The screen calls `start_recovery` straight from the button handler, on the UI thread (the recorded thread was the main thread), so no worker thread can lag behind the test there.
@@ -74,6 +90,12 @@ Only tests changed; the product code did not.
 | Summary 8 s slower, archive inspection | failed | passed |
 | Pending record empty for 0.3 s, isolated restore | failed | passed |
 | Ten repeats without a delay, 10 cases | | 100 of 100 passed |
+| Radio portraits test | failed in CI and in 5 of 5 local runs | 7 of 7 passed |
+| Dialogs pushed 0.5 s late, and every screen builds its widgets 1 s late, radio portraits | failed | passed |
+| Pauses that never wait for an idle process, radio portraits | failed | passed |
+| Steps between the two Applies repeated in one app session, radio portraits | failed in 1 of 21 rounds | 12 of 12 passed |
+
+For the last three rows, "before" is the test with its other problems already repaired. Putting back only the old key press or only the old fake makes the test fail again. With only the old press on the Character section it still passed, once.
 
 With the product broken on purpose in nine ways (for example: the restore never starts, starts as another kind, or ends without validation; the review or the summary never shows), the tests failed each time.
 

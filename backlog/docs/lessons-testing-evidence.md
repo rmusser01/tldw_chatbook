@@ -24,6 +24,7 @@
 - **A test that accepts `"succeeds OR refuses with a reason"` passes its own negative control (TASK-40305).** Assert the exact expected outcome per test case; never accept both branches in one test.
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
+- **A fake set by plain assignment goes stale without an error (TASK-49543).** The radio portraits test put its sound device in place with `tts_events.StreamingPcmSink = sink`. When the app began to create that class in `audio_output_runs` instead, the assignment still worked, on a name nobody used any more. The fake received nothing, and no error pointed to the cause. No regular CI job runs that test, so nobody noticed for two weeks. Use `monkeypatch.setattr`, which raises for a missing name, or first assert that the module still holds the real object.
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
 
 ## UI, Layout & State Evidence
