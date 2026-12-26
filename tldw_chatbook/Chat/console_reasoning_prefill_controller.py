@@ -611,6 +611,11 @@ async def retry_message_body(
     mixin_anchor_id = self._ensure_user_continuation_instruction(
         provider_messages, attempt_id=turn_context.library_authority.attempt_id
     )
+    if not self._has_user_turn(provider_messages):
+        # A failed goal iteration's or wake's reply can be the chat's first.
+        return self._block(
+            session_id, "Nothing to retry: no message of yours comes before this reply."
+        )
     trace_source = saved_rows(provider_messages)
     (
         provider_messages,

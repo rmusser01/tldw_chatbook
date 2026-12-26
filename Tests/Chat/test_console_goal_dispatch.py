@@ -271,6 +271,40 @@ async def test_a_failed_goal_iteration_reply_is_saved_as_failed(stores, monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("rule", [False, True], ids=["no-rule", "rule"])
+async def test_retrying_a_failed_goal_reply_is_refused_and_frees_the_chat(
+    stores, monkeypatch, rule
+):
+    """TASK-49394 review: the chat has no user message to retry from. Retry
+    raised, and the chat stayed on "A run is already running in this tab."."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_project_instruction_traces import _use_plugin_rules
+
+    def provider_down(**_kwargs):
+        raise RuntimeError("provider down")
+
+    goal, store, session, controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch, provider_down
+    )
+    if rule:
+        _use_plugin_rules(SimpleNamespace(controller=controller), monkeypatch)
+    try:
+        await coordinator.dispatch_once(goal.id)
+        reply = store.messages_for_session(session.id)[-1]
+        assert reply.role is ConsoleMessageRole.ASSISTANT and calls
+        sent = len(calls)
+        for _press in range(2):
+            result = await controller.retry_message(reply.id)
+            assert not result.accepted
+            assert result.visible_copy.startswith("Nothing to retry")
+            assert controller.run_state.status.value == "blocked"
+        assert len(calls) == sent
+    finally:
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("commit_completed", [False, True])
 async def test_failed_acceptance_never_calls_preparation_or_provider(
     stores, monkeypatch, commit_completed

@@ -17,7 +17,7 @@ priority: high
 <!-- SECTION:DESCRIPTION:BEGIN -->
 With trace capture on, two kinds of fork-skill message (a skill with `context: fork`) are still refused with `unsupported_surface_change` in a chat that has earlier messages. Both were refused before TASK-49395 too, with `trace_owner_unavailable`.
 
-1. An ordinary send from an agent chat whose project folder has an `AGENTS.md`. Measured in the controller harness with the user's own fork skill. The message after it is not sent either, because the chat stays paused on the refusal. The direct lane is not affected. By reading, a prompt hook that adds context has the same effect, and so may a history of more than 256 rows.
+1. An ordinary send from an agent chat whose project folder has an `AGENTS.md`. Measured in the controller harness with the user's own fork skill. The message after it is not sent either, because the chat stays paused on the refusal. The direct lane is not affected by the `AGENTS.md`. A prompt hook that adds context has the same effect, measured in the direct lane. By reading, so may a history of more than 256 rows.
 2. Regenerate, Edit & resend and Resend. Measured with a plugin fork skill, both lanes. Continue works, and so does the message after a failed fork-skill turn.
 
 The user sees "Not sent: trace capture could not start"; Capture Off for that send works around it.

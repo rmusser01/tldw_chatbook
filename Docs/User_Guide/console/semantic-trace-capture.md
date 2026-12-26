@@ -445,8 +445,8 @@ transcript:
   could not start**: the trace never saw the new reply, and it cannot replace
   that turn's context with it (TASK-33620.1.18.1.14). Choose **Send without
   capture**, or Regenerate with Capture on, which is captured.
-- What a plugin adds to a message is recorded as part of that message, as the
-  provider received it. A rule that is always on, a rule you name
+- The text a plugin's rule, command or skill adds to a message is recorded as
+  part of that message, as the provider received it. A rule that is always on, a rule you name
   (`@plugin:rule`) and any text you typed after it are one user message in the
   trace: the rules come first, then your words. A plugin command and a skill
   are recorded as the text they stand for. The transcript still shows what you
@@ -455,7 +455,7 @@ transcript:
   earlier messages out of the request. It is captured, but not yet in every
   case. In a chat that has earlier messages it still stops at **Trace capture
   could not start** when the agent sends it with project instructions
-  (AGENTS.md) or a run hook's context, and so may the message after it.
+  (AGENTS.md), or when a run hook adds context, and so may the message after it.
   Regenerate, Edit & resend and Resend of such a message are not sent either.
   **Send without capture**, or Capture Off for that send, sends it.
 - **Impersonate** sends with capture off, so the trace has no call for it. A
