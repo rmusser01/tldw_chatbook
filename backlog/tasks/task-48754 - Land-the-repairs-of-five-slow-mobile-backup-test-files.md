@@ -1,10 +1,10 @@
 ---
 id: TASK-48754
 title: Land the repairs of five slow mobile backup test files
-status: To Do
+status: In Progress
 assignee: []
 created_date: 2026-12-24 23:45
-updated_date: 2026-12-24 23:45
+updated_date: 2026-12-26 06:20
 labels:
 - backup
 - mobile
@@ -39,3 +39,11 @@ CI times on a normal machine: history files 14 minutes, content settings 6.5, ad
 - [ ] #2 No CI job of the PR gets close to its 40 minutes, also on a slow machine
 - [ ] #3 A test that needs more than 100 s in CI carries its own pytest limit
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Take the five files from 9d7ba69fb0 onto the current `dev`; nothing else from that branch.
+2. Simulate the PR tier. History files and content settings land in the same shard, about 30 minutes normally and 40 on a slow machine, so run both on two xdist workers through the existing list in `scripts/ci/run_light.py`. No cap changes and no test is skipped.
+3. Let CI show the Linux result, above all for live completion.
+<!-- SECTION:PLAN:END -->

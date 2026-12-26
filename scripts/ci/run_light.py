@@ -24,6 +24,10 @@ PARALLEL_SUITES = {
     "Tests/Architecture/test_backup_owner_inventory.py": CONTRACT_WORKERS,
     "Tests/Backup_Recovery/test_canvas_recovery_validation.py": CONTRACT_WORKERS,
     "Tests/Backup_Recovery/test_home_citation_retirement.py": CONTRACT_WORKERS,
+    # TASK-48754: 14 and 6.5 minutes serially (21 and 10 on a slow runner), in
+    # one shard. Two workers, as their child processes have time limits.
+    "Tests/Backup_Recovery/test_mobile_content_settings.py": ["-n", "2"],
+    "Tests/Backup_Recovery/test_mobile_history_files.py": ["-n", "2"],
     "Tests/CI": CONTRACT_WORKERS,
     "Tests/Chat/test_console_failed_call_retry_ownership.py": CONTRACT_WORKERS,
     "Tests/Chat/test_console_hook_context_trace_component.py": CONTRACT_WORKERS,
