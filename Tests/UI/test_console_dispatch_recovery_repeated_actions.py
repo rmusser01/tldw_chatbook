@@ -225,20 +225,21 @@ async def test_restored_recovery_failed_discard_can_be_discarded_again(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("left", [False, True])
-async def test_a_refused_recovery_names_its_chat_once_the_user_has_left(left):
+@pytest.mark.parametrize("chat", ["open", "left", "closed"])
+async def test_a_refused_recovery_names_its_chat_once_the_user_has_left(chat):
     """TASK-49402: the warning is app-wide, so it says which chat it is about."""
 
     async def refuse(_session_id):
         return ConsoleSubmitResult(False, False, "The retry was not sent.")
 
     notified = []
+    rows = [SimpleNamespace(id="session-1", title="Notes [/]")]
     ui = _ui_controller(
         SimpleNamespace(
             retry_dispatch_recovery=refuse,
             store=SimpleNamespace(
-                active_session_id="session-2" if left else "session-1",
-                sessions=lambda: [SimpleNamespace(id="session-1", title="Notes [/]")],
+                active_session_id="session-1" if chat == "open" else "session-2",
+                sessions=lambda: [] if chat == "closed" else rows,
             ),
         ),
         {"notified": notified, "sync": []},
@@ -249,7 +250,9 @@ async def test_a_refused_recovery_names_its_chat_once_the_user_has_left(left):
 
     ((text, severity),) = notified
     shown = Content.from_markup(text).plain
-    assert shown == ("Notes [/]: " if left else "") + "The retry was not sent."
+    assert (
+        shown == ("Notes [/]: " if chat == "left" else "") + "The retry was not sent."
+    )
     assert severity == "warning"
 
 
