@@ -461,7 +461,7 @@ from ...Widgets.Library.library_file_notes_events import (
     FileNotesRootChanged,
     FileNotesSaveStateChanged,
 )
-from ...Widgets.Library.library_canvas_sync import key_waits_for_notes_repaint
+from ...Widgets.Library.library_canvas_sync import WaitingKeys
 from ...Widgets.Library.library_media_content import LibraryMediaContentBody
 from ...Widgets.Library.library_media_canvas import (
     LibraryMediaRowGeometry,
@@ -4024,6 +4024,7 @@ class LibraryScreen(BaseAppScreen):
         #: TASK-41600: the control a click or Tab last put focus on, cleared
         #: when focus moves elsewhere; a Notes canvas sync leaves it alone.
         self._library_input_focus: Widget | None = None
+        self._waiting_keys = WaitingKeys(self)  # TASK-49587
         # task-2856 review (PR #1410, Qodo): the settle-window timer
         # ``_arm_library_list_entry_focus`` schedules used to be fire-and-
         # forget -- the ``Timer`` ``set_timer`` returns was never kept, so
@@ -7810,7 +7811,13 @@ class LibraryScreen(BaseAppScreen):
         # write: ``on_mouse_down`` reaches the screen some hops after it.
         self._media_state.first_row_landing_owed = False
         self._library_input_focus = super().get_focusable_widget_at(x, y)
+        if self._library_input_focus is not None:
+            self._waiting_keys.drop()
         return self._library_input_focus
+
+    def holds_key(self, event: events.Key) -> bool:
+        """Keep a key back while Notes repaints or an earlier key acts (TASK-49587)."""
+        return self._waiting_keys.hold(event)
 
     def _library_focus_is_held(self) -> bool:
         """Whether a live control holds focus by someone's choice (TASK-43528).
@@ -8724,7 +8731,7 @@ class LibraryScreen(BaseAppScreen):
         still-armed, still-idle request. A key that waits for a Notes repaint
         (TASK-49587) disarms it when it comes again.
         """
-        if key_waits_for_notes_repaint(self, event):
+        if self.holds_key(event):
             return
         # TASK-34000.11: an open follow-mode link picker over the focused
         # Preview claims Up/Down/Enter/Escape before any binding sees them
@@ -9156,13 +9163,8 @@ class LibraryScreen(BaseAppScreen):
 
         Returns the newly focused widget, which the emergency-stage Tab path
         in ``on_key`` hands to
-        ``_advance_library_ordinary_emergency_user_interaction``; ``None``
-        while the key waits for a Notes repaint.
+        ``_advance_library_ordinary_emergency_user_interaction``.
         """
-        # Again after ``on_key``: focus can be parked in between.
-        key = Key("tab" if direction >= 0 else "shift+tab", None)
-        if key_waits_for_notes_repaint(self, key):
-            return None
         focused = self.focused
         if self._library_note_work_pane_owns_tab(focused):
             selector = self._LIBRARY_NOTE_WORK_PANE_TAB_REGION
