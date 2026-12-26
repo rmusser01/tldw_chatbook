@@ -718,3 +718,31 @@ def test_operation_is_exact_optional_owner_identity(monkeypatch):
     monkeypatch.setattr(owner, "hook_operation", lambda _: "shell.execute")
     with pytest.raises(ValueError, match="operation"):
         reg.snapshot_for_hook("calculator")
+
+
+@pytest.mark.bootstrap_profile
+def test_every_local_tool_operation_has_a_hook_definition(monkeypatch):
+    """A child run and a hooked call resolve every tool on offer by name.
+
+    An operation the local provider declares and the catalog does not know
+    ends the run with "tool operation unavailable".
+    """
+    from tldw_chatbook.Agents.local_tool_provider import LocalToolProvider
+    from tldw_chatbook.Tools import external_file_scan
+
+    monkeypatch.setattr(
+        external_file_scan, "external_file_worker_available", lambda: True
+    )
+    provider = LocalToolProvider(workspace_root=Path("."), external_files=object())
+    reg = ToolCatalogRegistry()
+    reg.register_provider(provider)
+
+    operations = {
+        entry.name: reg.snapshot_for_hook(entry.name).operation
+        for entry in provider.list_catalog()
+    }
+
+    assert operations["fs_read"] == "file.read"
+    assert operations["search_external_files"] == "file.external_search"
+    assert operations["read_external_match"] == "file.external_read"
+    assert operations["propose_workspace_folder"] == "workspace.pin_folder"

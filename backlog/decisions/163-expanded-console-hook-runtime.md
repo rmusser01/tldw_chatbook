@@ -699,7 +699,9 @@ owns typed protected reference/configuration and scratch lifetime details.
 `from_schema` accepts keyword `operation=None`. The exact resolved provider may
 implement optional `hook_operation(tool_id)`; no required third-party protocol
 method is added. Initial qualified host operations are `file.read`, `file.write`,
-`file.edit`, `directory.list`, `file.search` and `mcp.call`. Local descriptors and
+`file.edit`, `directory.list`, `file.search` and `mcp.call`; ADR-382's folder tools
+add `file.external_search`, `file.external_read` and `workspace.pin_folder`. Every
+operation a host provider declares must be on this list. Local descriptors and
 actual built-in registrations own file classifications. Exact composed MCP
 entries own `mcp.call`, including managed entries and accepted-name wrappers.
 Unclassified providers remain unavailable; never infer file/shell behavior from

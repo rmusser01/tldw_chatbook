@@ -19,6 +19,11 @@ from Tests.Chat.console_controller_factory import bind_app, bind_runtime_app, bo
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
+#: How long a test waits for its own pytest child. The child bounds each step
+#: itself (``until``), so this only has to outlast its cold start: 7 s of CPU
+#: took over 35 s on a machine at load 60-110. Under the 300 s test timeout.
+PEER_SECONDS = 240
+
 
 @pytest.fixture
 async def ordinary_host(reference_host):
@@ -158,7 +163,7 @@ async def test_actual_child_joins_original_claim_before_its_row(
                     ),
                     capture_output=True,
                     text=True,
-                    timeout=35,
+                    timeout=PEER_SECONDS,
                 )
                 (h.tmp_path / "required-child.log").write_text(
                     result.stdout + result.stderr
@@ -718,7 +723,7 @@ async def test_cancelled_original_admission_returns_its_unpublished_tree(
             ),
             capture_output=True,
             text=True,
-            timeout=35,
+            timeout=PEER_SECONDS,
         )
         (h.tmp_path / "admission-child.log").write_text(result.stdout + result.stderr)
         assert result.returncode == 0, result.stdout + result.stderr
@@ -1145,7 +1150,7 @@ async def test_late_subagent_stop_retains_original_tree_until_physical_return(
             env=env,
             capture_output=True,
             text=True,
-            timeout=35,
+            timeout=PEER_SECONDS,
         )
         (ordinary_host.tmp_path / "late-subagent-peer.log").write_text(
             result.stdout + result.stderr
@@ -3073,8 +3078,9 @@ async def test_rag_only_no_index_native_library_provider_binds_and_guards_mutati
     with pytest.raises(RuntimeError, match="ordinary Library dispatch source changed"):
         tree.check_library_call(provider, RAG_TOOL_NAME)
 
-    # A provider with a live service must still fail closed on a non-opaque tree.
-    with pytest.raises(RuntimeError, match="ordinary Library source outside bounded maximum"):
+    # A provider with a live service must still fail closed on a non-opaque tree
+    # (40dc6c053a gave the RAG backend a refusal of its own).
+    with pytest.raises(RuntimeError, match="ordinary Library RAG backend changed"):
         tree.bind_library_provider(LibraryRagToolProvider(object()), (RAG_TOOL_NAME,))
 
 

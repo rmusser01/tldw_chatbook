@@ -40,7 +40,9 @@ def _no_host_system_git_config(monkeypatch):
 
 
 async def until(probe):
-    async with asyncio.timeout(10):
+    # A hang guard, not a speed check: a healthy cold turn that uses 3 s of CPU
+    # took 9 s on a machine at load 100.
+    async with asyncio.timeout(60):
         while not probe():
             await asyncio.sleep(0.005)
 
