@@ -25,6 +25,9 @@ Right after Media Trash opens, or while its page result is being drawn, the app 
 - [ ] #1 A Trash control the user focuses keeps focus when the app's opening focus move runs before the screen has handled the user's focus event.
 - [ ] #2 The same control has focus after the page result rebuilds Trash, whether the user chose it just before or during the rebuild.
 - [ ] #3 The app still puts focus on the first row, or its fallback, when the user has not moved focus.
+- [ ] #4 The same holds for a control outside Trash, such as the rail search box, reached by click, Tab or F6.
+- [ ] #5 A page request, its result or its failure, and a finished delete or restore, do not take focus back from a control the user went to meanwhile.
+- [ ] #6 Returning to the Library with Trash open gives focus back to the Trash control the user last chose.
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -33,4 +36,27 @@ Right after Media Trash opens, or while its page result is being drawn, the app 
 1. Force the app's focus move to run before the screen handles the user's focus event, and see the test fail.
 2. Count a live user move inside Trash before the app moves or restores focus.
 3. Let a rebuild give focus back to a control the user chose while it was running.
+4. Close the further cases code review finds in the same focus decisions (AC 4-6).
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+The app now asks one question before it moves focus in Trash: has the user moved since the app decided to?
+
+- `count_trash_user_focus` counts a focus move the screen has not handled yet. It runs right before the app's own move, after a sync has made its claim, and when a rebuild removes the focused control.
+- The user's last Trash choice is kept apart from the app's own target (`trash_chosen`, with the focus generation of the move). `wanted_trash_focus` picks between them, or neither when the user has left Trash.
+- The app's move is made at once with `set_focus`. `Widget.focus()` queues it behind a click or Tab the app already holds, so it could still land after the user's.
+- Where Textual parks focus when a rebuild removes a control is marked as the app's move, unless the user then clicks it.
+- Only a new page request claims focus. Its result used to claim again and undo what the user had pressed while it loaded; `trash_focus_request_key` existed for that and is gone. Retry takes focus as the failure arrives, not on every redraw.
+- Delete and restore compare the focus generation at their start and end (`user_moved_since`).
+- F6 and Shift+F6 move focus at once and count as the user's own move, like Tab.
+
+The branch `fix/trash-grip-focus` (TASK-49907) changes the same decision for a click on an already focused grip; the two merge cleanly.
+
+Left as it is: if the user reopens and closes the type chooser while the page they asked for from it is loading, and that load fails, Retry takes focus from the Type button. It needs no extra state to be harmless.
+
+Not part of this task: a restore that finishes while the user types in the rail search box rebuilds the rail and drops the unsubmitted text.
+
+Files: `library_media_focus_preservation.py`, `library_media_controller.py`, `library_media_state.py`, `library_notes_state.py` (docstring), `library_screen.py`, `Tests/UI/test_library_media_trash.py`, `Tests/Architecture/test_library_media_wiring.py`.
+<!-- SECTION:NOTES:END -->

@@ -215,8 +215,10 @@ def user_moved_since(owner: Any, generation: int) -> bool:
     window in the background nothing has focus, and the last move still stands.
     """
     current = owner._notes_state.focus_intent_generation
+    if current == generation:
+        return False
     _, chosen_at = owner._media_state.trash_chosen or (None, None)
-    return current != generation and (
+    return (
         owner.focused is None
         or chosen_at == current
         or owner._library_focus_is_held()
