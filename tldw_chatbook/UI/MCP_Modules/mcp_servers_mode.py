@@ -223,9 +223,9 @@ def _tool_gate_label(title: str, enabled: bool, effect_scope: str) -> str:
     "on"/"off" would be two chances to drift.
 
     task-35153: the label also carries the gate's effect scope as a suffix
-    ("Read file (next chat): on ▸"), read from the row's shared
+    ("Read file (next send): on ▸"), read from the row's shared
     `effect_scope` field -- the same field the first-run wizard renders,
-    so a gate can never promise "next chat" here and "restart" there.
+    so a gate can never promise "next send" here and "restart" there.
     """
     return (
         f"{escape_markup(title)}{tool_gate_effect_suffix(effect_scope)}: "

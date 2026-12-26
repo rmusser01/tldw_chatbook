@@ -10,12 +10,14 @@ import pytest
 from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
     RUN_ERROR,
+    RUN_STUCK,
     STEP_TOOL_RESULT,
     AgentConfig,
     ContinuationEventContext,
     FinalContinuation,
     ModelTurn,
     RunBudget,
+    RunTerminationReason,
     ToolBatchReady,
     ToolCall,
     ToolCallExecuting,
@@ -1542,6 +1544,90 @@ def test_cycle_4d_tool_free_k3_first_create_uses_none_before_done() -> None:
         )
     ]
     assert order.index("FinalContinuation") < order.index("step:model")
+
+
+_CUT_REPLY = 'Answer: 42.\n```tool_call\n{"name": "calculator", "argu'
+
+
+def _kimi_tool_round_then(model: str, final: ContinuationRound) -> list[ModelTurn]:
+    """A kimi tool round, then a final checkpoint whose last round is ``final``."""
+    call = ToolCall("calculator", {"expression": "2+2"}, "a", '{"expression":"2+2"}')
+    pending = ContinuationCall("a", "calculator", '{"expression":"2+2"}', "pending")
+    done = replace(pending, state="completed", result=ContinuationResult("4"))
+    tool_round = ContinuationRound("", ("tool reasoning",), (pending,))
+    initial = _kimi_checkpoint(
+        revision=1, state="active", model=model, rounds=(tool_round,)
+    )
+    closing = _kimi_checkpoint(
+        revision=4,
+        state="complete",
+        model=model,
+        rounds=(replace(tool_round, calls=(done,)), final),
+    )
+    return [
+        _native_turn((call,), initial),
+        ModelTurn(text=final.assistant_content, provider_continuation=closing),
+    ]
+
+
+def _first_final(checkpoint: ProviderContinuationCheckpoint) -> list[ModelTurn]:
+    return [ModelTurn(text=_CUT_REPLY, provider_continuation=checkpoint)]
+
+
+_CUT_ROUND = ContinuationRound(_CUT_REPLY, ("private",), ())
+
+
+@pytest.mark.parametrize(
+    "turns",
+    [
+        _first_final(
+            _kimi_checkpoint(revision=1, state="complete", rounds=(_CUT_ROUND,))
+        ),
+        _first_final(
+            _kimi_checkpoint(
+                revision=1,
+                state="complete",
+                rounds=(replace(_CUT_ROUND, assistant_content=_CUT_REPLY + " "),),
+            )
+        ),
+        _kimi_tool_round_then("kimi-k2.6", _CUT_ROUND),
+        _kimi_tool_round_then("kimi-k3", _CUT_ROUND),
+        _first_final(
+            _checkpoint(revision=1, state="complete", assistant_content=_CUT_REPLY)
+        ),
+    ],
+    ids=[
+        "k3-first",
+        "k3-reads-otherwise",
+        "k2.6-after-tool",
+        "k3-after-tool",
+        "deepseek",
+    ],
+)
+def test_a_final_continuation_cut_off_inside_a_call_is_never_settled(turns) -> None:
+    """TASK-48402 review round 13: a reply cut off inside a call stops the run,
+    so no FinalContinuation records it as a finished answer, with or without a
+    checkpoint already in flight. Round 10 settled it without the call, and
+    round 11 refused one whose last round read otherwise as a store fault."""
+    events = []
+    outcome = run_agent_loop(
+        CONFIG,
+        [{"role": "user", "content": "go"}],
+        [CALCULATOR],
+        _deps(
+            turns,
+            order=[],
+            persist=events.append,
+            invoke=lambda actual: ToolResult(ok=True, content="4"),
+        ),
+    )
+
+    assert (outcome.status, outcome.final_text) == (RUN_STUCK, "Answer: 42.")
+    assert not [e for e in events if isinstance(e, FinalContinuation)]
+    (error,) = [s.summary for s in outcome.steps if s.kind == "error"]
+    assert "stopped partway through a tool call" in error
+    assert outcome.termination_reason is RunTerminationReason.REPLY_CUT_OFF
+    assert "Answer: 42." not in str(outcome.final_messages)
 
 
 @pytest.mark.parametrize(

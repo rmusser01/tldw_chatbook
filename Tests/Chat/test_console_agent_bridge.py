@@ -11331,7 +11331,7 @@ def test_live_usage_tool_call_progress_publishes_the_tool_and_its_growth():
     )
 
 
-def _progress_adapter_run(gateway, monkeypatch):
+def _progress_adapter_run(gateway, monkeypatch, resolution=None, **call_kwargs):
     """One primary chat_call against ``gateway`` under a 0.1 s stall window."""
     monkeypatch.setattr(console_agent_bridge, "_stall_timeout_seconds", lambda: 0.1)
     store = ConsoleChatStore()
@@ -11346,7 +11346,7 @@ def _progress_adapter_run(gateway, monkeypatch):
     adapter = _StreamingModelAdapter(
         store=store,
         provider_gateway=gateway,
-        resolution=_test_resolution(),
+        resolution=resolution or _test_resolution(),
         assistant_message_id=assistant.id,
         should_cancel=lambda: False,
         loop=loop,
@@ -11356,7 +11356,9 @@ def _progress_adapter_run(gateway, monkeypatch):
     try:
         with adapter.run_scope("run", "primary"):
             return (
-                adapter.chat_call(messages_payload=[{"role": "user", "content": "hi"}]),
+                adapter.chat_call(
+                    messages_payload=[{"role": "user", "content": "hi"}], **call_kwargs
+                ),
                 events,
                 store.get_message(assistant.id).content,
             )
@@ -11396,6 +11398,133 @@ def test_streamed_tool_call_progress_keeps_the_turn_alive_past_the_stall_window(
         step * 1024 for step in range(1, 21)
     ]
     assert {event.text for event in progress} == {"fs_write"}
+
+
+def _prose_and_fs_write(prose):
+    def chat_api_call(**kwargs):
+        assert "tools" not in kwargs
+        if prose:
+            yield {"choices": [{"delta": {"content": prose}}]}
+        opening = {"index": 0, "id": "w1", "type": "function"}
+        yield {"choices": [{"delta": {"tool_calls": [
+            {**opening, "function": {"name": "fs_write", "arguments": "{}"}}
+        ]}}]}
+
+    return ConsoleProviderGateway(chat_api_call_fn=chat_api_call)
+
+
+_VLLM_STREAMING = dict(
+    provider="vllm",
+    execution_key="vllm",
+    readiness_key="vllm",
+    base_url="http://127.0.0.1:9188/v1",
+    model="m",
+    streaming=True,
+)
+
+
+@pytest.mark.bootstrap_profile
+def test_a_tool_call_the_request_never_offered_reaches_the_agent(monkeypatch):
+    """TASK-47849: a tool-less agent request asks the real gateway for every
+    call, so a model's fs_write comes back as a tool call instead of an empty
+    reply the loop counts as an empty turn."""
+    response, _events, content = _progress_adapter_run(
+        _prose_and_fs_write(""),
+        monkeypatch,
+        resolution=_test_resolution(**_VLLM_STREAMING),
+        accept_tool_calls=True,
+    )
+
+    (call,) = response["choices"][0]["message"]["tool_calls"]
+    assert call["function"] == {"name": "fs_write", "arguments": "{}"}
+    assert content == ""
+
+
+@pytest.mark.bootstrap_profile
+def test_a_request_that_does_not_accept_calls_keeps_its_prose(monkeypatch):
+    """TASK-47849 review: every agent call used to ask for calls, so a fenced
+    request with tools wiped prose streamed beside a structured call the loop
+    then dropped, and the run completed with a blank reply."""
+    response, _events, content = _progress_adapter_run(
+        _prose_and_fs_write("Here is my answer."),
+        monkeypatch,
+        resolution=_test_resolution(**_VLLM_STREAMING),
+    )
+
+    assert "tool_calls" not in response["choices"][0]["message"]
+    assert content == "Here is my answer."
+
+
+_CUT_OFF_REPLY = 'Answer: 42.\n```tool_call\n{"name": "calculator", "argu'
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("chunked", [False, True], ids=["one-chunk", "chunked"])
+@pytest.mark.parametrize("streaming", [True, False], ids=["streaming", "non-streaming"])
+def test_a_reply_cut_off_inside_a_call_reads_the_same_everywhere(
+    tmp_path, streaming, chunked
+):
+    """TASK-48402 review round 10: the stream gate kept a call the reply never
+    finished out of the bubble, but the run's final text and its history kept
+    it, so the run and the Console disagreed about the same reply. Round 13:
+    the reply stops the run stuck after one call, on the same prose."""
+    reply = _CUT_OFF_REPLY
+    chunks = [reply[i : i + 5] for i in range(0, len(reply), 5)] if chunked else [reply]
+    gateway = _ChunkGateway([chunks, ["never asked"]])
+    bridge, _db, store, session, assistant_id = _bridge_with_gateway(
+        tmp_path / "b", gateway
+    )
+    outcome = _run(
+        bridge,
+        store,
+        session,
+        assistant_id,
+        resolution=_test_resolution(streaming=streaming),
+    )
+    bubble = store.get_message(assistant_id).content
+
+    assert (outcome.status, gateway.calls) == ("stuck", 1)
+    assert outcome.final_text == bubble == "Answer: 42."
+    assert "Answer: 42." not in str(
+        [row.get("content") for row in outcome.final_messages]
+    )
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize(
+    ("replies", "step_row"),
+    [([_CUT_OFF_REPLY], False), (["", ""], True)],
+    ids=["cut-off", "empty"],
+)
+def test_a_cut_off_stop_has_no_step_row_live_or_on_resume(tmp_path, replies, step_row):
+    """TASK-48402 review round 14: the transcript explained a cut-off twice,
+    once as the error step's row and once in the System row. The step stays in
+    the run log; other stops keep their row."""
+    gateway = _ChunkGateway([[reply] for reply in replies])
+    bridge, db, store, session, assistant_id = _bridge_with_gateway(
+        tmp_path / "b", gateway
+    )
+    outcome = _run(bridge, store, session, assistant_id)
+    (error,) = [step for step in outcome.steps if step.kind == "error"]
+    fresh = ConsoleAgentBridge(
+        agent_runs_db=db,
+        store=ConsoleChatStore(),
+        provider_gateway=gateway,
+        app_config=_SPAWN_TEST_APP_CONFIG,
+    )
+    resumed = [
+        message.content
+        for _anchor, block in fresh.resume_marker_messages("conv-1")
+        for message in block
+        if message.role is ConsoleMessageRole.TOOL
+    ]
+    (run,) = db.list_runs("conv-1", include_superseded=False)
+
+    expected = [f"⚠ {error.summary}"] if step_row else []
+    assert outcome.status == "stuck"
+    assert [m.content for m in _tool_messages(store, session.id)] == expected
+    assert resumed == expected
+    assert error.summary in [s["summary"] for s in run["steps"] if s["kind"] == "error"]
 
 
 @pytest.mark.bootstrap_profile

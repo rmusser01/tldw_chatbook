@@ -100,7 +100,8 @@ FULL_AGENT_TOOLS_DESCRIPTION = (
     "Watchlists, workspace tools, character cards, Canvas, chat forks and "
     "chatbook's own MCP tools. Off by default: plain chat keeps date and time, "
     "calculator and ask-you-a-question, plus any tool you switch on one by "
-    "one. Applies on the next send."
+    "one. Applies on the next send; a turn running a skill, or a chat whose "
+    "sub-agents are still at work, keeps the full set until that work ends."
 )
 
 

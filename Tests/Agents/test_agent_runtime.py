@@ -3,8 +3,10 @@
 
 import itertools
 import json
+import time
 from collections import deque
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +18,7 @@ from tldw_chatbook.Agents.agent_models import (
     RUN_DONE,
     RUN_STUCK,
     SPAWN_TOOL_NAME,
+    STEERING_SOURCE_REDIRECT,
     STEP_MODEL,
     STEP_SPAWN,
     STEP_TOOL_CALL,
@@ -23,6 +26,7 @@ from tldw_chatbook.Agents.agent_models import (
     AgentConfig,
     ModelTurn,
     RunBudget,
+    RunTerminationReason,
     ToolCall,
     ToolCatalogEntry,
     ToolLoadSelection,
@@ -30,7 +34,12 @@ from tldw_chatbook.Agents.agent_models import (
     ToolResult,
     ToolSchema,
 )
-from tldw_chatbook.Agents.agent_runtime import LoopDeps, _detect_cycle, run_agent_loop
+from tldw_chatbook.Agents.agent_runtime import (
+    LoopDeps,
+    _detect_cycle,
+    run_agent_loop,
+    text_beside_tool_fence,
+)
 from tldw_chatbook.Agents.mcp_tool_provider import KILL_SWITCH_REFUSAL
 from tldw_chatbook.Agents.run_context import current_tool_call_id
 
@@ -1599,3 +1608,450 @@ def test_chat_create_pin_gating_matrix():
         s for s in primary if s.name == "new_chat"
     ]
     assert _chat_create_runtime_schemas(AGENT_KIND_PRIMARY, None, None) == []
+
+
+# --- TASK-47849 review round 2: the answer beside an unoffered call. ---
+
+_NONE_OFFERED = frozenset()
+_FALLBACK = "Provider returned no assistant content."
+
+
+def _calc_turn(i, offered, text=""):
+    return ModelTurn(
+        text=text + fence("calculator", {"expression": f"{i}+1"}),
+        offered_tool_names=offered,
+    )
+
+
+def test_fallback_copy_does_not_replace_the_answer_beside_an_unoffered_call():
+    """The model answered beside a call; its next reply was empty, which the
+    gateway turns into fallback copy. The run ends on the answer."""
+    out = run([
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+
+    assert out.status == RUN_DONE and out.final_text == "The answer is 42."
+    assert out.console_replace_stream is True
+    assert out.final_messages[-1] == {"role": "assistant", "content": "The answer is 42."}
+
+
+@pytest.mark.parametrize("ending", ["fallback", "stop"])
+def test_a_tool_that_ran_after_the_answer_lets_it_go(ending):
+    """A call that ran after the answer moves the run on; neither the fallback
+    copy nor a later stop brings the older answer back."""
+    ran = []
+    last = (
+        [ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True)]
+        if ending == "fallback"
+        else [_calc_turn(2, _NONE_OFFERED), _calc_turn(3, _NONE_OFFERED)]
+    )
+    out = run(
+        [
+            _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+            _calc_turn(1, frozenset({"calculator"})),
+            *last,
+        ],
+        invoke=lambda call: ran.append(call) or ToolResult(ok=True, content="2"),
+    )
+
+    assert len(ran) == 1
+    if ending == "fallback":
+        assert out.status == RUN_DONE and out.final_text == _FALLBACK
+        assert out.console_replace_stream is False
+    else:
+        assert out.status == RUN_STUCK and out.final_text == ""
+
+
+def test_a_fence_in_a_turn_is_never_its_calls_rationale():
+    """A turn with a fence beside a structured call: the rationale is the
+    prose around the fence (review round 3: after it too), not the fence's
+    raw text."""
+    ran = []
+    call = ToolCall(name="calculator", args={"expression": "1+1"}, call_id="x1")
+    out = run(
+        [
+            ModelTurn(
+                text="Adding.\n" + fence("calculator", {"expression": "2+2"}) + "\nThen done.",
+                tool_calls=(call,),
+            ),
+            ModelTurn(text="2"),
+        ],
+        invoke=lambda c: ran.append(c) or ToolResult(ok=True, content="2"),
+    )
+
+    assert out.status == RUN_DONE
+    assert [c.rationale for c in ran] == ["Adding. Then done."]
+
+
+def test_the_kept_answer_keeps_the_text_after_the_fence_too():
+    """Review round 3: only the text before the fence was kept."""
+    out = run([
+        ModelTurn(
+            text="The answer is 42.\n" + fence("calculator", {"expression": "0+1"}) + "\nHope it helps.",
+            offered_tool_names=_NONE_OFFERED,
+        ),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+
+    assert out.final_text == "The answer is 42.\n\nHope it helps."
+
+
+def test_steering_lets_a_kept_answer_go():
+    """Review round 3: the user steered to a new question; the old answer
+    then replaced the reply to the new one."""
+    deps = make_deps([
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+    inbox = [[], [("user", "Forget that. What is the capital of France?", None)]]
+    deps.drain_mailbox_with_causes = lambda: inbox.pop(0) if inbox else []
+
+    out = run_agent_loop(CFG, [{"role": "user", "content": "6*7?"}], [CALC], deps)
+
+    assert out.status == RUN_DONE and out.final_text == _FALLBACK
+    assert out.console_replace_stream is False
+
+
+def test_a_redirect_lets_a_kept_answer_go():
+    """Review round 3: after a redirect the Console wrote the old answer over
+    the whole message, wiping the partial reply the user had watched."""
+    redirect = []
+    deps = make_deps([
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text="Looking at Paris", offered_tool_names=_NONE_OFFERED),
+        ModelTurn(text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True),
+    ])
+    scripted = deps.call_model
+
+    def call_model(messages, schemas):
+        turn = scripted(messages, schemas)
+        if turn.text == "Looking at Paris":
+            redirect.append((STEERING_SOURCE_REDIRECT, "No, Rome.", None))
+        return turn
+
+    deps.call_model = call_model
+    deps.has_pending_redirect = lambda: bool(redirect)
+    deps.drain_mailbox_with_causes = lambda: [redirect.pop()] if redirect else []
+
+    out = run_agent_loop(CFG, [{"role": "user", "content": "6*7?"}], [CALC], deps)
+
+    assert out.status == RUN_DONE and out.final_text == _FALLBACK
+    assert out.console_replace_stream is False
+    assert {"role": "assistant", "content": "Looking at Paris"} in out.final_messages
+
+
+def test_a_budget_wrap_up_of_fallback_copy_ends_on_the_kept_answer():
+    """Review round 3: the wrap-up took its reply's text even when it was only
+    the gateway's fallback copy."""
+    out = run(
+        [
+            _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+            ModelTurn(text=_FALLBACK, offered_tool_names=frozenset(), synthetic_text=True),
+        ],
+        config=replace(CFG, budget=RunBudget(max_model_turns=1)),
+    )
+
+    assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
+
+
+def _stop_on_model_turns(deps, on):
+    """The emergency stop is on while the model call count passes ``on``."""
+    scripted, turns = deps.call_model, [0]
+
+    def call_model(messages, schemas):
+        turns[0] += 1
+        return scripted(messages, schemas)
+
+    deps.call_model = call_model
+    deps.emergency_stop_refusal = lambda: (
+        "Emergency stop is on." if on(turns[0]) else None
+    )
+    return deps
+
+
+@pytest.mark.parametrize(
+    ("on", "third", "status", "kept"),
+    [
+        (
+            lambda n: n >= 2,
+            _calc_turn(2, _NONE_OFFERED, "Still 43.\n"),
+            RUN_STUCK,
+            "Still 43.",
+        ),
+        (
+            lambda n: n == 2,
+            ModelTurn(
+                text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+            ),
+            RUN_DONE,
+            "Correction: the answer is 43.",
+        ),
+    ],
+    ids=["held", "held-then-released"],
+)
+def test_a_held_batch_keeps_its_newer_answer(on, third, status, kept):
+    """Review round 5: nothing runs in a batch the emergency stop holds, yet
+    its prose was never kept, so the stop (or a later fallback reply, written
+    over the message) ended on the withdrawn "42"."""
+    turns = [
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        _calc_turn(1, _NONE_OFFERED, "Correction: the answer is 43.\n"),
+        third,
+        ModelTurn(text="unused", offered_tool_names=_NONE_OFFERED),
+    ]
+    deps = _stop_on_model_turns(make_deps(turns), on)
+    out = run_agent_loop(CFG, [{"role": "user", "content": "6*7?"}], [CALC], deps)
+
+    assert out.status == status and out.final_text == kept
+    assert out.console_replace_stream is (status == RUN_DONE)
+
+
+_WRAP_FENCE = fence("calculator", {"expression": "9"})
+#: Round 7: a reply cut off inside a fence; malformed blocks stay text.
+_CUT_OFF = 'So far: 43.\n```tool_call\n{"name": "calculator", "argu'
+_BAD_JSON = "So far: 43.\n```tool_call\n{name: calculator}\n```"
+_LOOK_ALIKE = 'So far: 43.\n```tool_calls\n{"name": "calculator", "arguments": {}}\n```'
+#: Round 8: a padded tag line is a fence too; prose after a fence that never
+#: closes goes with it, as the live stream gate hid it from the tag on.
+_PADDED_CUT_OFF = 'So far: 43.\n```tool_call  \n{"name": "calculator", "argu'
+_UNCLOSED_THEN_PROSE = (
+    'So far: 43.\n```tool_call\n{"name": "t", "arguments": {}}\nThe answer is 43.'
+)
+#: Round 9: a fence's close is also the next tag's backticks; the scan resumes
+#: after the close, so that "tag" is plain text.
+_SHARED_TAIL = 'tool_call\n{"name": "u", "arguments": {}}\n```'
+
+
+@pytest.mark.parametrize(
+    ("first", "wrap", "closing"),
+    [
+        (
+            _NONE_OFFERED,
+            f"So far: 43.\n{_WRAP_FENCE}\nThat is all.",
+            "So far: 43.\n\nThat is all.",
+        ),
+        (_NONE_OFFERED, f"A.\n{_WRAP_FENCE}\nB.\n{_WRAP_FENCE}", "A.\n\nB."),
+        (_NONE_OFFERED, _WRAP_FENCE, "The answer is 42."),
+        (frozenset({"calculator"}), _WRAP_FENCE, ""),
+        (_NONE_OFFERED, _CUT_OFF, "So far: 43."),
+        (_NONE_OFFERED, _BAD_JSON, _BAD_JSON),
+        (_NONE_OFFERED, _LOOK_ALIKE, _LOOK_ALIKE),
+        (_NONE_OFFERED, _PADDED_CUT_OFF, "So far: 43."),
+        (_NONE_OFFERED, _UNCLOSED_THEN_PROSE, "So far: 43."),
+        (_NONE_OFFERED, _WRAP_FENCE + _SHARED_TAIL, _SHARED_TAIL),
+    ],
+    ids=[
+        "prose-around",
+        "two-fences",
+        "only-fence-kept",
+        "only-fence-none",
+        "cut-off",
+        "bad-json",
+        "look-alike",
+        "padded-cut-off",
+        "unclosed-then-prose",
+        "shared-backticks",
+    ],
+)
+def test_a_budget_wrap_up_never_closes_on_a_tool_fence(first, wrap, closing):
+    """TASK-48402: the wrap-up request offers no tools, yet a fenced model
+    answers it with a fence, and the run showed the raw block as its closing
+    text. A reply that is only a fence ends on the kept answer, or on none."""
+    turns = [
+        _calc_turn(0, first, "The answer is 42.\n"),
+        ModelTurn(text=wrap, offered_tool_names=frozenset()),
+    ]
+    out = run(turns, config=replace(CFG, budget=RunBudget(max_model_turns=1)))
+
+    assert out.status == RUN_STUCK and out.final_text == closing
+
+
+@pytest.mark.parametrize(
+    "wrap", [_CUT_OFF, _UNCLOSED_THEN_PROSE], ids=["cut-off", "unclosed-then-prose"]
+)
+def test_a_streamed_wrap_up_shows_its_summary_without_the_fence(wrap):
+    """TASK-48402 review round 9: on a streaming provider the gate released the
+    cut-off fence into the bubble, and the stuck row then dropped the clean
+    summary because the bubble already contained its words."""
+    from tldw_chatbook.Agents.agent_stream import StreamGate
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+
+    turns = [
+        _calc_turn(0, _NONE_OFFERED, "The answer is 42.\n"),
+        ModelTurn(text=wrap, offered_tool_names=frozenset()),
+    ]
+    out = run(turns, config=replace(CFG, budget=RunBudget(max_model_turns=1)))
+    gate = StreamGate()
+    bubble = "".join(gate.feed(wrap[i : i + 5]) for i in range(0, len(wrap), 5))
+    bubble += gate.flush_tail()
+    row = ConsoleChatController._without_duplicated_summary(
+        ConsoleChatController._agent_failure_visible_copy(out), out.final_text, bubble
+    )
+
+    assert bubble == out.final_text == "So far: 43."
+    assert row == "Agent run stuck: model-turn budget exhausted."
+
+
+#: Round 10: a reply that ends inside a call it never finished.
+_DANGLING = [_CUT_OFF, _PADDED_CUT_OFF, _UNCLOSED_THEN_PROSE]
+_DANGLING_IDS = ["cut-off", "padded-cut-off", "unclosed-then-prose"]
+_ONLY_CUT_OFF = _CUT_OFF.removeprefix("So far: 43.\n")
+_NEVER_ASKED = ModelTurn(text="never asked")
+_LOCAL = AgentConfig(
+    model="m", system_prompt="s", provider="llama_cpp", allowed_tools=("calculator",)
+)
+#: Round 13: why a cut-off reply stops a run, for the model and the run log;
+#: the Console's row adds its own advice (test_console_continuation_review_fixes).
+_CUT_OFF_REASON = (
+    "The reply from provider 'llama_cpp' model 'm' stopped partway through a "
+    "tool call, usually at its output limit, so the call did not run"
+)
+
+
+def _errors(out):
+    return [s.summary for s in out.steps if s.kind == "error"]
+
+
+@pytest.mark.parametrize("native", [False, True], ids=["fenced", "native"])
+@pytest.mark.parametrize("reply", _DANGLING, ids=_DANGLING_IDS)
+def test_a_reply_ending_in_a_cut_off_call_stops_the_run_at_once(reply, native):
+    """TASK-48402 review round 13. Live, a reply of prose and a write_file call
+    cut off by the output limit ended done on the prose: no file, no reason.
+    It now stops stuck on that reason, keeps the prose, is not asked again,
+    and leaves no assistant turn the model would read as finished.
+    (Round 10 ended it done without the call.)"""
+    message = {"role": "assistant", "content": reply} if native else None
+    turns = [ModelTurn(text=reply, assistant_message=message), _NEVER_ASKED]
+    out = run(turns, config=_LOCAL)
+
+    assert (out.status, out.final_text) == (RUN_STUCK, "So far: 43.")
+    assert _errors(out) == [_CUT_OFF_REASON]
+    assert out.termination_reason is RunTerminationReason.REPLY_CUT_OFF
+    assert out.final_messages == [{"role": "user", "content": "hi"}]
+    assert "model" not in [s.kind for s in out.steps]
+
+
+def test_a_reply_that_is_only_a_cut_off_call_stops_at_once():
+    """Round 13: such a reply is no longer asked again as an empty turn (round
+    11 did), since a second try repeats the same long reply."""
+    out = run([ModelTurn(text=_ONLY_CUT_OFF), _NEVER_ASKED], config=_LOCAL)
+
+    assert (out.status, out.final_text, _errors(out)) == (
+        RUN_STUCK,
+        "",
+        [_CUT_OFF_REASON],
+    )
+
+
+@pytest.mark.parametrize(
+    ("reply", "kept"),
+    [
+        (_ONLY_CUT_OFF, "The answer is 42."),
+        (_CUT_OFF, "So far: 43."),
+        ("", "The answer is 42."),
+    ],
+    ids=["cut-off", "prose-and-cut-off", "empty"],
+)
+def test_a_kept_answer_survives_a_cut_off_reply_without_prose(reply, kept):
+    """Round 11 (reviewer): an empty reply after a kept answer ends stuck on it
+    (TASK-47849). Round 13: so does a reply that is only a cut-off call, at
+    once; one with prose before the call ends on that prose, the newer answer,
+    as a later kept answer replaces an earlier one."""
+    text = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
+    turns = [ModelTurn(text=text, offered_tool_names=_NONE_OFFERED)]
+    turns += [ModelTurn(text=reply, offered_tool_names=_NONE_OFFERED)] * 2
+    out = run(turns + [_NEVER_ASKED], config=_LOCAL)
+
+    assert out.status == RUN_STUCK and out.final_text == kept
+    assert _errors(out) == [
+        _CUT_OFF_REASON
+        if reply
+        else "2 consecutive empty responses from provider 'llama_cpp' model 'm' "
+        "— stopping rather than retrying a deterministic fault"
+    ]
+
+
+def test_on_a_request_with_no_tools_a_cut_off_reply_says_why():
+    """TASK-48402 review round 12. With no tools offered, the gateway answers an
+    empty reply with its fallback copy, so the run ends done after one call.
+    A reply cut off inside a call reaches the run as text and (round 13) stops
+    it at once on the cut-off reason, after any kept answer."""
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    def gateway(content):
+        reply = {"choices": [{"message": {"content": content}}]}
+        return list(ConsoleProviderGateway.normalize_provider_response(reply))
+
+    assert (gateway(""), gateway(_ONLY_CUT_OFF)) == ([_FALLBACK], [_ONLY_CUT_OFF])
+    fallback = ModelTurn(
+        text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+    )
+    assert run([fallback]).status == RUN_DONE
+
+    cut = ModelTurn(text=_ONLY_CUT_OFF, offered_tool_names=_NONE_OFFERED)
+    kept = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
+    turns = [ModelTurn(text=kept, offered_tool_names=_NONE_OFFERED), cut, cut]
+    out = run(turns, config=_LOCAL)
+
+    assert out.status == RUN_STUCK and out.final_text == "The answer is 42."
+    assert _errors(out) == [_CUT_OFF_REASON]
+    resolution = SimpleNamespace(provider="llama_cpp", model="m")
+    assert ConsoleChatController._agent_failure_visible_copy(out, resolution) == (
+        "Agent run stuck: The reply from llama.cpp · m stopped partway through a "
+        "tool call, probably because it hit the reply limit (Max tokens), so the "
+        "call did not run. Ask for smaller steps, or raise Max tokens in Chat "
+        "settings ▸ Model and generation (Ctrl+O).\n\nThe answer is 42."
+    )
+
+
+@pytest.mark.parametrize("reply", _DANGLING, ids=_DANGLING_IDS)
+def test_a_stop_after_a_cut_off_reply_ends_without_the_call(reply):
+    """Round 10: a Stop that lands as the reply completes kept the fragment."""
+    flags = iter([False, True])
+    out = run([ModelTurn(text=reply)], cancel=lambda: next(flags, True))
+
+    assert out.status == RUN_CANCELLED and out.final_text == "So far: 43."
+
+
+def test_a_kept_answer_never_keeps_a_cut_off_call():
+    """Round 10: the answer kept beside an unoffered call was taken with a
+    call cut off after it, and the run ended on the fragment. Round 13: a reply
+    that also holds a whole call is a tool turn, so the run goes on."""
+    text = "The answer is 42.\n" + fence("calculator", {"expression": "0+1"})
+    fallback = ModelTurn(
+        text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+    )
+    kept = ModelTurn(text=f"{text}\n{_CUT_OFF}", offered_tool_names=_NONE_OFFERED)
+    out = run([kept, fallback])
+
+    assert out.status == RUN_DONE
+    assert out.final_text == "The answer is 42.\n\nSo far: 43."
+
+
+def test_a_turn_of_a_thousand_fences_keeps_its_answer():
+    """TASK-48402 review round 7: cutting fences recursed once per fence, so a
+    tool-less turn repeating one call 1200 times (about 55 KB from a looping
+    local model) raised RecursionError out of the loop."""
+    text = "The answer is 42.\n" + "\n".join([_WRAP_FENCE] * 1200)
+    fallback = ModelTurn(
+        text=_FALLBACK, offered_tool_names=_NONE_OFFERED, synthetic_text=True
+    )
+    out = run([ModelTurn(text=text, offered_tool_names=_NONE_OFFERED), fallback])
+
+    assert out.status == RUN_DONE and out.final_text == "The answer is 42."
+    assert out.console_replace_stream is True
+
+
+@pytest.mark.parametrize(
+    "tail", ["", "\n", "\n```"], ids=["no-newline", "newline-at-end", "far-close"]
+)
+def test_tags_the_parser_refuses_are_cut_in_linear_time(tail):
+    """TASK-48402 review round 8: a tag whose line holds more than whitespace
+    cannot parse, yet each was searched to the end again: 100k bare tags took
+    about 1.7 s (9 s with a close at the end), four times longer per doubling."""
+    text = "```tool_call" * 100_000 + tail
+    started = time.perf_counter()
+    assert text_beside_tool_fence(text) == text.strip()
+    assert time.perf_counter() - started < 1.0  # linear: well under 0.1 s

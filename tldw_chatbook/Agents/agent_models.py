@@ -684,6 +684,8 @@ class RunTerminationReason(str, Enum):
     CLEANUP_UNPROVEN = "cleanup_unproven"
     #: TASK-33620.1.12: the global emergency stop held the run's tool calls.
     EMERGENCY_STOP = "emergency_stop"
+    #: TASK-48402 review round 13: a reply ended inside a call it never finished.
+    REPLY_CUT_OFF = "reply_cut_off"
 
 
 
@@ -854,7 +856,10 @@ class ModelTurn:
     echoed verbatim into history so the follow-up ``role="tool"`` results
     pair with their calls by id). Either protocol may attach an ephemeral
     canonical thinking envelope; final assistant echoes retain that ownership
-    for in-memory child continuation.
+    for in-memory child continuation. ``offered_tool_names`` names every tool
+    the request offered (``None`` when unknown, as for a restored batch); the
+    loop answers a call on a request that offered none (TASK-47849).
+    ``synthetic_text`` marks text that is only the gateway's fallback copy.
     """
 
     text: str = ""
@@ -862,6 +867,8 @@ class ModelTurn:
     assistant_message: dict | None = None
     tokens: int = 0
     provider_continuation: ProviderContinuationCheckpoint | None = None
+    offered_tool_names: frozenset[str] | None = None
+    synthetic_text: bool = False
 
 
 DEFAULT_DENIAL_CIRCUIT_BREAKER_LIMIT = 3
@@ -1434,6 +1441,35 @@ class RunOutcome:
     console_context_overflow: ContextBudgetExceeded | None = field(
         default=None, repr=False, compare=False, kw_only=True
     )
+    # TASK-47849 review round 2: final_text is an answer kept from an earlier
+    # turn, not the fallback copy the last turn streamed.
+    console_replace_stream: bool = field(
+        default=False, repr=False, compare=False, kw_only=True
+    )
+
+    @property
+    def stuck_reason(self) -> str:
+        """Why a stuck child stopped, for its parent model, or '' (TASK-48402
+        review rounds 12-13): its last error summary without the Console's
+        lead-in or advice for the user, and with what to do for a cut-off."""
+        if self.status != RUN_STUCK:
+            return ""
+        errors = (s.summary for s in reversed(self.steps) if s.kind == STEP_ERROR)
+        reason = next((summary for summary in errors if summary), "")
+        reason = reason.removeprefix("Agent stopped: ")
+        for tail in _USER_ONLY_TAILS:
+            reason = reason.removesuffix(tail)
+        if self.termination_reason is RunTerminationReason.REPLY_CUT_OFF:
+            reason += "; split the task into smaller sub-tasks"
+        return reason
+
+
+#: Closing advice in agent_runtime's stop summaries that only the user can act
+#: on, so a parent model is not sent it. The runtime builds its emergency-stop
+#: and denial-breaker summaries from these, so the two cannot drift apart.
+EMERGENCY_STOP_USER_TAIL = " Send again once the stop is cleared."
+DENIAL_USER_TAIL = " Review the denial reasons or rephrase, then retry."
+_USER_ONLY_TAILS = (EMERGENCY_STOP_USER_TAIL, DENIAL_USER_TAIL)
 
 
 class ContextBudgetExceeded(RuntimeError):

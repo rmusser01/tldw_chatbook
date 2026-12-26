@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -36,6 +37,7 @@ from tldw_chatbook.Chat.console_project_instructions import (
 )
 from tldw_chatbook.Chat.console_prompt_queue_coordinator import _PromptChain
 from tldw_chatbook.Chat.console_provider_gateway import (
+    ConsoleProviderGateway,
     ConsoleProviderResolution,
     ProviderToolCalls,
     ProviderTurnMetadata,
@@ -337,7 +339,7 @@ class _ReasoningOnlyGateway:
         )
 
 
-def _reasoning_controller(tmp_path: Path):
+def _reasoning_controller(tmp_path: Path, gateway=None):
     from tldw_chatbook.Chat.prompt_history import PromptHistory
     from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 
@@ -348,7 +350,7 @@ def _reasoning_controller(tmp_path: Path):
         title="reasoning",
         project_instruction_state=ProjectInstructionControlState.legacy_disabled(),
     )
-    gateway = _ReasoningOnlyGateway()
+    gateway = gateway or _ReasoningOnlyGateway()
     bridge = ConsoleAgentBridge(
         agent_runs_db=owned_agent_runs_db(
             tmp_path / "agent-runs.sqlite",
@@ -440,3 +442,362 @@ async def test_queued_reasoning_only_final_event_settles_once(
     assert controller.run_state_for("session-1").status is ConsoleRunStatus.COMPLETED
     assert gateway.calls == 1
     _assert_reasoning_turn_completed_once(db, store, expected_calls=1)
+
+
+_CUT_OFF = '```tool_call\n{"name": "calculator", "argu'
+
+
+class _ScriptedReplyGateway(_ReasoningOnlyGateway):
+    """Replies from a script, each settling a kimi final continuation or none."""
+
+    def __init__(self, replies, *, continuation: bool) -> None:
+        super().__init__()
+        self.replies, self.continuation = list(replies), continuation
+
+    async def stream_chat(self, _resolution, _messages, **_kwargs):
+        self.calls += 1
+        text = self.replies.pop(0)
+        if text:
+            yield text
+        final = replace(
+            _complete_reasoning_continuation(),
+            rounds=(ContinuationRound(text, ("private reasoning",), ()),),
+        )
+        yield ProviderToolCalls(
+            (),
+            metadata=ProviderTurnMetadata(
+                finish_reason="stop",
+                provider_continuation=final if self.continuation else None,
+            ),
+        )
+
+
+async def _settle(tmp_path: Path, replies, continuation: bool):
+    from tldw_chatbook.Widgets.Console.console_transcript import _message_body
+
+    tmp_path.mkdir(exist_ok=True)
+    gateway = _ScriptedReplyGateway(replies, continuation=continuation)
+    db, store, controller, _ = _reasoning_controller(tmp_path, gateway)
+    result = await controller.submit_draft("go", session_id="session-1")
+    (owner,) = [
+        m
+        for m in store.messages_for_session("session-1")
+        if m.role is ConsoleMessageRole.ASSISTANT
+    ]
+    session = store.sessions()[0]
+    rows = db.get_messages_for_conversation(
+        session.persisted_conversation_id, limit=100
+    )
+    return (
+        result.visible_copy,
+        controller.run_state_for("session-1").status,
+        gateway.calls,
+        (owner.content, owner.status, _message_body(owner)),
+        [row["content"] for row in rows if row["role"] == "assistant"],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("continuation", [True, False], ids=["kimi-final", "plain"])
+async def test_a_reply_that_is_only_a_cut_off_call_stops_the_run(
+    tmp_path: Path, continuation: bool
+) -> None:
+    """TASK-48402 review round 11: on a kimi final continuation such a reply
+    settled with no text, a blank bubble and a blank row; round 11 asked it
+    again. Round 13: it stops the run at once, and nothing is settled."""
+    visible, status, calls, owner, rows = await _settle(
+        tmp_path, [_CUT_OFF, "second answer"], continuation
+    )
+
+    assert (status, calls) == (ConsoleRunStatus.FAILED, 1)
+    assert visible == owner[0] and owner[1] == "failed"
+    assert "second answer" not in str(rows)
+
+
+#: TASK-48402 review round 13: the live run's reply (prose, then a write_file
+#: call the output limit cut off), from scratch a1live/fake_openai.py.
+_LIVE_PROSE = "I'll write the Pacman game now."
+_LIVE_REPLY = (
+    _LIVE_PROSE
+    + '\n```tool_call\n{"name": "write_file", "arguments": {"path": '
+    + '"pacman/game.js", "content": "const board = [\\n  [1,1,1,1,1,1,1'
+)
+#: The runtime's summary (the run log's step) and the Console's reason (the row),
+#: which names the provider as the status bar does and adds the advice.
+_LIVE_SUMMARY = (
+    "The reply from provider 'vllm' model 'fake-model' stopped partway through "
+    "a tool call, usually at its output limit, so the call did not run"
+)
+_LIVE_REASON = (
+    "The reply from vLLM · fake-model stopped partway through a tool call, "
+    "probably because it hit the reply limit (Max tokens), so the call did not "
+    "run. Ask for smaller steps, or raise Max tokens in Chat settings ▸ Model "
+    "and generation (Ctrl+O)"
+)
+
+
+class _LiveShapeGateway(ConsoleProviderGateway):
+    """The real gateway over a provider that answers with the live reply and
+    ``finish_reason: "length"``, streamed in ``size``-character chunks or not."""
+
+    def __init__(self, *, streaming: bool, size: int) -> None:
+        super().__init__(chat_api_call_fn=self._chat_api_call)
+        self.calls, self.streaming, self.size = 0, streaming, size
+        self.sent: list[str] = []
+
+    async def resolve_for_send(self, _selection):
+        return ConsoleProviderResolution(
+            provider="vllm",
+            base_url="http://127.0.0.1:9188/v1",
+            model="fake-model",
+            ready=True,
+            readiness_key="vllm",
+            execution_key="vllm",
+            streaming=self.streaming,
+            resolved_destination=ConsoleResolvedDestination(
+                provider="vllm",
+                model="fake-model",
+                endpoint_identity="http://127.0.0.1:9188/v1",
+                egress_class=ConsoleEgressClass.ON_DEVICE,
+            ),
+        )
+
+    def _chat_api_call(self, **kwargs):
+        self.calls += 1
+        self.sent.append(str(kwargs))
+        if not self.streaming:
+            choice = {"message": {"content": _LIVE_REPLY}, "finish_reason": "length"}
+            return {"choices": [choice]}
+        return self._chunks()
+
+    def _chunks(self):
+        for i in range(0, len(_LIVE_REPLY), self.size):
+            yield {"choices": [{"delta": {"content": _LIVE_REPLY[i : i + self.size]}}]}
+        yield {"choices": [{"delta": {}, "finish_reason": "length"}]}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("streaming", "size"),
+    [(True, len(_LIVE_REPLY)), (True, 12), (False, 0)],
+    ids=["one-chunk", "chunked", "non-streaming"],
+)
+async def test_the_live_cut_off_reply_stops_the_run_and_shows_its_prose_once(
+    tmp_path: Path, streaming: bool, size: int
+) -> None:
+    """TASK-48402 review round 13. Live, a reply of prose and a write_file call
+    cut off by the output limit ended the run done after one call: the bubble
+    read only the prose, no file was written, and nothing said why."""
+    from tldw_chatbook.Widgets.Console.console_transcript import _message_body
+
+    gateway = _LiveShapeGateway(streaming=streaming, size=size)
+    _db, store, controller, _ = _reasoning_controller(tmp_path, gateway)
+    result = await controller.submit_draft("Build a game", session_id="session-1")
+    rows = [
+        (m.role, m.status, _message_body(m))
+        for m in store.messages_for_session("session-1")
+        if m.role is not ConsoleMessageRole.USER
+    ]
+
+    state = controller.run_state_for("session-1")
+    row = f"Agent run stuck: {_LIVE_REASON}."
+    assert (gateway.calls, state.status, state.visible_copy) == (
+        1,
+        ConsoleRunStatus.FAILED,
+        row,
+    )
+    assert result.visible_copy == _LIVE_PROSE
+    # Round 14: the System row is the one explanation; no step row repeats it.
+    assert rows == [
+        (ConsoleMessageRole.ASSISTANT, "failed", _LIVE_PROSE),
+        (ConsoleMessageRole.SYSTEM, "complete", row),
+    ]
+    assert str(rows).count(_LIVE_PROSE) == 1
+    # The next send never offers the cut-off turn back as a finished answer.
+    await controller.submit_draft("Go on", session_id="session-1")
+    assert gateway.calls == 2 and "Go on" in gateway.sent[1]
+    assert "Build a game" in gateway.sent[1]  # history is sent
+    assert _LIVE_PROSE.replace("'", "\\'") not in gateway.sent[1]
+    assert _LIVE_PROSE not in gateway.sent[1]
+
+
+_LM_STUDIO = {
+    "custom_endpoints": {
+        "lm-studio": {
+            "display_name": "LM Studio",
+            "family": "openai_compatible",
+            "base_url": "http://localhost:1234/v1",
+            "models": ["qwen3"],
+            "api_key_env": "LM_STUDIO_KEY",
+        }
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("settings", "name"),
+    [(_LM_STUDIO, "LM Studio"), (None, "custom-ep:lm-studio")],
+    ids=["registry-endpoint", "settings-unreadable"],
+)
+def test_a_cut_off_row_names_an_endpoint_as_the_status_bar_does(
+    monkeypatch, settings, name
+) -> None:
+    """TASK-48402 review round 14: a Settings ▸ Providers endpoint was named by
+    its registry id ("custom-ep:lm-studio"), where the status bar shows the
+    endpoint's display name. Settings that cannot load leave the id."""
+    from types import SimpleNamespace
+
+    import tldw_chatbook.config as config
+    from tldw_chatbook.Agents.agent_models import (
+        AgentStep,
+        RunOutcome,
+        RunTerminationReason,
+    )
+    from tldw_chatbook.Chat.provider_catalog import provider_display_name
+
+    def load_settings(*_args, **_kwargs):
+        if settings is None:
+            raise RuntimeError("settings unreadable")
+        return settings
+
+    monkeypatch.setattr(config, "load_settings", load_settings)
+    outcome = RunOutcome(
+        "stuck",
+        [AgentStep(index=0, kind="error", summary=_LIVE_SUMMARY)],
+        termination_reason=RunTerminationReason.REPLY_CUT_OFF,
+    )
+    resolution = SimpleNamespace(provider="custom-ep:lm-studio", model="qwen3")
+    row = ConsoleChatController._agent_failure_visible_copy(outcome, resolution)
+
+    assert row.startswith(f"Agent run stuck: The reply from {name} · qwen3 stopped ")
+    if settings is not None:  # the status bar's own call names it the same
+        assert provider_display_name("custom-ep:lm-studio", settings) == name
+
+
+class _Ledger:
+    """The one ledger read the advice makes: which policy caps the chain."""
+
+    def __init__(self, kind):
+        self.kind = kind
+
+    def policy_kind(self, _chain_id):
+        if self.kind is None:
+            raise RuntimeError("ledger unavailable")
+        return self.kind
+
+
+_AUTOMATIC_HEAD = (
+    "Agent run stuck: The reply from vLLM · fake-model stopped partway through "
+    "a tool call, probably because it hit the reply limit, so the call did not "
+    "run. In {run} each reply is capped by Max tokens in Chat settings ▸ Model "
+    "and generation (Ctrl+O) and by {cap}: ask for smaller steps, or raise the "
+    "lower one."
+)
+_GOAL_CAP = (
+    "Maximum output tokens per call in Settings (F4) ▸ Console Behavior ▸ Goal runs"
+)
+
+
+@pytest.mark.parametrize(
+    ("policy", "attempt", "run", "cap"),
+    [
+        ("goal_iteration", "goal_iteration", "a goal run", _GOAL_CAP),
+        (
+            "workflow_phase",
+            "workflow_phase",
+            "a workflow run",
+            "Maximum output tokens per call in Settings (F4) ▸ Console Behavior ▸ "
+            "Workflow runs",
+        ),
+        (
+            "fleet_wake",
+            "wake",
+            "an automatic run",
+            "max_autowake_output_tokens in the [agents] section of config.toml",
+        ),
+        # A goal's child chat follows the goal's policy (the chain's root).
+        ("goal_iteration", "chat_start", "a goal run", _GOAL_CAP),
+        (None, "goal_iteration", "a goal run", _GOAL_CAP),
+    ],
+    ids=["goal", "workflow", "fleet-wake", "goal-child-chat", "ledger-unreadable"],
+)
+def test_an_automatic_run_s_cut_off_row_names_the_cap_that_applies(
+    policy, attempt, run, cap
+) -> None:
+    """TASK-48402 review round 13 (reviewer). Automatic work caps each reply at
+    the lower of Max tokens and its policy's per-call limit (8,192 by default),
+    so the Max-tokens advice alone was false there."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.agent_models import (
+        AgentStep,
+        RunOutcome,
+        RunTerminationReason,
+    )
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+
+    outcome = RunOutcome(
+        "stuck",
+        [AgentStep(index=0, kind="error", summary=_LIVE_SUMMARY)],
+        termination_reason=RunTerminationReason.REPLY_CUT_OFF,
+    )
+    resolution = SimpleNamespace(provider="vllm", model="fake-model")
+    context = AutomaticWorkContext(
+        ledger=_Ledger(policy),
+        chain_id="chain",
+        owner_id="owner",
+        attempt_id="attempt",
+        attempt_kind=attempt,
+    )
+    with context.scope():
+        row = ConsoleChatController._agent_failure_visible_copy(outcome, resolution)
+    primary = ConsoleChatController._agent_failure_visible_copy(outcome, resolution)
+
+    assert row == _AUTOMATIC_HEAD.format(run=run, cap=cap)
+    assert primary == f"Agent run stuck: {_LIVE_REASON}."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("replies", "reason"),
+    [
+        (
+            [_CUT_OFF],
+            "The reply from Moonshot AI · kimi-k3 stopped partway through a tool "
+            "call, probably because it hit the reply limit (Max tokens), so the "
+            "call did not run. Ask for smaller steps, or raise Max tokens in Chat "
+            "settings ▸ Model and generation (Ctrl+O)",
+        ),
+        (
+            ["", ""],
+            "2 consecutive empty responses from provider 'moonshot' model "
+            "'kimi-k3' — stopping rather than retrying a deterministic fault",
+        ),
+    ],
+    ids=["cut-off", "empty"],
+)
+async def test_the_stuck_row_says_why_the_replies_were_empty(
+    tmp_path: Path, replies, reason: str
+) -> None:
+    """TASK-48402 review round 12: two replies cut off inside a call were
+    reported in the Console as empty responses, with no next step. Round 13:
+    one such reply is enough."""
+    gateway = _ScriptedReplyGateway(replies, continuation=True)
+    _db, store, controller, _ = _reasoning_controller(tmp_path, gateway)
+    await controller.submit_draft("go", session_id="session-1")
+
+    row = f"Agent run stuck: {reason}."
+    assert controller.run_state_for("session-1").visible_copy == row
+    system = [
+        m.content
+        for m in store.messages_for_session("session-1")
+        if m.role is ConsoleMessageRole.SYSTEM
+    ]
+    assert system == [row]
+    warnings = [
+        m.content
+        for m in store.messages_for_session("session-1")
+        if m.role is ConsoleMessageRole.TOOL
+    ]
+    # Round 14: a cut-off is explained once, by the row; other stops keep theirs.
+    assert warnings == ([] if replies == [_CUT_OFF] else [f"⚠ {reason}"])

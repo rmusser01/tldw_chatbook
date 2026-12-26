@@ -1,6 +1,7 @@
 """Pure streaming fence-gate: incremental visible text, fence suppression."""
 
 import itertools
+import random
 
 import pytest
 
@@ -375,3 +376,63 @@ def test_chunks_that_end_in_a_tag_start_do_bounded_scan_and_copy_work(chunk):
         assert live + gate.flush_tail() == expected == raw
         assert combined <= len(raw) + count * len(FENCE_OPEN)
         assert searched <= len(raw) + count * len(FENCE_OPEN)
+
+
+_DANGLING = {
+    "cut-off": 'So far: 43.\n```tool_call\n{"name": "calculator", "argu',
+    "unclosed-then-prose": (
+        'So far: 43.\n```tool_call\n{"name": "t", "arguments": {}}\nThe answer is 43.'
+    ),
+    "padded": 'So far: 43.\n```tool_call \t\n{"name": "calculator", "argu',
+}
+
+
+@pytest.mark.parametrize("text", list(_DANGLING.values()), ids=list(_DANGLING))
+def test_a_dangling_fence_never_leaves_the_gate(text):
+    """TASK-48402 review round 9: with no call parsed, flush_tail released the
+    whole reply, cut-off fence and all, into the Console bubble."""
+    for chunks in [*_chunkings(text), *_cuts(text, 2)]:
+        gate = StreamGate()
+        live = ""
+        for chunk in chunks:
+            live += gate.feed(chunk)
+            assert "So far: 43.".startswith(live), (chunks, live)
+        assert live + gate.flush_tail() == "So far: 43.", chunks
+        assert gate.result() == ("So far: 43.", None)
+
+
+_PIECES = ["So far.", " ", "\n", "\r", "\u2003", "`", "```", FENCE_OPEN, "s"]
+_PIECES += ['{"name": "t", "arguments": {}}', "{bad}", '{"name": "t", "argu']
+
+
+#: Round 10 (reviewer): a tag the gate released just before a call that parses.
+_CALL = '{"name": "t", "arguments": {}}\n```'
+_TAG_THEN_CALL = [
+    f"A {FENCE_OPEN}{FENCE_OPEN}\n{_CALL}",
+    f"A {FENCE_OPEN}  {FENCE_OPEN}\n{_CALL}",
+]
+
+
+def test_live_text_is_always_the_start_of_the_final_text():
+    """TASK-48402 review round 9: the final text cuts a trailing dangling fence,
+    so the gate must never have streamed a character of one: it holds a tag
+    from its first backtick until a non-space character ends the tag line
+    (a look-alike) or a line end confirms it, the same padding rule the cut
+    uses, and white space before a tag waits for visible text. Round 10: with
+    a call parsed the final text is not cut, so a released tag stays in it."""
+    rng = random.Random(48402)
+    chunkings = [
+        chunks
+        for text in _TAG_THEN_CALL
+        for chunks in [*_chunkings(text), *_cuts(text, 2)]
+    ]
+    for _ in range(3000):
+        text = "".join(rng.choice(_PIECES) for _ in range(rng.randint(1, 10)))
+        cuts = sorted(rng.sample(range(1, len(text)), min(3, len(text) - 1)))
+        bounds = (0, *cuts, len(text))
+        chunkings.append([text[a:b] for a, b in itertools.pairwise(bounds)])
+    for chunks in chunkings:
+        gate = StreamGate()
+        live = "".join(gate.feed(chunk) for chunk in chunks)
+        final, _call = gate.result()
+        assert final.startswith(live) and live + gate.flush_tail() == final, chunks

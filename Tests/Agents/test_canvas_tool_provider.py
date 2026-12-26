@@ -1478,7 +1478,7 @@ def test_real_review_batch_does_not_trust_invalid_canvas_owners(
     as unavailable before review: no approval card, and neither the canvas
     coordinator nor the lookalike's own invoke runs. (Before #3911 the refusal
     came at dispatch, after an ordinary review card for a call that could not
-    run.)
+    run.) The request offers nothing, so since TASK-47849 the refusal says so.
     """
     provider, coordinator, authority = _provider()
     registry = ToolCatalogRegistry()
@@ -1518,7 +1518,14 @@ def test_real_review_batch_does_not_trust_invalid_canvas_owners(
         (step["tool_name"], step["result"], step["tool_outcome"])
         for step in durable["steps"]
         if step["kind"] == "tool_result"
-    ] == [("canvas_create", "ERROR: Tool not permitted: canvas_create", "blocked")]
+    ] == [
+        (
+            "canvas_create",
+            "Tool not available: canvas_create. This request offered no tools, "
+            "so nothing ran. Answer in plain text.",
+            "blocked",
+        )
+    ]
     assert coordinator.calls == []
 
 

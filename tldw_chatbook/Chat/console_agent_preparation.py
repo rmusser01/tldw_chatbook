@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from .console_tool_chip import ToolSurfaceSelection
     from .reasoning_prefill import PrefillSnapshot
 
 from . import console_agent_bridge as native_host
@@ -198,7 +199,8 @@ def _prepare_native_reply(
     code_review_provider: native_host.Any | None = None,
     on_request_tools: native_host.Callable[[tuple[str, ...], tuple[str, ...]], None]
     | None = None,
-    on_tool_surface_selected: native_host.Callable[[int], None] | None = None,
+    on_tool_surface_selected: native_host.Callable[[ToolSurfaceSelection], None]
+    | None = None,
     session_disabled_tools: native_host.Collection[str] = (),
     _workflow_preparation: native_host.Any | None = None,
     native_provider_dispatched: native_host.Callable[[], None] | None = None,
@@ -685,10 +687,9 @@ def _prepare_native_reply(
         session_id, first_request_plan, light_surface=light_surface
     )
     if on_tool_surface_selected is not None:
-        on_tool_surface_selected(
-            len(first_request_plan.schemas.runtime_schemas)
-            + len(first_request_plan.schemas.active_schemas)
-        )
+        from .console_tool_chip import select_tool_surface  # TASK-47904
+
+        on_tool_surface_selected(select_tool_surface(first_request_plan, resolution))
     # TASK-34100.5.3.1 (ADR-104 2026-12-11): full mode's light rung runs as
     # light mode does. Its plan carries no runtime tool, so none of their
     # closures is built either, and a model naming one has nothing to run.
@@ -1601,6 +1602,7 @@ def _prepare_native_reply(
                     tool_name=step.tool_name,
                     result=step.result,
                     summary=step.summary,
+                    status=step.status,
                 )
             )
             if step.kind == native_host.STEP_TOOL_RESULT and not raw_shell_projected:
@@ -2220,6 +2222,8 @@ def _prepare_native_reply(
         if plugin_entries:
             plugin_service.check_entries_from_agent(active_plugin_entries)
         return result
+
+    plugin_checked_chat_call.answers_unoffered_calls = True  # TASK-47849
 
     def finalize_managed_checkpoint(checkpoint, conversation_id, message_id, run_id):
         if plugin_producer_pin is None or run_id != plugin_root_id:

@@ -4897,6 +4897,7 @@ class ConsoleProviderGateway:
             Callable[[str, Mapping[str, Any]], Awaitable[_ProviderAdapterAdmission]]
             | None
         ) = None,
+        accept_tool_calls: bool = False,
         _automatic_prepared: PreparedProviderRequest | None = None,
         _automatic_signals: ConsoleProviderCallSignals | None = None,
         _trace_signals: object = None,
@@ -4984,7 +4985,10 @@ class ConsoleProviderGateway:
             if thinking_stream_disposition == "displayable"
             else None
         )
-        tool_accumulator = _ToolCallAccumulator() if payload.get("tools") else None
+        # TASK-47849: a caller that handles tool calls hears one it never offered.
+        tool_accumulator = (
+            _ToolCallAccumulator() if payload.get("tools") or accept_tool_calls else None
+        )
         stream_done = False
         emitted_content = False
         received_content = False
@@ -5227,6 +5231,7 @@ class ConsoleProviderGateway:
             protocol=protocol,
             thinking_stream_disposition=thinking_stream_disposition,
             include_thinking_events=True,
+            accept_tool_calls=accept_tool_calls,
             adapter_admission=fallback_admission,
             _trace_signals=retry_signals or _trace_signals,
             _automatic_prepared=prepared,
@@ -5289,6 +5294,7 @@ class ConsoleProviderGateway:
         protocol: str = "chat_completions",
         thinking_stream_disposition: ReasoningDisposition = "ignored",
         include_thinking_events: bool = False,
+        accept_tool_calls: bool = False,
         before_dispatch: "Callable[[str, Mapping[str, Any]], None] | None" = None,
         before_adapter: Callable[[], Awaitable[_ProviderAdapterAdmission]]
         | None = None,
@@ -5438,8 +5444,14 @@ class ConsoleProviderGateway:
                     raise
                 self._note_provider_outcome(_trace_signals, None)
                 response.raise_for_status()
+                try:  # decoded once; a non-JSON body carries no calls
+                    decoded = response.json()
+                except json.JSONDecodeError:
+                    if call_signals is not None or native_prefill_request is not None:
+                        raise
+                    decoded = None
                 if call_signals is not None or native_prefill_request is not None:
-                    payload_response = response.json()
+                    payload_response = decoded
                     if isinstance(payload_response, Mapping):
                         if (
                             native_prefill_request is not None
@@ -5455,7 +5467,7 @@ class ConsoleProviderGateway:
                         _record_gateway_native_usage(payload_response)
                 structured_event = (
                     _structured_local_thinking(
-                        response.json(), provider=provider, model=model, protocol=protocol
+                        decoded or {}, provider=provider, model=model, protocol=protocol
                     )
                     if thinking_stream_disposition == "displayable" or local_structured_thinking
                     else None
@@ -5480,10 +5492,10 @@ class ConsoleProviderGateway:
                     if thinking_stream_disposition == "displayable"
                     else _LocalCompletionResult(items=(content,) if content else ())
                 )
-                if payload.get("tools"):
+                if payload.get("tools") or accept_tool_calls:
                     accumulator = _ToolCallAccumulator()
                     accumulator.feed_payload(
-                        response.json(), native=native_prefill_request is not None
+                        decoded, native=native_prefill_request is not None
                     )
                     if native_prefill_request is not None:
                         accumulator.validated_native_calls()
@@ -5975,6 +5987,7 @@ class ConsoleProviderGateway:
         before_fallback_dispatch: Callable[[], Awaitable[None]] | None = None,
         emission_observer: Callable[[bool], None] | None = None,
         prepared_observer: Callable[[PreparedProviderRequest], None] | None = None,
+        accept_tool_calls: bool = False,
     ) -> AsyncIterator[ProviderStreamItem]:
         """Dispatch streaming for a resolved Console provider.
 
@@ -5993,11 +6006,14 @@ class ConsoleProviderGateway:
             before_provider_dispatch: Optional callback for the initial call.
             before_fallback_dispatch: Optional callback to recheck ownership
                 before a non-streaming fallback enters its adapter.
+            accept_tool_calls: The caller handles tool calls (the agent seam),
+                so a call the model makes when no tools were offered is
+                yielded too instead of dropped (TASK-47849).
 
         Yields:
-            Assistant-visible content chunks, and -- only when ``tools`` was
-            passed and the provider returned native tool-calls -- a final
-            ``ProviderToolCalls``.
+            Assistant-visible content chunks, and -- when ``tools`` was passed
+            or ``accept_tool_calls`` is set, and the provider returned native
+            tool-calls -- a final ``ProviderToolCalls``.
         """
 
         from .reasoning_prefill import PrefillUnsupportedError
@@ -6490,6 +6506,7 @@ class ConsoleProviderGateway:
                                 resolution.thinking_stream_disposition
                             ),
                             include_thinking_events=True,
+                            accept_tool_calls=accept_tool_calls,
                             _automatic_prepared=prepared
                             if automatic is not None
                             else None,
@@ -6701,6 +6718,7 @@ class ConsoleProviderGateway:
                         ),
                         before_adapter=commit_llama_dispatch,
                         _trace_signals=call_signals,
+                        accept_tool_calls=accept_tool_calls,
                     ):
                         if isinstance(chunk, ProviderToolCallProgress):
                             yield chunk  # activity only: never traced (TASK-47845)
@@ -6755,6 +6773,7 @@ class ConsoleProviderGateway:
                             dispatch_purpose=dispatch_purpose,
                             stream_fallback=retries_refused_stream(effective_resolution),
                             fallback_retry=resuming_stream_fallback,
+                            accept_tool_calls=accept_tool_calls,
                         ):
                             if isinstance(emission.item, ProviderToolCallProgress):
                                 yield emission.item  # never traced (TASK-47845)
@@ -6793,6 +6812,7 @@ class ConsoleProviderGateway:
                             before_provider_dispatch=before_fallback_dispatch,
                             dispatch_purpose=dispatch_purpose,
                             fallback_retry=True,
+                            accept_tool_calls=accept_tool_calls,
                         ):
                             item = native_output.feed(emission.item)
                             if item is None:
@@ -6875,6 +6895,7 @@ class ConsoleProviderGateway:
         dispatch_purpose: ConsoleProviderCallPurpose = ConsoleProviderCallPurpose.CONVERSATION,
         stream_fallback: bool = False,
         fallback_retry: bool = False,
+        accept_tool_calls: bool = False,
     ) -> AsyncIterator[_ProviderStreamEmission]:
         """Bridge synchronous chat_api_call responses into async Console chunks.
 
@@ -7190,7 +7211,13 @@ class ConsoleProviderGateway:
                     self._commit_trace_dispatch_unknown(trace_call_boundary)
                     return
                 provider_response = response
-                accumulator = _ToolCallAccumulator() if request.tools else None
+                # TASK-47849: the agent seam hears a call it never offered;
+                # everything else about a tool-less request is unchanged.
+                accumulator = (
+                    _ToolCallAccumulator()
+                    if request.tools or accept_tool_calls
+                    else None
+                )
                 if accumulator is not None:
                     response = _tee_tool_calls(
                         response,
@@ -7218,7 +7245,7 @@ class ConsoleProviderGateway:
                 )
                 normalized_response = self.normalize_provider_response(
                     response,
-                    suppress_fallback_copy=accumulator is not None or stream_fallback,
+                    suppress_fallback_copy=bool(request.tools) or stream_fallback,
                     signals=normalization_signals,
                 )
                 while not stop_event.is_set():
@@ -7258,7 +7285,9 @@ class ConsoleProviderGateway:
                         if visible
                         else False
                     )
-                    if structured_seen and synthetic:
+                    if synthetic and (
+                        structured_seen or (accumulator is not None and accumulator.calls())
+                    ):  # TASK-47849: no fallback copy beside a collected call
                         continue
                     if signals is not None and visible:
                         # M3: the fallback UI copy this loop can receive
@@ -7303,7 +7332,16 @@ class ConsoleProviderGateway:
                 )
                 if proprietary_evidence is not None:
                     enqueue(_QueueItem.thinking(proprietary_evidence))
-                if accumulator is not None:
+                unoffered = (
+                    accumulator.calls()
+                    if accumulator is not None and not request.tools
+                    else ()
+                )
+                if unoffered:
+                    if signals is not None:
+                        signals.record_exchange_tool_calls(unoffered)
+                    enqueue(_QueueItem.native_tool_calls(unoffered, None))
+                elif request.tools and accumulator is not None:
                     calls = accumulator.calls()
                     if signals is not None and calls:
                         signals.record_exchange_tool_calls(calls)

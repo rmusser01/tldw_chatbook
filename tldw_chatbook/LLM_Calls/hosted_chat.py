@@ -1474,7 +1474,7 @@ class ProviderPayloadValidators:
                 raise self.bad_request(f"{self._label} tool call is malformed.")
             try:
                 arguments = json.loads(cast(str, function.get("arguments")))
-            except (TypeError, ValueError):
+            except (RecursionError, TypeError, ValueError):  # TASK-48414
                 raise self.bad_request(f"{self._label} tool call arguments are invalid.") from None
             if not isinstance(arguments, dict) or not self.json_shape_is_bounded(arguments):
                 raise self.bad_request(f"{self._label} tool call arguments are invalid.")

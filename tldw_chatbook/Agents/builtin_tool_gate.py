@@ -816,9 +816,11 @@ LOCAL_TOOLS_DEFAULT_ENABLED = True
 
 #: task-35153: the two effect scopes a gate can have. ``next-chat`` -- the
 #: Console rebuilds its tool catalog every agent run, so the flip is live
-#: for the next chat. ``restart`` -- the gate ALSO decides something built
-#: once per process start (the external MCP server's published tool list),
-#: so that half needs a relaunch.
+#: at the next send, an open chat's included (TASK-47856: the label said
+#: "next chat", so a user opened a new tab for a change the open chat picks
+#: up anyway; the id keeps its old spelling). ``restart`` -- the gate ALSO
+#: decides something built once per process start (the external MCP
+#: server's published tool list), so that half needs a relaunch.
 EFFECT_SCOPE_NEXT_CHAT = "next-chat"
 EFFECT_SCOPE_RESTART = "restart"
 
@@ -826,7 +828,7 @@ EFFECT_SCOPE_RESTART = "restart"
 #: plain-language copy rules: one truth, no jargon). Rendered through
 #: ``tool_gate_effect_suffix`` only -- never re-spelled at a call site.
 EFFECT_SCOPE_LABELS: dict[str, str] = {
-    EFFECT_SCOPE_NEXT_CHAT: "next chat",
+    EFFECT_SCOPE_NEXT_CHAT: "next send",
     EFFECT_SCOPE_RESTART: "restart to apply",
 }
 
@@ -838,7 +840,7 @@ def tool_gate_effect_suffix(effect_scope: str) -> str:
         effect_scope: A scope from ``EFFECT_SCOPE_LABELS``.
 
     Returns:
-        ``" (next chat)"`` / ``" (restart to apply)"``, or ``""`` for an
+        ``" (next send)"`` / ``" (restart to apply)"``, or ``""`` for an
         unknown scope (renders nothing rather than a wrong promise).
     """
     label = EFFECT_SCOPE_LABELS.get(effect_scope)

@@ -7649,6 +7649,204 @@ async def test_no_tools_requested_is_byte_identical() -> None:
 
 
 @pytest.mark.asyncio
+async def test_agent_seam_hears_a_tool_call_the_request_never_offered() -> None:
+    """TASK-47849: a self-hosted model called fs_write on a request with no
+    tools. The gateway built no accumulator, so the call was dropped and the
+    agent counted an empty turn. With ``accept_tool_calls`` (the agent seam)
+    the call is yielded; a plain caller still gets the old shape."""
+
+    def script():
+        yield _sse(_delta_fragment(0, call_id="w1", name="fs_write"))
+        yield _sse(_delta_fragment(0, arguments='{"path": "a.txt"}'))
+        yield "data: [DONE]"
+
+    gateway = ConsoleProviderGateway(
+        config_provider=lambda: {"api_settings": {"vllm": {"api_url": "http://127.0.0.1:9188/v1"}}},
+        environ={},
+        chat_api_call_fn=lambda **_kwargs: script(),
+    )
+    resolution = await gateway.resolve_for_send(
+        ConsoleProviderSelection(
+            provider="vllm",
+            explicit_model="m",
+            base_url="http://127.0.0.1:9188/v1",
+            configured_endpoint_fallback_allowed=False,
+            streaming=True,
+        )
+    )
+    messages = [{"role": "user", "content": "q"}]
+
+    items = [
+        i async for i in gateway.stream_chat(resolution, messages, accept_tool_calls=True)
+    ]
+
+    assert isinstance(items[-1], ProviderToolCalls)
+    assert items[-1].tool_calls[0]["function"] == {
+        "name": "fs_write",
+        "arguments": '{"path": "a.txt"}',
+    }
+    assert not any(isinstance(i, str) and i for i in items)
+    plain = [i async for i in gateway.stream_chat(resolution, messages)]
+    assert not any(isinstance(i, ProviderToolCalls) for i in plain)
+
+
+def _vllm_gateway(chat_api_call):
+    return ConsoleProviderGateway(
+        config_provider=lambda: {"api_settings": {"vllm": {"api_url": "http://127.0.0.1:9188/v1"}}},
+        environ={},
+        chat_api_call_fn=chat_api_call,
+    )
+
+
+async def _vllm_resolution(gateway, *, streaming):
+    return await gateway.resolve_for_send(
+        ConsoleProviderSelection(
+            provider="vllm",
+            explicit_model="m",
+            base_url="http://127.0.0.1:9188/v1",
+            configured_endpoint_fallback_allowed=False,
+            streaming=streaming,
+        )
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["", None], ids=["empty", "missing"])
+async def test_an_unoffered_call_gets_no_fallback_copy_beside_it(content) -> None:
+    """TASK-47849 review: a non-streaming tool-only reply on a tool-less agent
+    request yielded "Provider returned no assistant content." (or the
+    unsupported-shape copy) next to its call, which became the turn's text.
+    The Inspector also missed the call."""
+    call = {"id": "w1", "type": "function", "function": {"name": "fs_write", "arguments": "{}"}}
+    gateway = _vllm_gateway(
+        lambda **_kwargs: {"choices": [{"message": {"content": content, "tool_calls": [call]}}]}
+    )
+    resolution = await _vllm_resolution(gateway, streaming=False)
+    signals = ConsoleProviderStreamSignals(exchange_capture_enabled=True)
+
+    items = [
+        i
+        async for i in gateway.stream_chat(
+            resolution,
+            [{"role": "user", "content": "q"}],
+            signals=signals,
+            accept_tool_calls=True,
+        )
+    ]
+
+    assert [type(i) for i in items] == [ProviderToolCalls]
+    (capture,) = signals.exchange_captures()
+    assert capture.response["tool_calls"][0]["function"] == call["function"]
+    plain = [i async for i in gateway.stream_chat(resolution, [{"role": "user", "content": "q"}])]
+    assert set(plain) & {NO_PROVIDER_CONTENT_COPY, UNSUPPORTED_PROVIDER_RESPONSE_COPY}
+
+
+@pytest.mark.asyncio
+async def test_a_non_json_llama_body_is_no_reply_for_the_agent_seam_too() -> None:
+    """TASK-47849 review: with ``accept_tool_calls`` the direct path decoded a
+    non-JSON 200 body unguarded and raised into the run, where a plain caller
+    gets an empty reply."""
+    resolution = ConsoleProviderResolution(
+        provider="llama_cpp",
+        base_url="http://localhost:8080",
+        model="local-model",
+        ready=True,
+        execution_key="llama_cpp",
+        streaming=False,
+    )
+    messages = [{"role": "user", "content": "q"}]
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, text="not json"))
+    async with httpx.AsyncClient(transport=transport) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        plain = [i async for i in gateway.stream_chat(resolution, messages)]
+        agent = [
+            i async for i in gateway.stream_chat(resolution, messages, accept_tool_calls=True)
+        ]
+
+    assert agent == plain
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("disposition", ["ignored", "displayable"])
+async def test_a_non_json_llama_body_is_no_reply_for_a_plain_caller(disposition) -> None:
+    """TASK-47849 review round 2: the direct path decodes the body once. A
+    plain caller (no signals, no native prefill) whose thinking is displayable
+    raised JSONDecodeError before; now it gets the same no-reply as an
+    ignored-thinking caller always did."""
+    resolution = ConsoleProviderResolution(
+        provider="llama_cpp",
+        base_url="http://localhost:8080",
+        model="local-model",
+        ready=True,
+        execution_key="llama_cpp",
+        streaming=False,
+        thinking_stream_disposition=disposition,
+        thinking_round_trip_version=1 if disposition == "displayable" else None,
+    )
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, text="not json"))
+    async with httpx.AsyncClient(transport=transport) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        items = [
+            item
+            async for item in gateway.stream_chat(resolution, [{"role": "user", "content": "q"}])
+        ]
+
+    assert [item for item in items if isinstance(item, (str, ProviderToolCalls))] in (
+        [],
+        [NO_PROVIDER_CONTENT_COPY],
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [True, False])
+async def test_direct_llama_path_hears_a_tool_call_the_request_never_offered(
+    streaming,
+) -> None:
+    """TASK-47849, the live case: a tool-less llama.cpp request takes the
+    direct path, which dropped the streamed fs_write call, then retried
+    without streaming and dropped ``message.tool_calls`` again."""
+    call = {
+        "id": "w1",
+        "type": "function",
+        "function": {"name": "fs_write", "arguments": '{"path": "a.txt"}'},
+    }
+    posts = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        posts.append(body)
+        if body["stream"]:
+            delta = {"tool_calls": [{"index": 0, **call}]}
+            frame = "data: " + json.dumps({"choices": [{"delta": delta}]})
+            return httpx.Response(200, text=frame + "\n\ndata: [DONE]\n\n")
+        message = {"content": "", "tool_calls": [call]}
+        return httpx.Response(200, json={"choices": [{"message": message}]})
+
+    resolution = ConsoleProviderResolution(
+        provider="llama_cpp",
+        base_url="http://localhost:8080",
+        model="local-model",
+        ready=True,
+        execution_key="llama_cpp",
+        streaming=streaming,
+    )
+    messages = [{"role": "user", "content": "q"}]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = ConsoleProviderGateway(http_client=client)
+        items = [
+            i
+            async for i in gateway.stream_chat(
+                resolution, messages, accept_tool_calls=True
+            )
+        ]
+
+    assert all("tools" not in body for body in posts)
+    assert [body["stream"] for body in posts] == [streaming]
+    assert isinstance(items[-1], ProviderToolCalls)
+    assert items[-1].tool_calls[0]["function"] == call["function"]
+
+
+@pytest.mark.asyncio
 async def test_tools_none_raw_dict_tool_call_chunk_keeps_baseline_copy() -> None:
     """Regression (task-243 review): a raw DICT streaming chunk (not an SSE
     string, unlike ``test_no_tools_requested_is_byte_identical`` above) that
@@ -7866,6 +8064,20 @@ def test_a_long_tool_call_accumulates_in_linear_time():
     elapsed = time.process_time() - started
     assert len(call["function"]["arguments"]) == 4_000_009
     assert elapsed < 10, f"{elapsed:.1f} s of CPU for a 4 MB tool call"
+
+
+def test_a_tool_call_nested_too_deeply_to_decode_is_an_invalid_reply():
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError, not the invalid-reply error malformed JSON gets."""
+    from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
+
+    accumulator = _ToolCallAccumulator()
+    deep = "[" * 20000 + "]" * 20000
+    accumulator.feed_payload(
+        _delta_fragment(0, call_id="w1", name="fs_write", arguments=deep)
+    )
+    with pytest.raises(ChatProviderError, match="Native local tool response"):
+        accumulator.validated_native_calls()
 
 
 def test_a_tool_call_past_the_size_cap_is_stopped_with_plain_copy(monkeypatch):

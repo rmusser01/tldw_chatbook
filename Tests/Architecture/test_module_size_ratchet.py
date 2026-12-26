@@ -613,7 +613,12 @@ _BUDGETS: dict[str, int] = {
     # PR #4342 merged after it and the file measured 29,312; PR #4371 (merged from dev) takes 4 lines off: 29,308.
     # PR #3345 after extracting the shared runtime and integrating portable sync.
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28980,
+    # 2026-12-25, TASK-48402 review round 13 rebased onto dev b1fa51f79b (owner rule
+    # 2026-10-04: raise by the change's own lines): dev measures 28,980; the run's
+    # resolution reaching the stuck row's cut-off advice adds 2: 28,982, exact.
+    # 2026-12-26, stream A1 on dev's app-lookup census (owner rule 2026-10-04): +2,
+    # exact. The tool-surface map is read as an attribute, not by name: 28,984.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28984,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1786,7 +1791,11 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-47845 rebased onto dev b1fa51f79b (owner rule 2026-10-04: raise by
     # the change's own lines): dev measures 10,361; the tool-call progress item that keeps a
     # long streamed tool call alive adds 25 (+28/-3): 10,386, exact.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10386,
+    # 2026-12-25, stream A1 (TASK-47849, TASK-47904, TASK-48402) rebased onto P0 at dev
+    # b1fa51f79b (owner rule 2026-10-04: raise by the change's own lines): 10,386 measured;
+    # the unoffered-call answer on fenced runs, the Tools chip selection and the cut-off
+    # step marker add 10 (+15/-5): 10,396, exact.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10396,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -2046,7 +2055,15 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-21, TASK-47845 review round 2 (same rule): 8351 -> 8352 (+1),
     # exact: the import that lets the generic route keep the tool-call cap's
     # own sentence.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8352,
+    # 2026-12-21, TASK-47849 (same rule): 8352 -> 8380 (+28), exact. The agent
+    # seam's accept_tool_calls flag reaches both llama.cpp paths and the
+    # generic route, so a call to a tool the request never offered is yielded
+    # instead of dropped.
+    # 2026-12-22, TASK-47849 review round 1 (same rule): 8380 -> 8390 (+10),
+    # exact. No fallback copy beside a collected unoffered call (+2), the
+    # Inspector records that call (+2), and the direct llama.cpp completion
+    # decodes its body once, so a non-JSON body is no reply there too (+6).
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8390,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,
@@ -2431,7 +2448,61 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-07, PR #3854 / TASK-33620.1.18.1.9 (hook context trace component): 4184 -> 4187.
     # 2026-12-12, dev red at eea35844d4 (measured): +23 -> 4,210.
     # Grew on #4079 (a merge on the light tier, which skips this file).
-    "tldw_chatbook/Agents/agent_runtime.py": 4210,
+    # 2026-12-21, TASK-47848 (owner rule: raise by the change's own lines):
+    # measured 4,207 on cea07dab0e; the load_tools batch refusal now says
+    # what to resend (+4) -> 4,211, exact measurement.
+    # 2026-12-21, TASK-47849 (same rule): 4211 -> 4248 (+37), exact. A call on
+    # a request that offered no tools is answered as unavailable, and a second
+    # such turn ends the run with copy that names the tool.
+    # 2026-12-21, TASK-47849 review fix (same rule): 4248 -> 4257 (+9), exact.
+    # A tool the run never allowed keeps its "Tool not permitted" refusal.
+    # 2026-12-22, TASK-47849 review round 1 (same rule): 4257 -> 4282 (+25),
+    # exact. The stop names every tool of the streak, an empty turn restarts
+    # it, a request offering neither the tool nor load_tools answers "Tool not
+    # available", and the TASK-47848 copy no longer says the other calls ran.
+    # 2026-12-22, TASK-47849 review round 2 (same rule): 4282 -> 4293 (+11),
+    # exact. The prose beside answered calls outlives a stop or fallback copy,
+    # an empty reply no longer restarts the streak, and a fence is no rationale.
+    # 2026-12-22, TASK-47849 review round 3 (same rule): 4293 -> 4314 (+21),
+    # exact. Steering drops the kept answer, only a call that ran clears it,
+    # every stuck ending carries it, and the text after a fence survives.
+    # 2026-12-22, TASK-47849 review round 4 (same rule): 4314 -> 4315 (+1),
+    # exact. The kept answer is taken before the batch runs, so a stop mid-batch
+    # ends on that batch's prose, and a call that ran clears it at once.
+    # 2026-12-22, TASK-48402 (same rule): 4315 -> 4317 (+2), exact. The budget
+    # wrap-up's closing text drops any tool fence, and every fence is cut.
+    # 2026-12-23, TASK-48402 review round 7 (same rule): 4317 -> 4323 (+6),
+    # exact. Fences are cut in one linear loop instead of one recursion per
+    # fence, and a wrap-up reply cut off inside a fence drops the fragment.
+    # 2026-12-23, TASK-48402 review round 8 (same rule): 4323 -> 4326 (+3),
+    # exact. The fence cut checks a tag's line before searching for its close,
+    # and a padded tag line counts as a cut-off fence (import re for both).
+    # 2026-12-23, TASK-48413 (same rule): 4326 -> 4332 (+6), exact. The split
+    # of a fenced reply shares that bounded scan, so fences that do not parse
+    # no longer cost quadratic time (the shared generator and its docstring).
+    # 2026-12-23, TASK-48402 review round 9 (same rule): 4332 -> 4333 (+1),
+    # exact. The tag-padding rule StreamGate shares with the cut-off fence.
+    # 2026-12-23, TASK-48402 review round 10 (same rule): 4333 -> 4355 (+22),
+    # exact. A reply ending in a call it never finished ends without it in
+    # its final text, history row and final checkpoint round alike.
+    # 2026-12-23, TASK-48402 review round 11 (same rule): 4355 -> 4357 (+2),
+    # exact. A reply that was only a cut-off call is an empty turn, and its
+    # retry diagnostic says it ended inside an unfinished tool call.
+    # 2026-12-23, TASK-48402 review round 12 (same rule): 4357 -> 4381 (+24),
+    # exact. A run stopped on cut-off calls says so, and names the output
+    # limit and Max tokens, instead of calling the replies empty.
+    # 2026-12-24, TASK-48402 review round 13: 4381 -> 4356 (-25), exact. A
+    # reply cut off inside a call stops the run at once, so the round 10-12
+    # cut-and-retry code and its streak copy went; the advice moved to the
+    # Console (Chat/console_reply_cut_off.py).
+    # 2026-12-24, TASK-48402 review round 14: +3, exact. The stop summaries'
+    # user-only tails are imported from agent_models (+2), and the cut-off
+    # error step is marked so the Console shows one explanation (+1).
+    # 2026-12-24, TASK-48402 review round 15: +4, exact. The cut-off stop
+    # writes its error to the run log, as the other stops do.
+    # 2026-12-25, stream A1 on dev's mypy ratchet (ADR-429; owner rule 2026-10-04): +2,
+    # exact. The settle and record phases narrow the model turn before reading it.
+    "tldw_chatbook/Agents/agent_runtime.py": 4365,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

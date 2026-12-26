@@ -21,12 +21,17 @@ inspect the JSON payload actually sent (or the normalized response returned).
 import json
 from unittest.mock import Mock, patch
 
+import pytest
+
 from tldw_chatbook.Chat.Chat_Functions import chat_api_call
 from tldw_chatbook.Chat.console_project_instructions import EPHEMERAL_ORIGIN_KEY
 from tldw_chatbook.LLM_Calls.LLM_API_Calls import (
     _anthropic_supports_caching,
     _anthropic_tools_payload,
 )
+
+# The real dispatcher reads provider configuration through recovery admission.
+pytestmark = pytest.mark.bootstrap_profile
 
 
 def _anthropic_text_response(text="ok"):
@@ -320,6 +325,27 @@ def test_malformed_tool_call_arguments_become_empty_input(mock_post):
                     "function": {"name": "calculator", "arguments": "{broken"},
                 }
             ],
+        },
+    ]
+    sent = _call_anthropic(mock_post, messages)["messages"]
+
+    assert sent[1]["content"] == [
+        {"type": "tool_use", "id": "toolu_1", "name": "calculator", "input": {}}
+    ]
+
+
+@patch("requests.Session.post")
+def test_tool_call_arguments_nested_too_deeply_become_empty_input(mock_post):
+    """TASK-48414: arguments nested past the JSON decoder's recursion limit
+    raised RecursionError here, failing the run on the turn after the call."""
+    deep = "[" * 20000 + "]" * 20000
+    function = {"name": "calculator", "arguments": deep}
+    messages = [
+        {"role": "user", "content": "2+2?"},
+        {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "toolu_1", "type": "function", "function": function}],
         },
     ]
     sent = _call_anthropic(mock_post, messages)["messages"]

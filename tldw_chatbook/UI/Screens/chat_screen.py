@@ -695,6 +695,7 @@ SelectionRequest = ConsoleSelectionNoteRequested | ConsoleTraceCopyRequested
 if TYPE_CHECKING:
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.Chat.console_environment_state import EnvironmentSnapshot
+    from tldw_chatbook.Chat.console_tool_chip import ToolSurfaceSelection
     from tldw_chatbook.UI.Console_Modules.environment import (
         ConsoleEnvironmentController,
         UnknownRoot,
@@ -10619,21 +10620,20 @@ class ChatScreen(BaseAppScreen):
             staged_source_count=console_staged_source_count(pending_launch),
             tool_count=self._console_tool_count(),
             tools_estimate=True,
-            selected_tool_count=self._console_selected_tool_count(active_session),
+            tool_surface=self._console_tool_surface(active_session),
             mcp_tool_count=self._console_mcp_tool_count(),
             approval_count=self._console_pending_approval_count(),
             system_prompt_set=bool(getattr(settings, "system_prompt", None)),
             emergency_stop_held=bool(self._console_emergency_stop_copy),
         )
 
-    def _console_selected_tool_count(self, session: Any) -> int | None:
+    def _console_tool_surface(self, session: Any) -> "ToolSurfaceSelection | None":
         """Read the current session's selected-tool projection from its app owner."""
-        app = self.app_instance
         try:
-            counts = app.console_selected_tool_counts
-        except AttributeError:
-            counts = {}
-        return counts.get(getattr(session, "id", None))
+            surfaces = self.app_instance.console_tool_surfaces
+        except AttributeError:  # the controller has published no surface yet
+            return None
+        return surfaces.get(getattr(session, "id", None))
 
     def _sync_console_cost_chip(self) -> None:
         """Refresh through the current Screen presentation entry."""
@@ -23919,7 +23919,7 @@ class ChatScreen(BaseAppScreen):
                 "run_failed",
                 self._console_os_notification_display(session_title, workspace_name),
             )
-        self.app_instance.notify(visible_copy, severity="error")
+        self.app_instance.notify(visible_copy, severity="error", markup=False)
 
     @staticmethod
     def _console_os_notification_display(

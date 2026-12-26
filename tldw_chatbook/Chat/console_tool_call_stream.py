@@ -34,7 +34,8 @@ MAX_TOOL_CALL_STREAM_BYTES = 16 * 1024 * 1024
 class ProviderToolCallProgress:
     """A native tool call's arguments are still streaming (TASK-47845).
 
-    Yielded by ``stream_chat`` only for requests carrying tools, at most once
+    Yielded by ``stream_chat`` for requests carrying tools, or whose caller
+    accepts tool calls (``accept_tool_calls``, TASK-47849), at most once
     per ``_TOOL_CALL_PROGRESS_INTERVAL_SECONDS`` while the arguments grow, so
     the content-stall watchdog counts a long tool call as activity. It is
     never text and never traced; the merged call is still the final
@@ -179,7 +180,7 @@ class _ToolCallAccumulator:
             ids.add(call["id"])
             try:
                 arguments = json.loads(call["function"]["arguments"])
-            except (ValueError, TypeError):
+            except (RecursionError, TypeError, ValueError):  # TASK-48414
                 valid = False
             else:
                 valid = valid and isinstance(arguments, dict)

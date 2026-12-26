@@ -614,7 +614,7 @@ def test_all_tool_gates_rows_carry_an_effect_scope_from_one_table(monkeypatch):
     The scope is the truth the hub pane, the Settings Tools & MCP category
     and the first-run Tools step all render; it lives HERE, on the row,
     not in per-surface copy. From code: every provider is rebuilt per
-    Console agent run (next chat); the single restart gate is
+    Console agent run (next send); the single restart gate is
     ``web_deep_search_enabled`` -- the one `[tools]` key also read by
     ``MCP/local_server_tools.py::build_server_local_provider()``, which
     runs once when the external MCP server starts (``MCP/server.py``).
@@ -670,7 +670,7 @@ def test_tool_gate_effect_suffix_renders_one_short_label_per_scope():
 
     assert set(EFFECT_SCOPE_LABELS) == {EFFECT_SCOPE_NEXT_CHAT, EFFECT_SCOPE_RESTART}
     assert all(label and not label.isupper() for label in EFFECT_SCOPE_LABELS.values())
-    assert tool_gate_effect_suffix(EFFECT_SCOPE_NEXT_CHAT) == " (next chat)"
+    assert tool_gate_effect_suffix(EFFECT_SCOPE_NEXT_CHAT) == " (next send)"  # TASK-47856
     assert tool_gate_effect_suffix(EFFECT_SCOPE_RESTART) == " (restart to apply)"
     # An unknown scope renders nothing rather than a wrong promise.
     assert tool_gate_effect_suffix("nonsense") == ""

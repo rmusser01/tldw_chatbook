@@ -140,16 +140,55 @@ phone use, so nothing it does later on the light set can turn Full agent
 tools on.
 
 Each send reads these switches fresh, so a change applies on the next send.
-The exception is a conversation whose sub-agents are still running, or have
-sent reports nobody has read yet: it keeps the full agent surface until that
-work is picked up, so switching Full agent tools off mid-run never leaves the
-reply that collects the results unable to read or reach its sub-agents.
+The exceptions are a turn running a skill (`$name`), and a conversation whose
+sub-agents are still running, or have sent reports nobody has read yet: they
+keep the full agent surface until the skill turn ends or that work is picked
+up, so switching Full agent tools off mid-run never leaves the reply that
+collects the results unable to read or reach its sub-agents.
 A [goal run](#goal-runs) is not plain chat either: each iteration gets the
 tools its reviewed launch selected — including the trusted skill-script
 executor that runs a command-backed check — and the agent operating prompt,
 whether or not Full agent tools is on.
 A small local model whose context window cannot hold even the light set gets
-a plain request with no tools. The app asks a local server (llama.cpp,
+a plain request with no tools. If the model calls one of the conversation's
+tools anyway (models do invent calls), nothing runs, whether it sends the call
+as structured tool-call data or writes it into its text: the call is answered
+"Tool not available: … This request offered no tools", so the model can answer
+in text. Text it sent beside the call is kept. An answer in text ends the run
+as usual; newer text beside a later call replaces the kept text (even when the
+emergency stop held that call), a tool that actually runs drops it, and any
+stop (repeated calls, the budget, the emergency stop) ends on it. If the model
+sends nothing, the run ends on that text rather than on "Provider returned no
+assistant content.". On llama.cpp an empty reply
+has no such copy and is asked again; two in a row end the run with "Agent run
+stuck: 2 consecutive empty responses …", followed by the kept text. A reply
+that stops partway through a tool call, on any provider and with or without
+tools, ends the run at once with "Agent run stuck: The reply from <provider>
+· <model> stopped partway through a tool call, probably because it hit the
+reply limit (Max tokens), so the call did not run …". It is not asked again,
+since a second try runs into the same limit. Text the reply wrote before the
+call stays shown, but is not sent to the model with your next message; a
+reply with none ends on the kept text. Ask for smaller steps (one file at a
+time, say), or raise Max tokens in Chat settings ▸ Model and generation
+(Ctrl+O). In a goal or workflow run each reply is also capped by Maximum
+output tokens per call (Settings (F4) ▸ Console Behavior ▸ Goal runs or
+Workflow runs), so the row names both limits: raise the lower one. An
+agent's automatic wake is capped the same way by `max_autowake_output_tokens`
+in the `[agents]` section of config.toml. The row is the only explanation in
+the transcript; Inspect and the run log keep the step that recorded it. A
+sub-agent stopped this way tells the agent that started it to split the task
+into smaller sub-tasks. A message
+you send while the run is going, or a redirect, starts fresh: the kept text
+is dropped. If the model calls one again without answering in text, even after
+an empty reply, the run stops with "Agent stopped: the model called <tools> on
+2 turns without answering in text, but this request offered no tools, so
+nothing ran.", naming every tool it called in those turns, followed by the
+text it kept. A request that offers some tools, but neither the one called
+nor `load_tools`, answers "Tool not available: … This request did not offer
+it".
+A call to a tool the conversation does not allow at all is answered "Tool not
+permitted: …" instead, as on any send.
+The app asks a local server (llama.cpp,
 Ollama, vLLM and similar) for its context window when you open a chat or
 choose its model (including a blank Model, which uses the model the server
 has loaded), and keeps the last answer that server gave for later sends while
@@ -161,7 +200,10 @@ with about 8,000 tokens (for example a llama.cpp server started with
 `-c 8192`) neither its tools nor its full find-tools fallback fit, so a send
 carries only a compact fallback: `find_tools` and `load_tools`, which must
 look a tool up and load it before the model can call it, and the reader for
-sub-agent reports. When even those do not fit beside a long conversation,
+sub-agent reports. `load_tools` only works alone in its tool batch: when a
+model sends it beside other calls, nothing is loaded, the other calls are
+handled separately (each gets its own result), and the model is told to call
+`load_tools` alone next with the ids it asked for. When even those do not fit beside a long conversation,
 the send carries the light set instead, if that fits — with plain chat's
 short prompt, and no sub-agents, skills or chat forks, so a model that names
 one anyway runs nothing — and otherwise no tools. With ask-you-a-question
@@ -492,7 +534,12 @@ cancel a child, and how its token spend shows up.
 
 **In the status chips** (above the composer) — "Tools: N ready" counts the
 tools available to the agent (the chip stays hidden until tools are counted,
-which happens after your first send), and
+which happens after your first send). Once a send is planned, the chip reads
+what that send carries and the size of its tool schemas, for example
+"Tools: 68 offered · 13.8k tokens". When the send carries fewer tools than
+the chat has, it says how many and why: "Tools: 3 sent (context window too
+small) · 412 tokens", or "Tools: none sent (context window not yet known)"
+for a local server whose window the app has not read yet. And
 "Approvals: N pending" counts outstanding tool-approval rounds in the viewed
 conversation; a round may contain several calls. Chat-creation confirmations
 use "Waiting for your confirmation" and do not count as tool approvals.
@@ -3185,6 +3232,17 @@ Settings checks General and affected workspaces together when you save.
 If a limit conflicts, the message names the scope and your edits stay in
 place. You can fix the workspace override or clear it to inherit General,
 then save both changes together.
+
+When the token budget, the wall-clock limit, the model-turn limit or the step
+limit runs out, the agent is asked once more, with no tools, to sum up, and
+the run ends on that summary. The per-tool-call limit does not ask for one,
+and none is asked for in a run working toward an automatic goal, while a
+provider continuation is in flight, or once you have stopped the run. A tool
+call written into the summary is dropped and only the text around it is
+shown. A call cut off partway is dropped with everything after it, so only
+the text before it is shown. A summary that is nothing but a tool call ends
+the run without one (or, on a request that offered no tools, on the text kept
+beside an earlier call).
 
 Steps accepts **1–199,999**, enough for up to **66,667 turns**. Older
 profiles with a step count above the maximum fall back to 25,000 steps.

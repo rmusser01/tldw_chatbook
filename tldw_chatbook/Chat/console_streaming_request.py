@@ -80,6 +80,7 @@ def chat_call_impl(
         if per_call_kwargs.get(kwarg) is not None
     }
     api_base_url = per_call_kwargs.pop("api_base_url", None)
+    accept_tool_calls = bool(per_call_kwargs.pop("accept_tool_calls", False))
     execution_provider = str(per_call_kwargs.pop("execution_provider", "") or "")
     # Any keys still in per_call_kwargs stay ignored, exactly as before.
     # Same-target decision keys on the parent's RAW selection identity,
@@ -326,6 +327,7 @@ def chat_call_impl(
     gate = bridge.StreamGate()
     any_streamed = False
     received_item = False
+    text_kinds: set[bool] = set()  # review round 2: synthetic or not, per text chunk
     native_calls: list[dict] = []
     terminal_metadata: ProviderTurnMetadata | None = None
     prepared_input_tokens: int | None = None
@@ -612,6 +614,9 @@ def chat_call_impl(
 
         if isinstance(self._gateway, bridge.ConsoleProviderGateway):
             stream_kwargs["emission_observer"] = observe_emission
+            # TASK-47849: the loop answers a call on a request that offered
+            # no tools; a fenced request with tools never hears structured ones.
+            stream_kwargs["accept_tool_calls"] = accept_tool_calls
             observer = getattr(self, "_first_skill_cost_observer", None)
             if (
                 route is bridge.ConsoleRequestRoute.AGENT_FIRST
@@ -789,6 +794,8 @@ def chat_call_impl(
                 if stream_cut():
                     break
                 continue
+            if isinstance(chunk, str) and chunk.strip():
+                text_kinds.add(synthetic)
             visible = gate.feed(chunk)
             if (
                 isinstance(chunk, str)
@@ -1090,6 +1097,7 @@ def chat_call_impl(
     result = bridge._StreamingProviderResponse(
         response, terminal_metadata, call_envelope, prepared_input_tokens
     )
+    result.synthetic_text = text_kinds == {True}  # only the gateway's fallback copy
     if not is_subagent:
         self._failed_call_rollback = None
     return result

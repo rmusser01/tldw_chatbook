@@ -858,6 +858,27 @@ def test_one_held_turn_leaves_the_model_its_reply():
     assert len(model_calls) == 2 and invoked == []
 
 
+def test_a_held_turn_does_not_count_toward_the_unoffered_tool_stop():
+    """TASK-47849 review: a turn the stop held is the stop's business. Held,
+    then an unoffered call: one unoffered turn, not two in a row."""
+    from tldw_chatbook.Agents.agent_runtime import run_agent_loop
+
+    tool_less = frozenset()
+    turns = [
+        ModelTurn(text=_fence("calculator", {"expression": f"{i}+1"}), offered_tool_names=tool_less)
+        for i in range(2)
+    ] + [ModelTurn(text="Done.", offered_tool_names=tool_less)]
+    invoked: list[ToolCall] = []
+    deps, model_calls = _loop(turns, [True, False, False, False], invoked)
+
+    outcome = run_agent_loop(
+        _config("calculator"), [{"role": "user", "content": "go"}], [], deps
+    )
+
+    assert outcome.status == RUN_DONE and outcome.final_text == "Done."
+    assert len(model_calls) == 3 and invoked == []
+
+
 def test_a_turn_that_runs_a_tool_resets_the_held_count():
     """Held, ran (the stop was cleared), held: not two held turns in a row."""
     from tldw_chatbook.Agents.agent_runtime import run_agent_loop

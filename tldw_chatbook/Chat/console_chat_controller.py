@@ -42,6 +42,7 @@ import weakref
 from loguru import logger
 
 if TYPE_CHECKING:
+    from .console_tool_chip import ToolSurfaceSelection
     from .reasoning_prefill import PrefillSnapshot, PrefillTarget
 
 from tldw_chatbook.Utils.input_validation import escape_markup
@@ -16426,28 +16427,23 @@ class ConsoleChatController:
             return
         from tldw_chatbook.Agents.plain_chat_tool_surface import offered_builtin_tool_count
 
-        app = self.app
-        try:
-            counts = app.console_selected_tool_counts
-        except AttributeError:
-            counts = {}
-        counts.pop(session_id, None)
+        with contextlib.suppress(AttributeError):  # no surface published yet
+            self.app.console_tool_surfaces.pop(session_id, None)
         self.app.console_tool_count = offered_builtin_tool_count(
             self._agent_bridge, session_id, composed_switch=composed_switch
         )
         self.app.console_mcp_tool_count = tool_count
         self.app.console_mcp_not_connected_count = not_connected_count
 
-    def _publish_selected_tool_count(self, session_id: str, count: int) -> None:
+    def _publish_tool_surface(
+        self, session_id: str, selection: ToolSurfaceSelection
+    ) -> None:
         """Publish the selected first request on the controller loop."""
         if self.app is not None:
-            app = self.app
             try:
-                counts = app.console_selected_tool_counts
-            except AttributeError:
-                counts = {}
-            counts[session_id] = count
-            self.app.console_selected_tool_counts = counts
+                self.app.console_tool_surfaces[session_id] = selection
+            except AttributeError:  # the app's first published surface
+                self.app.console_tool_surfaces = {session_id: selection}
 
     def _console_tool_kill_switch_reader(self) -> Callable[[], bool] | None:
         """Forward to the documented InterruptRoundHost implementation."""
@@ -27102,6 +27098,7 @@ class ConsoleChatController:
                 outcome,
                 variant_mode=variant_mode,
                 run_id=run_id,
+                resolution=resolution,
             )
 
         return await self._finalize_agent_success(
@@ -27174,6 +27171,9 @@ class ConsoleChatController:
                 assistant_message_id,
                 "No response was generated.",
             )
+        elif getattr(outcome, "console_replace_stream", False):  # TASK-47849
+            self.store.reset_stream_content(assistant_message_id)
+            self.store.append_stream_chunk(assistant_message_id, final_text)
         if variant_mode:
             return self.store.finalize_variant_stream(assistant_message_id)
         return self.store.mark_message_complete(assistant_message_id)
@@ -27219,6 +27219,7 @@ class ConsoleChatController:
         *,
         variant_mode: bool,
         run_id: str | None = None,
+        resolution: Any = None,
     ) -> ConsoleSubmitResult:
         """Handle ``RUN_ERROR``, ``RUN_STUCK``, or any unknown non-done outcome.
 
@@ -27234,7 +27235,7 @@ class ConsoleChatController:
         never-persisted reply no-ops (row stays NULL -> ordinal fallback -- see
         ``_record_run_assistant_message``).
         """
-        visible_copy = self._agent_failure_visible_copy(outcome)
+        visible_copy = self._agent_failure_visible_copy(outcome, resolution)
         visible_copy += image_refusal_hint(  # TASK-33621.11 AC#3: typed
             outcome, lambda: self._session_history_carries_images(session_id)
         )
@@ -27485,7 +27486,7 @@ class ConsoleChatController:
         return self.store.mark_message_failed(message.id)
 
     @staticmethod
-    def _agent_failure_visible_copy(outcome: Any) -> str:
+    def _agent_failure_visible_copy(outcome: Any, resolution: Any = None) -> str:
         """Return user-facing copy for a non-done agent outcome, naming the reason.
 
         ``RUN_STUCK`` in particular must read as visibly distinct from a
@@ -27498,6 +27499,8 @@ class ConsoleChatController:
         """
         from tldw_chatbook.Agents.agent_models import RUN_ERROR, RUN_STUCK, STEP_ERROR
 
+        from .console_reply_cut_off import cut_off_reply_reason
+
         reason = ""
         for step in reversed(getattr(outcome, "steps", None) or []):
             if getattr(step, "kind", None) == STEP_ERROR and getattr(
@@ -27505,6 +27508,7 @@ class ConsoleChatController:
             ):
                 reason = step.summary
                 break
+        reason = cut_off_reply_reason(outcome, resolution) or reason  # TASK-48402
         if outcome.status == RUN_STUCK:
             # TASK-26001 review I-2: a budget-exhausted run may carry the
             # wrap-up summary in final_text -- the one model call it paid

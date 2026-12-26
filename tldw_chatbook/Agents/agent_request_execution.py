@@ -138,6 +138,10 @@ def make_call_model(
         )
         system_content = config.system_prompt
         call_kwargs: dict = {}
+        # TASK-47849: a request that offers no tools still hears a model's
+        # call, so the loop can answer it (Console's adapter opts in).
+        if not schemas and getattr(self.chat_call, "answers_unoffered_calls", False):
+            call_kwargs["accept_tool_calls"] = True
         if native:
             # Native mode: the provider carries the tool catalog in
             # tools= — no fence-protocol section in the system prompt.
@@ -623,12 +627,31 @@ def make_call_model(
                 "content": text,
                 CALL_THINKING_KEY: thinking_envelope,
             }
+        offered = frozenset(schema.name for schema in schemas)
+        synthetic = getattr(resp, "synthetic_text", False) is True  # review round 2
         if not native:
+            # A fenced request that offered nothing answers a structured call
+            # too, as an id-less fence call (TASK-47849 review), and a fence
+            # beside it as well (review round 2).
+            unoffered = [
+                runtime.dataclasses.replace(c, call_id="")
+                for c in (
+                    ()
+                    if offered
+                    else runtime.parse_native_tool_calls(runtime._response_message(resp))
+                )
+            ]
+            from .agent_runtime import split_visible_text_and_tool_call
+
+            fenced = split_visible_text_and_tool_call(text)[1] if unoffered else None
             return runtime.ModelTurn(
                 text=text,
+                tool_calls=(*unoffered, *((fenced,) if fenced else ())),
                 assistant_message=thinking_echo,
                 tokens=tokens,
                 provider_continuation=provider_continuation,
+                offered_tool_names=offered,
+                synthetic_text=synthetic,
             )
         message = runtime._response_message(resp)
         # Id-less entries get synthesized ids BEFORE parsing, and the
@@ -663,6 +686,8 @@ def make_call_model(
             assistant_message=assistant_message,
             tokens=tokens,
             provider_continuation=provider_continuation,
+            offered_tool_names=offered,
+            synthetic_text=synthetic,
         )
 
     return call_model

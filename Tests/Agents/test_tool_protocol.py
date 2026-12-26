@@ -1,6 +1,9 @@
 """Fence-first text protocol: parse, split, sniff, render."""
 
 import json
+import time
+
+import pytest
 
 from tldw_chatbook.Agents.agent_models import ToolSchema
 from tldw_chatbook.Agents.agent_runtime import (
@@ -98,6 +101,36 @@ def test_split_only_bad_fence_tag_returns_text_unchanged():
     text = 'Here is the schema: ```tool_calls\n{"name": "x", "arguments": {}}\n```'
     visible, call = split_visible_text_and_tool_call(text)
     assert call is None and visible == text
+
+
+_UNPARSED = {
+    "bad-json": ("```tool_call\n{bad}\n```\n", 64_000),
+    "look-alike": ('```tool_calls\n{"name": "x", "arguments": {}}\n```\n', 64_000),
+    "no-line-end": ("```tool_call", 128_000),
+}
+
+
+@pytest.mark.parametrize(
+    ("unit", "count"), list(_UNPARSED.values()), ids=list(_UNPARSED)
+)
+def test_split_of_many_unparsed_fences_is_linear(unit, count):
+    """TASK-48413: each tag that did not parse re-parsed the whole rest of the
+    reply, so each of these took 4 s or more, four times longer per doubling."""
+    text = unit * count
+    started = time.perf_counter()
+    assert split_visible_text_and_tool_call(text) == (text, None)
+    assert time.perf_counter() - started < 1.0  # linear: 0.2 s at most
+
+    visible, call = split_visible_text_and_tool_call(text + GOOD)
+    assert call is not None and call.name == "calculator"
+    assert visible == text.rstrip()
+
+
+def test_split_of_a_fence_nested_too_deeply_to_decode_is_text():
+    """TASK-48414: 20,000 nested brackets raised RecursionError out of the JSON
+    decoder, and with it out of every caller of the split."""
+    text = "A.\n```tool_call\n" + "[" * 20000 + "\n```"
+    assert split_visible_text_and_tool_call(text) == (text, None)
 
 
 def test_stream_sniff_verdicts():
