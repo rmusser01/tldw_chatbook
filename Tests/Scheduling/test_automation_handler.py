@@ -15,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 import pytest
@@ -681,6 +681,91 @@ async def test_advance_schedule_failure_terminalizes_the_run_and_releases_the_cl
     assert len(runs) == 2
     statuses = sorted(r["status"] for r in runs)
     assert statuses == ["completed", "failed"]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_advance_is_retried_when_the_same_slot_is_dispatched_again(
+    tmp_path,
+):
+    """One failed schedule advance must not stop the automation for good.
+
+    The run row for the slot already exists, so every later dispatch of the
+    still-unadvanced row hits the slot UNIQUE. That dispatch has to finish
+    the advance, without executing the slot."""
+    db = _make_db(tmp_path)
+    row = _make_definition(db)
+    flaky = _RaiseOnceOnUpdateDefinitionThenDelegate(
+        db, exc=sqlite3.OperationalError("database is locked")
+    )
+    called: list[int] = []
+    queue_changes: list[int] = []
+
+    async def fake_executor(app, definition_row):
+        called.append(1)
+        return _FakeOutcome(outcome="finding")
+
+    handler = AutomationDefinitionHandler(
+        db=flaky,
+        executors={"recurring_question": fake_executor},
+        on_queue_changed=lambda: queue_changes.append(1),
+    )
+
+    await handler.handle(row)  # the advance fails
+    assert db.get_automation_definition(row["id"])["next_run_at"] == NEXT_RUN_ISO
+
+    # What the scheduler does at its next queue reload: same row, same slot.
+    [requeued] = db.list_armable_automation_definitions()
+    await handler.handle(requeued)
+    await _drain(handler)
+
+    advanced = db.get_automation_definition(row["id"])
+    assert datetime.fromisoformat(advanced["next_run_at"]) > datetime.now(timezone.utc)
+    assert queue_changes == [1]
+    assert handler._claimed == set()
+    assert called == []  # the slot itself is not executed
+    assert len(db.list_automation_runs("local", definition_id=row["id"])) == 1
+
+    # The next slot runs normally.
+    await handler.handle(advanced)
+    await _drain(handler)
+    assert called == [1]
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        pytest.param(
+            {"next_run_at": "2099-01-01T00:00:00+00:00", "bump_version": False},
+            id="moved",
+        ),
+        pytest.param({"next_run_at": NEXT_RUN_ISO, "name": "Edited"}, id="edited"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_stale_queue_row_does_not_advance_a_definition_that_changed(
+    tmp_path, changes
+):
+    """A deduped row can also be a stale snapshot of a definition that has
+    already advanced, or that the user has since rescheduled."""
+    db = _make_db(tmp_path)
+    row = _make_definition(db)
+
+    async def fake_executor(app, definition_row):
+        return _FakeOutcome(outcome="finding")
+
+    handler = AutomationDefinitionHandler(
+        db=db, executors={"recurring_question": fake_executor}
+    )
+    await handler.handle(row)
+    await _drain(handler)
+    db.update_automation_definition(row["id"], **changes)
+
+    await handler.handle(row)  # the old slot again
+    await _drain(handler)
+
+    assert db.get_automation_definition(row["id"])["next_run_at"] == (
+        changes["next_run_at"]
+    )
 
 
 @pytest.mark.asyncio
