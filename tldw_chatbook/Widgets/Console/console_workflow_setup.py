@@ -73,7 +73,6 @@ class ConsoleWorkflowSetup(SafeModalDismissMixin, ModalScreen):
                 )
                 yield Static(
                     "Existing uncommitted content is input. Planning is read-only; tasks require separate approval.",
-                    classes="workflow-copy",
                     markup=False,
                 )
                 yield Static("", id="workflow-readiness", markup=False)
