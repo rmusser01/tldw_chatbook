@@ -62,6 +62,7 @@ class QualificationAudio:
     def install(self):
         from tldw_chatbook.Audio.streaming_sink import StreamingPcmSink
         from tldw_chatbook.Event_Handlers.TTS_Events import tts_events
+        from tldw_chatbook.TTS import audio_output_runs
         from tldw_chatbook.TTS.backends.openai import OpenAITTSBackend
 
         def factory(**kwargs):
@@ -70,7 +71,7 @@ class QualificationAudio:
             return stream
 
         def sink(**kwargs):
-            return StreamingPcmSink(stream_factory=factory, **kwargs)
+            return StreamingPcmSink(**{**kwargs, "stream_factory": factory})
 
         async def synthesize(_backend, request):
             self.formats.append((request.response_format, _backend.is_custom_endpoint))
@@ -115,7 +116,9 @@ class QualificationAudio:
 
         tts_events.TTSEventHandler._validate_speech_response = observed
         OpenAITTSBackend.generate_speech_stream = synthesize
-        tts_events.StreamingPcmSink = sink
+        # A plain assignment would also "work" on a module that no longer uses the name.
+        assert audio_output_runs.StreamingPcmSink is StreamingPcmSink
+        audio_output_runs.StreamingPcmSink = sink
         # The supplied stream factory is the available external device in this harness.
         tts_events.sink_available = lambda: True
 

@@ -24,11 +24,13 @@ _JOURNEY = (
         + "); selector.chmod(0o600)",
     )
     + r"""
+from contextlib import asynccontextmanager
 from io import BytesIO
-import hashlib,json,time
+import hashlib,json,time,traceback
 from PIL import Image
 from textual.widgets import Button,Checkbox,Collapsible,Input,Select
 from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+from tldw_chatbook.UI.Persona_Modules.portrait_performance import PortraitPerformanceController
 from tldw_chatbook.UI.Screens.personas_screen import PersonasScreen
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Persona_Widgets.personas_pane_messages import EditCharacterRequested
@@ -44,10 +46,19 @@ from tldw_chatbook.UI.Console_Modules.wiring import _start_character_context_cha
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.character_expression_playback import PreparedPerformance
 from Tests.ProductionApp.portrait_qualification_helpers import QualificationAudio,QualificationImages
+from Tests.UI.console_rail_section_helpers import open_rail_section
 
 def png(color):
  with Image.new('RGB',(32,32),color) as image,BytesIO() as output:
   image.save(output,format='PNG');return output.getvalue()
+
+@asynccontextmanager
+async def reported(app):
+ # Leaving run_test() waits for an open dialog, so a failure would show only as a time limit.
+ try:yield
+ except BaseException:
+  if app._exception:traceback.print_exception(app._exception,file=sys.__stderr__)
+  traceback.print_exc(file=sys.__stderr__);os._exit(1)
 
 async def main():
  app=TldwCli()
@@ -70,25 +81,34 @@ async def main():
   rectangles={'left_eye':(5,4,8,7),'right_eye':(20,4,8,7),'mouth':(9,18,14,10)}
  cid=db.add_character_card({'name':'Radio Journey','image':original})
  evidence={'real_image_adapter':images.live,'provider':cfg.default_backend,'source_sha256':hashlib.sha256(original).hexdigest(),'disclosures':[],'pair_views':[]}
- async with app.run_test(size=(180,72)) as pilot:
+ started=[];handle=PortraitPerformanceController.handle
+ async def noted(self,message,**options):started.append(message.action);return await handle(self,message,**options)
+ PortraitPerformanceController.handle=noted
+ async with app.run_test(size=(180,72)) as pilot,reported(app):
   async def ready(predicate):
    async with asyncio.timeout(30):
     while not predicate():await asyncio.sleep(.02)
+  # A new screen is on the stack before its widgets exist.
+  def opened(kind):return isinstance(app.screen,kind) and app.screen.is_mounted
   async def press(view,action):
-   button=view.query_one('#portrait-performance-'+action,Button)
-   button.focus();await pilot.press('enter');await pilot.pause()
+   button=view.query_one('#portrait-performance-'+action,Button);count=len(started)
+   # A finished action hands the focus back to its own button after the next refresh.
+   await pilot.pause();await pilot.pause()
+   button.focus();await pilot.press('enter')
+   # On a busy machine the press can reach the controller only after a pause has ended.
+   await ready(lambda:len(started)>count);assert started[count]==action,started[count:]
   async def finish(controller):
    await ready(lambda:not controller._busy and controller._task is None)
   async def confirmed(view,controller,action):
    await press(view,action)
-   await ready(lambda:isinstance(app.screen,ConfirmationDialog) or not controller._busy)
+   await ready(lambda:opened(ConfirmationDialog) or not controller._busy)
    assert isinstance(app.screen,ConfirmationDialog),str(view.query_one('#portrait-performance-status').render())
    evidence['disclosures'].append(app.screen.message)
    app.screen.query_one('#confirm-button',Button).focus();await pilot.press('enter')
    return controller._task
   async def edit():
    app.post_message(NavigateToScreen('ccp'))
-   await ready(lambda:isinstance(app.screen,PersonasScreen))
+   await ready(lambda:opened(PersonasScreen))
    screen=app.screen
    await pilot.pause();await ready(lambda:bool(screen.query('PersonasPreviewPane')))
    await screen._select_character(str(cid),'Radio Journey')
@@ -108,7 +128,7 @@ async def main():
    return screen,controller,view
   await ready(lambda:app._ui_ready and app._initial_screen_pushed)
   personas,controller,view=await edit()
-  await press(view,'regions');await ready(lambda:isinstance(app.screen,PortraitRegionEditor))
+  await press(view,'regions');await ready(lambda:opened(PortraitRegionEditor))
   modal=app.screen
   for role,values in rectangles.items():
    modal.query_one('#portrait-regions-role',Select).value=role;await pilot.pause()
@@ -156,7 +176,7 @@ async def main():
    evidence['fresh_failure_preserved_active']=True
    evidence['failed_retry_preserved_candidate']=True
   before=controller.draft.composition;call_count=len(images.calls)
-  await press(view,'review');await ready(lambda:isinstance(app.screen,PortraitCompositionReview))
+  await press(view,'review');await ready(lambda:opened(PortraitCompositionReview))
   review=app.screen
   for region in ('overview','left_eye','right_eye','mouth'):
    review.query_one('#portrait-pairs-region',Select).value=region;await pilot.pause();await review.wait_for_render()
@@ -207,11 +227,12 @@ async def main():
   except TimeoutError:pass
   assert not controller._busy and observed and audio.synthesized,{'trace':sample_trace[-30:],'streams':len(audio.streams),'syntheses':len(audio.synthesized),'responses':audio.responses,'formats':audio.formats,'status':str(view.query_one('#portrait-performance-status').render())}
   evidence['guarded_sample_pcm_driven']=True
-  app.post_message(NavigateToScreen('chat'));await ready(lambda:isinstance(app.screen,ChatScreen))
+  # Until the Console is mounted, the app drops a loaded portrait and does not load it again.
+  app.post_message(NavigateToScreen('chat'));await ready(lambda:opened(ChatScreen))
   chat=app.screen
   key=ResolvedLocalCharacterKey(db.get_local_authority_id(),cid)
   await _start_character_context_chat(chat,key,db,'Radio Journey',lambda:app.chachanotes_db is db)
-  if not chat.query_one('#console-rail-section-header-character').open:chat.query_one('#console-rail-section-toggle-character',Button).press()
+  await open_rail_section(chat,pilot,'character')
   await ready(lambda:any(widget.current_image is not None and widget._visible() for widget in chat.query(CharacterExpressionAvatar)))
   avatar=chat.query_one(CharacterExpressionAvatar)
   assert chat._active_character_avatar['performance'].revision==saved.revision

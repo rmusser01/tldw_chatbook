@@ -115,7 +115,9 @@ async def test_actual_archive_inspection_survives_navigation(tmp_path, monkeypat
                 app.screen.query_one("#backup-status", Static).render()
             )
             await pilot.click("#backup-open-inspect")
-            for _ in range(100):
+            # The first summary in a process imports about 100 modules on its
+            # worker thread: 2 s at load 36, 7 to 12 s at load 70 to 108.
+            for _ in range(3000):
                 summary = str(
                     app.screen.query_one("#backup-inspection-summary", Static).render()
                 )
@@ -410,6 +412,11 @@ async def test_later_rollback_reviews_native_plan_then_preserves_new_safety_copy
                 await pilot.pause()
                 screen.query_one("#backup-later-start", Button).focus()
                 await pilot.press("enter")
+                # Start runs start_rollback on a worker thread; until it does,
+                # current() is still the preview (a loaded host read it).
+                async with asyncio.timeout(15):
+                    while service.current()["kind"] == "preview_rollback":
+                        await asyncio.sleep(0.02)
                 operation = service.current()["operation_id"]
                 assert service.current()["kind"] == "later_rollback"
                 assert all(
@@ -583,6 +590,15 @@ async def test_replacement_omissions_require_explicit_review_after_untouched_abo
                 while pilot.app.screen._restore_plan is None:
                     await asyncio.sleep(.02)
 
+        async def started_restore():
+            # Start runs service.start_restore on a worker thread, so until it
+            # does, current() is still the previous operation (a loaded host
+            # read the inspection's empty review_issues).
+            async with asyncio.timeout(15):
+                while (service.current() or {}).get("kind") != "restore":
+                    await asyncio.sleep(.02)
+            return service.current()["operation_id"]
+
         app = Harness()
         try:
             async with app.run_test(size=(110, 40)) as pilot:
@@ -609,10 +625,16 @@ async def test_replacement_omissions_require_explicit_review_after_untouched_abo
                 await reviewed(pilot)
                 assert not screen._restore_plan.acknowledged_credential_issues
                 await click(pilot, "#backup-start-restore")
-                state = await asyncio.to_thread(service.wait, service.current()["operation_id"], timeout=30)
+                state = await asyncio.to_thread(service.wait, await started_restore(), timeout=30)
                 assert state["review_issues"] == ("credential_format_unreadable",)
                 screen._refresh_status()
                 await pilot.pause()
+                # The same worker thread then tells the screen which restore it
+                # started. That can come after the restore has already stopped,
+                # and the review shows only once the screen knows.
+                async with asyncio.timeout(10):
+                    while not screen.query(".backup-acknowledge-restore-credential"):
+                        await asyncio.sleep(.02)
                 boxes = list(screen.query(".backup-acknowledge-restore-credential"))
                 assert len(boxes) == 1
                 assert not boxes[0].value
@@ -660,7 +682,7 @@ async def test_replacement_omissions_require_explicit_review_after_untouched_abo
                 await reviewed(pilot)
                 assert screen._restore_plan.acknowledged_credential_issues == ("credential_format_unreadable",)
                 await click(pilot, "#backup-start-restore")
-                state = await asyncio.to_thread(service.wait, service.current()["operation_id"], timeout=40)
+                state = await asyncio.to_thread(service.wait, await started_restore(), timeout=40)
                 assert state["state"] == "succeeded", dict(state)
                 assert state["result"]["restoration_validated"]
                 assert selector.read_bytes() != before
