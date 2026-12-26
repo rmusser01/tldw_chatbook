@@ -40,6 +40,7 @@ CI also runs `Tests/ProductionApp/test_console_radio_portraits.py` for this chan
 - [x] #7 It is measured how long the whole screen test file takes, so the owner can decide whether a CI job should run it
 - [x] #8 The radio portraits test passes, also when dialogs open late and every screen builds its widgets one second late
 - [x] #9 A failure inside the radio portraits script shows its error, not only a time limit
+- [x] #10 In the screen tests changed here, a second Enter on a button that has just refused a press is not lost, and what the app does on a key press or a changed input (the refusal, a new operation, a preview, leaving the screen, a cleared acknowledgement) is checked only once it shows
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -62,7 +63,11 @@ Only tests changed; the product code did not.
 - **Reading the operation too early.** Both Starts in the omissions test, and the Start in the later rollback test, now wait up to 15 s for the new operation before reading it. PR 4078 already had this fix as two commits. They are cherry-picked here unchanged, so either PR can land first without a conflict. The isolated restore test had the same race and now waits within its existing 35 s limit.
 - **Credential review not shown yet (omissions test).** The worker also tells the screen which restore it started, and the credential review appears only after that. When this came later than the end of the restore, the test failed at `assert len(boxes) == 1` with `0 == 1`, also with PR 4078's fix. The test now waits up to 10 s for the review.
 - **Half-written record (isolated restore test).** The test polled `service.status()`, which reads the pending records on disk. The restore writes a record in place, on purpose: an incomplete one blocks the next start. In 1 of 18 runs the poll met an empty record and failed with `JSONDecodeError`. The test now polls `service.current()`, as the screen does, and reads `status()` once at the end. If the start is refused, it fails at once and prints the screen's reason.
-- **Slow first summary (archive inspection test).** The test looked for the archive summary 100 times, 10 ms apart. The first summary in a process imports about 100 modules on its worker thread, which took 2 s at load 36 and 7 to 12 s at load 70 to 108 (ten processes). The test now looks up to 3000 times. The screen cannot lose the summary: it already counts as mounted when that thread starts.
+- **Slow first summary (archive inspection test).** The test looked for the archive summary 100 times, 10 ms apart. The first summary in a process imports about 100 modules on its worker thread, which took 2 s at load 36 and 7 to 12 s at load 70 to 108 (ten processes). The test now looks up to 3000 times. In this test the screen cannot lose the summary: it already counts as mounted when that thread starts.
+
+**Two more gaps in the screen tests, found in review.** Neither has made a normal run fail; both are closed now. They also concern a fifth test, `test_actual_recovery_copy_requires_confirmation_and_displays_tombstone`.
+- **Second Enter ignored (later rollback, and deleting a recovery copy).** Both tests press the same button twice, and the first press must be refused. Textual ignores Enter for 0.2 s after a press. In a small test app the second Enter came 69 to 122 ms after the first and was lost in 12 of 12 tries. Both tests now wait until the button takes Enter again.
+- **Result read right after a key press or a changed input.** The abort and the deletion start straight from the button handler, on the UI thread, so no worker thread can lag behind. But on a busy machine the key press itself can return before the app has acted on it. The tests now wait for the new operation, for the deletion's preview, for the screen to close after Escape (archive inspection test) and for the acknowledgement to be cleared after an input has changed (omissions test). The refused first press had the same problem: "nothing has started" could hold only because the app had not acted yet, and then an app that no longer refuses the press would go unnoticed. Both tests with two presses now wait for the refusal message first.
 
 **Radio portraits test**
 - **Key press on the wrong button.** When a portrait action ends, the app gives the focus back to that action's button after the next refresh. The test had already moved on to Apply, so its Enter started Regenerate again, and the open dialog then blocked the end of the test. The test now lets the screen refresh twice before it focuses a button. Then it waits until an action has started and checks that it is the right one, so a slow or misdirected key press can no longer pass unnoticed.
@@ -76,11 +81,10 @@ The wrong button and the lost portrait come from small bugs in the app, which ar
 - The Console can lose a character's portrait for good when the first load is dropped, fails or is cancelled (`_refresh_avatar_request` in `UI/Console_Modules/character.py`).
 
 **What did not need a change**
-- The abort press. The screen calls `start_recovery` straight from the button handler, on the UI thread (the recorded thread was the main thread), so no worker thread can lag behind the test there.
-- The two other places in the screen test file that read `service.current()` for an operation id. The archive inspection test reads it only after the operation has reported in, and deleting a recovery copy also starts straight from the button handler.
+- The archive inspection test, where it reads `service.current()` for an operation id. It does so only after the operation has reported in.
 - The other tests that press one of these Start buttons. Each waits for the worker to end or for the new operation.
 
-**Evidence** (Mac at load 25 to 108)
+**Evidence** (Mac at load 25 to 108; the runs of the screen test file, also those with the app broken on purpose, are from before the two gaps found in review were closed)
 
 | Check | Before | After |
 | --- | --- | --- |
@@ -99,7 +103,7 @@ For the last three rows, "before" is the test with its other problems already re
 
 With the product broken on purpose in nine ways (for example: the restore never starts, starts as another kind, or ends without validation; the review or the summary never shows), the tests failed each time.
 
-**Whole screen test file:** 25 tests in 94 to 111 s at load 25 to 40, using 50 to 54 s of CPU time, and in 151 s at load 70. A `dev` PR runs it when it changes this test file or, in some cases, a test helper it imports, but not when it changes the Backup screen or the recovery code. No nightly runs it at the moment: Nightly Deep would, but it is switched off (last run 2026-09-27). The comprehensive workflow `test.yml` (releases and manual runs) runs all of `Tests/UI`, this file included, and stops a shard at its first failure.
+**Whole screen test file:** 25 tests in 94 to 111 s at load 25 to 40, using 50 to 54 s of CPU time, and in 151 to 205 s at load 55 to 70. A `dev` PR runs it when it changes this test file or, in some cases, a test helper it imports, but not when it changes the Backup screen or the recovery code. No nightly runs it at the moment: Nightly Deep would, but it is switched off (last run 2026-09-27). The comprehensive workflow `test.yml` (releases and manual runs) runs all of `Tests/UI`, this file included, and stops a shard at its first failure.
 
-**Still unreliable, not changed here:** `test_later_credential_omissions_remain_visible_during_keyboard_review` in the same file can read a position before Textual has scrolled. PR 4078 fixes that one.
+**Still unreliable, not changed here:** `test_later_credential_omissions_remain_visible_during_keyboard_review` in the same file can read a position before Textual has scrolled. PR 4078 fixes that one. The author of PR 4078 also saw the later rollback test fail once at a load above 100, probably inside its 40 s wait for the rollback (the output was not kept). Ten repeats here at load 38 to 108 did not show it, so that limit is unchanged.
 <!-- SECTION:NOTES:END -->

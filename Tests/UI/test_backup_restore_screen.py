@@ -104,6 +104,10 @@ async def test_actual_archive_inspection_survives_navigation(tmp_path, monkeypat
             assert entered.is_set()
             operation = service.current()["operation_id"]
             await pilot.press("escape")
+            # On a busy machine press() can return before the app has acted.
+            async with asyncio.timeout(5):
+                while isinstance(app.screen, BackupRestoreScreen):
+                    await asyncio.sleep(0.01)
             assert not isinstance(app.screen, BackupRestoreScreen)
             assert service.status(operation)["state"] == "running"
             release.set()
@@ -247,15 +251,36 @@ async def test_actual_recovery_copy_requires_confirmation_and_displays_tombstone
                         await asyncio.sleep(0.01)
                 app.screen.query_one(".backup-review-delete", Button).focus()
                 await pilot.press("enter")
+                # On a busy machine press() can return before the app has acted.
+                async with asyncio.timeout(10):
+                    while operation not in str(
+                        app.screen.query_one("#backup-delete-preview", Static).render()
+                    ):
+                        await asyncio.sleep(0.01)
                 assert operation in str(
                     app.screen.query_one("#backup-delete-preview", Static).render()
                 )
                 app.screen.query_one("#backup-delete-copy", Button).focus()
                 await pilot.press("enter")
+                # Without the refusal on screen, the assert would prove nothing.
+                async with asyncio.timeout(10):
+                    while "acknowledge the deletion consequence" not in str(
+                        app.screen.query_one("#backup-message", Static).render()
+                    ):
+                        await asyncio.sleep(0.01)
                 assert service.current() is None
                 app.screen.query_one("#backup-delete-confirm", Checkbox).value = True
                 await pilot.pause()
+                # Textual ignores Enter while the refused press still shows (0.2 s).
+                async with asyncio.timeout(5):
+                    while app.screen.query_one(
+                        "#backup-delete-copy", Button
+                    ).has_class("-active"):
+                        await asyncio.sleep(0.01)
                 await pilot.press("enter")
+                async with asyncio.timeout(10):
+                    while service.current() is None:
+                        await asyncio.sleep(0.01)
                 current = service.current()
                 assert current is not None
                 terminal = await asyncio.to_thread(
@@ -404,12 +429,25 @@ async def test_later_rollback_reviews_native_plan_then_preserves_new_safety_copy
                 assert screen.query_one("#backup-copy-password", Input).value == ""
                 screen.query_one("#backup-later-start", Button).focus()
                 await pilot.press("enter")
+                # On a busy machine press() can return before the app has acted,
+                # so wait for the refusal; else the assert would prove nothing.
+                async with asyncio.timeout(10):
+                    while "Confirm the reviewed consequences" not in str(
+                        screen.query_one("#backup-message", Static).render()
+                    ):
+                        await asyncio.sleep(0.02)
                 assert service.current()["kind"] == "preview_rollback"
                 screen.query_one("#backup-copy-password", Input).value = "original"
                 screen.query_one("#backup-safety-password", Input).value = "new safety"
                 screen.query_one("#backup-safety-confirm", Input).value = "new safety"
                 screen.query_one("#backup-later-confirm", Checkbox).value = True
                 await pilot.pause()
+                # Textual ignores Enter while the refused press still shows (0.2 s).
+                async with asyncio.timeout(5):
+                    while screen.query_one("#backup-later-start", Button).has_class(
+                        "-active"
+                    ):
+                        await asyncio.sleep(0.02)
                 screen.query_one("#backup-later-start", Button).focus()
                 await pilot.press("enter")
                 # Start runs start_rollback on a worker thread; until it does,
@@ -644,6 +682,10 @@ async def test_replacement_omissions_require_explicit_review_after_untouched_abo
                     while not list(screen.query(".backup-recover-abort")):
                         await asyncio.sleep(.02)
                 await click(pilot, ".backup-recover-abort")
+                # On a busy machine click() can return before the app has acted.
+                async with asyncio.timeout(10):
+                    while service.current()["kind"] == "restore":
+                        await asyncio.sleep(.02)
                 state = await asyncio.to_thread(service.wait, service.current()["operation_id"], timeout=15)
                 assert state["result"]["aborted"]
                 assert selector.read_bytes() == before
@@ -667,6 +709,10 @@ async def test_replacement_omissions_require_explicit_review_after_untouched_abo
                         field = screen.query_one("#" + identifier, Input)
                         field.value += "-changed"
                     await pilot.pause()
+                    # On a busy machine that can end before the app has acted.
+                    async with asyncio.timeout(10):
+                        while boxes[0].value:
+                            await asyncio.sleep(.02)
                     # A late result from the original operation cannot restore
                     # unchecked evidence after the user changed its inputs.
                     await screen._show_restore_credential_review(failed_operation, codes)
