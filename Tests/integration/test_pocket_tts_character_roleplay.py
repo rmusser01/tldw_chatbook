@@ -738,6 +738,9 @@ async def complete_quick_setup(
 
 async def import_character_and_start_chat(app, character_png: Path) -> None:
     context = _journey()
+    # Let the app handle the finished setup first. A request posted straight to
+    # it can overtake that, and Home would then replace Roleplay.
+    await context.pilot.pause()
     app.post_message(NavigateToScreen("personas"))
     personas = await _wait_for(
         app,
@@ -881,10 +884,14 @@ async def enable_speak_replies_and_confirm(app) -> None:
     assert toggle.disabled is False
     toggle.action_toggle_switch()
 
+    # The dialog is on the screen stack a moment before its buttons are built.
     modal = await _wait_for(
         app,
         lambda: (
-            app.screen if type(app.screen).__name__ == "AutoSpeakConsentModal" else None
+            app.screen
+            if type(app.screen).__name__ == "AutoSpeakConsentModal"
+            and app.screen.query("#console-auto-speak-consent-confirm")
+            else None
         ),
     )
     destination = str(
