@@ -1,6 +1,7 @@
 """Local recovery value contracts and fixed materialization bounds (ADR-126)."""
 
 import sqlite3
+from contextlib import contextmanager
 from dataclasses import dataclass, field, fields, is_dataclass
 from pathlib import Path
 from threading import Event
@@ -192,11 +193,12 @@ class _TraceReadBudget:
     decoded tree or second serializer is used to decide admission.
     """
 
-    __slots__ = ("__weakref__", "_parent", "_remaining")
+    __slots__ = ("__weakref__", "_paid", "_parent", "_remaining")
 
     def __init__(self):
         self._remaining = 16 * 1024 * 1024
         self._parent = None
+        self._paid = {}
 
     def require_capacity(self, amount: int) -> None:
         """Check every applicable bound without consuming either allowance."""
@@ -215,6 +217,27 @@ class _TraceReadBudget:
         if self._parent is not None:
             self._parent._remaining -= amount
         self._remaining -= amount
+
+    @contextmanager
+    def reusing(self, work: object):
+        """Run repeatable work inside the largest price it has already paid.
+
+        Use it only where the earlier run's memory is free again, or where one
+        run's price also covers the earlier result while both are held.
+        """
+        self.require_capacity(0)
+        budgets = [row for row in (self, self._parent) if row is not None]
+        paid = self._paid.get(work, 0)
+        for budget in budgets:
+            budget._remaining += paid
+        start = self._remaining
+        try:
+            yield
+        finally:
+            used = start - self._remaining
+            self._paid[work] = max(paid, used)
+            for budget in budgets:
+                budget._remaining -= max(0, paid - used)
 
     def container(self, count: int = 0) -> None:
         self.reserve(64 + 32 * count)

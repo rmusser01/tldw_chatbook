@@ -123,18 +123,15 @@ def _price_serialization(value, budget):
 
 def _price_paths(values, budget, *, copies=1):
     if budget is not None:
-        from .mobile_preview_budget import path_cost
+        from .mobile_preview_budget import parents_cost, path_cost
 
         budget.container(len(values))
         for value in values:
-            if isinstance(value, Path):
-                budget.reserve(path_cost(value, copies=copies * (len(value.parts) + 1)))
-            else:
-                # Parsing, resolving and parent tuples are bounded by the actual
-                # input's component count, including non-ASCII display strings.
-                budget.reserve(
-                    copies * (value.count("/") + 2) * (256 + 16 * len(value))
-                )
+            # A string's own text is priced before the native parse allocates it.
+            text = (
+                path_cost(value) if isinstance(value, Path) else 512 + 16 * len(value)
+            )
+            budget.reserve(copies * (text + parents_cost(value)))
 
 
 def _close_registration(fd, custody):

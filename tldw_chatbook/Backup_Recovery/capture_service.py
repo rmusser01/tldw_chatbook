@@ -115,7 +115,7 @@ def _capture_names(
     cancel=None,
 ):
     """Reuse existing physical scopes; register only disjoint new local roots."""
-    from .mobile_preview_budget import path_cost, read_options
+    from .mobile_preview_budget import parents_cost, path_cost, read_options
     from .storage_admission import (
         _config_capture_bindings,
         _config_capture_item,
@@ -140,7 +140,7 @@ def _capture_names(
             for item in inventory.items:
                 if item.path is not None:
                     _read_budget.reserve(
-                        path_cost(item.path, copies=8 * (len(item.path.parts) + 1))
+                        8 * (path_cost(item.path) + parents_cost(item.path))
                     )
     if cancel is not None:
         from .archive_reader import _check
@@ -222,6 +222,7 @@ def _capture_names(
     )
     if _read_budget is not None:
         _read_budget.container(3 * len(roots))
+    priced = set()
     for root in sorted(roots, key=lambda path: (len(path.parts), str(path))):
         if _read_budget is not None:
             _read_budget.reserve(1024 + path_cost(root, copies=3))
@@ -239,8 +240,11 @@ def _capture_names(
         narrower = False
         for name, entry in registry.items():
             if _read_budget is not None:
-                # One native parse/strict-resolve/parent pipeline per current row.
-                _price_paths(entry["roots"], _read_budget)
+                # Every captured path resolves each registered root again, but
+                # drops it before the next one: price each root's walk once.
+                fresh = [raw for raw in entry["roots"] if raw not in priced]
+                _price_paths(fresh, _read_budget)
+                priced.update(fresh)
             for raw in entry["roots"]:
                 lexical = Path(raw)
                 if lexical in omitted:

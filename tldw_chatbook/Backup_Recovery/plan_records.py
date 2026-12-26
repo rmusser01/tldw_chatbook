@@ -89,7 +89,9 @@ def _load_plan(journal, rows):
     if len(encoded) > _LIMIT:
         raise ValueError("recovery_plan_limit")
     if scope is not None:
-        scope.read_budget.json(encoded)
+        # The trees compared below are dropped; the plan has its own price.
+        with scope.read_budget.reusing("decoded-json"):
+            scope.read_budget.json(encoded)
         scope.read_budget.reserve(16384 + 32 * len(encoded))
     plan = _PLAN.validate_json(encoded, strict=True)
     if (

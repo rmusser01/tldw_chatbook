@@ -1,7 +1,7 @@
 ---
 id: TASK-48534
 title: Keep a mobile rollback inside its read allowance for long folder paths
-status: To Do
+status: In Progress
 assignee: []
 created_date: 2026-12-24 19:00
 updated_date: 2026-12-24 19:00
@@ -33,4 +33,15 @@ From a folder about 20 characters shorter the allowance is enough. The default p
 - [ ] #1 The geometry test passes from the default pytest folder on macOS
 - [ ] #2 The price of a captured path no longer grows with the number of registered folders, or the reason to keep it is written down
 - [ ] #3 A user whose rollback still meets the limit gets a message that names the cause
+- [ ] #4 A profile at a folder path of about 220 characters can be rolled back, and the mobile start-up check accepts it afterwards
+- [ ] #5 An oversized path or path list is still refused
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Reproduce on current dev with a long pytest folder; record which line spends each allowance.
+2. Compare the charges with the memory Python really uses for the same path work.
+3. Price a parent walk by what the parents hold, and charge repeated, already dropped work once.
+4. Prove it with a failing test first, then the full mobile tests at long paths.
+<!-- SECTION:PLAN:END -->

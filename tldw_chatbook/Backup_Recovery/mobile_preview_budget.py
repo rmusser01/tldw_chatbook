@@ -11,6 +11,7 @@ import sys
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
+from itertools import accumulate
 
 _completion_scope = ContextVar("mobile_completion_accounting", default=None)
 _uncertain_completion_scopes = set()
@@ -304,6 +305,22 @@ def path_cost(path, *, copies=1):
     # Path.parts is already retained by the native pathlib object. Do not first
     # stringify it to discover the cost of allocating that string.
     return copies * (256 + 16 * sum(len(part) + 1 for part in path.parts))
+
+
+def parents_cost(path):
+    """Price one parse, resolve or parent walk beyond the path's own text.
+
+    A parent holds its own prefix and part list, never another whole path. A
+    string is priced from its separators, before anything parses it.
+    """
+    widths = (
+        (index for index, char in enumerate(path) if char == "/")
+        if isinstance(path, str)
+        else accumulate(len(part) + 1 for part in path.parts)
+    )
+    return 1024 + sum(
+        512 + 8 * level + 4 * width for level, width in enumerate(widths, 1)
+    )
 
 
 def connection_budget(connection):
