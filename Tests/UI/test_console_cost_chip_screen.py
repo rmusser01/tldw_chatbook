@@ -1194,9 +1194,17 @@ async def test_idle_draft_edit_burst_coalesces_one_cost_refresh(monkeypatch, rec
 
         def summary_or_handover():
             painted = calls[("summary", "timer")]
+            # Cleared for this synchronous call, so a replay owed for another
+            # reason does not count as this call's handover.
+            owed = getattr(
+                console, "_console_control_bar_replay_whole_sync", False
+            )
+            console._console_control_bar_replay_whole_sync = False
             sync_summary()
+            handed = console._console_control_bar_replay_whole_sync
+            console._console_control_bar_replay_whole_sync = owed or handed
             if calls[("summary", "timer")] == painted:
-                handed_over.append(console._console_control_bar_replay_whole_sync)
+                handed_over.append(handed)
 
         monkeypatch.setattr(draft_owner, "sync_settings_summary", summary_or_handover)
         callbacks = {
