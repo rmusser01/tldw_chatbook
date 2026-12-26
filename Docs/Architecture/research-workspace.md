@@ -198,7 +198,9 @@ It restores notes and artifacts through Notes and Chatbooks and associates
 them with the imported workspace. Importing the same bundle again recovers
 the same workspace and entry records. It keeps entries edited since, relinks an
 artifact that an interrupted import left unlinked, and does not restore a note
-that was deleted since.
+that was deleted or unlinked since. The bundle manifest names each artifact's
+kind; an entry without one is read as a report. Export and import share one set of
+size limits, so export refuses what import could not read.
 
 Research Help is available from the header and the global F1 binding. Its
 status view reads the selected workspace's intake and Copy receipts and the
@@ -214,8 +216,10 @@ version-checked deletion, or workspace bundles are unavailable.
 The workspace Actions menu opens Copy for the selected Local or Server
 workspace. The preview freezes the source, destination, owner revisions,
 treatments, size estimate, and conflict choices. A repeat Server-to-Local Copy
-can find the previous destination in its qualified receipt and refresh the
-current version through its canonical owner. Replacing an eligible Local
+finds every previous destination of an item in the qualified receipts and
+refreshes the current version through its canonical owner. An item that an earlier
+transfer saved but never finished is taken over instead of created again, unless
+it was edited since; then it is a conflict like any other. Replacing an eligible Local
 artifact requires a second confirmation. The owner checks that version before
 writing. Copy currently has canonical transfer adapters for text artifacts in
 both directions and Server notes into Local Notes. The preview reports other
@@ -225,7 +229,10 @@ appears in Studio history and Workspace output search with its Copy provenance.
 
 WorkspaceDB records each item checkpoint and the Server migration receipt.
 Stopping finishes the current checkpoint so a later attempt can recover
-acknowledged owners. Copy history can reopen completed and terminal receipts
+acknowledged owners. A verified item is final: a later attempt does not read its
+destination again, and only repeats a missing Server acknowledgement. The manifest
+also stores short item titles for display. They are outside the manifest hash and
+are never sent to a Server. Copy history can reopen completed and terminal receipts
 alongside retryable operations. Local Export uses the same outbound policy and writes
 reviewed text plus a Markdown manifest into a ZIP at the chosen path. Copy and
 export omit device-only content. Reference and metadata entries contribute no
@@ -237,6 +244,8 @@ links, active access editing and revocation, and recipient preview, verification
 import, and clone. A private receipt retains the clone key and canonical Server
 operation ID for the selected account. The dialog reads status from the owner
 after reopening, including for an operation admitted before a share was revoked.
+The Server replays a repeated key, so the key is replaced only when its operation
+is terminal and the user confirms a new clone.
 Copy to Server and Share opens the separate Share dialog after
 the Server migration is finalized and Copy reports completion.
 

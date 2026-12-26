@@ -254,15 +254,70 @@ the Server confirms cancellation, start a new generation from **More outputs…*
 
 Open the workspace **Actions** menu and choose **Copy to Server**, **Copy to
 Server and Share**, or **Copy to Local**. Copy can transfer supported text
-artifacts in both directions and Server notes into Local Notes. If an item is
-blocked, choose **Omit from this Copy**, then select **Review Copy choices** to
-see the updated preview before confirming.
+artifacts in both directions and Server notes into Local Notes.
 
-If this app version cannot read a saved Server output, Copy stops and says how
-many it would leave out. Reviewing and confirming the same Copy again retries the
-items that failed. It never overwrites an item you have edited at the destination.
+The preview lists every item by title and counts what will be copied, what is
+unsupported and what is left out. Nothing is left out until you say so. Select
+**Omit all unsupported items** to leave out everything Copy cannot transfer, or
+choose **Omit from this Copy** on single items and select **Review Copy
+choices**. Either way you see the updated preview before you can confirm. If this
+app version cannot read a saved Server output, Copy stops and says how many it
+would leave out.
+
+A Copy that stopped part way stays under **Actions → Copy receipts**. Open it
+and select **Resume Copy** to finish the items that are left. Reviewing and
+confirming the same Copy again also retries the items that failed. Neither makes
+a second copy of an item that already reached the destination, and neither
+overwrites or waits for an item you have edited there. If another window is still
+running the Copy, wait two minutes and resume it.
 
 **Copy to Server and Share** opens Sharing after the Server finalizes the Copy.
+
+### Export and import a bundle
+
+On a Local workspace, **Actions → Export bundle** writes its notes and its
+summaries, reports and source comparisons to a `.zip` file, with a readable list
+of what is included, left out and unsupported. Device-only items stay out. A
+bundle holds up to 1,023 notes and artifacts and 32 MiB of text. Export says so if
+the workspace is larger.
+
+**Actions → Import workspace bundle…** reads such a file into a new Local
+workspace. If the import pauses, open the same bundle again to finish it; the
+workspace already lists what was saved. Importing a bundle again never makes a
+second workspace. It adds missing entries to the existing one, keeps the name that
+workspace has, and leaves entries you changed or removed as they are. A message
+tells you when this happened.
+
+**Actions → Export BibTeX…** saves a `.bib` bibliography of the workspace's
+sources. Device-only sources are left out. Entries without an author or year are
+marked as incomplete. A web address that contains a query, a fragment or a login
+is left out because it may hold a private token.
+
+### Share a Server workspace
+
+On a Server workspace, open **Actions → Share**. Every change asks for
+confirmation first. The list at the top switches between four pages:
+
+- **Workspace access** gives a team or an organization access, by its ID. Choose
+  what they may do and whether they may clone the workspace. **Refresh active
+  shares** lists the current shares, so you can change or revoke one.
+- **Share links** creates a link with an optional password, expiry and use limit.
+  Copy the link when it appears, because it is shown only once. **Refresh active
+  links** lists the links you can revoke.
+- **Shared with me** lists workspaces others shared with this account. Preview
+  one, or select **Review clone** to make your own copy on the Server. **Check
+  clone status** shows its progress and, if it failed, the Server's reason and
+  whether another try may work.
+- **Import a link** takes a link or token from this Server. Preview it, verify its
+  password if it has one, then import it to gain access.
+
+Selecting **Review clone** again never starts a second clone while the first one
+is unfinished or its result is unknown. Once a clone has finished or failed, it
+asks whether you want a separate new one.
+
+If a change went through but the list could not be refreshed, the message says
+both. If the Server did not confirm a change, refresh the list before you repeat
+it.
 
 ## Portable outputs
 
