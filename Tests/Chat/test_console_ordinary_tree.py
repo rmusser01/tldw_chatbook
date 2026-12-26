@@ -3033,6 +3033,7 @@ async def test_rag_only_no_index_native_library_provider_binds_and_guards_mutati
     )
     from tldw_chatbook.Chat.console_ordinary_tree import _capture_library_maximum
     from tldw_chatbook.Chat.console_runtime import _NativeLibraryProviderFactory
+    from tldw_chatbook.Library.local_library_tool_service import LocalLibraryToolService
 
     app = SimpleNamespace(library_rag_search_service=None)
     runtime = SimpleNamespace(_app=app)
@@ -3074,8 +3075,16 @@ async def test_rag_only_no_index_native_library_provider_binds_and_guards_mutati
         tree.check_library_call(provider, RAG_TOOL_NAME)
 
     # A provider with a live service must still fail closed on a non-opaque tree.
-    with pytest.raises(RuntimeError, match="ordinary Library source outside bounded maximum"):
+    with pytest.raises(RuntimeError, match="ordinary Library RAG backend changed"):
         tree.bind_library_provider(LibraryRagToolProvider(object()), (RAG_TOOL_NAME,))
+
+    # So must any other provider type, even one wrapping a genuine Library service.
+    impostor = SimpleNamespace(_service=object.__new__(LocalLibraryToolService))
+    for other in (object(), impostor):
+        with pytest.raises(
+            RuntimeError, match="ordinary Library source outside bounded maximum"
+        ):
+            tree.bind_library_provider(other, (RAG_TOOL_NAME,))
 
 
 @pytest.mark.parametrize(
