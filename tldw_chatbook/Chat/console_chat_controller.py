@@ -10596,7 +10596,7 @@ class ConsoleChatController:
                 candidates,
                 hook_read=_hook_read,
                 agent_eligible=self._agent_dispatch_is_eligible(
-                    session, prefill=selected_prefill[0]
+                    session, prefill=selected_prefill[0], configuration=configuration
                 ),
             )
         except CapacityRefused as refused:
@@ -20861,11 +20861,12 @@ class ConsoleChatController:
         *,
         prefill: str | None,
         turn_context: ConsoleTurnExecutionContext | None = None,
+        configuration: ConsoleTurnConfigurationSnapshot | None = None,
     ) -> bool:
         """Use the frozen route for admission and dispatch, live slots for previews."""
         if session is None or session.assistant_kind == "character":
             return False
-        tools = turn_context.tool_configuration if turn_context else {}
+        tools = getattr(turn_context or configuration, "tool_configuration", {})
         enabled = tools.get("agent_runtime_enabled", self._agent_runtime_enabled)
         if not enabled or self._agent_bridge is None:
             return False
@@ -20873,8 +20874,7 @@ class ConsoleChatController:
             return True
         if turn_context is not None:
             return turn_context.reasoning_prefill is not None
-        state = self.store.reasoning_prefill_state(session.id)
-        return state.preview_snapshot() is not None
+        return self.store.reasoning_prefill_state(session.id).preview_snapshot() is not None
 
     def _remember_project_instruction_delivery(
         self, session_id: str, snapshot: InstructionSnapshot

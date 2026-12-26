@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+import threading
 from dataclasses import fields, replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ import pytest
 from tldw_chatbook.Agents.agent_models import RUN_DONE, RunBudget, RunOutcome
 from tldw_chatbook.Agents.mcp_tool_provider import MCPToolProvider
 from tldw_chatbook.Chat.attachment_core import PendingAttachment
+from tldw_chatbook.Chat.console_agent_bridge import ConsoleAgentBridge
 from tldw_chatbook.Chat.console_chat_controller import (
     ConsoleChatController,
     _capture_project_root_identity,
@@ -46,6 +48,7 @@ from tldw_chatbook.Chat.console_project_instructions import (
     ProjectInstructionControlState,
     fingerprint_canonical_locator,
 )
+from tldw_chatbook.Chat.console_received_dispatch import admit_received_attachments
 from tldw_chatbook.Chat.console_roleplay_identity import ConsolePresentationContext
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime, ensure_console_runtime
 from tldw_chatbook.Chat.console_scratch_space import (
@@ -61,12 +64,17 @@ from tldw_chatbook.Chat.console_turn_context import (
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparation
 from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparationState
 from tldw_chatbook.UI.Console_Modules.session import ConsoleSessionController
-from tldw_chatbook.Workspaces import SkippedReviewRoot
+from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
+from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService, SkippedReviewRoot
+from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewConsentService
 from tldw_chatbook.Chat.message_metadata import MessageMetadata
+from Tests.agent_runs_owner import owned_agent_runs_db
+from Tests.Chat.test_console_reference_custody import (
+    reference_host as reference_host,  # noqa: PLC0414 - expose pytest fixture
+)
 from Tests.Chat.console_controller_factory import (
     bind_app,
     bind_runtime_app,
-    bound_app,
     update_app,
 )
 
@@ -107,6 +115,32 @@ def test_exchange_capture_authority_can_only_narrow_after_handoff(
     assert signals.exchange_capture_enabled is expected
 
 
+@pytest.fixture
+async def agent_host(reference_host):
+    """A runtime with its stock agent bridge, registry and persisted store.
+
+    ``test_console_ordinary_tree.ordinary_host``'s setup; importing it here
+    would be circular (that module's imports take ``ConsoleChatStore`` from
+    this one).
+    """
+    h = reference_host
+    database = owned_agent_runs_db(h.tmp_path / "agent-runs.sqlite", client_id="turn")
+    h.bridge = ConsoleAgentBridge(
+        agent_runs_db=database,
+        store=h.store,
+        provider_gateway=h.gateway,
+        runtime_capacity=h.runtime.execution_capacity,
+        get_hooks_v2=h.runtime.get_hooks_v2,
+    )
+    h.runtime.set_agent_bridge(h.bridge)
+    h.controller.update_agent_runtime(enabled=True, bridge=h.bridge)
+    h.controller._confirm_project_instruction_dispatch = lambda _notice: "proceed"
+    try:
+        yield h
+    finally:
+        database.close()
+
+
 class _PausedGateway:
     def __init__(self) -> None:
         self.resolve_started = asyncio.Event()
@@ -140,7 +174,10 @@ class _PausedGateway:
 
 
 class _CustodyController:
-    def __init__(self, *, fail_before_acceptance: bool = False) -> None:
+    def __init__(
+        self, store: ConsoleChatStore, *, fail_before_acceptance: bool = False
+    ) -> None:
+        self.store = store
         self.fail_before_acceptance = fail_before_acceptance
         # This custody double has no prompt chain for the request to update.
         self.prompt_queue_coordinator = SimpleNamespace(
@@ -152,8 +189,22 @@ class _CustodyController:
         assert session_id
         return await initial_turn()
 
-    async def submit_draft(self, draft, **kwargs):
+    def _admit(self, draft, kwargs) -> None:
+        """Move the receipt's attachments, as the stock physical admission does.
+
+        11d71e5db5 (TASK-39147): accept keeps only their ids; the controller
+        transfers them behind its own admission.
+        """
+        offered = kwargs.get("accepted_attachments")
+        transferred = admit_received_attachments(self, kwargs["session_id"])
+        if transferred is not None:
+            # The runtime offered these very objects before admission moved them.
+            assert [id(item) for item in offered] == [id(item) for item in transferred]
+            kwargs["accepted_attachments"] = transferred
         self.calls.append({"draft": draft, **kwargs})
+
+    async def submit_draft(self, draft, **kwargs):
+        self._admit(draft, kwargs)
         if self.fail_before_acceptance:
             raise RuntimeError("pre-durable failure")
         kwargs["custody_acceptance_hook"]()
@@ -164,7 +215,7 @@ class _EvidenceCustodyController(_CustodyController):
     """Minimal controller double that exercises the runtime-owned lease."""
 
     async def submit_draft(self, draft, **kwargs):
-        self.calls.append({"draft": draft, **kwargs})
+        self._admit(draft, kwargs)
         if self.fail_before_acceptance:
             raise RuntimeError("pre-durable failure")
         launch = kwargs["staged_evidence_launch"]
@@ -175,15 +226,29 @@ class _EvidenceCustodyController(_CustodyController):
 
 
 class _DurablyAcceptedBlockingController(_CustodyController):
-    def __init__(self) -> None:
-        super().__init__()
+    def __init__(self, store: ConsoleChatStore) -> None:
+        super().__init__(store)
         self.accepted = asyncio.Event()
 
     async def submit_draft(self, draft, **kwargs):
-        self.calls.append({"draft": draft, **kwargs})
+        self._admit(draft, kwargs)
         kwargs["custody_acceptance_hook"]()
         self.accepted.set()
         await asyncio.Event().wait()
+
+
+async def _reached(event: asyncio.Event, runtime: ConsoleRuntime, turn_id: str) -> None:
+    """Wait for ``event``, or raise what ended the turn that should set it.
+
+    A bare ``event.wait()`` hid a turn that failed first behind a 300 s timeout.
+    """
+    turn = runtime._turn_custody[turn_id].task
+    waiter = asyncio.create_task(event.wait())
+    await asyncio.wait({waiter, turn}, return_when=asyncio.FIRST_COMPLETED)
+    if not event.is_set():
+        waiter.cancel()
+        await turn
+        pytest.fail("The turn ended before reaching the awaited step.")
 
 
 def _custody_configuration(session_id: str) -> ConsoleTurnConfigurationSnapshot:
@@ -256,7 +321,7 @@ async def test_runtime_custody_transfers_exact_attachments_and_frozen_inputs():
         source="rag", title="Frozen evidence", payload={"ids": [1]}
     )
     configuration = _custody_configuration(session.id)
-    controller = _CustodyController()
+    controller = _CustodyController(store)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
@@ -274,8 +339,14 @@ async def test_runtime_custody_transfers_exact_attachments_and_frozen_inputs():
 
     turn_id = runtime.accept_turn(request)
 
-    assert store.pending_attachments(session.id) == []
+    # 11d71e5db5 (TASK-39147): accept retains the ids; the turn's physical
+    # admission moves the attachments themselves.
+    pending = store.pending_attachments(session.id)
+    assert pending == [first, second]
+    assert pending[0] is first and pending[1] is second
+    assert not runtime._turn_custody[turn_id].inputs.attachments_transferred
     await runtime.wait_for_turn(turn_id)
+    assert store.pending_attachments(session.id) == []
     call = controller.calls[0]
     assert call["configuration"] == replace(
         configuration,
@@ -428,11 +499,40 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
         lambda: SimpleNamespace(rag_config=SimpleNamespace(search=search_settings)),
     )
 
-    roots = [str(tmp_path / "approved")]
-    aliases = ["approved-folder"]
-    skipped = [
-        SkippedReviewRoot(alias="pending-folder", reason="Preparing change history")
-    ]
+    # 11d71e5db5 (TASK-39147): a capture reads folders only from the stock
+    # consent service; any other service is left for the turn's admission
+    # (test_console_ordinary_tree's custom-reader case pins that).
+    monkeypatch.setenv("TLDW_CHANGE_REVIEW_ENABLED", "true")
+    reviews = LocalWorkspaceRegistryService(WorkspaceDB(tmp_path / "workspaces.db"))
+    release_pending = threading.Event()
+
+    def initialize(root):
+        if Path(root).name == "pending":
+            release_pending.wait(30)
+
+    consent = ChangeReviewConsentService(reviews, initialize_root=initialize)
+
+    def bind_folder(workspace_id, name):
+        (tmp_path / name).mkdir()
+        return reviews.add_folder_binding(workspace_id, tmp_path / name)
+
+    def ready_roots(workspace_id):
+        return set(consent.admit_turn(workspace_id).ready_roots)
+
+    async def until_ready(workspace_id, *bindings):
+        expected = {binding.locator for binding in bindings}
+        async with asyncio.timeout(20):
+            while ready_roots(workspace_id) != expected:  # noqa: ASYNC110 - no event to await
+                await asyncio.sleep(0.01)
+
+    for workspace_id in ("workspace-a", "workspace-b"):
+        reviews.create_workspace(workspace_id=workspace_id, name=workspace_id)
+        reviews.set_change_review_enabled(workspace_id, True)
+    approved = bind_folder("workspace-a", "approved")
+    pending = bind_folder("workspace-a", "pending")
+    foreign = bind_folder("workspace-b", "foreign")
+    await until_ready("workspace-a", approved)
+    await until_ready("workspace-b", foreign)
     rules = [
         {
             "rule_kind": "mcp_tool",
@@ -452,18 +552,12 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
         lookups.append(("persona", persona_id))
         return {"policy_rules": rules}
 
-    def admit(workspace_id):
-        lookups.append(("review", workspace_id))
-        return SimpleNamespace(
-            ready_roots=roots, ready_aliases=aliases, skipped_roots=skipped
-        )
-
     app = SimpleNamespace(
         app_config={"console": {"native_tool_calls": "false"}},
         console_prompt_history_factory=lambda: SimpleNamespace(),
         workspace_registry_service=SimpleNamespace(get_workspace=workspace),
         local_character_persona_service=SimpleNamespace(get_persona_profile=persona),
-        change_review_consent_service=SimpleNamespace(admit_turn=admit),
+        change_review_consent_service=consent,
     )
     runtime = ConsoleRuntime(app)
     store = ConsoleChatStore()
@@ -530,20 +624,22 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
         expected_top_k = search_settings.default_top_k
         search_settings.default_top_k = 2
         app.app_config["console"]["native_tool_calls"] = True
-        roots.append(str(tmp_path / "later"))
-        aliases.append("later-folder")
-        skipped.clear()
+        later = bind_folder("workspace-a", "later")
+        release_pending.set()
+        await until_ready("workspace-a", approved, pending, later)
         rules[0]["require_confirmation"] = False
         defaults.tool_policy_profile_id = "later-profile"
         store.switch_session(owner.id)
         assert configuration.session_id == owner.id
-        assert configuration.workspace_roots == (str(tmp_path / "approved"),)
-        assert configuration.change_review_root_aliases == ("approved-folder",)
+        # Only the owner's approved folder: not workspace-b's ready one, and
+        # not the two that became ready after the capture. Nothing is left
+        # pending, so the turn's admission does not read the folders again.
+        assert configuration.workspace_roots == (approved.locator,)
+        assert configuration.change_review_root_aliases == (approved.binding_id,)
         assert configuration.change_review_skipped_roots == (
-            SkippedReviewRoot(
-                alias="pending-folder", reason="Preparing change history"
-            ),
+            SkippedReviewRoot(pending.binding_id, consent._PREPARING_REASON),
         )
+        assert configuration.change_review_capture_pending is False
         assert configuration.tool_policy_profile_id == expected_profile
         assert configuration.rag_defaults["top_k"] == expected_top_k
         assert configuration.tool_configuration["native_tool_calls_enabled"] is False
@@ -556,7 +652,6 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
         )
         assert ("workspace", "workspace-a") in lookups
         assert ("persona", "persona-a") in lookups
-        assert ("review", "workspace-a") in lookups
         assert not any(value == "workspace-b" for _, value in lookups)
 
         # Exercise the actual automatic retrieval request from this queued /
@@ -602,7 +697,10 @@ async def test_runtime_created_controller_captures_owning_workspace_policy(
         assert controller._frozen_rag_top_k(context) == expected_top_k
         assert requests[0][3]["top_k"] == expected_top_k
     finally:
+        release_pending.set()
         await runtime.dispose()
+        await asyncio.to_thread(consent.shutdown, timeout=10)
+        reviews.db.close()
 
 
 def test_project_instruction_byte_caps_freeze_per_later_turn(monkeypatch):
@@ -640,10 +738,15 @@ def test_project_instruction_byte_caps_freeze_per_later_turn(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp_path):
+async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(
+    agent_host, monkeypatch, tmp_path
+):
     """Manual custody converges on the controller's one existing agent task."""
-    store = ConsoleChatStore()
-    session = store.create_session(title="Agent custody", workspace_id="workspace-a")
+    h = agent_host
+    store, controller, runtime = h.store, h.controller, h.runtime
+    session = store.create_session(
+        title="Agent custody", workspace_id="references", ephemeral=True
+    )
     attachment = PendingAttachment(
         "image.png",
         "private-name.png",
@@ -653,9 +756,6 @@ async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp
         mime_type="image/png",
     )
     store.add_pending_attachment(session.id, attachment)
-    gateway = _PausedGateway()
-    gateway.release_resolve.set()
-    runtime = ConsoleRuntime(SimpleNamespace())
     bridge_calls: list[dict[str, object]] = []
     custody_at_bridge: list[tuple[str, ...]] = []
 
@@ -668,55 +768,15 @@ async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp
             final_text="agent reply",
         )
 
-    controller = ConsoleChatController(
-        store=store,
-        provider_gateway=gateway,
-        agent_bridge=SimpleNamespace(run_reply=run_reply),
-        agent_runtime_enabled=True,
-        provider="openai",
-        model="frozen-model",
-    )
-    root_a = tmp_path / "a"
-    root_b = tmp_path / "b"
-    root_a.mkdir()
-    root_b.mkdir()
-
-    def binding(binding_id, root, access):
-        return SimpleNamespace(
-            binding_id=binding_id,
-            workspace_id=session.workspace_id,
-            display_name=binding_id,
-            binding_kind=SimpleNamespace(value="local-filesystem"),
-            status=SimpleNamespace(value="ready"),
-            locator=str(root),
-            metadata={"access": access},
-        )
-
-    current_bindings = [binding("binding-a", root_a, "ro")]
-
-    class Registry:
-        def list_runtime_bindings(self, _workspace_id):
-            return tuple(current_bindings)
-
-        def get_runtime_binding(self, binding_id):
-            return next(
-                item for item in current_bindings if item.binding_id == binding_id
-            )
-
-    runtime.set_chat_store(store)
-    bind_runtime_app(controller, runtime)
-    runtime.set_chat_controller(controller)
-    # The runtime's app is the controller's (TASK-36947.4.1, plan section 1.8).
-    update_app(controller, workspace_registry_service=Registry())
+    # The stock bridge owns the turn's sources (11d71e5db5); only its reply
+    # is replaced.
+    monkeypatch.setattr(h.bridge, "run_reply", run_reply)
     configuration = controller.resolve_runtime_turn_configuration_snapshot(
         session.id
     )
     assert configuration.tool_configuration["agent_runtime_enabled"] is True
-    configuration = ConsoleTurnConfigurationSnapshot.capture(
-        session_id=session.id,
-        provider_selection=configuration.provider_selection,
-        scratch_space=configuration.scratch_space,
-        session_settings=configuration.session_settings,
+    configuration = replace(
+        configuration,
         capabilities={"vision": True, "max_history_images": 1},
         tool_configuration={
             **configuration.tool_configuration,
@@ -728,9 +788,12 @@ async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp
             ),
             "exchange_capture_enabled": False,
         },
-        project_authority=configuration.project_authority,
     )
-    current_bindings[:] = [binding("binding-b", root_b, "rw")]
+    # A read-write folder in another workspace replaces the frozen one.
+    h.registry.remove_runtime_binding(h.binding.binding_id)
+    h.registry.create_workspace(workspace_id="workspace-b", name="Other")
+    (tmp_path / "b").mkdir()
+    h.registry.add_folder_binding("workspace-b", tmp_path / "b", allow_write=True)
     session.workspace_id = "workspace-b"
     request = ConsoleTurnCustodyRequest(
         turn_id="manual-agent-custody",
@@ -750,9 +813,9 @@ async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp
     assert len(bridge_calls) == 1
     assert custody_at_bridge == [(turn_id,)]
     assert runtime._turn_custody == {}
-    assert bridge_calls[0]["workspace_id"] == "workspace-a"
+    assert bridge_calls[0]["workspace_id"] == "references"
     assert bridge_calls[0]["workspace_ephemeral"] is True
-    assert bridge_calls[0]["workspace_read_binding_ids"] == ("binding-a",)
+    assert bridge_calls[0]["workspace_read_binding_ids"] == (h.binding.binding_id,)
     assert bridge_calls[0]["workspace_write_binding_ids"] == ()
     assert bridge_calls[0]["worktree_repo_authority"] is None
     assert bridge_calls[0]["run_budget"].max_steps == 11
@@ -779,41 +842,25 @@ async def test_manual_runtime_custody_reaches_the_existing_agent_bridge_once(tmp
 
 @pytest.mark.asyncio
 async def test_accepted_writable_selection_forwards_exact_live_worktree_authority(
-    tmp_path,
+    agent_host, monkeypatch, tmp_path
 ):
     """The accepted selected binding alone supplies the live mutation guard."""
-    store = ConsoleChatStore()
+    h = agent_host
+    store, controller, runtime = h.store, h.controller, h.runtime
+    h.registry.create_workspace(workspace_id="workspace-a", name="Selected")
     session = store.create_session(
-        title="Selected authority", workspace_id="workspace-a"
+        title="Selected authority", workspace_id="workspace-a", ephemeral=True
     )
     selected_root = tmp_path / "selected"
     unrelated_root = tmp_path / "unrelated"
     selected_root.mkdir()
     unrelated_root.mkdir()
-
-    def binding(binding_id, root):
-        return SimpleNamespace(
-            binding_id=binding_id,
-            workspace_id=session.workspace_id,
-            display_name=binding_id,
-            binding_kind=SimpleNamespace(value="local-filesystem"),
-            status=SimpleNamespace(value="ready"),
-            locator=str(root),
-            metadata={"access": "rw"},
-        )
-
-    selected = binding("selected-binding", selected_root)
-    unrelated = binding("unrelated-binding", unrelated_root)
-    current_bindings = [selected, unrelated]
-
-    class Registry:
-        def list_runtime_bindings(self, _workspace_id):
-            return tuple(current_bindings)
-
-        def get_runtime_binding(self, binding_id):
-            return next(
-                item for item in current_bindings if item.binding_id == binding_id
-            )
+    selected = h.registry.add_folder_binding(
+        "workspace-a", selected_root, allow_write=True
+    )
+    unrelated = h.registry.add_folder_binding(
+        "workspace-a", unrelated_root, allow_write=True
+    )
 
     class ToolService:
         def __init__(self):
@@ -845,8 +892,6 @@ async def test_accepted_writable_selection_forwards_exact_live_worktree_authorit
             project_instruction_notice_key=None,
         ),
     )
-    gateway = _PausedGateway()
-    gateway.release_resolve.set()
     bridge_calls: list[dict[str, object]] = []
 
     def run_reply(**kwargs):
@@ -855,39 +900,18 @@ async def test_accepted_writable_selection_forwards_exact_live_worktree_authorit
             status=RUN_DONE, steps=[], final_text="agent reply"
         )
 
+    # As above: the stock bridge owns the sources, only its reply is replaced.
+    monkeypatch.setattr(h.bridge, "run_reply", run_reply)
     tool_service = ToolService()
-    controller = ConsoleChatController(
-        store=store,
-        provider_gateway=gateway,
-        agent_bridge=SimpleNamespace(run_reply=run_reply),
-        agent_runtime_enabled=True,
-        provider="openai",
-        model="frozen-model",
-    )
-    app = SimpleNamespace(
-        workspace_registry_service=Registry(),
-        unified_mcp_service=tool_service,
-    )
-    bind_app(controller, app)
-    runtime = ConsoleRuntime(app)
-    runtime.set_chat_store(store)
-    bind_runtime_app(controller, runtime)
-    runtime.set_chat_controller(controller)
+    update_app(controller, unified_mcp_service=tool_service)
     configuration = controller.resolve_runtime_turn_configuration_snapshot(session.id)
-    configuration = ConsoleTurnConfigurationSnapshot.capture(
-        session_id=session.id,
-        provider_selection=configuration.provider_selection,
-        scratch_space=configuration.scratch_space,
-        session_settings=configuration.session_settings,
-        capabilities=configuration.capabilities,
+    configuration = replace(
+        configuration,
         tool_configuration={
             **configuration.tool_configuration,
             "agent_runtime_enabled": True,
             "local_tools_enabled": True,
         },
-        project_authority=capture_project_instruction_authority(
-            session, bound_app(controller).workspace_registry_service
-        ),
     )
     assert configuration.project_authority.selected.binding_id == selected.binding_id
     request = ConsoleTurnCustodyRequest(
@@ -908,11 +932,24 @@ async def test_accepted_writable_selection_forwards_exact_live_worktree_authorit
     assert authority.root_identity == _capture_project_root_identity(selected_root)
     assert authority.guard(True) is True
 
-    current_bindings[:] = [unrelated]
+    # The registry's later answers: the folder removed, then pointed elsewhere.
+    def answer(*bindings):
+        monkeypatch.setattr(
+            h.registry, "list_runtime_bindings", lambda _workspace_id: bindings
+        )
+        monkeypatch.setattr(
+            h.registry,
+            "get_runtime_binding",
+            lambda binding_id: next(
+                (item for item in bindings if item.binding_id == binding_id), None
+            ),
+        )
+
+    answer(unrelated)
     assert authority.guard(True) is False
-    current_bindings[:] = [binding(selected.binding_id, unrelated_root), unrelated]
+    answer(replace(selected, locator=unrelated.locator), unrelated)
     assert authority.guard(True) is False
-    current_bindings[:] = [selected, unrelated]
+    answer(selected, unrelated)
     moved_root = tmp_path / "selected-old"
     selected_root.rename(moved_root)
     selected_root.mkdir()
@@ -928,10 +965,62 @@ async def test_accepted_writable_selection_forwards_exact_live_worktree_authorit
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("captured", (True, False))
+async def test_captured_agent_route_survives_the_live_switch_moving_before_dispatch(
+    agent_host, monkeypatch, captured
+):
+    """A turn is admitted on the route it froze, which is the one it dispatches on.
+
+    TASK-43601: admission read the live ``[console] agent_runtime`` switch, so
+    a turn queued with agents on and sent after they were turned off reached
+    the agent with no prepared sources, and ended as a blank, blocked reply.
+    """
+    from tldw_chatbook.Chat.console_ordinary_tree import current_ordinary_tree
+
+    h = agent_host
+    trees = []
+    stream = h.gateway.stream_chat
+
+    async def stream_chat(*args, **kwargs):
+        trees.append(current_ordinary_tree())
+        async for chunk in stream(*args, **kwargs):
+            yield chunk
+
+    monkeypatch.setattr(h.gateway, "stream_chat", stream_chat)
+    agent_replies = []
+    run_reply = h.bridge.run_reply
+
+    def counted_reply(*args, **kwargs):
+        agent_replies.append(1)
+        return run_reply(*args, **kwargs)
+
+    monkeypatch.setattr(h.bridge, "run_reply", counted_reply)
+    h.controller.update_agent_runtime(enabled=captured, bridge=h.bridge)
+    configuration = await h.controller.capture_turn_configuration_snapshot(
+        h.session.id
+    )
+    h.controller.update_agent_runtime(enabled=not captured, bridge=h.bridge)
+
+    result = await h.controller.submit_draft(
+        "queued before the switch moved",
+        session_id=h.session.id,
+        configuration=configuration,
+    )
+
+    assert result.accepted and result.blocker is None
+    assert result.visible_copy == "reply"
+    assert len(h.gateway.payloads) == 1
+    # Only the agent route prepares sources, for the frozen setting alone.
+    assert [tree.source is not None for tree in trees] == [captured]
+    assert [tree.agent_eligible for tree in trees] == [captured]
+    assert len(agent_replies) == int(captured)
+
+
+@pytest.mark.asyncio
 async def test_durable_acceptance_survives_cancellation_for_terminal_callback():
     store = ConsoleChatStore()
     session = store.create_session(title="Cancellation", workspace_id="global")
-    controller = _DurablyAcceptedBlockingController()
+    controller = _DurablyAcceptedBlockingController(store)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
@@ -951,7 +1040,7 @@ async def test_durable_acceptance_survives_cancellation_for_terminal_callback():
         ),
         recover_before_acceptance=False,
     )
-    await controller.accepted.wait()
+    await _reached(controller.accepted, runtime, turn_id)
     task = runtime._turn_custody[turn_id].task
     assert task is not None
 
@@ -974,7 +1063,7 @@ async def test_runtime_custody_releases_only_its_exact_durable_staged_evidence(
     launch = ConsoleLiveWorkLaunch.from_values(
         source="rag", title="Evidence", payload={"ids": [1]}
     )
-    controller = _EvidenceCustodyController()
+    controller = _EvidenceCustodyController(store)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
@@ -1023,7 +1112,9 @@ async def test_runtime_custody_leaves_evidence_staged_before_durable_acceptance(
     )
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
-    runtime.set_chat_controller(_EvidenceCustodyController(fail_before_acceptance=True))
+    runtime.set_chat_controller(
+        _EvidenceCustodyController(store, fail_before_acceptance=True)
+    )
     runtime.stage_console_staged_evidence(launch)
     request = ConsoleTurnCustodyRequest(
         turn_id="turn-evidence-failure",
@@ -1059,7 +1150,7 @@ async def test_runtime_custody_does_not_release_newer_evidence_staged_during_cap
     launch_b = ConsoleLiveWorkLaunch.from_values(
         source="rag", title="B", payload={"ids": [2]}
     )
-    controller = _EvidenceCustodyController()
+    controller = _EvidenceCustodyController(store)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
@@ -1089,7 +1180,7 @@ async def test_runtime_custody_does_not_release_newer_evidence_staged_during_cap
     )
 
     turn_id = runtime.accept_turn(request)
-    await capture_started.wait()
+    await _reached(capture_started, runtime, turn_id)
     runtime.stage_console_staged_evidence(launch_b)
     release_capture.set()
     await runtime.wait_for_turn(turn_id)
@@ -1101,7 +1192,7 @@ async def test_runtime_custody_does_not_release_newer_evidence_staged_during_cap
 async def test_pre_durable_custody_failures_keep_ordered_turn_keyed_recoveries():
     store = ConsoleChatStore()
     session = store.create_session(title="Recovery", workspace_id="global")
-    controller = _CustodyController(fail_before_acceptance=True)
+    controller = _CustodyController(store, fail_before_acceptance=True)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
@@ -1144,7 +1235,7 @@ async def test_recovery_refuses_to_merge_an_ambiguous_live_draft_and_keeps_suffi
         "/new", "new.png", "image", "attachment", data=b"new"
     )
     store.add_pending_attachment(session.id, transferred)
-    controller = _CustodyController(fail_before_acceptance=True)
+    controller = _CustodyController(store, fail_before_acceptance=True)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
@@ -1186,7 +1277,7 @@ async def test_recovery_restores_exact_objects_before_later_attachment_suffix(
     )
     newer = PendingAttachment("/new", "new.png", "image", "attachment", data=b"new")
     store.add_pending_attachment(session.id, transferred)
-    controller = _CustodyController(fail_before_acceptance=True)
+    controller = _CustodyController(store, fail_before_acceptance=True)
     runtime = ConsoleRuntime(SimpleNamespace())
     runtime.set_chat_store(store)
     bind_runtime_app(controller, runtime)
