@@ -4,7 +4,7 @@ import random
 import time
 from typing import Optional, Any
 
-from ..base_effect import BaseEffect, register_effect, ESCAPED_OPEN_BRACKET
+from ..base_effect import BaseEffect, register_effect
 
 
 @register_effect("maze_generator")
@@ -145,9 +145,9 @@ class MazeGeneratorEffect(BaseEffect):
         # Render the maze to the display grid (display_width x display_height)
         # The maze itself is self.maze_cols x self.maze_rows characters
         output_grid = [
-            [" " for _ in range(self.display_width)] for _ in range(self.display_height)
+            [(" ", self.path_style)] * self.display_width
+            for _ in range(self.display_height)
         ]
-        styled_output_lines = [""] * self.display_height
 
         maze_start_row = (self.display_height - self.maze_rows) // 2
         maze_start_col = (self.display_width - self.maze_cols) // 2
@@ -206,18 +206,8 @@ class MazeGeneratorEffect(BaseEffect):
 
                 output_grid[r_disp][c_disp] = (char_to_draw, style_to_use)
 
-        # Convert to styled lines
-        for r_idx in range(self.display_height):
-            line_segments = []
-            for c_idx in range(self.display_width):
-                cell = output_grid[r_idx][c_idx]
-                if isinstance(cell, tuple):
-                    char, style = cell
-                    escaped_char = char.replace("[", ESCAPED_OPEN_BRACKET)
-                    line_segments.append(f"[{style}]{escaped_char}[/{style}]")
-                else:  # Space, apply default path style or background
-                    line_segments.append(f"[{self.path_style}] [/{self.path_style}]")
-            styled_output_lines[r_idx] = "".join(line_segments)
+        chars = [[char for char, _ in row] for row in output_grid]
+        styles = [[style for _, style in row] for row in output_grid]
 
         # Overlay title
         if self.title:
@@ -227,14 +217,9 @@ class MazeGeneratorEffect(BaseEffect):
             if not self.is_generating:
                 title_y = self.display_height // 2  # Center title when done
 
-            (self.display_width - len(self.title)) // 2
             if 0 <= title_y < self.display_height:
                 # Simplified title overlay for now: assumes it replaces the line
-                title_line_str = self.title.center(self.display_width).replace(
-                    "[", r"\["
-                )
-                styled_output_lines[title_y] = (
-                    f"[{self.title_style}]{title_line_str}[/{self.title_style}]"
-                )
+                chars[title_y] = list(self.title.center(self.display_width))
+                styles[title_y] = [self.title_style] * len(chars[title_y])
 
-        return "\n".join(styled_output_lines)
+        return self._grid_to_string(chars, styles)

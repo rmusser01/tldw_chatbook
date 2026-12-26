@@ -5,7 +5,7 @@ import random
 import time
 from typing import Optional, Any
 
-from ..base_effect import BaseEffect, register_effect, ESCAPED_OPEN_BRACKET
+from ..base_effect import BaseEffect, register_effect
 
 
 @register_effect("spotlight")
@@ -103,56 +103,28 @@ class SpotlightEffect(BaseEffect):
                     random.uniform(-self.movement_speed, self.movement_speed) * 0.1
                 )
 
-        # Render the content with spotlight effect
-        output_lines = []
-        # Determine rendering bounds based on display_height/width and content_height/width
+        # Render the content with spotlight effect, centered if it is smaller
+        # than the display area. Everything outside the content is hidden.
+        chars = [[" "] * self.display_width for _ in range(self.display_height)]
+        styles = [
+            [self.hidden_style] * self.display_width for _ in range(self.display_height)
+        ]
         render_height = min(self.display_height, self.content_height)
-
-        # Center the content if smaller than display area
         content_start_row = (self.display_height - render_height) // 2
+        content_start_col = (self.display_width - self.content_width) // 2
 
-        for r_disp in range(self.display_height):
-            if content_start_row <= r_disp < content_start_row + render_height:
-                r_content = r_disp - content_start_row  # Index in self.padded_lines
-                line = self.padded_lines[r_content]
-                styled_line_segments = []
+        for r_content in range(render_height):
+            r_disp = content_start_row + r_content
+            for c_content, char in enumerate(self.padded_lines[r_content]):
+                c_disp = content_start_col + c_content
+                if not 0 <= c_disp < self.display_width:
+                    continue
+                chars[r_disp][c_disp] = char
+                # Adjust for character aspect ratio (y distances count more)
+                dist_sq = (c_content - self.spotlight_x) ** 2 + (
+                    (r_content - self.spotlight_y) * 2
+                ) ** 2
+                if dist_sq <= self.spotlight_radius_sq:
+                    styles[r_disp][c_disp] = self.visible_style
 
-                content_start_col = (self.display_width - self.content_width) // 2
-
-                for c_disp in range(self.display_width):
-                    if (
-                        content_start_col
-                        <= c_disp
-                        < content_start_col + self.content_width
-                    ):
-                        c_content = c_disp - content_start_col  # Index in line
-                        char = line[c_content]
-                        escaped_char = char.replace("[", ESCAPED_OPEN_BRACKET)
-
-                        # Check distance from spotlight center
-                        # Adjust for character aspect ratio if desired (y distances count more)
-                        dist_sq = (c_content - self.spotlight_x) ** 2 + (
-                            (r_content - self.spotlight_y) * 2
-                        ) ** 2  # Y weighted
-
-                        if dist_sq <= self.spotlight_radius_sq:
-                            styled_line_segments.append(
-                                f"[{self.visible_style}]{escaped_char}[/{self.visible_style}]"
-                            )
-                        else:
-                            # Optional: fade effect at edges of spotlight
-                            # For now, simple binary visible/hidden
-                            styled_line_segments.append(
-                                f"[{self.hidden_style}]{escaped_char}[/{self.hidden_style}]"
-                            )
-                    else:  # Outside content width, but within display width (padding)
-                        styled_line_segments.append(
-                            f"[{self.hidden_style}] [/{self.hidden_style}]"
-                        )
-                output_lines.append("".join(styled_line_segments))
-            else:  # Outside content height (padding)
-                output_lines.append(
-                    f"[{self.hidden_style}]{' ' * self.display_width}[/{self.hidden_style}]"
-                )
-
-        return "\n".join(output_lines)
+        return self._grid_to_string(chars, styles)

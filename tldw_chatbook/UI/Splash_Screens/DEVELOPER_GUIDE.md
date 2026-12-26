@@ -96,7 +96,7 @@ class YourEffectNameEffect(BaseEffect):
         """Generate the next frame of animation.
         
         Returns:
-            Rich-formatted string for the current frame,
+            The current frame: what `_grid_to_string` returns, or a markup string,
             or None if no update needed.
         """
         # Create your animation frame
@@ -106,7 +106,7 @@ class YourEffectNameEffect(BaseEffect):
         # Your animation logic here
         # ...
         
-        # Convert to string and return
+        # Encode the grid as a frame
         return self._grid_to_string(grid, styles)
 ```
 
@@ -136,12 +136,17 @@ Add an entry to `card_definitions.py`:
 The `BaseEffect` class provides helpful utilities:
 
 ### `_grid_to_string(grid, style_grid)`
-Converts 2D character and style arrays into Rich-formatted text:
+Encodes 2D character and style arrays as a frame (parsed `Content`, not a string):
 ```python
 grid = [['H', 'i'], [' ', '!']]
 styles = [['bold red', 'bold blue'], [None, 'green']]
 return self._grid_to_string(grid, styles)
 ```
+
+Use it for anything that styles cells one by one. A markup tag per cell has to be
+parsed and painted on the UI thread: `digital_rain` cost 71 ms a frame at 100x32
+that way and 7 ms this way. Put the raw characters in the grid; do not escape
+brackets or backslashes. Return the result as it is, because it is not a string.
 
 ### `_add_centered_text(grid, style_grid, text, y, style)`
 Adds centered text to a grid at the specified y position:
@@ -160,7 +165,7 @@ Use Rich markup syntax for styling:
 - Styles: `"bold"`, `"italic"`, `"underline"`, `"dim"`
 - Combined: `"bold red on blue"`, `"italic cyan"`
 
-Important: Escape square brackets in content:
+Important: Escape square brackets in a markup string you build yourself (never in a grid):
 ```python
 ESCAPED_OPEN_BRACKET = r'\['
 ESCAPED_CLOSE_BRACKET = r'\]'
@@ -210,7 +215,7 @@ card_selection = "your_effect_name"
 
 ## Best Practices
 
-1. **Performance**: Keep `update()` fast (<50ms) for smooth animation
+1. **Performance**: A frame must cost well under its `animation_speed`, painting included; use `_grid_to_string` for dense frames
 2. **Memory**: Don't store large frame histories
 3. **Terminal Size**: Handle various terminal sizes gracefully
 4. **Colors**: Test on both light and dark terminals
