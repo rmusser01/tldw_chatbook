@@ -33,3 +33,16 @@ Found while working on TASK-49393.
 2. Join the rule to the user's own row after the text transforms, so it is that saved message's text transform, as a skill's text is. No new trace component: the row then has nothing to vanish.
 3. Cover image messages, prompt mix-ins and the replay actions.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+An always-on rule is no longer a message of its own. It waits in its own row (`PluginRuleRow`) while dictionaries and world info rewrite the user's text, then `join_plugin_rules` puts it at the front of the user's row. There it is a text transform of a saved message, so nothing vanishes from the next request. Hook context got its own trace component; a rule did not need one, so the trace rules and ADR-337 are unchanged.
+
+- Send, Continue, Regenerate, Edit & resend, Resend and Retry all join the rule the same way.
+- An image message takes the rule in its text part. An image-only message gains one leading text part, the only new shape the text check accepts.
+- Found on the way and fixed: in a chat with a project folder, an agent run could send no image at all, because it was given frozen image parts it could not copy (`_flatten_preflight_messages`). Prompt mix-ins dropped the plugin attribution of the text they wrap.
+- Found in review and fixed: the agent bridge chooses personal context by the first 32 terms of the user's row, which the rule now leads. `without_plugin_rules` leaves the leading rules out of that query.
+- Tests: `Tests/Plugins/test_native_skill_flow.py` with the real service (macOS only); `Tests/Chat/test_console_project_instruction_traces.py` with a stand-in for it, so Linux CI covers both lanes. On the old code both fail at the second message with `unsupported_surface_change`.
+- Checked in the real app on 2026-12-25 (this branch, before its rebase onto a later `dev`): three messages in one chat with the rule on, all answered.
+<!-- SECTION:NOTES:END -->
