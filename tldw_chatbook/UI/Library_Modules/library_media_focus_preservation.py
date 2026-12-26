@@ -52,7 +52,7 @@ def note_media_reset_landing(
         and owner._library_selected_row_id == browse_media_id
     ):
         if _trash_selector(removed):
-            count_trash_user_focus(owner, removed)
+            count_trash_user_focus(removed)
         # The landing is Textual's, whenever its event is handled (TASK-50412).
         owner._library_notes_programmatic_focus_target = landing
     removed_id = getattr(removed, "id", None)
@@ -225,7 +225,7 @@ def user_moved_since(owner: Any, generation: int) -> bool:
     )
 
 
-def count_trash_user_focus(owner: Any, focused: Any) -> None:
+def count_trash_user_focus(focused: Any) -> None:
     """Count a user's focus move from Trash that the screen has not counted.
 
     The screen counts a move when it handles the queued focus event. That can be
@@ -234,14 +234,15 @@ def count_trash_user_focus(owner: Any, focused: Any) -> None:
     A control outside Trash counts only when a click, Tab or F6 put focus there.
 
     Args:
-        owner: The Library screen.
-        focused: The control that has focus, or is losing it to a rebuild.
+        focused: The Library control that has focus, or is losing it to a
+            rebuild.
 
     Returns:
         None.
     """
-    if focused is None:
+    if focused is None or not focused.is_attached:
         return
+    owner = focused.screen
     media_state = owner._media_state
     by_input = focused is owner._library_input_focus
     by_app = focused is owner._library_notes_programmatic_focus_target

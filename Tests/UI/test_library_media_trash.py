@@ -63,6 +63,9 @@ from tldw_chatbook.UI.Library_Modules.library_media_trash_browse_controller impo
 )
 from tldw_chatbook.css.Themes.themes import _FOCUS_SHIFT, _contrast_ratio
 
+# TASK-41772: `_build_test_app` reads config, so a run of this file alone needs it.
+pytestmark = pytest.mark.bootstrap_profile
+
 
 def _canonical_trash_items(count: int = 45) -> list[dict[str, object]]:
     return [
@@ -1574,7 +1577,6 @@ async def test_media_trash_focus_completion_does_not_steal_newer_tab_intent():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 @pytest.mark.parametrize(
     ("moment", "selector"),
     [
@@ -1782,7 +1784,6 @@ async def test_media_trash_app_focus_yields_to_a_move_the_screen_has_not_counted
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_media_trash_app_focus_does_not_yield_to_its_own_earlier_move(
     monkeypatch,
 ):
@@ -1831,7 +1832,6 @@ async def test_media_trash_app_focus_does_not_yield_to_its_own_earlier_move(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 @pytest.mark.parametrize("action", ["delete", "restore"])
 @pytest.mark.parametrize("succeeds", [True, False])
 async def test_media_trash_finished_action_leaves_focus_where_the_user_went(
@@ -1919,7 +1919,6 @@ async def test_media_trash_finished_action_leaves_focus_where_the_user_went(
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 @pytest.mark.parametrize("key_action", ["next", "previous"])
 async def test_library_pane_keys_move_focus_at_once_as_the_users_own(key_action):
     """F6 and Shift+F6 count like Tab, so no older app move undoes them."""

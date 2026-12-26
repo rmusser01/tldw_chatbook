@@ -2885,7 +2885,7 @@ class LibraryMediaController:
             wanted_trash_focus,
         )
 
-        count_trash_user_focus(self._screen, self.focused)
+        count_trash_user_focus(self.focused)
         if (
             self._library_selected_row_id != LIBRARY_ROW_BROWSE_MEDIA
             or self._library_media_view != "trash"
@@ -9176,9 +9176,7 @@ class LibraryMediaController:
             self._media_state.trash_focus_authority_generation = focus_generation
         # After every claim above, so a move the screen has not counted yet
         # outranks them.
-        count_trash_user_focus(
-            getattr(self, "_screen", self), getattr(self, "focused", None)
-        )
+        count_trash_user_focus(getattr(self, "focused", None))
         # Child teardown may temporarily move focus to a retained pane grip.
         # Mark only that recompose interval as programmatic; the queued
         # callback clears it before yielding through paint, so a real Tab in
