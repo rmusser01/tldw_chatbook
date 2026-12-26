@@ -40,8 +40,10 @@ _MAX_TITLE_CHARS = 80
 _UNPAINTABLE = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069\ud800-\udfff]"
 )
-#: ``CHANGE_KIND_SUBAGENT_POST_TURN`` in the (heavy) ``console_agent_bridge``.
+#: ``CHANGE_KIND_SUBAGENT_POST_TURN`` and ``CHANGE_KIND_TURN_CONCURRENT_SUBAGENT``
+#: in the (heavy) ``console_agent_bridge``.
 _SUBAGENT_POST_TURN = "subagent_post_turn"
+_CONCURRENT_SUBAGENT = "turn_concurrent_subagent"
 _RUN_SUPERSEDED = "superseded"
 _EARLIEST = datetime.min.replace(tzinfo=timezone.utc)
 _LATEST = datetime.max.replace(tzinfo=timezone.utc)
@@ -49,17 +51,21 @@ _LATEST = datetime.max.replace(tzinfo=timezone.utc)
 
 @dataclass(frozen=True, slots=True)
 class ReplyRef:
-    """The assistant reply that produced an output.
+    """The message an output came from: nearly always an assistant reply.
 
     Attributes:
-        on_branch: Whether the reply is on the active branch.
-        created_at: When it was saved, in UTC; ``None`` in a temporary chat.
-        ordinal: Its 1-based number among the active branch's assistant replies.
+        on_branch: Whether the message is on the active branch.
+        created_at: When it was first saved, in UTC; ``None`` in a temporary chat.
+        ordinal: Its 1-based number among the active branch's assistant replies,
+            or among its other messages if it is not a reply.
+        is_reply: Whether it is an assistant reply. A note can come from the
+            user's own message. Known only for messages on the branch.
     """
 
     on_branch: bool
     created_at: datetime | None
     ordinal: int | None
+    is_reply: bool = True
 
 
 #: Keyed by the saved message ID, or the native one if the message is unsaved.
@@ -262,6 +268,8 @@ def _file_status(
     folder = folder_state(root)
     if folder == "unlinked":
         return "folder no longer linked", "blocked"
+    if folder == "held":
+        return "folder held for review", "blocked"
     if folder == "missing":
         return "folder missing", "blocked"
     counts = [(_undone(row), _changed([row])) for row in windows]
@@ -281,12 +289,15 @@ def file_entries(
     """Project changed files, one entry per run and folder.
 
     A turn's own record and the one for its sub-agents' later work share an
-    entry. Their counts are worded apart, as the same file may be in both.
+    entry. Their counts are worded apart, as the same file may be in both. A turn
+    recorded while an earlier turn's sub-agent was writing says so, because some
+    of its changes may not be its own.
 
     Args:
         rows: ``AgentRunsDB.change_snapshots_for_conversation`` rows.
         replies: Known replies by ID.
-        folder_state: Returns ``linked``, ``missing`` or ``unlinked`` for a root.
+        folder_state: Returns ``linked``, ``missing``, ``held`` or ``unlinked`` for
+            a root.
 
     Returns:
         Entries whose reply is on the active branch or unknown.
@@ -317,6 +328,9 @@ def file_entries(
             parts.append(f"{lead}{by_subagents} {noun}by sub-agents")
         parts.append(_title(PurePath(root).name or root))
         status, tone = _file_status([*own, *later], root, folder_state)
+        if _changed(row for row in own if row.get("kind") == _CONCURRENT_SUBAGENT):
+            # Here and not in the title, which is cut to one line.
+            status += ", with sub-agent overlap"
         entries.append(
             OutputEntry(
                 key=f"files:{run_id}:{root}",
@@ -401,6 +415,7 @@ def _sort_key(entry: OutputEntry) -> tuple[datetime, int, datetime]:
 
 
 def _reply_label(reply: ReplyRef | None, now: datetime) -> str:
+    noun = "message" if reply is not None and not reply.is_reply else "reply"
     if reply is not None and reply.created_at is not None:
         try:
             local = reply.created_at.astimezone()
@@ -408,10 +423,10 @@ def _reply_label(reply: ReplyRef | None, now: datetime) -> str:
             pass
         else:
             if local.date() == now.astimezone().date():
-                return f"reply at {local:%H:%M}"
-            return f"reply {local:%b} {local.day}, {local:%H:%M}"
+                return f"{noun} at {local:%H:%M}"
+            return f"{noun} {local:%b} {local.day}, {local:%H:%M}"
     if reply is not None and reply.ordinal is not None:
-        return f"reply {reply.ordinal}"
+        return f"{noun} {reply.ordinal}"
     return "source reply unknown"
 
 

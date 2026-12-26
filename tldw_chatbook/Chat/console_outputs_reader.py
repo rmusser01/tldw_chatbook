@@ -36,7 +36,7 @@ from tldw_chatbook.Utils.timestamps import as_utc
 from tldw_chatbook.Workspaces.change_bounds import change_review_enabled_globally
 from tldw_chatbook.Workspaces.change_review_consent import ChangeReviewState
 from tldw_chatbook.Workspaces.models import RuntimeBindingStatus
-from tldw_chatbook.Workspaces.registry_service import _same_local_folder
+from tldw_chatbook.Workspaces.registry_service import same_local_folder
 
 
 @dataclass(frozen=True, slots=True)
@@ -109,11 +109,14 @@ def _replies(request: OutputsRequest, chat_db: Any) -> Replies:
             times = reply_times(chat_db, request.conversation_id)
     branch = frozenset(request.branch_ids)
     ordinals = {reply_id: n for n, reply_id in enumerate(request.reply_ids, start=1)}
+    others = [i for i in request.branch_ids if i not in ordinals]
+    other_ordinals = {message_id: n for n, message_id in enumerate(others, start=1)}
     return {
         message_id: ReplyRef(
             on_branch=message_id in branch,
             created_at=as_utc(times.get(message_id)),
-            ordinal=ordinals.get(message_id),
+            ordinal=ordinals.get(message_id, other_ordinals.get(message_id)),
+            is_reply=message_id not in other_ordinals,
         )
         for message_id in {*times, *request.known_ids, *branch}
     }
@@ -185,14 +188,15 @@ def _read_files(
         path = Path(root)
         for folder in folders():  # Folders of one workspace never overlap.
             linked = Path(folder.locator)
-            if not any(_same_local_folder(p, linked) for p in (path, *path.parents)):
+            if not any(same_local_folder(p, linked) for p in (path, *path.parents)):
                 continue
+            if folder.status is RuntimeBindingStatus.BLOCKED:
+                return "held"  # It came with an import nobody has reviewed yet.
             if folder.status is RuntimeBindingStatus.MISSING:
                 return "missing"
-            if folder.status is not RuntimeBindingStatus.BLOCKED:
-                # A nested repository has its own root and can go on its own.
-                # Path.is_dir would raise if a folder above it cannot be searched.
-                return "linked" if os.path.isdir(root) else "missing"
+            # A nested repository has its own root and can go on its own.
+            # Path.is_dir would raise if a folder above it cannot be searched.
+            return "linked" if os.path.isdir(root) else "missing"
         return "unlinked"
 
     with operation_owned_connection(getattr(registry, "db", None), read_only=True):

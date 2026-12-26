@@ -203,6 +203,7 @@ def test_canvas_wording(temporary, status):
         ({"tracking_error": "x"}, "linked", "tracking failed", "error"),
         ({"tracking_error": "x"}, "missing", "tracking failed", "error"),
         ({"files_changed": 5}, "unlinked", "folder no longer linked", "blocked"),
+        ({"files_changed": 5}, "held", "folder held for review", "blocked"),
         ({"files_changed": 5}, "missing", "folder missing", "blocked"),
         (
             {"files_changed": 2, "reverted": '["a","b"]'},
@@ -239,6 +240,32 @@ def test_turn_and_later_subagent_window_share_one_row():
         "5 changed, tldw_chatbook",
         "tracking failed",
     )
+
+
+@pytest.mark.parametrize(
+    ("overrides", "folder", "status"),
+    [
+        ({}, "linked", "on disk, with sub-agent overlap"),
+        ({"reverted": '["a","b"]'}, "linked", "2 of 5 undone, with sub-agent overlap"),
+        ({}, "missing", "folder missing, with sub-agent overlap"),
+        # No changes are listed, so there is nothing to disclose.
+        ({"files_changed": 0, "tracking_error": "x"}, "linked", "tracking failed"),
+    ],
+)
+def test_an_overlap_is_said_in_the_status_which_is_never_cut(overrides, folder, status):
+    """A title is cut to one line, which hid it even in the normal panel."""
+    turn = {"files_changed": 5, "kind": "turn_concurrent_subagent", **overrides}
+    [found] = files(change(**turn), folder=folder)
+    assert found.status == status and "overlap" not in found.title
+
+
+def test_an_overlap_is_said_beside_later_work():
+    turn = change(files_changed=5, kind="turn_concurrent_subagent")
+    later = change(files_changed=2, reverted='["a"]', kind="subagent_post_turn")
+    for order in ((turn, later), (later, turn)):
+        [found] = files(*order)
+        assert found.title == "5 changed, then 2 by sub-agents, tldw_chatbook"
+        assert found.status == "0 of 5, then 1 of 2 undone, with sub-agent overlap"
 
 
 @pytest.mark.parametrize(
@@ -374,6 +401,20 @@ def test_temporary_chat_sorts_by_reply_number():
             ReplyRef(True, datetime(2026, 12, 25, 1, 30, tzinfo=timezone.utc), 4),
             "reply Dec 24, 20:30",
         ),
+        (
+            ReplyRef(
+                True, datetime(2026, 12, 25, 19, 2, tzinfo=timezone.utc), 4, False
+            ),
+            "message at 14:02",
+        ),
+        (
+            ReplyRef(
+                True, datetime(2026, 12, 22, 19, 2, tzinfo=timezone.utc), 4, False
+            ),
+            "message Dec 22, 14:02",
+        ),
+        (ReplyRef(True, None, 3, False), "message 3"),
+        (ReplyRef(True, None, None, False), "source reply unknown"),
         (ReplyRef(True, None, 3), "reply 3"),
         (ReplyRef(True, datetime.min.replace(tzinfo=timezone.utc), 3), "reply 3"),
         (ReplyRef(True, None, None), "source reply unknown"),

@@ -430,7 +430,7 @@ def test_rows_that_share_a_folder_check_it_once(chat, monkeypatch):
     assert looks(1) == looks(4) > 0
 
 
-def test_an_imported_folder_still_waiting_for_review_is_not_linked(chat):
+def test_an_imported_folder_still_waiting_for_review_is_held(chat):
     chat.add_change(chat.add_folder())
     (binding,) = chat.registry.list_folder_bindings(WORKSPACE)
     with chat.registry.db.transaction() as conn:
@@ -440,7 +440,7 @@ def test_an_imported_folder_still_waiting_for_review_is_not_linked(chat):
             (binding.binding_id,),
         )
 
-    assert listed(chat.read()) == {"5 changed, project": "folder no longer linked"}
+    assert listed(chat.read()) == {"5 changed, project": "folder held for review"}
 
 
 @pytest.mark.parametrize("off", ["globally", "for the workspace"])
@@ -532,6 +532,19 @@ def test_deleted_and_other_branch_notes_are_not_listed(chat):
     assert listed(snapshot) == {"Kept": "saved", "Stale id": "saved"}
     replies = {entry.title: entry.reply for entry in snapshot.entries}
     assert replies == {"Kept": ReplyRef(True, AT["a1"], 1), "Stale id": None}
+
+
+def test_a_source_that_is_your_own_message_is_not_called_a_reply(chat):
+    chat.add_note("Mine", "u2")
+    chat.add_note("Its", "a2")
+    chat.canvas.activate_session(SESSION)
+    chat.add_canvas("Drawn", ("u1", "a1", "u2"), temporary=True)
+
+    sources = {e.title: e.reply for e in chat.read().entries}
+    assert (sources["Mine"].is_reply, sources["Its"].is_reply) == (False, True)
+    assert sources["Mine"].created_at.isoformat() == "2026-12-25T10:59:00+00:00"
+    [drawn] = chat.read(chat.temporary_request()).entries
+    assert drawn.reply == ReplyRef(True, None, 2, is_reply=False)
 
 
 def test_only_this_conversations_chatbook_artifacts_are_listed(chat):
