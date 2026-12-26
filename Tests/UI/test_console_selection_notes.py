@@ -36,7 +36,7 @@ async def test_both_note_actions_preserve_complete_text(length, open_note):
     selected = prefix + "x" * (length - len(prefix) - len(suffix)) + suffix
     writes, opened = [], []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append((title, content))
         return "note-123"
 
@@ -60,7 +60,7 @@ async def test_note_double_activation_and_cancel_do_not_repeat_issued_write():
     entered, release = asyncio.Event(), asyncio.Event()
     writes = []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append(content)
         entered.set()
         await release.wait()
@@ -81,7 +81,7 @@ async def test_note_double_activation_and_cancel_do_not_repeat_issued_write():
 async def test_failed_save_never_opens_and_temporary_chat_never_writes():
     opened, writes = [], []
 
-    async def fail(title, content):
+    async def fail(title, content, _conversation_id):
         writes.append(content)
         raise RuntimeError("failed write")
 
@@ -104,7 +104,7 @@ async def test_failed_save_never_opens_and_temporary_chat_never_writes():
 async def test_saved_note_handoff_failure_offers_open_without_creating_again():
     writes, receipts = [], []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append(content)
         return "saved-note"
 
@@ -126,7 +126,7 @@ async def test_saved_note_handoff_failure_offers_open_without_creating_again():
 
 @pytest.mark.asyncio
 async def test_failed_handoff_receipt_does_not_report_failed_creation():
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         return "saved-note"
 
     async def fail_receipt(note_id):
@@ -307,7 +307,7 @@ async def test_tab_switch_during_save_keeps_source_provenance_and_does_not_navig
     entered, release = asyncio.Event(), asyncio.Event()
     opened, writes = [], []
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append(content)
         entered.set()
         await release.wait()
@@ -337,7 +337,7 @@ async def test_leaving_console_during_save_does_not_navigate_away_from_new_scree
     current_context = [True]
     opened = []
 
-    async def save(_title, _content):
+    async def save(_title, _content, _conversation_id):
         entered.set()
         await release.wait()
         return "saved-note"
@@ -400,6 +400,7 @@ async def test_real_notes_service_saves_long_selection_on_worker(tmp_path):
     host = SimpleNamespace(
         app_instance=SimpleNamespace(notes_scope_service=service),
         _console_notes_owner_id=lambda: "notes-test",
+        _screen=None,  # No Outputs section to refresh.
     )
     owner_thread = threading.get_ident()
     threads = []
@@ -448,6 +449,7 @@ async def test_note_buttons_save_full_message_selected_in_menu(go):
         ConsoleChatMessage,
         ConsoleMessageRole,
     )
+    from Tests.UI.test_console_selection_menu import _wait_for_menu
     from Tests.UI.test_console_trace_copy import TraceCopyApp, open_trace_menu
 
     body = "full selected body\n" * 800 + "LAST CHARACTERS"
@@ -463,7 +465,7 @@ async def test_note_buttons_save_full_message_selected_in_menu(go):
                 lambda note_id: self.opened.append(note_id) or True
             )
 
-        async def save(self, title, content):
+        async def save(self, title, content, _conversation_id):
             self.writes.append(content)
             return "exact-created-note"
 
@@ -476,15 +478,26 @@ async def test_note_buttons_save_full_message_selected_in_menu(go):
 
     app = NoteCaptureApp()
     async with app.run_test(size=(100, 40)) as pilot:
-        await open_trace_menu(app, pilot, "user")
-        await pilot.click("#console-selection-full-message")
+        _, row = await open_trace_menu(app, pilot, "user")
+        # A click before the menu is laid out misses its button, and the note
+        # then saves the old three-character selection.
+        await _wait_for_menu(
+            app,
+            pilot,
+            lambda menu: menu.region.contains_region(
+                menu.query_one("#console-selection-full-message").region
+            )
+            and menu.query_one("#console-selection-full-message").region.height > 0,
+        )
+        assert await pilot.click("#console-selection-full-message")
         await pilot.pause()
+        assert row.get_selection_text(capped=False) == body
         button = (
             "#console-selection-create-note-go"
             if go
             else "#console-selection-create-note"
         )
-        await pilot.click(button)
+        assert await pilot.click(button)
         await pilot.pause()
         await asyncio.gather(*app.jobs)
         assert len(app.writes) == 1 and app.writes[0].startswith(body + "\n\n")

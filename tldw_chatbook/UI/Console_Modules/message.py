@@ -30,19 +30,14 @@ canonical statement; restated briefly here):
 
 **Controller-to-controller seams this cluster needed** (session and
 workspace; messages belong to a session, which lives in workspace context):
-`active_native_console_session`/`current_console_conversation_id` reach
-`ConsoleSessionController` directly (two moved bodies called
-`self._session.X(...)` in the pre-move source -- each drops that prefix in
-favour of a same-named property here, wrapping a constructor-injected
-callable `ChatScreen.__init__` points at `self._session.X`, matching
-`session.py`'s own documented seam to `ConsoleWorkspaceController`).
-`active_session_is_ephemeral` is the one exception: it routes through the
+saves read the session that owns the message from the chat store, not the
+active one (TASK-38935). `active_session_is_ephemeral` routes through the
 SCREEN's own `_console_active_session_is_ephemeral` delegation instead
 (session.py's disclosed exception for `console_transcript.py`'s bare-name
 reach) because the pre-existing test suite ALSO monkeypatches that screen-
 level name directly (see `__init__`'s own docstring for this parameter).
 `console_initial_session_title_for_workspace` reaches
-`ConsoleWorkspaceController` the same direct way (one moved body called
+`ConsoleWorkspaceController` directly (one moved body called
 `self._workspace.X(...)`). The REVERSE seam -- `ConsoleWorkspaceController`
 resuming a persisted conversation needs this cluster's own conversation-tree
 flattener -- already existed as a named callable BEFORE this task
@@ -279,8 +274,6 @@ class ConsoleMessageController:
         generation_refusal_copy: Callable[[Any, str | None], str | None],
         sync_native_console_chat_ui: Callable[[], Any],
         active_session_is_ephemeral: Callable[[], bool],
-        active_native_console_session: Callable[[], Any],
-        current_console_conversation_id: Callable[[], Any],
         active_console_provider_model_display: Callable[[], tuple],
         console_initial_session_title_for_workspace: Callable[[str | None], str],
         console_change_review_run_id: Callable[[ConsoleChatStore, str], str | None],
@@ -316,7 +309,7 @@ class ConsoleMessageController:
         names don't match that pattern -- `_apply_console_message_
         attachments`,
         `_serialize_console_variants`, `_restore_console_variants`,
-        `_console_save_as_destinations`, `_console_save_source_title`,
+        `_console_save_as_destinations`,
         `_clear_console_original_attempt_preview`) is a byte-for-byte copy
         of the pre-extraction `ChatScreen` method, EXCEPT: the four
         documented `self._session.X(...)`/`self._workspace.X(...)` seam
@@ -367,12 +360,6 @@ class ConsoleMessageController:
                 straight to `self._session` because the pre-existing test
                 suite also monkeypatches it at that name (4 sites in
                 `test_console_native_chat_flow_messages.py`).
-            active_native_console_session: `ConsoleSessionController._active_
-                native_console_session`, same seam, used only by
-                `_console_save_source_title`.
-            current_console_conversation_id: `ConsoleSessionController.
-                _current_console_conversation_id`, same seam, used only by
-                `_save_console_message_as_chatbook`.
             active_console_provider_model_display: `ChatScreen._active_
                 console_provider_model_display`, a general screen helper
                 (10 call sites across clusters) used only by
@@ -430,8 +417,6 @@ class ConsoleMessageController:
         self._generation_refusal_copy = generation_refusal_copy
         self._sync_native_console_chat_ui_fn = sync_native_console_chat_ui
         self._active_session_is_ephemeral_fn = active_session_is_ephemeral
-        self._active_native_console_session_fn = active_native_console_session
-        self._current_console_conversation_id_fn = current_console_conversation_id
         self._active_console_provider_model_display_fn = (
             active_console_provider_model_display
         )
@@ -564,14 +549,6 @@ class ConsoleMessageController:
     @property
     def _console_active_session_is_ephemeral(self) -> Any:
         return self._active_session_is_ephemeral_fn
-
-    @property
-    def _active_native_console_session(self) -> Any:
-        return self._active_native_console_session_fn
-
-    @property
-    def _current_console_conversation_id(self) -> Any:
-        return self._current_console_conversation_id_fn
 
     @property
     def _active_console_provider_model_display(self) -> Any:
@@ -2167,11 +2144,6 @@ class ConsoleMessageController:
             unavailable_save_reasons=unavailable_reasons,
         ).save_as_destinations(message)
 
-    def _console_save_source_title(self) -> str:
-        """Return the active Console conversation title for save-as derivations."""
-        session = self._active_native_console_session()
-        return str(getattr(session, "title", "") or "").strip()
-
     async def _save_console_message_image(self, message_id: str) -> None:
         """Write the selected message's attachments to disk.
 
@@ -2337,12 +2309,15 @@ class ConsoleMessageController:
                 f"Saved {len(written)} {kind} to {escape_markup(str(save_location))}"
             )
 
-    async def save_console_selection_note(self, title: str, content: str) -> str | None:
+    async def save_console_selection_note(
+        self, title: str, content: str, conversation_id: str | None = None
+    ) -> str | None:
         """Save selected text through local Notes authority on a finite worker.
 
         Args:
             title: Derived note title.
             content: Full selected text with captured source provenance.
+            conversation_id: Saved conversation the text came from, if any.
 
         Returns:
             The exact created note ID, or None when Notes is unavailable.
@@ -2387,7 +2362,9 @@ class ConsoleMessageController:
                         title=title,
                         content=content,
                         user_id=user_id,
-                        keywords=["console"],
+                        keywords=console_note_provenance_keywords(
+                            conversation_id=conversation_id, message_id=None
+                        ),
                     )
                     return (
                         asyncio.run(result) if inspect.isawaitable(result) else result
@@ -2398,7 +2375,12 @@ class ConsoleMessageController:
 
         result = await asyncio.to_thread(save_local)
         note_id = result.get("id") if isinstance(result, Mapping) else result
-        return note_id if isinstance(note_id, str) and note_id else None
+        if not isinstance(note_id, str) or not note_id:
+            return None
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
+        return note_id
 
     def open_console_selection_note(
         self, note_id: str, *, destination_current: Callable[[], bool] | None = None
@@ -2505,10 +2487,7 @@ class ConsoleMessageController:
         note_id = await self._write_console_note(
             title=console_answer_note_title(content),
             content=content,
-            keywords=console_note_provenance_keywords(
-                conversation_id=self._current_console_conversation_id(),
-                message_id=message_id,
-            ),
+            keywords=self._console_message_note_keywords(message_id),
             action_id="capture-note",
             saved_copy="Saved answer as Note.",
             target_message_id=message_id,
@@ -2589,7 +2568,8 @@ class ConsoleMessageController:
             return
 
         content = self._console_message_content(message)
-        title = derive_console_save_title(self._console_save_source_title())
+        chat_title, conversation_id, saved_id = self._console_message_source(message_id)
+        title = derive_console_save_title(chat_title)
         try:
             result = save_note(
                 scope=ScopeType.LOCAL_NOTE.value,
@@ -2604,7 +2584,9 @@ class ConsoleMessageController:
                 # Never a visibility problem; see _console_notes_owner_id.
                 user_id=self._console_notes_owner_id(),
                 workspace_id=None,
-                keywords=["console"],
+                keywords=console_note_provenance_keywords(
+                    conversation_id=conversation_id, message_id=saved_id
+                ),
             )
             if inspect.isawaitable(result):
                 result = await result
@@ -2624,6 +2606,9 @@ class ConsoleMessageController:
         )
         # FB-07 (TASK-2154.17): success confirmations read as success.
         self.app_instance.notify("Saved message as Note.", severity="success")
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
 
     async def _write_console_note(
         self,
@@ -2693,22 +2678,61 @@ class ConsoleMessageController:
             target_content=target_content,
         )
         self.app_instance.notify(saved_copy, severity="success")
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
         note_id = result.get("id") if isinstance(result, Mapping) else None
         return note_id if isinstance(note_id, str) and note_id else None
 
+    def _console_message_source(
+        self, message_id: str
+    ) -> tuple[str, str | None, str | None]:
+        """Return the chat title, conversation id and saved id behind a message.
+
+        The one definition of where a saved copy came from. The chat is the
+        session that owns the message, never the active one, which the user
+        may have switched. Call before the first ``await`` of a save. An id
+        is None when not saved; an unknown message has no title or ids.
+        """
+        store = self._ensure_console_chat_store()
+        try:
+            persisted_message_id = store.get_message(message_id).persisted_message_id
+            session_id = store.session_id_for_message(message_id)
+        except KeyError:
+            return "", None, None
+        session = next((s for s in store.sessions() if s.id == session_id), None)
+        return (
+            str(getattr(session, "title", "") or "").strip(),
+            getattr(session, "persisted_conversation_id", None),
+            persisted_message_id,
+        )
+
+    def _console_message_note_keywords(self, message_id: str) -> list[str]:
+        """Return the provenance keywords for a note made from one message."""
+        _title, conversation_id, saved_id = self._console_message_source(message_id)
+        return console_note_provenance_keywords(
+            conversation_id=conversation_id, message_id=saved_id
+        )
+
     def _save_console_note_draft(
-        self, draft: "ConsoleNoteDraft", *, action_id: str, saved_copy: str
+        self,
+        draft: "ConsoleNoteDraft",
+        *,
+        action_id: str,
+        saved_copy: str,
+        keywords: list[str],
     ) -> None:
         """Persist a controller-built note draft on the note worker group.
 
         Shared entry of the TASK-31759 More-menu note actions: the draft
-        already carries title/content (and its provenance header).
+        already carries title/content (and its provenance header);
+        ``keywords`` record the source chat captured when the action began.
         """
         self.run_worker(
             self._write_console_note(
                 title=draft.title,
                 content=draft.content,
-                keywords=["console"],
+                keywords=keywords,
                 action_id=action_id,
                 saved_copy=saved_copy,
             ),
@@ -2730,6 +2754,7 @@ class ConsoleMessageController:
                 severity="warning",
             )
             return
+        keywords = self._console_message_note_keywords(message_id)
         draft = await controller.summarize_span_as_note(message_id)
         if isinstance(draft, ConsoleSubmitResult):
             self.app_instance.notify(
@@ -2740,6 +2765,7 @@ class ConsoleMessageController:
             draft,
             action_id="summarize-note",
             saved_copy="Saved summary as Note.",
+            keywords=keywords,
         )
 
     async def _save_console_transcript_as_note(self, message_id: str) -> None:
@@ -2762,6 +2788,7 @@ class ConsoleMessageController:
             draft,
             action_id="save-transcript-note",
             saved_copy="Saved transcript as Note.",
+            keywords=self._console_message_note_keywords(message_id),
         )
 
     async def _save_console_message_as_media(self, message_id: str) -> None:
@@ -2786,7 +2813,7 @@ class ConsoleMessageController:
 
         content = self._console_message_content(message)
         title = derive_console_save_title(
-            self._console_save_source_title(),
+            self._console_message_source(message_id)[0],
             role_label=self._console_message_role_label(message),
         )
         try:
@@ -2841,7 +2868,7 @@ class ConsoleMessageController:
         from tldw_chatbook.DB.Prompts_DB import ConflictError
 
         content = self._console_message_content(message)
-        conversation_title = self._console_save_source_title()
+        conversation_title = self._console_message_source(message_id)[0]
         base_name = derive_console_save_title(conversation_title)
         details = (
             f"Saved from Console conversation: {conversation_title}."
@@ -2928,12 +2955,13 @@ class ConsoleMessageController:
             logger.opt(exception=True).debug(
                 "Console save-as Chatbook could not resolve provider/model context."
             )
+        chat_title, conversation_id, saved_id = self._console_message_source(message_id)
         payload = console_chatbook_artifact_payload(
-            title=derive_console_save_title(self._console_save_source_title()),
+            title=derive_console_save_title(chat_title),
             message_text=content,
             message_role=self._console_message_role_label(message),
-            conversation_id=self._current_console_conversation_id(),
-            message_id=message_id,
+            conversation_id=conversation_id,
+            message_id=saved_id,
             provider=provider,
             model=model,
         )
@@ -2989,6 +3017,9 @@ class ConsoleMessageController:
             # (task-14920).
             severity="success",
         )
+        from . import outputs_section
+
+        outputs_section.request_refresh(self._screen)
 
     def _clear_console_original_attempt_preview(self, message_id: str) -> None:
         """Clear one screen preview and its controller-owned cached body."""

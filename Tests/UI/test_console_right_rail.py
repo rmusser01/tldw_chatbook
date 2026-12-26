@@ -144,6 +144,7 @@ _EXPECTED_BOUNDARY_ANCHORS = (
     # the Sources tray's group, ahead of the run inspector.
     ("console-agent-section-subagents", "Agents"),
     ("console-tools-section", "Tools"),
+    ("console-outputs-section", "Outputs"),
     ("console-inspector-run-heading", "Run"),
     ("console-inspector-source-readiness-heading", "Source Readiness"),
     ("console-inspector-tools-heading", "Tools"),
@@ -229,7 +230,7 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
     # the sentence it answers. It used to be the first three children of the
     # readiness card at the very bottom, ~25 rows further down. The readiness
     # card itself still anchors last, which is task-400's placement.
-    assert direct_children[:8] == (
+    assert direct_children[:9] == (
         "console-environment-section",
         "console-tasks-section",
         "console-staged-context-tray",
@@ -237,9 +238,10 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         "console-retrieval-scope-row",
         "console-agent-section-subagents",
         "console-tools-section",
+        "console-outputs-section",
         "console-run-inspector",
     )
-    assert len(direct_children) == 9
+    assert len(direct_children) == 10
     assert direct_children[-1] == "console-live-work-section"
 
     run_wrapper = rail.query_one("#console-run-inspector")
@@ -274,8 +276,8 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         # search/Scope trio (TASK-24611 added the middle one, "three ...
         # not two", to that trio). task-10 then added the Agent fleet
         # mini-section, making six; TASK-41959 put it after Scope; Tools
-        # after Agents makes seven.
-        *direct_children[:7],
+        # after Agents makes seven, and Outputs after Tools eight.
+        *direct_children[:8],
         *inspector_boundaries,
         run_wrapper_children[-1],
         next(card_id for card_id in _LIVE_WORK_IDS if list(rail.query(f"#{card_id}"))),
@@ -295,6 +297,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Scope",
         "Agents",
         "Tools",
+        "Outputs",
         "Run",
         "Source Readiness",
         "Tools",
@@ -309,7 +312,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Session Settings",
         "Live Work",
     )
-    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:9]) | {
+    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:10]) | {
         "console-settings-summary": "Session Settings",
     } | {live_id: "Live Work" for live_id in _LIVE_WORK_IDS} == {
         "console-project-instruction-status": "Project Instructions",
@@ -321,6 +324,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "console-retrieval-scope-row": "Scope",
         "console-agent-section-subagents": "Agents",
         "console-tools-section": "Tools",
+        "console-outputs-section": "Outputs",
         "console-settings-summary": "Session Settings",
         "console-pending-launch-card": "Live Work",
         "console-live-work-source-readiness": "Live Work",

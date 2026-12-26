@@ -38,8 +38,6 @@ MESSAGE_CONTROLLER_CALLABLES = (
     "generation_refusal_copy",
     "sync_native_console_chat_ui",
     "active_session_is_ephemeral",
-    "active_native_console_session",
-    "current_console_conversation_id",
     "active_console_provider_model_display",
     "console_initial_session_title_for_workspace",
     "console_change_review_run_id",

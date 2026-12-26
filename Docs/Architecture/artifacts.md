@@ -1,6 +1,6 @@
 # Artifacts
 
-This document describes the Artifacts surface: a top-level destination that was **retired into Library** (ADR-172), the composite catalog that reads existing owners without owning storage, kept briefings, and Daily Reports. Four surfaces show artifact content today.
+This document describes the Artifacts surface: a top-level destination that was **retired into Library** (ADR-172), the composite catalog that reads existing owners without owning storage, kept briefings, and Daily Reports. Four surfaces show artifact content today, and the Console lists the Chatbook artifacts of the current conversation.
 
 ## Route retirement (the current shape)
 
@@ -15,6 +15,8 @@ This document describes the Artifacts surface: a top-level destination that was 
 2. **The catalog composite read** — `Library/library_artifacts_catalog.py::LibraryArtifactsCatalog` composes existing owners without owning storage: the chatbook registry's artifact snapshot, the live reports snapshot from SubscriptionsDB, kept reports from ChaChaNotes (`kept_briefings`), and the dreams artifact snapshot. Views `all|reports|chatbooks|dreams` plus a Kept filter; `ArtifactReadError` ensures an owner failure never renders as "empty".
 3. **Watchlists → Briefings** (key **6**) shows the selected local Watchlist’s attempts, text and citations. The navigation context keeps `section="artifacts"` and accepts a briefing ID.
 4. **Home** — the newest chatbook artifact appears as an active row (older ones as recent), with open-details routing to the artifacts alias and an "Open Chatbook in Console" handoff staged through the pending-handoff store (`local:chatbook:` prefix).
+
+The Console Inspector's **Outputs** section is a fifth reader, but shows no artifact content. It lists the Chatbook artifacts whose `metadata.conversation_id` equals the current conversation (`artifact_read_snapshot().records_for_conversation()`), beside notes, Canvases, images, videos and changed files. It is read-only and stores nothing; `LibraryArtifactsCatalog` is not involved. See [console.md](./console.md#inspector-outputs-section-adr-436).
 
 ## Daily Reports (the read model, ADR-323)
 
@@ -59,7 +61,7 @@ requested window or exact selected record.
 
 ## Governing decisions
 
-ADR-172 (`172-library-artifacts-browse-and-navigation.md` — note: its written status line says "implementation pending", but the route alias, Library sections, and catalog are demonstrably implemented; the ADR lags the code), ADR-323 (`323-daily-reports-surface-and-demo-seeding.md`), ADR-123 (artifact share web export), ADR-015 (Artifacts was the fifth destination pre-172), ADR-322 (no second universal artifact DB). Specs: `2026-08-01-kept-briefings-design.md`, `2026-08-29-daily-reports-demo-design.md` (under `Docs/superpowers/specs/`).
+ADR-172 (`172-library-artifacts-browse-and-navigation.md` — note: its written status line says "implementation pending", but the route alias, Library sections, and catalog are demonstrably implemented; the ADR lags the code), ADR-323 (`323-daily-reports-surface-and-demo-seeding.md`), ADR-123 (artifact share web export), ADR-015 (Artifacts was the fifth destination pre-172), ADR-322 (no second universal artifact DB), ADR-436 (Console Outputs is a read projection over existing owners). Specs: `2026-08-01-kept-briefings-design.md`, `2026-08-29-daily-reports-demo-design.md` (under `Docs/superpowers/specs/`).
 
 ## Verified gotchas
 
@@ -72,3 +74,4 @@ ADR-172 (`172-library-artifacts-browse-and-navigation.md` — note: its written 
 - [subscriptions-watchlists.md](./subscriptions-watchlists.md) — briefing production
 - [library-shell.md](./library-shell.md) — the host destination
 - [home.md](./home.md) — artifact rows in active work
+- [console.md](./console.md) — the Outputs section of the current conversation

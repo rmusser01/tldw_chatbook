@@ -2536,12 +2536,6 @@ def _bare_console_screen(store: ConsoleChatStore) -> ChatScreen:
         active_session_is_ephemeral=(
             lambda: screen._session._console_active_session_is_ephemeral()
         ),
-        active_native_console_session=(
-            lambda: screen._session._active_native_console_session()
-        ),
-        current_console_conversation_id=(
-            lambda: screen._session._current_console_conversation_id()
-        ),
         active_console_provider_model_display=(
             lambda: screen._active_console_provider_model_display()
         ),

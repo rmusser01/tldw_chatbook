@@ -10647,6 +10647,10 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .workflow-receipt-error { color: $ds-status-error-readable; }
 .workflow-receipt-info { color: $ds-status-info; }
 
+#console-outputs-section .console-inspector-section-row-secondary {
+    padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-size-9;
+}
+
 /* ===== MODULE: features/_console_prompts.tcss ===== */
 
 

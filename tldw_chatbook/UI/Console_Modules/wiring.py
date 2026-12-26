@@ -2768,12 +2768,6 @@ def build_console_controllers(
         active_session_is_ephemeral=(
             lambda: screen._console_active_session_is_ephemeral()
         ),
-        active_native_console_session=(
-            lambda: screen._session._active_native_console_session()
-        ),
-        current_console_conversation_id=(
-            lambda: screen._session._current_console_conversation_id()
-        ),
         active_console_provider_model_display=(
             lambda: screen._active_console_provider_model_display()
         ),
@@ -3386,8 +3380,7 @@ def build_console_controllers(
         ),
         selection_note_context_active=lambda: screen.is_mounted
         and screen.app.screen is screen,
-        save_selection_note=lambda title,
-        content: screen._message.save_console_selection_note(title, content),
+        save_selection_note=lambda *a: screen._message.save_console_selection_note(*a),
         open_selection_note=lambda note_id: screen._message.open_console_selection_note(
             note_id
         ),
