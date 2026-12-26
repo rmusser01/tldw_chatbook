@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from itertools import count
 from typing import Any
 
 from loguru import logger
@@ -19,6 +20,9 @@ from ...Subscriptions.watchlist_failure import project_watchlist_failure
 from ...Widgets.recompose_capture_guard import RecomposeCaptureGuard
 from .humane_time import humane_timestamp
 from .table_selection import highlight_is_user_driven, row_with_id
+
+#: Statuses a run can still leave by itself, so the pane follows them.
+_LIVE_STATUSES = frozenset({"queued", "running"})
 
 
 class RunSelected(Message):
@@ -42,7 +46,7 @@ class RefreshRunsRequested(Message):
 
 
 class RunProgressTick(Message):
-    """Posted once a second by `RunsPane.run_poll` while a run is running.
+    """Posted regularly by `RunsPane.run_poll` while a run is live.
 
     Distinct from `RunSelected` (Qodo, PR #1348). The poll used to re-post
     `RunSelected` on every tick, and the screen's handler cannot tell a tick
@@ -416,7 +420,7 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
         self.run_items = []
         self.run_logs = ""
         self.run_items_note = ""
-        if run and str(run.get("status", "")).lower() == "running":
+        if run and str(run.get("status", "")).lower() in _LIVE_STATUSES:
             self._start_run_poll(run)
 
     def watch_run_items(self, items: list[dict[str, Any]]) -> None:
@@ -646,27 +650,30 @@ class RunsPane(RecomposeCaptureGuard, Vertical):
 
     @work(exclusive=True, group="watchlists-runs-poll")
     async def run_poll(self, run: dict[str, Any]) -> None:
-        """Poll the selected run while it is running.
+        """Poll the selected run while it is queued or running.
 
         Posts `RunProgressTick`, not `RunSelected` (Qodo, PR #1348): a tick is
         not a selection, and the screen's `RunSelected` handler schedules a
         full detail load. The tick's own handler re-reads the run record and
         does nothing further unless it actually changed.
 
+        Once a second for the first minute, then every five: a tick is a
+        request on the server backend, and a run can last for hours.
+
         Args:
-            run: The run to watch. The poll stops as soon as the selection
-                moves off it or it leaves the `running` state.
+            run: The run to watch. The poll lasts until the selection moves
+                off it, the run ends or the pane unmounts.
         """
         worker = get_current_worker()
         run_id = run.get("id")
-        for _ in range(60):
+        for tick in count():
             if worker.is_cancelled:
                 return
-            await asyncio.sleep(1)
+            await asyncio.sleep(1 if tick < 60 else 5)
             current = self.selected_run
             if current is None or str(current.get("id")) != str(run_id):
                 return
-            if str(current.get("status", "")).lower() != "running":
+            if str(current.get("status", "")).lower() not in _LIVE_STATUSES:
                 return
             self.post_message(RunProgressTick(run_id))
 
