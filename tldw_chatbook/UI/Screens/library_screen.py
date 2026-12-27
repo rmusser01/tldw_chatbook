@@ -394,7 +394,6 @@ from ...Widgets.destination_rail import (
 )
 from ...Widgets.workbench_focus import (
     WorkbenchPaneTarget,
-    focus_relative_workbench_pane,
     widget_has_visible_region,
 )
 from ...Widgets.Library import (
@@ -1066,16 +1065,6 @@ class _Forward:
 
     def __get__(self, obj: Any, owner: type | None = None) -> Any:
         return getattr(owner if obj is None else obj, self.name)
-
-
-def _focus_library_pane(screen: Any, direction: int) -> None:
-    """Move to a pane at once, as the user's own move (TASK-50412)."""
-    screen._mark_library_notes_user_interaction()
-    targets = screen._library_workbench_focus_targets()
-    target = focus_relative_workbench_pane(screen, targets, direction=direction)
-    screen._library_input_focus = target
-    if target is not None:
-        screen.set_focus(target)
 
 
 class LibraryScreen(BaseAppScreen):
@@ -9011,7 +9000,9 @@ class LibraryScreen(BaseAppScreen):
         action is the canvas target (other canvases mount their own focus
         order and are skipped when the target is absent).
         """
-        _focus_library_pane(self, 1)
+        from ..Library_Modules import library_media_focus_preservation as kept
+
+        kept.focus_library_pane(self, 1)
 
     #: task-32052 AC#3: the Tab region. ``#screen-content`` is
     #: ``BaseAppScreen.compose``'s wrapper around every screen's own content
@@ -9198,7 +9189,9 @@ class LibraryScreen(BaseAppScreen):
         """Shift+F6: move focus to the previous Library workbench pane."""
         # A priority binding never reaches ``on_key`` (TASK-34000.28 R2-2).
         self._withdraw_library_notes_pending_focus_handoffs()
-        _focus_library_pane(self, -1)
+        from ..Library_Modules import library_media_focus_preservation as kept
+
+        kept.focus_library_pane(self, -1)
 
     def _library_workbench_focus_targets(
         self,

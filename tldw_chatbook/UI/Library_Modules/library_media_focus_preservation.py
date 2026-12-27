@@ -8,9 +8,12 @@ restore it passively (without firing a user selection). A landing so recorded
 is not the user's focus: it is not kept, and the default restores move off it
 as they move off a pane grip.
 
-Imported lazily by their callers (the Media controller and the Library
-screen's focus handler), never at module scope: they run only on Media
-focus work, and the screen pre-import pass would otherwise pay for them at
+``focus_library_pane`` (F6 and Shift+F6 on any Library page) is not about Media;
+it lives here because ``library_screen.py`` is at its line limit.
+
+Imported lazily by their callers (the Media controller, and the Library
+screen's focus handler and F6 actions), never at module scope: they run only
+on focus work, and the screen pre-import pass would otherwise pay for them at
 startup (``test_screen_preimport_payload_budget``, ADR-097).
 """
 
@@ -24,6 +27,7 @@ from textual.widget import Widget
 from tldw_chatbook.Widgets.Library.library_browse_reader_shell import (
     LIBRARY_BROWSE_READER_SHELL_ID,
 )
+from tldw_chatbook.Widgets.workbench_focus import focus_relative_workbench_pane
 
 #: Retained focusable Media chrome controls outside ``LibraryMediaResults`` that
 #: can receive Textual's ``_reset_focus`` when results recompose prunes a row.
@@ -223,6 +227,27 @@ def user_moved_since(owner: Any, generation: int) -> bool:
         or chosen_at == current
         or owner._library_focus_is_held()
     )
+
+
+def focus_library_pane(owner: Any, direction: int) -> None:
+    """Move to the next or previous pane at once, as the user's own move.
+
+    ``Widget.focus()`` only queues the move, so an app move already queued
+    could still land after it (TASK-50412).
+
+    Args:
+        owner: The Library screen.
+        direction: 1 for the next pane (F6), -1 for the previous (Shift+F6).
+
+    Returns:
+        None.
+    """
+    owner._mark_library_notes_user_interaction()
+    targets = owner._library_workbench_focus_targets()
+    target = focus_relative_workbench_pane(owner, targets, direction=direction)
+    owner._library_input_focus = target
+    if target is not None:
+        owner.set_focus(target)
 
 
 def count_trash_user_focus(focused: Any) -> None:

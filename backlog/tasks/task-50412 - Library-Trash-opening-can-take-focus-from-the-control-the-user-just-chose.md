@@ -58,5 +58,5 @@ The branch `fix/trash-grip-focus` (TASK-49907) changes the same decision for a c
 
 Not part of this task: a restore that finishes while the user types in the rail search box rebuilds the rail and drops the unsubmitted text.
 
-Files: `library_media_focus_preservation.py`, `library_media_controller.py`, `library_media_state.py`, `library_notes_state.py` (docstring), `library_screen.py`, `Tests/UI/test_library_media_trash.py`, `Tests/Architecture/test_library_media_wiring.py`.
+Files: `library_media_focus_preservation.py`, `library_media_controller.py`, `library_media_state.py`, `library_notes_state.py` (docstring), `library_screen.py`, `Tests/UI/test_library_media_trash.py`, `Tests/UI/test_library_notes_filter_fast_path_and_draft_extended.py`, `Tests/Architecture/test_library_media_wiring.py`.
 <!-- SECTION:NOTES:END -->
