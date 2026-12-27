@@ -1087,3 +1087,52 @@ async def test_markup_in_a_title_paints_literally(tmp_path, reader):
 
         primary = section.query_one(".console-inspector-section-row-primary", Static)
         assert primary.render().plain == f"Note     {title}"
+
+
+async def test_outputs_section_skips_mount_show_and_refresh_during_teardown(
+    tmp_path, reader, monkeypatch
+):
+    from tldw_chatbook.UI.Console_Modules.right_rail import (
+        CONSOLE_OUTPUTS_DISCLOSURE_ID,
+        ConsoleInspectorRail,
+        ConsoleInspectorSection,
+    )
+
+    async with _console(tmp_path) as console:
+        rail = console.screen.query_one("#console-right-rail", ConsoleInspectorRail)
+        assert rail.ensure_tools_section() is not None
+        assert not rail.query("#console-outputs-section")
+
+        # Pruning rail must not mount Outputs or raise MountError.
+        with monkeypatch.context() as mp:
+            mp.setattr(rail, "_pruning", True)
+            assert rail.ensure_outputs_section(outputs_open=True) is None
+            assert not rail.query("#console-outputs-section")
+
+        # Detached rail must not mount Outputs either (TASK-49230 parity).
+        with monkeypatch.context() as mp:
+            mp.setattr(
+                ConsoleInspectorRail, "is_attached", property(lambda _self: False)
+            )
+            assert rail.ensure_outputs_section(outputs_open=True) is None
+            assert not rail.query("#console-outputs-section")
+
+        # Refresh message arriving after section removal is ignored cleanly.
+        event = ConsoleInspectorSection.ViewAllRequested(CONSOLE_OUTPUTS_DISCLOSURE_ID)
+        rail._outputs_refresh_requested(event)
+
+        # Late _show call while section is pruning must not mutate state.
+        section = await _open_section(console)
+        await _landed(console, section)
+        reads = outputs_section._reads(section)
+        reads.running = True
+        with monkeypatch.context() as mp:
+            mp.setattr(section, "_pruning", True)
+            outputs_section._show(
+                console.screen,
+                section,
+                reads.count,
+                ("stale",),
+                OutputsSnapshot((_entry("Late"),)),
+            )
+            assert reads.running is True

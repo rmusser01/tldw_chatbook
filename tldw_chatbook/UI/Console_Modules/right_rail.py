@@ -837,7 +837,9 @@ class ConsoleInspectorRail(Vertical):
         changed = outputs_open is not None and outputs_open != self._outputs_open
         if changed:
             self._outputs_open = bool(outputs_open)
-        if not self.is_mounted:
+        # A sync still in flight when the app starts closing finds a whole DOM
+        # that already reads as detached; mounting into it raises (TASK-49230).
+        if not self.is_mounted or not self.is_attached or self._pruning:
             return None
         try:
             section = self.query_one(
@@ -882,7 +884,10 @@ class ConsoleInspectorRail(Vertical):
         event.stop()
         from . import outputs_section
 
-        section = self.query_one("#console-outputs-section", ConsoleInspectorSection)
+        try:
+            section = self.query_one("#console-outputs-section", ConsoleInspectorSection)
+        except (NoMatches, QueryError):
+            return
         if section.open:
             outputs_section.request_refresh(self.screen)
         else:

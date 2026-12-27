@@ -314,7 +314,7 @@ def _show(
 ) -> None:
     """Show a finished read, unless a newer one or another chat took its place."""
     reads = _reads(section)
-    if number != reads.count or not section.is_attached:
+    if number != reads.count or not section.is_attached or section._pruning:
         return
     reads.running = False
     section.set_view_all_busy(False)
