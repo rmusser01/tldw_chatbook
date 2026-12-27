@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from hashlib import sha256
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from .contracts import (
@@ -50,6 +51,19 @@ def validate_chat_draft(value: str) -> str:
     if "\x00" in value or len(value.encode("utf-8")) > MAX_CHAT_DRAFT_BYTES:
         raise ValueError("chat draft contains invalid text or exceeds 64 KiB")
     return value
+
+
+def may_repeat_sources(row: Mapping[str, Any]) -> bool:
+    """Whether a saved Local message may hold text from the workspace's sources.
+
+    An answer that does not say what it used may. A question only does when it was
+    saved with that mark; anything else in it was typed or pasted by the person.
+    """
+    try:
+        details = json.loads(row["metadata_json"])["research_chat"]
+        return details["used_evidence"] is not False
+    except (ValueError, KeyError, TypeError):
+        return (row.get("role") or row.get("sender")) == "assistant"
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,6 +208,8 @@ class ResearchChatTurnRequest:
     context_revision: int
     turn_id: str = field(default_factory=lambda: uuid4().hex)
     retry_user_message_id: str = ""
+    #: The question holds text the app made from the sources, such as a Studio output.
+    question_from_sources: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.workspace, QualifiedWorkspaceRef):
@@ -212,6 +228,8 @@ class ResearchChatTurnRequest:
             object.__setattr__(self, "mode", ResearchChatMode(self.mode))
         except (TypeError, ValueError):
             raise ValueError("chat mode is invalid") from None
+        if type(self.question_from_sources) is not bool:
+            raise TypeError("question_from_sources must be bool")
         if type(self.context_revision) is not int or self.context_revision < 0:
             raise ValueError("context revision must be non-negative")
         if not isinstance(self.retrieval, ResearchRetrievalSettings):

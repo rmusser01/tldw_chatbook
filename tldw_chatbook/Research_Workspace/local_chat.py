@@ -44,6 +44,7 @@ from .chat_models import (
     ResearchChatTurnRequest,
     ResearchCitationRef,
     ResearchSourceVersionRef,
+    may_repeat_sources,
     validate_chat_draft,
 )
 from .chat_service import (
@@ -490,6 +491,8 @@ class LocalResearchChat:
         )
         parent = history[-1] if history else None
         self._check_retry_parent(request, parent)
+        if request.retry_user_message_id and may_repeat_sources(parent):
+            request = replace(request, question_from_sources=True)
         sources = {item.catalog_item_id: item for item in request.retrieval_sources}
         selected = len(request.source_snapshot)
         consent = ResearchEgressConsentService()
@@ -501,10 +504,10 @@ class LocalResearchChat:
         approved = overlay.chat_egress_consents if overlay else ()
         if sources:
             await self._check_scope(request, read_sources)
-            if not consent.is_approved(request, approved):
-                raise ValueError(
-                    "Review consent before sending Local source excerpts to this provider"
-                )
+        if not consent.is_approved(request, approved):
+            raise ValueError(
+                "Review consent before sending Local source excerpts to this provider"
+            )
 
         builder = (
             await self._citation_builder()
@@ -572,7 +575,7 @@ class LocalResearchChat:
         )
         if withheld:
             notices.append(
-                "Earlier answers that may use your sources were not sent, because this "
+                "Earlier messages that may use your sources were not sent, because this "
                 "provider is not approved for them in this workspace."
             )
         if retrieved:
@@ -649,7 +652,9 @@ class LocalResearchChat:
                 answer.text,
                 citation_write,
                 signals.usage_payloads(),
-                used_evidence=retrieved or history_evidence,
+                used_evidence=retrieved
+                or history_evidence
+                or request.question_from_sources,
             ),
             parent,
         )
@@ -753,7 +758,7 @@ class LocalResearchChat:
     def _provider_history(request, history, *, share_evidence):
         """Earlier turns for the prompt.
 
-        Also returns whether answers that used the sources were left out, and
+        Also returns whether messages that may repeat the sources were left out, and
         whether any were included.
         """
         if not request.retrieval.history_limit:
@@ -777,9 +782,7 @@ class LocalResearchChat:
                 content=body,
             ):
                 continue
-            evidence = role == "assistant" and _contains_local_evidence(
-                row.get("metadata_json")
-            )
+            evidence = may_repeat_sources(row)
             if evidence and not share_evidence:
                 withheld = True
                 continue
@@ -867,11 +870,14 @@ class LocalResearchChat:
                 sender="user",
                 content=request.user_text,
                 parent_message_id=parent["id"] if parent else None,
+                metadata_json=json.dumps({"research_chat": {"used_evidence": True}})
+                if request.question_from_sources
+                else None,
             )
             details = {
                 "requested_mode": outcome.mode.value,
                 "retrieved": outcome.retrieved,
-                # Also true when it could repeat an earlier answer that used sources.
+                # Also true when it could repeat a question or answer that used sources.
                 "used_evidence": used_evidence,
                 "requested_settings": asdict(request.retrieval),
                 "effective_retrieval": outcome.effective_retrieval,
@@ -953,14 +959,6 @@ def _metadata_without_citations(metadata: str | None) -> str | None:
     except (ValueError, AttributeError, TypeError):
         # Invalid provenance already excludes this content from remote history.
         return metadata
-
-
-def _contains_local_evidence(metadata: str | None) -> bool:
-    """Whether an answer may repeat source text; one that does not say so may."""
-    try:
-        return json.loads(metadata)["research_chat"]["used_evidence"] is not False
-    except (ValueError, KeyError, TypeError):
-        return True
 
 
 def _usage_json(usages, outcome: ResearchChatTurnOutcome) -> str | None:

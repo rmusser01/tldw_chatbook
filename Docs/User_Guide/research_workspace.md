@@ -306,10 +306,13 @@ Set the provider and model for the active owner. A Local workspace starts with
 the app's default provider and model. Each workspace then keeps the provider,
 model, mode, and retrieval options you last used in it. The processing route appears
 in Chat status. Sending Local excerpts to a remote provider requires approval
-for the displayed provider, endpoint class, and source handling. Earlier answers
-that used your sources, or that could repeat such an answer, go only to a provider
-you approved in that workspace; otherwise the status says that they were left out.
-An answer that does not record what it used, such as one synced from another
+for the displayed provider, endpoint class, and source handling. A question that
+holds a Studio output, added with **Discuss in Grounded Chat**, needs the same
+approval, also with **Sources off**. It keeps that mark when you edit it; use
+**Clear draft** to start a question without it. Earlier questions of that kind,
+answers that used your sources, and answers that could repeat either go only to a
+provider you approved in that workspace; otherwise the status says that they were
+left out. Text you type or paste yourself is not marked. An answer that does not record what it used, such as one synced from another
 device, counts as one that did. Server
 retrieval, inference, and history remain with the selected server.
 

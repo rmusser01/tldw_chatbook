@@ -32,6 +32,7 @@ from ...Research_Workspace.chat_models import (
     ResearchChatStaleError,
     ResearchChatTurnRequest,
     ResearchRetrievalSettings,
+    may_repeat_sources,
 )
 from ...Research_Workspace.chat_service import ResearchChatStopped, unless_stopped
 from ...Research_Workspace.contracts import (
@@ -110,6 +111,7 @@ class ResearchChatRegion(Vertical):
         self._more_messages = False
         self._saved_preferences = None
         self._saved_draft = ""
+        self._draft_from_sources = False
         self._overlay_lock = asyncio.Lock()
         self._undo = None
         self._editing = False
@@ -326,7 +328,7 @@ class ResearchChatRegion(Vertical):
         self._speech_destination = None
         self._saved_draft = ""
         self._saved_preferences = None
-        self._composer.load_text("")
+        self._load_draft("")
         self.query_one("#research-chat-route", Static).update(
             "Processing route appears before sending."
         )
@@ -348,6 +350,14 @@ class ResearchChatRegion(Vertical):
     @property
     def _composer(self) -> TextArea:
         return self.query_one("#research-chat-composer", TextArea)
+
+    def _load_draft(self, text: str, *, from_sources: bool = False) -> None:
+        """Replace the draft and say whether it holds a Studio output.
+
+        Typing never removes that mark, because undo can bring the output back.
+        """
+        self._composer.load_text(text)
+        self._draft_from_sources = from_sources
 
     @property
     def _selected_row(self) -> Mapping[str, Any] | None:
@@ -417,7 +427,9 @@ class ResearchChatRegion(Vertical):
                 return
             if overlay:
                 self._saved_draft = overlay.chat_draft
-                self._composer.load_text(overlay.chat_draft)
+                self._load_draft(
+                    overlay.chat_draft, from_sources=overlay.chat_draft_from_sources
+                )
             self._show_preferences(overlay.chat_preferences if overlay else None)
             saved_id = overlay.chat_conversation_id if overlay else ""
             ids = set()
@@ -720,7 +732,14 @@ class ResearchChatRegion(Vertical):
         self._saved_preferences = self._preferences()
 
     def _store_state(
-        self, ref, old_draft, new_draft, conversation, fingerprint, preferences=None
+        self,
+        ref,
+        old_draft,
+        new_draft,
+        from_sources,
+        conversation,
+        fingerprint,
+        preferences=None,
     ):
         store = self.overlay_store
         if store is None:
@@ -739,6 +758,7 @@ class ResearchChatRegion(Vertical):
                 current
                 and current.chat_conversation_id == conversation
                 and current_draft == new_draft
+                and current.chat_draft_from_sources == from_sources
                 and approvals == current.chat_egress_consents
                 and preferences in {None, current.chat_preferences}
             ):
@@ -749,6 +769,7 @@ class ResearchChatRegion(Vertical):
                     current.preferences if current else ResearchPanePreferences(),
                     expected_revision=current.revision if current else 0,
                     chat_draft=new_draft,
+                    chat_draft_from_sources=from_sources,
                     chat_conversation_id=conversation,
                     chat_egress_consents=approvals,
                     chat_preferences=preferences,
@@ -778,6 +799,7 @@ class ResearchChatRegion(Vertical):
                     ref,
                     self._saved_draft,
                     draft,
+                    self._draft_from_sources and bool(draft),
                     conversation,
                     fingerprint,
                     preferences,
@@ -792,7 +814,10 @@ class ResearchChatRegion(Vertical):
                         and not self._composer.text
                     ):
                         self._saved_draft = latest.chat_draft
-                        self._composer.load_text(latest.chat_draft)
+                        self._load_draft(
+                            latest.chat_draft,
+                            from_sources=latest.chat_draft_from_sources,
+                        )
                         raise OverlayConflictError(str(exc)) from None
                 raise
             if self._current(ref, generation):
@@ -804,6 +829,7 @@ class ResearchChatRegion(Vertical):
     async def _resolve_unsaved_draft(self) -> bool:
         """Ask which draft to keep; only this answer may replace another session's."""
         ref, generation = self.ref, self._generation
+        from_sources = self._draft_from_sources
         action = await self._ask_about_unsaved_draft()
         if action not in {"retry", "discard"} or not self._current(ref, generation):
             return False
@@ -811,11 +837,12 @@ class ResearchChatRegion(Vertical):
             latest = await asyncio.to_thread(self.overlay_store.load, ref)
             if latest and self._current(ref, generation):
                 self._saved_draft = latest.chat_draft
+                from_sources = latest.chat_draft_from_sources
         except (OSError, ValueError) as exc:
             # The next save reports storage that is still unavailable.
             logger.warning("Research Chat draft reload failed ({})", type(exc).__name__)
         if action == "discard":
-            self._composer.load_text(self._saved_draft)
+            self._load_draft(self._saved_draft, from_sources=from_sources)
         return True
 
     def explain_busy(self) -> None:
@@ -891,7 +918,7 @@ class ResearchChatRegion(Vertical):
             raise ValueError("Open the workspace conversation before discussing the output.")
         prompt = f'Discuss the Studio output "{title}".\n\n{content}'
         draft = validate_chat_draft(f"{self._composer.text.rstrip()}\n\n{prompt}".lstrip())
-        self._composer.load_text(draft)
+        self._load_draft(draft, from_sources=True)
         self.query_one("#research-chat-mode", Select).value = ResearchChatMode.RAG
         self._retry = None
         await self._save_draft()
@@ -947,7 +974,7 @@ class ResearchChatRegion(Vertical):
 
     @on(Button.Pressed, "#research-chat-clear")
     def clear(self) -> None:
-        self._composer.load_text("")
+        self._load_draft("")
         self._retry = None
         self._run(self._save_draft())
 
@@ -1078,7 +1105,11 @@ class ResearchChatRegion(Vertical):
             self._status("Write a question before sending.")
             return
         request = previous or await self._prepare_request(
-            question, retry_user_message_id=retry_user["id"] if retry_user else ""
+            question,
+            retry_user_message_id=retry_user["id"] if retry_user else "",
+            from_sources=may_repeat_sources(retry_user)
+            if retry_user
+            else self._draft_from_sources,
         )
         if not await self._approve(request, ref, generation):
             return
@@ -1091,7 +1122,11 @@ class ResearchChatRegion(Vertical):
         )
 
     async def _prepare_request(
-        self, question: str, *, retry_user_message_id: str = ""
+        self,
+        question: str,
+        *,
+        retry_user_message_id: str = "",
+        from_sources: bool = False,
     ) -> ResearchChatTurnRequest:
         """Check every option, source and route before anything is created or sent."""
         ref, port = self.ref, self._port(self.ref)
@@ -1122,6 +1157,7 @@ class ResearchChatRegion(Vertical):
             route,
             capture.context_revision,
             retry_user_message_id=retry_user_message_id,
+            question_from_sources=from_sources,
         )
 
     async def _approve(self, request, ref, generation: int) -> bool:
@@ -1140,10 +1176,19 @@ class ResearchChatRegion(Vertical):
             request, saved.chat_egress_consents
         )
         if preflight is not None:
-            source_types = ", ".join(preflight.source_types)
+            evidence = []
+            if preflight.source_count:
+                evidence.append(
+                    f"{preflight.source_body_mode} from {preflight.source_count} "
+                    f"selected source(s) ({', '.join(preflight.source_types)})"
+                )
+            if request.question_from_sources:
+                evidence.append(
+                    "a question with a Studio output made from your sources"
+                )
             prompt = ConfirmationDialog(
                 title="Send Local source evidence?",
-                message=f"Send {preflight.source_body_mode} from {preflight.source_count} selected source(s) ({source_types}) to {preflight.provider}. Destination is on the {preflight.endpoint_class.replace('_', ' ')}. Redaction policy is {preflight.redaction_policy}.",
+                message=f"Send {' and '.join(evidence)} to {preflight.provider}. Destination is on the {preflight.endpoint_class.replace('_', ' ')}. Redaction policy is {preflight.redaction_policy}.",
                 confirm_label="Continue",
                 cancel_label="Cancel",
             )
@@ -1187,7 +1232,7 @@ class ResearchChatRegion(Vertical):
             return
         if result.assistant_message_id:
             if self._composer.text == question:
-                self._composer.load_text("")
+                self._load_draft("")
             self._retry = self._resume = None
             # Show the saved answer first: saving the draft can fail.
             await self._load_transcript(ref, generation, self._session)
@@ -1406,7 +1451,18 @@ class ResearchChatRegion(Vertical):
         if regenerate:
             # Settle everything that can refuse the answer before a branch exists.
             # The branch then supplies the question in place of this one.
-            request = await self._prepare_request("?")
+            question = next(
+                (
+                    item.row
+                    for item in self.query(ResearchChatMessage)
+                    if item.row["id"] == row.get("parent_message_id")
+                    and (row.get("role") or row.get("sender")) == "assistant"
+                ),
+                row,
+            )
+            request = await self._prepare_request(
+                "?", from_sources=may_repeat_sources(question)
+            )
             if not await self._approve(request, ref, generation):
                 return
         branch = await port.branch_chat_session(

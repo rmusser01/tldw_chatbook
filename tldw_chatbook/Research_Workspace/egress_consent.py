@@ -53,7 +53,7 @@ class ResearchEgressConsentService:
         if (
             request.workspace.data_source is WorkspaceDataSource.SERVER
             or not route.remote
-            or not sources
+            or not (sources or getattr(request, "question_from_sources", False))
         ):
             return None
         if (
@@ -91,7 +91,7 @@ class ResearchEgressConsentService:
     def allows_evidence(
         self, request: ResearchChatTurnRequest, approved: tuple[str, ...]
     ) -> bool:
-        """Whether earlier answers built on Local sources may go to this route."""
+        """Whether earlier messages built on Local sources may go to this route."""
         return (
             not request.processing_route.remote
             or self._fingerprint(request) in approved

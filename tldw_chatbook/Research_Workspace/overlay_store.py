@@ -75,6 +75,9 @@ _V4_RECORD_FIELDS = _V3_RECORD_FIELDS | {"deep_research_launches"}
 _V5_RECORD_FIELDS = _V4_RECORD_FIELDS | {"workspace_presentation"}
 # Written only once a workspace has used Chat; an older v5 record has no such field.
 _CHAT_PREFERENCES = "chat_preferences"
+# Written only while the draft holds a Studio output.
+_CHAT_DRAFT_FROM_SOURCES = "chat_draft_from_sources"
+_OPTIONAL_FIELDS = frozenset({_CHAT_PREFERENCES, _CHAT_DRAFT_FROM_SOURCES})
 _WORKSPACE_PRESENTATION_FIELDS = frozenset({"banner", "pinned", "last_opened_at"})
 _CHAT_RECEIPT_FIELDS = frozenset(
     {"turn_id", "conversation_id", "stage", "user_message_id", "assistant_message_id"}
@@ -252,6 +255,7 @@ class ResearchPresentationOverlay:
         default_factory=ResearchWorkspacePresentation
     )
     chat_preferences: ResearchChatPreferences | None = None
+    chat_draft_from_sources: bool = False
 
     def __post_init__(self) -> None:
         try:
@@ -290,6 +294,8 @@ class ResearchPresentationOverlay:
             self.chat_preferences, ResearchChatPreferences
         ):
             raise OverlayValidationError("Chat preferences are invalid")
+        if type(self.chat_draft_from_sources) is not bool:
+            raise OverlayValidationError("Chat draft mark is invalid")
 
 
 @dataclass(frozen=True, slots=True)
@@ -386,6 +392,7 @@ class ResearchPresentationOverlayStore:
         deep_research_launches: Mapping[str, ResearchLaunchContext] | None = None,
         workspace_presentation: ResearchWorkspacePresentation | None = None,
         chat_preferences: ResearchChatPreferences | None = None,
+        chat_draft_from_sources: bool | None = None,
         timestamp: str | None = None,
     ) -> ResearchPresentationOverlay:
         """Compare the current target revision, then atomically replace the file."""
@@ -426,6 +433,7 @@ class ResearchPresentationOverlayStore:
             )
 
         previous = current or ResearchPresentationOverlay(ref, 0, preferences, now, now)
+        draft = previous.chat_draft if chat_draft is None else chat_draft
         saved = ResearchPresentationOverlay(
             ref=ref,
             revision=current_revision + 1,
@@ -442,7 +450,7 @@ class ResearchPresentationOverlayStore:
                 if source_annotations is None
                 else tuple(source_annotations)
             ),
-            chat_draft=previous.chat_draft if chat_draft is None else chat_draft,
+            chat_draft=draft,
             chat_conversation_id=(
                 previous.chat_conversation_id
                 if chat_conversation_id is None
@@ -467,6 +475,12 @@ class ResearchPresentationOverlayStore:
             if workspace_presentation is None
             else workspace_presentation,
             chat_preferences=chat_preferences or previous.chat_preferences,
+            chat_draft_from_sources=bool(draft)
+            and (
+                previous.chat_draft_from_sources
+                if chat_draft_from_sources is None
+                else chat_draft_from_sources
+            ),
         )
         _validate_source_overlay(saved.source_folders, saved.source_annotations)
         records = dict(loaded.records)
@@ -610,7 +624,7 @@ def _decode_record(raw: object, *, schema_version: int) -> ResearchPresentationO
         raise OverlayValidationError("record must be an object")
     _reject_forbidden_keys(raw)
     _require_exact_fields(
-        {key: value for key, value in raw.items() if key != _CHAT_PREFERENCES}
+        {key: value for key, value in raw.items() if key not in _OPTIONAL_FIELDS}
         if schema_version >= 5
         else raw,
         {
@@ -693,6 +707,7 @@ def _decode_record(raw: object, *, schema_version: int) -> ResearchPresentationO
         ),
         workspace_presentation=ResearchWorkspacePresentation(**presentation),
         chat_preferences=chat_preferences,
+        chat_draft_from_sources=raw.get(_CHAT_DRAFT_FROM_SOURCES, False),
     )
 
 
@@ -716,6 +731,8 @@ def _encode_record(record: ResearchPresentationOverlay) -> dict[str, object]:
         if record.chat_preferences
         else {}
     )
+    if record.chat_draft_from_sources:
+        optional[_CHAT_DRAFT_FROM_SOURCES] = True
     return {
         **optional,
         "key": {

@@ -49,10 +49,14 @@ the shared pipelines keeps the whole-query search. When a Chat question matches
 nothing, `search_local` reads the start of each source and marks the rows as
 `openings`. The provider gateway receives only accepted evidence, and
 remote excerpt egress requires a matching fingerprint from
-`ResearchEgressConsentService`. The same fingerprint decides whether earlier
-answers go to a remote provider as history. Each saved answer records
-`used_evidence`: it retrieved, or it was sent an earlier answer that did. An answer
-without that field counts as evidence.
+`ResearchEgressConsentService`. A question that holds a Studio output
+(`question_from_sources`) requires it too, without any source. The same fingerprint
+decides whether earlier messages that may repeat the sources go to a remote provider
+as history. Each saved answer records `used_evidence`: it retrieved, or it was sent
+an earlier message or a question that holds evidence. A question with a Studio output
+is saved with the same field. `may_repeat_sources` reads it: an answer without the
+field counts as evidence, a question without it does not. The overlay keeps the mark
+with the draft (`chat_draft_from_sources`, written only while it is set).
 
 A finished Local answer whose save failed stays in the per-app store in
 `app_research_workspace.py`, next to unfinished Studio operations, until Retry or the
