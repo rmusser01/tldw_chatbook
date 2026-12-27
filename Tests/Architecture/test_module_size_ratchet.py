@@ -2361,7 +2361,9 @@ _BUDGETS: dict[str, int] = {
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
     # 2026-12-06, TASK-45600..45608: Roleplay dictionary/lore prompt transform
     # wiring (RP-04): 7222 -> 7264 (+42).
-    "tldw_chatbook/Chat/console_runtime.py": 7264,
+    # 2026-12-27, TASK-21509 (owner rule 2026-10-04: raise by the change's own
+    # lines): 7,264 -> 7,280, measured; trace upkeep waits for the Console claim.
+    "tldw_chatbook/Chat/console_runtime.py": 7280,
     # 2026-10-27 (TASK-33621.29 / TASK-33621.7, owner decision 2026-10-19,
     # "expand limits, never contort code"): +56 for the rewritten-tail
     # transition (ADR-337 amendment 2026-10-27). The proof itself lives in

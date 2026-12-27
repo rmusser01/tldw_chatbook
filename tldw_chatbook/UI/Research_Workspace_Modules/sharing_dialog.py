@@ -34,7 +34,7 @@ from ...tldw_api.sharing_schemas import (
     ShareScopeType,
     ShareWorkspaceRequest,
 )
-from ...Utils.prune_safe_select import PruneSafeMountMixin
+from ...Utils.prune_safe_select import PruneSafeMountMixin, PruneSafeSelect
 
 
 _PERMISSIONS = {
@@ -148,7 +148,7 @@ class ResearchSharingDialog(
                 classes="research-pane-title",
                 markup=False,
             )
-            yield Select(
+            yield PruneSafeSelect(
                 sections,
                 value=section,
                 allow_blank=False,
@@ -179,7 +179,7 @@ class ResearchSharingDialog(
         self, prefix: str, draft: WorkspaceShareDraft | None
     ) -> ComposeResult:
         yield Static("Access level", markup=False)
-        yield Select(
+        yield PruneSafeSelect(
             [(label, key.value) for key, label in _PERMISSIONS.items()],
             value=(draft.access_level if draft else AccessLevel.VIEW_CHAT).value,
             allow_blank=False,
@@ -194,7 +194,7 @@ class ResearchSharingDialog(
     def _compose_access(self) -> ComposeResult:
         draft = self.draft if self.draft and self.draft.section == "access" else None
         yield Static("Share with", markup=False)
-        yield Select(
+        yield PruneSafeSelect(
             [("Team", "team"), ("Organization", "org")],
             value=draft.scope_type.value if draft else "team",
             allow_blank=False,
@@ -216,7 +216,7 @@ class ResearchSharingDialog(
             yield Button(
                 "Refresh active shares", id="research-share-list", compact=True
             )
-            yield Select([], prompt="Active shares", id="research-share-existing")
+            yield PruneSafeSelect([], prompt="Active shares", id="research-share-existing")
             yield Button(
                 "Review access changes", id="research-share-update", compact=True
             )
@@ -255,7 +255,7 @@ class ResearchSharingDialog(
                 "Copy link", id="research-link-copy", compact=True, disabled=True
             )
             yield Button("Refresh active links", id="research-link-list", compact=True)
-            yield Select([], prompt="Active links", id="research-link-existing")
+            yield PruneSafeSelect([], prompt="Active links", id="research-link-existing")
             yield Button(
                 "Revoke selected link", id="research-link-revoke", compact=True
             )
@@ -264,7 +264,7 @@ class ResearchSharingDialog(
         yield Button(
             "Refresh shared workspaces", id="research-received-list", compact=True
         )
-        yield Select([], prompt="Shared workspaces", id="research-received-select")
+        yield PruneSafeSelect([], prompt="Shared workspaces", id="research-received-select")
         yield Button("Preview workspace", id="research-received-preview", compact=True)
         yield Button("Review clone", id="research-received-clone", compact=True)
         yield Button("Check clone status", id="research-received-status", compact=True)

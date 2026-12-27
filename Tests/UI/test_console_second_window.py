@@ -79,12 +79,18 @@ def test_chat_store_leaves_calls_of_another_window_alone(
     runtime = console_runtime.ConsoleRuntime(app)
     try:
         assert runtime.ensure_chat_store() is not None
+        assert kept_up == ([] if busy else ["recovery", "maintenance"])
+        if other is not None:
+            other.close()
+        # The other window closed: a Retry claims Console, and the upkeep runs once.
+        assert runtime.claim_execution() is None
+        assert runtime.claim_execution() is None
+        assert kept_up == ["recovery", "maintenance"]
     finally:
         for owner in (other, runtime._execution_owner):
             if owner is not None:
                 owner.close()
         app.chachanotes_db.close_connection()
-    assert kept_up == ([] if busy else ["recovery", "maintenance"])
 
 
 def test_claim_reports_unsafe_storage(profile: Path) -> None:

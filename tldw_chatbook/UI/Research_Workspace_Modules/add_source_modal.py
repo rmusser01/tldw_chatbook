@@ -30,7 +30,7 @@ from ...Research_Workspace import (
 )
 from ...Research_Workspace.source_urls import validate_research_source_url
 from ...Third_Party.textual_fspicker import FileOpen
-from ...Utils.prune_safe_select import PruneSafeMountMixin
+from ...Utils.prune_safe_select import PruneSafeMountMixin, PruneSafeSelect
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -195,20 +195,20 @@ class ResearchAddSourceModal(
                 id=f"research-add-{prefix}-query",
             )
             with Horizontal(classes="research-add-filters"):
-                yield Select(
+                yield PruneSafeSelect(
                     _TYPE_OPTIONS,
                     value="",
                     allow_blank=False,
                     id=f"research-add-{prefix}-type",
                 )
-                yield Select(
+                yield PruneSafeSelect(
                     _SORT_OPTIONS,
                     value="updated_desc",
                     allow_blank=False,
                     id=f"research-add-{prefix}-sort",
                 )
             yield Button("Search", id=f"research-add-{prefix}-search", compact=True)
-            yield Select(
+            yield PruneSafeSelect(
                 (("No catalog results loaded", ""),),
                 value="",
                 allow_blank=True,

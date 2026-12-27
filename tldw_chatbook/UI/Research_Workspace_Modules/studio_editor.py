@@ -32,7 +32,7 @@ from ...Research_Workspace.studio_files import (
     save_copy,
 )
 from ...Utils.input_validation import strict_json_loads
-from ...Utils.prune_safe_select import PruneSafeMountMixin
+from ...Utils.prune_safe_select import PruneSafeMountMixin, PruneSafeSelect
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...Workspaces.research_studio import ResearchStudioStore, StudioArtifact
@@ -106,7 +106,7 @@ class StudioEditor(PruneSafeMountMixin, SafeModalDismissMixin, ModalScreen[str |
                 yield self._history
             with VerticalScroll(id="research-studio-fields"):
                 with Horizontal(classes="research-studio-toolbar h-1"):
-                    yield Select(
+                    yield PruneSafeSelect(
                         [(label, kind) for kind, label in OUTPUT_LABELS.items()],
                         value=saved.artifact_type if saved else "summary",
                         allow_blank=False,

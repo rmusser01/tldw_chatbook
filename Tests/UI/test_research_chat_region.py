@@ -398,3 +398,31 @@ async def test_chat_pane_going_away_while_it_opens_does_not_raise(monkeypatch, e
             assert app._exception is None
         finally:
             app._exit = False  # Let run_test's own teardown run as usual.
+
+
+async def test_a_dialog_closed_while_its_dropdowns_open_does_not_raise(monkeypatch):
+    from textual.app import App
+
+    from tldw_chatbook.Research_Workspace import WorkspaceDataSource
+    from tldw_chatbook.UI.Research_Workspace_Modules.add_source_modal import (
+        ResearchAddSourceModal,
+    )
+
+    composing, gate = asyncio.Event(), asyncio.Event()
+    real_compose = Select._compose
+
+    async def held_compose(select):
+        composing.set()
+        await gate.wait()
+        await real_compose(select)
+
+    monkeypatch.setattr(Select, "_compose", held_compose)
+    app = App()
+    async with app.run_test() as pilot:
+        app.push_screen(ResearchAddSourceModal(WorkspaceDataSource.LOCAL))
+        await composing.wait()
+        closing = app.pop_screen()
+        gate.set()
+        await closing
+        await pilot.pause(0.1)
+        assert app._exception is None
