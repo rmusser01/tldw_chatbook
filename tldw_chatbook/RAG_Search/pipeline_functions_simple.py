@@ -26,7 +26,7 @@ from ..Chat.rag_scope import (
     note_id_params,
 )
 from ..Backup_Recovery.participants import run_finite_local_worker
-from .media_passages import read_media_passages
+from .media_passages import MediaPassage, read_media_passages
 from .pipeline_types import SearchResult
 from .local_citation_capture import (
     FINAL_SCORE_KIND_KEY,
@@ -139,6 +139,27 @@ def _record_scope_empty(
 # ==============================================================================
 
 
+def media_passage_result(item: MediaPassage) -> SearchResult:
+    """Present a passage of a media item as a search result."""
+    title, text = item.media.get("title") or "", item.text
+    return SearchResult(
+        source="media",
+        id=f"media_{item.media['id']}_passage_{item.start}",
+        title=title or "Untitled",
+        content=text if text.strip() else title,
+        metadata={
+            "source_id": str(item.media["id"]),
+            "start_char": item.start,
+            "end_char": item.end,
+            "_is_passage": True,
+            "type": item.media.get("type", "unknown"),
+            "author": item.media.get("author", "Unknown"),
+            "ingestion_date": item.media.get("ingestion_date", ""),
+            "_content_is_title_fallback": not text.strip(),
+        },
+    )
+
+
 async def search_media_fts5(
     app: Any,
     query: str,
@@ -204,27 +225,7 @@ async def search_media_fts5(
             id_allowlist,
             limit,
         )
-        return [
-            SearchResult(
-                source="media",
-                id=f"media_{item.media['id']}_passage_{item.start}",
-                title=item.media.get("title") or "Untitled",
-                content=item.text
-                if item.text.strip()
-                else item.media.get("title") or "",
-                metadata={
-                    "source_id": str(item.media["id"]),
-                    "start_char": item.start,
-                    "end_char": item.end,
-                    "_is_passage": True,
-                    "type": item.media.get("type", "unknown"),
-                    "author": item.media.get("author", "Unknown"),
-                    "ingestion_date": item.media.get("ingestion_date", ""),
-                    "_content_is_title_fallback": not item.text.strip(),
-                },
-            )
-            for item in found
-        ]
+        return [media_passage_result(item) for item in found]
 
     search_kwargs: Dict[str, Any] = dict(
         search_query=query,

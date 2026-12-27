@@ -4,12 +4,15 @@ The shared media search matches the whole query as one string and returns the st
 of each item; ``media_passages=True`` is the opt-in that Research Workspace uses.
 """
 
+import time
+
 import pytest
 
 from tldw_chatbook.Chat.rag_scope import EffectiveScope
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.RAG_Search import pipeline_builder_simple as pbs
 from tldw_chatbook.RAG_Search import pipeline_functions_simple as pfs
+from tldw_chatbook.RAG_Search.media_passages import _content_words, _windows
 
 pytestmark = [pytest.mark.unit, pytest.mark.asyncio]
 
@@ -151,3 +154,35 @@ async def test_passages_that_open_with_the_same_text_all_reach_the_answer(media_
     assert len(rows) == 2 and rows[0]["content"][:200] == rows[1]["content"][:200]
     found = " ".join(row["content"] for row in rows)
     assert "cost 47%" in found and "slowed in 2021" in found
+
+
+async def test_every_matching_source_is_read_before_one_of_them_repeats(media_db):
+    story = f"{FILLER * 30}Coral bleaching spread along the reef. " * 12
+    long = add(media_db, "Long survey", story)
+    short = add(media_db, "Short note", "A visitor once photographed the coral.")
+    titled = add(media_db, "Coral bleaching atlas", "Plates and captions only.")
+    rows = await ask(
+        media_db, "Where did coral bleaching spread?", long, short, titled, top_k=3
+    )
+    assert {row["metadata"]["source_id"] for row in rows[:3]} == {long, short, titled}
+
+
+async def test_an_abbreviation_of_single_letters_is_searched(media_db):
+    general = add(media_db, "General", "The policy was reviewed by the committee.")
+    american = add(media_db, "American", "In the U.S. a federal agency decides.")
+    rows = await ask(media_db, "What is the U.S. policy?", general, american)
+    assert {row["metadata"]["source_id"] for row in rows} == {general, american}
+    # A contraction has two runs as well, but it is no search word.
+    assert _content_words("What's the U.S. policy?") == _content_words(
+        "the U.S. policy"
+    )
+
+
+async def test_a_large_source_is_searched_in_reasonable_time():
+    text = "coral " * 200_000
+    hits = [(at, "coral") for at in range(0, len(text), 6)]
+    started = time.process_time()
+    windows = _windows(text, hits)
+    assert time.process_time() - started < 2
+    assert len(windows) > 1000
+    assert all(words == {"coral"} for *_, words in windows)

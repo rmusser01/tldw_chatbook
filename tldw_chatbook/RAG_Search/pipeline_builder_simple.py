@@ -182,6 +182,10 @@ async def _execute_retrieve_step(
         )
 
 
+#: Diagnostics key: names of the text searches that raised instead of returning.
+FAILED_LEGS_DIAGNOSTICS_KEY = "failed_legs"
+
+
 async def _execute_parallel_step(
     step_config: Dict[str, Any], context: PipelineContext
 ) -> List[SearchResult]:
@@ -280,6 +284,11 @@ async def _execute_parallel_step(
                     context.setdefault("diagnostics", {}),
                     SEMANTIC_REASON_SEARCH_ERROR,
                 )
+            else:
+                # Tell a failed text search apart from one that matched nothing.
+                context.setdefault("diagnostics", {}).setdefault(
+                    FAILED_LEGS_DIAGNOSTICS_KEY, []
+                ).append(func_name)
             continue
         all_results.extend(results)
 

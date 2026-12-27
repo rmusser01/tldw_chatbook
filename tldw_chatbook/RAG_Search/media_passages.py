@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
@@ -54,7 +55,9 @@ def _content_words(query: str) -> list[str]:
     words = [
         token
         for token in tokens
-        if any(
+        # "U.S." and "AT&T" are words of several runs; "it's" is a function word.
+        if (len(fts5_token_runs(token)) > 1 and not re.search("['\u2019]", token))
+        or any(
             run.lower() not in FTS5_STOPWORDS
             and not (len(run) == 1 and run.isascii() and run.isalpha())
             for run in fts5_token_runs(token)
@@ -109,7 +112,8 @@ def _windows(
         else:
             end = len(text)
         covered = end
-        words = frozenset(word for at, word in hits if start <= at < end)
+        first, last = bisect_left(hits, (start,)), bisect_left(hits, (end,))
+        words = frozenset(word for _, word in hits[first:last])
         windows.append((start, end, words))
     return windows
 
@@ -180,8 +184,8 @@ def read_media_passages(
         limit: Maximum number of passages.
 
     Returns:
-        Passages, best first. One item can supply several, but each further one
-        ranks lower so that a long item does not crowd out the others.
+        Passages: the best one of each matching item, best item first, then the
+        others by score. A long item therefore does not crowd out the rest.
     """
     if not fts5_query_is_searchable(query):
         return []
@@ -205,8 +209,37 @@ def read_media_passages(
     ranked = []
     for score, (media, text, start, end, _) in scored:
         seen[media["id"]] += 1
-        ranked.append(
-            (score / seen[media["id"]], MediaPassage(media, text, start, end))
-        )
-    ranked.sort(key=lambda item: item[0], reverse=True)
+        turn = seen[media["id"]]
+        rank = (turn > 1, -score / turn)
+        ranked.append((rank, MediaPassage(media, text, start, end)))
+    ranked.sort(key=lambda item: item[0])
     return [passage for _, passage in ranked[:limit]]
+
+
+def read_media_openings(
+    media_db: Any, media_ids: list[str], limit: int
+) -> list[MediaPassage]:
+    """Read how each chosen item starts, for a question none of them matches.
+
+    "Summarize this" names no word of the text it is about.
+
+    Args:
+        media_db: The app's ``MediaDatabase``; read on the calling thread.
+        media_ids: The media items to read.
+        limit: Maximum number of openings.
+
+    Returns:
+        One passage per item, in the order of ``media_ids``.
+    """
+    rows = media_db.execute_query(
+        "SELECT id, title, type, author, ingestion_date, "
+        "substr(content, 1, ?) AS opening FROM Media WHERE deleted = 0 "
+        f"AND is_trash = 0 AND id IN ({','.join('?' * len(media_ids))})",
+        (_PASSAGE_CHARS, *media_ids),
+    )
+    found = {str(row["id"]): dict(row) for row in rows}
+    openings = []
+    for media in (found[key] for key in media_ids if key in found):
+        text = media.pop("opening") or ""
+        openings.append(MediaPassage(media, text, 0, len(text)))
+    return openings[:limit]

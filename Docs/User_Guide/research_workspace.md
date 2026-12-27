@@ -279,13 +279,17 @@ partial text the provider has already returned. Stopping before the provider was
 asked keeps your question in the composer.
 
 - **Sources off** answers without retrieval.
-- **Grounded** requires at least one selected ready source and matching evidence.
+- **Grounded** requires at least one selected ready source, and answers only when
+  it has text from the sources to read.
 - **Auto retrieval** uses ready sources when available and reports **Retrieved**
   or **Did not retrieve** with the saved answer.
 
 Ask a full question. Local text search looks for its meaningful words and sends
-the matching passages, wherever they are in the source. One source can supply
-several passages.
+the matching passages, wherever they are in the source. Every source that matches
+supplies its best passage first; the rest follow by score. If no word of the
+question occurs in the selected sources, as with "Summarize this", Chat sends the
+opening text of each source instead, up to the number of **Results**, and the
+status says so. If the search itself fails, the status says that too.
 
 Open **Retrieval options** to select FTS, Vector, or Hybrid, set result and score
 limits, toggle reranking, and choose whether to record citations. In a
@@ -302,8 +306,10 @@ the app's default provider and model. Each workspace then keeps the provider,
 model, mode, and retrieval options you last used in it. The processing route appears
 in Chat status. Sending Local excerpts to a remote provider requires approval
 for the displayed provider, endpoint class, and source handling. Earlier answers
-that used your sources go only to a provider you approved in that workspace;
-otherwise the status says that they were left out. Server
+that used your sources, or that could repeat such an answer, go only to a provider
+you approved in that workspace; otherwise the status says that they were left out.
+An answer that does not record what it used, such as one synced from another
+device, counts as one that did. Server
 retrieval, inference, and history remain with the selected server.
 
 If a provider is not ready, the status gives the reason, such as a llama.cpp
@@ -312,7 +318,8 @@ the status says that it was cut off. A Local workspace also marks the saved
 answer. Ask the model to continue. Local OpenAI models that use the Responses API,
 and KoboldCpp, do not report the limit. If an answer fails, it names the cause,
 such as a rejected API key. If a finished Local answer cannot be saved, **Retry**
-saves it without asking the provider again.
+saves it without asking the provider again. You can leave Research and come back
+first. The answer is kept only until you close the app.
 
 Highlight a saved message to copy it, look up its citations, or open it in
 Quick Notes. **Citations** lists each marker in the answer, such as [S1], with the
@@ -320,7 +327,8 @@ title of its source. Local Chat supports Edit, Delete, Undo, Branch, and Regener
 Regenerate creates a new Local branch from the saved question. If a Server
 question was saved but its answer was interrupted, **Regenerate** answers it when
 you reopen the conversation. Server Chat
-supports editing saved questions and version-checked message deletion. When a
+supports editing saved questions and version-checked message deletion. Editing or
+deleting an earlier message keeps your place in the conversation. When a
 Local speech provider resolves, **Read aloud** asks you to confirm its processing
 destination before it uses the selected message.
 
@@ -346,8 +354,9 @@ sources. The options show how many of the selected sources it can read. Raise
 those. Data Tables and Slides are different: the Server reads the sources itself.
 
 If an output reaches **Max output tokens**, Studio keeps it and marks it as
-incomplete. Local providers do not report this, so check the end of a long Local
-output. Raise the limit and generate again if text is missing.
+incomplete. Local OpenAI models that use the Responses API, and KoboldCpp, do not
+report this, so check the end of a long output from them. Raise the limit and
+generate again if text is missing.
 
 If a generation stops or cannot be saved, choose **Retry output**. You can leave
 Research and come back first. Studio does not repeat a provider request that

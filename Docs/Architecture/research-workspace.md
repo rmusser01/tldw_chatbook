@@ -44,11 +44,19 @@ topic. `LocalResearchChat` uses `ChatConversationService` and
 The Local retrieval pipelines receive an allowlist of captured selected Media
 IDs. `search_local` opts in to `media_passages=True`, so the media text search
 (`RAG_Search/media_passages.py`) reads the question's content words and returns
-bounded matching passages; every other caller of the shared pipelines keeps the
-whole-query search. The provider gateway receives only accepted evidence, and
+bounded matching passages, one of each matching source first; every other caller of
+the shared pipelines keeps the whole-query search. When a Chat question matches
+nothing, `search_local` reads the start of each source and marks the rows as
+`openings`. The provider gateway receives only accepted evidence, and
 remote excerpt egress requires a matching fingerprint from
 `ResearchEgressConsentService`. The same fingerprint decides whether earlier
-grounded answers go to a remote provider as history.
+answers go to a remote provider as history. Each saved answer records
+`used_evidence`: it retrieved, or it was sent an earlier answer that did. An answer
+without that field counts as evidence.
+
+A finished Local answer whose save failed stays in the per-app store in
+`app_research_workspace.py`, next to unfinished Studio operations, until Retry
+saves it.
 
 `ServerResearchChat` uses the workspace startup route, selected-Media RAG, and
 server chat completion with an explicit workspace scope. It appends user and

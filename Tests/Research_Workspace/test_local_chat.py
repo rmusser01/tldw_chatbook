@@ -28,8 +28,14 @@ from tldw_chatbook.Research_Workspace.local_chat import LocalResearchChat, searc
 from tldw_chatbook.Research_Workspace.overlay_store import (
     ResearchPresentationOverlayStore,
 )
-from tldw_chatbook.Research_Workspace.studio_models import ResearchGenerationConfig
-from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
+from tldw_chatbook.Research_Workspace.studio_generation import (
+    ResearchStudioGenerator,
+    StudioEvidence,
+)
+from tldw_chatbook.Research_Workspace.studio_models import (
+    ResearchGenerationConfig,
+    ResearchStudioRequest,
+)
 from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -576,17 +582,33 @@ async def test_an_answer_cut_at_the_token_limit_is_marked(local_chat, provider, 
             processing_route=route,
         )
         outcome = await chat.answer(question, lambda _: None, asyncio.Event(), sources)
-        studio = SimpleNamespace(
-            workspace=LOCAL,
-            processing_route=route,
-            generation=ResearchGenerationConfig(title="Report"),
+
+        async def evidence(_request):
+            return (StudioEvidence(SOURCE, "Study", "Selected study evidence"),)
+
+        report = ResearchStudioRequest(
+            "output-1",
+            LOCAL,
+            "report",
+            (SOURCE,),
+            ResearchGenerationConfig(title="Report"),
+            route,
+            1,
         )
-        chunks = [
-            item
-            async for item in chat.stream_studio(
-                studio, [{"role": "user", "content": "Write a report"}]
-            )
-        ]
+        consent = ResearchEgressConsentService()
+        preflight = consent.preflight(report)
+
+        async def approvals(_ref):
+            return consent.approve(preflight, ()) if preflight else ()
+
+        generator = ResearchStudioGenerator(
+            sources, evidence, chat.stream_studio, approvals
+        )
+        output = await generator.generate(
+            report,
+            on_chunk=lambda _: None,
+            cancel_event=asyncio.Event(),
+        )
     finally:
         await gateway.aclose()
     cut = reason == "length"
@@ -595,5 +617,122 @@ async def test_an_answer_cut_at_the_token_limit_is_marked(local_chat, provider, 
     saved = db.get_messages_for_conversation(session.conversation_id)[-1]
     assert saved["content"] == "The finding is"
     assert json.loads(saved["metadata_json"])["research_chat"]["truncated"] is cut
-    assert "".join(chunks) == "The finding is"
-    assert [item is STREAM_TRUNCATED for item in chunks] == [False] + [True] * cut
+    assert output.status == "complete" and output.truncated is cut
+    assert output.text.startswith("The finding is")
+    assert ("Max output tokens" in output.text) is cut
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_repeats_a_grounded_one_is_withheld_as_well(local_chat):
+    chat, _, _, provider, *_ = local_chat
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    without_sources = {"mode": "general", "source_snapshot": ()}
+    await ask(local_chat, session)
+    # Sources off, but the on-device model has the grounded answer to repeat.
+    _, repeated = await ask(local_chat, session, "Repeat that", **without_sources)
+    assert not repeated.retrieved
+    branch = await chat.branch(
+        LOCAL,
+        session.conversation_id,
+        (await chat.load_messages(LOCAL, session.conversation_id))[-1],
+    )
+
+    provider.egress, provider.endpoint = "public_network", "https://remote.example"
+    for conversation in (session, branch):
+        _, outcome = await ask(local_chat, conversation, "Why?", **without_sources)
+        assert "The study supports" not in str(provider.messages[-1])
+        assert "were not sent" in outcome.notice
+        # Nothing from the sources reached that turn, so the next one may read it.
+        _, outcome = await ask(local_chat, conversation, "And now?", **without_sources)
+        assert str(provider.messages[-1]).count("The study supports") == 1
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [None, "{}", "broken", '{"research_chat": {"retrieved": false}}'],
+    ids=["none", "synced", "broken", "saved-before-the-flag"],
+)
+def test_an_answer_that_does_not_say_what_it_used_is_withheld(metadata):
+    history = [{"role": "assistant", "content": "Maybe", "metadata_json": metadata}]
+    messages, withheld, included = LocalResearchChat._provider_history(
+        turn(), history, share_evidence=False
+    )
+    assert messages == [] and withheld and not included
+
+
+@pytest.fixture
+def library(local_chat, tmp_path):
+    """Two real Library documents behind the fixture's chat."""
+    media = MediaDatabase(tmp_path / "library.sqlite", client_id="openings")
+    sources = []
+    for title, text in (
+        ("Reef survey", "Bleaching cost the northern reef half of its cover."),
+        ("Harbour log", "Ferries were late on most winter mornings."),
+    ):
+        media_id, _, _ = media.add_media_with_keywords(
+            title=title, media_type="document", content=text, keywords=[]
+        )
+        sources.append(
+            replace(
+                SOURCE, source_id=f"library-{media_id}", catalog_item_id=str(media_id)
+            )
+        )
+    local_chat[0].retrieve = partial(
+        search_local, SimpleNamespace(media_db=media, chachanotes_db=None)
+    )
+
+    async def selected(_ref):
+        return tuple(sources)
+
+    yield media, tuple(sources), (*local_chat[:-1], selected)
+    media.close_connection()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["rag", "auto"])
+@pytest.mark.parametrize(
+    "question", ["Summarize this", "Give me the key points", "Who won the cup final?"]
+)
+async def test_a_question_that_matches_nothing_reads_how_the_sources_open(
+    local_chat, library, mode, question
+):
+    chat, provider = local_chat[0], local_chat[3]
+    _, sources, fixture = library
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    _, outcome = await ask(
+        fixture, session, question, mode=mode, source_snapshot=sources
+    )
+    assert outcome.retrieved
+    assert "No words of your question were found" in outcome.notice
+    assert "opening text of 2 of 2 selected sources" in outcome.notice
+    prompt = provider.messages[-1][0]["content"]
+    assert "Bleaching cost" in prompt and "Ferries were late" in prompt
+    assert "only the start of each source" in prompt
+
+    # A question that matches is answered from what matches, without that notice.
+    _, outcome = await ask(
+        fixture, session, "How bad was bleaching?", mode=mode, source_snapshot=sources
+    )
+    prompt = provider.messages[-1][0]["content"]
+    assert "Bleaching cost" in prompt and "Ferries were late" not in prompt
+    assert "only the start" not in prompt and outcome.notice == ""
+
+
+@pytest.mark.asyncio
+async def test_a_failed_text_search_is_not_reported_as_missing_evidence(
+    local_chat, library, monkeypatch
+):
+    chat = local_chat[0]
+    media, sources, fixture = library
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+
+    def broken(*_args, **_kwargs):
+        raise OSError("fixture-private-path")
+
+    monkeypatch.setattr(media, "search_media_db", broken)
+    options = {"question": "How bad was bleaching?", "source_snapshot": sources}
+    with pytest.raises(ValueError, match="text search .* failed"):
+        await ask(fixture, session, mode="rag", **options)
+    _, outcome = await ask(fixture, session, mode="auto", **options)
+    assert not outcome.retrieved and "failed" in outcome.notice
+    assert "fixture-private-path" not in outcome.notice
