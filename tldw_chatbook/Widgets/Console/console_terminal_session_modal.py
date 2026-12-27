@@ -155,23 +155,21 @@ class ConsoleTerminalSessionModal(
         title = "New Terminal Session" if self.mode == "new" else "Rename Session"
         with Vertical(id="console-terminal-session-modal"):
             yield Static(title, classes="console-modal-header", markup=False)
-            yield Static("Name", classes="console-terminal-session-label")
+            yield Static("Name")
             yield Input(
                 value=self._initial_name,
                 max_length=1024,
                 id="console-terminal-session-name",
             )
             if self.mode == "new":
-                yield Static("Shell", classes="console-terminal-session-label")
+                yield Static("Shell")
                 yield Select(
                     self.shell_options,
                     value="default",
                     allow_blank=False,
                     id="console-terminal-session-shell",
                 )
-                yield Static(
-                    "Starting directory", classes="console-terminal-session-label"
-                )
+                yield Static("Starting directory")
                 yield Input(
                     value=str(self._start_directory),
                     id="console-terminal-session-directory",

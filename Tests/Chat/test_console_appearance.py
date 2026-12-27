@@ -23,7 +23,6 @@ from tldw_chatbook.Chat.console_appearance import (
 )
 from tldw_chatbook.Chat.console_glyphs import (
     GLYPH_APPEARANCE_ASCII_SET,
-    GLYPH_APPEARANCE_ASCII_UNSET,
 )
 
 
@@ -80,10 +79,8 @@ class TestColorValidation:
             assert isinstance(label, str) and label
             assert is_valid_console_appearance_color(value)
 
-    def test_ascii_glyphs_are_pure_ascii(self) -> None:
+    def test_ascii_glyph_is_pure_ascii(self) -> None:
         assert GLYPH_APPEARANCE_ASCII_SET.isascii()
-        assert GLYPH_APPEARANCE_ASCII_UNSET.isascii()
-        assert GLYPH_APPEARANCE_ASCII_SET != GLYPH_APPEARANCE_ASCII_UNSET
 
 
 class TestDataclassValidation:
