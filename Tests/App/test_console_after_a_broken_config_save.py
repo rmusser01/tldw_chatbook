@@ -32,12 +32,19 @@ async def _until(pilot, ready, what: str, timeout: float = 60.0) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("cut", ["inside_a_header", "after_general_header"])
+@pytest.mark.parametrize(
+    "cut", ["inside_a_header", "after_general_header", "no_workspace_database"]
+)
 @private_profile_test
-async def test_console_composes_after_a_broken_save_and_the_repair_is_read(request, cut):
+async def test_console_composes_after_a_broken_save_and_the_repair_is_read(
+    request, monkeypatch, cut
+):
     """``after_general_header`` is valid TOML that drops ``users_name`` (code
     review, Important 1): installed, it moved the running profile to
-    ``default_user``, and it is refused like a broken save instead."""
+    ``default_user``, and it is refused like a broken save instead.
+    ``no_workspace_database`` is the first cut in an app whose workspace
+    database did not open at start-up, so Console names no path for it
+    (TASK-51637)."""
     from tldw_chatbook import config
 
     assert config.save_settings_to_cli_config(
@@ -51,7 +58,10 @@ async def test_console_composes_after_a_broken_save_and_the_repair_is_read(reque
     from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
     from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
+    if cut == "no_workspace_database":
+        monkeypatch.setattr("tldw_chatbook.app_service_wiring.WorkspaceDB", None)
     app = TldwCli()
+    assert (app.local_workspace_db is None) == (cut == "no_workspace_database")
     async with app.run_test(size=(160, 45)) as pilot:
         await _until(
             pilot,
@@ -66,10 +76,10 @@ async def test_console_composes_after_a_broken_save_and_the_repair_is_read(reque
         assert user_dir.name == "g20user", user_dir
         # The save stopped part-way through a table header, or just after the
         # [general] header, where TOML is still valid.
-        if cut == "inside_a_header":
-            end = good.rindex("\n[") + 4
-        else:
+        if cut == "after_general_header":
             end = good.index("[general]\n") + len("[general]\n")
+        else:
+            end = good.rindex("\n[") + 4
         with open(path, "r+", encoding="utf-8") as handle:
             handle.write(good[:end])
             handle.truncate()

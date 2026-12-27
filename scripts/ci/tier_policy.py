@@ -109,6 +109,18 @@ SUBSYSTEM_TESTS = {
         CTRL_S_BINDING_CONTRACT,
         BARE_STORE_OFFLOAD_CENSUS,
     ],
+    # TASK-51637: a strict read added to config.py kept Console from opening
+    # after config.toml was saved broken, and no PR or nightly job ran the test
+    # for it. Three starts of the app, 13-16 s each on a runner (PR #4198), and
+    # the check that must still refuse an incompatible store. Nightly runs all.
+    "tldw_chatbook/config.py": [
+        "Tests/App/test_console_after_a_broken_config_save.py",
+        "Tests/Backup_Recovery/test_mobile_preview_lineage.py::test_running_settings_and_explicit_owner_paths",
+        "Tests/test_config_external_edit_in_place.py::test_a_broken_save_while_running_keeps_the_running_config[cli-truncated]",
+        "Tests/test_config_external_edit_in_place.py::test_a_broken_save_while_running_keeps_the_running_config[cli-renamed_user]",
+        CTRL_S_BINDING_CONTRACT,
+        BARE_STORE_OFFLOAD_CENSUS,
+    ],
     # Keep last: `select_changes` takes the first key a path starts with.
     "tldw_chatbook/": [CTRL_S_BINDING_CONTRACT, BARE_STORE_OFFLOAD_CENSUS],
 }
