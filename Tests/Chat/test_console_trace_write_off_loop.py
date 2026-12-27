@@ -528,12 +528,16 @@ async def test_a_stopped_turn_gives_back_the_prefill_it_never_sent(
         prefill_supported,
         raising=False,
     )
+    # That provider needs an address and takes no tools.
+    controller.base_url = "http://127.0.0.1:9099"
+    controller._agent_runtime_enabled = False
     prefill = store.reasoning_prefill_state(session_id)
     append, press_stop = controller.prompt_history.append, _stop_button(turn)
     leased: list[bool] = []
 
     async def set_before_the_follow_up(text: str) -> None:
-        prefill.set_next(PrefillValue(text="Once"))
+        if text == "first":
+            prefill.set_next(PrefillValue(text="Once"))
         await append(text)
 
     def stop() -> None:
@@ -546,14 +550,20 @@ async def test_a_stopped_turn_gives_back_the_prefill_it_never_sent(
         monkeypatch.setattr(
             controller.prompt_history, "append", set_before_the_follow_up
         )
+        # The shared setup's own submitter leaves the prefill out.
+        coordinator = controller.prompt_queue_coordinator
+        monkeypatch.setattr(
+            coordinator, "_submit_queued", controller._submit_queued_entry
+        )
     turn.on_trace_write = stop
     try:
         result = await turn.send()
 
         assert leased == [True], result
         assert turn.saved() == ([], ("stopped", "Response stopped."))
-        assert prefill.inspect()["next_leased"] is False
-        assert prefill.inspect()["next_enabled"] is True
+        state = prefill.inspect()
+        assert (state["reservation_count"], state["next_leased"]) == (0, False)
+        assert state["next_enabled"] is True
     finally:
         await _finish(turn)
 
