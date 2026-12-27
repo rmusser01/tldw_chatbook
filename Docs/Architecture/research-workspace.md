@@ -120,14 +120,19 @@ sources. `ResearchStudioGenerator` rechecks the captured sources and outbound
 processing consent before using excerpts. Studio retains the captured route and
 generation settings across a retry. The app holds the bounded attempts and known
 Server speech jobs for each authority, so Retry survives a rebuilt screen. They
-are not written to disk. Quit asks when a finished result has no saved owner.
+are not written to disk. Past the limit it drops operations that hold no result
+and no job first. `confirm_research_quit` asks from any tab when a finished result
+has no saved owner. `ResearchStudioService.pending` offers a finished result, then
+a job Retry can reconnect to, then the latest unfinished run.
 
 Provenance records the sources whose excerpts were sent, not the whole
 selection. Data Tables and Slides record every submitted source because their
 owners read it. The generator does not check sources again once the provider has
-answered: a finished result is always saved. History compares the catalog item
-and association versions of a selected source, and only the catalog item version
-of an attached one that is no longer selected.
+answered: a finished result is always saved. History and the check before a
+provider call compare the catalog item and its version. They ignore the
+association version, which a Server raises for every source when the selection or
+order changes. A Server output that was cut off carries `research_truncated` in its
+producer metadata.
 
 Local Summary, Report, and Compare Sources save to Chatbooks. Flashcards and
 Quiz save to the canonical Study deck/cards and Quiz/questions stores. A
@@ -203,7 +208,8 @@ whose native version moved on is shown as changed and its reference is kept.
 
 Each Server owner is probed on its own. If Study cannot be read, history still
 lists the other outputs with an unknown total. `list_outputs` then raises, so
-Copy cannot treat the partial list as complete.
+Copy cannot treat the partial list as complete, and workspace search reports that
+its results are incomplete.
 
 ## Workspace menu and search
 

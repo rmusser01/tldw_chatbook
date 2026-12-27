@@ -361,15 +361,19 @@ generate again if text is missing.
 If a generation stops or cannot be saved, choose **Retry output**. You can leave
 Research and come back first. Studio does not repeat a provider request that
 already finished. Unfinished operations are kept only until you close the app,
-which asks first if a finished result is not saved yet. Retry is not offered when
-the owner cannot continue the operation, for example after a failed Data Tables
-job.
+which asks first if a finished result is not saved yet, whichever tab is open. If
+you start another output first, **Retry output** offers the unsaved one again
+afterwards. Retry is not offered when it could not work, for example after a
+failed Data Tables job or when the sources changed before the provider answered.
+Start a new generation then.
 
 **Output history** can add these notes:
 
 - **Sources changed since generation**: a source was updated or removed after
   Studio read it. The output is kept. Clearing a source's checkbox does not count
   as a change.
+- **Cut off at the Max output tokens limit**: a Server output is incomplete. A
+  Local Audio Summary shows this only in the message when it is saved.
 - **The owner could not be read** or **Some outputs could not be loaded**: the
   items may still exist. Try again before you remove anything.
 
