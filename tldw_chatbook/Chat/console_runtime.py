@@ -4481,8 +4481,10 @@ class ConsoleRuntime:
         persistence = None
         db = getattr(self._app, "chachanotes_db", None)
         if db is not None:
+            refused = self.claim_execution()  # Another window may be writing these.
             try:
-                recover_console_trace_calls(db)
+                if refused is None:
+                    recover_console_trace_calls(db)
             except Exception as exc:
                 logger.warning("console_trace_recovery_failed: {}", type(exc).__name__)
             citation_repository = getattr(
@@ -4606,7 +4608,7 @@ class ConsoleRuntime:
             on_canvas_context_changed=self._sync_canvas_native_context,
         )
         )
-        if db is not None and legacy_normalization_enabled:
+        if db is not None and refused is None and legacy_normalization_enabled:
             self._schedule_legacy_trace_maintenance(db, get_legacy_normalizer)
         self._bind_view_hooks()
         return self._chat_store

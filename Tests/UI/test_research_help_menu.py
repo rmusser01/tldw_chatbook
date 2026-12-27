@@ -97,3 +97,49 @@ async def test_help_opens_console_in_the_selected_local_workspace(tmp_path, monk
             if action == "agent-task":
                 await _until(pilot, lambda: bool(created), "Console created an agent task", timeout=8)
                 assert created == ["study"]
+
+
+@pytest.mark.parametrize("action", ["console", "agent-task"])
+async def test_retry_opens_the_workspace_when_another_window_had_console(
+    tmp_path, monkeypatch, action
+):
+    from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionBusy
+    from tldw_chatbook.UI.Screens import console_unavailable_screen as stand_in
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    provider.cached_context_window = lambda settings: None
+    app.workspace_registry_service.create_workspace(workspace_id="other", name="Other")
+    app.workspace_registry_service.set_active_workspace("other")
+    created = []
+
+    async def record_chat(_screen, workspace_id):
+        created.append(workspace_id)
+
+    monkeypatch.setattr(ChatScreen, "_create_console_chat_in_workspace", record_chat)
+    claim = stand_in.claim_console
+    monkeypatch.setattr(stand_in, "claim_console", lambda _app: ConsoleExecutionBusy())
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(110, 32)) as pilot:
+            screen, _ = await open_chat(app, pilot)
+            screen.query_one("#research-workspace-help", Button).press()
+            selector = f"#research-help-{action}"
+            await _until(pilot, lambda: bool(app.screen.query(selector)), "Console owner link")
+            app.screen.query_one(selector, Button).press()
+            await _until(
+                pilot,
+                lambda: bool(getattr(app.screen, "requested_context", None)),
+                "The request kept for Retry",
+            )
+            monkeypatch.setattr(stand_in, "claim_console", claim)  # The other window closed.
+            app.screen.query_one("#console-unavailable-retry", Button).press()
+            await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console destination")
+            if action == "agent-task":
+                await _until(pilot, lambda: bool(created), "A chat in the asked workspace", timeout=8)
+                assert created == ["study"]
+            else:
+                await _until(
+                    pilot,
+                    lambda: app.workspace_registry_service.get_workspace("study").active,
+                    "Console opened the asked Workspace",
+                )

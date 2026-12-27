@@ -516,6 +516,7 @@ from ...Library.library_rag_state import (
 from ...Constants import (
     CHARACTER_NAV_CONTEXT_RETURN_FOCUS,
     CONSOLE_NAV_CONTEXT_CHARACTER_CONVERSATION_TARGET,
+    CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE,
     CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
     LIBRARY_NAV_CONTEXT_NOTES_CREATE,
     LIBRARY_NAV_CONTEXT_OPEN_SOURCE_ID,
@@ -3467,6 +3468,13 @@ class ChatScreen(BaseAppScreen):
             or CHARACTER_NAV_CONTEXT_RETURN_FOCUS in context
         ):
             self._workspace.apply_character_navigation_context(context)
+
+        if CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE in context:  # kept for a Retry
+            from ..Console_Modules.research_workspace_handoff import queue_workspace_handoff
+
+            ref, create_chat = context[CONSOLE_NAV_CONTEXT_RESEARCH_WORKSPACE]
+            queue_workspace_handoff(self, ref, create_chat=create_chat)
+            return
 
         resume_value = context.get(CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID)
         if isinstance(resume_value, str):

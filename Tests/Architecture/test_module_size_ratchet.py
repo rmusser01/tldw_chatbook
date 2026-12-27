@@ -296,7 +296,8 @@ _BUDGETS: dict[str, int] = {
     # RuntimeError guard on daemon call_later during shutdown.
     # 2026-12-24, TASK-21509 (PR #3771 with dev a594361877 merged in): Research
     # composition stays out of app.py: dev 5,776 -> 5,694, exact measurement.
-    "tldw_chatbook/app.py": 5694,
+    # 2026-12-27, PR #3771 rebased onto dev e78891a8fa: dev's own growth, 5,694 -> 5,716.
+    "tldw_chatbook/app.py": 5716,
     # TASK-34406.5: unchanged startup/footer wiring, born governed.
     # 2026-12-17, TASK-47318: 176 -> 175, the DB-size timer is one call.
     # PR #4140 on dev b2b8d24ce4: exact size after integrating portable sync.
@@ -373,7 +374,9 @@ _BUDGETS: dict[str, int] = {
     # through run_finite_local_worker (rebased onto dev).
     # 2026-12-25, TASK-49037 (owner rule 2026-10-04: raise by the change's own
     # lines): 2184 -> 2202, measured; a worker's slow database open no longer ends the app.
-    "tldw_chatbook/app_lifecycle.py": 2202,
+    # 2026-12-27, TASK-21509 (owner rule 2026-10-04: raise by the change's own
+    # lines): the Research quit check, 2,202 -> 2,206.
+    "tldw_chatbook/app_lifecycle.py": 2206,
     # TASK-33011: TldwCli's screen navigation moved verbatim out of app.py
     # (NavigationMixin); governed there, so governed here.
     # TASK-34000.27 (2026-10-09): 1110 -> 1195 (+85), owner decision
