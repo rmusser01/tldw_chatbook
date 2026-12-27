@@ -2830,7 +2830,11 @@ async def _controller_capture_turn_configuration_snapshot(
     configuration_identity = config.current_config_identity()
     revision = store.session_settings_revision(session_id)
     workspace_id = store.session_workspace_id(session_id)
-    selection = self._provider_selection_for_session(session_id)
+    # Its context lists the staged sources of the chat on screen, and opening
+    # another chat meanwhile must not refuse this one's send (TASK-51749).
+    selection = replace(
+        self._provider_selection_for_session(session_id), workspace_context=None
+    )
     if standard_screen and (
         screen_owner.app_instance is not app
         or screen_owner._ensure_console_chat_store() is not store
@@ -2889,7 +2893,7 @@ async def _controller_capture_turn_configuration_snapshot(
             raise RecoveryRequired("console_snapshot_owner_changed")
     def require_current() -> None:
         require_resident_current()
-        if (self._provider_selection_for_session(session_id) != selection
+        if (replace(self._provider_selection_for_session(session_id), workspace_context=None) != selection
             or (standard_screen and screen_owner._ensure_console_chat_store() is not store)
             or (stock_mcp and not standard_console_sources(service))):
             raise RecoveryRequired("console_snapshot_owner_changed")
@@ -2968,8 +2972,6 @@ async def _controller_capture_turn_configuration_snapshot(
     if context.tool_policy_profile_id == profile and dict(
         context.mcp_definition_maximum
     ) == dict(maximum):
-        from dataclasses import replace
-
         context = replace(
             context,
             mcp_definition_sources=mcp_selection.sources,

@@ -546,6 +546,12 @@ def receive_console_visible_intent(
         )
         if not isinstance(raw, Mapping) or config.config_read_would_wait():
             return None  # Mid-save: the ordinary dispatch waits for the new settings.
+        # TASK-51749: the ordinary dispatch runs the Guardian check (ADR-204 contract 4).
+        try:  # The config is loaded: no cold read, and no Guardian import (ADR-097).
+            if config.get_cli_setting("guardian", "enabled", False):
+                return None
+        except Exception:  # noqa: BLE001 -- doubt: that dispatch decides
+            return None
         preparation = capture_console_received_configuration_preparation(
             screen.app_instance, store, controller, session_id=session_id
         )
@@ -3812,7 +3818,7 @@ async def _prepare_console_turn_to_runtime(
     prefill = store.session_one_shot_prefill_snapshot(session_id)
     attachments = tuple(store.pending_attachments(session_id))
     attachment_ids = tuple(item.attachment_id for item in attachments)
-    evidence = runtime.snapshot_console_staged_evidence()
+    evidence = runtime.snapshot_console_staged_evidence(session_id)
     stash_identity = (
         (stash.text, stash.edit_serial, stash.generation, tuple(stash.segments))
         if stash is not None
@@ -3822,7 +3828,7 @@ async def _prepare_console_turn_to_runtime(
         screen, session_id, expected_controller
     )
     current_attachments = tuple(store.pending_attachments(session_id))
-    current_evidence = runtime.snapshot_console_staged_evidence()
+    current_evidence = runtime.snapshot_console_staged_evidence(session_id)
     if (
         screen._console_runtime() is not runtime
         or runtime._chat_store is not store
