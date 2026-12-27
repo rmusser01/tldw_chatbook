@@ -176,11 +176,15 @@ async def press(pilot, selector):
 
     # A compact pane can be mounted before the compositor lays it out.
     # Wait for the focused control to scroll into view before testing the click.
+    # Notes that load after the focus can push it out again, so scroll once more.
     def fully_visible():
         if not button.region.area:
             return False
         painted = app.screen.find_widget(button)
-        return painted.region.intersection(painted.clip) == painted.region
+        if painted.region.intersection(painted.clip) == painted.region:
+            return True
+        button.scroll_visible(animate=False)
+        return False
 
     await wait_for(pilot, fully_visible)
     assert await pilot.click(selector)
