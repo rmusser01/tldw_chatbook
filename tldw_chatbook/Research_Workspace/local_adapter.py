@@ -386,6 +386,12 @@ class LocalResearchWorkspaceAdapter:
             ref, conversation_id, skip=skip
         )
 
+    def unsaved_chat_request(self, ref: QualifiedWorkspaceRef, conversation_id: str):
+        return self._require_chat(ref).unsaved_request(ref, conversation_id)
+
+    async def check_chat_message(self, ref, conversation_id, selected) -> None:
+        await self._require_chat(ref).check_message(ref, conversation_id, selected)
+
     async def edit_chat_message(self, ref, conversation_id, selected, body):
         await self._require_chat(ref).edit(ref, conversation_id, selected, body)
 

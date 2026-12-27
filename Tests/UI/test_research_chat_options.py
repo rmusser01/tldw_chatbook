@@ -4,7 +4,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Button, Input, ListView, Select, Static
+from textual.widgets import Button, Input, ListView, Select, Static, TextArea
 
 from Tests.app_module_patches import patch_app_global
 from Tests.UI.library_quit_guard_support import _settings_without_splash, _until
@@ -353,3 +353,50 @@ async def test_a_cut_off_answer_is_marked_in_the_status_and_the_transcript(
             False,
             True,
         ]
+
+
+async def test_editing_and_deleting_an_earlier_message_keeps_the_place(research):
+    app, db, _ = research
+    async with app.run_test(size=(160, 40)) as pilot:
+        screen, composer = await open_chat(app, pilot)
+        await send_question(screen, composer, pilot)
+        chat = screen.query_one("#research-chat-pane")
+        for index in range(103):
+            db.add_message(
+                {
+                    "conversation_id": chat.conversation_id,
+                    "sender": "user",
+                    "content": f"Message {index}",
+                }
+            )
+        await reload_chat(pilot, chat)
+        transcript = control(screen, "transcript", ListView)
+        control(screen, "earlier").press()
+        await _until(pilot, lambda: len(transcript.children) == 105, "earlier")
+        await _until(pilot, lambda: not chat.is_busy, "ready")
+
+        def place():
+            return len(transcript.children), transcript.highlighted_child.row["content"]
+
+        transcript.index = 3
+        await _until(pilot, lambda: not control(screen, "edit").disabled, "selected")
+        assert place() == (105, "Message 1")
+        control(screen, "edit").press()
+        body = "#research-chat-edit-body"
+        await _until(pilot, lambda: bool(app.screen.query(body)), "editor")
+        app.screen.query_one(body, TextArea).load_text("Revised 1")
+        app.screen.query_one("#research-chat-edit-save", Button).press()
+        await _until(pilot, lambda: "Message saved" in chat_status(screen), "saved")
+        assert place() == (105, "Revised 1")
+
+        await _until(pilot, lambda: not control(screen, "delete").disabled, "ready")
+        control(screen, "delete").press()
+        await _until(pilot, lambda: bool(app.screen.query("#confirm-button")), "ask")
+        app.screen.query_one("#confirm-button", Button).press()
+        await _until(pilot, lambda: "Message deleted" in chat_status(screen), "deleted")
+        assert place() == (104, "Message 0")
+
+        await _until(pilot, lambda: not control(screen, "undo").disabled, "undo")
+        control(screen, "undo").press()
+        await _until(pilot, lambda: "restored" in chat_status(screen), "restored")
+        assert place() == (105, "Revised 1")

@@ -154,7 +154,7 @@ async def test_local_edit_and_regenerate_preserve_the_existing_draft(
 async def test_read_aloud_uses_the_confirmed_local_speech_destination(
     tmp_path, monkeypatch
 ):
-    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    app, db, provider = build_research_app(tmp_path, monkeypatch)
     spoken = []
     destination = SimpleNamespace(
         provider_label="Test voice",
@@ -205,6 +205,47 @@ async def test_read_aloud_uses_the_confirmed_local_speech_destination(
             await _until(
                 pilot, lambda: spoken == [provider.answer], "selected answer spoken"
             )
+
+            # A message that only "Show earlier" loads can be read too.
+            chat = screen.query_one("#research-chat-pane")
+            for index in range(110):
+                db.add_message(
+                    {
+                        "conversation_id": chat.conversation_id,
+                        "sender": "user",
+                        "content": f"Message {index}",
+                    }
+                )
+            await _until(pilot, lambda: not chat.is_busy, "ready")
+            await chat._load_transcript(chat.ref, chat._generation, chat._session)
+            chat._sync_controls()
+            screen.query_one("#research-chat-earlier", Button).press()
+            transcript = screen.query_one("#research-chat-transcript", ListView)
+            await _until(pilot, lambda: len(transcript.children) == 112, "earlier")
+
+            async def speak(index):
+                await _until(pilot, lambda: not chat.is_busy, "ready")
+                transcript.index = index
+                await _until(pilot, lambda: not button.disabled, "speech available")
+                button.press()
+                await _until(
+                    pilot,
+                    lambda: bool(app.screen.query("#confirm-button")),
+                    "speech confirmation",
+                )
+                app.screen.query_one("#confirm-button", Button).press()
+                await _until(pilot, lambda: not chat.is_busy, "speech finished")
+
+            await speak(0)
+            assert spoken[1:] == ["Please answer briefly"]
+
+            # One that was changed since is still refused.
+            row = transcript.highlighted_child.row
+            db.update_message(row["id"], {"content": "Changed"}, row["version"])
+            await speak(0)
+            assert len(spoken) == 2
+            status = screen.query_one("#research-chat-status", Static)
+            assert "selected message changed" in str(status.render())
 
 
 async def send_question(screen, composer, pilot):

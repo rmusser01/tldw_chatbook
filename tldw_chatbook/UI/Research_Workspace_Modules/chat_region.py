@@ -53,6 +53,10 @@ from .saved_messages_section import ResearchSavedMessagesSection
 
 _SESSION_PAGE = 50
 _SESSION_LOOKUP_PAGES = 10
+_UNSAVED_ANSWER = (
+    "The last answer here was not saved. Retry saves it without asking the provider "
+    "again."
+)
 #: Messages one read returns. A full page means that earlier ones may exist.
 _MESSAGE_PAGE = 100
 _TITLE_CHARS = 60
@@ -435,7 +439,11 @@ class ResearchChatRegion(Vertical):
             await self._load_transcript(ref, generation, self._session, overlay=overlay)
             if self._current(ref, generation):
                 self._ready = True
-                self._status("Write a question, or select a saved conversation.")
+                self._status(
+                    _UNSAVED_ANSWER
+                    if self._unsaved_request
+                    else "Write a question, or select a saved conversation."
+                )
                 self._sync_controls()
                 self.run_worker(
                     self._resolve_speech(ref, generation),
@@ -521,8 +529,9 @@ class ResearchChatRegion(Vertical):
             not self._busy or self._cancel is None
         )
         retry = self.query_one("#research-chat-retry", Button)
-        retry.disabled = disabled or (self._retry is None and self._resume is None)
-        retry.label = "Regenerate" if self._resume is not None else "Retry"
+        unsaved = self._unsaved_request
+        retry.disabled = disabled or not (unsaved or self._retry or self._resume)
+        retry.label = "Regenerate" if self._resume and not unsaved else "Retry"
         for name in ("copy", "note", "citations", "speak"):
             self.query_one(f"#research-chat-{name}", Button).disabled = (
                 disabled or self._selected_row is None
@@ -574,16 +583,37 @@ class ResearchChatRegion(Vertical):
         )
 
     async def _load_transcript(
-        self, ref, generation: int, conversation_id: str, *, overlay=None, save=False
+        self,
+        ref,
+        generation: int,
+        conversation_id: str,
+        *,
+        overlay=None,
+        save=False,
+        keep=False,
+        select="",
     ) -> None:
-        """Show a conversation; ``save`` also remembers it, once its rows are read."""
+        """Show a conversation; ``save`` also remembers it, once its rows are read.
+
+        ``keep`` reloads as many messages as are shown and stays at the same one,
+        or goes to the message ``select``.
+        """
         if not self._current(ref, generation):
             return
         transcript = self.query_one(ListView)
-        if not conversation_id:
-            rows = ()
-        else:
-            rows = await self._port(ref).load_chat_messages(ref, conversation_id)
+        shown = (
+            [item.row["id"] for item in transcript.query(ResearchChatMessage)]
+            if keep
+            else []
+        )
+        at = transcript.index
+        place = [*(shown if at is None else shown[: at + 1]), select]
+        rows, more = (), bool(conversation_id)
+        while more and (not rows or len(rows) < len(shown)):
+            page = await self._port(ref).load_chat_messages(
+                ref, conversation_id, **({"skip": len(rows)} if rows else {})
+            )
+            rows, more = (*page, *rows), len(page) >= _MESSAGE_PAGE
         if not self._current(ref, generation) or conversation_id != self._session:
             return
         if save:
@@ -591,10 +621,15 @@ class ResearchChatRegion(Vertical):
             if not self._current(ref, generation):
                 return
         await transcript.clear()
-        self._more_messages = len(rows) >= _MESSAGE_PAGE
+        self._more_messages = more
         if rows:
             await transcript.extend(ResearchChatMessage(row) for row in rows)
-            transcript.index = len(rows) - 1
+            # After a deletion, the nearest message above it that is still there.
+            index_of = {row["id"]: index for index, row in enumerate(rows)}
+            transcript.index = next(
+                (index_of[key] for key in reversed(place) if key in index_of),
+                len(rows) - 1,
+            )
         self._resume = None
         if overlay and rows:
             tail = rows[-1]
@@ -627,6 +662,13 @@ class ResearchChatRegion(Vertical):
             await transcript.insert(0, items)
             transcript.index = None if selected is None else selected + len(items)
         self._status("Earlier messages loaded." if items else "No earlier messages.")
+
+    @property
+    def _unsaved_request(self) -> ResearchChatTurnRequest | None:
+        """The turn of a finished answer here that is not saved yet."""
+        port = self._port(self.ref) if self.ref and self._session else None
+        find = getattr(port, "unsaved_chat_request", None)
+        return find(self.ref, self._session) if find else None
 
     @property
     def _threshold_applies(self) -> bool:
@@ -874,7 +916,9 @@ class ResearchChatRegion(Vertical):
                 self._sync_sessions()
             raise
         if self._current(ref, generation):
-            self._status("Conversation loaded.")
+            self._status(
+                _UNSAVED_ANSWER if self._unsaved_request else "Conversation loaded."
+            )
 
     @on(Button.Pressed, "#research-chat-new")
     def new_session(self) -> None:
@@ -918,7 +962,9 @@ class ResearchChatRegion(Vertical):
 
     @on(Button.Pressed, "#research-chat-retry")
     def retry(self) -> None:
-        if self._resume is not None:
+        if (unsaved := self._unsaved_request) is not None:
+            self._run(self._send(previous=unsaved), answer=True)
+        elif self._resume is not None:
             self._run(self._send(retry_user=self._resume), answer=True)
         elif (
             self._retry is not None
@@ -1023,7 +1069,10 @@ class ResearchChatRegion(Vertical):
 
     async def _send(self, *, previous=None, retry_user=None) -> None:
         ref, generation = self.ref, self._generation
-        question = retry_user["content"] if retry_user else self._composer.text
+        if previous:
+            question = previous.user_text
+        else:
+            question = retry_user["content"] if retry_user else self._composer.text
         if not question.strip():
             self._status("Write a question before sending.")
             return
@@ -1135,9 +1184,12 @@ class ResearchChatRegion(Vertical):
         if result.assistant_message_id:
             if self._composer.text == question:
                 self._composer.load_text("")
-            await self._save_draft()
             self._retry = self._resume = None
+            # Show the saved answer first: saving the draft can fail.
             await self._load_transcript(ref, generation, self._session)
+            if not self._current(ref, generation):
+                return
+            await self._save_draft()
         status = {
             "complete": "Answer saved",
             "cancelled": "Stopped",
@@ -1226,16 +1278,9 @@ class ResearchChatRegion(Vertical):
             or self._session != session
         ):
             return
-        rows = await self._port(ref).load_chat_messages(ref, session)
+        await self._port(ref).check_chat_message(ref, session, row)
         if not self._current(ref, generation) or self._session != session:
             return
-        if not any(
-            item["id"] == row["id"] and item["version"] == row["version"]
-            for item in rows
-        ):
-            raise ValueError(
-                "The selected message changed. Reload the conversation and try again"
-            )
         played = await handler.speak_guarded_utterance(
             row["content"],
             assistant_kind=None,
@@ -1279,7 +1324,7 @@ class ResearchChatRegion(Vertical):
                 )
         if not self._current(ref, generation) or self._session != session:
             return
-        await self._load_transcript(ref, generation, session)
+        await self._load_transcript(ref, generation, session, keep=True)
         if self._current(ref, generation) and self._session == session:
             self._status("Message saved.")
 
@@ -1311,7 +1356,7 @@ class ResearchChatRegion(Vertical):
         if not self._current(ref, generation) or self._session != session:
             return
         self._undo = (ref, session, tombstones) if tombstones and restorable else None
-        await self._load_transcript(ref, generation, session)
+        await self._load_transcript(ref, generation, session, keep=True)
         if self._current(ref, generation) and self._session == session:
             self._status("Message deleted.")
 
@@ -1326,7 +1371,9 @@ class ResearchChatRegion(Vertical):
         if not self._current(ref, generation) or self._session != session:
             return
         self._undo = None
-        await self._load_transcript(ref, generation, session)
+        await self._load_transcript(
+            ref, generation, session, keep=True, select=tombstones[0][0]
+        )
         if self._current(ref, generation) and self._session == session:
             self._status("Messages restored.")
 

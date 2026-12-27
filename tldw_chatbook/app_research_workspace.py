@@ -33,15 +33,22 @@ if TYPE_CHECKING:
 
 @dataclass(slots=True)
 class _StudioOperations:
-    """Studio work that Retry can continue, kept while screens come and go."""
+    """Studio and Chat work that Retry can continue, kept while screens come and go."""
 
     local: dict = field(default_factory=dict)
     server: dict = field(default_factory=dict)
     speech_jobs: dict = field(default_factory=dict)
+    chat_answers: dict = field(default_factory=dict)
 
 
 # Each visit to Research builds a new screen and new adapters.
 _STUDIO_OPERATIONS: WeakKeyDictionary[Any, _StudioOperations] = WeakKeyDictionary()
+
+
+def has_unsaved_chat_answer(app: TldwCli) -> bool:
+    """Whether a finished Local Chat answer still waits for Retry to save it."""
+    operations = _STUDIO_OPERATIONS.get(app)
+    return operations is not None and bool(operations.chat_answers)
 
 
 def _optional_service[T](read: Callable[[], T]) -> T | None:
@@ -56,6 +63,7 @@ def _local_chat(
     app: TldwCli,
     registry: LocalWorkspaceRegistryService,
     overlay: ResearchPresentationOverlayStore,
+    unsaved: dict,
 ) -> LocalResearchChat | None:
     conversations = _optional_service(lambda: app.local_chat_conversation_service)
     database = read_chat_database(app)
@@ -69,12 +77,15 @@ def _local_chat(
         ChatPersistenceService(
             database,
             workspace_registry=registry,
-            citation_repository=_optional_service(lambda: app.citation_trace_repository),
+            citation_repository=_optional_service(
+                lambda: app.citation_trace_repository
+            ),
         ),
         conversations,
         runtime.ensure_provider_gateway,
         partial(search_local, app),
         overlay,
+        unsaved,
     )
 
 
@@ -96,7 +107,9 @@ def create_research_workspace_screen(
     if local_service is not None:
         from .Research_Workspace.local_studio import LocalStudioAdapter
 
-        chat = _local_chat(app, local_service, overlay_store)
+        chat = _local_chat(
+            app, local_service, overlay_store, studio_operations.chat_answers
+        )
         ports[WorkspaceDataSource.LOCAL] = LocalResearchWorkspaceAdapter(
             local_service,
             media_scope_service=media_scope_service,
