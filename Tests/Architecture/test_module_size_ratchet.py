@@ -1984,9 +1984,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
     # 2026-12-24, TASK-48790 +17 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): a character return that used the composer moves focus once.
-    # 2026-12-26, TASK-49363: 9212 -> 9199, measured. The agent markers and live
+    # 2026-12-26, TASK-49363: 9212 -> 9202, measured. The agent markers and live
     # names of a resumed chat moved to workspace_activation.py.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9199,
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9202,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision

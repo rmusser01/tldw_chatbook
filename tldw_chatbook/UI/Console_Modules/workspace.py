@@ -6797,7 +6797,10 @@ class ConsoleWorkspaceController:
             return False
         restored = True
         try:
-            left = store.active_session_id
+            # A failed activation restores twice; the second keeps the first's chat.
+            left, epoch = store.failed_open_left or (None, None)
+            if epoch != store.active_session_epoch():
+                left = store.active_session_id
             store.switch_session(prior_active_session_id)
             store.failed_open_left = (left, store.active_session_epoch())
             self._bind_composer_after_switch()

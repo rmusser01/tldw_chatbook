@@ -1487,18 +1487,23 @@ def _prepare_with(monkeypatch, step):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("rollbacks", [1, 2])
 async def test_open_returns_to_its_chat_when_a_cancelled_opener_switched_away(
-    monkeypatch,
+    monkeypatch, rollbacks
 ):
-    """The cancelled opener had shown this chat; its screen may be gone by now."""
+    """The cancelled opener had shown this chat; its screen may be gone by now.
+
+    A failed character activation rolls back twice: its opener, then itself.
+    """
     store, registry, before, opened = _two_workspace_chats()
     left_screen = _workspace_screen(store, registry)
     screen = _workspace_screen(store, registry)
 
     async def prepare(*_args):
-        assert await left_screen._restore_console_session_after_failed_open(
-            store, before.id
-        )
+        for _ in range(rollbacks):
+            assert await left_screen._restore_console_session_after_failed_open(
+                store, before.id
+            )
         assert (store.active_session_id, registry.active) == (before.id, "ws-other")
 
     _prepare_with(monkeypatch, prepare)
