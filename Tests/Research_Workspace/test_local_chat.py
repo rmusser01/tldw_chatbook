@@ -4,12 +4,14 @@ from dataclasses import replace
 from functools import partial
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from Tests.Chat.test_citation_trace_repository import _repository as citation_repository
 from Tests.Research_Workspace.test_chat_models import LOCAL, SOURCE, turn
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
@@ -26,6 +28,8 @@ from tldw_chatbook.Research_Workspace.local_chat import LocalResearchChat, searc
 from tldw_chatbook.Research_Workspace.overlay_store import (
     ResearchPresentationOverlayStore,
 )
+from tldw_chatbook.Research_Workspace.studio_models import ResearchGenerationConfig
+from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
 from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
 
 pytestmark = pytest.mark.bootstrap_profile
@@ -529,3 +533,67 @@ async def test_a_provider_that_is_not_ready_gives_its_reason_without_secrets(
         secret in text for secret in ("fixture-pass", "fixture-key", "sk-proj")
     )
     assert text.strip() and shown in {None, text}
+
+
+def _gateway(provider: str, reason: str) -> ConsoleProviderGateway:
+    """The Console gateway, over a llama.cpp server or an adapter that ends so."""
+    final = {"choices": [{"delta": {}, "finish_reason": reason}], "usage": {}}
+    lines = [
+        f"data: {json.dumps(event)}\n\n"
+        for event in ({"choices": [{"delta": {"content": "The finding is"}}]}, final)
+    ]
+
+    def respond(_request):
+        return httpx.Response(200, text="".join(lines) + "data: [DONE]\n\n")
+
+    return ConsoleProviderGateway(
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        config_provider=lambda: {
+            "api_settings": {
+                "llama_cpp": {"api_url": "http://127.0.0.1:9099"},
+                "groq": {"api_key": "fixture-key"},
+            }
+        },
+        environ={},
+        chat_api_call_fn=lambda **_: iter(lines),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["length", "stop"])
+@pytest.mark.parametrize("provider", ["llama_cpp", "groq"])
+async def test_an_answer_cut_at_the_token_limit_is_marked(local_chat, provider, reason):
+    chat, db, *_, sources = local_chat
+    gateway = _gateway(provider, reason)
+    chat.get_gateway = lambda: gateway
+    try:
+        session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+        route = await chat.resolve_route(provider, "model")
+        question = turn(
+            conversation_id=session.conversation_id,
+            mode="general",
+            source_snapshot=(),
+            processing_route=route,
+        )
+        outcome = await chat.answer(question, lambda _: None, asyncio.Event(), sources)
+        studio = SimpleNamespace(
+            workspace=LOCAL,
+            processing_route=route,
+            generation=ResearchGenerationConfig(title="Report"),
+        )
+        chunks = [
+            item
+            async for item in chat.stream_studio(
+                studio, [{"role": "user", "content": "Write a report"}]
+            )
+        ]
+    finally:
+        await gateway.aclose()
+    cut = reason == "length"
+    assert outcome.status == "complete" and outcome.truncated is cut
+    assert ("cut off at the provider's token limit" in outcome.notice) is cut
+    saved = db.get_messages_for_conversation(session.conversation_id)[-1]
+    assert saved["content"] == "The finding is"
+    assert json.loads(saved["metadata_json"])["research_chat"]["truncated"] is cut
+    assert "".join(chunks) == "The finding is"
+    assert [item is STREAM_TRUNCATED for item in chunks] == [False] + [True] * cut

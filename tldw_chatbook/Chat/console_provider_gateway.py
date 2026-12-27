@@ -726,6 +726,8 @@ class ConsoleProviderStreamSignals:
         init=False,
         repr=False,
     )
+    # Whether the latest finished reply was cut off at the token limit.
+    token_limit_reached: bool = field(default=False, init=False)
     provider_work_callback: (
         Callable[[asyncio.Future[Any], Callable[[], Any]], bool] | None
     ) = field(default=None, repr=False, kw_only=True)
@@ -5196,7 +5198,7 @@ class ConsoleProviderGateway:
                                 pass
                             else:
                                 if isinstance(usage_payload, Mapping):
-                                    _maybe_record_usage(usage_payload, call_signals)
+                                    _maybe_record_usage(usage_payload, call_signals, _trace_signals)
                                     # Gateway-native stream: record the bare
                                     # usage dict, exactly once.
                                     _record_gateway_native_usage(usage_payload)
@@ -5569,7 +5571,7 @@ class ConsoleProviderGateway:
                                 "Native local provider request failed.",
                                 provider=provider,
                             )
-                        _maybe_record_usage(payload_response, call_signals)
+                        _maybe_record_usage(payload_response, call_signals, _trace_signals)
                         # Gateway-native one-shot response: record the bare
                         # usage dict, exactly once.
                         _record_gateway_native_usage(payload_response)
@@ -8248,21 +8250,19 @@ def _is_iterable_response(response: Any) -> bool:
 def _maybe_record_usage(
     payload: Mapping[str, Any],
     signals: "_ProviderStreamSignals | None",
+    limit_signals: Any = None,  # told about the token limit when ``signals`` is None
 ) -> None:
-    if signals is None:
+    if (owner := signals or limit_signals) is None:
         return
     usage = payload.get("usage")
-    if "usage" not in payload:
-        choices = payload.get("choices")
-        if (
-            isinstance(choices, list)
-            and len(choices) == 1
-            and isinstance(choices[0], Mapping)
-            and isinstance(choices[0].get("finish_reason"), str)
-            and choices[0]["finish_reason"]
-        ):
-            usage = choices[0].get("usage")
-    if isinstance(usage, Mapping) and usage:
+    choices = payload.get("choices")
+    choice = choices[0] if isinstance(choices, list) and len(choices) == 1 else None
+    reason = choice.get("finish_reason") if isinstance(choice, Mapping) else None
+    if isinstance(reason, str) and reason:
+        getattr(owner, "_aggregate", owner).token_limit_reached = reason == "length"
+        if "usage" not in payload:
+            usage = choice.get("usage")
+    if signals is not None and isinstance(usage, Mapping) and usage:
         signals.record_usage_payload(usage)
 
 

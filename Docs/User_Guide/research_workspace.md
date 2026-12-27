@@ -306,11 +306,13 @@ that used your sources go only to a provider you approved in that workspace;
 otherwise the status says that they were left out. Server
 retrieval, inference, and history remain with the selected server.
 
-If a provider is not ready, the status gives the reason, such as a llama.cpp server
-that cannot be reached. If an answer fails, it names the cause, such as a rejected
-API key. If a
-finished Local answer cannot be saved, **Retry** saves it without asking the
-provider again.
+If a provider is not ready, the status gives the reason, such as a llama.cpp
+server that cannot be reached. If an answer stops at the provider's token limit,
+the status says that it was cut off. A Local workspace also marks the saved
+answer. Ask the model to continue. Local OpenAI models that use the Responses API,
+and KoboldCpp, do not report the limit. If an answer fails, it names the cause,
+such as a rejected API key. If a finished Local answer cannot be saved, **Retry**
+saves it without asking the provider again.
 
 Highlight a saved message to copy it, look up its citations, or open it in
 Quick Notes. **Citations** lists each marker in the answer, such as [S1], with the

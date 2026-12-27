@@ -32,6 +32,7 @@ from tldw_chatbook.RAG_Search.local_citation_capture import (
     format_local_evidence_context,
     normalize_local_result,
 )
+from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
 
 from .chat_models import (
     RESEARCH_CHAT_TOPIC,
@@ -45,7 +46,12 @@ from .chat_models import (
     ResearchSourceVersionRef,
     validate_chat_draft,
 )
-from .chat_service import ResearchChatStopped, collect_answer, unless_stopped
+from .chat_service import (
+    TRUNCATED_NOTICE,
+    ResearchChatStopped,
+    collect_answer,
+    unless_stopped,
+)
 from .contracts import (
     BoundedPageResult,
     ProcessingRoute,
@@ -545,6 +551,8 @@ class LocalResearchChat:
                 )
             ),
         )
+        if answer.truncated:
+            notices.insert(0, TRUNCATED_NOTICE)
         notice = " ".join(filter(None, (answer.failure, *notices)))
         if not answer.text.strip():
             return replace(
@@ -575,7 +583,7 @@ class LocalResearchChat:
         return await self._save_answer(
             _UnsavedAnswer(
                 request,
-                replace(outcome, notice=notice),
+                replace(outcome, notice=notice, truncated=answer.truncated),
                 answer.text,
                 citation_write,
                 signals.usage_payloads(),
@@ -625,6 +633,8 @@ class LocalResearchChat:
             if signals.synthetic_fallback_emitted:
                 raise RuntimeError("Provider response unavailable")
             yield item
+        if signals.token_limit_reached:
+            yield STREAM_TRUNCATED
 
     @staticmethod
     def _filter_results(settings, sources, rows, method):
@@ -782,6 +792,7 @@ class LocalResearchChat:
                 "processing_route": asdict(request.processing_route),
                 "processing_route_fingerprint": outcome.processing_route_fingerprint,
                 "status": outcome.status,
+                "truncated": outcome.truncated,
             }
             assistant_id = persistence.create_message(
                 conversation_id=request.conversation_id,

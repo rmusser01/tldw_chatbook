@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 
 from loguru import logger
 
+from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
+
 from .chat_models import (
     MAX_CHAT_SOURCES,
     ResearchChatTurnOutcome,
@@ -19,6 +21,7 @@ from .chat_models import (
 from .contracts import QualifiedWorkspaceRef, ResearchWorkspacePort
 
 MAX_ANSWER_BYTES = 256 * 1024
+TRUNCATED_NOTICE = "The answer was cut off at the provider's token limit."
 RunTurn = Callable[
     [ResearchChatTurnRequest, Callable[[str], None], asyncio.Event],
     Awaitable[ResearchChatTurnOutcome],
@@ -62,6 +65,7 @@ class StreamAnswer:
     status: ResearchTurnStatus
     text: str = field(repr=False)
     failure: str = field(default="", repr=False)
+    truncated: bool = False
 
 
 class ResearchChatStopped(Exception):
@@ -128,6 +132,7 @@ async def collect_answer(
     pieces = []
     total_bytes = 0
     failure = ""
+    truncated = False
     status: ResearchTurnStatus = "complete"
     stop_task = asyncio.create_task(cancel.wait())
     next_item: asyncio.Task | None = None
@@ -150,6 +155,7 @@ async def collect_answer(
                 item = next_item.result()
             except StopAsyncIteration:
                 break
+            truncated = truncated or item is STREAM_TRUNCATED
             if not isinstance(item, str) or not item:
                 continue
             total_bytes += len(item.encode("utf-8"))
@@ -180,4 +186,4 @@ async def collect_answer(
         close = getattr(stream, "aclose", None)
         if callable(close):
             await asyncio.create_task(close(), context=context)
-    return StreamAnswer(status, "".join(pieces), failure)
+    return StreamAnswer(status, "".join(pieces), failure, truncated)

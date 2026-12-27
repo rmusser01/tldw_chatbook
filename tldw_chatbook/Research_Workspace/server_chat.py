@@ -45,7 +45,12 @@ from .chat_models import (
     validate_chat_draft,
     validate_chat_id,
 )
-from .chat_service import ResearchChatStopped, collect_answer, unless_stopped
+from .chat_service import (
+    TRUNCATED_NOTICE,
+    ResearchChatStopped,
+    collect_answer,
+    unless_stopped,
+)
 from .contracts import (
     BoundedPageResult,
     ProcessingRoute,
@@ -478,7 +483,8 @@ class ServerResearchChat:
             ResearchChatTurnOutcome.from_request(
                 request, status=answer.status, retrieved=retrieved, citations=references
             ),
-            notice=answer.failure,
+            notice=answer.failure or (TRUNCATED_NOTICE if answer.truncated else ""),
+            truncated=answer.truncated,
         )
         if not answer.text.strip():
             return outcome

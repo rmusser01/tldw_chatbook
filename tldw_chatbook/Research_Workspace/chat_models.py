@@ -280,6 +280,8 @@ class ResearchChatTurnOutcome:
     assistant_message_id: str = ""
     #: Why retrieval, history or generation fell short, in words for the person.
     notice: str = ""
+    #: The provider stopped at its token limit, so the answer is incomplete.
+    truncated: bool = False
 
     @classmethod
     def from_request(

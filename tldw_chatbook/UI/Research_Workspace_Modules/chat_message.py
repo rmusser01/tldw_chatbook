@@ -55,6 +55,8 @@ class ResearchChatMessage(ListItem):
             or context.get("generation_state") == "cancelled"
         ):
             heading += " · Stopped"
+        elif context.get("truncated"):
+            heading += " · Cut off at the token limit"
         if context.get("requested_mode") == "auto":
             heading += (
                 " · Retrieved" if context.get("retrieved") else " · Did not retrieve"

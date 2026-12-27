@@ -319,3 +319,37 @@ async def test_chat_says_why_the_provider_is_not_ready(research, monkeypatch):
         await ask(
             screen, pilot, "Ready?", until="not reachable at http://127.0.0.1:9099"
         )
+
+
+async def test_a_cut_off_answer_is_marked_in_the_status_and_the_transcript(
+    research, monkeypatch
+):
+    app, _, provider = research
+    complete = provider.stream_chat
+
+    async def cut_off(resolution, messages, *, signals):
+        async for item in complete(resolution, messages, signals=signals):
+            yield item
+        signals.token_limit_reached = True
+
+    async with app.run_test(size=(160, 40)) as pilot:
+        screen, _ = await open_chat(app, pilot)
+        await ask(screen, pilot, "First?")
+        monkeypatch.setattr(provider, "stream_chat", cut_off)
+        chat = await ask(screen, pilot, "Second?", until="cut off at the provider's")
+        await reload_chat(pilot, chat)
+        await _until(
+            pilot,
+            lambda: len(chat.query(".research-chat-message-heading")) == 4,
+            "saved answers shown",
+        )
+        headings = [
+            str(heading.render())
+            for heading in chat.query(".research-chat-message-heading")
+        ]
+        assert ["Cut off at the token limit" in text for text in headings] == [
+            False,
+            False,
+            False,
+            True,
+        ]

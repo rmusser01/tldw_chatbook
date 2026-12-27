@@ -17,6 +17,7 @@ from tldw_chatbook.Research_Workspace.overlay_store import (
     ResearchPresentationOverlayStore,
 )
 from tldw_chatbook.Research_Workspace.server_chat import ServerResearchChat
+from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
 from tldw_chatbook.tldw_api.exceptions import APIConnectionError
 
 
@@ -562,3 +563,23 @@ async def test_server_pages_back_through_a_long_conversation(server_chat, monkey
         assert len(rows) == size
         seen = [*rows, *seen]
     assert seen == server.rows
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cut", [True, False])
+async def test_a_server_answer_cut_at_the_token_limit_is_marked(
+    server_chat, monkeypatch, cut
+):
+    chat, server, _, sources = server_chat
+
+    async def stream(_request, **_kwargs):
+        yield "The study found"
+        if cut:
+            yield STREAM_TRUNCATED
+
+    monkeypatch.setattr(server, "stream_chat_completion", stream)
+    outcome = await chat.answer(
+        server_turn(chat), lambda _: None, asyncio.Event(), sources
+    )
+    assert outcome.status == "complete" and outcome.truncated is cut
+    assert ("cut off at the provider's token limit" in outcome.notice) is cut
