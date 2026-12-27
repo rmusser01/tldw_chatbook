@@ -5,6 +5,8 @@ import random
 from typing import Optional, Any, List, Tuple, Dict
 from dataclasses import dataclass
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -67,7 +69,7 @@ class StarfieldEffect(BaseEffect):
             initial_speed_factor=initial_speed_factor,
         )
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         styled_chars_on_grid: Dict[Tuple[int, int], Tuple[str, str]] = {}
 
         for i in range(len(self.stars)):

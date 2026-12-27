@@ -13,7 +13,7 @@ priority: low
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-Three splash cards do not play correctly. Two look frozen when they start: the first ten frames of `starfield` and of `level_up` are identical. `starfield` first changes after about 0.8 s and then keeps its stars within about 8 cells of the centre, and `level_up` changes nothing until its hundredth frame. `starfield` is in the shipped `active_cards`. `Tests/Widgets/test_splash_screen_fixes.py` already describes the intended behaviour; both tests failed on `dev` and are marked as expected failures. `chaotic_typewriter` raises `MarkupError` on some frames, or loses its text as the text settles.
+Three splash cards do not play correctly. Two look frozen when they start: the first ten frames of `starfield` and of `level_up` are identical. `starfield` first changes after about 0.8 s and then keeps its stars within about 8 cells of the centre, and `level_up` changes nothing until its hundredth frame. `starfield` is in the shipped `active_cards`. `Tests/Widgets/test_splash_screen_fixes.py` already describes the intended behaviour; both tests failed on `dev` and were marked as expected failures until this task. `chaotic_typewriter` raises `MarkupError` on some frames, or loses its text as the text settles.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

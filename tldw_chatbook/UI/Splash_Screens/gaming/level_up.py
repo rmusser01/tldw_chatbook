@@ -3,6 +3,8 @@
 import random
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -18,7 +20,7 @@ class LevelUpEffect(BaseEffect):
         self.progress = 0
         self.particles = []
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         self.progress += 1
         if self.progress >= 100:
             self.progress = 0

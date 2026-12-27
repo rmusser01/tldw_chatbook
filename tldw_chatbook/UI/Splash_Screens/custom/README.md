@@ -34,7 +34,7 @@ This directory is for user-contributed splash screen effects. To add your own ef
 ## Available Utilities
 
 The `BaseEffect` class provides:
-- `_grid_to_string(grid, style_grid)`: Convert 2D arrays to styled text
+- `_grid_to_string(grid, style_grid)`: Encode 2D character and style arrays as a frame (parsed `Content`, not a string)
 - `_add_centered_text(grid, style_grid, text, y, style)`: Add centered text
 - `frame_count`: Current frame number
 - `start_time`: Animation start time
@@ -46,6 +46,9 @@ The `BaseEffect` class provides:
 
 import random
 from typing import Optional
+
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -59,7 +62,7 @@ class MyAwesomeEffect(BaseEffect):
         self.height = kwargs.get('height', 24)
         self.title = kwargs.get('title', 'TLDW Chatbook')
         
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[str | Content]:
         """Generate the next frame of animation."""
         # Create grids for characters and styles
         grid = [[' ' for _ in range(self.width)] for _ in range(self.height)]
@@ -71,7 +74,7 @@ class MyAwesomeEffect(BaseEffect):
         # Add title
         self._add_centered_text(grid, styles, self.title, self.height // 2, "bold cyan")
         
-        # Convert to string and return
+        # Encode the grid as a frame
         return self._grid_to_string(grid, styles)
 ```
 
