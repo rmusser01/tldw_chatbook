@@ -845,6 +845,10 @@ after the first chunk. Each encoded request is limited to five minutes of
 24 kHz audio (7,200,000 samples). One growable buffer holds the float32 samples;
 encoding reads it without a second full float-array copy. The buffer retains
 at most 28.8 MB of sample data; model inference and codec working memory are separate.
+A failed conversion raises `audio_response_invalid` with the recovery action
+`use_wav`, or `generation_failed` with `retry` if WAV itself failed. A reply without
+any audio raises `generation_failed` with `edit_request`. The backend never reports
+an empty clip as a success.
 An oversized request stops without publishing a partial audio file. Shorten
 the text or choose PCM for longer speech and incremental playback. Encoded
 output within the budget still waits for synthesis to finish.

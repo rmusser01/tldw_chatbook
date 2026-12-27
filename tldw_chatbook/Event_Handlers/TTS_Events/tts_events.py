@@ -4084,11 +4084,10 @@ class TTSEventHandler:
                     "Kokoro non-English speech is limited to 510 phonemes per "
                     "segment; split long text with newlines"
                 )
-            if (
-                error.code == "request_invalid"
-                and error.recovery_action == "shorten_text"
-            ):
+            if error.recovery_action == "shorten_text":
                 return "Generated audio is too long to buffer; shorten the text"
+            if error.recovery_action == "edit_request":
+                return "TTS generation failed; change the text or the speech settings"
             if (
                 error.code == "request_invalid"
                 and error.recovery_action == "shorten_text_or_use_pcm"
