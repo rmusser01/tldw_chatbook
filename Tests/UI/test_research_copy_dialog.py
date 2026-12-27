@@ -479,6 +479,66 @@ async def test_one_action_omits_every_unsupported_item_and_rows_show_titles(
             assert len(owner.saved) == 1
 
 
+async def test_keep_all_existing_items_leaves_the_choices_already_made():
+    from textual.app import App
+
+    from tldw_chatbook.UI.Research_Workspace_Modules.copy_dialog import (
+        ResearchCopyPreview,
+    )
+
+    source = QualifiedWorkspaceRef("server", "source", "profile-1", "principal-1")
+    target = QualifiedWorkspaceRef("local", "target")
+
+    def build(choices):
+        return ResearchCopyPreflightBuilder().build(
+            source,
+            target,
+            tuple(
+                ResearchCopyCandidate(
+                    CopyOwnerRef(source, "artifact", str(position), 1),
+                    destination=CopyOwnerRef(target, "artifact", f"old-{position}", 1)
+                    if position < 4
+                    else None,
+                    conflict=choices.get(position),
+                )
+                for position in range(5)
+            ),
+            available={CopyItemKind.ARTIFACT: frozenset({CopyTreatment.CONTENT})},
+            created_at="2026-11-24T19:00:00Z",
+        )
+
+    app = App()
+    async with app.run_test(size=(140, 45)) as pilot:
+        results = []
+        first = build({0: CopyConflictChoice.COPY_AS_NEW})
+        await app.push_screen(ResearchCopyPreview(first), results.append)
+        picked = app.screen.query_one("#research-copy-choice-1", Select)
+        picked.value = CopyConflictChoice.COPY_AS_NEW
+        await pilot.pause()
+        app.screen.query_one("#research-copy-keep-existing", Button).press()
+        await _until(pilot, lambda: bool(results), "the choices")
+        assert results == [
+            {
+                0: CopyConflictChoice.COPY_AS_NEW,
+                1: CopyConflictChoice.COPY_AS_NEW,
+                2: CopyConflictChoice.KEEP_DESTINATION,
+                3: CopyConflictChoice.KEEP_DESTINATION,
+            }
+        ]
+
+        reviewed = build(results[0])
+        await app.push_screen(ResearchCopyPreview(reviewed))
+        assert not app.screen.query("#research-copy-keep-existing")
+        assert not app.screen.query_one("#research-copy-confirm", Button).disabled
+        assert [item.actionable for item in reviewed.items] == [
+            True,
+            True,
+            False,
+            False,
+            True,
+        ]
+
+
 async def test_a_copy_that_another_window_runs_says_when_to_try_again(
     tmp_path, monkeypatch
 ):

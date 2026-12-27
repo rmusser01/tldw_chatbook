@@ -367,6 +367,13 @@ class ResearchCopyPreview(
             and item.reason
             in {CopyReason.OWNER_UNSUPPORTED, CopyReason.SOURCE_REVISION_REQUIRED}
         }
+        self._existing = {
+            position
+            for position, item in enumerate(manifest.items)
+            if item.treatment is CopyTreatment.BLOCKED
+            and item.conflict is None
+            and item.destination is not None
+        }
 
     def _can_confirm(self) -> bool:
         return any(row.actionable for row in self.manifest.items) and all(
@@ -430,7 +437,7 @@ class ResearchCopyPreview(
                         version = (
                             f"version {item.destination.version}"
                             if item.destination.has_revision
-                            else "owner unavailable"
+                            else "no longer in this workspace"
                         )
                         yield Static(
                             f"Previous destination {item.destination.owner_id} · {version}",
@@ -464,6 +471,12 @@ class ResearchCopyPreview(
                     id="research-copy-omit-unsupported",
                     compact=True,
                 )
+            if self._existing:
+                yield Button(
+                    "Keep all existing items",
+                    id="research-copy-keep-existing",
+                    compact=True,
+                )
             if has_choices:
                 yield Button(
                     "Review Copy choices", id="research-copy-resolve", compact=True
@@ -493,6 +506,18 @@ class ResearchCopyPreview(
     def omit_unsupported(self) -> None:
         self.dismiss(
             self._choices() | dict.fromkeys(self._unsupported, CopyConflictChoice.OMIT)
+        )
+
+    @on(Button.Pressed, "#research-copy-keep-existing")
+    def keep_existing(self) -> None:
+        """Keep every existing item that has no choice yet, picked or reviewed."""
+        self.dismiss(
+            {
+                position: CopyConflictChoice.KEEP_DESTINATION
+                if choice is None and position in self._existing
+                else choice
+                for position, choice in self._choices().items()
+            }
         )
 
     @on(Select.Changed)
