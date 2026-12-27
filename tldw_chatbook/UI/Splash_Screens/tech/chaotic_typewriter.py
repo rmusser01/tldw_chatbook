@@ -4,6 +4,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -64,7 +66,7 @@ class ChaoticTypewriterEffect(BaseEffect):
         self.convergence_start = 2.0  # Start converging after 2 seconds
         self.convergence_duration = 1.5
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         """Update chaotic typewriter effect."""
         elapsed = time.time() - self.start_time
         current_time = time.time()
