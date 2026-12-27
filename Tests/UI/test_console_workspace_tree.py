@@ -1397,6 +1397,7 @@ async def test_removing_final_selectable_node_requests_owning_section_recovery()
         await pilot.pause()
         tree.move_cursor(tree.workspace_nodes["w1"])
         tree.focus()
+        await pilot.pause()
 
         tree.sync_projection((), expanded_workspace_ids=set())
         await pilot.pause()
@@ -1409,12 +1410,37 @@ async def test_removing_final_selectable_node_requests_owning_section_recovery()
 
 
 @pytest.mark.asyncio
+async def test_space_without_a_cursor_row_toggles_nothing() -> None:
+    """TASK-49220: line -1 made Textual toggle the last workspace."""
+    tree = _tree()
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        tree.focus()
+        await pilot.pause()
+        assert tree.cursor_node is None
+        before = {key: n.is_expanded for key, n in tree.workspace_nodes.items()}
+
+        await pilot.press("space")
+        await pilot.pause()
+        assert {
+            key: node.is_expanded for key, node in tree.workspace_nodes.items()
+        } == before
+
+        tree.move_cursor(tree.workspace_nodes["w1"])
+        await pilot.press("space")
+        await pilot.pause()
+        assert tree.workspace_nodes["w1"].is_expanded is not before["w1"]
+
+
+@pytest.mark.asyncio
 async def test_disappearing_pressed_key_requests_keyed_focus_recovery() -> None:
     tree = _tree()
     app = _TreeHarness(tree)
     async with app.run_test(size=(60, 20)) as pilot:
         await pilot.pause()
         tree.move_cursor(tree.workspace_nodes["w1"])
+        tree.focus()
+        await pilot.pause()
         tree._pressed_node_key = "workspace:w2"
         tree._last_pointer_click_key = "workspace:w2"
 

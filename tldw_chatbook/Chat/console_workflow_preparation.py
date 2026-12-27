@@ -311,7 +311,7 @@ class _PreparedWorkflowReply:
         ) = None
         from tldw_chatbook import config
 
-        self._config_identity = config.current_config_identity()
+        self._config_identity = config.config_source_identity()
         self.local_providers = {}
         self._planning_builtins = ()
         self._planning_executors = {}
@@ -399,7 +399,7 @@ class _PreparedWorkflowReply:
             if self._planning_provider_failure:
                 raise PermissionError("planning provider return remains uncertain")
         if (
-            config.current_config_identity() != self._config_identity
+            config.config_source_identity() != self._config_identity
             or self.runtime.agent_bridge is not self.bridge
             or self.runtime.chat_controller is not self.controller
             or self.controller._agent_bridge is not self.bridge

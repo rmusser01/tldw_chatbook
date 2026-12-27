@@ -1715,6 +1715,10 @@ async def test_schedules_screen_matches_approved_control_plane_columns():
     async with host.run_test(size=(160, 42)) as pilot:
         screen = _active_destination_screen(host)
         await _wait_for_selector(screen, pilot, "#scheduling-task-detail-empty-state")
+        # The detail pane mounts with its placeholder before the initial
+        # load_tasks worker finishes and publishes the empty-queue state
+        # (TASK-49037 moved the mount-time status reads off the UI thread).
+        await _wait_for_visible_text(screen, pilot, "No scheduled tasks yet")
         await pilot.pause()
 
         visible_text = _visible_static_text(screen)

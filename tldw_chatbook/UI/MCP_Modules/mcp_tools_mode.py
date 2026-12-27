@@ -37,6 +37,7 @@ from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import (
 )
 from tldw_chatbook.UI.MCP_Modules.mcp_schema_form import parse_schema
 from tldw_chatbook.UI.Widgets.table_click_select import DataTableClickSelectMixin
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeSelect, is_retired
 
 _TABLE_COLUMNS = ("Tool", "State", "Server", "Tags", "Schema")
 # UX batch item 11: the Tags column is omitted entirely when no tool in the
@@ -147,7 +148,7 @@ class _MCPToolsServerOverlay(SelectOverlay):
         return super().post_message(message)
 
 
-class MCPToolsServerSelect(Select):
+class MCPToolsServerSelect(PruneSafeSelect):
     """A catalog filter whose committed choice survives background refresh."""
 
     def compose(self) -> ComposeResult:
@@ -417,6 +418,8 @@ class MCPToolsMode(DataTableClickSelectMixin, VerticalScroll):
             )
 
     async def on_mount(self) -> None:
+        if is_retired(self):
+            return
         table = self.query_one("#mcp-tools-table", DataTable)
         table.add_columns(*_TABLE_COLUMNS)
         # TASK-34394: the cached schema verdicts describe THIS catalog --

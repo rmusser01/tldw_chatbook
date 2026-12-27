@@ -143,7 +143,7 @@ def _source_identity(source: Any) -> tuple[Any, ...]:
         bound,
         config,
         sys.modules.get("tldw_chatbook.config"),
-        config.current_config_identity(),
+        config.config_source_identity(),
         config._CONFIG_CACHE_SOURCE,
         bound.profile,
         bound.selected,

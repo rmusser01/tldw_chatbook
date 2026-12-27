@@ -738,7 +738,14 @@ async def test_leaving_console_preserves_stream_queue_and_controller_state():
     coordinator = controller.prompt_queue_coordinator
 
     turn = asyncio.create_task(controller.submit_draft("hello"))
-    await asyncio.wait_for(gateway.started.wait(), timeout=1)
+    # The first turn in a process imports the send path (5 s under load), so
+    # this only guards against a hang; a turn that dies early ends the wait.
+    started = asyncio.create_task(gateway.started.wait())
+    await asyncio.wait(
+        {turn, started}, timeout=60, return_when=asyncio.FIRST_COMPLETED
+    )
+    started.cancel()
+    assert gateway.started.is_set(), turn
     await asyncio.sleep(0)
     session_id = store.active_session_id
     assert controller._active_stream_tasks.get(session_id) is not None

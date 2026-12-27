@@ -13,6 +13,7 @@
 - **Cancelling a Textual worker does not cancel its underlying thread.** `asyncio.wait_for` around un-cancellable blocking work is not a real bound (TASK-19561). Trigger cancellation from the exact state the test claims to cancel, and join or bound thread completion.
 - **To reproduce a load-dependent race, delay the one message, reload or lock you suspect (TASK-48721).** Slowing the whole test, or running it on a machine at load 140, kept the original order and passed. Delaying only the dialog's layout, one folder reload, or one display check reproduced each failure on demand.
 - **Waiting for the worker an action queued misses follow-up work that worker schedules (TASK-39058).** Join the actual terminal publication or save barrier, not an intermediate worker or replaceable display read (TASK-40788, TASK-40818).
+- **Before you wait for a state, check it is not already true (TASK-33621.143, TASK-37813).** A test pressed Cancel and waited for the message to be "back" in the composer, but it had never left, so the wait returned at once and the next assertion ran before Cancel did. It looked like a slow refill for two months and hid a real bug. Wait on what only the action changes, or assert the opposite state first.
 - **Check `app.workers` on the running app, not the factory object (TASK-40328).** Polling `workers` on an unmounted factory app is vacuously empty.
 
 ## Real Paths vs Fakes & Harness Fidelity
@@ -24,6 +25,7 @@
 - **A test that accepts `"succeeds OR refuses with a reason"` passes its own negative control (TASK-40305).** Assert the exact expected outcome per test case; never accept both branches in one test.
 - **Guard against vacuous loops over import-populated registries (TASK-36948.1).** In a fresh process, a table populated only when modules import starts empty — assert the table is non-empty before looping.
 - **Beware a wrapper that fails silently and makes the file look untouched (TASK-36385).** Positive assertions ("new value persisted") must accompany negative assertions ("file unchanged on refusal").
+- **A send helper whose callers all need the send accepted must check that it was, and say why not (TASK-49013).** `_send` ignored a refused Console send, so two CI runs waited 30 s and reported `turn 1 did not reply`. The refusal took 0.4 s and its reason was in neither log, so the cause could not be found afterwards. Fail in the helper, with the refusal's traceback or notice.
 - **Exercise production surfaces, not just internal helpers.** A harness `Ctrl+Q` proves the pump, not app quit (TASK-33621.28); a preset unit test never touches the user setup screen; a fake adapter can swallow kwargs production rejects.
 
 ## UI, Layout & State Evidence
@@ -45,6 +47,7 @@
   - An interrupted pytest run leaves stale later-suite nodes in `lastfailed` (TASK-19520).
   - A repeat plugin cannot reach `@private_profile_test` subprocess children (TASK-39052).
   - A spawn crash target must not import the full app before crashing (TASK-40725).
+- **Match a CI failure by its line number, not its message (TASK-48940).** One test made the same focus assertion at lines 120 and 146. A forced repro gave CI's exact message at 120, so 120 was fixed; CI had failed at 146. Check that the repro's traceback names CI's line before calling it reproduced.
 - **Debug hangs directly instead of guessing (TASK-40324, TASK-7045):**
   - Inside `run_test`, Textual redirects `sys.stdout`; write emergency diagnostics to fd 1 (`os.write(1, ...)`).
   - A timeout stack dump on an awaited `Event` hides the hung owner; dump every non-idle task's await chain (following `asend` via `frame.f_locals['self'].gen`).
@@ -57,3 +60,4 @@
 - **Do not trust idle single-shard timings as universal lane budgets (TASK-40724, TASK-36532).** Check current CI job durations and time reclaim/cleanup cost as well as steady-state leaks (TASK-33620.15.3).
 - **Never batch fixture DDL via `with conn:` alone (TASK-40726).** Python's `sqlite3` connection context commits/rolls back DML; it does not batch implicit DDL commits.
 - **A sleeping loopback server handler is paid in full on `async with server` exit (TASK-38965).** Abort or unblock sleeping handlers before closing the test server.
+- **Compare a late result with the code's own retry steps before blaming a slow runner (TASK-49012).** A render came 3.26 s after its trigger with a 1.6 s backoff pending, which looked like slowness. The next backoff step is 3.2 s, so a lock held for an instant had probably sent the sync to it (inferred: the CI log records no refusal). A forced 2 s delay failed the same line, but only a forced lock landed on 3.25 s.

@@ -133,8 +133,8 @@ def probe_e_writes_config_then_its_teardown_raises(request) -> None:
 
     ``isolate_test_environment`` raises at teardown when a test's native app
     workers are uncertain (``retire_test_app_owners`` sets the flag when the
-    default executor does not stop within its grace period, which happens
-    under load). The restore must still run (PR #3254's review).
+    default executor does not stop within its join limit). The restore must
+    still run (PR #3254's review).
     """
     from tldw_chatbook import config
 
@@ -309,7 +309,8 @@ def test_the_config_is_restored_even_when_an_earlier_teardown_step_raises(
     output = result.stdout + result.stderr
     # The writer itself passes and then errors at teardown, as designed.
     assert "Native app workers remain uncertain" in output, output[-6000:]
-    summary = output.strip().splitlines()[-1]
+    # stdout only: a plugin's warning on stderr would be the last line instead.
+    summary = result.stdout.strip().splitlines()[-1]
     assert re.search(r"\b2 passed\b", summary), output[-6000:]
     assert re.search(r"\b1 error\b", summary), output[-6000:]
     assert "failed" not in summary, output[-6000:]

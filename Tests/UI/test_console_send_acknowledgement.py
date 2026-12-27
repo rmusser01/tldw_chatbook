@@ -281,11 +281,13 @@ def press(host, key: str, char: str | None = None) -> None:
     host._driver.send_message(event)
 
 
-async def until(predicate, *, timeout: float = 15.0) -> None:
+async def until(predicate, *, timeout: float = 15.0, pending=None) -> None:
+    """Poll ``predicate``; on a timeout, report what ``pending()`` says."""
     deadline = asyncio.get_running_loop().time() + timeout
     while not predicate():
         if asyncio.get_running_loop().time() > deadline:
-            raise AssertionError(f"timed out waiting for {predicate}")
+            detail = "" if pending is None else f"; pending: {pending()}"
+            raise AssertionError(f"timed out waiting for {predicate}{detail}")
         await asyncio.sleep(0.01)
 
 
@@ -301,12 +303,35 @@ def eager_tasks():
         loop.set_task_factory(previous)
 
 
+def attach_pending(console) -> str:
+    """What a Console that has not finished attaching still owes (TASK-48991).
+
+    One CI run stalled here for 30 s and its log could not say why. With the
+    first sync complete, ``exhausted`` means an exception ended the attach
+    until the next screen resume. With it incomplete, the attach is waiting for
+    a full sync to complete, and any non-zero ``refusals`` means those syncs
+    are meeting a busy or changing config (the count restarts at 1).
+    """
+    return (
+        f"{console.console_pending_startup_work()}, "
+        f"reconcile running={console._console_attach_reconcile_running}, "
+        f"first sync complete={console._console_attach_sync_complete}, "
+        f"retries={console._console_attach_reconcile_retry_count}, "
+        f"exhausted={console._console_attach_reconcile_retry_exhausted}, "
+        f"refusals={getattr(console, '_console_warm_refusals', 0)}"
+    )
+
+
 async def ready_console(host, pilot, gateway):
     console = host.screen_stack[-1]
     await _wait_for_selector(console, pilot, "#console-native-composer")
     # Until the attach reconcile ends, a send can be refused as "Workspace
     # activity is busy" (red in CI on 2026-12-24, on a slow start).
-    await until(lambda: console._console_attach_reconciled, timeout=30)
+    await until(
+        lambda: console._console_attach_reconciled,
+        timeout=30,
+        pending=lambda: attach_pending(console),
+    )
     await _select_llamacpp_console(console)
     await pilot.pause(0.3)
     composer = console.query_one("#console-native-composer", ConsoleComposerBar)
@@ -327,6 +352,37 @@ def build() -> tuple:
     gateway = HeldGateway(timeline)
     app.console_provider_gateway_factory = lambda: gateway
     return host, gateway, timeline
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_attach_wait_names_what_is_pending(monkeypatch):
+    """TASK-48991: the shared start-up wait must say why it ran out."""
+    host, gateway, _ = build()
+    async with host.run_test(size=(160, 45)) as pilot:
+        console = host.screen_stack[-1]
+        real_until, attached = until, []
+
+        async def until_now(predicate, *, timeout, pending):
+            # Never quit mid-attach.
+            await real_until(predicate, timeout=timeout, pending=pending)
+            attached.append(True)
+            console._console_attach_reconciled = False
+            console._console_attach_reconcile_retry_exhausted = True
+            await real_until(lambda: False, timeout=-1, pending=pending)
+
+        monkeypatch.setitem(globals(), "until", until_now)
+        with pytest.raises(AssertionError) as stalled:
+            await ready_console(host, pilot, gateway)
+    assert attached, stalled.value  # The real attach stalled: show why.
+    for detail in (
+        "attach not reconciled",
+        "reconcile running=",
+        "first sync complete=",
+        "retries=",
+        "exhausted=True",
+        "refusals=",
+    ):
+        assert detail in str(stalled.value)
 
 
 @pytest.mark.asyncio

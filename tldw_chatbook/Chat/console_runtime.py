@@ -3553,7 +3553,9 @@ class ConsoleRuntime:
         # is accepted, so a refused one's Restore finds exactly that: no merge.
         live_draft = store.session_draft(entry.session_id)
         if live_draft and live_draft != entry.draft:
-            raise RuntimeError("Recovery live draft changed; refusing ambiguous merge.")
+            from .console_unsent_turn import ConsoleRestoreNeedsComposerError
+
+            raise ConsoleRestoreNeedsComposerError
         self._release_retrieval_pause(entry)
         store.restore_transferred_pending_attachments(
             entry.session_id, entry.attachments
@@ -3586,18 +3588,19 @@ class ConsoleRuntime:
             self._recovery_turns_by_session.pop(entry.session_id, None)
         return True
 
-    def hold_turn_recoveries_for_preparation(self, preparation_id: str) -> None:
+    def hold_turn_recoveries_for_preparation(self, preparation_id: str) -> str:
         """Take a paused send's unsent turn off the shelf while its card acts.
 
         TASK-33621.20 review: the card's Retry or Send once without Library
         sends that exact turn; until it settles, Restore would send it twice
         and Discard would not stop it. A re-pause stays on the card.
+        Returns the turn's text as typed, or "" when nothing is held.
         """
-        if any(
-            entry.preparation_id == preparation_id
-            for entry in self._turn_recoveries.values()
-        ):
-            self._card_held_preparations.add(preparation_id)
+        for entry in self._turn_recoveries.values():
+            if entry.preparation_id == preparation_id:
+                self._card_held_preparations.add(preparation_id)
+                return entry.draft
+        return ""
 
     def unhold_turn_recoveries_for_preparation(self, preparation_id: str) -> None:
         """Offer a held unsent turn on the shelf again (its card is gone)."""
@@ -4695,6 +4698,37 @@ class ConsoleRuntime:
             self._execution_owner.require_current(run_store)
             return self._execution_owner
 
+    def _durable_chat_path(self) -> Any | None:
+        """The profile's chat database path, or None for a temporary profile."""
+        db = getattr(self._app, "chachanotes_db", None)
+        db_path = getattr(db, "db_path", None) if db is not None else None
+        return None if not db_path or str(db_path) == ":memory:" else db_path
+
+    def claim_execution(self) -> RuntimeError | None:
+        """Claim Console for this process, before any Console screen is built.
+
+        Returns:
+            The refusal, or None when Console may open here. A temporary profile
+            has no run store to claim.
+        """
+        from tldw_chatbook.DB.console_execution_owner import (
+            ConsoleExecutionBusy,
+            ConsoleExecutionUnavailable,
+        )
+
+        db_path = self._durable_chat_path()
+        if not isinstance(db_path, (str, Path)):
+            return None
+        if self._disposed or self._activity_receipts is not None:
+            # Shutting down, or already claimed: each run-store operation then
+            # checks the lease itself.
+            return None
+        try:
+            self.ensure_execution_owner(Path(db_path).parent / "agent_runs.db")
+        except (ConsoleExecutionBusy, ConsoleExecutionUnavailable) as refusal:
+            return refusal
+        return None
+
     def ensure_activity_receipt_service(self) -> Any | None:
         """Create local result storage without constructing Console or a provider.
 
@@ -4711,9 +4745,8 @@ class ConsoleRuntime:
                 return None
             if self._activity_receipts is not None:
                 return self._activity_receipts
-            db = getattr(self._app, "chachanotes_db", None)
-            db_path = getattr(db, "db_path", None) if db is not None else None
-            if not db_path or str(db_path) == ":memory:":
+            db_path = self._durable_chat_path()
+            if db_path is None:
                 return None
             from tldw_chatbook.config import preflight_selected_console_stores
             from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB

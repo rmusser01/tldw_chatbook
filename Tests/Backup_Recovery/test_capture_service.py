@@ -458,6 +458,68 @@ def test_local_sqlite_wal_lifecycle_does_not_void_a_reviewed_scope(
     assert result.manifest_bytes
 
 
+def test_one_backup_parses_each_replace_record_once(
+    tmp_path, monkeypatch, helper_resource_root
+):
+    """Each discovery pass opens seven new ``Journal`` objects for a completed
+    Replace. Every one parsed its whole log: 7 times in the review and 28 times
+    while the backup was made."""
+    from collections import Counter
+    from dataclasses import replace
+
+    from Tests.Backup_Recovery.test_held_sqlite_rollback import replacement_case
+    from Tests.RuntimePolicy.test_server_credentials import FakeKeyring
+    from tldw_chatbook.Backup_Recovery import credentials, crypto, journal, replacement
+    from tldw_chatbook.runtime_policy.server_credentials import (
+        KeyringServerCredentialStore,
+    )
+
+    store = KeyringServerCredentialStore(keyring_backend=FakeKeyring())
+    monkeypatch.setattr(credentials, "_credential_store", lambda: store)
+    monkeypatch.setattr(crypto, "_package_resource_root", lambda: helper_resource_root)
+
+    def data_folder(live):
+        (live / "data").mkdir(mode=0o700)
+        (live / "data" / "Local").mkdir(mode=0o700)
+        return ()
+
+    parsed, real_validate = Counter(), journal._validate
+
+    def validate(event, evidence, prior, **kwargs):
+        parsed[len(prior)] += 1
+        return real_validate(event, evidence, prior, **kwargs)
+
+    with replacement_case(
+        tmp_path, monkeypatch, prepared=False, extras=data_folder
+    ) as (candidate, plan, _, _, _, selector):
+        operation = replacement.replace(
+            replace(
+                plan, acknowledged_credential_issues=("credential_format_unreadable",)
+            ),
+            candidate,
+            control_root=tmp_path / "control",
+            rollback_password=b"original",
+            cancel=Event(),
+        )
+        log = journal.Journal(tmp_path / "control", operation).root
+        once = dict.fromkeys(range(len(list(log.glob("0*.json")))), 1)
+        assert len(once) > 20
+        options = {"allow_partial": True, "staging_parent": tmp_path}
+        _populate_required_dependencies(preview_capture((selector,), options=options))
+        monkeypatch.setattr(journal, "_validate", validate)
+        preview = preview_capture((selector,), options=options)
+        reviewed = dict(parsed)
+        parsed.clear()
+        capture(
+            (selector,),
+            preview.scope_digest,
+            tmp_path / "again.tldw-backup.zip",
+            options=options,
+            cancel=Event(),
+        )
+        assert (reviewed, dict(parsed)) == (once, once)
+
+
 def test_console_tokenizer_lookup_leaves_no_tokenizers_root_to_restore(
     tmp_path, monkeypatch
 ):

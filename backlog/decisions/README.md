@@ -9,6 +9,7 @@ ADRs explain why significant architectural decisions were made. Backlog tasks, S
 | ADR | Status | Decision |
 | --- | --- | --- |
 | [ADR-401](401-converge-native-sync-schema-histories.md) | Accepted | Recognize both installed Notes and Chat histories before native upgrade or detached restore. |
+| [ADR-435](435-rollback-selected-when-it-starts.md) | Accepted | Keep Finish open for an interrupted Replace until `rollback_started`, even when rollback credentials were planned or written. |
 | [ADR-377](377-windows-textual-timer-waits-use-the-event-loop.md) | Accepted | Use the event loop for Windows Textual timer waits. |
 | [ADR-414](414-production-sync-owner-transactions.md) | Accepted | Product-store ownership for two-way Sync v2. |
 | [ADR-429](429-static-typecheck-gate.md) | Accepted | Enforce per-file mypy baselines and reject syntax errors. |

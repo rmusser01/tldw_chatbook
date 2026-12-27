@@ -91,7 +91,7 @@ otherwise suggest belong here, for the reasons noted:
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import asdict, dataclass, replace
 from functools import partial
 import json
@@ -6860,16 +6860,14 @@ class ConsoleSessionController:
 
         controller = self._ensure_console_chat_controller()
         held = controller.trace_call_recovery_preparation()
-        # TASK-33621.20: a paused send the unsent-turn shelf also lists (a
-        # Library pause, or a send that re-paused): one surface at a time.
+        # TASK-33621.20: does the unsent-turn shelf list this pause too?
         releasable = shelf_releasable(held, preparation_id)
         # TASK-33621.18: a capture pause's unsent turn is kept, held off the
         # shelf, so Cancel can give back what the send took (its attachments).
         card_owned = card_owned_pause(held, preparation_id)
         kept = releasable or card_owned
         runtime = self._console_runtime_accessor() if kept else None
-        # TASK-34350: read the held text BEFORE the action: the UI sync that
-        # follows it mirrors the (empty) composer back into the session draft.
+        # TASK-34350: before the action; its UI sync mirrors the (empty) composer.
         trace_card = trace_card_returns_draft(held, preparation_id)  # TASK-33621.6
         held_text = (
             held.executed_draft
@@ -6887,7 +6885,7 @@ class ConsoleSessionController:
             candidate = controller.store.session_input_snapshot(held.session_id)
             if candidate.draft_revision == held.input_draft_revision:
                 original_inputs = candidate
-        completed_result = None
+        completed_result, taken = None, ""
 
         def retain_result(value):
             nonlocal completed_result
@@ -6897,7 +6895,8 @@ class ConsoleSessionController:
         try:
             if releasable:
                 # Inside the try: a failed or cancelled repaint still unholds.
-                card_action_started(runtime, preparation_id)
+                taken = card_action_started(runtime, controller, preparation_id, action)
+                self._sync_console_session_draft()  # sync_ui may be deferred
                 await sync_ui()  # the shelf stops offering the send right away
             result = await self._read_trace_recovery_dispatch()(
                 controller,
@@ -6913,9 +6912,8 @@ class ConsoleSessionController:
         except BaseException:
             if kept:
                 # TASK-33621.20: the card may be gone (a center swap cancels its
-                # worker), so the shelf offers the turn again, repainted from
-                # the screen rather than from this ending task (passed uncalled,
-                # so a worker a teardown never starts leaves no coroutine).
+                # worker): the shelf offers the turn again, repainted from the
+                # screen (`sync_ui` uncalled: a teardown leaves no coroutine).
                 card_action_finished(
                     runtime,
                     controller,
@@ -6923,6 +6921,7 @@ class ConsoleSessionController:
                     accepted=bool(getattr(completed_result, "accepted", False)),
                     return_to_composer=False,
                     interrupted=True,
+                    taken=taken,
                 )
                 if held is not None and getattr(completed_result, "accepted", False):
                     self._end_answered_recall(
@@ -6933,6 +6932,8 @@ class ConsoleSessionController:
                             inputs=original_inputs,
                         ),
                     )
+                with suppress(Exception):  # never masks what ended the action
+                    self._sync_console_session_draft()  # sync_ui may be deferred
                 self.run_worker(sync_ui, exclusive=False, group="console-sync")
             raise
         composer = self._console_composer_or_none()
@@ -6947,8 +6948,7 @@ class ConsoleSessionController:
             if card_owned
             else controller.context_compaction_hold(preparation_id) is None
         )
-        # TASK-33621.20: a tab switch during the action leaves the composer on
-        # another conversation; the turn goes back to its own draft instead.
+        # TASK-33621.20: after a tab switch the turn goes back to its own draft.
         shown = (
             held is not None
             and composer is not None
@@ -6960,16 +6960,14 @@ class ConsoleSessionController:
             action == "cancel"
             or stop_cancelled_send(result, held.session_id, preparation_id)
         )
-        # A composer send keeps showing its own text until the turn is accepted;
-        # that is no follow-up to protect (as in `own_draft_takes_it_back`), so
-        # Cancel still takes the turn off the shelf with its attachments.
+        # A send's own text, still shown, is no follow-up to protect (as in
+        # `own_draft_takes_it_back`): Cancel still takes the turn back.
         typed = composer.draft_text().strip() if shown else ""
         refill = (
             cancelled
             and shown
             and (not typed or (kept and typed == held_text.strip()))
         )
-        # Only a kept unsent turn can be sent back there.
         to_own_draft = (
             kept
             and cancelled
@@ -6984,6 +6982,7 @@ class ConsoleSessionController:
                 preparation_id,
                 accepted=bool(getattr(result, "accepted", False)),
                 return_to_composer=refill or to_own_draft,
+                taken=taken,
                 cancelled_draft_revision=(
                     getattr(result, "cancelled_draft_revision", None)
                     if getattr(result, "session_id", None) == held.session_id
@@ -7006,6 +7005,7 @@ class ConsoleSessionController:
             )
             self._end_answered_recall(held.session_id, sent, cleared=cleared)
         if releasable or returned is not None or cleared:
+            self._sync_console_session_draft()  # sync_ui may be deferred
             await sync_ui()  # the shelf (and the staged attachments) settled
         return result
 

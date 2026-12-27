@@ -795,10 +795,17 @@ class ConsolePromptQueueUIController:
         if operation == "restore":
             try:
                 self._restore_turn_recovery(turn_id)
-            except Exception:
+            except Exception as error:
+                from tldw_chatbook.Chat.console_unsent_turn import (
+                    ConsoleRestoreNeedsComposerError,
+                )
+
                 # Storage cleanup may fail; keep recovery available for retry.
                 self._notify(
-                    "That unsent turn could not be restored safely.", "warning"
+                    "Send or clear the text in the composer first, then press Restore."
+                    if isinstance(error, ConsoleRestoreNeedsComposerError)
+                    else "That unsent turn could not be restored safely.",
+                    "warning",
                 )
                 await self._sync_ui()
                 return

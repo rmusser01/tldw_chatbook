@@ -24,7 +24,7 @@ _POLICY_ENV = ("TLDW_AGENTS_WORKFLOW_RUNS_ENABLED",) + tuple(
 
 
 def workflow_policy_identity():
-    return config.current_config_identity(), tuple(
+    return config.config_source_identity(), tuple(
         os.environ.get(name) for name in _POLICY_ENV
     )
 

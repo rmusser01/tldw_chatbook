@@ -680,12 +680,29 @@ class BuddyConversationCoordinator:
                 "The bound conversation is unavailable.", severity="warning"
             )
             return
+        from tldw_chatbook.Constants import (
+            CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID,
+        )
         from tldw_chatbook.UI.Navigation.main_navigation import NavigateToScreen
+        from tldw_chatbook.UI.Screens.console_unavailable_screen import (
+            forget_requested_chat,
+        )
 
         def navigated(success: bool) -> None:
-            if not success or self.controller is None:
+            if not success:
                 return
             screen = self.app.screen
+            if getattr(screen, "console_unavailable", False) is True:
+                # Another window has Console: Retry then opens this chat.
+                if binding.conversation_id:
+                    screen.apply_navigation_context(
+                        {
+                            CONSOLE_NAV_CONTEXT_RESUME_LOCAL_CONVERSATION_ID: binding.conversation_id
+                        }
+                    )
+                return
+            if self.controller is None:
+                return
             workspace = getattr(screen, "_workspace", None)
             if workspace is not None:
                 self.app.run_worker(
@@ -694,6 +711,8 @@ class BuddyConversationCoordinator:
                     exclusive=False,
                 )
 
+        # The chat the stand-in kept must not open beside this one.
+        forget_requested_chat(self.app)
         self.app.post_message(NavigateToScreen("chat", on_completion=navigated))
 
     async def _activate_bound(self, binding: BuddyBinding, workspace: Any) -> None:

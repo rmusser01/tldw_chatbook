@@ -659,6 +659,12 @@ async def activate_character_conversation_from_roleplay(
         candidate = app._reusable_navigation_screen(TAB_CHAT, runtime_identity)
         if candidate is None:
             candidate = app._create_navigation_screen(TAB_CHAT, screen_class)
+            if getattr(candidate, "console_unavailable", False) is True:
+                return ConsoleConversationActivationResult(
+                    ConsoleActivationResultKind.CONSOLE_UNAVAILABLE,
+                    request.target,
+                    False,
+                )
         preflight = asyncio.create_task(
             candidate._workspace.preflight_character_conversation_activation(
                 request

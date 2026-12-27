@@ -3,8 +3,9 @@ id: TASK-38010
 title: >-
   Console: the rail's 'Search workspaces' input replaces the query when a key
   follows a pause
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-10-30 05:06'
 labels:
   - console
@@ -25,7 +26,23 @@ priority: medium
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Typing 'Ab', pausing longer than the search debounce, then typing 'x' leaves 'Search workspaces' reading exactly 'Abx' with keyboard focus still in it
-- [ ] #2 A debounced refresh never selects, replaces or drops characters typed into 'Search workspaces', and letters that are screen bindings typed there never fire a screen action
-- [ ] #3 A Pilot test on the real ChatScreen rail types into 'Search workspaces' across the debounce boundary and asserts the value, focus and that no screen action fired; it fails on the pre-fix code
+- [x] #1 Typing 'Ab', pausing longer than the search debounce, then typing 'x' leaves 'Search workspaces' reading exactly 'Abx' with keyboard focus still in it
+- [x] #2 A debounced refresh never selects, replaces or drops characters typed into 'Search workspaces', and letters that are screen bindings typed there never fire a screen action
+- [x] #3 A Pilot test on the real ChatScreen rail types into 'Search workspaces' across the debounce boundary and asserts the value, focus and that no screen action fired; it fails on the pre-fix code
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Extend `_KeepsConversationFilterRow` to the Workspaces tray's search input.
+2. Set `select_on_focus=False` on it.
+3. Test typing across the debounce on the real ChatScreen.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Done with TASK-49220, which has the details. The tray keeps the mounted input across rebuilds, as it does for the Conversations filter.
+
+`test_a_key_after_the_results_land_extends_the_query` in `Tests/UI/test_console_workspace_search_typing.py` covers all three criteria: it types 'Kay' into the real rail, waits for the results, types 'ak', and checks the text, that the same input still has focus, that focus never moved in between, and that 'y' did not open Trace. It failed before the fix.
+<!-- SECTION:NOTES:END -->

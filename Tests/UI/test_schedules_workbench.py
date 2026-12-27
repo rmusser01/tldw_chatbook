@@ -4879,7 +4879,7 @@ async def test_conflicts_badge_pushes_conflicts_overlay_with_painted_content():
     )
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
         workbench = pilot.app.screen
 
         badge = workbench.query_one("#scheduling-conflicts-badge", Button)
@@ -4936,7 +4936,7 @@ async def test_conflict_resolution_buttons_click_target_is_already_3_rows():
     )
     async with app.run_test() as pilot:
         await pilot.app.push_screen(SchedulesWorkbench(app_instance=pilot.app))
-        await pilot.pause()
+        await settle_schedules_workbench(pilot)
 
         badge = pilot.app.screen.query_one("#scheduling-conflicts-badge", Button)
         badge.press()

@@ -57,12 +57,14 @@ from __future__ import annotations
 from functools import wraps
 
 from textual.message_pump import NoActiveAppError
+from textual.widget import Widget
 from textual.widgets import Select
 
 __all__ = [
     "PruneSafeSelect",
     "PruneSafeSelectCompatibilityError",
     "install_select_exit_gate",
+    "is_retired",
 ]
 
 #: The stock `Select` methods this class overrides. If Textual renames either,
@@ -129,15 +131,31 @@ def _require_internals(owner: object, names: tuple[str, ...], kind: str) -> None
 _require_internals(Select, _GUARDED_METHODS, "method")
 
 
-def _past_exit_fence(select: Select) -> bool:
-    """Whether the select's app has set `App._exit` (TASK-40323).
+def _past_exit_fence(widget: Widget) -> bool:
+    """Whether the widget's app has set `App._exit` (TASK-40323).
 
     Outside any app (a value set before mount) there is no fence.
     """
     try:
-        return select.app._exit
+        return widget.app._exit
     except NoActiveAppError:
         return False
+
+
+def is_retired(widget: Widget) -> bool:
+    """Whether Textual will mount nothing more into a widget (TASK-48847).
+
+    True while it is being removed, or once its app is exiting. Textual still
+    sends such a widget ``Mount``, though its children may never have been
+    created, so a handler that looks one up must check this first.
+
+    Args:
+        widget: The widget whose handler is running.
+
+    Returns:
+        True when a child lookup can fail because the widget is going away.
+    """
+    return widget._pruning or widget._closing or _past_exit_fence(widget)
 
 
 def install_select_exit_gate() -> bool:
@@ -231,7 +249,7 @@ class PruneSafeSelect(Select):
         it), and the app never paints again. Outside any app (a value set
         before mount) there is no fence, so stock behaviour applies.
         """
-        return self._pruning or self._closing or _past_exit_fence(self)
+        return is_retired(self)
 
     def _setup_options_renderables(self) -> None:
         """Skip the `query_one(SelectOverlay)` rebuild once retired.

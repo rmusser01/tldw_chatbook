@@ -1290,6 +1290,108 @@ async def test_a_send_the_received_route_declines_keeps_its_mixins(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["ordinary", "received"])
+async def test_the_first_plugin_build_during_a_send_does_not_refuse_it(
+    tmp_path, monkeypatch, route
+):
+    """TASK-49240: opening Tools just before the first send refused it.
+
+    The Inspector's Tools inventory reads ``plugin_service`` on a worker thread,
+    for the first time in the process. When that landed while the send was being
+    captured, the send was refused with "Chat or settings changed while
+    preparing Send" although nothing was changed.
+    """
+    from tldw_chatbook.Chat import console_configuration_preparation as preparation
+    from tldw_chatbook.UI.Console_Modules import tools_inspector_wiring as wiring
+
+    inventory_started, build = threading.Event(), threading.Event()
+    owned_plugins = wiring._owned_plugin_profile_ids
+
+    def wait_then_read_plugins(*args):
+        inventory_started.set()
+        assert build.wait(60)
+        return owned_plugins(*args)
+
+    monkeypatch.setattr(wiring, "_owned_plugin_profile_ids", wait_then_read_plugins)
+    async with _mounted_console(tmp_path, monkeypatch, (200, 60)) as h:
+        try:
+            if route == "ordinary":
+                _ordinary_route(h, monkeypatch)
+            else:
+                await _until(
+                    h.pilot,
+                    lambda: not _received_send_held(h),
+                    timeout=30.0,
+                    what="the emergency-stop arrival read did not land",
+                )
+            real_provider_adapter(h, monkeypatch)
+            posts: list[str] = []
+            answer_http(monkeypatch, [200], posts)
+            notices = _notices(h, monkeypatch)
+            await _prepare_skill_trust(h, "warm")
+            await h.console.action_toggle_console_inspector_rail()
+            await _until(
+                h.pilot,
+                lambda: h.console.query("#console-tools-section-toggle"),
+                timeout=30.0,
+                what="the Inspector did not show its Tools section",
+            )
+            h.console.query_one("#console-tools-section-toggle", Button).press()
+            await _until(
+                h.pilot,
+                inventory_started.is_set,
+                timeout=30.0,
+                what="opening Tools did not read the Tools inventory",
+            )
+            # Both toggles save the rail on a worker, and a config save landing
+            # during the send refuses it for a reason of its own.
+            rail_save = type(h.console)._save_console_rail_preferences.__name__
+            await _until(
+                h.pilot,
+                lambda: all(
+                    worker.is_finished
+                    for worker in h.console.workers
+                    if worker.name == rail_save
+                ),
+                timeout=30.0,
+                what="the Inspector's rail state was not saved",
+            )
+            local = h.console.app_instance._skills_scope_service.local_service
+            assert local._plugin_service is None
+            read = preparation.run_preparation_read
+            built: list[bool] = []
+
+            async def build_first(callback, *args, **kwargs):
+                if not built and kwargs.get("creator") is h.controller:
+                    built.append(False)
+                    build.set()
+                    async with asyncio.timeout(30):
+                        while local._plugin_service is None:
+                            await asyncio.sleep(0.01)
+                    built[0] = True
+                return await read(callback, *args, **kwargs)
+
+            monkeypatch.setattr(preparation, "run_preparation_read", build_first)
+            composer = h.console._console_composer_or_none()
+            composer.load_draft(DRAFT)
+            composer.focus()
+            await h.pilot.pause()
+            await h.pilot.press("enter")
+            await _until(
+                h.pilot,
+                lambda: posts or any("Your draft was kept" in n for n in notices),
+                timeout=30.0,
+                what="the send was neither answered nor refused",
+            )
+
+            assert built == [True]
+            assert len(posts) == 1, notices
+            await _until_completed(h)
+        finally:
+            build.set()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("trust", ["warm", "cold"])
 async def test_a_ui_queued_prompt_keeps_the_mixins_it_captured_at_enqueue(
     tmp_path, monkeypatch, trust

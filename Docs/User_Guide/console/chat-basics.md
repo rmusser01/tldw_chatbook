@@ -18,6 +18,15 @@ configured (the
 of the screen is ready — its placeholder reads "Ask, command, or paste
 task...".
 
+Only one window at a time can use Console for a profile. In a second window the
+tab reads **Console is open in another window**. **Settings ▸ Agents** and chats
+opened from Roleplay or Buddy need Console too, so they wait as well; the rest
+keeps working there. The first window keeps Console until it closes, even while
+it shows another tab. Close it, then choose **Retry**: Console opens with
+whatever you had asked for, such as a chat you picked in the Library. If the tab
+reads **Console could not open its storage** instead, the log names the reason:
+for example, other users can change the profile folder.
+
 ## Layout tour
 
 ![Transcript with a selected assistant message and its action row](../images/console/action-row.svg)
@@ -105,9 +114,9 @@ message to continue.** when the request may already have gone out. The reply's
 row in the transcript shows the card's first sentence. Sending a new message
 is not blocked, and it replaces the card with the new turn.
 
-If another Console window open on the same profile is still writing the
-reply, the card reads **This reply is still being written in another Console
-window.** **Retry** and **Discard** are disabled, and the composer says
+If another running copy of the app is still writing the reply, the card reads
+**This reply is still being written in another Console window.** **Retry** and
+**Discard** are disabled, and the composer says
 **Send blocked — another window is writing a reply** (hover Send for the full
 sentence), so this window cannot send a duplicate request or discard the other
 window's reply. When the other window finishes, the card clears within about a
@@ -852,8 +861,15 @@ of the next prompt, and **Manage** plus a state-specific action such as
   at the same review. **Use current** then sends the next waiting prompt; it
   does not re-run the failed or stopped turn.
 - A message Console refused to send stays on the shelf with the reason, for
-  example `Not sent: Last send is blocked; resolve it first`. **Restore**
-  puts it back in the composer; **Discard** drops it.
+  example `Not sent: This conversation is archived…`. **Restore** puts it back
+  in the composer; **Discard** drops it. Restore never replaces other text in
+  the composer: send or clear that text first.
+- While a stopped send still waits on its card, Console refuses your next
+  message with the notice "Last send is blocked; resolve it first. Use the
+  buttons on its card." Behind a **Trace capture blocked** card that message
+  moves to the shelf as `Not sent: Last send is blocked; resolve it first`.
+  Behind any other card, when the shelf already shows an unsent message, or
+  when you kept typing after pressing Enter, it stays in the composer. Once the card is settled, sending works again.
 - If a message cannot be saved to the conversation before it goes out,
   Console sends nothing. A card in the transcript reads **Send could not be
   saved; your message was not sent** ("Impact: The provider was not

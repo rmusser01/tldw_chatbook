@@ -15,12 +15,25 @@ from Tests.UI.test_mcp_workbench import (
     _audit_record,
     _capture_notifications,
 )
-from Tests.UI.test_tool_profile_review_lifetime import _wait
 from tldw_chatbook.config import save_setting_to_cli_config
 from tldw_chatbook.UI.MCP_Modules.mcp_inspector import MCPInspector
 from tldw_chatbook.UI.MCP_Modules.mcp_permissions_mode import MCPPermissionsMode
 from tldw_chatbook.UI.MCP_Modules.mcp_tools_mode import MCPToolsMode
 from tldw_chatbook.UI.MCP_Modules.mcp_workbench import MCPWorkbench
+
+
+async def _wait(pilot, predicate):
+    async with asyncio.timeout(60):
+        while not predicate():
+            await pilot.pause(0.025)
+    await pilot.pause()
+
+
+async def _loaded_workbench(app, pilot):
+    """The hub once its first load has set the profile the tests navigate with."""
+    workbench = app.query_one(MCPWorkbench)
+    await _wait(pilot, lambda: workbench._tool_policy_profile_context is not None)
+    return workbench
 
 
 def _change_catalog(workbench, change):
@@ -77,8 +90,7 @@ async def test_audit_resolves_catalog_published_while_clearing(
 ):
     app = ToolTestApp()
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        workbench = app.query_one(MCPWorkbench)
+        workbench = await _loaded_workbench(app, pilot)
         inspector = app.query_one(MCPInspector)
         tool = workbench._tool_for("local:docs", "search")
         context = workbench._tool_policy_profile_context
@@ -111,8 +123,7 @@ async def test_audit_waits_for_in_progress_catalog_publication(
 ):
     app = ToolTestApp()
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        workbench = app.query_one(MCPWorkbench)
+        workbench = await _loaded_workbench(app, pilot)
         inspector = app.query_one(MCPInspector)
         old_tool = workbench._tool_for("local:docs", "search")
         context = workbench._tool_policy_profile_context
@@ -212,8 +223,7 @@ async def test_catalog_navigation_rejects_profile_change_during_row_selection(
 ):
     app = ToolTestApp()
     async with app.run_test(size=(120, 40)) as pilot:
-        await pilot.pause()
-        workbench = app.query_one(MCPWorkbench)
+        workbench = await _loaded_workbench(app, pilot)
         inspector = app.query_one(MCPInspector)
         tool = workbench._tool_for("local:docs", "search")
         context = workbench._tool_policy_profile_context

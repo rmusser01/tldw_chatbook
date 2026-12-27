@@ -1,8 +1,9 @@
 ---
 id: TASK-37813
 title: 'Tests: the Library-pause ''send once, provider not ready'' test is flaky on dev at the Cancel refill'
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude'
 created_date: '2026-10-29 18:10'
 labels:
   - tests
@@ -28,6 +29,23 @@ The test is not in the UI PR gate census, but it reads as a regression in any he
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The cause of the missing or late refill is identified and recorded on this task
-- [ ] #2 The test passes 20 of 20 isolated runs on a loaded host
+- [x] #1 The cause of the missing or late refill is identified and recorded on this task
+- [x] #2 The test passes 20 of 20 isolated runs on a loaded host
 <!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Trace the draft writes around the card's Cancel to tell a lost refill from a slow one.
+2. Fix with TASK-33621.143 if the cause is shared, then repeat the test 20 times under load.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+**Cause: shared with TASK-33621.143.** The refill was neither lost nor slow. The message never left the composer while the card sent it, so the test's wait for the text after Cancel was already true, and the next assertion read the store before Cancel had run. TASK-33621.143 makes the card take the message out, and put it back when the send pauses again.
+
+**Test.** It now also waits for the text to return after the re-pause, and for the pause itself to end after Cancel. The original assertions are unchanged.
+
+**Runs.** 20 of 20 separate runs passed at host load 66-134 (2026-12-25).
+<!-- SECTION:NOTES:END -->

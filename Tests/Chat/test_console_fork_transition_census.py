@@ -135,6 +135,7 @@ SAFE_NON_TRANSITION_ASSIGNMENTS = frozenset(
         "replace_deferred_terminal_body",
         "repurpose_pristine_session",
         "reset_stream_content",
+        "start_stream_content",
         "restore_persisted_session",
         "rollback_pristine_session_refresh",
         "refresh_pristine_session_settings",

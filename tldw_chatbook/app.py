@@ -148,6 +148,7 @@ from tldw_chatbook.DB.Client_Media_DB_v2 import (
 )
 from tldw_chatbook.config import CLI_APP_CLIENT_ID
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.DB.private_sqlite_process import HelperTimeoutError
 from tldw_chatbook.Chatbooks import LocalChatbookService
 from tldw_chatbook.Home.active_work_adapter import (
     HomeControlAction,
@@ -497,6 +498,7 @@ DEFERRED_DB_SIZE_UPDATE_DELAY_SECONDS = 0.1
 # remaining member of the fleet for the whole session: exactly the failure a
 # stagger policy must not introduce.
 BOOT_WORKER_RECONCILE_INTERVAL_SECONDS = 2.0
+SCHEDULER_RESTART_PAUSE_SECONDS = 5.0
 
 # task-15472: after first paint, warm the lazy screen-module import cache from
 # a background thread so the FIRST click to each tab doesn't pay for a
@@ -2963,6 +2965,7 @@ class TldwCli(
         if getattr(self, "_screen_navigation_paused", False) or getattr(
             self, "_shutting_down", False
         ):
+            message.report_completion(False)
             return
         worker = self.run_worker(
             self._run_admitted_screen_navigation(message),
@@ -3759,7 +3762,8 @@ class TldwCli(
         ingest restart sweeps, MCP permission store) are last-write-wins /
         accepted-but-unwarned under concurrent instances by design -- the
         owner runs concurrent instances deliberately. This is a one-time
-        advisory toast, never a lock-out.
+        advisory toast, never a lock-out. Console alone is exclusive
+        (ADR-244): its tab shows ``ConsoleUnavailableScreen`` instead.
         """
         status = getattr(self, "_instance_lock_status", None)
         if status is None or status.acquired:
@@ -3769,7 +3773,8 @@ class TldwCli(
             detail = f" (pid {status.holder_pid})"
         self.notify(
             "Another copy of tldw is already using this profile"
-            f"{detail}. Everything keeps working, but the last instance to "
+            f"{detail}. Only one window at a time can use Console, Settings ▸ "
+            "Agents, and chats from Roleplay or Buddy. The last instance to "
             "change settings or permissions wins, and a restart sweep may mark "
             "the other instance's running jobs as interrupted.",
             title="Profile already open",
@@ -4272,7 +4277,10 @@ class TldwCli(
         # feature CSS exactly like an in-app navigation does.
         self._ensure_screen_owned_css(resolved_tab)
 
-        new_screen = screen_class(self)
+        if resolved_tab == TAB_CHAT:  # may be owned by another window (TASK-48530)
+            new_screen = self._create_navigation_screen(TAB_CHAT, screen_class)
+        else:
+            new_screen = screen_class(self)
         # TASK-31520: retain the initial screen exactly like a navigated-to
         # one. Without this, a reusable initial tab (chat is the default!)
         # built here was never installed, so the first navigation away
@@ -4315,7 +4323,7 @@ class TldwCli(
         self.current_tab = resolved_tab
         self._initial_screen_pushed = True
         logger.info(
-            f"Screen navigation: Pushed initial {screen_class.__name__}"
+            f"Screen navigation: Pushed initial {type(new_screen).__name__}"
             f" (target={resolved_screen_name})"
         )
         wizard_offered = self._maybe_offer_first_run_wizard()
@@ -4585,8 +4593,25 @@ class TldwCli(
         """Load the scheduler queue after local startup recovery settles."""
         if self._scheduling_local_ready is not None:
             await self._scheduling_local_ready.wait()
-        if not (self._shutting_down or self._exit):
-            await self.scheduler_loop.run()
+        told = False
+        while not (self._shutting_down or self._exit):
+            try:
+                await self.scheduler_loop.run()
+                return
+            except HelperTimeoutError:
+                # TASK-49037: left dead, no reminder would fire until a restart.
+                self.loguru_logger.warning(
+                    "Scheduler stopped: the private database helper timed out; restarting"
+                )
+            if not told:
+                told = True
+                self.notify(
+                    "The schedules database is slow to open. Reminders may be "
+                    "late; trying again.",
+                    severity="warning",
+                    markup=False,
+                )
+            await asyncio.sleep(SCHEDULER_RESTART_PAUSE_SECONDS)
 
     def _active_footer_status(self) -> Optional[AppFooterStatus]:
         """Delegate through the app-owned startup/footer wiring."""

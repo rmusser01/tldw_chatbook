@@ -9,6 +9,7 @@ from typing import Any
 
 from loguru import logger
 
+from ..DB.private_sqlite_process import HelperTimeoutError
 from .contracts import (
     QualifiedWorkspaceRef,
     RetrievalMode,
@@ -49,9 +50,16 @@ def report_resume_failures(
         Only the exception *class* is logged. A resume failure can carry a
         filesystem path or a source title in its text, and this module has
         no redaction of its own.
+
+    Raises:
+        HelperTimeoutError: A database open was too slow, so its operation is
+            untouched and the caller can run the stage again (TASK-49037).
     """
 
+    timeout: HelperTimeoutError | None = None
     for operation_id, outcome in zip(operation_ids, outcomes):
+        if isinstance(outcome, HelperTimeoutError):
+            timeout = outcome
         if isinstance(outcome, BaseException):
             logger.warning(
                 "Research source {} resume failed for {}: {}",
@@ -59,6 +67,8 @@ def report_resume_failures(
                 operation_id,
                 type(outcome).__name__,
             )
+    if timeout is not None:
+        raise timeout
 
 
 _SERVER_STATE_MAP = {

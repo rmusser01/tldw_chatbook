@@ -2629,9 +2629,9 @@ def recover_replacement(
         journal, 30, cancel=cancel
     ) as session:
         with journal._locked(exclusive=False) as parent:
-            config_scopes = _recorded_config_scopes(
-                journal, journal._records(parent), plan=plan
-            )
+            # Another recovery may have gone on while this one waited.
+            records = journal._records(parent)
+            config_scopes = _recorded_config_scopes(journal, records, plan=plan)
         _finalization_session(
             session, prepared.publication, prepared, config_scopes=config_scopes
         )
@@ -2645,10 +2645,9 @@ def recover_replacement(
                 )
                 _forget_personal_context_keys(plan, candidate)
                 return "rolled_back"
-            if any(
-                row.event in {"rollback_started", "rollback_credentials_planned"}
-                for row in records
-            ):
+            # ADR-435: a credential plan alone has moved nothing, and its keyring
+            # may stay unwritable, so it must not rule out Finish.
+            if any(row.event == "rollback_started" for row in records):
                 raise ValueError("rollback_direction_selected")
             _apply_replacement_credentials(
                 candidate, journal, session=session, cancel=cancel
@@ -2701,6 +2700,7 @@ def _rollback_replacement(journal, prepared, session, check_credentials, cancel)
         _complete_move,
         _installed_metadata,
         _reconcile_moves,
+        _refuse_stray_sqlite_logs,
         _reverse_native_move,
     )
     from .rollback_credentials import (
@@ -2729,6 +2729,8 @@ def _rollback_replacement(journal, prepared, session, check_credentials, cancel)
         )
 
         require_idle_for_replacement(Path(item.target) for item in prepared.artifacts)
+        # Before any journal, keyring or file change, so a refusal can be retried.
+        _refuse_stray_sqlite_logs(prepared)
         _pending(
             journal,
             context,
@@ -2789,6 +2791,8 @@ def _rollback_replacement(journal, prepared, session, check_credentials, cancel)
                     session, context, prepared, config_scopes=config_scopes
                 )
                 check_credentials.check(credential_plan)
+                # Again: the steps above take time, and a log may have appeared.
+                _refuse_stray_sqlite_logs(prepared, logical_id=item.logical_id)
                 if item.logical_id in alternatives:
                     restore_alternate(
                         journal, parent, prepared, item, alternatives[item.logical_id]
@@ -2803,7 +2807,9 @@ def _rollback_replacement(journal, prepared, session, check_credentials, cancel)
                     _complete_move(journal, parent, prepared, intent, moved=True)
                     state = "retired" if item.previous else "staged"
                 if state == "retired":
-                    intent = _begin_move(journal, parent, item, "restore")
+                    intent = _begin_move(
+                        journal, parent, item, "restore", prepared=prepared
+                    )
                     _reverse_native_move(intent)
                     _complete_move(journal, parent, prepared, intent, moved=True)
             for item in reversed(prepared.directory_metadata):

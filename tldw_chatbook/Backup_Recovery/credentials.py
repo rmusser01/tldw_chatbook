@@ -1843,8 +1843,7 @@ def apply_replacement_credential(record, plan) -> dict[str, str]:
     try:
         store = _credential_store()
         scope = _server_scope(_planned_record(record, plan), plan["purpose"])
-        if store.get_scoped_secret(scope) is None:
-            store.set_recovery_secret_if_absent(scope, record["value"])
+        store.set_recovery_secret_if_absent(scope, record["value"])
         actual = store.get_scoped_secret(scope)
         if actual != record["value"]:
             raise ValueError("credential_scope_changed")
@@ -1971,10 +1970,9 @@ def verify_rollback_credential(record, plan, *, apply=False):
     try:
         store = _credential_store()
         scope = _server_scope(record, plan["purpose"])
-        value = store.get_scoped_secret(scope)
-        if value is None and apply:
+        if apply:
             store.set_recovery_secret_if_absent(scope, record["value"])
-            value = store.get_scoped_secret(scope)
+        value = store.get_scoped_secret(scope)
         if value != record["value"]:
             raise ValueError("rollback_credential_value_changed")
     except Exception:  # noqa: BLE001 - backend errors may contain secret values

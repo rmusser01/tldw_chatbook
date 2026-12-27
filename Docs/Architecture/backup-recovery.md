@@ -45,6 +45,11 @@ See ADR-126/228's TASK-35582 AC23-B amendment.
 4. Optional age-v1 encryption via the isolated worker.
 5. `write_archive` stages payloads under strict manifest names and publishes atomically; publishing inside a selected external source requires an explicit exclusion.
 
+The preview discovers its sources once, and `start_backup` discovers them four more times (five with selected data
+groups). If the profile was replaced earlier, every pass reads that Replace's journal several times.
+`journal.share_parsed_records` lets the passes of one preview, or of one backup, share the parsed records: each record
+file is still opened and checked on every read, but an unchanged record is parsed once.
+
 ## Restore (dataflow)
 
 The version 2 group-scope check validates payload membership before adding synthetic directory IDs. Directory checks then reuse the resulting set of admitted IDs throughout the manifest.

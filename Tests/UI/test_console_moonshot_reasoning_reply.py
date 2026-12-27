@@ -34,9 +34,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+import traceback
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
@@ -48,7 +50,8 @@ from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.app import TldwCli
-from tldw_chatbook.Chat import console_runtime
+from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
+from tldw_chatbook.Chat import console_received_dispatch, console_runtime
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
     ConsoleRunStatus,
@@ -65,6 +68,9 @@ from tldw_chatbook.LLM_Calls.moonshot import (
 )
 from tldw_chatbook.Provider_Contract.provider_continuation import parse_provider_continuation_json
 from tldw_chatbook.model_capabilities import moonshot_model_returns_reasoning_content
+from tldw_chatbook.UI.Console_Modules import emergency_stop_hold, wiring
+from tldw_chatbook.UI.Console_Modules.hooks import ConsoleHooksController
+from tldw_chatbook.UI.Console_Modules.prompt_queue import ConsolePromptDispatchStatus
 
 pytestmark = pytest.mark.bootstrap_profile
 
@@ -280,17 +286,46 @@ async def _wait_for_turns(h, session_id: str) -> None:
 
 
 async def _send(h, text: str) -> None:
-    """Send ``text`` in the active chat through the visible send action."""
+    """Send ``text`` in the active chat through the visible send action.
+
+    A send the dispatcher refuses, or whose preparation fails on the received
+    route, fails here and says why. The action's own result cannot tell: it is
+    also False for an accepted send. Two CI runs waited 30 s for the reply to a
+    refused send, and their logs did not say why (TASK-49013). A refusal after
+    the turn is promoted is not a failure here: the trace pause is one.
+    """
     session_id = h.store.active_session_id
+    refusals: list[str] = []
+    dispatch = ConsoleHooksController.dispatch
+    describe = console_received_dispatch.preparation_refusal_copy
+
+    async def recorded_dispatch(self, *args, **kwargs):
+        result = await dispatch(self, *args, **kwargs)
+        if result.status is ConsolePromptDispatchStatus.REFUSED:
+            refusals.append(result.detail)
+        return result
+
+    def recorded_describe(error):
+        refusals.append("".join(traceback.format_exception(error)))
+        return describe(error)
+
     h.console._session._sync_console_session_draft()
     h.console._console_composer_or_none().load_draft(text)
-    await asyncio.wait_for(
-        h.console._send_console_message_from_visible_action(
-            session_id=h.store.active_session_id
+    with (
+        patch.object(ConsoleHooksController, "dispatch", recorded_dispatch),
+        patch.object(
+            console_received_dispatch, "preparation_refusal_copy", recorded_describe
         ),
-        10,
-    )
-    await _wait_for_turns(h, session_id)
+    ):
+        await asyncio.wait_for(
+            h.console._send_console_message_from_visible_action(
+                session_id=h.store.active_session_id
+            ),
+            10,
+        )
+        # The received route refuses in the turn's own task, after the action.
+        await _wait_for_turns(h, session_id)
+    assert not refusals, f"the Console refused {text!r}:\n" + "\n".join(refusals)
 
 
 async def _send_in_temporary_chat(h, text: str) -> None:
@@ -990,3 +1025,48 @@ async def test_continue_and_regenerate_keep_one_row_per_reply(
             )
         finally:
             reopened.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("owner", "prepare", "ordinary_route"),
+    [
+        pytest.param(
+            wiring, "_capture_console_configuration_async", True, id="ordinary-route"
+        ),
+        pytest.param(
+            console_received_dispatch,
+            "_run_received_intent_bound",
+            False,
+            id="received-route",
+        ),
+    ],
+)
+async def test_a_refused_send_fails_the_helper_and_names_the_check(
+    tmp_path, monkeypatch, owner, prepare, ordinary_route
+) -> None:
+    """TASK-49013: ``_send`` reports a refusal instead of leaving a caller to wait.
+
+    The ordinary route is the one both CI logs show: refused before admission.
+    What refused it there is not known; here its preparation is made to refuse.
+    An emergency stop not read yet is one thing that puts a send there.
+    """
+
+    async def refuse_preparation(*_args, **_kwargs):
+        raise RecoveryRequired("console_snapshot_owner_changed")
+
+    async with _mounted_console(
+        tmp_path, monkeypatch, provider="openai", model="gpt-4.1"
+    ) as h:
+        h.store.ensure_session()
+        monkeypatch.setattr(
+            emergency_stop_hold, "received_send_held", lambda _: ordinary_route
+        )
+        monkeypatch.setattr(owner, prepare, refuse_preparation)
+        with pytest.raises(AssertionError) as failure:
+            await _send(h, "Say hello")
+
+        assert "the Console refused 'Say hello'" in str(failure.value)
+        assert "console_snapshot_owner_changed" in str(failure.value)
+        assert "in refuse_preparation" in str(failure.value)
+        assert h.calls == []

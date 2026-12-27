@@ -19,6 +19,7 @@ real stylesheet is loaded.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import pytest
@@ -98,6 +99,50 @@ class EvalsHarness(ConsolidatedCSSApp):
 
     async def on_mount(self) -> None:
         await self.push_screen(EvalsScreen(self.app_instance))
+
+    @asynccontextmanager
+    async def run_test(self, **kwargs):
+        """Make ``pilot.pause()`` also wait for a selection to be on screen.
+
+        ``EvalsScreen.select`` and Save rebuild the panes in a worker. A plain
+        ``pause()`` can return before that worker mounts the form (NoMatches)
+        or before the form is laid out. A click on a widget with no position
+        lands at 0,0, on the Home tab, and Save is never pressed (TASK-42246).
+        Staging a target then scrolls the form one or two refreshes later, so
+        this waits until two refreshes in a row leave every button in place.
+        """
+        async with super().run_test(**kwargs) as pilot:
+            pause = pilot.pause
+
+            def swapping() -> bool:
+                return any(
+                    worker.group == "evals-selection-regions" and not worker.is_finished
+                    for worker in self.workers
+                )
+
+            def positions() -> list:
+                return [button.region for button in self.screen.query(Button)]
+
+            async def pause_until_settled(delay: float | None = None) -> None:
+                await pause(delay)
+                async with asyncio.timeout(30):
+                    still = 0
+                    while still < 2:
+                        while swapping():
+                            await asyncio.sleep(0.01)
+                        if self._exception is not None:
+                            return  # A crashed app never refreshes again.
+                        before = positions()
+                        refreshed = asyncio.Event()
+                        self.screen.call_after_refresh(refreshed.set)
+                        while not refreshed.is_set() and self._exception is None:
+                            await asyncio.sleep(0.01)
+                        await pause()
+                        moved = swapping() or positions() != before
+                        still = 0 if moved else still + 1
+
+            pilot.pause = pause_until_settled
+            yield pilot
 
 
 @pytest.fixture

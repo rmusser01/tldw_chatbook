@@ -56,6 +56,7 @@ class ConsoleActivationResultKind(StrEnum):
     NOT_FOUND = "not_found"
     DATA_PROFILE_CHANGED = "data_profile_changed"
     CHARACTER_UNAVAILABLE = "character_unavailable"
+    CONSOLE_UNAVAILABLE = "console_unavailable"
     FAILED = "failed"
 
 

@@ -713,6 +713,65 @@ async def test_fleet_child_script_after_its_parent_runs_only_while_the_turn_is_c
         ), script_result
 
 
+@pytest.mark.parametrize(
+    ("section", "key", "value", "returns"),
+    [
+        ("console.rail_state", "console_rail_state:test", {"right_open": True}, True),
+        ("tools", "calculator_enabled", False, False),
+    ],
+    ids=["rail", "tool-gate"],
+)
+async def test_a_setting_saved_while_a_fleet_child_runs(
+    ordinary_host, monkeypatch, section, key, value, returns
+):
+    """TASK-48853: view state is no agent source; any other setting still is."""
+    from Tests.Chat.test_console_agent_bridge import SUBAGENT_PROMPT_PREFIX
+    from tldw_chatbook.config import save_setting_to_cli_config
+
+    monkeypatch.setenv("TLDW_AGENTS_MAX_LIVE_SUBAGENTS", "3")
+    monkeypatch.setenv("TLDW_AGENTS_AUTOWAKE_ENABLED", "false")
+    h = ordinary_host
+    acting = _chat(h)
+    entered, release = threading.Event(), threading.Event()
+
+    class Gateway(_RecordingGateway):
+        async def stream_chat(self, resolution, messages, **kwargs):
+            self.payloads.append(messages)
+            if str(messages[0].get("content", "")).startswith(SUBAGENT_PROMPT_PREFIX):
+                entered.set()
+                assert await asyncio.to_thread(release.wait, 60)
+                yield "child done"
+            elif len(self.payloads) == 1:
+                yield fence(SPAWN_TOOL_NAME, {"task": "outlive the parent"})
+            else:
+                yield "parent done"
+
+    _install(h, Gateway())
+    tree = None
+    try:
+        result = await asyncio.wait_for(
+            h.controller.submit_draft("spawn chat", session_id=acting.id), 60
+        )
+        assert result.accepted, result.visible_copy
+        tree = _turn(h, acting)
+        assert await _eventually(entered.is_set), "the child never reached the model"
+        assert await asyncio.to_thread(save_setting_to_cli_config, section, key, value)
+        release.set()
+        assert await _eventually(
+            lambda: all(member.host_returned for member in tree.members.values())
+        ), "the child never returned"
+        await _eventually(lambda: tree.retired.done())
+        assert tree.retired.done() is returns
+        result = await h.controller.submit_draft("other chat", session_id=_chat(h).id)
+        assert result.accepted is returns, result.visible_copy
+    finally:
+        release.set()
+        if tree is not None and not tree.retired.done():
+            # Fail here, not in teardown: disposal waits for every turn.
+            tree.retired.set_result(None)
+            h.runtime._ordinary_turns.discard(tree)
+
+
 async def test_closing_a_chat_while_its_fleet_child_runs_releases_the_claim(
     ordinary_host, monkeypatch
 ):

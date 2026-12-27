@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import stat
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, fields
 from itertools import chain
 from pathlib import Path
@@ -585,6 +586,25 @@ def _absent(path: str) -> bool:
 
 def _states(prepared: _Prepared, *, logical_id: str | None = None) -> dict[str, str]:
     result = {}
+    created = {
+        item.target: item
+        for item in prepared.artifacts
+        if item.action == "container" and item.candidate is not None
+    }
+
+    def target_absent(path):
+        # Moving a created folder back takes its contents' parent away. Once that
+        # folder is in staging again and proved gone from its target, nothing is
+        # beneath it. Any other missing parent still proves nothing.
+        if _absent(path):
+            return True
+        folder = created.get(str(Path(path).parent))
+        return (
+            folder is not None
+            and _matches(folder.candidate, folder.candidate.path)
+            and target_absent(folder.target)
+        )
+
     for item in prepared.artifacts:
         if logical_id is not None and item.logical_id != logical_id:
             continue
@@ -614,7 +634,9 @@ def _states(prepared: _Prepared, *, logical_id: str | None = None) -> dict[str, 
         ):
             return previous is not None and _matches(previous, path, metadata=metadata)
 
-        old_present = old_at(item.target) if item.previous else _absent(item.target)
+        old_present = (
+            old_at(item.target) if item.previous else target_absent(item.target)
+        )
         if (
             (candidate_present or item.action == "retire")
             and old_present
@@ -1616,15 +1638,41 @@ def _encoded(record: _Event) -> bytes:
     ).encode()
 
 
+_CREDENTIAL_PLAN_EVENTS = {
+    "rollback_credentials_planned",
+    "rollback_credential_applied",
+}
+
+
+def _unapplied_credentials(rows):
+    """Record IDs of the latest rollback credential plan with no receipt yet."""
+    missing = set()
+    for row in rows:
+        if row.event == "rollback_credentials_planned":
+            missing = set(row.evidence["scopes"])
+        elif row.event == "rollback_credential_applied":
+            missing.discard(row.evidence["record_id"])
+    return missing
+
+
 def _validate(
     event: str,
     evidence: Mapping[str, object],
     prior: list[_Event],
     *,
     historical: bool = False,
+    validate_prepared: Callable[[dict], _Prepared] = _Prepared.model_validate,
 ) -> dict:
     if event.startswith("mobile_") or (prior and prior[0].event == "mobile_prepared"):
         return _validate_mobile(event, evidence, prior)
+    unapplied = event == "rollback_started" and _unapplied_credentials(prior)
+    if event not in _CREDENTIAL_PLAN_EVENTS and not any(
+        row.event == "rollback_started" for row in prior
+    ):
+        # ADR-435: until rollback_started, planning or writing rollback
+        # credentials moves no file, so a forward row follows as if they were
+        # not there.
+        prior = [row for row in prior if row.event not in _CREDENTIAL_PLAN_EVENTS]
     events = [record.event for record in prior]
     lifecycle = [
         value
@@ -1707,8 +1755,6 @@ def _validate(
             allowed = {"rolled_back"}
         elif events[-1] == "rolled_back":
             allowed = set()
-    if "rollback_credentials_planned" in events and not rolling:
-        allowed = {"rollback_started"}
     if events and events[-1] == "move_intended":
         allowed = {"move_observed"}
     if (
@@ -1727,6 +1773,8 @@ def _validate(
         allowed = set()
     if event not in allowed:
         raise ValueError("journal_transition_invalid")
+    if unapplied:
+        raise ValueError("rollback_credential_application_incomplete")
     if (
         event == "publication_started"
         and prepared_record.evidence["mode"] == "replace"
@@ -1761,7 +1809,8 @@ def _validate(
         "directory_metadata_applied": _DirectoryProgress,
     }.get(event, _Evidence)
     try:
-        validated = model.model_validate(dict(evidence))
+        validate = validate_prepared if model is _Prepared else model.model_validate
+        validated = validate(dict(evidence))
         if event in {
             "move_intended",
             "move_observed",
@@ -1775,7 +1824,12 @@ def _validate(
             "rollback_credential_applied",
         }:
             _validate_reverse_evidence(
-                event, validated, prior, prepared_record, historical=historical
+                event,
+                validated,
+                prior,
+                prepared_record,
+                validate_prepared(prepared_record.evidence),
+                historical=historical,
             )
         elif isinstance(validated, _PrepublicationAbort):
             receipt = _CandidateReceipt.model_validate(prior[0].evidence)
@@ -1795,15 +1849,13 @@ def _validate(
                     and (
                         prepared_record.evidence["mode"] != "replace"
                         or validated.publication
-                        != _Prepared.model_validate(
-                            prepared_record.evidence
-                        ).publication
+                        != validate_prepared(prepared_record.evidence).publication
                     )
                 )
             ):
                 raise ValueError("prepublication_abort_unverified")
         elif isinstance(validated, _Rollback):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if validated.safety_sources != prepared.safety_sources:
                 raise ValueError("rollback_safety_coverage_mismatch")
             expected_projections = {
@@ -1853,7 +1905,7 @@ def _validate(
             if validated.credential_issues != sorted(set(validated.credential_issues)):
                 raise ValueError("rollback_credential_issues_invalid")
         elif isinstance(validated, _ActivationRecorded):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if (
                 prepared.publication is None
                 or validated.generation != prepared.generation
@@ -1874,7 +1926,7 @@ def _validate(
             for selector in validated.selectors:
                 _Object.absolute_path(selector)
         elif isinstance(validated, _CatalogRecorded):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if (
                 validated.generation != prepared.generation
                 or validated.activation_digest != _evidence_digest(prior[-1].evidence)
@@ -1884,7 +1936,7 @@ def _validate(
             ):
                 raise ValueError("catalog_context_invalid")
         elif isinstance(validated, _CredentialIntent):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             if (
                 validated.material != prepared.credential_material
                 or validated.scopes != prepared.credential_scopes
@@ -1954,7 +2006,7 @@ def _validate(
             ):
                 raise ValueError("commit_context_invalid")
         elif isinstance(validated, (_DirectoryIntent, _DirectoryProgress)):
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             item = next(
                 (
                     item
@@ -2016,7 +2068,7 @@ def _validate(
                 != receipt.evidence["descriptor"]["sha256"]
             ):
                 raise ValueError("installed_context_invalid")
-            prepared = _Prepared.model_validate(prepared_record.evidence)
+            prepared = validate_prepared(prepared_record.evidence)
             completed = {
                 row.evidence["logical_id"]
                 for row in prior
@@ -2103,7 +2155,7 @@ def _validate(
         elif isinstance(validated, _Progress):
             items = {
                 item.logical_id: item
-                for item in _Prepared.model_validate(prepared_record.evidence).artifacts
+                for item in validate_prepared(prepared_record.evidence).artifacts
             }
             item = items.get(validated.logical_id)
             if item is None or any(
@@ -2125,7 +2177,7 @@ def _validate(
                     directory.previous.device,
                     directory.previous.inode,
                 )
-                for directory in _Prepared.model_validate(
+                for directory in validate_prepared(
                     prepared_record.evidence
                 ).directory_metadata
                 if directory.previous.path == str(Path(item.target).parent)
@@ -2157,9 +2209,8 @@ def _validate(
 
 
 def _validate_reverse_evidence(
-    event, value, prior, prepared_record, *, historical=False
+    event, value, prior, prepared_record, prepared, *, historical=False
 ):
-    prepared = _Prepared.model_validate(prepared_record.evidence)
     items = {item.logical_id: item for item in prepared.artifacts}
     rolling = next((row for row in prior if row.event == "rollback_started"), None)
     if event == "move_intended":
@@ -2358,12 +2409,7 @@ def _validate_reverse_evidence(
                 expected[items[row.logical_id].target] = row.metadata.model_copy(
                     update={"path": items[row.logical_id].target}
                 )
-            phase = prior[prior.index(credential) + 1 :]
-            if {
-                row.evidence["record_id"]
-                for row in phase
-                if row.event == "rollback_credential_applied"
-            } != set(credential.evidence["scopes"]):
+            if _unapplied_credentials(prior):
                 raise ValueError("rollback_credential_application_incomplete")
         if (
             value.rollback_started_digest != _evidence_digest(rolling.evidence)
@@ -2513,6 +2559,16 @@ def _extend_records(
     """Parse the members that follow ``accepted`` exactly as a full parse would."""
     records = list(accepted)
     previous = hashlib.sha256(_encoded(records[-1])).hexdigest() if records else ""
+    prepared = None
+
+    def validate_prepared(evidence):
+        # Nearly every later record is checked against the ``prepared`` record,
+        # and a log has only one: validate it once per parse.
+        nonlocal prepared
+        if prepared is None or prepared[0] != evidence:
+            prepared = evidence, _Prepared.model_validate(evidence)
+        return prepared[1]
+
     for index, (name, value) in enumerate(members, start=len(records)):
         if index >= MAX_EVENTS:
             raise ValueError("journal_limit")
@@ -2529,10 +2585,35 @@ def _extend_records(
             or record.previous != previous
         ):
             raise ValueError("journal_sequence_invalid")
-        _validate(record.event, record.evidence, records, historical=historical)
+        _validate(
+            record.event,
+            record.evidence,
+            records,
+            historical=historical,
+            validate_prepared=validate_prepared,
+        )
         records.append(record)
         previous = hashlib.sha256(_encoded(record)).hexdigest()
     return records
+
+
+# What ``Journal._parsed`` holds, for every journal in share_parsed_records().
+_shared_parses: ContextVar[dict] = ContextVar("shared_journal_parses")
+
+
+@contextmanager
+def share_parsed_records():
+    """Let journals opened in this block reuse the records another one parsed.
+
+    One backup discovers its sources in several passes, and each pass opens new
+    journals for the same completed Replace. Every read still opens and checks
+    each record file and refuses a changed log (``_parse_ordinary_records``).
+    """
+    token = _shared_parses.set({})
+    try:
+        yield
+    finally:
+        _shared_parses.reset(token)
 
 
 class Journal:
@@ -2570,10 +2651,9 @@ class Journal:
             if info.st_uid != os.geteuid() or info.st_mode & 0o077:
                 raise ValueError("journal_not_private")
             self._identity = info.st_dev, info.st_ino
-        # TASK-40310: the members last read and the events they parsed to, and
+        # TASK-40310: the members last read with the events they parsed to, and
         # each record this journal flushed with the identity it had then.
-        self._members: list[tuple[str, str]] = []
-        self._events: list[_Event] = []
+        self._parsed: dict[Path, tuple[list[tuple[str, str]], list[_Event]]] = {}
         self._flushed: dict[str, tuple] = {}
 
     @classmethod
@@ -2747,28 +2827,32 @@ class Journal:
         # Every record is read and checked on every call. Parsing is a pure
         # function of the ordered members, so only the members from the first
         # one that differs from the last read are parsed again (TASK-40310).
-        # Members compare as JSON text: dict equality would take 1 for 1.0 or
-        # true, which the strict parse refuses.
+        # Members compare as unescaped JSON text: dict equality would take 1 for
+        # 1.0 or true, and escaped text an emoji for two lone surrogates, which
+        # the strict parse refuses. The last read may be another journal's: see
+        # share_parsed_records().
+        parsed = _shared_parses.get(self._parsed)
+        known, events = parsed.get(self.root, ([], []))
         members: list[tuple[str, str]] = []
 
         def read():
             for name, value in members_stream:
-                members.append((name, json.dumps(value)))
+                members.append((name, json.dumps(value, ensure_ascii=False)))
                 yield name, value
 
         stream = read()
         same = 0
         for member in stream:
-            if same < len(self._members) and members[-1] == self._members[same]:
+            if same < len(known) and members[-1] == known[same]:
                 same += 1
                 continue
             records = _extend_records(
-                self.operation_id, self._events[:same], chain((member,), stream)
+                self.operation_id, events[:same], chain((member,), stream)
             )
             break
         else:
-            records = self._events[:same]
-        self._members, self._events = members, records
+            records = events[:same]
+        parsed[self.root] = members, records
         return list(records)
 
     def record(self, event: str, evidence: Mapping[str, object]) -> None:
