@@ -73,5 +73,5 @@ Checked again in the running app on 2026-12-27, with the review's fixes: "a" typ
 
 The Save dialog's own fields needed no change: a template name typed and saved at once was complete in 5 of 5 tries.
 
-Modified: `chunking_lab_screen.py`, four Lab test files, `rag.md`, the User Guide's `library.md`, `Docs/Chunking_Lab.md`, two lessons files, and the UI gate census with its minimum.
+Modified: `chunking_lab_screen.py`, five Lab test files, `rag.md`, the User Guide's `library.md`, `Docs/Chunking_Lab.md`, two lessons files, and the UI gate census with its minimum.
 <!-- SECTION:NOTES:END -->

@@ -816,6 +816,11 @@ async def test_keys_do_nothing_while_the_fields_are_locked_or_hidden(
         assert (screen.focused, editor.text) == (None, "x")
         assert screen.check_action("lab_save", ())
 
+        # From here only the test and Run render: an autosave event would, too.
+        await screen._settle_edits()
+        screen._unsubscribe()
+        await settle_lab(host, screen, pilot)
+
         async def refuse_after_a_locking_render(_ids):
             screen.set_focus(screen.query_one("#lab-show-sample", Button))
             screen._leaving = True

@@ -560,10 +560,11 @@ class ChunkingLabScreen(BaseAppScreen):
             if self._unhandled_changes().items() <= (told or {}).items():
                 return await self._settle_edits()
             if turn == EDIT_NOTICE_TURNS:
-                shown = str(self.query_one("#lab-message", Static).content)
-                if shown != EDIT_NOTICE:
-                    self._before_notice = shown
-                self._message(EDIT_NOTICE)
+                # None if the Lab was closed during the wait.
+                for line in self.query("#lab-message").results(Static):
+                    if str(line.content) != EDIT_NOTICE:
+                        self._before_notice = str(line.content)
+                    line.update(EDIT_NOTICE)
         raise TimeoutError(
             self._refuse(
                 "nothing was done. Try again. If this repeats, edit that field once more."
