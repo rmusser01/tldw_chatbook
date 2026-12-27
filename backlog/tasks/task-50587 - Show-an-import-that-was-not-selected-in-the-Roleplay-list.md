@@ -1,10 +1,10 @@
 ---
 id: TASK-50587
 title: Show an import that was not selected in the Roleplay list
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-12-26 10:27'
-updated_date: '2026-12-26 10:27'
+updated_date: '2026-12-26 16:15'
 labels:
   - roleplay
   - import
@@ -22,11 +22,11 @@ Found by reading the code while reviewing TASK-49943.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 After a character, lore book or chat dictionary import that was not selected, its row is in that kind's list if the list is showing
-- [ ] #2 With a search or tag on, the row appears only if it matches
-- [ ] #3 The selection, the cursor, the rows in view, an unsaved draft, a typed search and the keyboard focus stay as they were, also in a scrolled list with more than one window loaded
-- [ ] #4 Tests that fail without the fix cover all three kinds
-- [ ] #5 The User Guide says what happens to the list
+- [x] #1 After a character, lore book or chat dictionary import that was not selected, its row is in that kind's list if the list is showing
+- [x] #2 With a search or tag on, the row appears only if it matches
+- [x] #3 The selection, the cursor, the rows in view, an unsaved draft, a typed search and the keyboard focus stay as they were, also in a scrolled list with more than one window loaded
+- [x] #4 Tests that fail without the fix cover all three kinds
+- [x] #5 The User Guide says what happens to the list
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -54,4 +54,8 @@ Limit: the dictionary service returns at most 1,000 rows per read, so a list wit
 Files: `UI/Screens/personas_screen.py`, `UI/Persona_Modules/persona_row_refresh.py`, `UI/Persona_Modules/roleplay_list_window_state.py`, `Widgets/Persona_Widgets/personas_library_pane.py`, `Widgets/Persona_Widgets/roleplay_item_list.py`; tests in `Tests/UI/test_roleplay_import_app.py`, `test_roleplay_item_list.py`, `test_roleplay_item_list_app.py` and `test_roleplay_hostile_names.py`; two User Guide pages.
 
 Checked live on 2026-12-26 against dev `a475cb983f`, side by side with this branch, on scratch profiles: with a half-typed draft open (character) and with another row picked while a 6,000-entry file imported (lore book, dictionary), dev's list stayed without the row and this branch's list had it, with the draft and the selection unchanged.
+
+Tests on 2026-12-26: 34 cases are new or changed, all green here; on dev `a475cb983f` 23 of them fail, 8 pass as controls and 3 test new functions. Each of seven deliberately broken versions of the change is caught. In the neighbouring suites 3,113 tests pass and 22 are red; run again beside dev `183d6a5712`, 19 of those are red on dev too with the same errors and 3 pass on both.
+
+One neighbouring test is repaired here, because it read the marks bar before the bar had repainted (dev has the same gap): `test_escape_in_the_list_clears_the_search_then_the_marks`.
 <!-- SECTION:NOTES:END -->
