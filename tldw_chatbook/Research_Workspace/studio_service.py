@@ -10,6 +10,7 @@ from .contracts import QualifiedWorkspaceRef
 from .studio_generation import (
     ResearchStudioGenerator,
     StudioGeneratedOutput,
+    StudioJobRunning,
     StudioRetryUnavailable,
 )
 from .studio_models import (
@@ -30,6 +31,20 @@ class StudioAttempt:
     truncated: bool = False
     # False once the owner said that repeating this operation cannot continue it.
     retryable: bool = True
+    # The owner has a job that Retry reconnects to.
+    job_running: bool = False
+
+    @property
+    def unsaved_result(self) -> bool:
+        """Whether closing the app would lose a finished provider result."""
+        return self.generated is not None and self.retryable
+
+    @property
+    def resumable(self) -> bool:
+        """Whether Retry continues this work instead of paying for it again."""
+        return self.unsaved_result or (
+            self.job_running and self.retryable and self.saved is None
+        )
 
 
 type StudioAttempts = dict[tuple[QualifiedWorkspaceRef, str], StudioAttempt]
@@ -132,12 +147,19 @@ class ResearchStudioService:
         except StudioRetryUnavailable:
             attempt.retryable = False
             raise
+        except StudioJobRunning:
+            attempt.job_running = True
+            raise
         finally:
             del self._active[key]
-            # Only an active operation needs to retain its entry past the retry window.
-            for stale in tuple(self._attempts)[:-32]:
-                if stale not in self._active:
-                    self._attempts.pop(stale, None)
+            # Past the limit, forget the oldest entries that hold nothing Retry needs.
+            idle = [
+                row
+                for row, kept in self._attempts.items()
+                if row not in self._active and not kept.resumable
+            ]
+            for stale in idle[: max(0, len(self._attempts) - 32)]:
+                del self._attempts[stale]
 
     def cancel(self, ref: QualifiedWorkspaceRef, operation_id: str) -> bool:
         event = self._active.get((ref, operation_id))
@@ -150,19 +172,25 @@ class ResearchStudioService:
         return self._attempts.get((request.workspace, request.operation_id))
 
     def pending(self, ref: QualifiedWorkspaceRef) -> StudioAttempt | None:
-        """Return the latest operation in this workspace if Retry can continue it."""
-        for (workspace, _), attempt in reversed(self._attempts.items()):
-            if workspace == ref:
-                return attempt if attempt.saved is None and attempt.retryable else None
-        return None
+        """Return what Retry should run: a finished result, a job, or the last run."""
+        attempts = [
+            attempt
+            for (workspace, _), attempt in reversed(self._attempts.items())
+            if workspace == ref
+        ]
+        for attempt in attempts:
+            if attempt.unsaved_result:
+                return attempt
+        for attempt in attempts:
+            if attempt.resumable:
+                return attempt
+        latest = attempts[0] if attempts else None
+        return latest if latest and latest.retryable and latest.saved is None else None
 
-    @property
-    def has_unsaved_result(self) -> bool:
-        """Whether closing the app would lose a finished provider result."""
-        return any(
-            attempt.generated is not None and attempt.retryable
-            for attempt in self._attempts.values()
-        )
+    def forget_workspace(self, ref: QualifiedWorkspaceRef) -> None:
+        """Drop the operations of a deleted workspace, which nothing can save."""
+        for key in [key for key in self._attempts if key[0] == ref]:
+            del self._attempts[key]
 
     def options_for(
         self, output: WorkspaceOutputRef

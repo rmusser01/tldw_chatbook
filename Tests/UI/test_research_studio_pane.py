@@ -17,6 +17,7 @@ from Tests.UI.library_quit_guard_support import (
     _until,
 )
 from Tests.UI.test_research_chat_region import build_research_app, open_chat
+from tldw_chatbook.app_research_workspace import has_unsaved_research_result
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
 from tldw_chatbook.Media.media_reading_scope_service import MediaReadingScopeService
@@ -450,18 +451,29 @@ async def test_an_unsaved_output_can_be_retried_after_leaving_research(
             studio = screen.query_one("#research-studio-pane")
             await _until(
                 pilot,
-                lambda: studio.has_unsaved_result and not studio.is_busy,
+                lambda: has_unsaved_research_result(app) and not studio.is_busy,
                 "result without an owner",
             )
             await pilot.press("ctrl+1")
             await _until(pilot, lambda: app.current_tab == "home", "Home")
+            # The result belongs to the app, so every tab asks.
+            home = app.screen
+            prompt = await _ctrl_q(pilot, app, quits)
+            assert prompt is not None and not quits, "Ctrl+Q lost a paid result"
+            assert "Research result" in _prompt_title(prompt)
+            prompt.query_one("#cancel-button", Button).press()
+            await _until(
+                pilot,
+                lambda: app.screen is home and not app._quit_in_progress,
+                "Home to return",
+            )
             await pilot.press("f5")
             screen, _ = await open_chat(app, pilot)
             assert "was not saved" in shown(screen, "#research-studio-status")
 
             prompt = await _ctrl_q(pilot, app, quits)
             assert prompt is not None and not quits, "Ctrl+Q lost a paid result"
-            assert "Studio output" in _prompt_title(prompt)
+            assert "Research result" in _prompt_title(prompt)
             prompt.query_one("#cancel-button", Button).press()
             await _until(
                 pilot,
@@ -483,3 +495,77 @@ async def test_an_unsaved_output_can_be_retried_after_leaving_research(
             )
             assert len(provider.requests) == 1
             assert await _ctrl_q(pilot, app, quits) is None and quits
+
+
+@pytest.mark.parametrize("later", ["saved", "failed"])
+async def test_an_unsaved_output_is_offered_again_after_a_later_one(
+    tmp_path, monkeypatch, real_sources, later
+):
+    """Starting a second output must not strand the first, which is paid for."""
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    real_sources(app, 1)
+    artifacts = app.local_chatbook_service
+    create_artifact = artifacts.create_chatbook
+
+    async def unavailable(**_kwargs):
+        raise OSError("artifact storage is busy")
+
+    async def answer(_resolution, messages, *, signals):
+        provider.requests.append(messages)
+        if later == "failed" and len(provider.requests) == 2:
+            raise ValueError("The provider refused the request")
+        yield "The northern station reported [S1]."
+
+    provider.stream_chat = answer
+    monkeypatch.setattr(artifacts, "create_chatbook", unavailable)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen, _ = await open_chat(app, pilot)
+            studio = screen.query_one("#research-studio-pane")
+            retry = screen.query_one("#research-studio-retry", Button)
+            ref = screen.controller.selected_ref
+            port = screen.controller.port_for_data_source(WorkspaceDataSource.LOCAL)
+            create = await check_route(screen, pilot, "report")
+            await start_output(app, screen, pilot, create, "Station report")
+            await _until(
+                pilot,
+                lambda: has_unsaved_research_result(app) and not studio.is_busy,
+                "result without an owner",
+            )
+            monkeypatch.setattr(artifacts, "create_chatbook", create_artifact)
+            create = screen.query_one("#research-studio-create-summary", Button)
+            await _until(pilot, lambda: not create.disabled, "summary available")
+            await start_output(app, screen, pilot, create, "Station summary")
+            await _until(
+                pilot,
+                lambda: len(provider.requests) == 2 and not studio.is_busy,
+                "the second output",
+            )
+            await _until(pilot, lambda: not retry.disabled, "the first output's Retry")
+            status = shown(screen, "#research-studio-status")
+            assert ("Saved to" if later == "saved" else "did not complete") in status
+            assert "Report was not saved. Retry continues it." in status
+
+            retry.press()
+            await _until(
+                pilot,
+                lambda: not has_unsaved_research_result(app) and not studio.is_busy,
+                "the first output's save",
+            )
+            assert len(provider.requests) == 2, "Retry paid for the report again"
+            saved = (await port.list_outputs(ref)).items
+            assert "report" in {row.output_kind.value for row in saved}
+            assert len(saved) == (2 if later == "saved" else 1)
+            # A run that kept nothing says that Retry asks the provider again.
+            await _until(
+                pilot,
+                lambda: (
+                    (
+                        "Summary was not finished. Retry sends it to the provider again."
+                        in shown(screen, "#research-studio-status")
+                    )
+                    == (later == "failed")
+                ),
+                "what Retry does now",
+            )
+            assert retry.disabled == (later == "saved")

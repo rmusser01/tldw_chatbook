@@ -172,15 +172,7 @@ class ResearchStudioRegion(VerticalScroll):
         self.history.sync_page(())
         for field in ("provider", "model"):
             self.query_one(f"#research-studio-{field}", Input).value = ""
-        pending = self._kept_operations(ref).pending(ref) if ref else None
-        if pending:
-            self._retry = (pending.request, pending.replace_output, pending.supersedes)
-        self._status(
-            f"{output_label(pending.request.output_kind)} was not saved. "
-            "Retry continues it. It is kept until you close the app."
-            if pending
-            else ""
-        )
+        self._status(self._offer_retry(ref) if ref else "")
         self.query_one("#research-studio-route", Static).update(self._route_label(None))
         self._sync_controls()
 
@@ -189,12 +181,29 @@ class ResearchStudioRegion(VerticalScroll):
         service = getattr(self._port(ref), "studio", None) if self.controller else None
         return service or _NO_OPERATIONS
 
-    @property
-    def has_unsaved_result(self) -> bool:
-        """Whether quitting would lose a finished result in any workspace."""
-        return self.controller is not None and any(
-            getattr(port, "studio", None) is not None and port.studio.has_unsaved_result
-            for port in map(self.controller.port_for_data_source, WorkspaceDataSource)
+    def _offer_retry(self, ref, *, after=None) -> str:
+        """Point Retry at the operation kept for this workspace and describe it.
+
+        ``after`` is a request that just ended unsaved. It keeps Retry unless only
+        an earlier operation still holds a result or a job.
+        """
+        operations = self._kept_operations(ref)
+        kept = operations.pending(ref)
+        if after is not None:
+            own = operations.attempt(after)
+            if (own and own.resumable) or not (kept and kept.resumable):
+                return ""
+        self._retry = (
+            (kept.request, kept.replace_output, kept.supersedes) if kept else None
+        )
+        if kept is None:
+            return ""
+        label = output_label(kept.request.output_kind)
+        return (
+            f"{label} was not saved. Retry continues it. "
+            "It is kept until you close the app."
+            if kept.resumable
+            else f"{label} was not finished. Retry sends it to the provider again."
         )
 
     def _status(self, text: str) -> None:
@@ -674,7 +683,6 @@ class ResearchStudioRegion(VerticalScroll):
                     )
                 row = StudioHistoryRow(output, record, bool(changed))
                 self._last_saved = row
-                self._retry = None
                 self._offset = 0
                 owner = STUDIO_OUTPUT_MAPPINGS[
                     ref.data_source, request.output_kind
@@ -692,40 +700,47 @@ class ResearchStudioRegion(VerticalScroll):
                     )
                 if changed:
                     notes.append("Sources changed since generation")
-                self._status(" · ".join((*notes, route)))
+                saved = " · ".join((*notes, route))
+                # An earlier output of this workspace may still wait to be saved.
+                earlier = self._offer_retry(ref)
+                self._status(f"{saved}. {earlier}" if earlier else saved)
                 self.refresh_studio(preferred=history_key(output))
             else:
+                earlier = self._offer_retry(ref, after=request)
                 self._status(
-                    "Stopped waiting for Server Speech. Retry reconnects to the same job if queued."
+                    "Stopped waiting for Server Speech. "
+                    + (earlier or "Retry reconnects to the same job if queued.")
                     if request.output_kind is ResearchOutputKind.AUDIO_SUMMARY
                     and ref.data_source.value == "server"
-                    else f"{label} generation stopped. Retry is available."
+                    else f"{label} generation stopped. "
+                    + (earlier or "Retry is available.")
                 )
         except Exception as exc:
             if self._showing(ref):
-                self._show_error(exc)
+                self._show_error(exc, request)
         finally:
             self._cancel = None
             if self.is_mounted:
                 self._sync_controls()
 
-    def _show_error(self, exc) -> None:
+    def _show_error(self, exc, request=None) -> None:
         logger.warning(
             "Research Studio action failed (error_type={})", type(exc).__name__
         )
         if isinstance(exc, CapabilityUnavailableError):
-            self._status(
+            text = (
                 f"{exc.capability.user_message} {exc.capability.recovery_action}".strip()
             )
-        elif isinstance(exc, StudioRetryUnavailable):
-            self._retry = None
-            self._status(str(exc))
         elif isinstance(exc, ValueError):
-            self._status(str(exc))
+            text = str(exc)
         else:
-            self._status(
-                "Studio could not complete the action. Check the selected owner and retry."
-            )
+            text = "Studio could not complete the action. Check the selected owner and retry."
+        earlier = ""
+        if isinstance(exc, StudioRetryUnavailable):
+            earlier = self._offer_retry(self.ref)
+        elif request is not None:
+            earlier = self._offer_retry(self.ref, after=request)
+        self._status(f"{text.rstrip('.')}. {earlier}" if earlier else text)
 
     @on(Button.Pressed, "#research-studio-stop")
     def stop(self) -> None:

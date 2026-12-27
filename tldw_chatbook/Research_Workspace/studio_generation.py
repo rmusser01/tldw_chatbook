@@ -162,6 +162,10 @@ class StudioRetryUnavailable(ValueError):
     """Retry cannot continue the captured Studio generation."""
 
 
+class StudioJobRunning(ValueError):
+    """A native job may still finish, and Retry reconnects to it."""
+
+
 class NativeSubmissionUnconfirmed(StudioRetryUnavailable):
     """A native output may have been admitted without a confirmed receipt."""
 
@@ -281,7 +285,10 @@ class ResearchStudioGenerator:
             or mode not in current.ready_modes
             for source in request.retrieval_sources
         ):
-            raise ValueError("Selected sources changed. Review the selection and retry")
+            # Retry would send the captured versions again and be refused again.
+            raise StudioRetryUnavailable(
+                "Selected sources changed. Start a new generation."
+            )
 
     @staticmethod
     def _select_evidence(request, rows) -> dict[str, StudioEvidence]:

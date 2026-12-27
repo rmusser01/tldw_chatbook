@@ -8,6 +8,7 @@ from tldw_chatbook.Research_Workspace.egress_consent import ResearchEgressConsen
 from tldw_chatbook.Research_Workspace.studio_generation import (
     ResearchStudioGenerator,
     StudioEvidence,
+    StudioRetryUnavailable,
 )
 from tldw_chatbook.Research_Workspace.studio_models import (
     ResearchGenerationConfig,
@@ -15,6 +16,7 @@ from tldw_chatbook.Research_Workspace.studio_models import (
     StudioSpeechChoice,
     WorkspaceOutputRef,
 )
+from tldw_chatbook.Research_Workspace.studio_provenance import sources_changed
 from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
 
 pytestmark = pytest.mark.asyncio
@@ -385,7 +387,7 @@ async def test_a_pending_retry_outlives_the_service_that_started_it():
     studio = ResearchStudioService(first.generator(), Offline(), attempts=attempts)
     with pytest.raises(OSError):
         await studio.generate(turn, lambda _: None, asyncio.Event())
-    assert studio.has_unsaved_result
+    assert [row.unsaved_result for row in attempts.values()] == [True]
 
     # A new screen builds new adapters.
     second = _GenerationFixture()
@@ -394,7 +396,8 @@ async def test_a_pending_retry_outlives_the_service_that_started_it():
     assert pending.request == turn
     saved = await reopened.generate(pending.request, lambda _: None, asyncio.Event())
     assert saved.status == "complete" and not second.prompts
-    assert reopened.pending(LOCAL) is None and not reopened.has_unsaved_result
+    assert reopened.pending(LOCAL) is None
+    assert [row.unsaved_result for row in attempts.values()] == [False]
     assert reopened.options_for(saved) == turn.generation
 
 
@@ -418,3 +421,55 @@ async def test_an_item_its_owner_created_is_linked_when_stop_arrives_late():
         turn, lambda _: None, stop
     )
     assert [row.native_owner for row in owner.outputs] == [("8", 1)]
+
+
+async def test_an_unsaved_result_outlives_later_runs_and_the_limit():
+    class Offline(_Owner):
+        async def save(self, requested, generated, **target):
+            if requested.operation_id == "output-1":
+                raise OSError("canonical owner temporarily unavailable")
+            return await super().save(requested, generated, **target)
+
+    attempts = {}
+    studio = ResearchStudioService(
+        _GenerationFixture().generator(), Offline(), attempts=attempts
+    )
+    turn = request()
+    with pytest.raises(OSError):
+        await studio.generate(turn, lambda _: None, asyncio.Event())
+    for number in range(2, 40):
+        later = replace(turn, operation_id=f"output-{number}")
+        await studio.generate(later, lambda _: None, asyncio.Event())
+    assert len(attempts) == 32
+    assert studio.pending(LOCAL).request == turn
+
+
+async def test_changed_sources_end_retry_but_a_selection_change_does_not():
+    fixture = _GenerationFixture()
+    studio = ResearchStudioService(fixture.generator(), _Owner())
+    turn = replace(
+        request(),
+        source_snapshot=tuple(
+            replace(source, association_version=1) for source in fixture.sources
+        ),
+    )
+    fixture.evidence = (
+        StudioEvidence(turn.source_snapshot[0], "Observation", "Station evidence"),
+    )
+    # A Server raises this version of every source when any checkbox changes.
+    fixture.sources = tuple(
+        replace(source, association_version=4) for source in turn.source_snapshot
+    )
+    saved = await studio.generate(turn, lambda _: None, asyncio.Event())
+    assert saved.status == "complete"
+    current = {source.source_id: source for source in fixture.sources}
+    assert not sources_changed(saved, current)
+
+    changed = replace(fixture.sources[0], catalog_item_version=12)
+    assert sources_changed(saved, {**current, changed.source_id: changed})
+    fixture.sources = (changed, fixture.sources[1])
+    with pytest.raises(StudioRetryUnavailable, match="Start a new generation"):
+        await studio.generate(
+            replace(turn, operation_id="output-2"), lambda _: None, asyncio.Event()
+        )
+    assert studio.pending(LOCAL) is None

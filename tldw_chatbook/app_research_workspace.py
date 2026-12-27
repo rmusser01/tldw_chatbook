@@ -51,6 +51,34 @@ def has_unsaved_chat_answer(app: TldwCli) -> bool:
     return operations is not None and bool(operations.chat_answers)
 
 
+def has_unsaved_research_result(app: TldwCli) -> bool:
+    """Whether quitting would lose a finished Research answer or output."""
+    if has_unsaved_chat_answer(app):
+        return True
+    kept = _STUDIO_OPERATIONS.get(app)
+    return kept is not None and any(
+        attempt.unsaved_result
+        for attempts in (kept.local, kept.server)
+        for attempt in attempts.values()
+    )
+
+
+async def confirm_research_quit(app: TldwCli) -> bool:
+    """Ask before quitting loses a finished Research result, whatever tab is open."""
+    if not has_unsaved_research_result(app):
+        return True
+    from .Widgets.confirmation_dialog import ConfirmationDialog, await_quit_prompt
+
+    dialog = ConfirmationDialog(
+        title="Quit without saving the Research result?",
+        message="A finished Research answer or output could not be saved. Quitting "
+        "loses it. To keep it, stay, open its workspace in Research and retry.",
+        confirm_label="Quit without saving",
+        cancel_label="Stay",
+    )
+    return bool(await await_quit_prompt(app, dialog, no_answer=False))
+
+
 def _optional_service[T](read: Callable[[], T]) -> T | None:
     """Read a typed app attribute that may be unavailable during startup."""
     try:

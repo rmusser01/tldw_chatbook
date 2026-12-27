@@ -337,9 +337,12 @@ class ServerResearchWorkspaceAdapter:
         result = await self._server_call(
             self._service.delete_workspace(ref.workspace_id), context=context
         )
-        if isinstance(result, Mapping):
-            return bool(result.get("deleted", True))
-        return True
+        deleted = (
+            bool(result.get("deleted", True)) if isinstance(result, Mapping) else True
+        )
+        if deleted and self._studio is not None:
+            self._studio.forget_workspace(ref)
+        return deleted
 
     async def capabilities(
         self, ref: QualifiedWorkspaceRef

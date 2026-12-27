@@ -15,6 +15,7 @@ from tldw_chatbook.Research_Workspace.studio_models import WorkspaceOutputRef
 from tldw_chatbook.Research_Workspace.studio_generation import (
     StudioCitation,
     StudioGeneratedOutput,
+    StudioRetryUnavailable,
 )
 from tldw_chatbook.Research_Workspace.workspace_search import search_workspace
 from tldw_chatbook.tldw_api.exceptions import APIResponseError
@@ -653,7 +654,12 @@ async def test_native_reads_check_the_detail_policy_action():
         await owner._native_detail(slides, _ArtifactServer())
 
 
-async def test_slides_are_linked_when_the_sources_change_during_the_request():
+@pytest.mark.parametrize(
+    ("association", "catalog"), [(2, 3), (5, 3), (2, 4)], ids=["same", "toggled", "new"]
+)
+async def test_slides_are_linked_when_the_sources_change_during_the_request(
+    association, catalog
+):
     """The deck exists and is paid for. A later source change is only a warning."""
     import asyncio
     from types import SimpleNamespace
@@ -670,10 +676,10 @@ async def test_slides_are_linked_when_the_sources_change_during_the_request():
     )
 
     class Client:
-        version = 2
+        version = association
 
         async def generate_presentation_from_media(self, _payload):
-            self.version = 3
+            self.version += 1
             return SimpleNamespace(
                 id="deck",
                 version=1,
@@ -701,7 +707,7 @@ async def test_slides_are_linked_when_the_sources_change_during_the_request():
                     {
                         "id": source.source_id,
                         "media_id": 42,
-                        "catalog_item_version": 3,
+                        "catalog_item_version": catalog,
                     }
                 ]
             }
@@ -712,6 +718,11 @@ async def test_slides_are_linked_when_the_sources_change_during_the_request():
         source_snapshot=(source,),
         generation=ResearchGenerationConfig(),
     )
+    if catalog != source.catalog_item_version:
+        # Retry sends the same captured version, so it could never succeed.
+        with pytest.raises(StudioRetryUnavailable):
+            await generate_native_slides(Client(), turn, asyncio.Event())
+        return
     generated = await generate_native_slides(Client(), turn, asyncio.Event())
     assert generated.native_owner == ("deck", 1)
 
@@ -720,9 +731,6 @@ async def test_a_failed_data_table_job_does_not_offer_a_useless_retry():
     import asyncio
     from uuid import UUID
 
-    from tldw_chatbook.Research_Workspace.studio_generation import (
-        StudioRetryUnavailable,
-    )
     from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
 
     source = replace(
@@ -784,6 +792,14 @@ async def test_one_failing_server_endpoint_leaves_the_other_owners_usable():
     assert await owner.study_available(SERVER) is None
     page, records = await owner.list_output_records(SERVER)
     assert page.items == (saved,) and page.total is None
+    catalog = ResearchWorkspaceCatalogState(
+        SERVER.data_source, 0, 0, (ResearchWorkspaceSummary(SERVER, "Study"),)
+    )
+    hits = []
+    with pytest.raises(ValueError, match="could not be read"):
+        async for hit in search_workspace(owner, catalog, "output: observatory"):
+            hits.append(hit.output)
+    assert hits == [saved]
     assert records[saved]["content"] == "Saved report"
     # Copy must not treat the part that was read as the complete list.
     with pytest.raises(ValueError, match="could not be read"):
@@ -822,3 +838,60 @@ async def test_a_bad_data_tables_reply_does_not_disable_slides_and_speech(monkey
         for name, row in capabilities.items()
         if "audio" in name or "speech" in name
     )
+
+
+@pytest.mark.parametrize("answer", ["refused", "lost-launch", "lost-poll"])
+async def test_data_table_retry_follows_what_the_server_can_continue(answer):
+    import asyncio
+    from uuid import UUID
+
+    from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
+    from tldw_chatbook.tldw_api.exceptions import APIConnectionError
+
+    source = replace(
+        SOURCE,
+        ref=SERVER,
+        catalog_item_id="17",
+        catalog_item_version=3,
+        association_version=2,
+    )
+
+    class Tables(_ArtifactServer):
+        async def _request(self, method, path, **_kwargs):
+            if method == "POST" and answer == "refused":
+                raise APIResponseError(409, "workspace_table_source_changed")
+            if method == "GET" or answer == "lost-launch":
+                raise APIConnectionError("connection lost")
+            return {
+                "job_id": 54,
+                "job_uuid": str(UUID(int=54)),
+                "status": "queued",
+                "table": {
+                    "uuid": str(UUID(int=44)),
+                    "name": "Native table",
+                    "prompt": "Extract",
+                    "version": 1,
+                    "status": "queued",
+                    "row_count": 0,
+                    "workspace_tag": f"workspace:{SERVER.workspace_id}",
+                },
+                "publication_status": None,
+                "published_version": None,
+            }
+
+    studio = ResearchStudioService(None, ServerStudioAdapter(lambda _ref: Tables()))
+    turn = replace(
+        server_request(), output_kind="data_table", source_snapshot=(source,)
+    )
+    with pytest.raises(ValueError):
+        await studio.generate(turn, lambda _: None, asyncio.Event())
+    if answer == "refused":
+        assert studio.pending(SERVER) is None
+        return
+    # A later run that keeps nothing must not hide the job.
+    with pytest.raises(AttributeError):
+        await studio.generate(
+            server_request(operation_id="later"), lambda _: None, asyncio.Event()
+        )
+    pending = studio.pending(SERVER)
+    assert pending.request == turn and pending.resumable

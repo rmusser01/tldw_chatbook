@@ -4,12 +4,21 @@ from __future__ import annotations
 
 import asyncio
 
+from tldw_chatbook.tldw_api.exceptions import (
+    APIConnectionError,
+    APIResponseError,
+    TLDWAPIError,
+)
 from tldw_chatbook.tldw_api.workspace_data_tables_client import (
     WorkspaceDataTablesClient,
 )
 
 from .source_readiness import versioned_media_sources
-from .studio_generation import StudioGeneratedOutput, StudioRetryUnavailable
+from .studio_generation import (
+    StudioGeneratedOutput,
+    StudioJobRunning,
+    StudioRetryUnavailable,
+)
 from .studio_models import ResearchOutputKind, ResearchWorkProductKind
 
 MAX_TABLE_SOURCES = 20
@@ -71,7 +80,28 @@ async def generate_native_table(
         ],
         "max_rows": options.table_max_rows,
     }
-    receipt = await owner.launch(payload)
+    try:
+        receipt = await owner.launch(payload)
+    except APIConnectionError as exc:
+        # The Server recovers a table it already admitted by its operation ID.
+        raise StudioJobRunning(
+            "Studio could not confirm the Data Table job. Retry checks for the same job."
+        ) from exc
+    except APIResponseError as exc:
+        if exc.status_code == 409:
+            raise StudioRetryUnavailable(
+                "The Server refused the captured sources or table. Start a new generation."
+            ) from exc
+        raise
+    try:
+        return await _published_table(owner, receipt, cancel_event)
+    except TLDWAPIError as exc:
+        raise StudioJobRunning(
+            "Studio lost contact with the Data Table job. Retry reconnects to it."
+        ) from exc
+
+
+async def _published_table(owner, receipt, cancel_event) -> StudioGeneratedOutput:
     status, publication = receipt.status, receipt.publication_status
     version = receipt.published_version
     for _ in range(300):
@@ -124,4 +154,6 @@ async def generate_native_table(
         result = state.result or {}
         publication = result.get("publication_status")
         version = result.get("table_version")
-    raise ValueError("The Data Table job is still running. Retry to reconnect to it.")
+    raise StudioJobRunning(
+        "The Data Table job is still running. Retry to reconnect to it."
+    )
