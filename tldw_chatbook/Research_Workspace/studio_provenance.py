@@ -1,7 +1,7 @@
 """Project Studio provenance without carrying the output or source text."""
 
 import json
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from hashlib import sha256
 from uuid import NAMESPACE_URL, uuid5
 
@@ -99,17 +99,13 @@ async def current_source_versions(
     return current
 
 
-def sources_changed(output: WorkspaceOutputRef, current, selected) -> bool:
+def sources_changed(output: WorkspaceOutputRef, current) -> bool:
     """Compare the versions an output was made from with the attached ones."""
-    chosen = {source.source_id for source in selected}
-    for source in output.source_snapshot:
-        now = current.get(source.source_id)
-        if now is not None and source.source_id not in chosen:
-            # A Server may raise this version when the selection itself changes.
-            now = replace(now, association_version=source.association_version)
-        if now is None or not same_source_version(source, now):
-            return True
-    return False
+    return any(
+        (now := current.get(source.source_id)) is None
+        or not same_source_version(source, now)
+        for source in output.source_snapshot
+    )
 
 
 def server_copy_artifact_id(workspace_id: str, item_key: str) -> str:
@@ -125,6 +121,11 @@ def copied_output_reference(
     return WorkspaceOutputRef(
         ref, kind, owner.owner_kind, owner_id, version, (), None, "complete", proof
     )
+
+
+def truncation_mark(generated) -> dict[str, bool]:
+    """Record a cut answer beside the provenance, whose own fields are fixed."""
+    return {"research_truncated": True} if generated.truncated else {}
 
 
 def citation_references(generated, markers):

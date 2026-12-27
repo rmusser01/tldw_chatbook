@@ -2,6 +2,8 @@ import asyncio
 from dataclasses import replace
 
 import pytest
+from textual.app import App
+from textual.widgets import Static
 
 from Tests.Research_Workspace.test_server_studio import _ArtifactServer, server_request
 from Tests.Research_Workspace.test_studio_models import LOCAL, ROUTE, SERVER, SOURCE
@@ -15,9 +17,14 @@ from tldw_chatbook.Research_Workspace.studio_models import (
     ResearchStudioRequest,
 )
 from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
+from tldw_chatbook.tldw_api.chat_completion_client import STREAM_TRUNCATED
+from tldw_chatbook.UI.Research_Workspace_Modules.studio_output_history import (
+    ResearchStudioHistory,
+    StudioHistoryRow,
+)
 
 
-def _generator(answer, *, after_completion=None):
+def _generator(answer, *, after_completion=None, truncated=False):
     selected = (replace(SOURCE, ref=SERVER),)
 
     async def sources(ref):
@@ -36,6 +43,8 @@ def _generator(answer, *, after_completion=None):
         assert "Opened in 2021" in messages[1]["content"]
         assert "[S#]" in messages[0]["content"]
         yield answer
+        if truncated:
+            yield STREAM_TRUNCATED
         if after_completion is not None:
             selected = after_completion
 
@@ -129,3 +138,33 @@ async def test_selected_source_change_while_generating_keeps_the_finished_diagra
     # The provider finished. Studio history shows that the sources changed.
     assert saved.status == "complete" and saved.source_snapshot
     assert [write[0] for write in server.writes] == ["create"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("truncated", [True, False])
+async def test_history_still_says_that_a_diagram_was_cut_off(truncated):
+    server = _ArtifactServer()
+    service = ResearchStudioService(
+        _generator("- [2021] - Opened [S1]", truncated=truncated),
+        ServerStudioAdapter(lambda ref: server),
+    )
+    saved = await service.generate(
+        server_request(output_kind="timeline"), lambda _: None, asyncio.Event()
+    )
+    # A new session has only the Server record.
+    _, records = await ServerStudioAdapter(lambda ref: server).list_output_records(
+        SERVER
+    )
+
+    class HistoryApp(App):
+        def compose(self):
+            yield ResearchStudioHistory()
+
+    app = HistoryApp()
+    async with app.run_test() as pilot:
+        app.query_one(ResearchStudioHistory).sync_page(
+            [StudioHistoryRow(saved, records[saved], False)]
+        )
+        await pilot.pause()
+        detail = str(app.query_one("#research-studio-history-detail", Static).render())
+    assert ("Cut off at the Max output tokens limit" in detail) is truncated

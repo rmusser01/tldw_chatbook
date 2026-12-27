@@ -58,6 +58,14 @@ class StudioHistoryRow:
         return f"Based on excerpts from {count} source{'' if count == 1 else 's'}"
 
     @property
+    def truncated(self) -> bool:
+        """Whether the Server item records that its answer was cut off."""
+        producer = (self.record or {}).get("producer_metadata")
+        return isinstance(producer, Mapping) and bool(
+            producer.get("research_truncated")
+        )
+
+    @property
     def content(self) -> str:
         record = self.record or {}
         metadata = record.get("metadata")
@@ -127,6 +135,8 @@ class ResearchStudioHistory(Vertical):
                 "changed": "Changed in its owner since generation",
                 "unreadable": "The owner could not be read",
             }[row.owner_state]
+            if row.truncated:
+                detail += " · Cut off at the Max output tokens limit"
             if row.sources_changed:
                 detail += " · Sources changed since generation"
         if self.incomplete:

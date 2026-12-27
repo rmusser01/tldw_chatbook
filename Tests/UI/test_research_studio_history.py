@@ -50,7 +50,7 @@ async def test_studio_history_keeps_stale_sources_visible_and_edits_the_exact_ar
                 "saved artifact",
             )
             first = (await port.list_outputs(screen.controller.selected_ref)).items[0]
-            sources[0] = replace(sources[0], association_version=97)
+            sources[0] = replace(sources[0], catalog_item_version=97)
             screen.query_one("#research-studio-check-route", Button).press()
             detail = screen.query_one("#research-studio-history-detail", Static)
             await _until(

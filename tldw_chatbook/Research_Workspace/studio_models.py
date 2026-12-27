@@ -233,17 +233,19 @@ def validate_studio_sources(
 def same_source_version(
     saved: ResearchSourceVersionRef, current: ResearchSourceVersionRef
 ) -> bool:
-    """Compare what was read, not which indexes are ready for it now."""
+    """Compare what was read.
+
+    Which indexes are ready does not matter. Nor does ``association_version``: a
+    Server raises it for every source when any checkbox or the order changes.
+    """
     return (
         saved.source_id,
         saved.catalog_item_id,
         saved.catalog_item_version,
-        saved.association_version,
     ) == (
         current.source_id,
         current.catalog_item_id,
         current.catalog_item_version,
-        current.association_version,
     )
 
 

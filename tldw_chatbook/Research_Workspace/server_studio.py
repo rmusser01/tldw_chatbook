@@ -74,6 +74,7 @@ from .studio_provenance import (
     generation_metadata,
     output_reference,
     server_copy_artifact_id,
+    truncation_mark,
 )
 
 
@@ -860,7 +861,11 @@ class ServerStudioAdapter:
         citations = citation_references(
             generated, {citation.marker for citation in generated.citations}
         )
-        producer = {**metadata, "research_citations": citations}
+        producer = {
+            **metadata,
+            "research_citations": citations,
+            **truncation_mark(generated),
+        }
         artifact_id = (
             replace_output.owner_id if replace_output else self._artifact_id(request)
         )
@@ -960,6 +965,7 @@ class ServerStudioAdapter:
                 "owner_id": native_id,
                 "owner_version": version,
             },
+            **truncation_mark(generated),
         }
         if generated.citations:
             producer["research_citations"] = citation_references(

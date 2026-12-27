@@ -292,7 +292,7 @@ class ResearchStudioRegion(VerticalScroll):
         except Exception as exc:
             logger.debug("Studio source versions unavailable ({})", type(exc).__name__)
             return set()
-        return {row for row in outputs if sources_changed(row, current, selected)}
+        return {row for row in outputs if sources_changed(row, current)}
 
     def refresh_studio(self, *, preferred="") -> None:
         if self.ref is None or self.controller.selected_ref != self.ref:

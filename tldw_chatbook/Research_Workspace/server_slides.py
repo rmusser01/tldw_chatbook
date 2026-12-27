@@ -13,7 +13,11 @@ from tldw_chatbook.tldw_api.exceptions import (
 from tldw_chatbook.tldw_api.slides_schemas import GenerateFromMediaRequest
 
 from .source_readiness import versioned_media_sources
-from .studio_generation import NativeSubmissionUnconfirmed, StudioGeneratedOutput
+from .studio_generation import (
+    NativeSubmissionUnconfirmed,
+    StudioGeneratedOutput,
+    StudioRetryUnavailable,
+)
 
 SLIDES_UNCONFIRMED = (
     "Studio could not confirm whether Server Slides saved the presentation. "
@@ -71,12 +75,8 @@ async def _check_source(client, workspace_id: str, expected) -> None:
         [row["id"] for row in associations if row.get("selected") is True]
         != [expected["source_id"]]
         or not any(
-            (row["id"], row["media_id"], row["version"])
-            == (
-                expected["source_id"],
-                expected["catalog_item_id"],
-                expected["association_version"],
-            )
+            (row["id"], row["media_id"])
+            == (expected["source_id"], expected["catalog_item_id"])
             for row in associations
         )
         or not any(
@@ -89,8 +89,8 @@ async def _check_source(client, workspace_id: str, expected) -> None:
             for row in state["sources"]
         )
     ):
-        raise ValueError(
-            "The selected Slides source changed. Refresh its Workspace and Media revisions."
+        raise StudioRetryUnavailable(
+            "The selected Slides source changed. Start a new generation."
         )
 
 

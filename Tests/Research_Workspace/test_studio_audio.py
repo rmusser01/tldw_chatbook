@@ -118,7 +118,9 @@ async def test_server_audio_retries_a_known_job_and_reads_one_owned_native_artif
     assert (await owner.detail(SERVER, "17:51"))["output_id"] == 51
     studio = ServerStudioAdapter(lambda ref: speech)
     studio._audio = lambda client: owner
-    output = await studio.save(request, result)
+    output = await studio.save(request, replace(result, truncated=True))
+    _, records = await studio.list_output_records(SERVER)
+    assert records[output]["producer_metadata"]["research_truncated"] is True
     await studio.delete_output(output)
     assert speech.deleted and not (await studio.list_outputs(SERVER)).items
 

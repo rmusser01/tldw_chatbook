@@ -26,6 +26,10 @@ class WorkspaceSearchHit:
     output: WorkspaceOutputRef | None = None
 
 
+class _PartialOutputs(Exception):
+    """Some outputs of one workspace could not be read."""
+
+
 async def _owner_pages(fetch):
     offset = 0
     while True:
@@ -56,6 +60,7 @@ async def search_workspace(
     needle = query.casefold()
     if catalog.recovery is not None:
         raise ValueError(catalog.recovery.user_message)
+    partial = False
     for workspace in catalog.workspaces:
         ref, name = workspace.ref, workspace.name
         if ref.data_source is not catalog.data_source or workspace.archived:
@@ -100,11 +105,16 @@ async def search_workspace(
                         ref, name, "note", note.title, note.note_id
                     )
         if "output" in kinds:
-            async for output, title in _output_titles(port, ref):
-                if needle in title.casefold():
-                    yield WorkspaceSearchHit(
-                        ref, name, "output", title, output.owner_id, output=output
-                    )
+            try:
+                async for output, title in _output_titles(port, ref):
+                    if needle in title.casefold():
+                        yield WorkspaceSearchHit(
+                            ref, name, "output", title, output.owner_id, output=output
+                        )
+            except _PartialOutputs:
+                partial = True
+    if partial:
+        raise ValueError("Some saved outputs could not be read. Search again later.")
 
 
 async def _output_titles(port, ref):
@@ -113,10 +123,12 @@ async def _output_titles(port, ref):
     if not callable(list_records) and not callable(list_outputs):
         return
     offset = 0
+    partial = False
     while True:
         kwargs = {"limit": SEARCH_OWNER_PAGE_SIZE, "offset": offset}
         if callable(list_records):
             page, records = await list_records(ref, **kwargs)
+            partial = partial or page.total is None
         else:
             page = await list_outputs(ref, **kwargs)
             records = None
@@ -132,6 +144,8 @@ async def _output_titles(port, ref):
             if isinstance(title, str) and title.strip():
                 yield output, title
         if not page.has_more:
+            if partial:
+                raise _PartialOutputs
             return
         # A page can be short when it leaves out rows this client cannot read.
         offset += page.limit
