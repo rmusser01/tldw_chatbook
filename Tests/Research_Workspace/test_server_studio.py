@@ -253,27 +253,52 @@ async def test_a_server_result_is_kept_when_its_target_changed(monkeypatch, chan
 
 @pytest.mark.bootstrap_profile
 @pytest.mark.parametrize(
-    ("change", "role"),
+    ("change", "role", "kind"),
     (
-        ("edited", "replace_output"),
-        ("deleted", "replace_output"),
-        ("deleted", "supersedes"),
+        ("edited", "replace_output", "report"),
+        ("deleted", "replace_output", "report"),
+        ("deleted", "supersedes", "report"),
+        ("deleted", "supersedes", "slides"),
     ),
 )
 async def test_retry_finds_the_new_output_when_its_save_reply_was_lost(
-    monkeypatch, change, role
+    monkeypatch, change, role, kind
 ):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Research_Workspace import server_studio
+
     server = _ArtifactServer()
     owner = ServerStudioAdapter(lambda _ref: server)
-    first = await owner.save(
-        server_request(), StudioGeneratedOutput("complete", text="First output")
-    )
-    service = ResearchStudioService(FinishedGenerator(), owner)
-    later = server_request(operation_id="later")
+    result = StudioGeneratedOutput("complete", text="First output")
+    generator = FinishedGenerator()
+    if kind == "slides":
+        deck = "0b9c5a52-6a86-4c1b-9a35-3a3f0a6f1c11"
+        result = StudioGeneratedOutput("complete", native_owner=(deck, 1))
+        generator = owner
+
+        async def generate(_client, _requested, _cancel):
+            return result
+
+        async def presentation(_deck):
+            return SimpleNamespace(
+                id=deck,
+                version=1,
+                deleted=False,
+                source_type="media",
+                source_ref=SOURCE.catalog_item_id,
+                model_dump=lambda **_: {"title": "Slides"},
+            )
+
+        server.get_presentation = presentation
+        monkeypatch.setattr(server_studio, "generate_native_slides", generate)
+    first = await owner.save(replace(server_request(), output_kind=kind), result)
+    service = ResearchStudioService(generator, owner)
+    later = replace(server_request(operation_id="later"), output_kind=kind)
     if change == "edited":
         await owner.edit_output(first, "Edited elsewhere")
     else:
-        del server.saved[first.owner_id]
+        server.saved.clear()
     create = server.create_workspace_artifact
 
     async def saved_without_a_reply(*args):
@@ -288,7 +313,8 @@ async def test_retry_finds_the_new_output_when_its_save_reply_was_lost(
             )
     kept = set(server.saved)
     saved = await service.retry(SERVER, "later")
-    assert saved.owner_id in kept and set(server.saved) == kept
+    assert set(server.saved) == kept
+    assert kind == "slides" or saved.owner_id in kept
     assert not service.attempt(later).unsaved_result
 
 

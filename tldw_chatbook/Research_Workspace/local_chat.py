@@ -380,7 +380,9 @@ class LocalResearchChat:
         return ProcessingRoute(
             WorkspaceDataSource.LOCAL,
             "local-chat",
-            provider=resolution.provider,
+            # A custom endpoint resolves to its family, so keep the id it was chosen by.
+            provider=getattr(resolution, "selected_provider", "")
+            or resolution.provider,
             model=resolution.model,
             remote=endpoint_class != "on_device",
             endpoint_class=endpoint_class,

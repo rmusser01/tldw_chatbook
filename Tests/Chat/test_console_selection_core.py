@@ -333,6 +333,8 @@ def test_only_the_builder_constructs_a_selection_from_session_settings() -> None
         ("tldw_chatbook/Chat/console_agent_bridge.py", "_resolve_routed_resolution"),
         # Side chat's typed "provider/model" string.
         ("tldw_chatbook/Chat/console_side_chat.py", "_build_selection"),
+        # Research's typed provider and model, sent to the configured address.
+        ("tldw_chatbook/Research_Workspace/local_chat.py", "_resolve"),
         # Personas preview: only the empty-provider sentinel for an unset
         # defaults section; a configured section routes through the builder.
         ("tldw_chatbook/UI/Persona_Modules/personas_preview_controller.py", "_selection_from_defaults"),

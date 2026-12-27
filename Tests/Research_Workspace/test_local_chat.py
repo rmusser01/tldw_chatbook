@@ -12,7 +12,9 @@ from Tests.Chat.test_citation_trace_repository import _repository as citation_re
 from Tests.Research_Workspace.test_chat_models import LOCAL, SOURCE, turn
 from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
 from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+from tldw_chatbook.Chat.console_chat_controller import resolve_console_selection_core
 from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.DB.Workspace_DB import WorkspaceDB
@@ -621,6 +623,76 @@ async def test_an_answer_cut_at_the_token_limit_is_marked(local_chat, provider, 
     assert output.status == "complete" and output.truncated is cut
     assert output.text.startswith("The finding is")
     assert ("Max output tokens" in output.text) is cut
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("provider", "address", "endpoint_class", "key"),
+    [
+        ("custom-ep:gpu", "192.168.1.9:9090", "private_network", "Bearer entry-key"),
+        ("llama_cpp", "127.0.0.1:8080", "on_device", "Bearer plain-key"),
+    ],
+)
+async def test_chat_and_studio_send_to_the_checked_llama_cpp_address(
+    local_chat, provider, address, endpoint_class, key
+):
+    chat, *_, sources = local_chat
+    config = {
+        "api_settings": {
+            "llama_cpp": {"api_url": "http://127.0.0.1:8080", "api_key": "plain-key"}
+        },
+        "custom_endpoints": {
+            "gpu": {
+                "display_name": "GPU box",
+                "family": "llama_cpp",
+                "base_url": "http://192.168.1.9:9090",
+                "api_key": "entry-key",
+            }
+        },
+    }
+    sent = []
+
+    def respond(request):
+        if request.method == "POST":
+            sent.append((request.url.netloc.decode(), request.headers["Authorization"]))
+        event = {"choices": [{"delta": {"content": "Done"}, "finish_reason": "stop"}]}
+        return httpx.Response(200, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
+
+    gateway = ConsoleProviderGateway(
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+        config_provider=lambda: config,
+        environ={},
+    )
+    chat.get_gateway = lambda: gateway
+    chat.configured_base_url = lambda chosen: resolve_console_selection_core(
+        ConsoleSessionSettings(provider=chosen), app_config=config
+    ).base_url
+    try:
+        session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+        route = await chat.resolve_route(provider, "model")
+        assert (route.provider, route.endpoint_class) == (provider, endpoint_class)
+        question = turn(
+            conversation_id=session.conversation_id,
+            mode="general",
+            source_snapshot=(),
+            processing_route=route,
+        )
+        outcome = await chat.answer(question, lambda _: None, asyncio.Event(), sources)
+        report = ResearchStudioRequest(
+            "output-1",
+            LOCAL,
+            "report",
+            (SOURCE,),
+            ResearchGenerationConfig(title="Report"),
+            route,
+            1,
+        )
+        async for _ in chat.stream_studio(report, [{"role": "user", "content": "Go"}]):
+            pass
+    finally:
+        await gateway.aclose()
+    assert outcome.status == "complete"
+    assert sent == [(address, key)] * 2
 
 
 @pytest.mark.asyncio
