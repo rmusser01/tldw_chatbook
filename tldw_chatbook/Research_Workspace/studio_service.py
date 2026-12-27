@@ -36,6 +36,10 @@ class StudioAttempt:
     job_running: bool = False
     # Saved as a new output, because the one to replace or follow had changed.
     target_changed: bool = False
+    # Where the save got to, so Retry finds an output whose reply was lost.
+    save_target: tuple[WorkspaceOutputRef | None, WorkspaceOutputRef | None] | None = (
+        None
+    )
 
     @property
     def unsaved_result(self) -> bool:
@@ -164,7 +168,10 @@ class ResearchStudioService:
         if generated.sources:
             # Record the sources that were read, not every selected one.
             request = replace(request, source_snapshot=generated.sources)
-        replaced, previous = attempt.replace_output, attempt.supersedes
+        replaced, previous = attempt.save_target or (
+            attempt.replace_output,
+            attempt.supersedes,
+        )
         while True:
             try:
                 return await self.owner.save(
@@ -174,7 +181,7 @@ class ResearchStudioService:
                 if replaced is None and previous is None:
                     raise
                 # Follow an edited output. One that is gone has nothing to follow.
-                replaced, previous = None, replaced
+                replaced, previous = attempt.save_target = None, replaced
                 attempt.target_changed = True
 
     def cancel(self, ref: QualifiedWorkspaceRef, operation_id: str) -> bool:

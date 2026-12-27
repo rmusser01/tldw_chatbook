@@ -251,6 +251,47 @@ async def test_a_server_result_is_kept_when_its_target_changed(monkeypatch, chan
     assert generator.calls == 1 and service.attempt(later).target_changed
 
 
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize(
+    ("change", "role"),
+    (
+        ("edited", "replace_output"),
+        ("deleted", "replace_output"),
+        ("deleted", "supersedes"),
+    ),
+)
+async def test_retry_finds_the_new_output_when_its_save_reply_was_lost(
+    monkeypatch, change, role
+):
+    server = _ArtifactServer()
+    owner = ServerStudioAdapter(lambda _ref: server)
+    first = await owner.save(
+        server_request(), StudioGeneratedOutput("complete", text="First output")
+    )
+    service = ResearchStudioService(FinishedGenerator(), owner)
+    later = server_request(operation_id="later")
+    if change == "edited":
+        await owner.edit_output(first, "Edited elsewhere")
+    else:
+        del server.saved[first.owner_id]
+    create = server.create_workspace_artifact
+
+    async def saved_without_a_reply(*args):
+        await create(*args)
+        raise APIConnectionError("reply lost")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(server, "create_workspace_artifact", saved_without_a_reply)
+        with pytest.raises(APIConnectionError):
+            await service.generate(
+                later, lambda _chunk: None, asyncio.Event(), **{role: first}
+            )
+    kept = set(server.saved)
+    saved = await service.retry(SERVER, "later")
+    assert saved.owner_id in kept and set(server.saved) == kept
+    assert not service.attempt(later).unsaved_result
+
+
 async def test_server_output_requires_a_confirmed_owner_receipt_and_scoped_authority():
     server = _ArtifactServer()
     owner = ServerStudioAdapter(lambda _ref: server)
