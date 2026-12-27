@@ -112,6 +112,18 @@ def _optional_service[T](read: Callable[[], T]) -> T | None:
         return None
 
 
+def _configured_base_url(app: TldwCli, provider: str) -> str | None:
+    """Return the llama.cpp address Console would use; other providers need none."""
+    from .Chat.console_chat_controller import resolve_console_selection_core
+    from .Chat.console_runtime import _provider_config_for_app
+    from .Chat.console_session_settings import ConsoleSessionSettings
+
+    return resolve_console_selection_core(
+        ConsoleSessionSettings(provider=provider),
+        app_config=_provider_config_for_app(app),
+    ).base_url
+
+
 def _local_chat(
     app: TldwCli,
     registry: LocalWorkspaceRegistryService,
@@ -139,6 +151,7 @@ def _local_chat(
         partial(search_local, app),
         overlay,
         unsaved,
+        partial(_configured_base_url, app),
     )
 
 

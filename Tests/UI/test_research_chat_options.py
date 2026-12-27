@@ -321,6 +321,49 @@ async def test_chat_says_why_the_provider_is_not_ready(research, monkeypatch):
         )
 
 
+async def test_research_uses_the_configured_llama_cpp_address(tmp_path, monkeypatch):
+    app, _, provider = build_research_app(tmp_path, monkeypatch)
+    monkeypatch.delenv("TLDW_CONSOLE_LLAMA_CPP_BASE_URL", raising=False)
+    monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_runtime._provider_config_for_app",
+        lambda _app: {
+            "api_settings": {
+                "llama_cpp": {"api_url": "http://127.0.0.1:8080/completion"}
+            }
+        },
+    )
+    addresses, resolve = [], provider.resolve_for_send
+
+    async def recorded(selection):
+        addresses.append((selection.provider, selection.base_url))
+        return await resolve(selection)
+
+    monkeypatch.setattr(provider, "resolve_for_send", recorded)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen, composer = await open_chat(app, pilot)
+            screen.query_one("#research-chat-provider", Input).value = "llama_cpp"
+            screen.query_one("#research-chat-model", Input).value = "model"
+            screen.query_one("#research-chat-mode", Select).value = "general"
+            composer.load_text("Please answer briefly")
+            screen.query_one("#research-chat-send", Button).press()
+            await _until(
+                pilot, lambda: "Answer saved" in chat_status(screen), "saved answer"
+            )
+            chat = [row for row in addresses if row[0] == "llama_cpp"]
+            assert set(chat) == {("llama_cpp", "http://127.0.0.1:8080")}
+
+            before = len(addresses)
+            screen.query_one("#research-studio-provider", Input).value = "llama_cpp"
+            screen.query_one("#research-studio-model", Input).value = "model"
+            screen.query_one("#research-studio-check-route", Button).press()
+            await _until(
+                pilot,
+                lambda: ("llama_cpp", "http://127.0.0.1:8080") in addresses[before:],
+                "Studio route",
+            )
+
+
 async def test_a_cut_off_answer_is_marked_in_the_status_and_the_transcript(
     research, monkeypatch
 ):

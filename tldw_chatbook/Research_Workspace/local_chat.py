@@ -110,12 +110,14 @@ class LocalResearchChat:
         retrieve: Retrieve,
         overlay,
         unsaved: dict[str, _UnsavedAnswer] | None = None,
+        configured_base_url: Callable[[str], str | None] = lambda _provider: None,
     ) -> None:
         self.persistence = persistence
         self.conversations = conversations
         self.get_gateway = get_gateway
         self.retrieve = retrieve
         self.overlay = overlay
+        self.configured_base_url = configured_base_url
         # By conversation. The app passes a dict that outlives this screen's adapters.
         self._unsaved = {} if unsaved is None else unsaved
 
@@ -387,11 +389,14 @@ class LocalResearchChat:
             ).hexdigest(),
         )
 
-    @staticmethod
-    async def _resolve(gateway, provider: str, model: str):
+    async def _resolve(self, gateway, provider: str, model: str, **options):
+        # The gateway takes a llama.cpp address from the caller only.
         return await gateway.resolve_for_send(
             ConsoleProviderSelection(
-                provider, explicit_model=model or None, max_tokens=4096
+                provider,
+                base_url=self.configured_base_url(provider),
+                explicit_model=model or None,
+                **{"max_tokens": 4096, **options},
             )
         )
 
@@ -402,14 +407,13 @@ class LocalResearchChat:
         """Use the same resolved provider route for a tool-free Studio output."""
         route, options = request.processing_route, request.generation
         gateway = self.get_gateway()
-        resolution = await gateway.resolve_for_send(
-            ConsoleProviderSelection(
-                route.provider,
-                explicit_model=route.model,
-                temperature=options.temperature,
-                top_p=options.top_p,
-                max_tokens=options.max_tokens,
-            )
+        resolution = await self._resolve(
+            gateway,
+            route.provider,
+            route.model,
+            temperature=options.temperature,
+            top_p=options.top_p,
+            max_tokens=options.max_tokens,
         )
         if self._route(resolution) != route:
             raise ValueError(
