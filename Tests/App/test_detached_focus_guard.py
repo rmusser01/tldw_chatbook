@@ -140,6 +140,28 @@ async def test_a_live_focus_is_left_alone() -> None:
         assert field.value == "a" and app.screen.focused is field
 
 
+async def test_an_error_in_holds_key_is_logged_and_the_key_still_acts() -> None:
+    """TASK-49587: a screen can keep a key back; a fault there must not vanish."""
+    from loguru import logger
+
+    lines: list[str] = []
+
+    def broken(event) -> bool:
+        raise ValueError(f"typed: {event.key}")
+
+    app = _GuardedApp()
+    async with app.run_test() as pilot:
+        app.screen.holds_key = broken
+        handler_id = logger.add(lines.append, level="DEBUG", format="{message}")
+        try:
+            await pilot.press("f1")
+        finally:
+            logger.remove(handler_id)
+        assert app.hits == ["f1"]
+    # The type, and never the key: this line persists.
+    assert "ValueError" in "".join(lines) and "typed" not in "".join(lines)
+
+
 async def test_a_key_after_exit_logs_nothing() -> None:
     """Fix round 1, M-1: Textual's ``is_attached`` answers False for every node
     once ``App.exit()`` has set ``_exit``, so without the exit check each key

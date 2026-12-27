@@ -28,7 +28,7 @@ from uuid import uuid4
 import pytest
 from textual import events
 from textual._context import active_message_pump
-from textual.widgets import Button, TextArea
+from textual.widgets import Button, Input, TextArea
 
 import tldw_chatbook.Notes.note_folder_repository as folder_repository_module
 from Tests.UI.app_factory import _build_test_app
@@ -1403,6 +1403,54 @@ async def test_a_key_on_its_way_when_a_click_or_a_repaint_comes(monkeypatch) -> 
             assert screen._notes_state.view == "list" or typed_on == moves_to
         assert screen.query("#library-notes-create-blank")
 
+        # And with no repaint in the way when the key has come up.
+        await _send_input(host, screen, "escape")
+        await _wait(pilot, lambda: screen.query(f"#{NOTE_ROW}"), "the list")
+        await _wait(pilot, lambda: notes_settled(screen), "the list to settle")
+        async with on_its_way("enter", "library-notes-new"):
+            screen.set_focus(screen.query_one(f"#{NOTE_ROW}"))
+        await pilot.pause(0.5)
+        assert _focus_is(screen, NOTE_ROW) and screen._notes_state.view == "list"
+
+
+async def test_a_second_press_on_load_more_does_not_close_a_pane(monkeypatch) -> None:
+    """TASK-49587, second review: "Load more" parks focus on the Library grip
+    until its rows are there. A second Enter or Space pressed that grip, which
+    closed the pane and saved that."""
+    notes = [
+        {**_two_notes()[0], "id": f"n-{number}", "title": f"Note {number}"}
+        for number in range(1, 5)
+    ]
+    saved = []
+
+    async def save(self, *preference, **_kwargs) -> None:
+        saved.append(preference)
+
+    monkeypatch.setattr(LibraryScreen, "_persist_library_reader_preference", save)
+    monkeypatch.setattr(library_screen_module, "LIBRARY_NOTES_TREE_PAGE_SIZE", 1)
+    host, _hold, _release = _fake_notes_library(notes=notes)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = await _on_the_notes_list(host, pilot, LOAD_MORE)
+        canvas = screen.query_one("#library-notes-canvas")
+        for number, second in enumerate(("enter", "space"), 2):
+            row = f"library-notes-tree-note-{number}"
+            screen.set_focus(screen.query_one(f"#{LOAD_MORE}"))
+            await pilot.pause()
+            reached, release = _hold_the_next_repaint(canvas, monkeypatch, "mounted")
+            await _send_input(host, screen, "enter")
+            await asyncio.wait_for(reached.wait(), WAIT)
+            await _send_input(host, screen, second)
+            release.set()
+            await _wait(
+                pilot,
+                lambda: screen.query(f"#{row}") and notes_settled(screen),
+                "the next row",
+            )
+            await pilot.pause(0.5)
+            assert not saved, second
+            # Focus goes to the new row, and the second key does nothing there.
+            assert _focus_is(screen, row) and screen._notes_state.view == "list"
+
 
 @pytest.mark.parametrize("dies", ["library-notes-new", "library-notes-canvas"])
 async def test_an_error_in_a_handler_leaves_the_keyboard_alive(dies) -> None:
@@ -1729,8 +1777,9 @@ async def test_the_identity_a_notes_repaint_restores(
         ("a dialog", []),
         # Enter would act on that control. Down moves on from there.
         ("focus goes elsewhere", ["down", "enter"]),
-        # They would change that text. Escape is not for the text.
-        ("focus goes to a text", ["escape"]),
+        # They would change that text. F1 is not for the text.
+        ("focus goes to a text", ["f1"]),
+        ("focus goes to a box", ["f1"]),
         # It has no more callbacks to give, so the key goes on as it is.
         ("the canvas closes", None),
         # After an error it still took the callback, but never runs it.
@@ -1783,7 +1832,8 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
         return
     before = {
         "focus goes elsewhere": ["enter"],
-        "focus goes to a text": ["n", "backspace", "escape"],
+        "focus goes to a text": ["n", "backspace", "f1"],
+        "focus goes to a box": ["n", "backspace", "f1"],
     }
     for key in [*before.get(happens, []), "down", "enter"]:
         assert waiting.hold(events.Key(key, key if len(key) == 1 else None))
@@ -1795,8 +1845,12 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
         screen.is_active = False
     elif happens == "focus goes elsewhere":
         screen.focus_place = control("undo")
+        # Typed after the others, so it says nothing about what those were for.
+        assert waiting.hold(events.Key("down", None))
     elif happens == "focus goes to a text":
         screen.focus_place = TextArea(id="library-note-body")
+    elif happens == "focus goes to a box":
+        screen.focus_place = Input(id="library-note-title")
     screen.focused = screen.focus_place
     if happens == "the canvas dies":
         canvas.is_running = False

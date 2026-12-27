@@ -17069,7 +17069,9 @@ class LibraryScreen(BaseAppScreen):
             self._library_notes_tree_pager_parked = parking
             if parking is not None:
                 self._library_notes_programmatic_focus_target = parking
+                place = getattr(self, "focus_place", None)
                 self.set_focus(parking, scroll_visible=False)
+                self.focus_place = place  # still the pager: keys wait for it
         else:
             self._sync_library_notes_tree_canvas_if_present()
         return self.run_worker(

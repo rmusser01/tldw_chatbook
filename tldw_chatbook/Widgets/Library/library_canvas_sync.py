@@ -318,7 +318,8 @@ class WaitingKeys:
         self._screen = screen
         self._keys: list[Key] = []
         self._sent: Optional[Key] = None  # on its way, no longer in the line
-        self._aim: Any = None  # the control that the first key is for
+        #: The control that the first key is for, or got the one on its way.
+        self._aim: Any = None
 
     def drop(self) -> None:
         """Drop the keys: the user clicked a control after them."""
@@ -349,6 +350,9 @@ class WaitingKeys:
         # Typed before all that wait, if any do.
         first = came_up or again or not waiting
         if first and not self._wait(event):
+            if again and came_up and self._misses(event):
+                event.stop().prevent_default()
+                return True
             # It acts now. The next key waits until it has, except in a field,
             # where keys act in order anyway. If this one came up while others
             # wait, it was typed before them: then they wait for it.
@@ -405,6 +409,19 @@ class WaitingKeys:
         name = _focus_name(self._screen, control) or control
         return name, getattr(control, "note_id", None)
 
+    def _misses(self, key: Key) -> bool:
+        """Return whether focus has moved and ``key`` would act on what has it now."""
+        focused = self._screen.focused
+        if self._name(focused) == self._aim:
+            return False
+        if self._in_a_field():
+            # Not for this text: that of a note which has opened since, for
+            # example. Keys it has no use for still act.
+            uses = focused._bindings.key_to_bindings
+            return key.is_printable or key.key == "enter" or key.key in uses
+        # r and x restore and delete the note of a focused Trash row.
+        return key.key in ("enter", "space", "r", "x")
+
     def _behind(self, queues: list[Any], then: Callable[[], Any]) -> None:
         """Go up queue by queue, behind all that is on its way, then call."""
         while queues:
@@ -445,19 +462,10 @@ class WaitingKeys:
         if self._sent or not keys or self._wait(keys[0]):
             return
         field = self._in_a_field()
-        if self._name(screen.focused) != self._aim:
-            if field:
-                # Typed elsewhere, so not for this text: that of a note which has
-                # opened since, for example. Keys it has no use for still act.
-                uses = screen.focused._bindings.key_to_bindings
-                keys[:] = [
-                    key
-                    for key in keys
-                    if not (key.is_printable or key.key == "enter" or key.key in uses)
-                ]
-            # r and x restore and delete the note of a focused Trash row.
-            while keys and keys[0].key in ("enter", "space", "r", "x"):
-                keys.pop(0)
+        if field:
+            keys[:] = [key for key in keys if not self._misses(key)]
+        while keys and self._misses(keys[0]):
+            keys.pop(0)
         while keys:
             key = self._sent = keys.pop(0)
             # Text needs no following: it all goes to the field, in order.
@@ -492,7 +500,7 @@ class WaitingKeys:
                 self._aim = self._name(screen.focus_place)
                 await self._send()
 
-        self._sent = key
+        self._sent, self._aim = key, self._name(screen.focused)
         queues = 2 * (screen.focused or screen).ancestors_with_self
         screen.app.call_later(self._behind, queues, next_key)
 
