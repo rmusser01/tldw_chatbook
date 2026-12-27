@@ -765,7 +765,7 @@ Owner decision 9 (2026-12-26): hide secret files only from a run that can reach 
 - fallbacks, and sub-agents that outlive their turn (`agent_service.py:331-332`) and are messaged later (`send_to_agent`, `send_to_peer`);
 - retrieval of another chat (`library_rag_tool_provider.py:62`), and forks.
 
-Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_Functions.py:1153`): the Console gateway's generic path calls it at `console_provider_gateway.py:7757-7761`, agents and sub-agents (`_default_chat_call`) included, and summarization, Library RAG, research, evals, Dreams and the MCP server call it directly. The exceptions are the gateway's two llama.cpp transports, `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383), which post with the gateway's own client. A tool-less send, retry, regenerate, continue or edit-and-resend to `llama_cpp` takes them, and so does the llama fallback. So the guarantee is one content check in `chat_api_call` and in those two transports, after each builds its payload. The values of secret files that a model on this machine opened are never sent to a model on another machine unless the user said yes. The warnings are the same check, run early on the chat's history. No per-route refusal, per-chat record or fork copy is needed. The check keeps **fingerprints of the values**, taken when a model on this machine reads or writes the file, not the file's path. So a deleted or rotated `.env`, or a worktree that has been retired, still counts. The check never opens a secret file; its only I/O is one `stat` of the record.
+Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_Functions.py:1153`): the Console gateway's generic path calls it at `console_provider_gateway.py:7757-7761`, agents and sub-agents (`_default_chat_call`) included, and summarization, Library RAG, research, evals, Dreams and the MCP server call it directly. The exceptions are the gateway's two llama.cpp transports, `stream_llamacpp_chat` (:4986) and `complete_llamacpp_chat` (:5383), which post with the gateway's own client. A tool-less send, retry, regenerate, continue or edit-and-resend to `llama_cpp` takes them, and so does the llama fallback. So the guarantee is one content check in `chat_api_call` and in those two transports, after each builds its payload. The values of secret files that a model on this machine opened are never sent to a model on another machine unless the user said yes. The warnings are the same check, run early on the chat's history. No per-route refusal, per-chat record or fork copy is needed. The check keeps **fingerprints of the values**, taken when a model on this machine reads or writes the file, not the file's path. So a deleted or rotated `.env`, or a worktree that has been retired, still counts. The check never opens a secret file. Its only I/O is one `stat` of the record, and a read of it when that changed.
 
 **Files:**
 - Modify: `tldw_chatbook/Utils/sensitive_paths.py`. It stays stdlib-only, because it is vendored into the bundle.
@@ -813,16 +813,19 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
     - `"\nMIIEv…"` yields `MIIEv…`.
     - `**sk-…**`, `[key](sk-…)` and `?key=sk-…&x=1` yield `sk-…`.
     - `` `sk-abc…` `` yields `sk-abc…`.
-  - **What is recorded.** `record_secret_values(name: str, text: str) -> None` extracts values, then fingerprints each **token** of a value that clears its floor:
+  - **What is recorded.** `record_secret_values(name: str, text: str) -> None` extracts values, then fingerprints each **token** of a value that clears its floor. A leading `export ` on a `.env` line is stripped first, so `.envrc` lines are keyed too. A **URL** is a value matching `^[A-Za-z][A-Za-z0-9+.-]*://`, so `APP_KEY=base64:…` is not one:
     - **Keyed lines.** A `.env` line whose key has `KEY`, `APIKEY`, `TOKEN`, `SECRET`, `SECRETKEY`, `PASS`, `PASSWORD`, `PASSWD`, `PWD`, `PRIVATE` or `CREDENTIAL`, each with an optional trailing `S`, as an `_`-delimited word, matched case-insensitively. So `KEYBOARD_LAYOUT` and `TOKENIZER_PATH` do not qualify. The rules are:
       - for a single-piece value, that piece if it has at least 8 characters and is not purely alphabetic under 16. A value is single-piece when splitting it on whitespace, quotes, backtick, backslash and `=,:;` gives one piece. So `DB_PASSWD=Tr0ub4dor&3x` and `P@ssw0rd123` are recorded whole, and those of their `tokens` that clear the same floor, so the one-character `@`-part `P` is not;
-      - for a value of several pieces, such as `AWS_KMS_KEY_ID=arn:aws:kms:us-east-1:…`, each token under the entropy floor below, so `us-east-1` and an account ID are not recorded;
+      - for a value of several pieces, such as `AWS_KMS_KEY_ID=arn:aws:kms:us-east-1:…`, each token that clears the entropy floor below, so `us-east-1` and an account ID are not recorded;
       - skip empty values;
       - skip placeholders, tested on the whole value before tokenizing: `<…>`, `changeme`, `your_…_here`, runs of `x`;
       - skip, testing the whole value before tokenizing:
         - a URL without credentials, such as `KEYCLOAK_URL=https://…`;
         - a path starting with `/`, `~/` or `./`, such as `GOOGLE_APPLICATION_CREDENTIALS=/home/…/key.json`;
-        - a file name ending in a known lowercase extension (`json`, `pem`, `key`, `p12`, `p8`, `pfx`, `pub`, `der`, `jks`, `asc`, `gpg`, `crt`, `cer`, `txt`, `yaml`, `yml`, `toml`, `ini`, `cfg`, `conf`), or whose basename is in `SECRET_FILE_NAMES` or starts with `.env`, such as `SSH_KEY_NAME=id_ed25519` or `SECRETS_FILE=.env.production`, such as `GOOGLE_APPLICATION_CREDENTIALS=service-account.json`. So `Tr0ub4dor.abc` and `hunter2.admin` are still recorded.
+        - a file name ending in a known lowercase extension (`json`, `pem`, `key`, `p12`, `p8`, `pfx`, `pub`, `der`, `jks`, `asc`, `gpg`, `crt`, `cer`, `txt`, `yaml`, `yml`, `toml`, `ini`, `cfg`, `conf`), such as `GOOGLE_APPLICATION_CREDENTIALS=service-account.json`;
+        - a value whose basename passes `is_secret_file_name` (`SECRET_FILE_NAMES` holds folded names, :513, :632) or starts with `.env`, such as `SSH_KEY_NAME=id_ed25519` or `SECRETS_FILE=.env.production`.
+
+        A password that merely ends in another extension, such as `Tr0ub4dor.abc` or `hunter2.admin`, is still recorded.
     - **URLs with credentials.** Under any key, a value that is a URL with userinfo records the `tokens` of its password (`urlsplit`) that clear the keyed floor, and of its username that clear the entropy floor below. So `app_user`, `postgres_admin` and `x-access-token` are not recorded, and `ghp_…` (4.14 bits per character) is. The chat side already yields a URL's bare parts, so a changed host or port still matches.
       - Recorded: `DATABASE_URL=postgres://app:hunter2x@db/app`, `REDIS_URL=redis://:pw…@redis:6379`, and a token used as the username, such as `https://ghp_…@github.com/…` or a Sentry DSN.
       - Not recorded: weak defaults, such as `postgres://postgres:postgres@localhost:5432/app` and `mysql://root:password@db/app`. So `psql postgresql://postgres@localhost/mydb` in a chat never matches.
@@ -830,8 +833,8 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
     - **The entropy floor.** A token qualifies when it has at least 20 characters, Shannon entropy of at least 3.5 bits per character (3.0 for an all-hex token, because a random 32-hex Sentry key falls under 3.5 about 18% of the time), and a longest segment between `-_./:+~` of at least 12 characters.
       - The segment rule leaves out model ids and names: `meta-llama/Meta-Llama-3.1-8B-Instruct` and `Qwen/Qwen2.5-Coder-32B-Instruct-GGUF` (longest segment 8), `acme-corp-production-uploads` (10), `my-service-account-prod.json` (7).
       - It keeps `ghp_…` (36), an AWS secret (23), Slack (24) and Stripe (24) tokens, and a JWT signature (27).
-      - A canonical 8-4-4-4-12 UUID, alone or after `/`, never clears the entropy floor. UUIDs are common non-secret ids (`AZURE_TENANT_ID`, `PROJECT_ID`, a KMS key id), and about 4% of them fall under 3.5 bits anyway. A UUID secret under a keyed name (`HEROKU_API_KEY=<uuid>`) is recorded whole by the single-piece rule.
-      - The segment rule's cost, for a random base64url token reaching it (non-keyed, several-piece or a URL username): missed 14.8% of the time at 20 characters, 6.1% at 24, 2.0% at 32 and 0.53% at 40. A non-keyed base64 value containing `/` is also missed in the `key/…` and URL-path forms, because its parts fall under the floor.
+      - A token matching `(?:.*/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`, case-insensitively, never clears the entropy floor. So `projects/<uuid>/x`, which does not end in one, is still recorded whole. UUIDs are common non-secret ids (`AZURE_TENANT_ID`, `PROJECT_ID`, a KMS key ARN), and about 4% of them fall under 3.5 bits anyway. A UUID secret under a keyed name (`HEROKU_API_KEY=<uuid>`) is recorded whole by the single-piece rule.
+      - The segment rule's cost, for a random base64url token reaching it (non-keyed, several-piece or a URL username): missed 14.8% of the time at 20 characters, 6.1% at 24, 2.0% at 32 and 0.53% at 40. A base64 value containing `/` is missed in the `key/…` and URL-path forms when none of its `/`-parts clears its floor. At 40 characters that happens about 14% of the time for a non-keyed value and 3% for a keyed one.
     - any other value: tokens that clear the entropy floor, of a value that, tested whole before tokenizing, is not a URL without credentials and not a path starting with `/`, `~/` or `./`. So `TOKENIZER_PATH=/models/meta-llama/Meta-Llama-3.1-8B-Instruct/tokenizer.json`, `MODEL_PATH=…gguf` and a Hugging Face model URL record nothing; the path skip also covers paths whose directory names are long enough to clear the segment rule.
 
     So these are never matched:
@@ -854,7 +857,11 @@ Almost every provider call in the app goes through `chat_api_call` (`Chat/Chat_F
     - After that stat, it returns `()` when nothing is recorded, the fast path. Stat first, then the fast path: in the other order a process that started before any read would keep an empty set and never match.
     - Otherwise it collects the `tokens` of every text into a `set`, keeps those whose length is a recorded length, hashes them with `hmac.digest`, and returns the names found.
     - Measured on a 200k-character history: about 36k tokens, about 1,100 unique, about 1 ms to hash. A naive `hmac.new(...).digest()` per token took 724 ms.
-    - Mark it `# ponytail: whole-token values only; a value containing whitespace, a quote, backtick, backslash or `=,:;` (common in generated passwords: `DB_PASSWORD=k9#Lm:2x;Qp=7vR!x` records nothing), or an encoded or paraphrased one, is not caught. Upgrade: substring fingerprints.`
+    - Mark it with this comment:
+
+      ```python
+      # ponytail: whole-token values only; a value containing whitespace, a quote, backtick, backslash or =,:; (common in generated passwords: DB_PASSWORD=k9#Lm:2x;Qp=7vR!x records nothing), or an encoded or paraphrased one, is not caught. Upgrade: substring fingerprints.
+      ```
   - `accept(destination: tuple[str, str], names: tuple[str, ...])` and `accepted(destination, names) -> bool`, in memory under a lock. A restart forgets them, so the next send asks again.
   - `forget_all() -> None`, behind a palette command "Forget secret values seen on this machine" (`UI/console_command_provider.py`). It is for a false match that would otherwise come back after every restart. The next by-name read records again.
 - Create: `tldw_chatbook/Chat/console_secret_egress.py`, the destination side.
@@ -922,7 +929,9 @@ With those, every route ends in either the warning or this refusal:
   - Pins: the controller (28,980 of 28,980) and `wiring.py` (4,062 of 4,062) rise by exactly their call lines, with dated comments. `console_runtime.py` (7,186 of 7,222) and `console_agent_reply.py` (1,169 of 1,199) have headroom.
 - Modify: `_auxiliary_compaction_resolution` (`console_chat_controller.py:3525`). It already falls back to the main model when the auxiliary model isn't ready.
   - Give it a `session_id` parameter; it has no session or messages today. All three callers have `session_id` in scope (`console_chat_controller.py:19184` and :19689; `console_context_compaction.py:3316`). The compaction caller's change stays on its existing argument line, so that file's pin (4,214 of 4,214) does not move.
-  - Key both models the way preparation does: `egress_destination(res.execution_key or res.provider, res.base_url, load_settings())`, and `is_on_device` with the same arguments. For each `ConsoleChatMessage`, scan `content`, `thinking`, `opaque_thinking_json`, `tool_output_full` and `tool_diff`.
+  - Key both models the way preparation does: `egress_destination(res.execution_key or res.provider, res.base_url, load_settings())`, and `is_on_device` with the same arguments. Scan what compaction sends: the session's `DurableMessageSnapshot` rows (`content` and `tool_calls`, `console_context_compaction.py:220-238`), turned into wire messages by `_snapshot_wire_message` (:1667-1685) and read with `payload_texts`. An `fs_write` of `.env` keeps its content in `tool_calls` after a restart.
+    - If those rows cannot be reached from the controller, scan the store's `ConsoleChatMessage.content` and `tool_output_full` instead. That is still safe, because `chat_api_call` refuses anything it misses; the cost of a miss is a failed summary rather than one on the main model.
+    - Do not scan `thinking` (a `ThinkingEnvelope`) or `tool_diff`: compaction never sends them, so scanning them only moves summaries to the main model needlessly.
   - When the auxiliary model is not on this machine and `matching_names` over `self.store.messages_for_session(session_id)` (store :12086) finds a name not yet accepted for it, choose the main model up front if that model may receive the names: it is on this machine, or the names are accepted for its destination. A local chat's compaction then never sends the value, and no refuse-then-retry is needed.
   - Otherwise the summary is refused and fails with its existing copy (controller :19451, :19734); nothing is sent. The user's next main-model send is refused too and offers "Send anyway…". Once that is accepted, summaries use the main model.
   - The few controller lines count in the same dated pin raise as "Send anyway…".
@@ -1015,6 +1024,8 @@ With those, every route ends in either the warning or this refusal:
     - a credentialed `DATABASE_URL`;
     - `https://ghp_…@github.com/o/r.git`;
     - `DB_PASSWD=Tr0ub4dor&3x` and `ADMIN_PASSWORD=P@ssw0rd123`;
+    - `export PASSWORD=hunter2x`, as in an `.envrc`;
+    - `APP_KEY=base64:<44 characters>`, a Laravel app key;
     - `ADMIN_PASSWORD=Tr0ub4dor.abc`;
     - a fixed 32-hex Sentry key whose entropy is between 3.0 and 3.5, as a DSN username;
     - `API_KEY=<uuid>`.
