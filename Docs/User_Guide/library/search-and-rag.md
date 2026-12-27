@@ -622,7 +622,7 @@ indexes — if RAG Answer mode reports an empty index, go there to backfill.
 | Enter (in the query box) | Run the search (Search), or ask the model (RAG Answer) — a paid provider call |
 | Tab | Move focus through the panel, including each evidence card in turn |
 | Shift+Tab | Move back through the panel controls to the query box |
-| `/` (outside a text field) | Focus the Library rail search; Enter there runs Search from another canvas, or the current mode on Search / RAG |
+| `/` (outside a text field) | Focus the Library rail search; Enter there runs Search from another canvas, or the current mode on Search / RAG. The cursor stays in the text, so what you type next is added to it |
 | Page Up / Page Down (with an evidence card focused) | Scroll the panel to read the generated answer, citation feedback and evidence |
 | Enter (on a focused evidence card) | Select that evidence — the same as clicking its select action |
 | `o` (on a focused evidence card) | Open that item in its own Library surface |

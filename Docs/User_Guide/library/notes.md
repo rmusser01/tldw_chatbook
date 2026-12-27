@@ -575,15 +575,17 @@ that you clicked or Tabbed to: a pane grip, or **Library notes** / **Folder
 files** on the source strip, keeps focus when the list repaints beside it.
 Your newest move counts: a click, **Tab**, **/** or **F6** that comes after the
 list was told to refresh, but before it has repainted, is not undone. (A click
-into the list can be missed in the moment it repaints; click again then.) Keys
-pressed while the list repaints act right after that, one after the other,
-starting on the control you were on; only **Ctrl+Q** acts at once. If that
-control is gone by then, **Enter** does nothing. What you type at the list
-while a note opens does not end up in the note: **Enter** twice opens it and
-adds no line to it. A letter such as **n** can be lost then, while **Escape**
-and **Ctrl+N** still act. If one of these keys starts something, such as **n**
-for a new note, the ones after it are dropped, and a click on another control
-drops those that still wait.
+into the list can be missed in the moment it repaints; click again then. What
+you type before that goes to the control that has focus, which can be the open
+note.) Keys pressed while the list repaints act right after that, one after the
+other, starting on the control you were on; only **Ctrl+Q** acts at once. If
+focus is somewhere else by then, **Enter** does nothing, such as a second one
+on a "more" pager while its rows load. What you type at the list while a note
+opens does not end up in the note: **Enter** twice opens it and adds no line to
+it. A letter such as **n** can be lost then, while **Escape** and **Ctrl+N**
+still act. If one of these keys starts something, such as **n** for a new note,
+the ones after it are dropped, and a click on another control that can take
+focus drops those that still wait.
 
 **Ctrl+S** saves the open note now, without waiting for the 2-second autosave,
 from anywhere in the note's pane: the body, Title, Keywords, the
@@ -1639,7 +1641,7 @@ clears when the import ends.
 | **Escape** | Focus the rail (in **Recently deleted**, go back to the list). In the filter: leave the field, keeping what you typed; the applied filter is unchanged. |
 | **r** (in **Recently deleted**) | Restore the focused row |
 | **x** (in **Recently deleted**) | Delete the focused row forever, after a confirm that names it |
-| Enter (in "Filter notes… (Enter)") | Apply the filter; Enter again on the same filter opens the first result |
+| Enter (in "Filter notes… (Enter)") | Apply the filter; Enter again on the same filter opens the first result. The cursor stays in the text, so what you type next is added to it. |
 | ↓ (in the filter) | Focus the first result row. Text you have not applied yet is applied first, the way Enter applies it, and focus lands on the first row of the new result; with no result, focus stays in the filter. An emptied box clears the filter, as Enter does, and focus lands on the first folder or note of the list — the same row ↓ reaches from an empty box with no filter applied. Any key or click while the result is still loading — including F6, Shift+F6 and Tab — or a dialog opening over Library cancels that move to the first row. A mouse-wheel scroll that moves a pane does not: the pane takes the wheel, and focus still lands on the first row when the result paints. |
 | **‹ \<note\>** (note heading) | After following a link or a backlink, returns to the note you came from (one hop) |
 | ↑ / ↓ (New note view) | Move between **Blank note**, **From a template…** and the template rows it opens |
