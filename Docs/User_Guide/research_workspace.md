@@ -362,7 +362,8 @@ generate again if text is missing.
 If a generation stops or cannot be saved, choose **Retry output**. You can leave
 Research and come back first. Studio does not repeat a provider request that
 already finished. Unfinished operations are kept only until you close the app,
-which asks first if a finished result is not saved yet, whichever tab is open. If
+which asks first if a finished result is not saved yet, whichever tab is open. The
+question names the result and its workspace. If
 you start another output first, **Retry output** offers the unsaved one again
 afterwards. Retry is not offered when it could not work, for example after a
 failed Data Tables job or when the sources changed before the provider answered.
@@ -382,7 +383,10 @@ If a table or presentation was edited on the Server, **Output actions** says tha
 it changed. Open it there. Studio does not offer to remove it.
 
 **Regenerate and replace** starts with the title of the saved output, and with its
-earlier options if you made it since opening the app. Deleting a Local Audio
+earlier options if you made it since opening the app. If the original was edited or
+deleted before the result is saved, Studio saves the result as a new output and
+says so. It never overwrites the edit. In a Local workspace the score threshold
+works with Vector only, as in Chat. Deleting a Local Audio
 Summary also deletes its script and audio.
 
 ## Deep Research

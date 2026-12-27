@@ -123,7 +123,9 @@ Server speech jobs for each authority, so Retry survives a rebuilt screen. They
 are not written to disk. Past the limit it drops operations that hold no result
 and no job first. `confirm_research_quit` asks from any tab when a finished result
 has no saved owner. `ResearchStudioService.pending` offers a finished result, then
-a job Retry can reconnect to, then the latest unfinished run.
+a job Retry can reconnect to, then the latest unfinished run. When an owner raises
+`StudioTargetChanged`, the service saves the result as a new output that follows the
+edited one, or stands alone if that one is gone.
 
 Provenance records the sources whose excerpts were sent, not the whole
 selection. Data Tables and Slides record every submitted source because their
