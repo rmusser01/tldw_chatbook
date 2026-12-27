@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from textual.content import Content
@@ -17,7 +18,10 @@ from Tests.UI.library_quit_guard_support import (
     _until,
 )
 from Tests.UI.test_research_chat_region import build_research_app, open_chat
-from tldw_chatbook.app_research_workspace import has_unsaved_research_result
+from tldw_chatbook.app_research_workspace import (
+    _STUDIO_OPERATIONS,
+    has_unsaved_research_result,
+)
 from tldw_chatbook.DB.Client_Media_DB_v2 import MediaDatabase
 from tldw_chatbook.Media.local_media_reading_service import LocalMediaReadingService
 from tldw_chatbook.Media.media_reading_scope_service import MediaReadingScopeService
@@ -373,6 +377,22 @@ async def test_studio_says_which_real_sources_it_read_and_flags_only_real_change
                 app.screen.query_one("#research-studio-title", Input).value,
                 app.screen.query_one("#research-studio-top-k", Input).value,
             ) == ("My Q3 report", "2")
+            assert app.screen.query_one("#research-studio-threshold", Input).disabled
+            # An edit made meanwhile stays, and the new text is saved beside it.
+            await port.edit_output(output, "Edited by hand")
+            app.screen.query_one("#research-studio-generate", Button).press()
+            await _until(
+                pilot,
+                lambda: (
+                    "as a new output, because the original was edited or deleted"
+                    in shown(screen, "#research-studio-status")
+                ),
+                "the result beside the edited output",
+            )
+            assert {
+                (await port.resolve_output(row))["metadata"]["content"]
+                for row in (await port.list_outputs(ref)).items
+            } == {"Edited by hand", provider.answer}
 
 
 @pytest.mark.parametrize("ending", ["saved", "failed"])
@@ -428,6 +448,7 @@ async def test_an_unsaved_output_can_be_retried_after_leaving_research(
     tmp_path, monkeypatch, real_sources
 ):
     app, _, provider = build_research_app(tmp_path, monkeypatch)
+    app.workspace_registry_service.rename_workspace("study", "[/b] Field notes")
     real_sources(app, 1)
     provider.answer = "The northern station reported [S1]."
     artifacts = app.local_chatbook_service
@@ -461,6 +482,8 @@ async def test_an_unsaved_output_can_be_retried_after_leaving_research(
             prompt = await _ctrl_q(pilot, app, quits)
             assert prompt is not None and not quits, "Ctrl+Q lost a paid result"
             assert "Research result" in _prompt_title(prompt)
+            question = shown(prompt, ".dialog-message")
+            assert 'The Report in "[/b] Field notes" (Local) is not saved' in question
             prompt.query_one("#cancel-button", Button).press()
             await _until(
                 pilot,
@@ -471,9 +494,17 @@ async def test_an_unsaved_output_can_be_retried_after_leaving_research(
             screen, _ = await open_chat(app, pilot)
             assert "was not saved" in shown(screen, "#research-studio-status")
 
+            answers = _STUDIO_OPERATIONS[app].chat_answers
+            ref = screen.controller.selected_ref
+            answers["chat"] = SimpleNamespace(request=SimpleNamespace(workspace=ref))
             prompt = await _ctrl_q(pilot, app, quits)
             assert prompt is not None and not quits, "Ctrl+Q lost a paid result"
             assert "Research result" in _prompt_title(prompt)
+            assert (
+                'The Chat answer in "[/b] Field notes" (Local) and 1 other result are'
+                in shown(prompt, ".dialog-message")
+            )
+            answers.clear()
             prompt.query_one("#cancel-button", Button).press()
             await _until(
                 pilot,

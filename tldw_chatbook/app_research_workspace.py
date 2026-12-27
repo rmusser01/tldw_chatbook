@@ -26,6 +26,7 @@ from .app_services import (
 
 if TYPE_CHECKING:
     from .app import TldwCli
+    from .Research_Workspace.contracts import QualifiedWorkspaceRef
     from .Research_Workspace.local_chat import LocalResearchChat
     from .UI.Screens.research_workspace_screen import ResearchWorkspaceScreen
     from .Workspaces.registry_service import LocalWorkspaceRegistryService
@@ -39,6 +40,7 @@ class _StudioOperations:
     server: dict = field(default_factory=dict)
     speech_jobs: dict = field(default_factory=dict)
     chat_answers: dict = field(default_factory=dict)
+    names: dict = field(default_factory=dict)
 
 
 # Each visit to Research builds a new screen and new adapters.
@@ -51,28 +53,51 @@ def has_unsaved_chat_answer(app: TldwCli) -> bool:
     return operations is not None and bool(operations.chat_answers)
 
 
+def _unsaved_results(app: TldwCli) -> list[tuple[QualifiedWorkspaceRef, Any]]:
+    """Return the workspace and output kind of each result; a Chat answer has none."""
+    kept = _STUDIO_OPERATIONS.get(app)
+    if kept is None:
+        return []
+    return [
+        *((answer.request.workspace, None) for answer in kept.chat_answers.values()),
+        *(
+            (attempt.request.workspace, attempt.request.output_kind)
+            for attempts in (kept.local, kept.server)
+            for attempt in attempts.values()
+            if attempt.unsaved_result
+        ),
+    ]
+
+
 def has_unsaved_research_result(app: TldwCli) -> bool:
     """Whether quitting would lose a finished Research answer or output."""
-    if has_unsaved_chat_answer(app):
-        return True
-    kept = _STUDIO_OPERATIONS.get(app)
-    return kept is not None and any(
-        attempt.unsaved_result
-        for attempts in (kept.local, kept.server)
-        for attempt in attempts.values()
-    )
+    return bool(_unsaved_results(app))
 
 
 async def confirm_research_quit(app: TldwCli) -> bool:
     """Ask before quitting loses a finished Research result, whatever tab is open."""
-    if not has_unsaved_research_result(app):
+    results = _unsaved_results(app)
+    if not results:
         return True
+    from .UI.Research_Workspace_Modules.studio_output_card import output_label
     from .Widgets.confirmation_dialog import ConfirmationDialog, await_quit_prompt
 
+    ref, kind = results[0]
+    owner = ref.data_source.value.title()
+    name = " ".join(_STUDIO_OPERATIONS[app].names.get(ref, "").split())[:60]
+    place = f'"{name}" ({owner})' if name else f"a {owner} workspace"
+    what = f"The {output_label(kind) if kind else 'Chat answer'} in {place}"
+    if others := len(results) - 1:
+        what += f" and {others} other result{'s' if others > 1 else ''} are"
+        them, where = "them", "each workspace"
+    else:
+        what += " is"
+        them, where = "it", "that workspace"
     dialog = ConfirmationDialog(
         title="Quit without saving the Research result?",
-        message="A finished Research answer or output could not be saved. Quitting "
-        "loses it. To keep it, stay, open its workspace in Research and retry.",
+        # The dialog shows this text without markup, so a name needs no escaping.
+        message=f"{what} not saved yet. Quitting loses {them}. "
+        f"To keep {them}, stay, open {where} in Research and retry.",
         confirm_label="Quit without saving",
         cancel_label="Stay",
     )
@@ -184,7 +209,7 @@ def create_research_workspace_screen(
         )
     return screen_class(
         app,
-        controller=ResearchWorkspaceController(ports),
+        controller=ResearchWorkspaceController(ports, names=studio_operations.names),
         overlay_store=overlay_store,
         operation_store=operation_store,
         association_scheduler=association_scheduler,

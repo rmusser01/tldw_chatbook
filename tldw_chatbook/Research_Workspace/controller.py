@@ -64,9 +64,14 @@ class ResearchWorkspaceController:
     """Own normalized state and prevent late async results from repainting."""
 
     def __init__(
-        self, ports: Mapping[WorkspaceDataSource, ResearchWorkspacePort]
+        self,
+        ports: Mapping[WorkspaceDataSource, ResearchWorkspacePort],
+        *,
+        names: dict[QualifiedWorkspaceRef, str] | None = None,
     ) -> None:
         self._ports = dict(ports)
+        # The app keeps the names, so its quit question can use them later.
+        self._names = {} if names is None else names
         self._quick_notes = ResearchQuickNotesService(self._ports)
         self._context_revision = 0
         self._catalog_generation = 0
@@ -217,6 +222,7 @@ class ResearchWorkspaceController:
         if self.is_current_catalog_state(state):
             self._catalog_states[data_source] = state
             self._canonical_workspaces.update((row.ref, row) for row in state.workspaces)
+            self._names.update((row.ref, row.name) for row in state.workspaces)
         return state
 
     def is_current_catalog_state(self, state: ResearchWorkspaceCatalogState) -> bool:
@@ -302,6 +308,7 @@ class ResearchWorkspaceController:
         if result.ref != capture.ref:
             raise ValueError("Request returned a mismatched workspace ref")
         self._canonical_workspaces[capture.ref] = result
+        self._names[capture.ref] = result.name
         if not self.is_current_request(capture):
             return False
         self.visible_workspace = result
