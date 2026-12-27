@@ -224,7 +224,7 @@ async def test_copy_and_share_can_omit_blocked_media_for_a_new_server_workspace(
             app.screen.query_one("#research-copy-preview", Button).press()
             await _until(
                 pilot,
-                lambda: bool(app.screen.query("#research-copy-confirm")),
+                lambda: bool(app.screen.query("#research-copy-choice-1 SelectCurrent")),
                 "first Copy preview",
             )
             original = app.screen
