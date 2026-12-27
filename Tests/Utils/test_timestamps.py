@@ -115,3 +115,12 @@ def test_as_utc_reads_a_parsed_column_or_a_string_and_refuses_the_rest():
     assert as_utc("") is None
     assert as_utc(None) is None
     assert as_utc(1_727_697_600) is None
+
+
+@pytest.mark.parametrize(
+    "stamp", ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00"]
+)
+def test_as_utc_refuses_an_instant_utc_cannot_hold(stamp):
+    """An offset can push the first or last day out of ``datetime``'s range."""
+    assert as_utc(stamp) is None
+    assert as_utc(datetime.fromisoformat(stamp)) is None

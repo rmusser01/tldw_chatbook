@@ -85,7 +85,9 @@ Top to bottom:
   (pending approvals, an available artifact). Opened, its full-width
   **▸ Inspect** header button collapses it, and the body holds
   **Sources**, the retrieval scope row ("Scope: everything" until you
-  narrow it), a run status line, groups such as **Run**, **Tools**,
+  narrow it), the **Outputs** list of
+  [what this chat produced](console/context-and-rag.md#outputs-what-this-chat-produced),
+  a run status line, groups such as **Run**, **Tools**,
   **Approvals**, and **Artifacts**, the **"Live work sources"** card
   (ask Library sources before sending), and the **Chat settings**
   summary.
@@ -150,7 +152,8 @@ Top to bottom:
 
 Context sections keep complete reading bodies up to their own limits: 15 rows
 for Model, Agent, and Details; 20 for Workspaces and Conversations;
-and 35 for Character. Inspector sections keep a 20-row limit. **▼ more —
+and 35 for Character. Inspector sections keep a 20-row limit, except
+**Outputs**, which scrolls with the rail. **▼ more —
 scroll** means more content remains inside the current section. In the
 Context rail the outer hint names what is below the fold instead — **▼ Agent
 · Details · +1** — listing as many hidden sections as fit and counting the

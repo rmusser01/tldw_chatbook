@@ -2311,8 +2311,9 @@ async def test_console_streaming_chunks_render_after_slow_provider_validation():
         assert send_button.has_class("console-action-disabled")
         assert send_button.has_class("console-send-blocked")
         assert not send_button.has_class("console-action-primary")
+        # Stop works from the moment a send is taken (TASK-33621.79).
         assert stop_button.disabled is False
-        assert stop_button.has_class("console-stop-idle")
+        assert stop_button.has_class("console-stop-active")
 
         gateway.validation_release.set()
         await asyncio.wait_for(gateway.started.wait(), timeout=_ASYNC_SETTLE_TIMEOUT)

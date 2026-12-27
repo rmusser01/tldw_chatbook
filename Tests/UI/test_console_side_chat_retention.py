@@ -29,7 +29,7 @@ def host(*, ephemeral=False):
         open_console_selection_note=lambda saved, **_: opened.append(saved) or True,
     )
 
-    async def save(title, content):
+    async def save(title, content, _conversation_id):
         writes.append((title, content))
         return "created-note"
 
@@ -135,7 +135,7 @@ async def test_save_waits_for_persistence_and_late_success_cannot_navigate(chang
         store.persistence = SimpleNamespace(get_conversation_version=lambda _id: 1)
     entered, released = asyncio.Event(), asyncio.Event()
 
-    async def slow_save(title, content):
+    async def slow_save(title, content, _conversation_id):
         writes.append(content)
         entered.set()
         await released.wait()
@@ -299,8 +299,8 @@ async def test_real_console_worker_writes_answer_then_navigates_by_sqlite_note_i
             message, note_id, **options
         )
     )
-    screen._review_selection._save_selection_note = lambda title, content: (
-        ConsoleMessageController.save_console_selection_note(message, title, content)
+    screen._review_selection._save_selection_note = lambda *args: (
+        ConsoleMessageController.save_console_selection_note(message, *args)
     )
     try:
         async with app.run_test():
@@ -320,6 +320,9 @@ async def test_real_console_worker_writes_answer_then_navigates_by_sqlite_note_i
                 answer + "\n\n— Side question answer (partial), Original, "
             )
             conversation_id = session.persisted_conversation_id
+            assert {
+                row["keyword"] for row in database.get_keywords_for_note(note_id)
+            } == {"console", f"conversation:{conversation_id}"}
             database.soft_delete_conversation(conversation_id, expected_version=1)
             for action in ("create-note", "add-to-draft"):
                 with pytest.raises(ValueError, match="originating chat"):

@@ -101,18 +101,18 @@ def as_utc(value: object) -> datetime | None:
         value: A ``datetime``, a :func:`parse_utc` string, or anything else.
 
     Returns:
-        The instant in UTC, or ``None`` for an unreadable string or any
-        other type.
+        The instant in UTC, or ``None`` for an unreadable string, an instant
+        outside ``datetime``'s range in UTC, or any other type.
     """
-    if isinstance(value, datetime):
-        if value.tzinfo is None:
-            return value.replace(tzinfo=timezone.utc)
-        return value.astimezone(timezone.utc)
-    if isinstance(value, str):
-        try:
+    try:
+        if isinstance(value, datetime):
+            if value.tzinfo is None:
+                return value.replace(tzinfo=timezone.utc)
+            return value.astimezone(timezone.utc)
+        if isinstance(value, str):
             return parse_utc(value)
-        except ValueError:
-            return None
+    except (ValueError, OverflowError):
+        return None
     return None
 
 

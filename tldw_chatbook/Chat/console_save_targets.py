@@ -171,7 +171,7 @@ def console_note_provenance_keywords(
     Args:
         conversation_id: Persisted Chat conversation id, if the session has
             one.
-        message_id: Console transcript message id being captured.
+        message_id: Saved (persisted) message id being captured, if any.
 
     Returns:
         ``["console", "conversation:<id>", "message:<id>"]``, minus any part
@@ -229,7 +229,7 @@ def console_chatbook_artifact_payload(
         message_text: Full message content; bounded copy is stored in metadata.
         message_role: User-facing role label for the saved message.
         conversation_id: Optional persisted conversation id for provenance.
-        message_id: Optional Console transcript message id.
+        message_id: Optional saved (persisted) message id.
         provider: Optional provider label active when the message was produced.
         model: Optional model label active when the message was produced.
 

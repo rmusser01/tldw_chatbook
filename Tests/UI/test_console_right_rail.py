@@ -144,6 +144,7 @@ _EXPECTED_BOUNDARY_ANCHORS = (
     # the Sources tray's group, ahead of the run inspector.
     ("console-agent-section-subagents", "Agents"),
     ("console-tools-section", "Tools"),
+    ("console-outputs-section", "Outputs"),
     ("console-inspector-run-heading", "Run"),
     ("console-inspector-source-readiness-heading", "Source Readiness"),
     ("console-inspector-tools-heading", "Tools"),
@@ -229,7 +230,7 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
     # the sentence it answers. It used to be the first three children of the
     # readiness card at the very bottom, ~25 rows further down. The readiness
     # card itself still anchors last, which is task-400's placement.
-    assert direct_children[:8] == (
+    assert direct_children[:9] == (
         "console-environment-section",
         "console-tasks-section",
         "console-staged-context-tray",
@@ -237,9 +238,10 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         "console-retrieval-scope-row",
         "console-agent-section-subagents",
         "console-tools-section",
+        "console-outputs-section",
         "console-run-inspector",
     )
-    assert len(direct_children) == 9
+    assert len(direct_children) == 10
     assert direct_children[-1] == "console-live-work-section"
 
     run_wrapper = rail.query_one("#console-run-inspector")
@@ -274,8 +276,8 @@ def _mounted_boundary_ids(rail) -> tuple[str, ...]:
         # search/Scope trio (TASK-24611 added the middle one, "three ...
         # not two", to that trio). task-10 then added the Agent fleet
         # mini-section, making six; TASK-41959 put it after Scope; Tools
-        # after Agents makes seven.
-        *direct_children[:7],
+        # after Agents makes seven, and Outputs after Tools eight.
+        *direct_children[:8],
         *inspector_boundaries,
         run_wrapper_children[-1],
         next(card_id for card_id in _LIVE_WORK_IDS if list(rail.query(f"#{card_id}"))),
@@ -295,6 +297,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Scope",
         "Agents",
         "Tools",
+        "Outputs",
         "Run",
         "Source Readiness",
         "Tools",
@@ -309,7 +312,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "Session Settings",
         "Live Work",
     )
-    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:9]) | {
+    assert dict(_EXPECTED_BOUNDARY_ANCHORS[:10]) | {
         "console-settings-summary": "Session Settings",
     } | {live_id: "Live Work" for live_id in _LIVE_WORK_IDS} == {
         "console-project-instruction-status": "Project Instructions",
@@ -321,6 +324,7 @@ def test_inspector_boundary_inventory_has_approved_order_and_specialized_owners(
         "console-retrieval-scope-row": "Scope",
         "console-agent-section-subagents": "Agents",
         "console-tools-section": "Tools",
+        "console-outputs-section": "Outputs",
         "console-settings-summary": "Session Settings",
         "console-pending-launch-card": "Live Work",
         "console-live-work-source-readiness": "Live Work",
@@ -3113,16 +3117,23 @@ async def test_a_paint_hold_is_waited_out_on_a_timer_not_a_spin(
 
     def counting(app) -> bool:
         held = real(app)
+        if held and not any(held_runs):
+            # From the wait's first run: a slow machine reached it only after
+            # a hold timed from its start had already ended.
+            asyncio.get_running_loop().call_later(0.5, app._end_batch)
         held_runs.append(held)
         return held
 
-    monkeypatch.setattr(agent_module, "_paints_held", counting)
+    # Counted from the reveal's request, so a late first run could use it up
+    # inside the hold; the test above covers the cap itself.
+    monkeypatch.setattr(agent_module, "FLEET_REVEAL_PAINT_HOLD_CAP_SECONDS", 60.0)
     async with make_console_pilot(size=(190, 40)) as pilot:
         screen = pilot.app.screen
         await _start_fleet_with_staged_tray(pilot, screen, tray_rows=CAPPED_TRAY_ROWS)
-        app = pilot.app
-        app._begin_batch()  # a hold like `hold_paints`', ended after 0.5 s
-        asyncio.get_running_loop().call_later(0.5, app._end_batch)
+        # A hold like `hold_paints`'; `counting` ends it, so it is installed
+        # only now: a hold during setup is not its to end.
+        pilot.app._begin_batch()
+        monkeypatch.setattr(agent_module, "_paints_held", counting)
         screen._sync_console_rail_visibility_if_changed(
             screen._current_console_rail_state()
         )
