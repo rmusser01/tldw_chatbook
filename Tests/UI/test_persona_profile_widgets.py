@@ -3,7 +3,6 @@
 import importlib.util
 
 import pytest
-from textual.app import App
 
 # Harness apps load the consolidated widget CSS the real app loads
 # (TASK-15450); without it the widgets under test mount unstyled.
@@ -73,7 +72,7 @@ async def test_card_shows_profile_and_edit_posts_message():
         )
         assert (
             str(pilot.app.query_one("#personas-card-system-prompt", Static).renderable)
-            == "System prompt: You are a meticulous archivist."
+            == "Instructions for the AI: You are a meticulous archivist."
         )
         await pilot.click("#personas-card-edit")
         await pilot.pause()

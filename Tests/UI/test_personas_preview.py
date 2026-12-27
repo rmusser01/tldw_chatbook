@@ -55,10 +55,10 @@ async def test_toggle_label_states_the_payoff():
     app = PreviewApp()
     async with app.run_test() as pilot:
         toggle = pilot.app.query_one("#personas-preview-toggle", Button)
-        assert str(toggle.label) == "▸ Try a test chat (nothing saved)"
+        assert str(toggle.label) == "▸ Test chat (not saved)"
         pilot.app.query_one("#personas-preview-toggle", Button).press()
         await pilot.pause()
-        assert str(toggle.label) == "▾ Try a test chat (nothing saved)"
+        assert str(toggle.label) == "▾ Test chat (not saved)"
 
 
 async def test_collapsed_by_default_and_toggle_expands():
@@ -87,8 +87,8 @@ async def test_buttons_carry_shared_flat_button_classes():
             "console-action-secondary"
         )
         # task-2232: the preview's Console handoff stages a draft (suggested
-        # prompt, no auto-send), so it takes the pair's secondary label
-        # verbatim - identical to the inspector's secondary CTA.
+        # prompt, no auto-send), worded like the transcript view's
+        # "Send transcript to Console draft".
         assert (
             str(pilot.app.query_one("#personas-preview-open-console", Button).label)
             == "Send to Console draft"

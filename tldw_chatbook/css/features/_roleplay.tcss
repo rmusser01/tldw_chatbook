@@ -339,3 +339,33 @@
     height: $ds-height-auto;
     max-height: $ds-size-16;
 }
+
+/* Keep the enabled draft action alongside provider setup at compact widths. */
+#personas-work-actions.roleplay-items-work-actions {
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    margin: $ds-space-0;
+    padding: $ds-space-0;
+}
+
+#personas-work-actions.roleplay-items-work-actions .roleplay-items-action {
+    width: $ds-width-fill;
+    min-width: $ds-size-0;
+    height: $ds-size-1;
+    min-height: $ds-size-1;
+    border: none;
+    padding: $ds-space-0;
+    margin: $ds-space-0;
+}
+
+#personas-work-actions.roleplay-items-work-actions .roleplay-items-action:focus {
+    background: $ds-input-focus-bg;
+    color: $ds-focus-fg;
+    text-style: bold underline;
+}
+
+.roleplay-items-sample-open {
+    height: $ds-height-auto;
+    max-height: $ds-height-full;
+    overflow-y: auto;
+}

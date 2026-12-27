@@ -147,10 +147,8 @@ _GO = "›"
 #: (spec G8). Moved verbatim from ``personas_screen.py`` in B1.
 MODE_DESCRIPTORS: dict[str, str] = {
     "characters": "Characters — who the AI plays.",
-    # F-034: the descriptor teaches the genre convention (characters = who
-    # the AI plays, personas = who YOU play) instead of the vague "assistant
-    # profiles" - without reviving the retired human-identity framing.
-    "personas": "Personas — who you play in the chat.",
+    # ADR-037/346: a Persona belongs to the assistant, even in a fiction chat.
+    "personas": "Personas — reusable instructions for the AI.",
     "prompts": "Prompts — moving to the Library.",
     "dictionaries": "Dictionaries — text find/replace rules.",
     "lore": "Lore — world facts injected on keywords.",

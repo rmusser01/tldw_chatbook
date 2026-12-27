@@ -103,7 +103,13 @@ class PersonasDictionaryTryItWidget(Vertical):
     """
 
     def compose(self) -> ComposeResult:
-        yield Static("Try it — substitution preview", markup=False)
+        yield Static(
+            "Try it · Sample only · this dictionary's settings. "
+            "Console uses 500 tokens, sorted evenly.",
+            id="personas-dict-tryit-scope",
+            classes="roleplay-sample-scope",
+            markup=False,
+        )
         yield TextArea(id="personas-dict-tryit-sample")
         yield Button(
             "Run preview",

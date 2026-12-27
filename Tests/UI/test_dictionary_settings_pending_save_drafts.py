@@ -29,14 +29,12 @@ from tldw_chatbook.Character_Chat.local_chat_dictionary_service import (
     LocalChatDictionaryService,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
-from tldw_chatbook.UI.CCP_Modules import ccp_character_handler
 from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
     RoleplayDraftNavigationDialog,
 )
 from tldw_chatbook.UI.Persona_Modules.roleplay_frame_state import (
     roleplay_has_unsaved_work,
 )
-from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
 from tldw_chatbook.Widgets.Persona_Widgets.personas_dictionary_detail import (
     PersonasDictionaryDetailWidget,
 )
@@ -56,7 +54,10 @@ async def _until(predicate):
 @asynccontextmanager
 async def _dictionary_app(mock_app_instance, tmp_path, monkeypatch):
     db = CharactersRAGDB(tmp_path / "dictionary.db", "pending-dictionary-settings")
-    monkeypatch.setattr("tldw_chatbook.UI.Screens.personas_screen.PersonasScreen._character_db", lambda _self: db)
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Screens.personas_screen.PersonasScreen._character_db",
+        lambda _self: db,
+    )
     local = LocalChatDictionaryService(db, history_store_path=tmp_path / "history.json")
     service = ChatDictionaryScopeService(local_service=local, server_service=None)
     record = await service.create_dictionary(
@@ -180,9 +181,8 @@ async def _later_input(pilot, detail, field):
 
 async def _stay_through_guards(pilot, screen, current, expected):
     await start_new(pilot, via="press")
-    await _until(lambda: isinstance(pilot.app.screen, UnsavedChangesDialog))
-    await _until(lambda: bool(pilot.app.screen.query("#cancel-button")))
-    pilot.app.screen.query_one("#cancel-button", Button).press()
+    await _until(lambda: bool(pilot.app.screen.query("#roleplay-draft-stay")))
+    pilot.app.screen.query_one("#roleplay-draft-stay", Button).press()
     await _until(lambda: pilot.app.screen is screen and not screen._guard_active)
     assert current() == expected
     for hook in (screen.confirm_navigation, screen.confirm_quit):

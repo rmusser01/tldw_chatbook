@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, ClassVar
 
 if TYPE_CHECKING:
     import threading
@@ -167,6 +168,7 @@ class PersonasWorkbenchState:
 
 
 __all__ = [
+    "EntryFormDraft",
     "MODE_LABELS",
     "VALID_PERSONA_ENTITY_KINDS",
     "VALID_PERSONA_MODES",
@@ -358,3 +360,109 @@ class _ActorPackCreateSession:
     editor_generation: int
     editor_session_token: int
     portrait_choices: tuple[_ActorPackPortraitChoice, ...] = ()
+
+
+if TYPE_CHECKING:
+    from textual.widget import Widget as _EntryFormHost
+else:
+    _EntryFormHost = object
+
+
+class EntryFormDraft(_EntryFormHost):
+    """The unsaved half of a lore or dictionary entry form (TASK-33910.67).
+
+    Mixed into both detail widgets. The form is always filled from an entry or
+    reset to blank, and what it was last given is the baseline: any difference
+    is text the user typed and has not added yet.
+    """
+
+    #: ``(selector, blank value)`` per control; the first one is the key field.
+    ENTRY_CONTROLS: ClassVar[tuple[tuple[str, Any], ...]] = ()
+    #: What the unsaved question calls one entry.
+    ENTRY_NOUN: ClassVar[str] = "entry"
+
+    #: The entry the form was filled from, or None for a blank form.
+    _form_entry_id: str | None = None
+    #: None until an item is loaded, so a fresh mount never counts as edited.
+    _form_baseline: tuple | None = None
+    #: The stored entries changed and the table does not show it yet.
+    _entries_stale: bool = False
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        #: Held while the item's entries are written and reloaded. The unsaved
+        #: question waits for it, so it never stores the same text twice.
+        self.entry_write = asyncio.Lock()
+
+    def entry_snapshot(self) -> tuple:
+        """The raw entry controls, unfinished input included."""
+        controls: list[Any] = [self.query_one(sel) for sel, _ in self.ENTRY_CONTROLS]
+        return tuple(
+            control.text if hasattr(control, "text") else control.value
+            for control in controls
+        )
+
+    def _set_entry_controls(self, values: tuple) -> None:
+        for (selector, _), value in zip(self.ENTRY_CONTROLS, values, strict=True):
+            control = self.query_one(selector)
+            setattr(control, "text" if hasattr(control, "text") else "value", value)
+
+    def _mark_entry_filled(self, entry_id: str) -> None:
+        """Take the form as just filled from ``entry_id``."""
+        self._form_entry_id = None if self._entries_stale else entry_id
+        self._form_baseline = self.entry_snapshot()
+
+    def reset_entry_form(self) -> None:
+        """Blank the form: text typed for one item never follows into another."""
+        self._set_entry_controls(tuple(blank for _, blank in self.ENTRY_CONTROLS))
+        self._form_entry_id = None
+        self._form_baseline = self.entry_snapshot()
+
+    def acknowledge_entry_change(self, saved: tuple | None) -> None:
+        """Note that the item's stored entries changed, before they reload.
+
+        The reload refills the form. Should it fail, the form is tied to no
+        entry, whichever old row is picked next (dictionary ids are positions,
+        so an old one may now name another entry): a later Save adds one
+        instead of overwriting.
+
+        Args:
+            saved: ``entry_snapshot()`` the stored request was built from
+                (anything typed since stays a draft), or None for a delete or
+                a move.
+        """
+        self._form_entry_id = None
+        self._entries_stale = True
+        if saved is not None:
+            self._form_baseline = saved
+
+    def discard_entry(self) -> None:
+        """Put the form back to what it was last filled with."""
+        if self._form_baseline is not None:
+            self._set_entry_controls(self._form_baseline)
+
+    @staticmethod
+    def _entry_key(raw: str) -> Any:
+        """The key field as it would be stored, to tell a new key from spacing."""
+        return raw.strip()
+
+    @property
+    def draft_entry_id(self) -> str | None:
+        """The entry that saving the draft changes, or None when it adds one.
+
+        A form always shows some entry once an item has any, so a new entry is
+        typed over an old one. Only an unchanged key means the same entry;
+        otherwise Save adds, and nothing is overwritten.
+        """
+        if self._form_baseline is None or self._entry_key(
+            self.entry_snapshot()[0]
+        ) != self._entry_key(self._form_baseline[0]):
+            return None
+        return self._form_entry_id
+
+    @property
+    def entry_draft(self) -> str:
+        """What the unsaved question calls the typed text, or ``""`` if none."""
+        if self._form_baseline is None or self.entry_snapshot() == self._form_baseline:
+            return ""
+        return f"{'new' if self.draft_entry_id is None else 'changed'} {self.ENTRY_NOUN}"

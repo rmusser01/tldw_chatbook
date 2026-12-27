@@ -50,6 +50,7 @@ from tldw_chatbook.Widgets.Persona_Widgets.personas_character_world_books import
 from tldw_chatbook.Widgets.Persona_Widgets.world_book_picker import WorldBookPicker
 
 from Tests.UI.test_personas_dictionaries import PersonasTestApp, patch_character_paging
+from Tests.UI.test_personas_workbench import StyledPersonasTestApp
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -357,7 +358,8 @@ class TestAttachmentSectionsFlowGeometry:
         mock_app_instance.chat_dictionary_scope_service = None
         char_id = seeded_character_with_worldbook["char_id"]
 
-        app = PersonasTestApp(mock_app_instance)
+        # Styled: without the stylesheet the card actions stack nine rows tall.
+        app = StyledPersonasTestApp(mock_app_instance)
         async with app.run_test(size=size) as pilot:
             screen = await _select_seeded_character(pilot, char_id)
 

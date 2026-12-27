@@ -204,7 +204,7 @@ async def test_blank_new_form_does_not_mark_name_invalid_before_interaction():
         name_input.value = ""
         await _settle(pilot)
         assert row.has_class("is-invalid")
-        assert "personas-char-editor-name: required" in str(validation.renderable)
+        assert "Character name: required" in str(validation.renderable)
 
 
 async def test_reopen_clears_stale_invalid_mark_from_prior_session():
