@@ -1726,6 +1726,9 @@ MINIMUM_FILES = 3391
 # and destination-header floor files whole, and one node per test function of the
 # dictionaries file; 3391 + 2 + 80.
 MINIMUM_FILES = 3473
+# TASK-49861 (2026-12-26): the CSS class coverage contract whole, and the one
+# test that holds the Library activity button to its neighbour's look; 3473 + 2.
+MINIMUM_FILES = 3475
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

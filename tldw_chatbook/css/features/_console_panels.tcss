@@ -439,7 +439,8 @@ ConsoleSettingsModal.-conversation-settings-compact #console-settings-actions Bu
     content-align: right middle;
 }
 
-.console-settings-action-scope {
+.console-settings-action-scope,
+.console-settings-field-help {
     color: $ds-text-muted;
 }
 

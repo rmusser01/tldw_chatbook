@@ -16,6 +16,7 @@ import pytest
 from textual.app import App, ComposeResult
 from textual.widgets import Button
 
+from Tests.UI.consolidated_css import APP_STYLESHEETS, ConsolidatedCSSApp
 from tldw_chatbook.Chat.console_chat_models import (
     ConsoleChatMessage,
     ConsoleMessageRole,
@@ -217,6 +218,52 @@ async def test_citation_button_click_preserves_existing_message_selection() -> N
         assert (
             "console-transcript-citation-sources" in transcript.PROTECTED_CLICK_CLASSES
         )
+
+
+class _StyledFooterHarness(ConsolidatedCSSApp):
+    CSS_PATH = [str(path) for path in APP_STYLESHEETS]
+
+    def compose(self) -> ComposeResult:
+        transcript = ConsoleTranscript(id="console-native-transcript")
+        transcript.set_messages(_transcript_messages())
+        transcript.set_citation_counts({"assistant-native-id": 2})
+        transcript.set_library_activity_counts({"assistant-native-id": 3})
+        yield transcript
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_library_activity_button_matches_the_cited_sources_button() -> None:
+    """TASK-49861: the two footer buttons of one reply share one look."""
+    app = _StyledFooterHarness()
+
+    def look(button: Button) -> tuple:
+        styles = button.styles
+        return (
+            button.region.x,
+            button.region.height,
+            styles.color,
+            styles.background,
+            styles.margin,
+            styles.padding,
+            styles.border,
+            styles.min_width,
+            styles.text_style,
+        )
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        await pilot.pause()
+        cited = app.query_one(".console-transcript-citation-sources", Button)
+        library = app.query_one(".console-transcript-library-activity", Button)
+        assert look(library) == look(cited)
+        assert library.region.width >= len(library.label.plain)
+
+        cited.focus()
+        await pilot.pause()
+        focused = look(cited)
+        library.focus()
+        await pilot.pause()
+        assert look(library) == focused != look(cited)
 
 
 @pytest.mark.asyncio

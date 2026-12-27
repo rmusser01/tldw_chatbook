@@ -1791,7 +1791,6 @@ class ConsoleSettingsModal(
                         generation_status = Static(
                             "",
                             id=GENERATION_TEST_STATUS_ID,
-                            classes="console-settings-field-help",
                             markup=False,
                         )
                         generation_status.display = False

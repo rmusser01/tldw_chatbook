@@ -619,3 +619,25 @@ async def test_a_blocked_chat_reopens_a_closed_connection_on_its_fix(monkeypatch
         assert app.focused is credential
         body = modal.query_one("#console-settings-body")
         assert body.region.contains_region(credential.region)
+
+
+@pytest.mark.asyncio
+async def test_connection_help_is_muted_and_a_generation_result_is_not() -> None:
+    """TASK-49861: help reads quieter than settings, and wraps where the field
+    rows' help line is cut to one row; a test result reads like normal text."""
+    app = CoreFirstHarness()
+    modal = _modal(app, _settings("openai", "gpt-5", temperature=0.7))
+    async with app.run_test(size=(211, 44)) as pilot:
+        await _open(pilot, app, modal)
+        muted = modal.query(".console-settings-help-line").first().styles.color
+        helps = list(modal.query(".console-settings-field-help"))
+        assert {line.id for line in helps} >= {
+            "console-settings-base-url-entry-hint",
+            "console-settings-model-discover-scope",
+            "console-settings-generation-unavailable",
+        }
+        assert {line.styles.color for line in helps} == {muted}
+        assert {line.styles.text_wrap for line in helps} == {"wrap"}
+        status = modal.query_one("#console-settings-generation-test-status", Static)
+        plain = modal.query_one("#console-settings-generation-consent-copy", Static)
+        assert status.styles.color == plain.styles.color != muted

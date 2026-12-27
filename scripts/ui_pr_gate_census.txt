@@ -4971,3 +4971,7 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachmentsTab::test_load_
 Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachFlow::test_attach_via_picker_then_detach
 # TASK-48431: the destination header's compact form at 80x24 and below, on no lane before. 19 s whole on CI.
 Tests/UI/test_destination_header_compact_floor.py
+# TASK-49861 (owner decision 2026-12-26): a class composed without a rule in Console, Library or MCP code, on no lane before. 25 s whole locally.
+Tests/UI/test_css_class_coverage_contract.py
+# TASK-49861: one node, since three other tests in this file already fail on dev.
+Tests/UI/test_console_transcript_selection_contract.py::test_library_activity_button_matches_the_cited_sources_button
