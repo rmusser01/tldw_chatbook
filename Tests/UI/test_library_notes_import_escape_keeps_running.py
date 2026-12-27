@@ -293,12 +293,19 @@ async def _open_import_once_on_the_folder(host, screen, pilot, folder: Path) -> 
     )
 
 
+def _page_is_built(screen) -> bool:
+    """Whether the import page has all its controls and is not about to replace them."""
+    page = screen.query_one(LibraryNoteImportCanvas)
+    return not (page._recompose_required or page.recompose_in_flight)
+
+
 async def _review_the_folder(host, screen, pilot) -> None:
     await _press(host, screen, pilot, "#note-import-check")
     await _until(
         pilot,
         lambda: _shown(screen, "#note-import-import")
-        and not screen.query("#note-import-import").first(Button).disabled,
+        and not screen.query("#note-import-import").first(Button).disabled
+        and _page_is_built(screen),
         "the check to reach its review",
     )
 
@@ -770,7 +777,7 @@ async def test_a_folder_name_typed_fast_in_the_import_review_stays_as_typed(
                 await _until(
                     pilot,
                     lambda: page.snapshot.collision_choice == "renamed_root"
-                    and not (page._recompose_required or page.recompose_in_flight),
+                    and _page_is_built(screen),
                     "the name to be chosen",
                 )
                 # The first letter takes that choice back, which rebuilds the page.
