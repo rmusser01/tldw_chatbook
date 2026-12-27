@@ -417,6 +417,13 @@ async def test_later_rollback_reviews_native_plan_then_preserves_new_safety_copy
                 screen = app.screen
                 screen.query_one(".backup-review-rollback", Button).focus()
                 await pilot.press("enter")
+                # On a busy machine press() can return before the app has acted,
+                # and the key would then go to the button focused next.
+                async with asyncio.timeout(10):
+                    while "Selected recovery copy" not in str(
+                        screen.query_one("#backup-later-preview", Static).render()
+                    ):
+                        await asyncio.sleep(0.01)
                 screen.query_one("#backup-copy-password", Input).value = "original"
                 screen.query_one("#backup-later-review", Button).focus()
                 await pilot.press("enter")
@@ -911,6 +918,10 @@ async def test_later_credential_omissions_remain_visible_during_keyboard_review(
                 if index:
                     await pilot.press("tab")
                 await pilot.pause()
+                # On a busy machine press() can return before the app has acted.
+                async with asyncio.timeout(5):
+                    while app.focused is not box:
+                        await asyncio.sleep(0.01)
                 assert app.focused is box
                 # Textual scrolls a newly focused widget into view in a later
                 # callback (Screen.set_focus -> call_later), so a slow runner
@@ -924,6 +935,9 @@ async def test_later_credential_omissions_remain_visible_during_keyboard_review(
                     await pilot.pause(0.05)
                 assert visible == box.region, "Focused omission is clipped"
                 await pilot.press("space")
+                async with asyncio.timeout(5):
+                    while not box.value:
+                        await asyncio.sleep(0.01)
                 assert box.value
             assert all(box.value for box in boxes)
             assert screen._rollback_plan is None
