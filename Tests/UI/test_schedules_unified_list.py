@@ -1091,9 +1091,6 @@ class _PullService(MockSchedulingServiceMixin):
             _run_phase=_run_phase, _pull_results=object()
         )
 
-    def sync_target_owner_id(self, owner_id=None) -> str:
-        return owner_id or self.owner_id
-
     async def list_tasks(self, owner_id=None, include_projections=True):
         return []
 
