@@ -15,6 +15,7 @@ from typing import Any
 
 from tldw_chatbook.Provider_Contract import (
     ChatProviderError,
+    ChatToolCallCutOffError,
     ChatToolCallTooLargeError,
 )
 
@@ -73,6 +74,7 @@ class _ToolCallAccumulator:
         self._last_index = 0
         self._progress_seen = (0, 0)
         self._progress_at: float | None = None
+        self._length_stopped = False
 
     def poll_progress(self) -> ProviderToolCallProgress | None:
         """TASK-47845: report growth since the last report, throttled."""
@@ -99,6 +101,7 @@ class _ToolCallAccumulator:
         first = choices[0]
         if not isinstance(first, Mapping):
             return
+        self._length_stopped |= first.get("finish_reason") == "length"
         if native:
             for key in ("message", "delta"):
                 row = first.get(key)
@@ -195,16 +198,29 @@ class _ToolCallAccumulator:
         return calls
 
     def calls(self) -> tuple[dict, ...]:
+        """The merged calls; a call cut off by Max tokens raises instead.
+
+        Raises:
+            ChatToolCallCutOffError: The stream stopped on its token limit
+                with a call's arguments incomplete JSON (PR #4319 review),
+                for every route that reads the calls.
+        """
         # Numeric index order, not first-seen order: the provider's index
         # field defines the batch's array position, and fragments may arrive
         # interleaved/out of order (PR #648 review).
         for index, entry in self._by_index.items():
             entry["function"]["arguments"] = "".join(self._fragments[index])
-        return tuple(
+        calls = tuple(
             self._by_index[i]
             for i in sorted(self._by_index)
             if self._by_index[i]["function"]["name"]
         )
+        for call in calls if self._length_stopped else ():
+            try:
+                json.loads(call["function"]["arguments"])
+            except ValueError:
+                raise ChatToolCallCutOffError(call["function"]["name"]) from None
+        return calls
 
 
 def _decode_stream_item(item: Any) -> Any:

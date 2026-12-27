@@ -192,12 +192,38 @@ class ChatToolCallTooLargeError(ChatProviderError):
         together = " together" if total else ""
         message = (
             f"Tool call stopped: it was too large. {what} passed "
-            f"{limit_bytes / 1_048_576:g} MB{together}, more than any tool "
-            "accepts, which usually means the server is ignoring Max tokens. "
-            "Lower Max tokens or ask for a smaller change."
+            f"{limit_bytes / 1_048_576:g} MB{together}, far larger than any "
+            "real tool call, which usually means the server is ignoring Max "
+            "tokens. Lower Max tokens or ask for a smaller change."
         )
         super().__init__(message, status_code=413)
         self.console_copy = message
+        self.gateway_sentence = True
+
+
+class ChatToolCallCutOffError(ChatReplyBudgetExhaustedError):
+    """The model stopped on Max tokens partway through a tool call's arguments.
+
+    PR #4319 review: a length stop counted any tool call as a reply, so the
+    incomplete call ran with ``{}`` arguments on the generic route and read
+    "Native local tool response is invalid." on the direct one. A subclass of
+    the whole-budget-thinking stop, so every check that knows that stop holds:
+    a 400, never retried, never re-sent without streaming, its sentence shown
+    as written. A name that is not a plain tool name is not shown.
+    """
+
+    def __init__(self, tool_name: str, provider: str | None = None) -> None:
+        plain = 0 < len(tool_name) <= 64 and all(
+            char.isalnum() or char in "_.:-" for char in tool_name
+        )
+        name = tool_name if plain else "a tool call"
+        lead = f"Stopped at Max tokens while writing {name}. Raise Max tokens"
+        ChatProviderError.__init__(
+            self, lead + " and try again.", status_code=400, provider=provider
+        )
+        self.console_copy = (
+            lead + " (Chat settings ▸ Model and generation, Ctrl+O), then send again."
+        )
         self.gateway_sentence = True
 
 

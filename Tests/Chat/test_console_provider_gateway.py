@@ -7917,9 +7917,9 @@ def test_a_tool_call_past_the_size_cap_is_stopped_with_plain_copy(monkeypatch):
 
 
 _TOO_LARGE_COPY = (
-    "Tool call stopped: it was too large. Its arguments passed 1 MB, more "
-    "than any tool accepts, which usually means the server is ignoring Max "
-    "tokens. Lower Max tokens or ask for a smaller change."
+    "Tool call stopped: it was too large. Its arguments passed 1 MB, far "
+    "larger than any real tool call, which usually means the server is "
+    "ignoring Max tokens. Lower Max tokens or ask for a smaller change."
 )
 
 
@@ -7990,10 +7990,73 @@ def test_tool_calls_past_the_stream_total_are_stopped_too(monkeypatch):
     assert not is_transient_model_error(refused.value)
     assert refused.value.console_copy == (
         "Tool call stopped: it was too large. This reply's tool calls passed "
-        "2 MB together, more than any tool accepts, which usually means the "
-        "server is ignoring Max tokens. Lower Max tokens or ask for a smaller "
-        "change."
+        "2 MB together, far larger than any real tool call, which usually "
+        "means the server is ignoring Max tokens. Lower Max tokens or ask for "
+        "a smaller change."
     )
+
+
+#: PR #4319 review (Important 1): what a tool call cut off by Max tokens says.
+CUT_OFF_TOOL_CALL_COPY = (
+    "Stopped at Max tokens while writing fs_write. Raise Max tokens (Chat "
+    "settings ▸ Model and generation, Ctrl+O), then send again."
+)
+
+
+def _length_stopped_fs_write(calls, arguments):
+    def chat_api_call(**_kwargs):
+        calls.append(1)
+        yield _sse(_delta_fragment(0, call_id="w1", name="fs_write"))
+        yield _sse(_delta_fragment(0, arguments=arguments))
+        yield _sse({"choices": [{"delta": {}, "finish_reason": "length"}]})
+        yield "data: [DONE]"
+
+    return chat_api_call
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("arguments", "cut_off"),
+    [('{"path": "a.txt", "content": "half a fi', True), ('{"path": "a.txt"}', False)],
+    ids=["cut-off", "complete"],
+)
+async def test_a_tool_call_cut_off_at_max_tokens_stops_instead_of_running_empty(
+    arguments, cut_off
+):
+    """PR #4319 review (Important 1): a stream that stopped on Max tokens
+    partway through a tool call's arguments counted as a reply, so the call
+    went out with invalid JSON and ran with ``{}`` arguments. It now stops,
+    once, naming the tool and Max tokens; a call whose arguments are complete
+    still runs (negative control)."""
+    from tldw_chatbook.Agents.model_retry import is_transient_model_error
+    from tldw_chatbook.Chat.provider_failures import describe_stream_failure
+
+    calls = []
+    gateway = ConsoleProviderGateway(
+        config_provider=lambda: {"api_settings": {"groq": {"api_key": "sk-test"}}},
+        chat_api_call_fn=_length_stopped_fs_write(calls, arguments),
+    )
+    resolution = await gateway.resolve_for_send(
+        ConsoleProviderSelection(
+            provider="groq", explicit_model="llama3-groq", streaming=True
+        )
+    )
+
+    if not cut_off:
+        items = await _collect(gateway, resolution, tools=TOOLS)
+        assert items[-1].tool_calls[0]["function"] == {
+            "name": "fs_write",
+            "arguments": arguments,
+        }
+        return
+    with pytest.raises(ChatProviderError) as stopped:
+        await _collect(gateway, resolution, tools=TOOLS)
+    error = stopped.value
+    assert error.status_code == 400
+    assert not is_transient_model_error(error)
+    assert error.console_copy == CUT_OFF_TOOL_CALL_COPY
+    assert describe_stream_failure(error) == CUT_OFF_TOOL_CALL_COPY
+    assert calls == [1]  # not re-sent without streaming either
 
 
 @pytest.mark.asyncio

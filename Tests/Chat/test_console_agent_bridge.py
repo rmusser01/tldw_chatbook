@@ -3004,9 +3004,9 @@ def test_an_oversized_tool_call_stops_the_agent_run_without_a_retry(
     # The gateway's finished sentence is shown alone, as its others are.
     assert ConsoleChatController._agent_failure_visible_copy(outcome) == (
         "Tool call stopped: it was too large. Its arguments "
-        "passed 1 MB, more than any tool accepts, which usually means the "
-        "server is ignoring Max tokens. Lower Max tokens or ask for a smaller "
-        "change."
+        "passed 1 MB, far larger than any real tool call, which usually means "
+        "the server is ignoring Max tokens. Lower Max tokens or ask for a "
+        "smaller change."
     )
 
 
