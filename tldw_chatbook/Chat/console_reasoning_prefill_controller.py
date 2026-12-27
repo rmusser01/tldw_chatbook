@@ -140,6 +140,25 @@ async def prepare_reasoning_prefill_admission(
         raise PrefillUnsupportedError("Native reasoning prefill destination changed.")
 
 
+def _validate_reasoning_prefill_status(status: Any, *, active: bool) -> None:
+    """Enforce fail-closed persistence/metadata invariants for prefill admission."""
+    from .reasoning_prefill import PrefillUnsupportedError
+
+    # A pending or rejected clear/disable can hide a still-enabled durable pin.
+    if status.save_status == "pending":
+        raise PrefillUnsupportedError("Wait for the reasoning prefill save to finish.")
+    if status.save_status == "failed":
+        raise PrefillUnsupportedError(
+            "Open /reasoning-prefill and choose Refresh / review before sending."
+        )
+    if status.metadata_status in {"invalid", "unknown", "unavailable"} or (
+        active and status.metadata_status == "unsupported"
+    ):
+        raise PrefillUnsupportedError(
+            "Reasoning prefill settings require recovery before sending."
+        )
+
+
 async def capture_manual_reasoning_prefill(
     self: ConsoleChatController,
     session_id: str,
@@ -149,22 +168,47 @@ async def capture_manual_reasoning_prefill(
     configuration: ConsoleTurnConfigurationSnapshot | None,
     preserve_composer: bool,
     one_shot_snapshot: tuple[str | None, int | None],
-) -> ConsoleTurnCustodyRequest | ConsoleSubmitResult:
+) -> ConsoleTurnCustodyRequest | ConsoleSubmitResult | None:
     """Reserve a manual send's seed against its original configuration and prefix."""
     from .console_chat_controller import ConsoleSubmitResult
     from .console_turn_context import ConsoleTurnCustodyRequest
     from .reasoning_prefill import PrefillUnsupportedError, PrefillValidationError
+    from .reasoning_prefill_persistence import PrefillUnavailableError
 
-    if configuration is None:
-        configuration = self.resolve_turn_configuration_snapshot(session_id)
-        one_shot_snapshot = (
-            (None, None)
-            if preserve_composer
-            else self.store.session_one_shot_prefill_snapshot(session_id)
-        )
+    use_next = not preserve_composer
     try:
+        if configuration is None:
+            # Refresh and check active/status state before resolving the full
+            # turn configuration snapshot so turns without an active reasoning
+            # prefill do not capture prompt-transform inputs twice (TASK-34435).
+            try:
+                await self.store.refresh_reasoning_prefill_for_admission(
+                    session_id, creator=self, reads=self._preparation_reads
+                )
+            except PrefillUnavailableError as exc:
+                raise PrefillUnsupportedError(str(exc)) from None
+            state = self.store.reasoning_prefill_state(session_id)
+            status = self.store.reasoning_prefill_pin_status(session_id)
+            inspection = state.inspect()
+            active = bool(
+                (
+                    use_next
+                    and inspection["next_enabled"]
+                    and not inspection["next_leased"]
+                )
+                or inspection["pinned_enabled"]
+            )
+            _validate_reasoning_prefill_status(status, active=active)
+            if not active:
+                return prior_request
+            configuration = self.resolve_turn_configuration_snapshot(session_id)
+            one_shot_snapshot = (
+                (None, None)
+                if preserve_composer
+                else self.store.session_one_shot_prefill_snapshot(session_id)
+            )
         await self.prepare_reasoning_prefill_admission(
-            session_id, configuration, use_next=not preserve_composer
+            session_id, configuration, use_next=use_next
         )
         return self.capture_reasoning_prefill_request(
             ConsoleTurnCustodyRequest(
@@ -177,7 +221,7 @@ async def capture_manual_reasoning_prefill(
                 one_shot_prefill=one_shot_snapshot[0],
                 one_shot_prefill_revision=one_shot_snapshot[1],
             ),
-            use_next=not preserve_composer,
+            use_next=use_next,
         )
     except (PrefillUnsupportedError, PrefillValidationError) as exc:
         return ConsoleSubmitResult(False, False, str(exc), session_id=session_id)
@@ -209,7 +253,7 @@ async def replacement_prefill(
         )
         yield request
         return
-    if request.reasoning_prefill is None:
+    if request is None or request.reasoning_prefill is None:
         yield context
         return
     state = self.store.reasoning_prefill_state(session_id)
@@ -344,19 +388,7 @@ def capture_reasoning_prefill_request(
         (use_next and inspection["next_enabled"] and not inspection["next_leased"])
         or inspection["pinned_enabled"]
     )
-    # A pending or rejected clear/disable can hide a still-enabled durable pin.
-    if status.save_status == "pending":
-        raise PrefillUnsupportedError("Wait for the reasoning prefill save to finish.")
-    if status.save_status == "failed":
-        raise PrefillUnsupportedError(
-            "Open /reasoning-prefill and choose Refresh / review before sending."
-        )
-    if status.metadata_status in {"invalid", "unknown", "unavailable"} or (
-        active and status.metadata_status == "unsupported"
-    ):
-        raise PrefillUnsupportedError(
-            "Reasoning prefill settings require recovery before sending."
-        )
+    _validate_reasoning_prefill_status(status, active=active)
     if not active:
         return request
     target = self._reasoning_prefill_target(request.configuration)
