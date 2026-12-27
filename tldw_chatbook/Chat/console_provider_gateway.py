@@ -727,7 +727,7 @@ class ConsoleProviderStreamSignals:
         repr=False,
     )
     # Whether the latest finished reply was cut off at the token limit.
-    token_limit_reached: bool = field(default=False, init=False)
+    token_limit_reached: bool = field(default=False, init=False, repr=False)
     provider_work_callback: (
         Callable[[asyncio.Future[Any], Callable[[], Any]], bool] | None
     ) = field(default=None, repr=False, kw_only=True)
