@@ -1428,19 +1428,29 @@ async def test_a_second_press_on_load_more_does_not_close_a_pane(monkeypatch) ->
 
     monkeypatch.setattr(LibraryScreen, "_persist_library_reader_preference", save)
     monkeypatch.setattr(library_screen_module, "LIBRARY_NOTES_TREE_PAGE_SIZE", 1)
-    host, _hold, _release = _fake_notes_library(notes=notes)
+    host, hold, loaded = _fake_notes_library(held=True, notes=notes)
     async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
         screen = await _on_the_notes_list(host, pilot, LOAD_MORE)
         canvas = screen.query_one("#library-notes-canvas")
-        for number, second in enumerate(("enter", "space"), 2):
+        hold["on"] = True
+        # During the repaint, and right after it while the rows still load.
+        for number, (second, during) in enumerate(
+            (("enter", True), ("space", True), ("enter", False)), 2
+        ):
             row = f"library-notes-tree-note-{number}"
             screen.set_focus(screen.query_one(f"#{LOAD_MORE}"))
             await pilot.pause()
+            loaded.clear()
             reached, release = _hold_the_next_repaint(canvas, monkeypatch, "mounted")
             await _send_input(host, screen, "enter")
             await asyncio.wait_for(reached.wait(), WAIT)
+            if not during:
+                release.set()
+                while canvas.recompose_in_flight:
+                    await asyncio.sleep(0)
             await _send_input(host, screen, second)
             release.set()
+            loaded.set()
             await _wait(
                 pilot,
                 lambda: screen.query(f"#{row}") and notes_settled(screen),
@@ -1450,6 +1460,55 @@ async def test_a_second_press_on_load_more_does_not_close_a_pane(monkeypatch) ->
             assert not saved, second
             # Focus goes to the new row, and the second key does nothing there.
             assert _focus_is(screen, row) and screen._notes_state.view == "list"
+
+
+async def test_keys_right_after_leaving_a_note_go_on_from_its_row(
+    tmp_path, monkeypatch
+) -> None:
+    """TASK-49587, third review: after Escape, focus was parked on a pane's grip
+    until the list had been read again. Down did nothing there, and Enter closed
+    the pane and saved that. A folder opened meanwhile stays open."""
+    plain, seeded = _mounted(tmp_path)
+    host, saved = _Host(plain.app_instance, screen=LibraryScreen(plain.app_instance)), []
+
+    async def save(self, *preference, **_kwargs) -> None:
+        saved.append(preference)
+
+    monkeypatch.setattr(LibraryScreen, "_persist_library_reader_preference", save)
+    async with host.run_test(size=LIBRARY_TEST_SIZE) as pilot:
+        screen = await _notes_ready(host, pilot)
+        await _wait(
+            pilot, lambda: _note_rows(screen) and notes_settled(screen), "the notes"
+        )
+        first, second, *_ = [row.note_id for row in _note_rows(screen)]
+        journal, state = seeded.folder_ids["Journal"], screen._notes_state
+
+        def shows(note_id: str) -> bool:
+            return (
+                state.selected_note_id == note_id
+                and _laid_out(screen, "#library-note-body")
+                and notes_settled(screen)
+            )
+
+        _row_for(screen, first, None).press()
+        await _wait(pilot, lambda: shows(first), "the first note")
+        _folder_row(screen, journal).press()
+        await _wait(
+            pilot,
+            lambda: journal in state.tree_expanded_ids and notes_settled(screen),
+            "the folder to open",
+        )
+        screen.set_focus(screen.query_one("#library-note-body"))
+        await pilot.pause()
+        never = asyncio.Event().wait
+        monkeypatch.setattr(screen, "_list_local_source_snapshot", never)
+        for key in ("escape", "down", "enter"):
+            await _send_input(host, screen, key)
+        await _wait(
+            pilot, lambda: shows(second), lambda: f"the next note: {screen.focused!r}"
+        )
+        assert not saved
+        assert journal in state.tree_expanded_ids
 
 
 @pytest.mark.parametrize("dies", ["library-notes-new", "library-notes-canvas"])
@@ -1773,6 +1832,41 @@ async def test_the_identity_a_notes_repaint_restores(
 
 
 @pytest.mark.parametrize(
+    ("page", "pane", "waits_for"),
+    [
+        ("still", "still", "list"),
+        ("due", "still", "page"),
+        ("still", "due", "pane"),
+        ("still", "in flight", "pane"),  # it has just mounted that page
+        ("going", "in flight", "pane"),
+        (None, "still", "pane"),
+    ],
+)
+async def test_a_notes_restore_waits_for_the_canvas_that_repaints(
+    page, pane, waits_for
+) -> None:
+    """TASK-49587: ``repainting_notes_canvas``, for a page the work pane may hold."""
+    from tldw_chatbook.Widgets.Library.library_canvas_sync import (
+        repainting_notes_canvas,
+    )
+
+    def canvas(state, pages=()):
+        return SimpleNamespace(
+            _recompose_required=state == "due",
+            recompose_in_flight=state == "in flight",
+            _pruning=state == "going",
+            query=lambda _selector: pages,
+        )
+
+    canvases = {"list": canvas("due"), "page": canvas(page)}
+    canvases["pane"] = canvas(pane, [canvases["page"]] if page else [])
+    assert (
+        repainting_notes_canvas(canvases["pane"], canvases["list"])
+        is canvases[waits_for]
+    )
+
+
+@pytest.mark.parametrize(
     ("happens", "sent"),
     [
         ("nothing", ["down", "enter"]),
@@ -1843,8 +1937,9 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
         assert waiting.hold(events.Key(key, key if len(key) == 1 else None))
     await work()
     assert not got
+    waiting.drop(None)  # a click that hits no control
     if happens == "a click":
-        waiting.drop()
+        waiting.drop(control("undo"))
     elif happens == "a dialog":
         screen.is_active = False
     elif happens == "focus goes elsewhere":
@@ -1871,7 +1966,7 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
     assert not waiting.hold(key)
     # A click drops it while it is on its way. It can come up to the app all the
     # same, and must not start to wait there.
-    waiting.drop()
+    waiting.drop(control("undo"))
     canvas._recompose_required, screen.focused = True, control("a neighbour")
     key._set_forwarded()
     assert not waiting.hold(key)

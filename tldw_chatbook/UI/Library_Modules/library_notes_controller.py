@@ -579,7 +579,7 @@ from ...Widgets.Library import (
     LibraryNotesCanvas,
     LibraryRail,
 )
-from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback
+from ...Widgets.Library.library_canvas_sync import PostRecomposeCallback, repaints
 from ...Widgets.Library.library_file_notes_events import (
     FileNotesEditableOpened,
     FileNotesIdentityCleared,
@@ -2290,7 +2290,8 @@ class LibraryNotesController:
             "import-destination": "#note-import-destination",
             "import-check": "#note-import-check",
             "import-execute": "#note-import-import",
-            "import-cancel": "#note-import-cancel, #note-import-check",  # a cancelled check
+            # What the check that is over or cancelled was started with.
+            "import-cancel": "#note-import-cancel, #note-import-check, .note-import-checked-again",
             "import-retry": "#note-import-retry",
             "import-back": "#library-notes-import-back",
             "create-template:blank": "#library-notes-create-blank",
@@ -2378,7 +2379,7 @@ class LibraryNotesController:
                 target = self.query_one(selector, Widget)
             except (NoMatches, QueryError):
                 return None
-            return None if identity.region == "import" and target.disabled else target
+            return None if identity.region == "import" and target not in self.focus_chain else target
 
         if role.startswith("library-row:"):
             row_id = role.removeprefix("library-row:")
@@ -2531,7 +2532,7 @@ class LibraryNotesController:
             return self._library_notes_role_target(
                 dataclasses.replace(identity, semantic_role="lasting-roots-back")
             )
-        if region == "import":
+        if region == "import" and not any(map(repaints, self.query("#library-note-import-canvas"))):
             phase = self._library_note_import_controller.snapshot.phase
             role = {
                 NoteImportPhase.SELECT: "import-add-source",
@@ -8455,9 +8456,8 @@ class LibraryNotesController:
         note_id = getattr(button, "note_id", "")
         if not note_id:
             return
-        if note_id == getattr(self, "_trash_purge_preview_pending", "") or (
-            LibraryNotesController._library_notes_purge_confirm_open(self)
-        ):
+        pending = getattr(self, "_trash_purge_preview_pending", "")
+        if note_id == pending or LibraryNotesController._library_notes_purge_confirm_open(self):
             return  # typed after Delete forever, so it was for that question
         receipt = LibraryNoteDeleteReceipt(
             note_id=note_id,
