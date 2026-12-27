@@ -613,6 +613,8 @@ async def test_an_edit_that_does_not_arrive_is_reported_and_leaving_still_works(
         name = region.query_one("#lab-name", Input)
         message = screen.query_one("#lab-message", Static)
         with held_changes(monkeypatch, region) as held:
+            name.focus()
+            await pilot.pause()
             name.value = "late"
             region.query_one("#lab-tags", Input).value = "late"
             await until(lambda: len(held) == 2, "a change was never posted", 10)
@@ -623,6 +625,7 @@ async def test_an_edit_that_does_not_arrive_is_reported_and_leaving_still_works(
                 "Run never said why it did not start",
                 10,
             )
+            assert "(Name, Tags)" in str(message.content)
             assert screen.coordinator.session.batch is None
             # Once the last autosave is reported, nothing else repaints the Lab.
             status = screen.query_one("#lab-status", Static)
@@ -647,6 +650,9 @@ async def test_an_edit_that_does_not_arrive_is_reported_and_leaving_still_works(
             assert not await screen.confirm_navigation()
             await until(lambda: not region.disabled, "the fields stayed locked", 10)
             assert name.value == "late"
+            # Told to edit the field once more, the user can type on at once.
+            await until(lambda: screen.focused is name, "the field lost the focus", 10)
+            assert name.selection.is_empty, "the next key would replace the text"
 
         # Only the tags arrive. Told about both, the user can leave without the
         # name, at once. No other action can.
@@ -671,6 +677,115 @@ async def test_an_edit_that_does_not_arrive_is_reported_and_leaving_still_works(
         for change in (late_name, *newer):
             await changes_applied(screen, 1, partial(region.post_message, change))
         assert b_draft(screen.coordinator.session)["record_fields"]["name"] == "later"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_every_action_stops_for_a_late_change_but_recovery_export(
+    request, monkeypatch, tmp_path
+):
+    """Each action waits for itself, so each could lose its wait unnoticed."""
+    from Tests.UI.test_chunking_lab_recovery_flow import wait_for_dialog
+    from tldw_chatbook.UI.Screens import chunking_lab_screen as module
+
+    monkeypatch.setattr(module, "EDIT_WAIT_TURNS", 5)
+    template, recovery = tmp_path / "template.json", tmp_path / "recovery.json"
+    async with mounted_lab() as (host, screen, pilot):
+        region = await show_configure(host, screen, pilot)
+        saving = asyncio.create_task(screen._save("B"))
+        dialog = await wait_for_dialog(host, pilot)
+        with held_changes(monkeypatch, region) as held:
+            region.query_one("#lab-name", Input).value = "unsent"
+            await until(lambda: held, "the change was never posted", 10)
+            actions = {
+                "accepted Save dialog": saving,
+                "Run B": screen.run_candidates(),
+                "Run both": screen.run_candidates(True),
+                "Pin": screen._pin(),
+                "Save": screen._save("B"),
+                "save_candidate": screen.save_candidate("B"),
+                "menu": screen._menu_action("undo-restore"),
+                "file": screen.file_operation(
+                    "export-template", {"path": str(template)}
+                ),
+            }
+            dialog.query_one("#dialog-accept", Button).press()
+            outcome = {}
+            for name, action in actions.items():
+                task = asyncio.ensure_future(action)
+                await asyncio.wait({task}, timeout=5)
+                if task.done():
+                    outcome[name] = type(task.exception()).__name__
+                else:
+                    outcome[name] = "went on"
+                    task.cancel()
+            assert outcome == dict.fromkeys(actions, "TimeoutError")
+            assert not template.exists()
+
+            # The way out when saving fails too: it says what the file lacks.
+            exporting = asyncio.create_task(screen._menu_action("export-recovery"))
+            dialog = await wait_for_dialog(host, pilot)
+            dialog.query_one("#dialog-path", Input).value = str(recovery)
+            dialog.query_one("#dialog-accept", Button).press()
+            await asyncio.wait_for(exporting, 10)
+            message = str(screen.query_one("#lab-message", Static).content)
+            assert "without your last change (Name)" in message
+            assert "unsent" not in recovery.read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_the_message_line_follows_a_late_change(request, monkeypatch):
+    """It says that the Lab waits, and stops asking for an edit that has arrived."""
+    from Tests.UI.test_chunking_lab_recovery_flow import wait_for_dialog
+    from tldw_chatbook.UI.Chunking_Lab_Modules.dialogs import LabDialog
+    from tldw_chatbook.UI.Screens import chunking_lab_screen as module
+
+    async with mounted_lab() as (host, screen, pilot):
+        region = await show_configure(host, screen, pilot)
+        name = region.query_one("#lab-name", Input)
+        message = screen.query_one("#lab-message", Static)
+        with held_changes(monkeypatch, region) as held:
+            name.value = "late"
+            await until(lambda: held, "the change was never posted", 10)
+            # Nothing seems to happen, so the user presses Save again.
+            saving = {asyncio.create_task(screen._save("B")) for _ in range(2)}
+            await until(
+                lambda: "Waiting for your last change" in str(message.content),
+                "the Lab never said that it waits",
+                10,
+            )
+        region.post_message(held[0])
+        dialog = await wait_for_dialog(host, pilot)
+        await asyncio.wait(saving, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+        assert [type(shown) for shown in host.screen_stack].count(LabDialog) == 1
+        assert str(message.content) == ""
+        dialog.dismiss(None)
+        await asyncio.wait_for(asyncio.gather(*saving), 10)
+
+        async def fail_behind_another_dialog(*_args, **_kwargs):
+            await host.push_screen(LabDialog("Another action", ""))
+            raise ValueError("the name is taken")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(screen, "save_candidate", fail_behind_another_dialog)
+            failing = asyncio.create_task(screen._save("B"))
+            dialog = await wait_for_dialog(host, pilot)
+            dialog.query_one("#dialog-accept", Button).press()
+            await asyncio.wait_for(failing, 10)
+        assert str(message.content) == "the name is taken"
+        await host.pop_screen()
+
+        monkeypatch.setattr(module, "EDIT_WAIT_TURNS", 5)
+        with held_changes(monkeypatch, region) as held:
+            name.value = "later"
+            await until(lambda: held, "the change was never posted", 10)
+            assert not await screen.confirm_navigation()
+            assert "(Name)" in str(message.content)
+        await changes_applied(screen, 1, partial(region.post_message, held[0]))
+        assert "has reached the draft now" in str(message.content)
+        # There is nothing left to warn about, so leaving works at once.
+        assert await screen.confirm_navigation()
 
 
 @pytest.mark.asyncio

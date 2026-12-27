@@ -48,7 +48,8 @@ async def wait_for_dialog(app, pilot):
     from tldw_chatbook.UI.Chunking_Lab_Modules.dialogs import LabDialog
 
     for _ in range(100):
-        if isinstance(app.screen, LabDialog):
+        # The dialog is the current screen before its buttons exist.
+        if isinstance(app.screen, LabDialog) and app.screen.query("#dialog-accept"):
             await pilot.pause()
             return app.screen
         await asyncio.sleep(0.01)
@@ -656,6 +657,7 @@ async def main():
     app = _build_test_app()
     # TASK-47511: after the build, as in lab_app.
     config.get_user_data_dir = lambda: Path(os.environ["LAB_CRASH_PROFILE"])
+    app._initial_screen_pushed = True  # As in lab_app: no Console underneath.
     async with app.run_test(size=(80,24)) as pilot:
         screen = ChunkingLabScreen(app)
         await app.push_screen(screen)
@@ -687,7 +689,8 @@ asyncio.run(main())
         stderr=subprocess.DEVNULL,
     )
     try:
-        for _ in range(600):
+        # At a load of 75 the child's imports alone take 20 s.
+        for _ in range(2400):
             if marker.exists() or process.poll() is not None:
                 break
             await asyncio.sleep(0.05)

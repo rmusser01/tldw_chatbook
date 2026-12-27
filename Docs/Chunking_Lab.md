@@ -100,7 +100,17 @@ The app owns one Lab coordinator per local application profile. The private loca
 checkpoint store is `get_user_data_dir() / "chunking_lab.sqlite3"`. Reopening
 restores samples, drafts (including invalid input), captured outputs and view state
 without automatically running. Navigation/quit drains edits, cancels work and
-checks the checkpoint before leaving. A profile switch closes the old owner first;
+checks the checkpoint before leaving.
+
+Run, Pin, Save, Files / Recovery and leaving first wait for your last change to
+reach the draft. That normally takes a few milliseconds. After about 0.3 seconds the
+message line says that the Lab is waiting; after about 3 seconds it names the fields
+whose change is still missing, and nothing is done. The Lab then stays open: edit that
+field once more to keep the change, or leave again to go without it. A leave within a
+second of that message is refused too, so that you can read it. Export recovery does
+not stop: it writes the file without the change and says so.
+
+A profile switch closes the old owner first;
 failure retains that owner's retry/export authority instead of mixing profiles.
 
 Autosave coalesces ordinary edits after 300 ms, with a 1-second maximum wait before

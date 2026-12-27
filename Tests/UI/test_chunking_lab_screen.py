@@ -255,12 +255,12 @@ async def test_template_export_retains_tags_and_recovery_transfer(lab_app, tmp_p
         await screen.file_operation(
             "export-recovery", {"path": recovery, "overwrite": False}
         )
-        clearing = asyncio.create_task(screen._menu_action("clear"))
-        await pilot.pause()
-        assert await pilot.click("#dialog-accept")
-        await clearing
         from Tests.UI.test_chunking_lab_recovery_flow import wait_for_dialog
 
+        clearing = asyncio.create_task(screen._menu_action("clear"))
+        await wait_for_dialog(lab_app, pilot)
+        assert await pilot.click("#dialog-accept")
+        await clearing
         restoring = asyncio.create_task(
             screen.file_operation("restore", {"path": recovery})
         )
