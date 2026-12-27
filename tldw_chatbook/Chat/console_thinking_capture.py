@@ -13,6 +13,7 @@ from tldw_chatbook.Chat.console_provider_gateway import (
     ProviderStreamItem,
     ProviderThinkingCaptureError,
     ProviderThinkingDelta,
+    ProviderToolCallProgress,
     ProviderToolCalls,
 )
 from tldw_chatbook.Provider_Contract.thinking_blocks import (
@@ -165,6 +166,8 @@ class ThinkingCapture:
             return self.observe_proprietary_evidence(item)
         if isinstance(item, ProviderToolCalls):
             return self.observe_tool()
+        if isinstance(item, ProviderToolCallProgress):  # activity (PR #4319 review)
+            return ThinkingCaptureUpdate()
         if type(item) is str:
             return self.observe_answer(item)
         raise TypeError("Unsupported provider stream item.")

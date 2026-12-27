@@ -38,11 +38,14 @@ class ProviderToolCallProgress:
     per ``_TOOL_CALL_PROGRESS_INTERVAL_SECONDS`` while the arguments grow, so
     the content-stall watchdog counts a long tool call as activity. It is
     never text and never traced; the merged call is still the final
-    ``ProviderToolCalls`` item.
+    ``ProviderToolCalls`` item. ``argument_bytes`` is the named call's own
+    arguments so far and ``stream_bytes`` every call's in this stream, for
+    the live output estimate (PR #4319 review).
     """
 
     name: str
     argument_bytes: int
+    stream_bytes: int
 
 
 _PRESERVED_FRAGMENT_EXTRAS = frozenset(
@@ -82,7 +85,9 @@ class _ToolCallAccumulator:
             return None
         self._progress_seen, self._progress_at = seen, now
         return ProviderToolCallProgress(
-            self._by_index[self._last_index]["function"]["name"], seen[1]
+            self._by_index[self._last_index]["function"]["name"],
+            self._argument_bytes[self._last_index],
+            seen[1],
         )
 
     def feed_payload(self, payload: Any, *, native: bool = False) -> None:

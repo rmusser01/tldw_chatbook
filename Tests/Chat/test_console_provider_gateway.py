@@ -7844,6 +7844,33 @@ def test_tool_call_accumulator_reports_progress_once_per_interval():
     assert accumulator.poll_progress() is None
 
 
+def test_tool_call_progress_sizes_the_named_call_and_totals_the_stream(monkeypatch):
+    """PR #4319 review (Minor 3): ``argument_bytes`` was the stream's total
+    while ``name`` was the last call's, so a small call after a large write
+    read "Writing fs_read… · 2.9 KB". The size is the named call's own; the
+    stream total is carried beside it for the output estimate."""
+    from tldw_chatbook.Chat import console_tool_call_stream as stream_module
+    from tldw_chatbook.Chat.console_provider_gateway import _ToolCallAccumulator
+
+    monkeypatch.setattr(stream_module, "_TOOL_CALL_PROGRESS_INTERVAL_SECONDS", 0)
+    accumulator = _ToolCallAccumulator()
+    accumulator.feed_payload(
+        _delta_fragment(0, call_id="w1", name="fs_write", arguments="x" * 3000)
+    )
+    first = accumulator.poll_progress()
+    accumulator.feed_payload(
+        _delta_fragment(1, call_id="r1", name="fs_read", arguments='{"p": 1}')
+    )
+    second = accumulator.poll_progress()
+
+    assert (first.name, first.argument_bytes, first.stream_bytes) == (
+        "fs_write", 3000, 3000
+    )
+    assert (second.name, second.argument_bytes, second.stream_bytes) == (
+        "fs_read", 8, 3008
+    )
+
+
 def test_a_long_tool_call_accumulates_in_linear_time():
     """TASK-47845 review: ``arguments += fragment`` copied the whole string on
     every delta, about 24 s of CPU for a 4 MB call in 10-byte deltas. The

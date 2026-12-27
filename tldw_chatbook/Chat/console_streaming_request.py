@@ -784,6 +784,7 @@ def chat_call_impl(
                             bridge.time.monotonic(),
                             text=chunk.name,
                             tool_call_bytes=chunk.argument_bytes,
+                            tool_stream_bytes=chunk.stream_bytes,
                         )
                     )
                 if stream_cut():

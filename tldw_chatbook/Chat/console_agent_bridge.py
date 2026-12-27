@@ -2528,7 +2528,8 @@ class AgentLiveUsageEvent:
         provider_output_tokens: Cumulative output count for ``provider_usage``
             events, otherwise ``None``; only nonnegative integers are accepted.
             ``tool_call`` events carry the tool name in ``text`` instead.
-        tool_call_bytes: Cumulative argument bytes for ``tool_call`` events.
+        tool_call_bytes: The named call's argument bytes for ``tool_call``.
+        tool_stream_bytes: Every call's argument bytes in that stream so far.
     """
 
     kind: Literal["started", "text", "provider_usage", "tool_call", "finished"]
@@ -2539,6 +2540,7 @@ class AgentLiveUsageEvent:
     text: str = ""
     provider_output_tokens: int | None = None
     tool_call_bytes: int | None = None
+    tool_stream_bytes: int | None = None
 
 
 @dataclass(slots=True)
@@ -2551,6 +2553,7 @@ class _LiveTurnUsageAccumulator:
     published: AgentLiveTurnUsage | None = None
     tool_name: str = ""
     tool_call_bytes: int | None = None
+    tool_stream_bytes: int = 0
 
 
 @dataclass
@@ -8316,11 +8319,12 @@ class ConsoleAgentBridge:
                 size = event.tool_call_bytes
                 if type(size) is not int or size < 0:
                     return
-                # The arguments are streamed output too: count their growth.
-                current.received_utf8_bytes += max(
-                    0, size - (current.tool_call_bytes or 0)
-                )
+                total = event.tool_stream_bytes
+                total = total if type(total) is int and total >= size else size
+                # Every call's arguments are streamed output: count their growth.
+                current.received_utf8_bytes += max(0, total - current.tool_stream_bytes)
                 current.tool_name, current.tool_call_bytes = event.text, size
+                current.tool_stream_bytes = total
             elif event.kind == "provider_usage":
                 value = event.provider_output_tokens
                 if type(value) is int and value >= 0:

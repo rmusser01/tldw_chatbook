@@ -11331,6 +11331,28 @@ def test_live_usage_tool_call_progress_publishes_the_tool_and_its_growth():
     )
 
 
+def test_live_usage_shows_each_calls_own_size_and_counts_the_streams_growth():
+    """PR #4319 review (Minor 3): the status names one call, so its size is
+    that call's; the output estimate still counts every argument byte."""
+    bridge = _make_bridge()
+    bridge._live_usage_owners["run"] = ("conv", "primary", "turn")
+    bridge._live_primary_keys["conv"] = "turn"
+    observe = functools.partial(bridge._observe_live_usage, conversation_id="conv")
+    event = console_agent_bridge.AgentLiveUsageEvent
+    observe(event("started", "run", "primary", 1, 10.0))
+    observe(event(
+        "tool_call", "run", "primary", 1, 11.0,
+        text="fs_write", tool_call_bytes=4000, tool_stream_bytes=4000,
+    ))
+    observe(event(
+        "tool_call", "run", "primary", 1, 12.0,
+        text="fs_read", tool_call_bytes=8, tool_stream_bytes=4008,
+    ))
+    usage = bridge._live_usage_snapshot("run")
+    assert (usage.tool_name, usage.tool_call_bytes) == ("fs_read", 8)
+    assert usage.output_tokens == 1002  # 4,008 bytes / 4
+
+
 def _progress_adapter_run(gateway, monkeypatch):
     """One primary chat_call against ``gateway`` under a 0.1 s stall window."""
     monkeypatch.setattr(console_agent_bridge, "_stall_timeout_seconds", lambda: 0.1)
@@ -11384,7 +11406,7 @@ def test_streamed_tool_call_progress_keeps_the_turn_alive_past_the_stall_window(
         async def stream_chat(self, *_args, **_kwargs):
             for step in range(1, 21):
                 await asyncio.sleep(0.05)
-                yield ProviderToolCallProgress("fs_write", step * 1024)
+                yield ProviderToolCallProgress("fs_write", step * 1024, step * 1024 + 8)
             yield ProviderToolCalls((call,))
 
     response, events, content = _progress_adapter_run(ProgressGateway(), monkeypatch)
@@ -11394,6 +11416,9 @@ def test_streamed_tool_call_progress_keeps_the_turn_alive_past_the_stall_window(
     progress = [event for event in events if event.kind == "tool_call"]
     assert [event.tool_call_bytes for event in progress] == [
         step * 1024 for step in range(1, 21)
+    ]
+    assert [event.tool_stream_bytes for event in progress] == [
+        step * 1024 + 8 for step in range(1, 21)
     ]
     assert {event.text for event in progress} == {"fs_write"}
 
@@ -11406,9 +11431,9 @@ def test_a_tool_call_that_stops_streaming_still_ends_as_a_stall(monkeypatch):
 
     class SilentGateway(ConsoleProviderGateway):
         async def stream_chat(self, *_args, **_kwargs):
-            yield ProviderToolCallProgress("fs_write", 1024)
+            yield ProviderToolCallProgress("fs_write", 1024, 1024)
             await asyncio.sleep(5)
-            yield ProviderToolCallProgress("fs_write", 2048)
+            yield ProviderToolCallProgress("fs_write", 2048, 2048)
 
     with pytest.raises(StreamStallError):
         _progress_adapter_run(SilentGateway(), monkeypatch)
