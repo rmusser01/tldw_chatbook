@@ -26,7 +26,10 @@ from Tests.Chat.test_console_trace_first_send_atomicity import (
     _force_capture_on,
     _restored_store,
 )
+from Tests.Chat.test_reasoning_prefill_lifecycle import supported as prefill_supported
+from tldw_chatbook.Chat.console_chat_controller import ConsoleSubmitResult
 from tldw_chatbook.Chat.console_chat_models import (
+    ConsoleRunState,
     ConsoleRunStatus,
     ConsoleSubmissionOrigin,
 )
@@ -34,6 +37,7 @@ from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_prompt_queue import QueueMutationStatus
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Chat.console_trace_provenance import TraceProvenancePersistenceError
+from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -263,6 +267,35 @@ def _refuse_the_close_once(turn: _Turn, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(repository, "settle_with_assistant", refuse_once)
 
 
+def _script_replies(turn: _Turn, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Answer from here on without a provider, as ``_console`` does.
+
+    The agent setup's own provider cannot answer a captured send.
+    """
+    controller, store = turn.controller, turn.store
+
+    async def reply(**kwargs: Any) -> ConsoleSubmitResult:
+        await kwargs["before_provider_dispatch"]()
+        store.append_stream_chunk(kwargs["assistant_message_id"], "reply")
+        store.mark_message_complete(kwargs["assistant_message_id"])
+        controller._set_run_state(
+            ConsoleRunState(ConsoleRunStatus.COMPLETED), session_id=turn.session_id
+        )
+        return ConsoleSubmitResult(
+            True, True, terminal_status=ConsoleRunStatus.COMPLETED
+        )
+
+    monkeypatch.setattr(controller, "_stream_assistant_response", reply)
+
+
+async def _assert_the_chat_goes_on(turn: _Turn) -> None:
+    """The queue holds no claim on the ended turn, and the next message is answered."""
+    controller, session_id = turn.controller, turn.session_id
+    assert controller.prompt_queue_registry.snapshot(session_id).claimed_count == 0
+    following = await controller.run_prompt_chain("next", session_id=session_id)
+    assert following.terminal_status is ConsoleRunStatus.COMPLETED, following
+
+
 async def _finish(turn: _Turn) -> None:
     await turn.controller.shutdown()
     if turn.owned_runs is not None:
@@ -399,48 +432,20 @@ async def test_an_agent_start_that_gets_no_owner_leaves_nothing_behind(
         await _finish(turn)
 
 
-@pytest.mark.parametrize(
-    ("origin", "stopped", "refused"),
-    [
-        ("queued", False, "closing"),
-        ("agent", False, "closing"),
-        ("queued", True, "closing"),
-        ("agent", True, "closing"),
-        ("queued", True, "publishing"),
-        ("agent", True, "publishing"),
-    ],
-)
+@pytest.mark.parametrize("stopped", [False, True], ids=["failed", "stopped"])
+@pytest.mark.parametrize("origin", ["queued", "agent"])
 async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    origin: str,
-    stopped: bool,
-    refused: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, stopped: bool
 ) -> None:
     """Retry must work, and its message must open the turn it could not close."""
     turn = await _turn(tmp_path, monkeypatch, origin)
     turn.trace_fails = True
     controller, store, session_id = turn.controller, turn.store, turn.session_id
+    _script_replies(turn, monkeypatch)
     if stopped:
         store.switch_session(session_id)
         turn.on_trace_write = _stop_button(turn)
-    if refused == "closing":
-        _refuse_the_close_once(turn, monkeypatch)
-    else:
-        press_stop, publish = turn.on_trace_write, store.publish_durable_turn_owners
-        refusals: list[str] = []
-
-        def stop_then_refuse() -> None:
-            press_stop()
-            refusals.append("database is locked")
-
-        def refuse_once(*args: Any, **kwargs: Any) -> Any:
-            if refusals:
-                raise RuntimeError(refusals.pop())
-            return publish(*args, **kwargs)
-
-        turn.on_trace_write = stop_then_refuse
-        monkeypatch.setattr(store, "publish_durable_turn_owners", refuse_once)
+    _refuse_the_close_once(turn, monkeypatch)
     try:
         await turn.send()
         assert store.dispatch_recovery_for_presentation(session_id) is not None
@@ -449,7 +454,7 @@ async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn
         retried = await controller.retry_dispatch_recovery(session_id)
 
         assert retried.accepted is True, retried.visible_copy
-        assert retried.terminal_status is ConsoleRunStatus.COMPLETED
+        assert retried.terminal_status is ConsoleRunStatus.COMPLETED, retried
         assert store.dispatch_recovery_for_presentation(session_id) is None
         # The scripted provider skips the finish that writes a reply's record.
         store.record_trajectory_timing(
@@ -464,8 +469,90 @@ async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn
             ("assistant", asked),
             ("user", asked),
         ]
-        following = await controller.run_prompt_chain("next", session_id=session_id)
-        assert following.accepted is True, following.visible_copy
+        await _assert_the_chat_goes_on(turn)
+    finally:
+        await _finish(turn)
+
+
+@pytest.mark.parametrize("origin", ["queued", "agent"])
+async def test_a_stopped_turn_that_cannot_be_shown_does_not_lock_its_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    """Its queue must let go of it, whether it is closed or left to its card."""
+    turn = await _turn(tmp_path, monkeypatch, origin)
+    turn.trace_fails = True
+    controller, store, session_id = turn.controller, turn.store, turn.session_id
+    _script_replies(turn, monkeypatch)
+    store.switch_session(session_id)
+    press_stop, publish = _stop_button(turn), store.publish_durable_turn_owners
+    refusals: list[str] = []
+
+    def stop_then_refuse() -> None:
+        press_stop()
+        refusals.append("database is locked")
+
+    def refuse_once(*args: Any, **kwargs: Any) -> Any:
+        if refusals:
+            raise RuntimeError(refusals.pop())
+        return publish(*args, **kwargs)
+
+    turn.on_trace_write = stop_then_refuse
+    monkeypatch.setattr(store, "publish_durable_turn_owners", refuse_once)
+    try:
+        await turn.send()
+        assert turn.locked == [] and refusals == []
+        if store.dispatch_recovery_for_presentation(session_id) is not None:
+            discarded = await controller.discard_dispatch_recovery(session_id)
+            assert discarded.accepted is True, discarded.visible_copy
+
+        assert turn.saved()[0] == []
+        await _assert_the_chat_goes_on(turn)
+    finally:
+        await _finish(turn)
+
+
+@pytest.mark.parametrize(
+    ("origin", "trace_fails"), [("manual", False), ("manual", True), ("queued", True)]
+)
+async def test_a_stopped_turn_gives_back_the_prefill_it_never_sent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, trace_fails: bool
+) -> None:
+    turn = await _turn(tmp_path, monkeypatch, origin)
+    turn.trace_fails = trace_fails
+    controller, store, session_id = turn.controller, turn.store, turn.session_id
+    store.switch_session(session_id)
+    monkeypatch.setattr(
+        controller.provider_gateway,
+        "resolve_reasoning_prefill",
+        prefill_supported,
+        raising=False,
+    )
+    prefill = store.reasoning_prefill_state(session_id)
+    append, press_stop = controller.prompt_history.append, _stop_button(turn)
+    leased: list[bool] = []
+
+    async def set_before_the_follow_up(text: str) -> None:
+        prefill.set_next(PrefillValue(text="Once"))
+        await append(text)
+
+    def stop() -> None:
+        leased.append(prefill.inspect()["next_leased"])
+        press_stop()
+
+    if origin == "manual":
+        prefill.set_next(PrefillValue(text="Once"))
+    else:
+        monkeypatch.setattr(
+            controller.prompt_history, "append", set_before_the_follow_up
+        )
+    turn.on_trace_write = stop
+    try:
+        result = await turn.send()
+
+        assert leased == [True], result
+        assert turn.saved() == ([], ("stopped", "Response stopped."))
+        assert prefill.inspect()["next_leased"] is False
+        assert prefill.inspect()["next_enabled"] is True
     finally:
         await _finish(turn)
 
@@ -669,7 +756,7 @@ async def test_an_ended_turn_whose_trace_record_then_fails_shows_no_card(
         await _finish(turn)
 
 
-@pytest.mark.parametrize(("origin", "write"), _WRITES)
+@pytest.mark.parametrize(("origin", "write"), [*_WRITES, ("manual", "closing")])
 async def test_a_store_that_replaced_the_turns_own_mid_write_is_left_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, write: str
 ) -> None:
@@ -688,8 +775,10 @@ async def test_a_store_that_replaced_the_turns_own_mid_write_is_left_alone(
         wait_here()
         return settle(*args, **kwargs)
 
+    stopped = (origin, write) == ("manual", "closing")  # Else its card is offered.
     if write == "closing":
-        turn.on_trace_write, turn.trace_fails = lambda: None, True
+        turn.on_trace_write = _stop_button(turn) if stopped else lambda: None
+        turn.trace_fails = True
         monkeypatch.setattr(store, "settle_accepted_durable_turn", held_settle)
     else:
         turn.on_trace_write = wait_here
@@ -713,7 +802,8 @@ async def test_a_store_that_replaced_the_turns_own_mid_write_is_left_alone(
         checkpoints, (state, _content) = turn.saved()
         offered = store.dispatch_recovery_for_presentation(session_id)
         if write == "closing":
-            assert (checkpoints, state, offered) == ([], "failed", None)
+            ended = "stopped" if stopped else "failed"
+            assert (checkpoints, state, offered) == ([], ended, None)
         else:
             assert (checkpoints, state) == (["accepted"], "accepted")
             assert offered is not None and offered.recovery_needed

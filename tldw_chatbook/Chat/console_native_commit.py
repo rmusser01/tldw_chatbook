@@ -738,9 +738,8 @@ def _forget_live_turn(
 ) -> None:
     """Drop an ended turn's live state; its owner must be released already.
 
-    A turn left to its recovery card is then built again by Retry response. Resuming
-    it instead would fail on every press: it has no trace request, and only a sent
-    message gets the card that can make one.
+    Retry response then builds a turn left to its recovery card again, instead of
+    resuming one that has no trace request.
     """
     preparation_id = continuation.preparation_id
     controller._settle_accepted_preparation(preparation_id)
@@ -750,6 +749,31 @@ def _forget_live_turn(
             controller._release_retired_prepared_evidence(current)
             store.retire_durable_acceptance(preparation_id, continuation.fingerprint)
     store.release_durable_postcommit_activity(preparation_id)
+
+
+def _end_before_dispatch(
+    controller: ConsoleChatController, owner: _OrdinaryNativeCommitOwner, session_id: str
+) -> tuple[str, Any, str, str]:
+    """Return a turn's end as (saved state, run status, reply text, visible copy)."""
+    from . import console_chat_controller as _source_controller
+
+    status = _source_controller.ConsoleRunStatus
+    if not owner.explicit_stop and not (
+        owner.caller_cancelled
+        and controller._accepted_cancellation_was_requested(session_id)
+    ):
+        content = "Accepted turn failed before provider dispatch."
+        return "failed", status.FAILED, content, content
+    # TASK-40312: a close reports what every other close path does; the saved
+    # reply keeps "Response stopped.".
+    closing = session_id in controller._session_close_generations
+    content = "Response stopped."
+    return (
+        "stopped",
+        status.STOPPED,
+        content,
+        _source_controller.SESSION_CLOSED_COPY if closing else content,
+    )
 
 
 async def close_turn_failed_before_publication(
@@ -765,7 +789,8 @@ async def close_turn_failed_before_publication(
 
     TASK-49401: the closing write runs off the event loop. ``owner`` stays
     registered until it ends, so Stop, close, quit and a cancelled caller wait
-    for this one outcome and none of them settles the turn a second time.
+    for this one outcome and none of them settles the turn a second time. One that
+    came before this call decides how the turn ends: as stopped, not failed.
 
     Args:
         controller: The controller that accepted the turn.
@@ -775,7 +800,7 @@ async def close_turn_failed_before_publication(
             preparation is still COMMITTING.
 
     Returns:
-        FAILED once the reply is saved as failed and its checkpoint is gone;
+        FAILED, or STOPPED, once the reply is saved so and its checkpoint is gone;
         BLOCKED when the turn is left to its recovery card.
 
     Raises:
@@ -791,7 +816,9 @@ async def close_turn_failed_before_publication(
     store, commit = owner.store, continuation.commit
     session_id = continuation.session_id
     preparation_id = continuation.preparation_id
-    content = "Accepted turn failed before provider dispatch."
+    terminal, status, content, visible_copy = _end_before_dispatch(
+        controller, owner, session_id
+    )
 
     def report(step: str, error: BaseException) -> None:
         logger.warning(
@@ -849,7 +876,7 @@ async def close_turn_failed_before_publication(
         store,
         preparation_id,
         fingerprint=continuation.fingerprint,
-        terminal_state="failed",
+        terminal_state=terminal,
         content=content,
         persistence=owner.persistence,
         database=owner.database,
@@ -864,17 +891,17 @@ async def close_turn_failed_before_publication(
         preparation_id,
         fingerprint=continuation.fingerprint,
         commit=commit,
-        terminal_state="failed",
+        terminal_state=terminal,
         content=content,
     )
     result = _source_controller.ConsoleSubmitResult(
         True,
         True,
-        content,
+        visible_copy,
         session_id=session_id,
         user_message_id=commit.user_message_id,
         assistant_message_id=commit.assistant_message_id,
-        terminal_status=_source_controller.ConsoleRunStatus.FAILED
+        terminal_status=status
         if settled
         else _source_controller.ConsoleRunStatus.BLOCKED,
         blocker=None
@@ -899,9 +926,7 @@ async def close_turn_failed_before_publication(
     controller._ordinary_outcome_assistant_ids[session_id] = commit.assistant_message_id
     if settled:
         controller._set_run_state(
-            _source_controller.ConsoleRunState(
-                _source_controller.ConsoleRunStatus.FAILED, content
-            ),
+            _source_controller.ConsoleRunState(status, visible_copy),
             session_id=session_id,
         )
     else:
@@ -919,22 +944,7 @@ async def _controller_settle_cancelled_native_commit(self, owner, continuation):
     from .console_native_commit import settle_accepted_durable_turn_owned
     commit = continuation.commit
     session_id = continuation.session_id
-    explicit = owner.explicit_stop or self._accepted_cancellation_was_requested(
-        session_id
-    )
-    terminal = "stopped" if explicit else "failed"
-    content = (
-        "Response stopped."
-        if explicit
-        else "Accepted turn failed before provider dispatch."
-    )
-    # TASK-40312: a close reports what every other close path does; the saved
-    # reply keeps "Response stopped.".
-    report = (
-        _source_controller.SESSION_CLOSED_COPY
-        if explicit and session_id in self._session_close_generations
-        else content
-    )
+    terminal, status, content, report = _end_before_dispatch(self, owner, session_id)
     completion = await settle_accepted_durable_turn_owned(
         owner.store,
         continuation.preparation_id,
@@ -954,6 +964,7 @@ async def _controller_settle_cancelled_native_commit(self, owner, continuation):
         content=content,
     )
     if not self._ordinary_native_commit_current(owner):
+        _drop_replaced_continuation(self, continuation.preparation_id)
         if not settled:
             return self._retain_original_native_commit_recovery(owner, commit)
         # The original terminal write completed. Do not resurrect its
@@ -965,9 +976,7 @@ async def _controller_settle_cancelled_native_commit(self, owner, continuation):
             session_id=session_id,
             user_message_id=commit.user_message_id,
             assistant_message_id=commit.assistant_message_id,
-            terminal_status=_source_controller.ConsoleRunStatus.STOPPED
-            if explicit
-            else _source_controller.ConsoleRunStatus.FAILED,
+            terminal_status=status,
             origin=continuation.origin,
             queue_entry_id=continuation.queue_entry_id,
             committed_context_epoch=continuation.committed_context_epoch,
@@ -1003,25 +1012,14 @@ async def _controller_settle_cancelled_native_commit(self, owner, continuation):
             provider_started=False,
         )
     self._set_run_state(
-        _source_controller.ConsoleRunState(
-            _source_controller.ConsoleRunStatus.STOPPED if explicit else _source_controller.ConsoleRunStatus.FAILED,
-            report,
-        ),
+        _source_controller.ConsoleRunState(status, report),
         session_id=session_id,
     )
+    native = continuation.turn_context.reasoning_prefill
+    if native is not None:  # Never sent, so the next message can still use it.
+        self.release_reasoning_prefill(session_id, native.submission_id)
     self._release_ordinary_native_commit(owner)
-    self._settle_accepted_preparation(continuation.preparation_id)
-    with owner.store.durable_preparation_lock:
-        current = self._durable_postcommit_continuations.get(
-            continuation.preparation_id
-        )
-        if current is continuation:
-            self._durable_postcommit_continuations.pop(continuation.preparation_id)
-            self._release_retired_prepared_evidence(continuation)
-            owner.store.retire_durable_acceptance(
-                continuation.preparation_id, continuation.fingerprint
-            )
-    owner.store.release_durable_postcommit_activity(continuation.preparation_id)
+    _forget_live_turn(self, owner.store, continuation)
     return _source_controller.ConsoleSubmitResult(
         True,
         False,
@@ -1029,9 +1027,7 @@ async def _controller_settle_cancelled_native_commit(self, owner, continuation):
         session_id=session_id,
         user_message_id=commit.user_message_id,
         assistant_message_id=commit.assistant_message_id,
-        terminal_status=_source_controller.ConsoleRunStatus.STOPPED
-        if explicit
-        else _source_controller.ConsoleRunStatus.FAILED,
+        terminal_status=status,
         origin=continuation.origin,
         queue_entry_id=continuation.queue_entry_id,
         committed_context_epoch=continuation.committed_context_epoch,
@@ -1519,9 +1515,13 @@ async def _controller_accept_durable_turn(
             )
             return result
         if trace_error is not None:
-            if native_owner.caller_cancelled:
+            if (
+                native_owner.caller_cancelled
+                and origin is _source_controller.ConsoleSubmissionOrigin.MANUAL
+            ):
                 # Stop, close or quit wins over the lost record (TASK-33621.59): the
                 # turn ends here like any other cancelled one, without a trace card.
+                # A queued or agent-started turn has none, so it is closed below.
                 record_send_stage("trace_provenance", "failed", error=trace_error)
                 # The lock that refused the record may still be held.
                 _claim_user_message_rows(native_owner.store, commit)
@@ -1535,19 +1535,6 @@ async def _controller_accept_durable_turn(
                         result.terminal_status
                         is _source_controller.ConsoleRunStatus.BLOCKED
                     )
-                    if not self._ordinary_native_commit_current(native_owner):
-                        _drop_replaced_continuation(self, preparation.preparation_id)
-                    elif (
-                        refused
-                        and origin is not _source_controller.ConsoleSubmissionOrigin.MANUAL
-                    ):
-                        self._release_ordinary_native_commit(native_owner)
-                        self._transition_preparation(
-                            preparation.preparation_id,
-                            _source_controller.ConsoleTurnPreparationState.COMMITTING,
-                            _source_controller.ConsoleTurnPreparationState.ACCEPTED,
-                        )
-                        _forget_live_turn(self, native_owner.store, continuation)
                     return result
                 finally:
                     await _save_user_message_rows(
