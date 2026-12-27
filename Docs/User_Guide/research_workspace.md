@@ -408,14 +408,42 @@ choices**. Either way you see the updated preview before you can confirm. If thi
 app version cannot read a saved Server output, Copy stops and says how many it
 would leave out.
 
+**Copy to Server and Share** opens Sharing after the Server finalizes the Copy.
+
+### Items you copied before
+
+Copy to Local finds the items an earlier Copy already brought into the workspace
+and asks what to do with each one:
+
+- **Keep destination** leaves the existing item as it is and copies nothing.
+- **Copy as new** makes another copy and leaves the existing item as it is.
+- **Reference existing** copies nothing and records that the existing artifact is
+  the copy. It works only while both have the same title and text.
+- **Replace destination** writes the Server version over the existing artifact.
+  Copy asks you to confirm this once more, and refuses if the artifact changed
+  after the preview or is also in another workspace.
+- **Omit** leaves the item out, and **Cancel Copy** blocks the whole Copy until
+  you choose something else.
+
+A note can only be kept, copied as new or omitted.
+
+Select **Keep all existing items** to keep every item you have not chosen for
+yet. Your other choices stay as they are. After single choices, select **Review
+Copy choices**. Either way you see the updated preview before you can confirm.
+
+If you deleted the earlier copy or removed it from the workspace, there is nothing
+to choose: the preview sets that item to **Copy as new**.
+
+### Finish a Copy that stopped
+
 A Copy that stopped part way stays under **Actions → Copy receipts**. Open it
 and select **Resume Copy** to finish the items that are left. Reviewing and
 confirming the same Copy again also retries the items that failed. Neither makes
-a second copy of an item that already reached the destination, and neither
-overwrites or waits for an item you have edited there. If another window is still
+a second copy of an item that already reached the destination, also when a newer
+Copy brought it there. Only an item you set to **Copy as new** is copied again.
+Neither overwrites or waits for an item you have edited there. If you deleted an
+item before its Copy was finished, Copy makes it again. If another window is still
 running the Copy, wait two minutes and resume it.
-
-**Copy to Server and Share** opens Sharing after the Server finalizes the Copy.
 
 ### Export and import a bundle
 
@@ -429,8 +457,8 @@ the workspace is larger.
 workspace. If the import pauses, open the same bundle again to finish it; the
 workspace already lists what was saved. Importing a bundle again never makes a
 second workspace. It adds missing entries to the existing one, keeps the name that
-workspace has, and leaves entries you changed or removed as they are. A message
-tells you when this happened.
+workspace has, and leaves entries you changed as they are. Notes and artifacts you
+removed stay removed. A message tells you how many entries were left alone.
 
 **Actions → Export BibTeX…** saves a `.bib` bibliography of the workspace's
 sources. Device-only sources are left out. Entries without an author or year are

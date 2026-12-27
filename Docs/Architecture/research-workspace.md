@@ -219,8 +219,10 @@ Local bundle import reviews the declared text entries before any writes.
 It restores notes and artifacts through Notes and Chatbooks and associates
 them with the imported workspace. Importing the same bundle again recovers
 the same workspace and entry records. It keeps entries edited since, relinks an
-artifact that an interrupted import left unlinked, and does not restore a note
-that was deleted or unlinked since. The bundle manifest names each artifact's
+artifact that an interrupted import left unlinked, and does not restore an entry
+that was deleted or unlinked since. A removed artifact leaves no trace of its own,
+so each linked one gets a row in `workspace_handoff_audit` (direction `import`,
+entry key, Chatbook ID in `summary`). The bundle manifest names each artifact's
 kind; an entry without one is read as a report. Export and import share one set of
 size limits, so export refuses what import could not read.
 
@@ -242,7 +244,9 @@ finds every previous destination of an item in the qualified receipts and
 refreshes the current version through its canonical owner. An item that an earlier
 transfer saved but never finished is taken over instead of created again, also when
 the user copies as new beside a finished copy. If it was edited since, it is a
-conflict like any other. Replacing an eligible Local
+conflict like any other. An item whose previous destinations are all gone is
+preset to copy as new; the manifest names the removed one, which keeps its hash
+apart from the finished transfer. Replacing an eligible Local
 artifact requires a second confirmation. The owner checks that version before
 writing. Copy currently has canonical transfer adapters for text artifacts in
 both directions and Server notes into Local Notes. The preview reports other
@@ -252,7 +256,11 @@ appears in Studio history and Workspace output search with its Copy provenance.
 
 WorkspaceDB records each item checkpoint and the Server migration receipt.
 Stopping finishes the current checkpoint so a later attempt can recover
-acknowledged owners. A verified item is final: a later attempt does not read its
+acknowledged owners. Before it touches an open Local item, `_settle` in
+`copy_service.py` compares the receipt with the destination. The item is verified
+at once if another transfer finished the copy saved here, or delivered a copy that
+still exists of an item that had none at review. It is planned again if its saved
+copy is gone. A verified item is final: a later attempt does not read its
 destination again, and only repeats a missing Server acknowledgement. The manifest
 also stores short item titles for display. They are outside the manifest hash and
 are never sent to a Server. Copy history can reopen completed and terminal receipts
