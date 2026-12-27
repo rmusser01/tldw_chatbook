@@ -580,7 +580,10 @@ you type before that goes to the control that has focus, which can be the open
 note.) Keys pressed while the list repaints act right after that, one after the
 other, starting on the control you were on; only **Ctrl+Q** acts at once. If
 focus is somewhere else by then, **Enter** does nothing, such as a second one
-on a "more" pager while its rows load. What you type at the list while a note
+on a "more" pager while its rows load. (Two moments are not covered yet: right
+after **n**, until the new note's title has focus, and right after **Undo** for
+a deleted note, until its row has. An **Enter** then closes the Library pane;
+its grip opens it again.) What you type at the list while a note
 opens does not end up in the note: **Enter** twice opens it and adds no line to
 it. A letter such as **n** can be lost then, while **Escape** and **Ctrl+N**
 still act. If one of these keys starts something, such as **n** for a new note,
