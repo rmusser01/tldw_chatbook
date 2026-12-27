@@ -12,7 +12,7 @@ from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_id
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _visual_identity_direction
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _canonical_visual_identity_assets
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_portrait_name, _eligible_actor_pack_portraits
-from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _anchor_in_place, _delete_still_finishing, _refresh_kind_rows, _wait_unless_superseded
+from tldw_chatbook.UI.Persona_Modules.persona_row_refresh import _anchor_in_place, _delete_still_finishing, _list_unselected_import, _refresh_kind_rows, _wait_unless_superseded
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import _actor_pack_export_filename, _actor_pack_import_error_copy, _normalize_actor_pack_destination, _write_text_to_chosen_path
 from tldw_chatbook.UI.Persona_Modules.character_avatar_helpers import ROLEPLAY_IMPORT_TITLE, _IMPORT_AS_LABELS, _character_duplicate_payload, _finish_shielded, _roleplay_import_filters
 from tldw_chatbook.Widgets.Persona_Widgets.personas_state import (
@@ -3570,10 +3570,7 @@ class PersonasScreen(BaseAppScreen):
         term = fence.query.strip()
         search = quote_fts5_prefix(term) if term else None
         cache_key = (search, fence.tag)
-        target_index = None
-        if request.anchor is not None:
-            # A list loaded to its end is again: a row added above pushes its last one down.
-            target_index = request.anchor.loaded - self._window_state.more_available
+        target_index = self._window_state.reload_through(request.anchor)
         records: list[dict] = []
         try:
             if request.replace and self._count_cache_key != cache_key:
@@ -3761,8 +3758,7 @@ class PersonasScreen(BaseAppScreen):
         async with self._render_lock:
             if not self._list_fence_is_current(fence):
                 return
-            # The user may have moved while this window was read.
-            anchor = request.anchor and (_anchor_in_place(self) or request.anchor)
+            anchor = request.anchor and (_anchor_in_place(self) or request.anchor)  # They may have moved.
             if request.replace:
                 self._count_cache_key = cache_key
                 self._characters = [dict(record) for record in records]
@@ -4272,11 +4268,7 @@ class PersonasScreen(BaseAppScreen):
         )
 
     async def _render_dictionary_rows(self, query: str = "", *, keep_place: bool = False) -> None:
-        """Fetch and render dictionary rows; degrade to recovery copy on failure.
-
-        ``keep_place`` reads through every loaded row and one more, and leaves
-        the user's view and cursor of the same list where they are.
-        """
+        """Fetch and render dictionary rows (``keep_place``: see ``_refresh_kind_rows``); degrade to recovery copy on failure."""
         expected_mode = "dictionaries"
         expected_query = query.strip()
         if not self._library_render_snapshot_is_current(
@@ -4304,7 +4296,6 @@ class PersonasScreen(BaseAppScreen):
                     mode="local",
                     include_inactive=True,
                     query=expected_query,
-                    # ponytail: the service caps a read at 1000 rows; past that, page it.
                     limit=max(PERSONAS_LIBRARY_PAGE_SIZE, anchor.loaded + 1 if anchor else 0),
                     with_counts=True,
                 )
@@ -4466,7 +4457,7 @@ class PersonasScreen(BaseAppScreen):
         return books
 
     async def _render_lore_rows(self, query: str = "", *, keep_place: bool = False) -> None:
-        """Fetch and render lore rows (``keep_place`` as for dictionaries); degrade to recovery copy on failure."""
+        """Fetch and render lore rows (``keep_place``: see ``_refresh_kind_rows``); degrade to recovery copy on failure."""
         from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
         expected_mode = "lore"
         expected_query = query.strip()
@@ -14382,8 +14373,7 @@ class PersonasScreen(BaseAppScreen):
         the picker opened, and the screen still shows; a clean import of
         another kind switches to that kind first. It decides again after its
         own awaits (that switch, or the list refresh) and before it selects.
-        Otherwise the caller's literal toast names where it went, and a list
-        of its kind on screen gains its row in place (TASK-50587). On dev a
+        Otherwise the caller's literal toast names where it went. On dev a
         character import auto-selected whenever Characters showed (a draft
         started during the import was replaced from view, survey PROBE2),
         lore and dictionary imports whenever their kind showed, and a
@@ -14410,13 +14400,10 @@ class PersonasScreen(BaseAppScreen):
                 presentation_current=self._import_presentation_is_current(kind),
             )
 
-        mode = frame_state.MODE_FOR_KIND[kind]
         if landing(intent) != "select":
-            # Not for another kind, a screen already left, or the server's characters.
-            listed = self._library_render_snapshot_is_current(expected_mode=mode)
-            if listed and (kind != "character" or self._local_character_actions_allowed()):
-                await _refresh_kind_rows(self, kind, keep_place=True)
+            await _list_unselected_import(self, kind)
             return False
+        mode = frame_state.MODE_FOR_KIND[kind]
         selected = False
 
         async def select() -> None:

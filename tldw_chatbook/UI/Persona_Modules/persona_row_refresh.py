@@ -8,7 +8,10 @@ from typing import Any
 from textual.css.query import QueryError
 from textual.worker import Worker, WorkerCancelled
 
-from tldw_chatbook.UI.Persona_Modules.roleplay_list_window_state import ListAnchor
+from tldw_chatbook.UI.Persona_Modules.roleplay_list_window_state import (
+    MODE_FOR_KIND,
+    ListAnchor,
+)
 from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
     PersonasLibraryPane,
 )
@@ -58,7 +61,9 @@ async def _refresh_kind_rows(
         screen: The Personas screen whose rows are reloaded.
         kind: "character", "persona", "dictionary" or "lore".
         keep_place: Leave the user's view and cursor of a dictionary or lore
-            list where they are (a character write always does).
+            list where they are (a character write always does). Dictionaries
+            are then read through every loaded row and one more.
+            ponytail: their service caps a read at 1000 rows; past that, page it.
     """
     if kind == "character":
         await screen.character_handler.refresh_character_list()
@@ -76,6 +81,19 @@ async def _refresh_kind_rows(
         await screen._render_lore_rows(
             query=screen.state.search_query, keep_place=keep_place
         )
+
+
+async def _list_unselected_import(screen: Any, kind: str) -> None:
+    """Add an import that was not selected to the list on screen, in place (TASK-50587).
+
+    Not to another kind's list, a screen already left, or the server's
+    characters: none of those holds an item saved here.
+    """
+    listed = screen._library_render_snapshot_is_current(
+        expected_mode=MODE_FOR_KIND[kind]
+    )
+    if listed and (kind != "character" or screen._local_character_actions_allowed()):
+        await _refresh_kind_rows(screen, kind, keep_place=True)
 
 
 def _delete_still_finishing(screen: Any) -> bool:

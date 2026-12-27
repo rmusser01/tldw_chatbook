@@ -255,6 +255,13 @@ class ListWindowState:
         """The loaded rows are no list's (a server reload's blank, or a paint the fence outran)."""
         self.rows_fence = None
 
+    def reload_through(self, anchor: ListAnchor | None) -> int | None:
+        """The index a reload from ``anchor`` loads through; None without one.
+
+        A list loaded to its end is again: a row added above pushes its last one down.
+        """
+        return anchor.loaded - self.more_available if anchor is not None else None
+
     def set_more(self, more: bool) -> None:
         """Whether rows past the loaded end exist; the asked-for window is answered."""
         self.more_available = more

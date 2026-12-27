@@ -43,11 +43,13 @@ Found by reading the code while reviewing TASK-49943.
 <!-- SECTION:NOTES:BEGIN -->
 An import that is not selected now puts its row into the list on screen. Characters, lore books and chat dictionaries were all affected: `_land_import` returned before anything reloaded the list.
 
-- **Reload.** `_land_import` now runs the reload that deletes already use (`_refresh_kind_rows`). It skips a list of another kind, a screen that was left meanwhile, and the server's characters, since they cannot hold a card saved here.
+- **Reload.** `_land_import` now runs the reload that deletes already use (`_list_unselected_import`, then `_refresh_kind_rows`). It skips a list of another kind, a screen that was left meanwhile, and the server's characters, since they cannot hold a card saved here.
 - **Keeping the view.** The anchor held the first row in view as an index, so a row added above it moved the view by one. It now holds that row's id and cut line, and whether the cursor was in view, so a list scrolled away from its cursor is not pulled back. Character saves and deletes use the same anchor and gain this too.
 - **Last row.** A character list that was loaded to its end is loaded to its end again. Before, a row added above pushed the last row out when a whole number of windows was loaded, and the cursor with it.
 - **Lore books and dictionaries** had no anchor. They get one for this path only (`keep_place`); the dictionary read then covers every loaded row, not just the first 200. Their saves, creates and deletes are unchanged. The lore reload now also updates the count in the screen's header, which used to wait for a selection.
 - **Moving meanwhile.** The anchor is taken again when the read has finished. It is taken only from rows of the same list: a place in the list that a typed search replaces means nothing in the new one.
+
+`personas_screen.py` keeps dev's 17,243 lines: four open PRs with auto-merge on change that file too, and two of them set its size limit to exactly the size they expect.
 
 Limit: the dictionary service returns at most 1,000 rows per read, so a list with more loaded shrinks to 1,000 on this reload.
 
