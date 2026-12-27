@@ -437,6 +437,8 @@ class GoalRunsStore:
                 RunTerminationReason.PRE_EFFECT_PERMANENT,
                 RunTerminationReason.CANCELLED,
                 RunTerminationReason.EMERGENCY_STOP,
+                # PR #4418 review: a retry repeats the same reply, cut off again.
+                RunTerminationReason.REPLY_CUT_OFF,
             ):
                 decision = decision.model_copy(
                     update={

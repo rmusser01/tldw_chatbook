@@ -1643,6 +1643,47 @@ def test_tools_chip_shows_what_a_full_agent_send_carries(tmp_path, plan):
         )
 
 
+def test_a_published_tool_surface_is_what_the_chip_shows_until_the_next_send():
+    """PR #4418 review (TASK-47904): the path from the controller to the chip
+    had no test. The controller publishes each session's planned send on the
+    app (the first one makes the map), the screen reads its session's entry
+    for the chip, and the next send's published counts drop that entry."""
+    from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_display_state import ConsoleControlState
+    from tldw_chatbook.Chat.console_tool_chip import (
+        WINDOW_TOO_SMALL,
+        ToolSurfaceSelection,
+    )
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
+
+    store = ConsoleChatStore()
+    controller = ConsoleChatController(store=store, provider_gateway=object())
+    controller.app = app = SimpleNamespace(console_tool_count=3)  # no surface yet
+    screen = ChatScreen.__new__(ChatScreen)
+    screen.app_instance = app
+
+    def chip(session_id):
+        session = SimpleNamespace(id=session_id)
+        surface = ChatScreen._console_tool_surface(screen, session)
+        return ConsoleControlState.from_values(
+            tool_count=ChatScreen._console_tool_count(screen),
+            tools_estimate=True,
+            tool_surface=surface,
+        ).tools_label
+
+    assert chip("a") == "Tools: 3 available"
+    controller._publish_tool_surface("a", ToolSurfaceSelection(0, 0, WINDOW_TOO_SMALL))
+    controller._publish_tool_surface("b", ToolSurfaceSelection(5, 1200))
+    assert chip("a") == "Tools: none sent (context window too small)"
+    assert chip("b") == f"Tools: 5 offered · {format_token_count(1200)} tokens"
+
+    controller._publish_mcp_inspector_counts(None, None, "a")  # a's next send
+    assert ChatScreen._console_tool_surface(screen, SimpleNamespace(id="a")) is None
+    assert chip("a") == ConsoleControlState.from_values(tools_estimate=True).tools_label
+    assert chip("b") == f"Tools: 5 offered · {format_token_count(1200)} tokens"
+
+
 def test_review_catalog_only_chip_names_availability():
     from tldw_chatbook.Chat.console_display_state import ConsoleControlState
 

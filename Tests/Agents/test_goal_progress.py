@@ -263,6 +263,26 @@ async def test_unknown_effect_saves_evidence_but_retains_recovery_attempt(
 
 
 @pytest.mark.asyncio
+async def test_an_iteration_cut_off_inside_a_tool_call_pauses_the_goal(
+    stores, monkeypatch, tmp_path
+):
+    """PR #4418 review: a reply cut off inside a call (REPLY_CUT_OFF) counted as
+    an ordinary failure, so the goal ran the iteration again, up to three
+    times, and each try repeated the same long reply. It pauses at once, as a
+    limit does, naming the cut-off."""
+    from dataclasses import replace
+
+    from tldw_chatbook.Agents.agent_models import RunTerminationReason
+
+    coordinator, _goal, result, *_ = await run_verifier(stores, monkeypatch, tmp_path)
+    result = replace(result, termination_reason=RunTerminationReason.REPLY_CUT_OFF)
+    saved = coordinator.service.checkpoint(result)
+
+    assert saved.checkpoints[-1].decision.action == "pause"
+    assert (saved.status, saved.pause_reason) == ("paused", "iteration_reply_cut_off")
+
+
+@pytest.mark.asyncio
 async def test_foreign_references_and_reused_unchanged_observation_do_not_complete_or_reset_progress(
     stores, monkeypatch, tmp_path
 ):

@@ -1096,9 +1096,12 @@ def chat_call_impl(
                 provider_continuation=bridge.bind_continuation_to_target(checkpoint, target),
             )
     result = bridge._StreamingProviderResponse(
-        response, terminal_metadata, call_envelope, prepared_input_tokens
+        response,
+        terminal_metadata,
+        call_envelope,
+        prepared_input_tokens,
+        synthetic_text=text_kinds == {True},  # only the gateway's fallback copy
     )
-    result.synthetic_text = text_kinds == {True}  # only the gateway's fallback copy
     if not is_subagent:
         self._failed_call_rollback = None
     return result

@@ -480,7 +480,7 @@ def test_load_tools_replaces_the_working_set_only_when_alone_in_its_batch():
         replace_disclosed_names=committed.append,
     )
     # TASK-47848: the refusal tells the model nothing loaded, that the rest
-    # of the batch still ran, and exactly what to resend alone.
+    # of the batch was handled separately, and exactly what to resend alone.
     state.calls = [
         ToolCall(name=LOAD_TOOLS_NAME, args={"ids": "builtin:clock"}),
         ToolCall(name="calculator", args={}),

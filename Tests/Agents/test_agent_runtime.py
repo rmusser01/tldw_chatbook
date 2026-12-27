@@ -1893,9 +1893,14 @@ def test_a_streamed_wrap_up_shows_its_summary_without_the_fence(wrap):
     assert row == "Agent run stuck: model-turn budget exhausted."
 
 
+#: PR #4418 review: a cut-off call whose arguments hold a code block's backticks.
+_BACKTICKS_CUT_OFF = (
+    'So far: 43.\n```tool_call\n{"name": "calculator", "arguments": '
+    '{"expression": "# T\\n```bash\\nmake\\n'
+)
 #: Round 10: a reply that ends inside a call it never finished.
-_DANGLING = [_CUT_OFF, _PADDED_CUT_OFF, _UNCLOSED_THEN_PROSE]
-_DANGLING_IDS = ["cut-off", "padded-cut-off", "unclosed-then-prose"]
+_DANGLING = [_CUT_OFF, _PADDED_CUT_OFF, _UNCLOSED_THEN_PROSE, _BACKTICKS_CUT_OFF]
+_DANGLING_IDS = ["cut-off", "padded-cut-off", "unclosed-then-prose", "backticks"]
 _ONLY_CUT_OFF = _CUT_OFF.removeprefix("So far: 43.\n")
 _NEVER_ASKED = ModelTurn(text="never asked")
 _LOCAL = AgentConfig(
@@ -1930,6 +1935,43 @@ def test_a_reply_ending_in_a_cut_off_call_stops_the_run_at_once(reply, native):
     assert out.termination_reason is RunTerminationReason.REPLY_CUT_OFF
     assert out.final_messages == [{"role": "user", "content": "hi"}]
     assert "model" not in [s.kind for s in out.steps]
+
+
+def test_a_cut_off_call_writing_a_code_block_stops_without_its_fragment():
+    """PR #4418 review: the backticks of a code block inside a cut-off call's
+    arguments read as the fence's close, so the run ended done on the raw
+    fence, and the stream gate released its JSON into the bubble."""
+    from tldw_chatbook.Agents.agent_stream import StreamGate
+
+    reply = (
+        "I'll write the README.\n```tool_call\n"
+        '{"name":"fs_write","arguments":{"content":"# T\\n```bash\\nmake install\\n'
+    )
+    out = run([ModelTurn(text=reply), _NEVER_ASKED], config=_LOCAL)
+    gate = StreamGate()
+    bubble = "".join(gate.feed(reply[i : i + 7]) for i in range(0, len(reply), 7))
+    bubble += gate.flush_tail()
+
+    assert out.termination_reason is RunTerminationReason.REPLY_CUT_OFF
+    assert (out.status, out.final_text) == (RUN_STUCK, "I'll write the README.")
+    assert bubble == "I'll write the README."
+
+
+def test_a_fenced_call_with_backticks_in_an_argument_runs():
+    """PR #4418 review: a complete call whose string argument holds ``` never
+    parsed, so it was shown as text and never ran."""
+    calls = []
+    args = {"expression": "```bash\nmake\n```"}
+    out = run(
+        [
+            ModelTurn(text="Running it.\n" + fence("calculator", args)),
+            ModelTurn(text="42."),
+        ],
+        invoke=lambda c: calls.append(c) or ToolResult(ok=True, content="42"),
+    )
+
+    assert [c.args for c in calls] == [args]
+    assert (out.status, out.final_text) == (RUN_DONE, "42.")
 
 
 def test_a_reply_that_is_only_a_cut_off_call_stops_at_once():

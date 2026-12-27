@@ -61,7 +61,12 @@ All failed before the change (an int has no sent attribute, and the chip was hid
 
 **Docs.** Docs/User_Guide/console/agent-runs-and-tools.md and Docs/User_Guide/console.md.
 
-**Review round 1 (2026-12-22).** The pipeline is typed ToolSurfaceSelection end to end (TYPE_CHECKING imports in console_agent_bridge, console_agent_preparation, console_chat_controller and chat_screen), and the names that carried it no longer say count: ConsoleControlState.from_values(tool_surface=...), app.console_tool_surfaces, _publish_tool_surface, _console_tool_surface. The readers use getattr with a default, which is why chat_screen.py shrank by 3 lines.
+**Review round 1 (2026-12-22).** The pipeline is typed ToolSurfaceSelection end to end (TYPE_CHECKING imports in console_agent_bridge, console_agent_preparation, console_chat_controller and chat_screen), and the names that carried it no longer say count: ConsoleControlState.from_values(tool_surface=...), app.console_tool_surfaces, _publish_tool_surface, _console_tool_surface. The readers use getattr with a default, which is why chat_screen.py shrank by 3 lines (corrected 2026-12-26: the screen reader uses try/except AttributeError).
+**PR #4418 review fixes (2026-12-26).**
+- New end-to-end test, Tests/Chat/test_console_light_surface_context_meter.py::test_a_published_tool_surface_is_what_the_chip_shows_until_the_next_send. It uses a real ConsoleChatController and the real ChatScreen readers on a bare app stub. It publishes a ToolSurfaceSelection through _publish_tool_surface, reads it back through app.console_tool_surfaces and ChatScreen._console_tool_surface, and checks the chip label. Then it checks that _publish_mcp_inspector_counts pops only that session's surface, so the chip falls back to "Tools: N available".
+- The console_display_state comment on tools_active is now true: emphasis is effective_tool_count > 0 until a send is planned. Net 0 lines.
+- Correction to the size-budget note above: console_display_state.py went from 2,928 to 2,930 lines under its unchanged 2,933 pin. It did not go from 2,926 to 2,930, and no pin was raised. Correction to round 1: the screen reader reads app.console_tool_surfaces in try/except AttributeError, not getattr with a default.
+- Nit, not done: select_tool_surface still measures the carried schemas itself. The planner keeps no per-set measurement to reuse. _first_request_plan_fits returns a bool and, on fenced runs, measures the whole system message, and the probe measures only the active schemas. Reusing them would mean new coupling: a measured field on FirstRequestSchemaPlan, set in Agents and read in Chat.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -679,8 +679,10 @@ class _Ledger:
 
     def __init__(self, kind):
         self.kind = kind
+        self.reads = 0
 
     def policy_kind(self, _chain_id):
+        self.reads += 1
         if self.kind is None:
             raise RuntimeError("ledger unavailable")
         return self.kind
@@ -755,6 +757,39 @@ def test_an_automatic_run_s_cut_off_row_names_the_cap_that_applies(
 
     assert row == _AUTOMATIC_HEAD.format(run=run, cap=cap)
     assert primary == f"Agent run stuck: {_LIVE_REASON}."
+
+
+def test_the_cut_off_advice_reuses_the_policy_its_run_already_read() -> None:
+    """PR #4418 review (nit): the advice read the chain's policy from the ledger
+    on the controller loop. The run's first admitted call reads it on its worker
+    thread (begin_call, output_cap); the context keeps it, so the advice reads
+    no ledger, and a failed read is tried again."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Agents.agent_models import (
+        AgentStep,
+        RunOutcome,
+        RunTerminationReason,
+    )
+    from tldw_chatbook.Agents.automatic_work_runtime import AutomaticWorkContext
+
+    outcome = RunOutcome(
+        "stuck",
+        [AgentStep(index=0, kind="error", summary=_LIVE_SUMMARY)],
+        termination_reason=RunTerminationReason.REPLY_CUT_OFF,
+    )
+    resolution = SimpleNamespace(provider="vllm", model="fake-model")
+    ledger = _Ledger(None)
+    context = AutomaticWorkContext(ledger, "chain", "owner", "a", "chat_start")
+    with pytest.raises(RuntimeError):
+        context.policy_kind()
+    ledger.kind = "goal_iteration"
+    assert context.policy_kind() == "goal_iteration"  # the worker's read
+    with context.scope():
+        row = ConsoleChatController._agent_failure_visible_copy(outcome, resolution)
+
+    assert row == _AUTOMATIC_HEAD.format(run="a goal run", cap=_GOAL_CAP)
+    assert ledger.reads == 2
 
 
 @pytest.mark.asyncio

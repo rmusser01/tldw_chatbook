@@ -3081,9 +3081,11 @@ class _StreamingProviderResponse(dict[str, Any]):
         metadata: ProviderTurnMetadata | None,
         thinking_envelope: ThinkingEnvelope | None = None,
         prepared_input_tokens: int | None = None,
+        synthetic_text: bool = False,  # only the gateway's fallback copy
     ) -> None:
         super().__init__(value)
         self.prepared_input_tokens = prepared_input_tokens
+        self.synthetic_text = synthetic_text
         self.thinking_envelope = thinking_envelope
         self._provider_continuation = (
             metadata.provider_continuation if metadata is not None else None

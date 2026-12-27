@@ -1817,7 +1817,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, stream A1 (TASK-47849, TASK-47904, TASK-48402; same rule): the
     # unoffered-call answer on fenced runs, the Tools chip selection and the cut-off
     # step marker add 10 (+15/-5), exact.
-    "tldw_chatbook/Chat/console_agent_bridge.py": 10400,
+    # 2026-12-26, PR #4418 review fixes (same rule): +2, exact. The streamed
+    # response declares its synthetic_text flag.
+    "tldw_chatbook/Chat/console_agent_bridge.py": 10402,
     # 2026-12-05, TASK-43260 (owner rule 2026-10-04: raise by the change's own
     # lines; dev 1337f4e2fb measures exactly its row): +4, exact measurement.
     # The service finds git with Utils.path_programs, never in the current
@@ -2542,7 +2544,10 @@ _BUDGETS: dict[str, int] = {
     # writes its error to the run log, as the other stops do.
     # 2026-12-25, stream A1 on dev's mypy ratchet (ADR-429; owner rule 2026-10-04): +2,
     # exact. The settle and record phases narrow the model turn before reading it.
-    "tldw_chatbook/Agents/agent_runtime.py": 4365,
+    # 2026-12-26, PR #4418 review fixes (owner rule 2026-10-04): +35, exact. A
+    # fence closes only after its JSON, so ``` inside a string argument neither
+    # ends a call nor hides a cut-off one, and the cut scans forward (4,400).
+    "tldw_chatbook/Agents/agent_runtime.py": 4400,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.

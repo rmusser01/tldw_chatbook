@@ -42,6 +42,7 @@ Tests: the pinned test_load_tools_replaces_the_working_set_only_when_alone_in_it
 agent_runtime.py measured 4,207; +4 -> 4,211, pin raised with a dated comment (owner rule). User guide: Docs/User_Guide/console/agent-runs-and-tools.md (compact fallback paragraph).
 
 **Review round 1 (2026-12-22).** 'still ran' was not always true: the other calls can be refused, denied, held by an emergency stop, or never dispatched after a Stop. AC #1 was amended first, then the copy now reads 'The other N call(s) in this batch were handled separately; see their own results.' (same pinned tests, updated deliberately; the user guide sentence too).
+**PR #4418 review fixes (2026-12-26, nit).** A comment in Tests/Agents/test_install_skill_runtime_tool.py still said "the rest of the batch still ran". It now matches the round-1 copy: "the rest of the batch was handled separately".
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

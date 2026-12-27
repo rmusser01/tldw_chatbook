@@ -384,6 +384,10 @@ _DANGLING = {
         'So far: 43.\n```tool_call\n{"name": "t", "arguments": {}}\nThe answer is 43.'
     ),
     "padded": 'So far: 43.\n```tool_call \t\n{"name": "calculator", "argu',
+    # PR #4418 review: a code block's backticks inside the cut-off arguments.
+    "backticks": (
+        'So far: 43.\n```tool_call\n{"name": "w", "arguments": {"c": "```sh\\nls'
+    ),
 }
 
 

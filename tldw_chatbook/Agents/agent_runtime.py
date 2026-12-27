@@ -168,7 +168,11 @@ def safe_utc_timestamp(wall_clock: Callable[[], datetime]) -> str:
 FENCE_OPEN = "```tool_call"
 _FENCE_CLOSE = "```"
 _TAG_LINE_END = re.compile(r"[^\S\n]*\n")  # the parser's rule: whitespace, then LF
-_TAG_PADDING = re.compile(r"[^\S\r\n]*")  # StreamGate's, and the cut-off fence's
+TAG_PADDING = re.compile(r"[^\S\r\n]*")  # StreamGate's, and the cut-off fence's:
+_OPEN_TAG_END = re.compile(TAG_PADDING.pattern + r"+(?=[\r\n]|\Z)")  # then a line end
+_NEXT_TAG = re.compile(re.escape(FENCE_OPEN) + _OPEN_TAG_END.pattern)
+_SPACE = re.compile(r"\s*")  # what str.strip() takes from around a fence's body
+_DECODER = json.JSONDecoder()
 
 STREAM_TOOL_CALL = "tool_call"
 STREAM_TEXT = "text"
@@ -227,26 +231,53 @@ def parse_fenced_tool_call(text: str) -> ToolCall | None:
     stripped = text.lstrip()
     if not stripped.startswith(FENCE_OPEN):
         return None
-    after = stripped[len(FENCE_OPEN) :]
-    newline = after.find("\n")
-    if newline == -1:
-        return None
     # The character right after FENCE_OPEN must end the tag line (only
     # whitespace may follow before the newline). Otherwise this is a
     # look-alike tag such as ```tool_calls or ```tool_call_schema, not a
     # real fence, and must not be parsed as a tool call.
-    tag_line_rest = after[:newline]
-    if tag_line_rest.strip():
-        return None
-    body_and_rest = after[newline + 1 :]
-    close = body_and_rest.find(_FENCE_CLOSE)
-    if close == -1:
-        return None
-    raw = body_and_rest[:close].strip()
+    line = _TAG_LINE_END.match(stripped, len(FENCE_OPEN))
+    return None if line is None else _close_fence(stripped, line.end())[1]
+
+
+def _close_fence(text: str, start: int) -> tuple[int, ToolCall | None]:
+    """Close the fence whose body starts at ``start``: ``(end, call)``.
+
+    PR #4418 review: the body's JSON is decoded before its close is sought, so
+    backticks inside a string argument (a code block being written) do not end
+    the fence. ``end`` is just past the close, or -1 for a fence that never
+    closes: its JSON runs out with the text (a reply cut off mid-call), or no
+    close follows. ``call`` is set only for a body that is one JSON value the
+    parser takes, with nothing but whitespace between it and its close.
+    """
+    begin = _past_space(text, start)
+    # The decode stops by the next tag line's end (no JSON string holds a raw
+    # line end, and a backtick outside one fails), so it reads only that far:
+    # a decode error counts the lines before it, quadratic over a whole reply.
+    ahead = _NEXT_TAG.search(text, begin)
+    body = text[begin : ahead.end() + 1] if ahead else text[begin:]
     try:
-        payload = json.loads(raw)
-    except (RecursionError, ValueError):  # TASK-48414: too deep is malformed too
-        return None
+        payload, stop = _DECODER.raw_decode(body)
+    except json.JSONDecodeError as error:
+        if error.msg.startswith("Unterminated string"):  # it ran out mid-string
+            return -1, None
+        stop = error.pos
+    except (RecursionError, ValueError):  # TASK-48414: too deep; or an int too long
+        stop = 0
+    else:
+        close = _past_space(text, begin + stop)
+        if text.startswith(_FENCE_CLOSE, close):
+            return close + len(_FENCE_CLOSE), _tool_call_from(payload, body[:stop])
+    close = text.find(_FENCE_CLOSE, begin + stop)
+    return (-1 if close == -1 else close + len(_FENCE_CLOSE)), None
+
+
+def _past_space(text: str, pos: int) -> int:
+    match = _SPACE.match(text, pos)  # always matches; the check is for mypy
+    return match.end() if match else pos
+
+
+def _tool_call_from(payload: Any, raw: str) -> ToolCall | None:
+    """The call a fence body decoded to ``payload`` from ``raw`` names, or None."""
     if not isinstance(payload, dict):
         return None
     name = payload.get("name")
@@ -322,16 +353,16 @@ def _parsed_fences(text: str) -> Iterator[tuple[int, int, ToolCall]]:
     """Yield ``(start, end, call)`` for each fence the parser takes, in order.
 
     TASK-48402/48413: one linear pass. A tag is parsed only after a tag line
-    the parser takes, from a slice ending at its own close, so no tag costs
-    more than its own fence, however many fences fail to parse.
+    the parser takes, and its body's decode stops at the next tag's backtick
+    or line end (no JSON string holds a raw line end), so no tag costs more
+    than its own fence, however many fences fail to parse.
     """
     start = 0
     while (idx := text.find(FENCE_OPEN, start)) != -1:
         start = idx + len(FENCE_OPEN)
         line = _TAG_LINE_END.match(text, start)  # a tag line the parser takes
-        close = -1 if line is None else text.find(_FENCE_CLOSE, line.end())
-        end = close + len(_FENCE_CLOSE)
-        if close != -1 and (call := parse_fenced_tool_call(text[idx:end])) is not None:
+        end, call = (-1, None) if line is None else _close_fence(text, line.end())
+        if call is not None:
             yield idx, end, call
             start = end
 
@@ -356,17 +387,21 @@ def strip_trailing_open_fence(text: str) -> str:
     (```tool_call_schema in prose) has a non-line-end character after the
     tag's padding and stays; a CLOSED fence (parseable or not) stays -- the
     caller's ``split_visible_text_and_tool_call`` already decided its fate.
+    PR #4418 review: a fence closes only after its JSON (``_close_fence``), so
+    backticks in a cut-off call's arguments are not its close, and the scan
+    runs forward, so a tag inside that call's string is not taken for it.
     """
-    idx = text.rfind(FENCE_OPEN)
-    if idx == -1:
-        return text
-    after = text[idx + len(FENCE_OPEN) :]
-    after = _TAG_PADDING.sub("", after, count=1)  # the pattern always matches at 0
-    if after[:1] not in ("", "\n", "\r"):
-        return text
-    if _FENCE_CLOSE in after.lstrip("\r\n"):
-        return text
-    return text[:idx].rstrip()
+    start = 0
+    while (idx := text.find(FENCE_OPEN, start)) != -1:
+        start = idx + len(FENCE_OPEN)
+        if (line := _OPEN_TAG_END.match(text, start)) is None:
+            continue  # a look-alike tag
+        end, call = _close_fence(text, line.end())
+        if end == -1:
+            return text[:idx].rstrip()
+        if call is not None and _TAG_LINE_END.match(text, start):  # the parser's
+            start = end  # its close's backticks start no tag (TASK-48402 round 9)
+    return text
 
 
 def stream_prefix_verdict(prefix: str) -> str:
@@ -2398,13 +2433,13 @@ def _budget_fractions(state: LoopState) -> dict:
 
 
 def _exhausted(state: LoopState, kind: str) -> RunOutcome:
-    """One tools-stripped summary call, then an honest RUN_STUCK.
+    """One summary call without catalog tools, then an honest RUN_STUCK.
 
     TASK-26001. The error step is recorded FIRST so an exhausted run stays
     distinguishable from success whatever the wrap-up does (AC#6). The
-    wrap-up is a single call with no tool schemas -- any tool call in its
-    response is ignored, so it cannot loop or spawn (AC#4) -- and a failure
-    inside it costs only the summary, never the honest termination (AC#5).
+    wrap-up is one call with no catalog schemas (runtime tools stay) -- any
+    tool call in its response is ignored, so it cannot loop or spawn (AC#4)
+    -- and a failure inside it costs only the summary, never the termination (AC#5).
     Skipped mid-continuation: a wrap-up request without the in-flight
     checkpoint would trip provider-continuation validation.
     """

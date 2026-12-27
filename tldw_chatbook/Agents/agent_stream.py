@@ -11,9 +11,9 @@ from __future__ import annotations
 from io import StringIO
 
 from .agent_models import ToolCall
-from .agent_runtime import (  # _TAG_PADDING: the same padding rule as the cut
-    _TAG_PADDING,
+from .agent_runtime import (  # TAG_PADDING: the same padding rule as the cut
     FENCE_OPEN,
+    TAG_PADDING,
     split_visible_text_and_tool_call,
     strip_trailing_open_fence,
 )
@@ -70,7 +70,7 @@ class StreamGate:
             if self._candidate is not None:
                 # The marker is complete. Only whitespace may precede its
                 # newline; scan the arriving padding once, even across chunks.
-                end = _TAG_PADDING.match(text, position).end()
+                end = TAG_PADDING.match(text, position).end()
                 if end > position:
                     self._candidate.append(text[position:end])
                 if end == len(text):

@@ -1094,9 +1094,9 @@ class ConsoleControlState:
         # (a DIFFERENT concept -- "were any tool calls actually made this
         # run", not "how many tools are configured") and falsely mark it
         # actionable before any call ever happened. Scoped fix: a neutral,
-        # honest placeholder for this chip alone at the zero count --
-        # `tools_active` (dim/emphasis) is UNCHANGED, still `effective_tool_
-        # count > 0`. TASK-2154.12 (TX-04): the placeholder is now an inert
+        # honest placeholder for this chip alone at the zero count. `tools_active`
+        # (emphasis) is `effective_tool_count > 0` until a send is planned (TASK-47904).
+        # TASK-2154.12 (TX-04): the placeholder is now an inert
         # dash and the chip HIDES at zero, so the lazy-loading detail
         # ("not loaded") no longer renders at all.
         tools_active = effective_tool_count > 0

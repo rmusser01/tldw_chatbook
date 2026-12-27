@@ -162,8 +162,9 @@ sends nothing, the run ends on that text rather than on "Provider returned no
 assistant content.". On llama.cpp an empty reply
 has no such copy and is asked again; two in a row end the run with "Agent run
 stuck: 2 consecutive empty responses …", followed by the kept text. A reply
-that stops partway through a tool call, on any provider and with or without
-tools, ends the run at once with "Agent run stuck: The reply from <provider>
+that stops partway through a tool call written into its text (even one whose
+arguments hold a code block), on any provider and with or without tools, ends
+the run at once with "Agent run stuck: The reply from <provider>
 · <model> stopped partway through a tool call, probably because it hit the
 reply limit (Max tokens), so the call did not run …". It is not asked again,
 since a second try runs into the same limit. Text the reply wrote before the
@@ -172,7 +173,8 @@ reply with none ends on the kept text. Ask for smaller steps (one file at a
 time, say), or raise Max tokens in Chat settings ▸ Model and generation
 (Ctrl+O). In a goal or workflow run each reply is also capped by Maximum
 output tokens per call (Settings (F4) ▸ Console Behavior ▸ Goal runs or
-Workflow runs), so the row names both limits: raise the lower one. An
+Workflow runs), so the row names both limits: raise the lower one. A goal
+pauses on such a reply instead of running the iteration again. An
 agent's automatic wake is capped the same way by `max_autowake_output_tokens`
 in the `[agents]` section of config.toml. The row is the only explanation in
 the transcript; Inspect and the run log keep the step that recorded it. A
@@ -3240,8 +3242,10 @@ place. You can fix the workspace override or clear it to inherit General,
 then save both changes together.
 
 When the token budget, the wall-clock limit, the model-turn limit or the step
-limit runs out, the agent is asked once more, with no tools, to sum up, and
-the run ends on that summary. The per-tool-call limit does not ask for one,
+limit runs out, the agent is asked once more, without its catalog tools, to
+sum up, and the run ends on that summary. The always-available runtime tools
+(`spawn_subagent`, `find_tools` and similar) stay on that request, but no call
+the summary makes runs. The per-tool-call limit does not ask for one,
 and none is asked for in a run working toward an automatic goal, while a
 provider continuation is in flight, or once you have stopped the run. A tool
 call written into the summary is dropped and only the text around it is
