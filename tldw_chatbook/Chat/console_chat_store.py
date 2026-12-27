@@ -7530,22 +7530,14 @@ class ConsoleChatStore(
         *,
         terminal_citation_finalizer: TerminalCitationFinalizer | None = None,
         defer_terminal_persistence: bool = False,
-        record_trajectory: bool = True,
     ) -> tuple[ConsoleChatMessage, ConsoleChatMessage]:
-        """Hydrate the already-committed USER and assistant live owners.
-
-        ``record_trajectory=False`` leaves the USER row's trajectory record, a
-        SQLite write on this thread, to the caller (TASK-49401), which must
-        still take ``trajectory_rows_for_message``: that also opens the turn the
-        reply's own record belongs to.
-        """
+        """Hydrate the already-committed USER and assistant live owners."""
 
         user, assistant = self._hydrate_durable_turn_owner_messages(
             session_id,
             commit,
             terminal_citation_finalizer=terminal_citation_finalizer,
             defer_terminal_persistence=defer_terminal_persistence,
-            record_trajectory=record_trajectory,
         )
         self.publish_durable_dispatch_checkpoint(
             session_id,
@@ -7562,19 +7554,14 @@ class ConsoleChatStore(
         *,
         terminal_citation_finalizer: TerminalCitationFinalizer | None = None,
         defer_terminal_persistence: bool = False,
-        record_trajectory: bool = True,
     ) -> tuple[ConsoleChatMessage, ConsoleChatMessage]:
-        """Expose one committed owner without completing a postcommit effect.
-
-        ``record_trajectory`` is as for ``publish_durable_turn_owners``.
-        """
+        """Expose one committed owner without completing a postcommit effect."""
 
         user, assistant = self._hydrate_durable_turn_owner_messages(
             session_id,
             commit,
             terminal_citation_finalizer=terminal_citation_finalizer,
             defer_terminal_persistence=defer_terminal_persistence,
-            record_trajectory=record_trajectory,
         )
         self.publish_durable_dispatch_checkpoint(
             session_id,
@@ -7591,7 +7578,6 @@ class ConsoleChatStore(
         *,
         terminal_citation_finalizer: TerminalCitationFinalizer | None,
         defer_terminal_persistence: bool,
-        record_trajectory: bool = True,
     ) -> tuple[ConsoleChatMessage, ConsoleChatMessage]:
         """Hydrate exact committed messages without changing the effect ledger."""
 
@@ -7605,8 +7591,7 @@ class ConsoleChatStore(
         # the optimistic live echo accumulated its trajectory observations
         # before it had that durable identity. Publish the sidecar owner now so
         # pending retrieval/context events are not silently discarded.
-        if record_trajectory:
-            self._write_trajectory_row_for_message(user)
+        self._write_trajectory_row_for_message(user)
         try:
             assistant = self._message_or_raise(commit.assistant_message_id)
         except KeyError:

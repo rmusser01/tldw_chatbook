@@ -174,12 +174,23 @@ async def _turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str) ->
     return turn
 
 
-async def _longest_stall_under_lock(turn: _Turn) -> float:
+async def _longest_stall_under_lock(turn: _Turn, *, stopped: bool = False) -> float:
     """Send the turn; return the loop's longest stall while the lock was held.
 
     Only time under the lock counts. The reply that follows loads its tokenizer
     and its modules on the loop, which takes over 0.5 s on a busy machine.
+    ``stopped`` presses Stop while the record is written, before the lock is taken.
     """
+    loop = asyncio.get_running_loop()
+
+    async def press_stop() -> None:
+        assert turn.controller.stop_active_run() is True
+
+    def reach_the_lock() -> None:
+        if stopped:
+            asyncio.run_coroutine_threadsafe(press_stop(), loop).result(timeout=20)
+        _lock_the_database(turn)
+
     beats: list[float] = []
     stop = asyncio.Event()
 
@@ -191,7 +202,7 @@ async def _longest_stall_under_lock(turn: _Turn) -> float:
 
     monitor = asyncio.create_task(heartbeat())
     assert await _until(lambda: beats), "the heartbeat must run before the send"
-    turn.on_trace_write = lambda: _lock_the_database(turn)
+    turn.on_trace_write = reach_the_lock
     try:
         result = await turn.send()
         # A slow machine can refuse the save itself: say so, not "too slow".
@@ -259,7 +270,7 @@ async def test_the_loop_keeps_running_while_the_trace_record_waits_for_the_lock(
     try:
         stall = await _longest_stall_under_lock(turn)
 
-        assert stall < 0.5, f"the event loop stood still for {stall:.2f}s"
+        assert stall < _HOLD_SECONDS / 2, f"the event loop stood still for {stall:.2f}s"
         assert turn.trace_requests and turn.trace_requests[0] is not None
         assert turn.saved()[0] == []
         if origin != "agent":  # Its scripted gateway answers no Capture-On call.
@@ -271,9 +282,18 @@ async def test_the_loop_keeps_running_while_the_trace_record_waits_for_the_lock(
         await _finish(turn)
 
 
-@pytest.mark.parametrize("origin", ["queued", "agent"])
+@pytest.mark.parametrize(
+    ("origin", "stopped"),
+    [
+        ("queued", False),
+        ("agent", False),
+        ("manual", True),
+        ("queued", True),
+        ("agent", True),
+    ],
+)
 async def test_the_loop_keeps_running_while_an_unrecorded_turn_is_closed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, stopped: bool
 ) -> None:
     turn = await _turn(tmp_path, monkeypatch, origin)
     turn.trace_fails = True
@@ -294,12 +314,16 @@ async def test_the_loop_keeps_running_while_an_unrecorded_turn_is_closed(
     monkeypatch.setattr(store, "settle_accepted_durable_turn", timed_settle)
     monkeypatch.setattr(store, "write_trajectory_rows", observed_rows)
     try:
-        stall = await _longest_stall_under_lock(turn)
+        if stopped:
+            store.switch_session(turn.session_id)
+        stall = await _longest_stall_under_lock(turn, stopped=stopped)
 
-        assert stall < 0.5, f"the event loop stood still for {stall:.2f}s"
+        assert stall < _HOLD_SECONDS / 2, f"the event loop stood still for {stall:.2f}s"
         assert turn.saved() == (
             [],
-            ("failed", "Accepted turn failed before provider dispatch."),
+            ("stopped", "Response stopped.")
+            if stopped
+            else ("failed", "Accepted turn failed before provider dispatch."),
         )
         # The message's own record needs the lock too, once the turn is closed.
         assert await _until(turn.record_saved), "the message's own record was dropped"
@@ -399,44 +423,6 @@ async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn
         await _finish(turn)
 
 
-@pytest.mark.parametrize("origin", ["queued", "agent"])
-async def test_a_quit_does_not_wait_for_the_record_of_a_turn_it_could_not_close(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
-) -> None:
-    """The record would wait ten times more for the lock that refused the close."""
-    turn = await _turn(tmp_path, monkeypatch, origin)
-    turn.trace_fails = True
-    controller, store = turn.controller, turn.store
-    closing, refuse = threading.Event(), threading.Event()
-    write_rows, attempted = store.write_trajectory_rows, []
-
-    def refused_close(*_args: Any, **_kwargs: Any) -> bool:
-        closing.set()
-        refuse.wait(timeout=20)
-        raise RuntimeError("database is locked")
-
-    def observed_rows(rows: Any) -> bool:
-        attempted.extend(row.message_id for row in rows)
-        return write_rows(rows)
-
-    monkeypatch.setattr(store, "settle_accepted_durable_turn", refused_close)
-    monkeypatch.setattr(store, "write_trajectory_rows", observed_rows)
-    send = asyncio.create_task(turn.send())
-    try:
-        assert await _until(closing.is_set)
-        controller.begin_shutdown()
-        refuse.set()
-        await asyncio.wait_for(asyncio.gather(send, return_exceptions=True), 20)
-
-        assert turn.saved()[0] == ["accepted"]
-        assert turn.last_asked() not in attempted
-        assert not controller._maintenance_background
-    finally:
-        refuse.set()
-        await asyncio.gather(send, return_exceptions=True)
-        await _finish(turn)
-
-
 _WRITES = [
     ("manual", "record"),
     ("queued", "record"),
@@ -444,6 +430,49 @@ _WRITES = [
     ("queued", "closing"),
     ("agent", "closing"),
 ]
+
+
+@pytest.mark.parametrize(("origin", "write"), _WRITES)
+async def test_a_quit_does_not_wait_for_the_record_of_a_turn_it_could_not_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, write: str
+) -> None:
+    """The record would wait ten times more for the lock that refused the close."""
+    turn = await _turn(tmp_path, monkeypatch, origin)
+    turn.trace_fails = True
+    controller, store = turn.controller, turn.store
+    waiting, go_on = threading.Event(), threading.Event()
+    write_rows, attempted = store.write_trajectory_rows, []
+
+    def wait_here() -> None:
+        waiting.set()
+        go_on.wait(timeout=20)
+
+    def refused_close(*_args: Any, **_kwargs: Any) -> bool:
+        if write == "closing":
+            wait_here()
+        raise RuntimeError("database is locked")
+
+    def observed_rows(rows: Any) -> bool:
+        attempted.extend(row.message_id for row in rows)
+        return write_rows(rows)
+
+    if write == "record":
+        turn.on_trace_write = wait_here
+    monkeypatch.setattr(store, "settle_accepted_durable_turn", refused_close)
+    monkeypatch.setattr(store, "write_trajectory_rows", observed_rows)
+    send = asyncio.create_task(turn.send())
+    try:
+        assert await _until(waiting.is_set)
+        controller.begin_shutdown()
+        go_on.set()
+        await asyncio.wait_for(asyncio.gather(send, return_exceptions=True), 20)
+
+        assert turn.saved()[0] == ["accepted"]
+        assert turn.last_asked() not in attempted
+    finally:
+        go_on.set()
+        await asyncio.gather(send, return_exceptions=True)
+        await _finish(turn)
 
 
 @pytest.mark.parametrize("action", ["stop", "cancel", "close", "quit"])

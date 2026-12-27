@@ -494,13 +494,8 @@ def _controller_ordinary_native_commit_current(self, owner):
     )
 
 
-def _controller_retain_original_native_commit_recovery(
-    self, owner, commit=None, *, record_trajectory: bool = True
-):
-    """Keep actual original acceptance without touching successor state.
-
-    ``record_trajectory`` is as for ``publish_durable_turn_owners``.
-    """
+def _controller_retain_original_native_commit_recovery(self, owner, commit=None):
+    """Keep actual original acceptance without touching successor state."""
     from . import console_chat_controller as _source_controller
     preparation_id = owner.acceptance.preparation_id
     store = owner.store
@@ -516,9 +511,7 @@ def _controller_retain_original_native_commit_recovery(
     ):
         try:
             store.publish_durable_turn_identity(owner.session.id, commit)
-            store.publish_durable_recovery_owner(
-                owner.session.id, commit, record_trajectory=record_trajectory
-            )
+            store.publish_durable_recovery_owner(owner.session.id, commit)
         except Exception as error:  # noqa: BLE001 - preserve accepted durable recovery and report only the exception type.
             _source_controller.logger.warning(
                 "Original saved turn retained (exception_type={})",
@@ -643,16 +636,28 @@ async def _build_trace_request_owned(
     return request
 
 
+def _claim_user_message_rows(
+    store: ConsoleChatStore, commit: ConsoleDurableTurnCommit
+) -> None:
+    """Stop the steps that publish a turn from writing its message's own rows.
+
+    They run on the event loop, and the writer can wait for the lock ten times
+    over. ``_user_message_rows`` must take the rows once the message is published.
+    """
+    store._trajectory_written_ids.add(commit.user_message_id)
+
+
 def _user_message_rows(
     store: ConsoleChatStore, commit: ConsoleDurableTurnCommit
 ) -> list[TrajectoryRowWrite]:
-    """Take the saved message's own trajectory rows; memory only, never raises.
+    """Take the claimed rows of a published message; memory only, never raises.
 
     Taking them also opens the turn, which the reply's record later joins, and
     marks them written, so nothing writes them again while they wait.
     """
     from loguru import logger
 
+    store._trajectory_written_ids.discard(commit.user_message_id)
     try:
         rows = store.trajectory_rows_for_message(
             store._message_or_raise(commit.user_message_id)
@@ -678,7 +683,8 @@ async def _save_user_message_rows(
 
     Best effort. The writer can wait for the lock ten times over, so the chat
     never waits for it: it runs in the background, where a backup waits for it
-    and a quit gives it the usual grace.
+    and a quit gives it the usual grace. A writer still waiting then keeps the
+    process alive until the lock clears or the app's exit watchdog ends it.
 
     A quit already under way no longer looks for new background work, so the rows
     are awaited there, unless the database just ``refused`` this turn a write:
@@ -807,11 +813,10 @@ async def close_turn_failed_before_publication(
         attempt(
             "identity", lambda: store.publish_durable_turn_identity(session_id, commit)
         )
+    _claim_user_message_rows(store, commit)
     if not attempt(
         "owners",
-        lambda: store.publish_durable_turn_owners(
-            session_id, commit, record_trajectory=False
-        ),
+        lambda: store.publish_durable_turn_owners(session_id, commit),
     ):
         # Its card can still discard a turn whose reply never reached the chat.
         attempt(
@@ -866,9 +871,7 @@ async def close_turn_failed_before_publication(
         # Never publish this turn's end into a store that replaced its own.
         _drop_replaced_continuation(controller, preparation_id)
         if not settled:
-            result = _controller_retain_original_native_commit_recovery(
-                controller, owner, commit, record_trajectory=False
-            )
+            result = controller._retain_original_native_commit_recovery(owner, commit)
         await _save_user_message_rows(controller, owner, rows, refused=not settled)
         return result
     controller._release_ordinary_native_commit(owner)
@@ -1493,9 +1496,8 @@ async def _controller_accept_durable_turn(
             trace_error = exc
         if not self._ordinary_native_commit_current(native_owner):
             _drop_replaced_continuation(self, preparation.preparation_id)
-            result = _controller_retain_original_native_commit_recovery(
-                self, native_owner, commit, record_trajectory=False
-            )
+            _claim_user_message_rows(native_owner.store, commit)
+            result = self._retain_original_native_commit_recovery(native_owner, commit)
             await _save_user_message_rows(
                 self,
                 native_owner,
@@ -1508,16 +1510,35 @@ async def _controller_accept_durable_turn(
                 # Stop, close or quit wins over the lost record (TASK-33621.59): the
                 # turn ends below like any other cancelled one, with no card to answer.
                 record_send_stage("trace_provenance", "failed", error=trace_error)
-            else:
-                result = await self._handle_durable_trace_provenance_failure(
-                    continuation, trace_error, native_owner
-                )
-                return (
-                    _source_controller.replace(result, should_clear_draft=False)
-                    if native_owner.caller_cancelled
-                    or native_owner.commit_error is not None
-                    else result
-                )
+                # The lock that refused the record may still be held.
+                _claim_user_message_rows(native_owner.store, commit)
+                refused = True
+                try:
+                    result = await self.resume_durable_postcommit(
+                        preparation.preparation_id,
+                        continue_to_provider=native_owner.commit_error is None,
+                    )
+                    refused = (
+                        result.terminal_status
+                        is _source_controller.ConsoleRunStatus.BLOCKED
+                    )
+                    return result
+                finally:
+                    await _save_user_message_rows(
+                        self,
+                        native_owner,
+                        _user_message_rows(native_owner.store, commit),
+                        refused=refused,
+                    )
+            result = await self._handle_durable_trace_provenance_failure(
+                continuation, trace_error, native_owner
+            )
+            return (
+                _source_controller.replace(result, should_clear_draft=False)
+                if native_owner.caller_cancelled
+                or native_owner.commit_error is not None
+                else result
+            )
         if trace_request is not None:
             with self.store.durable_preparation_lock:
                 current = self._durable_postcommit_continuations.get(
