@@ -108,10 +108,15 @@ async def test_cancel_on_the_missing_request_card_ends_the_send(
     store, controller, entries, paused = await _paused_on_a_missing_request(
         tmp_path, monkeypatch, _never_builds
     )
+    session = store.sessions()[0]
+    saved_id = session.persisted_conversation_id
+    assert saved_id is not None
 
     cancelled = controller.cancel_library_preparation(paused.preparation_id)
 
     assert cancelled.visible_copy == "Trace-captured send canceled."
+    # The accepted send saved the chat: the next save must not make a second.
+    assert store.persist_session_if_needed(session.id) == saved_id
     after = store.preparation_for_session("session-1")
     assert after is None or after.state is not ConsoleTurnPreparationState.PAUSED
     state = controller.run_state_for("session-1")

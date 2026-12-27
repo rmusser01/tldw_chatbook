@@ -196,11 +196,12 @@ def test_cancelling_saved_preparation_during_rename_keeps_cleanup_working(
 def test_send_rollback_preserves_only_the_unchanged_saved_title(
     rollback: str, binding: str | None
 ) -> None:
-    """Saved titles survive rollback; scratch or rebound identities still restore.
+    """Saved titles survive rollback; a rebound identity still restores.
 
     Args:
         rollback: Preparation cancellation or earlier optimistic-send rollback.
-        binding: Captured pre-send conversation identity.
+        binding: Captured pre-send conversation identity. ``None`` is a chat
+            saved after the send began, which rollback must leave saved.
     """
     from Tests.Chat.test_console_turn_preparation import _preparation_values
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
@@ -237,9 +238,44 @@ def test_send_rollback_preserves_only_the_unchanged_saved_title(
         store.rollback_transient_send(
             session.id, transient.id, title="Old", persisted_conversation_id=binding
         )
-    assert session.title == ("New" if binding == "same" else "Old")
-    assert session.persisted_conversation_id == binding
+    assert session.title == ("Old" if binding == "other" else "New")
+    assert session.persisted_conversation_id == (binding or "same")
     assert transient.id not in store._message_session_index
+
+
+@pytest.mark.parametrize("rollback", ["preparation", "optimistic"])
+def test_send_rollback_restores_the_title_of_a_chat_still_unsaved(
+    rollback: str,
+) -> None:
+    """A send that saved nothing leaves neither its derived title nor an id.
+
+    Args:
+        rollback: Preparation cancellation or earlier optimistic-send rollback.
+    """
+    from Tests.Chat.test_console_turn_preparation import _preparation_values
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_turn_preparation import ConsoleTurnPreparation
+
+    store = ConsoleChatStore()
+    session = store.create_session(title="Chat 1")
+    echo = store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="draft", persist=False
+    )
+    session.title = "derived from the draft"
+    if rollback == "preparation":
+        values = _preparation_values(session_id=session.id)
+        values.update(pre_send_title="Chat 1", transient_user_message_id=echo.id)
+        preparation = ConsoleTurnPreparation(**values)
+        store.begin_preparation(preparation)
+        assert store.cancel_preparation(
+            session.id, preparation.preparation_id, expected_state=preparation.state
+        )
+    else:
+        store.rollback_transient_send(
+            session.id, echo.id, title="Chat 1", persisted_conversation_id=None
+        )
+    assert session.title == "Chat 1"
+    assert session.persisted_conversation_id is None
 
 
 def test_title_publication_callback_expires_with_its_admission_scope() -> None:

@@ -147,6 +147,11 @@ turn, and preparation disclosure commits. A pre-commit failure restores the
 exact prior session identity/title and moves committing back to a recoverable
 paused state; post-commit failure follows interrupted-turn recovery and is
 never automatically replayed.
+**Amended by TASK-49213 (2026-12-25):** cancelling or rolling back a send never
+unsaves a chat. When the chat was unsaved at the start of the send and has been
+saved since (a raw command, a temporary-chat save, or the send's own commit), it
+keeps that identity and its committed title. A session that does move to another
+conversation takes its Library policy holder with it.
 
 That atomicity boundary is the ChaChaNotes database. WorkspaceDB membership is
 a separate idempotent post-commit projection: validate the workspace before the
