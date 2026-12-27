@@ -70,9 +70,9 @@ The evidence names what played each reply: the file player and its process ID, o
 - `scripts/verify_live_tts_content.py` accepts the evidence of both real runs. The transcription itself, the separate content check, was not run.
 - MP3 needs `pydub`. It came from a scratch folder; the project's `.venv` still lacks it.
 
-**Tests:** three new cases play one clip through the app's two file routes (Speech Lab and Console) and one stream through the app's own sink, with a silent player and a silent device. Seven deliberate breaks each turned exactly the expected tests red:
+**Tests:** three new cases play one clip through the app's two file routes (Speech Lab and Console) and one stream through the app's own sink, with a silent player and a silent device. Ten deliberate breaks each turned exactly the expected tests red:
 
-- In the app: a new name for `FileOutputRun.start`, for its player field, for the player's process field, and for the method that streams a reply; a raw output stream; and a stream that does not come from `sounddevice`.
+- In the app: a new name for `FileOutputRun.start`, for its player field, for the player's process field, for the method that streams a reply, and for `app.audio_output`; another player class in the Speech Lab; a raw output stream; a stream that does not come from `sounddevice`; and a stream that gets its callback in another way.
 - In the script: the old function in place of the class.
 
 Changed: `scripts/validate_live_tts.py`, `Tests/TTS/test_live_validation_harness.py`, `Docs/Development/TTS/Live_Validation.md`, `backlog/docs/lessons-testing-evidence.md`.
