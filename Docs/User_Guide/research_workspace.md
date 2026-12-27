@@ -289,7 +289,8 @@ the matching passages, wherever they are in the source. Every source that matche
 supplies its best passage first; the rest follow by score. If no word of the
 question occurs in the selected sources, as with "Summarize this", Chat sends the
 opening text of each source instead, up to the number of **Results**, and the
-status says so. If the search itself fails, the status says that too.
+status says so. If an answer read fewer sources than you selected, the status gives
+both numbers. If the search itself fails, the status says that too.
 
 Open **Retrieval options** to select FTS, Vector, or Hybrid, set result and score
 limits, toggle reranking, and choose whether to record citations. In a
@@ -318,7 +319,10 @@ the status says that it was cut off. A Local workspace also marks the saved
 answer. Ask the model to continue. Local OpenAI models that use the Responses API,
 and KoboldCpp, do not report the limit. If an answer fails, it names the cause,
 such as a rejected API key. If a finished Local answer cannot be saved, **Retry**
-saves it without asking the provider again. You can leave Research and come back
+saves it without asking the provider again. Your next question there saves it first
+too, and is not sent while that fails. If you edited or deleted the question
+meanwhile, the answer is added with the original question as a new turn. If you
+deleted the conversation, the answer is dropped. You can leave Research and come back
 first. The answer is kept only until you close the app, which asks first if one is
 not saved yet.
 

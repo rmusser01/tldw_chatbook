@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import replace
 from typing import Any
 
@@ -1162,6 +1163,7 @@ class ResearchChatRegion(Vertical):
             return
         question = request.user_text
         self._retry, self._retry_stale = request, False
+        kept = self._unsaved_request
         chunks = []
         self._status("Waiting for the answer…")
 
@@ -1174,8 +1176,10 @@ class ResearchChatRegion(Vertical):
 
         try:
             result = await self._port(ref).send_chat_turn(request, show, self._cancel)
-        except ResearchChatStaleError:
-            self._retry_stale = True
+        except Exception as exc:
+            self._retry_stale = isinstance(exc, ResearchChatStaleError)
+            with suppress(Exception):  # The turn's own error says more.
+                await self._show_kept_answer(kept, ref, generation)
             raise
         if not self._current(ref, generation) or not self.controller.is_current_request(
             capture
@@ -1190,6 +1194,8 @@ class ResearchChatRegion(Vertical):
             if not self._current(ref, generation):
                 return
             await self._save_draft()
+        else:
+            await self._show_kept_answer(kept, ref, generation)
         status = {
             "complete": "Answer saved",
             "cancelled": "Stopped",
@@ -1206,6 +1212,15 @@ class ResearchChatRegion(Vertical):
             if effective != requested:
                 disclosure += f" ({requested} requested)"
         self._status(" · ".join(filter(None, (status, disclosure, result.notice))))
+
+    async def _show_kept_answer(self, kept, ref, generation: int) -> None:
+        """Show an earlier answer that this turn saved before it fell short."""
+        if (
+            kept is not None
+            and self._current(ref, generation)
+            and self._unsaved_request is not kept
+        ):
+            await self._load_transcript(ref, generation, self._session)
 
     @on(ListView.Highlighted, "#research-chat-transcript")
     def message_highlighted(self) -> None:

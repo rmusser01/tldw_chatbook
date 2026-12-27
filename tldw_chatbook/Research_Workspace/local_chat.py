@@ -147,6 +147,7 @@ class LocalResearchChat:
         offset: int = 0,
     ) -> BoundedPageResult[ResearchChatSession]:
         self._require_local(ref)
+        await self._drop_answers_without_conversation()
         page = await self._owned(
             self.conversations.list_conversations,
             scope_type="workspace",
@@ -451,17 +452,29 @@ class LocalResearchChat:
     ) -> ResearchChatTurnOutcome:
         self._require_local(request.workspace)
         unsaved = self._unsaved.get(request.conversation_id)
-        if unsaved is not None and unsaved.request == replace(
-            request,
-            turn_id=unsaved.request.turn_id,
-            context_revision=unsaved.request.context_revision,
-        ):
-            history = await self.load_messages(
-                request.workspace, request.conversation_id, limit=1
+        if unsaved is not None:
+            is_retry = unsaved.request == replace(
+                request,
+                turn_id=unsaved.request.turn_id,
+                context_revision=unsaved.request.context_revision,
             )
-            parent = history[-1] if history else None
-            self._check_retry_parent(request, parent)
-            return await self._save_answer(unsaved, parent)
+            await self._drop_answers_without_conversation()
+            if request.conversation_id not in self._unsaved:
+                raise ValueError(
+                    "The unsaved answer was dropped, because its conversation was "
+                    "deleted"
+                )
+            try:
+                outcome = await self._save_kept_answer(unsaved)
+            except Exception as exc:
+                if is_retry:
+                    raise
+                raise ValueError(
+                    "The last answer here is not saved yet, so your question was not "
+                    "sent. Choose Retry to save it first"
+                ) from exc
+            if is_retry:
+                return outcome
         gateway = self.get_gateway()
         resolution = await self._resolve(
             gateway, request.processing_route.provider, request.processing_route.model
@@ -478,6 +491,7 @@ class LocalResearchChat:
         parent = history[-1] if history else None
         self._check_retry_parent(request, parent)
         sources = {item.catalog_item_id: item for item in request.retrieval_sources}
+        selected = len(request.source_snapshot)
         consent = ResearchEgressConsentService()
         overlay = (
             await asyncio.to_thread(self.overlay.load, request.workspace)
@@ -537,11 +551,18 @@ class LocalResearchChat:
             )
 
         openings = retrieved and getattr(rows, "openings", False)
+        read = len(
+            {candidates[row.candidate_rank - 1].source_id for row in evidence.entries}
+        )
         if openings:
             notices.append(
                 "No words of your question were found in the selected sources, so the "
-                f"answer uses the opening text of {len(evidence.entries)} of "
-                f"{len(sources)} selected sources."
+                f"answer uses the opening text of {read} of {selected} selected "
+                "sources."
+            )
+        elif retrieved and read < selected:
+            notices.append(
+                f"Passages from {read} of {selected} selected sources were used."
             )
 
         messages, withheld, history_evidence = self._provider_history(
@@ -644,6 +665,30 @@ class LocalResearchChat:
             raise ValueError(
                 "The saved question changed. Select it again to regenerate"
             )
+
+    async def _drop_answers_without_conversation(self) -> None:
+        """Forget kept answers whose conversation was deleted: no retry can save them."""
+        kept = tuple(self._unsaved)
+        if not kept:
+            return
+        find = self.persistence.db.get_conversation_by_id
+        gone = await self._owned(lambda: [key for key in kept if not find(key)])
+        for key in gone:
+            self._unsaved.pop(key, None)
+
+    async def _save_kept_answer(self, kept: _UnsavedAnswer):
+        """Add an answer whose save failed to the history as it is now."""
+        request = kept.request
+        history = await self.load_messages(
+            request.workspace, request.conversation_id, limit=1
+        )
+        parent = history[-1] if history else None
+        try:
+            self._check_retry_parent(request, parent)
+        except ValueError:
+            # The question it answers was edited, deleted or followed by another turn.
+            kept = replace(kept, request=replace(request, retry_user_message_id=""))
+        return await self._save_answer(kept, parent)
 
     async def _save_answer(self, unsaved: _UnsavedAnswer, parent):
         self._unsaved[unsaved.request.conversation_id] = unsaved

@@ -55,8 +55,9 @@ answers go to a remote provider as history. Each saved answer records
 without that field counts as evidence.
 
 A finished Local answer whose save failed stays in the per-app store in
-`app_research_workspace.py`, next to unfinished Studio operations, until Retry
-saves it.
+`app_research_workspace.py`, next to unfinished Studio operations, until Retry or the
+next question in that conversation saves it. It is dropped once its conversation is
+deleted.
 
 `ServerResearchChat` uses the workspace startup route, selected-Media RAG, and
 server chat completion with an explicit workspace scope. It appends user and
