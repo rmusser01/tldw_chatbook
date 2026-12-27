@@ -4868,6 +4868,119 @@ def test_successful_remote_completion_survives_later_recomposes(monkeypatch):
         )
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["open_installed", "remount", "retained"])
+async def test_a_finished_remote_install_is_shown_again_without_crashing(
+    path, monkeypatch
+):
+    """TASK-49260: showing a finished install again must not end the app.
+
+    Opening any Models pane for the first time re-runs hydration. A Remote view
+    that already shows the finished install must be left alone.
+
+    A new view is given ``restore_install_context``, which mounts a new sort
+    ``Select``, then ``finish_install``, whose recompose prunes it. A ``Select``
+    pruned before it composes gets no children, and a stock one then raises
+    ``NoMatches 'SelectOverlay'``. Which of the two runs first is a race, so
+    the recompose is held until the ``Select`` is about to compose, and that
+    Compose until the recompose prunes it. Hydration then runs once more while
+    the view is empty, as it does when another pane opens at that moment.
+    """
+    from textual.widget import Widget
+
+    from tldw_chatbook.UI.Screens.model_remote_view import RemoteView
+
+    race_armed = path == "retained"
+    composing = asyncio.Event()
+    recomposed = []
+    hydrated_while_empty = []
+
+    async def held_compose(select, event):
+        if race_armed and select.id == "remote-variant-sort" and not composing.is_set():
+            composing.set()
+            while not select._pruning:
+                await asyncio.sleep(0)
+        await Widget._on_compose(select, event)
+
+    async def held_recompose(view):
+        recomposed.append(view)
+        if race_armed:
+            await composing.wait()
+        await Widget.recompose(view)
+
+    def hydrating_mount_all(view, widgets, **kwargs):
+        if race_armed and view.is_mounted:
+            assert not view.query("#remote-model-details")
+            hydrated_while_empty.append(view)
+            screen._hydrate_model_install_progress()
+        return Widget.mount_all(view, widgets, **kwargs)
+
+    monkeypatch.setattr(Select, "_on_compose", held_compose, raising=False)
+    monkeypatch.setattr(RemoteView, "recompose", held_recompose)
+    monkeypatch.setattr(RemoteView, "mount_all", hydrating_mount_all)
+    catalog = _remote_catalog()
+    app = _app()
+
+    async with app.run_test(size=(120, 40)) as pilot:
+        screen = await _models_screen(app, populate_all=False)
+
+        async def settles(condition) -> None:
+            assert await _wait_for(
+                lambda: app._exception is not None or condition(), pilot
+            )
+            assert app._exception is None
+
+        async def open_pane(view_key: str) -> None:
+            await settles(lambda: bool(_rail_rows(screen)))
+            next(r for r in _rail_rows(screen) if r.lab_view_key == view_key).press()
+
+        def completion_shown() -> bool:
+            return bool(screen.query("#remote-model-open-installed")) and bool(
+                screen.query("#remote-variant-sort SelectOverlay")
+            )
+
+        await settles(lambda: bool(screen.query(LLMManagementWindow)))
+        screen._model_install_kind = "remote"
+        screen._model_install_reference = catalog.artifact.reference
+        screen._model_install_catalog = catalog
+        screen._model_install_candidate = _resolved_remote_model().candidates[0]
+        if path == "retained":
+            # The outcome lands while no Remote view exists to show it.
+            screen._apply_remote_provision_result(None)
+            assert screen._remote_install_terminal_action is not None
+        else:
+            await open_pane("remote")
+            await settles(lambda: bool(screen.query("#remote-variant-sort")))
+            screen._apply_remote_provision_result(None)
+            await settles(completion_shown)
+            first = screen.query_one(RemoteView)
+            recomposed.clear()
+            if path == "open_installed":
+                screen.query_one("#remote-model-open-installed", Button).press()
+                await settles(lambda: bool(screen.query("#installed-models-view")))
+                # Cleared right after the hydration this opening triggers.
+                await settles(lambda: screen._pending_installed_reveal is None)
+                await pilot.pause()
+                assert app._exception is None
+                assert screen.query_one(RemoteView) is first
+                assert not recomposed
+            else:
+                race_armed = True
+                screen.refresh(recompose=True)
+                await settles(lambda: not first.is_attached)
+        if path != "open_installed":
+            await open_pane("remote")
+            await settles(lambda: bool(hydrated_while_empty))
+        await settles(completion_shown)
+
+        remote = screen.query_one(RemoteView)
+        assert remote._completed_reference == catalog.artifact.reference
+        assert remote.query_one("#remote-model-configure-runtime", Button)
+        assert str(remote.query_one("#remote-model-status", Static).render()) == (
+            "Downloaded · Verified · Managed · Not active"
+        )
+
+
 def test_new_remote_discovery_clears_durable_completion_identity():
     """A new query supersedes the prior completed model at screen scope."""
     from tldw_chatbook.UI.Screens import llm_screen as module
