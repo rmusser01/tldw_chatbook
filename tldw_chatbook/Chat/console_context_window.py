@@ -188,14 +188,15 @@ class ContextWindowCache:
         ] = OrderedDict()
         self._pending: dict[tuple[str, ...], Future] = {}
 
-    def needs_refresh(self, target: ContextWindowTarget) -> bool:
+    def needs_refresh(self, target: ContextWindowTarget | tuple[str, ...]) -> bool:
         """Report whether this target has no unexpired cached record.
 
         task-33081: the send path checks this before scheduling a background
         refresh so steady-state sends spawn no probe work at all.
 
         Args:
-            target: Exact provider, endpoint, model, and credential identity.
+            target: Exact provider, endpoint, model, and credential identity,
+                or its ``key`` (the warm keeps only keys, PR #4319 review).
 
         Returns:
             True when no unexpired record exists for ``target`` and a
@@ -203,9 +204,10 @@ class ContextWindowCache:
             cached record is still fresh, or a probe for it is in flight
             (another refresh would only join it).
         """
+        key = target if isinstance(target, tuple) else target.key
         with self._lock:
-            record = self._cache.get(target.key)
-            if target.key in self._pending:
+            record = self._cache.get(key)
+            if key in self._pending:
                 return False
             return not (record and record[0] > monotonic())
 

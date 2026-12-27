@@ -4303,8 +4303,33 @@ class ConsoleProviderGateway:
             task = asyncio.create_task(self._refresh_context_window(target))
         except RuntimeError:  # no running loop -- the next call reschedules
             return
+        self.track_context_window_task(task)
+
+    def track_context_window_task(self, task: "asyncio.Task[None]") -> None:
+        """Keep window work (a refresh, or a chat's warm) referenced until done."""
         self._context_window_refreshes.add(task)
         task.add_done_callback(self._context_window_refreshes.discard)
+
+    def context_window_warm_inputs(
+        self, settings: Any, last: tuple[tuple[str, ...], tuple[str, ...]] | None,
+        *, opened: bool,
+    ) -> tuple[tuple[str, ...], Mapping[str, Any]] | None:
+        """The settings' window key and app config when a warm should resolve them.
+
+        TASK-47843, PR #4319 review: the warm read four gateway privates for
+        this. None for a family whose server reports no window, or when
+        ``last`` (the chosen and resolved keys a warm kept) is this target
+        and, on open, that window is fresh or being probed.
+        """
+        from .console_context_window import SERVER_REPORTED_WINDOW_FAMILIES
+
+        chosen = self._context_window_target(settings)
+        if chosen.family not in SERVER_REPORTED_WINDOW_FAMILIES or (
+            last is not None and last[0] == chosen.key
+            and not (opened and self._get_context_windows().needs_refresh(last[1]))
+        ):
+            return None
+        return chosen.key, self._config_provider() or {}
 
     async def _refresh_context_window(self, target: "ContextWindowTarget") -> None:
         try:

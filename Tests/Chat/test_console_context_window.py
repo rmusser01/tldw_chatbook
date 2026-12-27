@@ -1266,3 +1266,50 @@ async def test_the_warm_coalesces_and_skips_a_fresh_or_unchanged_target(monkeypa
             assert resolves["qwen-b"] == 2
         finally:
             await runtime.dispose()
+
+
+@pytest.mark.asyncio
+async def test_the_warm_keeps_no_raw_key_and_a_bounded_memory(monkeypatch):
+    """PR #4319 review (Minor 4): the warm's memory of what each chat last
+    resolved grew one entry per chat forever and held the targets themselves,
+    raw API key included. It keeps only the window keys (credential digest,
+    never the key) for a bounded number of chats."""
+    import hashlib
+
+    from tldw_chatbook.Chat import console_provider_support
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+
+    secret = "sk-warm-secret-4319"
+    config = {"api_settings": {"llama_cpp": {"api_key": secret}}}
+    monkeypatch.setattr(console_provider_support, "_WARM_RESOLVED_MAX", 2)
+    probed = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(_llama_server(probed))
+    ) as client:
+        gateway = ConsoleProviderGateway(
+            http_client=client, config_provider=lambda: config
+        )
+        runtime = ConsoleRuntime(app=None)
+        runtime.set_provider_gateway(gateway)
+        store = ConsoleChatStore()
+        runtime.set_chat_store(store)
+        try:
+            sessions = [
+                store.create_session(settings=_llama_chat(model))
+                for model in ("qwen-a", "qwen-b", "qwen-c")
+            ]
+            await _settle_window_warms(gateway)
+            state = console_provider_support._WARM_STATES[gateway]
+        finally:
+            await runtime.dispose()
+
+    assert sorted(probed) == ["qwen-a", "qwen-b", "qwen-c"]
+    assert len(state.resolved) == 2  # the bound, whichever finished last
+    assert set(state.resolved) <= {session.id for session in sessions}
+    digest = hashlib.sha256(secret.encode()).hexdigest()
+    for keys in state.resolved.values():
+        for key in keys:
+            assert type(key) is tuple and all(type(part) is str for part in key)
+            assert secret not in key and digest in key

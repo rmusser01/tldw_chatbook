@@ -841,11 +841,17 @@ class _WarmState:
     #: Chat -> whether a trigger arrived while its warm runs; it then runs
     #: once more (not once per trigger), for a target changed meanwhile.
     queued: dict[str, bool] = field(default_factory=dict)
-    #: Chat -> (its settings' window target, the send's resolved target).
-    resolved: dict[str, tuple[Any, Any]] = field(default_factory=dict)
+    #: Chat -> (its settings' window key, the send's resolved window key):
+    #: keys carry a credential digest, never the key (PR #4319 review), for
+    #: the ``_WARM_RESOLVED_MAX`` chats warmed most recently.
+    resolved: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = field(
+        default_factory=dict
+    )
 
 
 _WARM_STATES: WeakKeyDictionary[Any, _WarmState] = WeakKeyDictionary()
+#: A forgotten chat costs one more warm when it opens, never a wrong window.
+_WARM_RESOLVED_MAX = 64
 
 
 def warm_session_context_window(
@@ -897,17 +903,18 @@ def _warm_when_ready(runtime: Any, session_id: str, opened: bool) -> None:
         loop.call_later(0.05, _warm_when_ready, runtime, session_id, opened)
         return
     gateway, store = runtime.provider_gateway, runtime.chat_store
-    refreshes = getattr(gateway, "_context_window_refreshes", None)
-    if store is None or refreshes is None:
+    try:
+        track = gateway.track_context_window_task
+    except AttributeError:  # no gateway, or one without serving metadata
+        return
+    if store is None:
         return
     state = _WARM_STATES.setdefault(gateway, _WarmState())
     if session_id in state.queued:  # in flight: it runs once more when done
         state.queued[session_id] = True
         return
     state.queued[session_id] = False
-    task = loop.create_task(_warm_send_target(gateway, store, session_id, opened, state))
-    refreshes.add(task)
-    task.add_done_callback(refreshes.discard)
+    track(loop.create_task(_warm_send_target(gateway, store, session_id, opened, state)))
 
 
 async def _warm_send_target(
@@ -943,30 +950,26 @@ async def _warm_once(
         from .console_chat_controller import (
             build_console_provider_selection_from_settings,
         )
-        from .console_context_window import (
-            SERVER_REPORTED_WINDOW_FAMILIES,
-            ContextWindowTarget,
-        )
+        from .console_context_window import ContextWindowTarget
 
         settings = store.effective_session_settings(session_id)
         if settings is None:
             return
-        chosen = gateway._context_window_target(settings)
-        if chosen.family not in SERVER_REPORTED_WINDOW_FAMILIES:
+        inputs = gateway.context_window_warm_inputs(
+            settings, state.resolved.get(session_id), opened=opened
+        )
+        if inputs is None:
             return
-        last = state.resolved.get(session_id)
-        if last is not None and last[0] == chosen and not (
-            opened and gateway._get_context_windows().needs_refresh(last[1])
-        ):
-            return
+        chosen, app_config = inputs
         selection = build_console_provider_selection_from_settings(
             settings,
-            app_config=gateway._config_provider() or {},
+            app_config=app_config,
             workspace_context=store.workspace_context,
             endpoint_policy=store.session_ephemeral_endpoint_policy(session_id),
         )
         resolution = await gateway.resolve_for_send(selection)
         if resolution.ready:  # the target resolve_for_send keyed its probe by
+            state.resolved.pop(session_id, None)  # most recent last
             state.resolved[session_id] = (
                 chosen,
                 ContextWindowTarget(
@@ -975,8 +978,10 @@ async def _warm_once(
                     resolution.base_url,
                     resolution.model or "",
                     resolution.api_key,
-                ),
+                ).key,
             )
+            while len(state.resolved) > _WARM_RESOLVED_MAX:
+                state.resolved.pop(next(iter(state.resolved)))
     except Exception as exc:  # noqa: BLE001 -- an optional warm must never raise
         logger.debug(
             "Context-window warm skipped (error_type={})", type(exc).__name__
