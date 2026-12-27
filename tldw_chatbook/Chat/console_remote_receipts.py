@@ -20,7 +20,7 @@ from tldw_chatbook.DB.console_command_receipts import (
     canonical,
 )
 
-from .console_remote_models import ConsoleHostIdentity, ConsoleTarget
+from .console_remote_models import NAMED_REFUSALS, ConsoleHostIdentity, ConsoleTarget
 
 if TYPE_CHECKING:
     from .console_remote_commands import ConsoleRemoteCommands
@@ -188,7 +188,11 @@ class ConsoleRemoteReceipts:
                     ),
                     "queued": "queued_consumption_unconfirmed",
                     "applied": None,
-                    "refused": "command_refused",
+                    "refused": (
+                        outcome.get("reason")
+                        if outcome.get("reason") in NAMED_REFUSALS
+                        else "command_refused"
+                    ),
                     "outcome_unknown": "handoff_interrupted",
                 }[outcome["state"]],
             )

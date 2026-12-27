@@ -380,7 +380,8 @@ def _goal_launches():
     screen, notices = _stand_in(
         _busy=False,
         _refreshing_tools=False,
-        _submitted=object(),
+        _submitted=SimpleNamespace(binding=SimpleNamespace(workspace_id="workspace")),
+        app=SimpleNamespace(),  # No plugin service: nothing to ask first.
         launch_id="launch",
         is_current=False,
         is_mounted=False,

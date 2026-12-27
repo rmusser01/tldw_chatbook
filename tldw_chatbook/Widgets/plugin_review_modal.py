@@ -572,9 +572,11 @@ class PluginAuthorityDialog(PasswordDialog):
                 else "Unlock plugin authority"
             ),
             message="Plugin authority uses its own passphrase and protected marker. This does not change config encryption or standalone skill trust.",
+            on_cancel=self._on_own_cancel,  # Runs for the button and for Escape.
         )
         self.service = service
         self._submitting = False
+        self.cancelled = False  # Closed by its own Cancel, not by navigation.
 
     def on_mount(self):
         self.call_after_refresh(self.query_one("#password-input", Input).focus)
@@ -640,9 +642,9 @@ class PluginAuthorityDialog(PasswordDialog):
         else:
             await self.on_submit()
 
-    def on_cancel(self):
+    def _on_own_cancel(self):
         self._clear()
-        self.dismiss(None)
+        self.cancelled = True
 
 
 def reset_consequence(review) -> str:
@@ -743,7 +745,12 @@ class PluginAuthorityResetModal(ModalScreen):
             elif identity == "plugin-reset-confirm" and self.review is not None:
                 self.query_one("#plugin-reset-confirm", Button).disabled = True
                 review = self.review
-                await self.service.reset_authority(review)
+                from tldw_chatbook.UI.Console_Modules.plugin_lock_hold import ask_again
+
+                try:
+                    await self.service.reset_authority(review)
+                finally:  # TASK-49360: a reset that fails has already locked plugins.
+                    ask_again(self.app)
                 self.review = None
                 self.query_one("#plugin-reset-status", Static).update(
                     "Plugin authority reset. " + reset_next_step(review)

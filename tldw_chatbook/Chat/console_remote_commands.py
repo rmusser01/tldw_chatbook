@@ -8,7 +8,12 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from .console_chat_models import ConsoleWorkspaceContext
-from .console_remote_models import ConsoleHostIdentity, ConsoleTarget
+from .console_remote_models import (
+    PLUGINS_LOCKED,
+    PLUGINS_UNAVAILABLE,
+    ConsoleHostIdentity,
+    ConsoleTarget,
+)
 
 if TYPE_CHECKING:
     from .console_runtime import ConsoleRuntime
@@ -164,6 +169,14 @@ class ConsoleRemoteCommands:
             observers=(self.runtime._preparation_reads,),
             require_current=require_current,
         )
+        # TASK-49360: nobody at the terminal to ask, so a phone send is refused.
+        from tldw_chatbook.Plugins.availability import unavailable_plugins
+
+        lost = await unavailable_plugins(
+            controller.app, store.session_workspace_id(session.id)
+        )
+        if lost is not None:
+            raise ValueError(PLUGINS_LOCKED if lost.can_unlock else PLUGINS_UNAVAILABLE)
         require_current()
         inputs = store.command_input_snapshot(
             session.id, text=text, command_id=command_id

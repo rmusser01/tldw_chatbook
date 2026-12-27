@@ -666,6 +666,7 @@ class ProviderContinuationRecoveryState:
     impact: str
     replay_available: bool = False
     actions_enabled: bool = True
+    explained: bool = False  # ``impact`` already says why an action failed.
 
 
 def provider_continuation_recovery_state(
@@ -710,6 +711,7 @@ def provider_continuation_recovery_state(
             False,
             message.provider_continuation_actions_enabled,
         )
+    warning = message.provider_continuation_warning
     if message.provider_continuation_remote:
         impact = (
             "This run was active elsewhere. The other device may still be running it; "
@@ -725,9 +727,11 @@ def provider_continuation_recovery_state(
             message.id,
             version,
             "remote",
-            message.provider_continuation_warning or impact,
+            # A reason never hides that the other device may still be running it.
+            f"{warning} {impact}" if warning else impact,
             replay_available,
             message.provider_continuation_actions_enabled,
+            bool(warning),
         )
     impact = (
         "The provider paused while tools may not have finished. Resume after reviewing "
@@ -742,13 +746,15 @@ def provider_continuation_recovery_state(
         message.id,
         version,
         "local",
-        message.provider_continuation_warning or impact,
+        warning or impact,
         replay_available,
         message.provider_continuation_actions_enabled,
+        bool(warning),
     )
 
 
-ContinuationAction = Callable[[str, str, int], bool | Awaitable[bool]]
+#: Whether the action worked; None when the user declined it and nothing changed.
+ContinuationAction = Callable[[str, str, int], bool | None | Awaitable[bool | None]]
 
 
 class ProviderContinuationRecoveryCallout(Vertical):
@@ -900,7 +906,7 @@ class ProviderContinuationRecoveryCallout(Vertical):
         )
 
     async def _dispatch(self, action: str) -> None:
-        succeeded = False
+        succeeded = declined = False
         starting_state = self.recovery_state
         if starting_state is None:
             self._busy = False
@@ -912,9 +918,9 @@ class ProviderContinuationRecoveryCallout(Vertical):
                 starting_state.message_id,
                 starting_state.message_version,
             )
-            succeeded = (
-                bool(await result) if inspect.isawaitable(result) else bool(result)
-            )
+            if inspect.isawaitable(result):
+                result = await result
+            succeeded, declined = bool(result), result is None
         except asyncio.CancelledError:
             self._busy = False
             # A removal cancels this at Unmount, after the controls are gone.
@@ -934,10 +940,13 @@ class ProviderContinuationRecoveryCallout(Vertical):
                 self.display = False
             self.screen.focus_next("#console-transcript-region *")
             return
-        if self.recovery_state == starting_state:
+        if self.recovery_state == starting_state and not declined:
             self.sync_recovery(starting_state)
             self.query_one("#console-continuation-status", Static).update(
-                "Recovery did not complete. Reload the conversation and try again."
+                "Recovery did not complete. If the reason above no longer "
+                "applies, reload the conversation and try again."
+                if starting_state.explained
+                else "Recovery did not complete. Reload the conversation and try again."
             )
         else:
             self.sync_recovery(self.recovery_state)
@@ -1040,8 +1049,11 @@ class ProviderContinuationTranscriptRegion(ConsoleTranscriptRegion):
             visible_copy=getattr(result, "visible_copy", ""),
         )
 
-    async def _recover(self, action: str, message_id: str, version: int) -> bool:
+    async def _recover(
+        self, action: str, message_id: str, version: int
+    ) -> bool | None:
         result = self._on_recovery_action(action, message_id, version)
-        succeeded = bool(await result) if inspect.isawaitable(result) else bool(result)
+        if inspect.isawaitable(result):
+            result = await result
         self.sync_recovery()
-        return succeeded
+        return result

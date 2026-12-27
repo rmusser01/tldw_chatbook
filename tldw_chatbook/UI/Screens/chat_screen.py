@@ -14728,11 +14728,7 @@ class ChatScreen(BaseAppScreen):
                 )
             ),
             on_recovery_action=(
-                lambda action, message_id, version: (
-                    self._ensure_console_chat_controller().recover_provider_continuation(
-                        action, message_id, version
-                    )
-                )
+                lambda *args: self._message.recover_provider_continuation(*args)
             ),
             trace_recovery_state_builder=self._session._console_trace_recovery_state,
             on_trace_recovery_action=self._session._dispatch_console_trace_recovery,

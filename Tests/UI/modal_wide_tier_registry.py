@@ -124,6 +124,7 @@ MODAL_WIDE_TIER_SKIPPED: dict[str, str] = {
     "ResponseRulesModal": "95% of the viewport already, wider than the 85% tier",
     # TASK-33620.8.3: the one-time citation-records question, a two-answer
     # ConfirmationDialog that keeps the family's geometry.
+    "ConsolePluginsLockedDialog": "small confirm (ConfirmationDialog family, base width 76)",
     "CitationRecordsQuestionDialog": "tiny-by-design confirm (ConfirmationDialog family, base width 60)",
     "_PlaybackConfirmation": "tiny-by-design external-playback confirm (ConfirmationDialog family)",
     "HomeKanbanPickerModal": "compact Home Kanban column picker (base width 64)",

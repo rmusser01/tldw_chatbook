@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 from datetime import datetime
 
 from textual import on, work
@@ -284,11 +285,8 @@ class ConsoleGoalStatus(SafeModalDismissMixin, ModalScreen[None]):
         service, goal = self.coordinator.service, self.snapshot
         try:
             if action == "retry-setup":
-                await asyncio.shield(
-                    self.coordinator.launch(
-                        goal.request, goal.launch_id, app=self.app_instance
-                    )
-                )
+                self.resume_goal(goal, relaunch=True)
+                return
             elif action == "remove":
                 self._confirm_and_remove_payloads(goal)
                 return
@@ -379,18 +377,32 @@ class ConsoleGoalStatus(SafeModalDismissMixin, ModalScreen[None]):
             )
 
     @work(exclusive=True, group="goal-resume")
-    async def resume_goal(self, goal) -> None:
+    async def resume_goal(self, goal, *, relaunch: bool = False) -> None:
+        coordinator = self.coordinator
         try:
+            # TASK-49360: asked in this worker, never on the dialog's pump.
+            hold = await asyncio.to_thread(
+                import_module, "tldw_chatbook.UI.Console_Modules.plugin_lock_hold"
+            )
+            await hold.require_plugins_answered(
+                self, goal.request.binding.workspace_id
+            )
             await asyncio.shield(
-                self.coordinator.resume(
+                coordinator.launch(goal.request, goal.launch_id, app=self.app_instance)
+                if relaunch
+                else coordinator.resume(
                     goal.id, expected_revision=goal.revision, app=self.app_instance
                 )
             )
+            if relaunch:
+                coordinator.notify_goal_changed(goal.id)
         except Exception as exc:  # noqa: BLE001 - owner retains paused state on failure
             if self.is_current and self.query("#goal-error"):
                 self.query("#goal-error").first(Static).update(
                     str(exc)
                     if isinstance(exc, (ValueError, RuntimeError))
+                    else "Goal action could not be saved. Reopen this goal to inspect its current state."
+                    if relaunch
                     else "Goal conversation could not be restored. Reopen this goal to retry."
                 )
 

@@ -3280,11 +3280,47 @@ class ConsoleMessageController:
                 )
         return None, None
 
+    @staticmethod
+    def _message_session_id(controller: ConsoleChatController, message_id: str) -> str:
+        try:
+            return controller.store.session_id_for_message(message_id)
+        except KeyError:
+            return controller.store.active_session_id
+
+    async def _plugins_answered(
+        self, controller: ConsoleChatController, message_id: str
+    ) -> bool | None:
+        """TASK-49360: a reply waits while the plugins enabled here are locked."""
+        from .wiring import _plugins_answered
+
+        session_id = self._message_session_id(controller, message_id)
+        return await _plugins_answered(self._screen, session_id)
+
+    async def recover_provider_continuation(
+        self, action: str, message_id: str, version: int
+    ) -> bool | None:
+        """Run a recovery card's action; the two that resume a reply ask first.
+
+        Returns:
+            Whether it worked, or None when that question was declined. The notice
+            says so, and the card keeps its own text.
+        """
+        controller = self._screen._ensure_console_chat_controller()
+        if action in {"resume", "take_over"} and not await self._plugins_answered(
+            controller, message_id
+        ):
+            return None
+        return await controller.recover_provider_continuation(
+            action, message_id, version
+        )
+
     async def _retry_console_message(
         self,
         controller: ConsoleChatController,
         message_id: str,
     ) -> None:
+        if not await self._plugins_answered(controller, message_id):
+            return
         # TASK-343: without the sync timer these awaits run the whole
         # generation with zero on-screen feedback (the timer self-stops
         # when the run leaves an active status).
@@ -3320,6 +3356,8 @@ class ConsoleMessageController:
         """
         from ...Chat.console_turn_resend import resend_turn
 
+        if not await self._plugins_answered(controller, message_id):
+            return
         try:
             refused_echo = is_refused_echo(controller.store.get_message(message_id))
         except KeyError:
@@ -3338,6 +3376,8 @@ class ConsoleMessageController:
         controller: ConsoleChatController,
         message_id: str,
     ) -> None:
+        if not await self._plugins_answered(controller, message_id):
+            return
         self._start_console_transcript_sync_timer()
         result = await controller.continue_from_message(message_id)
         if result.visible_copy and not result.accepted:
@@ -3351,6 +3391,8 @@ class ConsoleMessageController:
         controller: ConsoleChatController,
         message_id: str,
     ) -> None:
+        if not await self._plugins_answered(controller, message_id):
+            return
         self._start_console_transcript_sync_timer()
         result = await controller.regenerate_message(message_id)
         if result.visible_copy and not result.accepted:
@@ -3363,6 +3405,33 @@ class ConsoleMessageController:
         message_id: str,
         new_content: str,
     ) -> None:
+        from . import sent_draft
+
+        session_id = self._message_session_id(controller, message_id)
+        try:
+            answer = await sent_draft.plugins_answered_for_text(
+                self._screen, session_id, "edited message"
+            )
+        except asyncio.CancelledError:  # Leaving Console before the question opened.
+            sent_draft.keep_text(
+                self._screen, new_content, session_id, what="edited message"
+            )
+            raise
+        if answer is None:  # A dialog reopened now would be lost, or hide the question.
+            await sent_draft._keep_refused_text(
+                self._screen,
+                new_content,
+                session_id,
+                what="edited message",
+                lead=sent_draft.PLUGINS_REFUSED,
+            )
+            return
+        if not answer:
+            self.app_instance.notify(sent_draft.PLUGINS_REFUSED, severity="warning")
+            await self._open_console_message_edit_modal(
+                message_id=message_id, content=new_content
+            )
+            return
         # TASK-343: without the sync timer these awaits run the whole
         # generation with zero on-screen feedback (the timer self-stops
         # when the run leaves an active status).

@@ -495,6 +495,45 @@ async def test_failed_recovery_uses_specific_message_warning() -> None:
         assert "Reload the conversation" not in rendered
 
 
+async def test_a_reason_never_hides_that_another_device_may_run_it() -> None:
+    """TASK-49360: Take over stays enabled, so its safety text stays too."""
+    message = _message(remote=True)
+    message.provider_continuation_warning = "This run used plugins."
+    state = provider_continuation_recovery_state(message, replay_available=True)
+    assert state.impact.startswith("This run used plugins. ")
+    assert "other device may still be running" in state.impact
+
+
+@pytest.mark.parametrize(
+    ("result", "warning", "status"),
+    [
+        (None, None, "Choose an available action"),  # Declined: nothing went wrong.
+        (False, "Unlock plugins first.", "If the reason above no longer applies, reload"),
+    ],
+)
+async def test_an_unchanged_card_says_what_to_do_next(
+    result, warning, status
+) -> None:
+    message = _message()
+    message.provider_continuation_warning = warning
+    before = provider_continuation_recovery_state(message, replay_available=True)
+
+    async def act(*_args):
+        return result
+
+    app = _RegionApp(lambda: message, on_action=act)
+    async with app.run_test(size=(48, 18)) as pilot:
+        await pilot.pause()
+        app.screen.query_one("#console-continuation-resume", Button).focus()
+        await pilot.press("enter")
+        await pilot.pause()
+        shown = str(app.screen.query_one("#console-continuation-status").render())
+        assert status in shown
+        impact = str(app.screen.query_one("#console-continuation-impact").render())
+        assert impact.split()[:4] == before.impact.split()[:4]
+        assert not app.screen.query_one("#console-continuation-resume", Button).disabled
+
+
 async def test_failed_recovery_without_new_warning_reenables_safe_actions() -> None:
     async def raise_recovery(*_args) -> bool:
         raise RuntimeError("private provider failure")

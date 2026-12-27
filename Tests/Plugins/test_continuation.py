@@ -665,6 +665,24 @@ async def test_actual_console_producer_persists_v2_and_controller_resumes_it(
             live_owner.provider_continuation_message_version = version + 1
         monkeypatch.setattr(store, "persist_provider_continuation_event", persist)
         stopped.clear()
+        if not legacy:  # TASK-49360: a locked run says so, and stays resumable.
+            with monkeypatch.context() as locked:
+
+                async def refuse(*_args):
+                    raise PermissionError("plugin publication fenced")
+
+                async def posture():
+                    return "locked"
+
+                locked.setattr(rig.service, "resume_maximum", refuse)
+                locked.setattr(rig.service, "authority_status", posture)
+                assert not await controller.recover_provider_continuation(
+                    "resume",
+                    owner.id,
+                    store.get_message(owner.id).provider_continuation_message_version,
+                )
+            warning = store.get_message(owner.id).provider_continuation_warning
+            assert "Unlock them in Plugins" in warning
         resumed = await controller.recover_provider_continuation(
             "resume",
             owner.id,

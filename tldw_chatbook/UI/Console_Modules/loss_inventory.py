@@ -186,7 +186,10 @@ def session_close_impact(
             _is_unsaved_message(message) for message in messages
         ),
         lifecycle=controller.lifecycle_impact(session_id=session_id),
-        has_draft=bool(draft),
+        has_draft=bool(draft)
+        # TASK-49360: edited or feedback text whose plugin check is still reading.
+        or session_id
+        in getattr(getattr(runtime, "view", None), "_console_text_on_hold", ()),
         pending_attachment_count=len(session.pending_attachments),
         pending_round_kinds=controller.pending_round_kinds(session_id),
         unsent_turn_count=len(runtime.recoveries_for_session(session_id)),

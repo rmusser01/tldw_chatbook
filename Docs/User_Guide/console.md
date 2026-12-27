@@ -1745,7 +1745,9 @@ Chats shows live and saved conversations; choosing a chat on the phone does not
 select a desktop tab. Send submits that chat's text through the native Console.
 Steer, Redirect and Stop name the current main run; a worker's guidance and Stop
 name that exact worker. Supported tool approvals and questions can be answered
-on the phone. Reviews labelled **Open terminal** remain pending there.
+on the phone. Reviews labelled **Open terminal** remain pending there. Send is
+refused while the plugins enabled for that chat are locked; see
+[Plugins start locked](plugins.md#plugins-start-locked).
 
 After **New chat** or **Open saved chat**, the phone waits for that original
 command's receipt and current live chat before selecting it. Choosing another

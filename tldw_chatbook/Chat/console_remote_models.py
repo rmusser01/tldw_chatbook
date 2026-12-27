@@ -10,6 +10,11 @@ from pydantic import BaseModel, ConfigDict, field_validator
 
 from tldw_chatbook.Canvas.limits import validate_opaque_identifier
 
+#: Refusals a phone may name (``static/mobile/app.js`` holds their words).
+PLUGINS_LOCKED = "plugins_locked"
+PLUGINS_UNAVAILABLE = "plugins_unavailable"
+NAMED_REFUSALS = frozenset({PLUGINS_LOCKED, PLUGINS_UNAVAILABLE})
+
 
 class ConsoleHostIdentity(BaseModel):
     """One retained child, scoped to its parent server lifetime."""

@@ -33,9 +33,12 @@ census.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from importlib import import_module
 from typing import Any
 
 from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
@@ -62,8 +65,13 @@ REFUSED_FOR_OTHER_CHAT = (
     "Not sent: your message in “{chat}” is still being sent. This text stays "
     "in the composer; send it again in a moment."
 )
-#: Refused feedback kept in the draft of a chat that is not on screen.
-FEEDBACK_KEPT_IN = "Not sent. Your feedback is in “{chat}”'s draft."
+#: Refused text kept in the draft of a chat that is not on screen.
+REFUSED_TEXT_KEPT_IN = "{lead} Your {what} is in “{chat}”'s draft."
+#: What a refusal says first: nothing more is known, the chat was switched while the
+#: plugin check ran, or plugins are locked.
+NOT_SENT = "Not sent."
+CHAT_CHANGED = "Not sent: the chat changed first."
+PLUGINS_REFUSED = "Not sent: plugins are not available yet."
 #: How much of a chat's title a notice names.
 _LABEL_CHARACTERS = 60
 
@@ -86,6 +94,30 @@ def chat_label(store: Any, session_id: str) -> str:
     return escape_markup(label or "Untitled")
 
 
+@contextmanager
+def text_on_hold(screen: Any, session_id: str | None) -> Iterator[None]:
+    """Have the quit and close-tab warnings count text only the caller holds."""
+    held = vars(screen).setdefault("_console_text_on_hold", [])
+    held.append(session_id)
+    try:
+        yield
+    finally:
+        held.remove(session_id)
+
+
+async def plugins_answered_for_text(
+    screen: Any, session_id: str | None, unsent: str
+) -> bool | None:
+    """``plugin_lock_hold.plugins_answered`` for text only the caller holds."""
+    from tldw_chatbook.Plugins.availability import plugins_settled
+
+    if plugins_settled(getattr(screen, "app_instance", None) or screen.app):
+        return True  # Nothing to ask: do not wait for a thread first.
+    with text_on_hold(screen, session_id):  # The first check of a run loads it.
+        hold = await asyncio.to_thread(import_module, ".plugin_lock_hold", __package__)
+    return await hold.plugins_answered(screen, session_id, notice=None, unsent=unsent)
+
+
 async def dispatch_feedback(screen: Any, text: str) -> None:
     """Dispatch review feedback; text a refusal did not send is kept (TASK-42655).
 
@@ -100,6 +132,17 @@ async def dispatch_feedback(screen: Any, text: str) -> None:
     from .prompt_queue import _preparation_refusal_detail
 
     session_id = screen._ensure_console_chat_store().active_session_id
+    try:  # TASK-49360
+        may_send = await plugins_answered_for_text(screen, session_id, "feedback")
+    except asyncio.CancelledError:  # Leaving Console before the question opened.
+        keep_text(screen, text, session_id)
+        raise
+    if not may_send:
+        await _keep_refused_text(screen, text, session_id, lead=PLUGINS_REFUSED)
+        return
+    if screen._ensure_console_chat_store().active_session_id != session_id:
+        await _keep_refused_text(screen, text, session_id, lead=CHAT_CHANGED)
+        return
     try:
         result = await screen._prompt_queue.dispatch(text)
     except (RuntimeError, ValueError) as error:
@@ -113,37 +156,88 @@ async def dispatch_feedback(screen: Any, text: str) -> None:
     await _keep_refused_text(screen, text, session_id)
 
 
-async def _keep_refused_text(screen: Any, text: str, session_id: str | None) -> None:
+def _refused_draft(screen: Any, session_id: str | None) -> tuple[Any, Any, str]:
+    """The refused chat, its composer when it is the visible one, and its draft."""
+    store = screen._ensure_console_chat_store()
+    session = next((row for row in store.sessions() if row.id == session_id), None)
+    if session is None:
+        return None, None, ""
+    visible = screen._console_visible_draft_session_id == session_id
+    composer = screen._console_composer_or_none() if visible else None
+    draft = (
+        store.session_draft(session_id) if composer is None else composer.draft_text()
+    )
+    return session, composer, draft
+
+
+async def _keep_refused_text(
+    screen: Any,
+    text: str,
+    session_id: str | None,
+    *,
+    what: str = "feedback",
+    lead: str = "",
+) -> None:
     """Keep refused text where its chat's user finds it.
 
     It becomes the chat's draft when that is empty. A draft is never replaced
     or split: a saved chat's text goes to the Draft Shelf, and a temporary
     chat's, or one the shelf refuses, is added after the draft. A host command
     being typed and a closed chat take nothing; the text is copied instead.
+
+    Args:
+        screen: The Console ``ChatScreen``.
+        text: What was not sent.
+        session_id: The chat it was for.
+        what: What to call it in the notice.
+        lead: Why it was not sent, when nothing else has said so.
     """
+    session, _composer, draft = _refused_draft(screen, session_id)
+    if (
+        session is not None
+        and draft.strip()
+        and not draft.startswith("! ")
+        and not session.ephemeral
+        and await _shelved(screen, text)
+    ):
+        screen.app_instance.notify(
+            f"{lead or NOT_SENT} Your {what} is on the Draft Shelf (in Prompts).",
+            severity="warning",
+            markup=False,
+        )
+        return
+    keep_text(screen, text, session_id, what=what, lead=lead)
+
+
+def keep_text(
+    screen: Any,
+    text: str,
+    session_id: str | None,
+    *,
+    what: str = "feedback",
+    lead: str = "",
+) -> None:
+    """``_keep_refused_text`` without the shelf, for a task that was cancelled."""
     store = screen._ensure_console_chat_store()
-    session = next((row for row in store.sessions() if row.id == session_id), None)
+    session, composer, draft = _refused_draft(screen, session_id)
     visible = screen._console_visible_draft_session_id == session_id
-    composer = screen._console_composer_or_none() if visible else None
-    draft = (
-        ""
-        if session is None
-        else composer.draft_text()
-        if composer is not None
-        else store.session_draft(session_id)
-    )
+    said, lead = bool(lead), lead or NOT_SENT
     if session is None or draft.startswith("! "):
         screen.app.copy_to_clipboard(text)
-        notice = "Not sent. Your feedback was copied to the clipboard."
+        notice = f"{lead} Your {what} was copied to the clipboard."
     elif not draft.strip():
         if composer is not None:
             composer.load_draft(text)
         store.set_session_draft(session_id, text)
-        if visible:
+        if visible and not said:
             return
-        notice = FEEDBACK_KEPT_IN.format(chat=chat_label(store, session_id))
-    elif not session.ephemeral and await _shelved(screen, text):
-        notice = "Not sent. Your feedback is on the Draft Shelf (in Prompts)."
+        notice = (
+            f"{lead} Your {what} is in the message box."
+            if visible
+            else REFUSED_TEXT_KEPT_IN.format(
+                lead=lead, what=what, chat=chat_label(store, session_id)
+            )
+        )
     else:
         if composer is not None:
             composer.move_cursor_end()  # also clears a selection
@@ -153,9 +247,11 @@ async def _keep_refused_text(screen: Any, text: str, session_id: str | None) -> 
             draft = f"{draft}\n\n{text}"
         store.set_session_draft(session_id, draft)
         notice = (
-            "Not sent. Your feedback was added after this chat's draft."
+            f"{lead} Your {what} was added after this chat's draft."
             if visible
-            else FEEDBACK_KEPT_IN.format(chat=chat_label(store, session_id))
+            else REFUSED_TEXT_KEPT_IN.format(
+                lead=lead, what=what, chat=chat_label(store, session_id)
+            )
         )
     screen.app_instance.notify(notice, severity="warning")
 

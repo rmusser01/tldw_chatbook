@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+from importlib import import_module
 from collections.abc import Awaitable, Callable
 from uuid import uuid4
 
@@ -420,6 +422,12 @@ class ConsoleGoalSetupModal(SafeModalDismissMixin, ModalScreen[GoalSnapshot | No
                     self.query("#goal-start").first(Button).label = "Start"
                     self.query("#goal-selected-checks").first().scroll_visible()
                     return
+            hold = await asyncio.to_thread(
+                import_module, "tldw_chatbook.UI.Console_Modules.plugin_lock_hold"
+            )
+            await hold.require_plugins_answered(  # TASK-49360
+                self, self._submitted.binding.workspace_id
+            )
             result = await self._start(self._submitted, self.launch_id)
             if self.is_mounted:
                 self._launch_result = result
