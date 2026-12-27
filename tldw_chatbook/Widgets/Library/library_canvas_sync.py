@@ -299,7 +299,8 @@ _NOTES_PANES = (
 )
 
 
-def _repaints(canvas: Any) -> bool:
+def repaints(canvas: Any) -> bool:
+    """Return whether ``canvas`` is about to replace its controls, or does so now."""
     return canvas._recompose_required or getattr(canvas, "recompose_in_flight", False)
 
 
@@ -321,9 +322,9 @@ def repainting_notes_canvas(note_work: Any, listing: Any) -> Any:
     for page in note_work.query("#library-note-import-canvas"):
         if page._pruning or note_work._recompose_required:
             break  # the pane replaces it
-        if _repaints(page):
+        if repaints(page):
             return page
-        if not _repaints(note_work):
+        if not repaints(note_work):
             return listing
     return note_work
 
@@ -354,8 +355,10 @@ class WaitingKeys:
         #: The control that the first key is for, or got the one on its way.
         self._aim: Any = None
 
-    def drop(self) -> None:
-        """Drop the keys: the user clicked a control after them."""
+    def drop(self, clicked: Any) -> None:
+        """Drop the keys if the user clicked a control after them."""
+        if clicked is None:
+            return
         self._keys.clear()
         if self._sent:  # still on its way up, it would act on that control
             self._sent.stop().prevent_default()
@@ -424,7 +427,7 @@ class WaitingKeys:
         for pane in panes:
             if (
                 pane.id in _NOTES_PANES
-                and _repaints(pane)
+                and repaints(pane)
                 # Behind the keys that this repaint keeps in the pane's queue.
                 and self._after(pane, partial(self._behind, pane.ancestors, self._send))
             ):

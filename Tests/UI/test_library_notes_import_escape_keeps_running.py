@@ -48,6 +48,7 @@ from Tests.UI.test_library_shell import (
     _active_library_screen,
     _seed_conversations,
     _two_conversations,
+    _wait_for_library_notes_compact,
     _wait_for_library_shell,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
@@ -597,10 +598,13 @@ async def test_the_import_review_keeps_the_keys_on_the_control_in_use(
 
     Tab right behind Enter was lost, or went on from a pane grip. A refresh moved
     focus from the button in use to Import selected items, and so did Next page
-    where it brought the last one: one more Enter, and the import ran.
+    where it brought the last one, and "Obsidian vault", which checks the files
+    again: one more Enter, and the import ran.
     """
     monkeypatch.setattr(library_note_import_state, "MAX_IMPORT_REVIEW_PAGE_SIZE", 3)
     profile = _Profile(tmp_path, monkeypatch)
+    (profile.folder / ".obsidian").mkdir()
+    check = _Gate()
     host = profile.host()
     try:
         async with host.run_test(size=SIZE) as pilot:
@@ -609,27 +613,39 @@ async def test_the_import_review_keeps_the_keys_on_the_control_in_use(
             controller = screen._library_note_import_controller
             focus_reaches = partial(_focus_reaches, screen, pilot)
             await _open_import_once_on_the_folder(host, screen, pilot, profile.folder)
-            await _review_the_folder(host, screen, pilot)
+            screen.query_one("#note-import-check").focus()
+            await focus_reaches("note-import-check")
+            await pilot.press("enter")
+            await focus_reaches("note-import-import")
             screen.query_one("#note-import-group-new-skip").focus()
             await focus_reaches("note-import-group-new-skip")
 
             listing = screen.query_one("#library-notes-canvas")
             mount_all = LibraryNoteImportCanvas.mount_all
 
-            async def refresh_and_tab_meanwhile(page, controls):
-                # The page has lost its old controls and not got the new ones.
-                patch.setattr(LibraryNoteImportCanvas, "mount_all", mount_all)
+            def finish_the_list_first(meanwhile) -> None:
+                async def mount_later(page, controls):
+                    # The page has lost its old controls and not got the new ones.
+                    patch.setattr(LibraryNoteImportCanvas, "mount_all", mount_all)
+                    meanwhile()
+                    while listing._recompose_required or listing.recompose_in_flight:
+                        await asyncio.sleep(0)
+                    await mount_all(page, controls)
+
+                patch.setattr(LibraryNoteImportCanvas, "mount_all", mount_later)
+
+            def refresh_and_tab() -> None:
                 _sync_library_canvas(screen, "notes")
                 host.post_message(Key("tab", None).set_sender(host))  # as the driver
-                while listing._recompose_required or listing.recompose_in_flight:
-                    await asyncio.sleep(0)  # the list is done first
-                await mount_all(page, controls)
 
             with monkeypatch.context() as patch:
-                patch.setattr(
-                    LibraryNoteImportCanvas, "mount_all", refresh_and_tab_meanwhile
-                )
+                finish_the_list_first(refresh_and_tab)
                 await pilot.press("enter")
+                await focus_reaches("note-import-group-new-create")
+
+                finish_the_list_first(lambda: None)
+                _sync_library_canvas(screen, "notes")  # its restore is the list's
+                controller.set_group_action("new", "create_new")  # the page repaints
                 await focus_reaches("note-import-group-new-create")
 
             await pilot.press("enter")
@@ -649,6 +665,121 @@ async def test_the_import_review_keeps_the_keys_on_the_control_in_use(
             await pilot.press("enter")
             await pilot.pause()
             assert controller.snapshot.phase is NoteImportPhase.REVIEW
+
+            controller._plan_selection = check.wrap(  # noqa: SLF001 - hold the check
+                controller._plan_selection  # noqa: SLF001
+            )
+            screen.query_one("#note-import-obsidian-mode").focus()
+            await focus_reaches("note-import-obsidian-mode")
+            await pilot.press("enter")
+            await focus_reaches("note-import-cancel")
+            check.release.set()
+            await focus_reaches("note-import-obsidian-mode")
+            assert controller.snapshot.obsidian_mode is False
+    finally:
+        check.release.set()
+        profile.close()
+
+
+async def test_focus_stays_with_the_folded_rows_of_the_import_review(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-49587: equal rows fold into one, whose title had no id to find it by.
+
+    A narrower window moved focus from it to Import selected items. A choice that
+    makes the rows equal again left focus on a button inside the fold, unseen.
+    """
+    profile = _Profile(tmp_path, monkeypatch)
+    for index in range(NOTES + 1, library_note_import_state.UNIFORM_RUN_MIN + 1):
+        (profile.folder / f"note-{index}.md").write_text(f"# Field note {index}\n")
+    host = profile.host()
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            focus_reaches = partial(_focus_reaches, screen, pilot)
+            await _open_import_once_on_the_folder(host, screen, pilot, profile.folder)
+            await _review_the_folder(host, screen, pilot)
+            title = screen.query_one("CollapsibleTitle")
+            title.focus()
+            await focus_reaches(title.id)
+            await pilot.resize_terminal(110, SIZE[1])
+            await _wait_for_library_notes_compact(screen, pilot, True)
+            await pilot.pause(0.3)  # for both restores of a resize
+            await focus_reaches(title.id)
+
+            await pilot.press("enter")
+            screen.query_one("#note-import-action-item-1-skip").focus()
+            await focus_reaches("note-import-action-item-1-skip")
+            await pilot.press("enter")
+            await focus_reaches("note-import-action-item-1-skip")
+            assert not screen.query("CollapsibleTitle")
+            await pilot.press("tab")
+            await focus_reaches("note-import-action-item-1-create")
+            await pilot.press("enter")
+            await focus_reaches("note-import-body")
+            assert screen.query("CollapsibleTitle")
+    finally:
+        profile.close()
+
+
+async def test_a_folder_name_typed_fast_in_the_import_review_stays_as_typed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-49587: two texts took turns in the box without end, and letters were lost.
+
+    Each letter changes the review, which wrote its text back into the box, some
+    letters late, and that counted as typing again.
+    """
+    profile = _Profile(tmp_path, monkeypatch)
+    LocalNoteFolderRepository(profile.database).create_folder(
+        name=profile.folder.name, parent_id=None
+    )
+    host = profile.host()
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            controller = screen._library_note_import_controller
+            await _open_import_once_on_the_folder(host, screen, pilot, profile.folder)
+            await _review_the_folder(host, screen, pilot)
+
+            async def typed_at_once(*keys: str, name: str) -> None:
+                screen.query_one("#note-import-collision-name").focus()  # selects all
+                await _focus_reaches(screen, pilot, "note-import-collision-name")
+                for key in keys:
+                    text = key if len(key) == 1 else None
+                    host.post_message(Key(key, text).set_sender(host))  # as the driver
+
+                def texts() -> list[str]:  # no box while the page is rebuilt
+                    boxes = screen.query("#note-import-collision-name")
+                    state = controller.snapshot.collision_rename_input
+                    return [*(box.value for box in boxes), state]
+
+                await _until(pilot, lambda: texts() == [name, name], texts)
+                revision = controller.snapshot.revision
+                await pilot.pause(0.3)
+                assert [controller.snapshot.revision, *texts()] == [revision, name, name]
+
+            try:
+                await typed_at_once(*"trip", "tab", name="trip")
+                screen.query_one("#note-import-collision-rename").focus()
+                await _focus_reaches(screen, pilot, "note-import-collision-rename")
+                await pilot.press("enter")
+                page = screen.query_one(LibraryNoteImportCanvas)
+                await _until(
+                    pilot,
+                    lambda: page.snapshot.collision_choice == "renamed_root"
+                    and not (page._recompose_required or page.recompose_in_flight),
+                    "the name to be chosen",
+                )
+                # The first letter takes that choice back, which rebuilds the page.
+                await typed_at_once(*"2026", name="2026")
+            finally:
+                # The app cannot close while they take turns.
+                monkeypatch.setattr(
+                    LibraryNoteImportCanvas, "_sync_collision_controls", lambda *_: None
+                )
     finally:
         profile.close()
 

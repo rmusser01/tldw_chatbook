@@ -702,11 +702,11 @@ async def test_a_pager_press_parks_focus_before_the_loading_recompose(
         ("sync", fake.focused.id)
     )
 
-    def set_focus(widget, scroll_visible=True):
-        calls.append(("set_focus", widget.id))
+    def park_focus(widget):
+        calls.append(("park_focus", widget.id))
         fake.focused = widget
 
-    fake.set_focus = set_focus
+    fake.park_focus = park_focus
     monkeypatch.setattr(
         LibraryScreen,
         "_begin_library_notes_tree_slice_request",
@@ -717,7 +717,7 @@ async def test_a_pager_press_parks_focus_before_the_loading_recompose(
         fake, key, direction="more", offset=20, pager_focus_id=pager_id
     )
 
-    assert calls == [("sync", pager_id), ("set_focus", "library-browse-library-grip")]
+    assert calls == [("sync", pager_id), ("park_focus", "library-browse-library-grip")]
     assert fake._library_notes_programmatic_focus_target is grip
     assert fake._library_notes_tree_pager_parked is grip
     assert fake._library_notes_tree_pager_press == (pager_id, 7)
