@@ -18,6 +18,7 @@ from unittest.mock import AsyncMock, Mock
 
 import pytest
 from textual import events
+from textual.css.query import NoMatches
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Static, TextArea
 
@@ -73,6 +74,7 @@ from tldw_chatbook.Widgets.confirmation_dialog import (
     UnsavedChangesDialog,
 )
 from tldw_chatbook.Widgets.Persona_Widgets.personas_library_pane import (
+    PersonasLibraryPane,
     RoleplayItemList,
 )
 
@@ -1034,6 +1036,31 @@ async def test_the_footer_drops_esc_cancel_once_a_resume_is_cancelled(
             footer.shortcut_text
         )
         assert pilot.app.screen is screen
+
+
+async def test_a_footer_refresh_while_roleplay_is_being_removed_is_skipped(
+    mock_app_instance, volume_348, monkeypatch
+):
+    """A Resume chat that ends while the user leaves Roleplay refreshes the
+    footer from its worker's ``finally``. The items pane has lost its children
+    by then, so reading the key state raised ``NoMatches``, and a failed worker
+    ends the app. New with B3; Opus review of the 2026-12-27 restack."""
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=SIZE, character_db=volume_348
+    ) as pilot:
+        screen = pilot.app.screen
+        pane = screen.query_one(PersonasLibraryPane)
+        # No await inside: the screen is only "leaving" for these calls.
+        with monkeypatch.context() as leaving:
+            leaving.setattr(
+                pane, "no_match_showing", Mock(side_effect=NoMatches("removed"))
+            )
+            with pytest.raises(NoMatches):  # The refresh does read the pane.
+                screen._refresh_key_projection()
+            for flag in ("_pruning", "_closing"):
+                with monkeypatch.context() as phase:
+                    phase.setattr(screen, flag, True)
+                    screen._refresh_key_projection()
 
 
 async def test_f6_into_the_items_pane_lands_on_the_list(mock_app_instance, volume_348):

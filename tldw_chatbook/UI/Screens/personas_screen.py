@@ -17696,7 +17696,7 @@ class PersonasScreen(BaseAppScreen):
         (``_sync_title_and_console_actions`` also resets the readiness gate),
         so a focus change does no other work (the slice gate).
         """
-        if self.is_attached:
+        if self.is_attached and not (self._pruning or self._closing):
             self._push_footer(self._shortcut_context())
 
     def on_descendant_focus(self, event: DescendantFocus) -> None:

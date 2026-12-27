@@ -187,7 +187,6 @@ class BaseAppScreen(Screen):
     #: control is removed, hidden, disabled or blurred (``_reset_focus``).
     focus_place: "Widget | None" = None
 
-
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Reject an invalid ``TAB_REGION`` when the subclass is defined.
 
