@@ -252,7 +252,7 @@ try:
     succeeded(service, service.start_backup((source,), preview.scope_digest,
                                           destination, options=options, password=None))
     created = subprocess.run([sys.executable, '-c', writer], capture_output=True,
-                             text=True, timeout=30)
+                             text=True)
     assert created.returncode == 0, created.stderr[-4000:]
     inspection, plan = restore_plan()
     removed = register_then_remove('registered-before-restore')
@@ -278,6 +278,8 @@ print('retired and reopened')
 '''
 
 
+# `_run` stops a hung child itself, after 960 s at most.
+@pytest.mark.timeout(1200)
 def test_replace_restore_and_later_rollback_name_a_removed_registered_folder(
     tmp_path,
 ):

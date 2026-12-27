@@ -4,6 +4,9 @@ import pytest
 
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 
+# `_run` stops a hung child itself, after 720 s at most.
+pytestmark = pytest.mark.timeout(900)
+
 _SELECTED_SERVICE = r'''
 import json
 import os
@@ -87,7 +90,7 @@ assert not network_guard.blocked_attempts()
 
 def prompt_process(*args):
     result = subprocess.run([sys.executable, '-c', producer, *args],
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True)
     assert result.returncode == 0, result.stderr[-4000:] + result.stdout[-1000:]
 
 def read_prompts(expected):

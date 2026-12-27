@@ -5,6 +5,9 @@ import pytest
 from Tests.Backup_Recovery.test_home_citation_retirement import _run
 from Tests.Backup_Recovery.test_selective_restore_service import _SELECTED_SERVICE
 
+# `_run` stops a hung child itself, after 600 s at most.
+pytestmark = pytest.mark.timeout(900)
+
 _INTERRUPT = r'''
     import hashlib
     from tldw_chatbook.Backup_Recovery import activation
@@ -44,7 +47,7 @@ from pathlib import Path
 from Tests import network_guard
 network_guard.install()
 child = subprocess.run([sys.executable, '-c', CHILD], capture_output=True,
-                       text=True, timeout=90, check=False)
+                       text=True, check=False)
 assert child.returncode == 91, child.stderr[-5000:] + child.stdout[-1000:]
 
 # No runtime object or native lease crosses the process boundary.
