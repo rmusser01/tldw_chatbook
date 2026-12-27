@@ -8448,14 +8448,14 @@ class LibraryNotesController:
                 button = getattr(event, "button", None)
                 LibraryNotesController._say_library_notes_trash_busy(self, button)
             return
-        if getattr(
-            self, "_trash_purge_preview_pending", False
-        ) or LibraryNotesController._library_notes_purge_confirm_open(self):
-            return  # typed after Delete forever, so it was for that question
         button = event.button
         note_id = getattr(button, "note_id", "")
         if not note_id:
             return
+        if note_id == getattr(self, "_trash_purge_preview_pending", "") or (
+            LibraryNotesController._library_notes_purge_confirm_open(self)
+        ):
+            return  # typed after Delete forever, so it was for that question
         receipt = LibraryNoteDeleteReceipt(
             note_id=note_id,
             title=getattr(button, "note_title", "") or "Untitled",
@@ -8521,9 +8521,9 @@ class LibraryNotesController:
         enrolled = getattr(trash, "enrolled_server", False)
         server_source = uses_server_notes_source(self)
         if callable(preview) and db is not None:
-            if getattr(self, "_trash_purge_preview_pending", False):
+            if getattr(self, "_trash_purge_preview_pending", ""):
                 return
-            self._trash_purge_preview_pending = True
+            self._trash_purge_preview_pending = note_id
 
             async def prepare():
                 try:
@@ -8589,7 +8589,7 @@ class LibraryNotesController:
                         message += " Select the enrolled Server in Settings and reopen Recently deleted for cross-device deletion."
                     self.app_instance.notify(message, severity="warning", markup=False)
                 finally:
-                    self._trash_purge_preview_pending = False
+                    self._trash_purge_preview_pending = ""
 
             self.run_worker(
                 prepare(), exclusive=True, group="library_note_purge_preview"
