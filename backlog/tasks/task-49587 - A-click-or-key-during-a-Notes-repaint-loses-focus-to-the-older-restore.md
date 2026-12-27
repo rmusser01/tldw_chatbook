@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25 20:30'
-updated_date: '2026-12-26 18:27'
+updated_date: '2026-12-26 22:35'
 labels:
   - library
   - notes
@@ -41,6 +41,7 @@ It happens in normal use. With nothing slowed down, Tab from the Notes list's Ne
 - [x] #10 Letters typed into the filter during a repaint end up in it, at the cursor and in order. A test pins it and is red on the code before the fix
 - [x] #11 After an error in a handler that the app survives, the next key in the Library acts. A test pins it
 - [x] #12 A click drops a key that was handed out but has not acted, unless it was pressed in a text field, and what is typed after the click does not wait for it. A test pins it
+- [x] #13 #1 to #3 hold on the Import once page as well. There, one more Enter after a choice in the review, or after Next page has brought the last page, does not start the import, and an Enter right behind the one on Import selected items does not cancel it. Tests with real keys pin it and are red on the code before the fix
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -70,6 +71,7 @@ Real keys and clicks are affected, so this fixes the product. The failing test w
 - An error in the screen's check of a key is logged, by its type only. The guard used to swallow it.
 - Restore in the Trash does nothing on the row that Delete forever prepares its question for, or while it asks: an Enter typed right after x was meant for that question.
 - Leaving Add from files while the list reloads (#7, #8). The reload rebuilt that page as well, which took focus off its button, and leaving it from there ended on a rail button. An Escape pressed at once used to be early enough; now that keys wait for the repaint, it was not. The page is no longer rebuilt for an equal snapshot, as the import page since TASK-46511. And the list entry (`_arm_library_list_entry_focus`) clears whatever control such an exit finds focused, unless a click or Tab chose it; before, it cleared only a pane grip.
+- The Import once page (#13) repaints by itself inside the note pane, and only if it has something new to show. Its focus restores were queued on the pane, which does not repaint then, so they ran one repaint late: after Enter on Import, focus went back to Cancel. `repainting_notes_canvas` names the canvas a restore has to wait for: the page, the pane, or the list if neither of them repaints. Keys wait for the page too. Its buttons without a focus role are found again by id, which its own older restore did and no longer has to. If the button used is gone or turned off, focus goes to the rows, not to Import selected items.
 
 **Evidence**, dev `03ada2ae09` against this branch before the review:
 
@@ -124,7 +126,20 @@ The two reviews after that looked at its commits `1ccd1fcaa9` and `7fef70ad03`. 
 | `test_a_second_press_on_load_more_does_not_close_a_pane` | fails | fails | passes |
 | Enter or Space up to 0.2 s after Enter on "Load more" closes the pane | 72 of 116 | 38 of 52 | 0 of 63 |
 | The same after 0.28 to 0.36 s closes the pane or opens a note | 13 of 64 | 4 of 61 | 0 of 63 |
+| Real app, the same up to 0.17 s: the pane closes, and that is saved | 4 of 7 | | 0 of 8 |
 | `test_a_key_on_its_way_when_a_click_or_a_repaint_comes`: Enter on New, then the app moves focus to a note row, without a repaint | opens that note | opens that note | does nothing |
+
+The Import once page, which none of the reviews had looked at. Real app, with 60 to 900 files:
+
+| Check | Dev | Fix |
+|---|---|---|
+| `test_focus_goes_along_with_every_step_of_an_import` and `test_the_import_review_keeps_the_keys_on_the_control_in_use` | fail | pass |
+| Enter on Next page until the last page, then once more: the import starts | 6 of 6 | 0 of 6 |
+| Enter twice on Import selected items within 0.2 s: the import is cancelled | 2 of 18 | 0 of 18 |
+| Enter on Check selection, then Enter to cancel the check: it goes on | 8 of 11 | 0 of 11 |
+| Enter on Skip all on this page, then Tab within 0.12 s: focus does not move on | 1 of 6 | 0 of 6 |
+| Test app, Enter twice on Confirm this match: the import starts | 3 of 3 | 0 of 3 |
+| Test app, a refresh while a row's button is in use: focus goes to Import selected items | yes | no |
 
 **Behaviour that changed besides**
 - A control without a focus role, such as Export, keeps focus when nobody moves it. The filter used to get it. That is also the second case of TASK-34000.89.
@@ -140,10 +155,12 @@ The two reviews after that looked at its commits `1ccd1fcaa9` and `7fef70ad03`. 
 - In a window of 90 columns or less, opening a note folds the list, and the app puts focus on the grip of the Items pane until the note is there. A second Enter then opens that pane and saves that. At 100 columns or more it does not happen.
 - When the Add from files page itself changes, focus still goes to a pane grip: after Enter on Keep a folder synced, for example. What a sync of that page queues for after its repaint only runs when the page is left.
 - A click up to about 60 ms after leaving Create or Add from files loses to the landing on the first note row.
+- Each choice in the import review scrolls it back to the top, so a button far down keeps focus out of view.
+- The review opens with focus on Import selected items. An Enter meant for Cancel check that comes just after that starts the import.
 
 New with this change, and accepted: there is no limit on how long keys wait. If a repaint stalls, they act when it ends. Of the keys typed during one repaint, those after a key that starts something (`n`, or Enter on a button) are dropped. A key pressed after leaving Add from files, before the note rows are there, more often finds nothing focused; focus is then in the filter once they are. A letter that is a command of the list, such as `n`, is lost if the note that was opened just before gets focus first; on dev it still made a new note. While Delete forever prepares its question, which can take long with a slow server, Restore on the same row does nothing and does not say so. After Enter in the filter or in the rail's search box the cursor stays in the text, and what is typed next is added to it. On dev all of the text was selected, so the next letter replaced it; the Media and Skills filters already kept the cursor. If Enter is pressed in the filter, the app moves focus to a row before it has come up, another key is typed there and only then a repaint starts, that Enter opens the note; it takes a busy screen and could only be staged.
 
-**Files.** `UI/Navigation/base_app_screen.py`, `Utils/text_selection_crash_guard.py`, `Widgets/Library/library_canvas_sync.py`, `UI/Library_Modules/canvas_sync.py`, `UI/Library_Modules/library_notes_controller.py`, `UI/Screens/library_screen.py`, `Widgets/Library/library_notes_canvas.py`, `Widgets/Library/library_notes_add_from_files_canvas.py`; tests in `Tests/UI/test_library_notes_move_never_false_conflicts.py`, `Tests/UI/test_library_notes_focus_capture_and_export_outcomes.py`, `Tests/UI/test_library_shell.py`, `Tests/Widgets/Library/test_library_notes_add_from_files_canvas.py`, `Tests/Architecture/test_base_app_screen_recompose_focus_seam.py`, `Tests/UI/test_screen_navigation.py` and `Tests/App/test_detached_focus_guard.py`; `Docs/security/production-diagnostic-inventory.json`, one more log line; the User Guide's Notes and Search pages, `Docs/Architecture/library-shell.md` and three lessons files.
+**Files.** `UI/Navigation/base_app_screen.py`, `Utils/text_selection_crash_guard.py`, `Widgets/Library/library_canvas_sync.py`, `UI/Library_Modules/canvas_sync.py`, `UI/Library_Modules/library_notes_controller.py`, `UI/Screens/library_screen.py`, `Widgets/Library/library_notes_canvas.py`, `Widgets/Library/library_notes_add_from_files_canvas.py`, `Widgets/Library/library_note_import_canvas.py`; tests in `Tests/UI/test_library_notes_move_never_false_conflicts.py`, `Tests/UI/test_library_notes_focus_capture_and_export_outcomes.py`, `Tests/UI/test_library_shell.py`, `Tests/Widgets/Library/test_library_notes_add_from_files_canvas.py`, `Tests/Architecture/test_base_app_screen_recompose_focus_seam.py`, `Tests/UI/test_screen_navigation.py`, `Tests/UI/test_library_notes_import_escape_keeps_running.py` and `Tests/App/test_detached_focus_guard.py`; `Docs/security/production-diagnostic-inventory.json`, one more log line; the User Guide's Notes and Search pages, `Docs/Architecture/library-shell.md` and three lessons files.
 
 **Review.** Local code review in three rounds and a check of the head. It led to these fixes: a file over its size limit, a Tab that did not wait right after a list was entered, a list that scrolled although nobody moved when two requests shared a repaint, and texts that said F6 does not wait. With the pull request open, the exit test in `test_library_shell.py` turned out to fail with this change; its fix (#7, #8) had a review of its own, without important findings. One clearer condition, more exact wording and three of the limits above came from it.
 
@@ -154,4 +171,6 @@ The review of those fixes found seven more things, and all are dealt with. After
 The review of those seven fixes found four things, two of them caused by the fixes. A key was aimed at whatever had focus when it came up, not when it was pressed, so an Enter pressed on New could open a note and r could restore another row. What was typed at the list could still end up in the note that was opening: `n`, or text after a click that the repaint lost. Restore was refused on every row while Delete forever prepared its question, not only on that one. And the guide and AC #12 promised more of a click than is true. The proposed fix for the second one dropped every waiting key; Escape and Ctrl+N were then lost in 15 of 16 tries where dev obeys them, so only what a text box would use itself is dropped.
 
 Two more reviews ran side by side. One, of `1ccd1fcaa9`, found that two older tests in `test_screen_navigation.py` failed: they call `on_key` with a stand-in for the key. The light CI tier does not run them, so dev would have turned red after the merge. It also found the second Enter on "Load more", the cursor after the user's own Enter, the slow note in a narrow window, the errors nobody would see, and sentences that said too much. The other, of `7fef70ad03`, closed the four points above and found that the aim of a key was only checked if the key had waited, a count that did not hold up, and three conditions that no test pinned. Giving the loading button focus at once first broke four older paging tests: right after the list has opened, its own request for the first row runs in the same repaint, and the button has to come after that.
+
+A wide run of the Notes and Library tests then found the Import once page (#13): `test_import_once_completes_by_keyboard_alone` failed in 2 of 26 runs with this change and in none of 26 on dev. The restores there had always run one repaint late. The first fix left a restore on the pane when nothing repaints. It then waited for some later repaint, and a page scrolled with the mouse wheel jumped back to the focused row; the list, which every sync repaints, takes it now.
 <!-- SECTION:NOTES:END -->
