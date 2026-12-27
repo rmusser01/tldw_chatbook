@@ -236,6 +236,7 @@ class _OriginalReadGate:
         self.loop = asyncio.get_running_loop()
         self.entered_async = asyncio.Event()
         self.returned_async = asyncio.Event()
+        self.taking_config_locks = threading.Event()
         self.reader_actor = None
         self.held_frame = None
         self.main_actor = threading.current_thread()
@@ -274,6 +275,7 @@ class _OriginalReadGate:
                 assert self.release.wait(
                     30
                 ), "test never released the original stock reader"
+                self._take_config_locks()
         elif (
             code is self.native.__code__
             and self.held_frame is not None
@@ -287,6 +289,45 @@ class _OriginalReadGate:
                 if parent is None:
                     break
                 parent = parent.f_back
+
+    def _take_config_locks(self):
+        """Wait for the two config locks on the released reader's own thread.
+
+        The reader only probes them: while any other thread holds one it raises
+        ``_DisplayConfigBusy``, and the app soon reads again. This gate needs
+        this exact read to return, so it takes them first (TASK-51043).
+        Nothing is held before the release, and from there on the read itself
+        would hold them. The reader's thread settles its future, so the
+        callbacks free both locks whether the read returned or raised, just
+        after the event loop is told. The two waits end inside the callers'
+        10 s, so a lock that stays held is reported as this assert.
+        """
+        from tldw_chatbook import config
+
+        assert self.held_future is not None, self.future_capture
+        self.taking_config_locks.set()
+        for lock in (config._settings_rebuild_lock(), config._config_file_lock()):
+            assert lock.acquire(timeout=4), "a config lock was never freed"
+            self.held_future.add_done_callback(lambda _future, lock=lock: lock.release())
+
+    async def release_while_config_is_busy(self):
+        """Release the reader while another thread holds the config file lock.
+
+        Any app thread can hold one at that moment. Unless the gate waits for
+        the locks itself, the reader refuses on every run (TASK-51043).
+        """
+        from tldw_chatbook import config
+
+        held = threading.Event()
+
+        def hold():
+            with config._config_file_lock():
+                held.set()
+                self.taking_config_locks.wait(5)
+
+        threading.Thread(target=hold, daemon=True).start()
+        assert await asyncio.to_thread(held.wait, 10), "config lock never held"
+        self.release.set()
 
     def _return(self, code, offset, value):
         frame = sys._getframe(1)
@@ -836,6 +877,7 @@ async def test_actual_close_publishes_real_tabs_before_stock_read_release(
                 assert all(item.retired.done() and not item.retired.cancelled() for item in drain_facts["reads"])
             else:
                 assert not gate.completed_checked_read, "tab assertion happened after reader completion"
+                await gate.release_while_config_is_busy()
         finally:
             gate.release.set()
             if lock_owned:
