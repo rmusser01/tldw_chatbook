@@ -733,6 +733,25 @@ def _drop_replaced_continuation(
             controller._release_retired_prepared_evidence(current)
 
 
+def _forget_live_turn(
+    controller: ConsoleChatController, store: ConsoleChatStore, continuation: Any
+) -> None:
+    """Drop an ended turn's live state; its owner must be released already.
+
+    A turn left to its recovery card is then built again by Retry response. Resuming
+    it instead would fail on every press: it has no trace request, and only a sent
+    message gets the card that can make one.
+    """
+    preparation_id = continuation.preparation_id
+    controller._settle_accepted_preparation(preparation_id)
+    with store.durable_preparation_lock:
+        current = controller._durable_postcommit_continuations.pop(preparation_id, None)
+        if current is not None:
+            controller._release_retired_prepared_evidence(current)
+            store.retire_durable_acceptance(preparation_id, continuation.fingerprint)
+    store.release_durable_postcommit_activity(preparation_id)
+
+
 async def close_turn_failed_before_publication(
     controller: ConsoleChatController,
     owner: _OrdinaryNativeCommitOwner | None,
@@ -889,13 +908,7 @@ async def close_turn_failed_before_publication(
         controller._restore_dispatch_recovery_after_settlement_failure(
             session_id, commit.assistant_message_id
         )
-    controller._settle_accepted_preparation(preparation_id)
-    with store.durable_preparation_lock:
-        current = controller._durable_postcommit_continuations.pop(preparation_id, None)
-        if current is not None:
-            controller._release_retired_prepared_evidence(current)
-            store.retire_durable_acceptance(preparation_id, continuation.fingerprint)
-    store.release_durable_postcommit_activity(preparation_id)
+    _forget_live_turn(controller, store, continuation)
     await _save_user_message_rows(controller, owner, rows, refused=not settled)
     return result
 
@@ -1508,7 +1521,7 @@ async def _controller_accept_durable_turn(
         if trace_error is not None:
             if native_owner.caller_cancelled:
                 # Stop, close or quit wins over the lost record (TASK-33621.59): the
-                # turn ends below like any other cancelled one, with no card to answer.
+                # turn ends here like any other cancelled one, without a trace card.
                 record_send_stage("trace_provenance", "failed", error=trace_error)
                 # The lock that refused the record may still be held.
                 _claim_user_message_rows(native_owner.store, commit)
@@ -1522,6 +1535,19 @@ async def _controller_accept_durable_turn(
                         result.terminal_status
                         is _source_controller.ConsoleRunStatus.BLOCKED
                     )
+                    if not self._ordinary_native_commit_current(native_owner):
+                        _drop_replaced_continuation(self, preparation.preparation_id)
+                    elif (
+                        refused
+                        and origin is not _source_controller.ConsoleSubmissionOrigin.MANUAL
+                    ):
+                        self._release_ordinary_native_commit(native_owner)
+                        self._transition_preparation(
+                            preparation.preparation_id,
+                            _source_controller.ConsoleTurnPreparationState.COMMITTING,
+                            _source_controller.ConsoleTurnPreparationState.ACCEPTED,
+                        )
+                        _forget_live_turn(self, native_owner.store, continuation)
                     return result
                 finally:
                     await _save_user_message_rows(

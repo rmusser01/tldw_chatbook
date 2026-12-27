@@ -37,14 +37,14 @@ With request capture on, the trace record of every send is written on the event 
 
 ## Implementation Notes
 
-A send's trace record, and the closing of a queued or agent-started turn whose record failed, now run off the event loop. With the write lock held for 2 s, the loop stood still for all of it before the change, in all five cases; the new tests allow at most 1 s. They count only time under the lock: the reply that follows still loads its tokenizer and modules on the loop, which took up to 1 s on a busy machine.
+A send's trace record, and the closing of a queued or agent-started turn whose record failed, now run off the event loop. With the write lock held for 2 s, the loop stood still for all of it before the change, in all five cases. The new tests hold it for 3 s and allow a stall of at most 1.5 s. They count only time under the lock: the reply that follows still loads its tokenizer and modules on the loop, which took up to 1 s on a busy machine.
 
 **Approach**
 - Both writes go through `_run_owned_native_call`, like the save before them. The save's owner stays registered until they end, so Stop, close, quit and a cancelled caller wait for one outcome and nothing settles the turn twice. Agent starts now register that owner after their save.
-- Stop, close, quit or a cancelled caller wins over a trace record that then fails: the turn ends as stopped or failed, without a Retry card. After that failure only one thing can still wait for the lock on the event loop: saving a capture or privacy choice made before the chat's first message (TASK-49432).
+- Stop, close, quit or a cancelled caller wins over a trace record that then fails: the turn ends as stopped or failed, without a Retry card. If the turn cannot be ended either, it is left to its recovery card, where Retry response builds it again. After that failure two things can still wait for the lock on the event loop, as in any send: saving a capture or privacy choice made before the chat's first message, and saving the context a prompt hook added (both in TASK-49432).
 - If the store is replaced during a write, the old turn's end stays in its own store. A chat replaced inside the same store is not handled: only `ConsoleChatStore.restore_state` does that, and the app never calls it.
 - `close_turn_failed_before_publication` now holds the whole closing path that was in the controller, whose size row drops to 28,930.
-- The user message's own trajectory record is written in the background once the turn's end has been published, because it can wait for the lock ten times over. A backup waits for it, and a quit gives it the usual grace; a writer still waiting then keeps the process alive until the lock clears or the exit watchdog ends it. It is also written when the turn could not be closed, so a reply retried from the recovery card is recorded in its own turn. The one exception is a quit already under way when the database refuses to close the turn: then it is skipped.
+- The user message's own trajectory record is written in the background once the turn's end has been published, because it can wait for the lock ten times over. A backup waits for it, and a quit gives it the usual grace; a writer still waiting then keeps the process alive until the lock clears or the exit watchdog ends it. It is also written when the turn could not be closed, so a reply retried from the recovery card is recorded in its own turn. The one exception is a quit already under way when the turn is left open, because the database refused to close it or because its queue had already ended: then it is skipped.
 
 **How turns end** (`Tests/Chat/test_console_trace_write_off_loop.py`)
 - Every combination of Stop, cancel, close and quit during either write closes the turn exactly once, except one: quitting while a queued turn's record is being written leaves it open, and the reopened chat offers it for recovery.
@@ -63,6 +63,10 @@ A send's trace record, and the closing of a queued or agent-started turn whose r
 - Slow quit, caused by the second round's fixes: a quit while the database refused to close the turn also waited for the user message's own record, 172 s in all with the lock still held (15.6 s for the close alone).
 - Important, caused by this change for a sent message: after Stop, quit or a cancelled caller, a record refused by a lock that stayed held was followed by the message's own record on the event loop, which waits for the same lock ten times. The message's rows are now claimed before the turn is published and written off the loop after it ends, on every path that follows a refused record.
 - The others were wording here, in the docstrings and in the user guide, the stall limit, and one more on-loop write for TASK-49432.
+
+**Fourth review** (Opus): one important and three minor findings, all answered. A 40 s lock with Stop or quit no longer stalled the loop (0.1 s at most).
+- Important, caused by this change: after Stop, a queued or agent-started turn whose record and end were both refused got a recovery card whose Retry response failed on every press. Its live state was kept without a trace request, and only a sent message can get one from there. That state is now dropped, as when such a turn is closed without Stop, so Retry response builds the turn again. The retry test covers it for both kinds of turn, and fails on the version reviewed.
+- The others were a comment, these notes and one more on-loop write for TASK-49432.
 
 **Not fixed here, same on the base:** Stop on an agent start between its save and its owner's registration leaves the turn open with no recovery offered, and the chat refuses the next send until the app restarts.
 

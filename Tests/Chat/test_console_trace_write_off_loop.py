@@ -37,7 +37,7 @@ from tldw_chatbook.Chat.console_trace_provenance import TraceProvenancePersisten
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
-_HOLD_SECONDS = 2.0
+_HOLD_SECONDS = 3.0
 _ORIGINS = {
     "manual": ConsoleSubmissionOrigin.MANUAL,
     "queued": ConsoleSubmissionOrigin.QUEUED,
@@ -181,14 +181,11 @@ async def _longest_stall_under_lock(turn: _Turn, *, stopped: bool = False) -> fl
     and its modules on the loop, which takes over 0.5 s on a busy machine.
     ``stopped`` presses Stop while the record is written, before the lock is taken.
     """
-    loop = asyncio.get_running_loop()
-
-    async def press_stop() -> None:
-        assert turn.controller.stop_active_run() is True
+    press_stop = _stop_button(turn)
 
     def reach_the_lock() -> None:
         if stopped:
-            asyncio.run_coroutine_threadsafe(press_stop(), loop).result(timeout=20)
+            press_stop()
         _lock_the_database(turn)
 
     beats: list[float] = []
@@ -222,6 +219,16 @@ async def _longest_stall_under_lock(turn: _Turn, *, stopped: bool = False) -> fl
     )
 
 
+def _stop_button(turn: _Turn) -> Any:
+    """Return a callable that presses Stop on the loop, from any other thread."""
+    loop = asyncio.get_running_loop()
+
+    async def press() -> None:
+        assert turn.controller.stop_active_run() is True
+
+    return lambda: asyncio.run_coroutine_threadsafe(press(), loop).result(timeout=20)
+
+
 def _lock_the_database(turn: _Turn) -> None:
     """Hold the write lock from another connection for ``_HOLD_SECONDS``."""
     acquired = threading.Event()
@@ -243,12 +250,12 @@ def _lock_the_database(turn: _Turn) -> None:
 
 
 def _refuse_the_close_once(turn: _Turn, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail the first write that closes a failed turn, as a busy database does."""
+    """Fail the first write that closes a turn, as a busy database does."""
     repository = type(turn.store.persistence.console_dispatch_repository)
     settle, refused = repository.settle_with_assistant, []
 
     def refuse_once(owner: Any, settlement: Any) -> Any:
-        if settlement.terminal_state == "failed" and not refused:
+        if settlement.terminal_state in {"failed", "stopped"} and not refused:
             refused.append(True)
             raise RuntimeError("database is locked")
         return settle(owner, settlement)
@@ -392,14 +399,48 @@ async def test_an_agent_start_that_gets_no_owner_leaves_nothing_behind(
         await _finish(turn)
 
 
+@pytest.mark.parametrize(
+    ("origin", "stopped", "refused"),
+    [
+        ("queued", False, "closing"),
+        ("agent", False, "closing"),
+        ("queued", True, "closing"),
+        ("agent", True, "closing"),
+        ("queued", True, "publishing"),
+        ("agent", True, "publishing"),
+    ],
+)
 async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    origin: str,
+    stopped: bool,
+    refused: str,
 ) -> None:
-    """Its message must open the turn even though the turn could not be closed."""
-    turn = await _turn(tmp_path, monkeypatch, "queued")
+    """Retry must work, and its message must open the turn it could not close."""
+    turn = await _turn(tmp_path, monkeypatch, origin)
     turn.trace_fails = True
     controller, store, session_id = turn.controller, turn.store, turn.session_id
-    _refuse_the_close_once(turn, monkeypatch)
+    if stopped:
+        store.switch_session(session_id)
+        turn.on_trace_write = _stop_button(turn)
+    if refused == "closing":
+        _refuse_the_close_once(turn, monkeypatch)
+    else:
+        press_stop, publish = turn.on_trace_write, store.publish_durable_turn_owners
+        refusals: list[str] = []
+
+        def stop_then_refuse() -> None:
+            press_stop()
+            refusals.append("database is locked")
+
+        def refuse_once(*args: Any, **kwargs: Any) -> Any:
+            if refusals:
+                raise RuntimeError(refusals.pop())
+            return publish(*args, **kwargs)
+
+        turn.on_trace_write = stop_then_refuse
+        monkeypatch.setattr(store, "publish_durable_turn_owners", refuse_once)
     try:
         await turn.send()
         assert store.dispatch_recovery_for_presentation(session_id) is not None
@@ -408,6 +449,8 @@ async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn
         retried = await controller.retry_dispatch_recovery(session_id)
 
         assert retried.accepted is True, retried.visible_copy
+        assert retried.terminal_status is ConsoleRunStatus.COMPLETED
+        assert store.dispatch_recovery_for_presentation(session_id) is None
         # The scripted provider skips the finish that writes a reply's record.
         store.record_trajectory_timing(
             store.messages_for_session(session_id)[-1].id,
@@ -415,10 +458,14 @@ async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn
             flush=True,
         )
         assert await _until(turn.record_saved), "the message's own record was dropped"
-        assert sorted(turn.recorded()[-2:]) == [
-            ("reply", "assistant", "second"),
-            ("second", "user", "second"),
+        records = turn.recorded()[-2:]
+        asked = next(text for text, kind, _opened in records if kind == "user")
+        assert sorted((kind, opened) for _text, kind, opened in records) == [
+            ("assistant", asked),
+            ("user", asked),
         ]
+        following = await controller.run_prompt_chain("next", session_id=session_id)
+        assert following.accepted is True, following.visible_copy
     finally:
         await _finish(turn)
 
