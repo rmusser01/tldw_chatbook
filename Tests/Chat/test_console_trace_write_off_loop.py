@@ -399,6 +399,44 @@ async def test_a_reply_retried_after_a_refused_close_is_recorded_in_its_own_turn
         await _finish(turn)
 
 
+@pytest.mark.parametrize("origin", ["queued", "agent"])
+async def test_a_quit_does_not_wait_for_the_record_of_a_turn_it_could_not_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    """The record would wait ten times more for the lock that refused the close."""
+    turn = await _turn(tmp_path, monkeypatch, origin)
+    turn.trace_fails = True
+    controller, store = turn.controller, turn.store
+    closing, refuse = threading.Event(), threading.Event()
+    write_rows, attempted = store.write_trajectory_rows, []
+
+    def refused_close(*_args: Any, **_kwargs: Any) -> bool:
+        closing.set()
+        refuse.wait(timeout=20)
+        raise RuntimeError("database is locked")
+
+    def observed_rows(rows: Any) -> bool:
+        attempted.extend(row.message_id for row in rows)
+        return write_rows(rows)
+
+    monkeypatch.setattr(store, "settle_accepted_durable_turn", refused_close)
+    monkeypatch.setattr(store, "write_trajectory_rows", observed_rows)
+    send = asyncio.create_task(turn.send())
+    try:
+        assert await _until(closing.is_set)
+        controller.begin_shutdown()
+        refuse.set()
+        await asyncio.wait_for(asyncio.gather(send, return_exceptions=True), 20)
+
+        assert turn.saved()[0] == ["accepted"]
+        assert turn.last_asked() not in attempted
+        assert not controller._maintenance_background
+    finally:
+        refuse.set()
+        await asyncio.gather(send, return_exceptions=True)
+        await _finish(turn)
+
+
 _WRITES = [
     ("manual", "record"),
     ("queued", "record"),

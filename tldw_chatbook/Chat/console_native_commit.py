@@ -671,16 +671,23 @@ async def _save_user_message_rows(
     controller: ConsoleChatController,
     owner: _OrdinaryNativeCommitOwner,
     rows: list[TrajectoryRowWrite],
+    *,
+    refused: bool,
 ) -> None:
     """Write a turn's own trajectory rows once its end has been published.
 
     Best effort. The writer can wait for the lock ten times over, so the chat
     never waits for it: it runs in the background, where a backup waits for it
     and a quit gives it the usual grace.
+
+    A quit already under way no longer looks for new background work, so the rows
+    are awaited there, unless the database just ``refused`` this turn a write:
+    waiting on that lock again would keep the app open for minutes.
     """
     from loguru import logger
 
-    if not rows:
+    quitting = controller._shutdown_requested.is_set()
+    if not rows or (quitting and refused):
         return
 
     async def save() -> None:
@@ -695,8 +702,8 @@ async def _save_user_message_rows(
                 "Saved message not recorded (exception_type={})", type(error).__name__
             )
 
-    if controller._shutdown_requested.is_set():
-        await save()  # A quit no longer looks for new background work.
+    if quitting:
+        await save()
     else:
         controller._retain_maintenance_task(save())
 
@@ -823,7 +830,7 @@ async def close_turn_failed_before_publication(
         persistence=owner.persistence,
         database=owner.database,
     )
-    owner.caller_cancelled |= completion.caller_cancelled or owner.explicit_stop
+    owner.caller_cancelled |= completion.caller_cancelled
     if completion.error is not None:
         report("settlement", completion.error)
     settled = (
@@ -862,7 +869,7 @@ async def close_turn_failed_before_publication(
             result = _controller_retain_original_native_commit_recovery(
                 controller, owner, commit, record_trajectory=False
             )
-        await _save_user_message_rows(controller, owner, rows)
+        await _save_user_message_rows(controller, owner, rows, refused=not settled)
         return result
     controller._release_ordinary_native_commit(owner)
     # A background chat's failure notice names this turn, not the one before it.
@@ -886,7 +893,7 @@ async def close_turn_failed_before_publication(
             controller._release_retired_prepared_evidence(current)
             store.retire_durable_acceptance(preparation_id, continuation.fingerprint)
     store.release_durable_postcommit_activity(preparation_id)
-    await _save_user_message_rows(controller, owner, rows)
+    await _save_user_message_rows(controller, owner, rows, refused=not settled)
     return result
 
 
@@ -1490,7 +1497,10 @@ async def _controller_accept_durable_turn(
                 self, native_owner, commit, record_trajectory=False
             )
             await _save_user_message_rows(
-                self, native_owner, _user_message_rows(native_owner.store, commit)
+                self,
+                native_owner,
+                _user_message_rows(native_owner.store, commit),
+                refused=trace_error is not None,
             )
             return result
         if trace_error is not None:
