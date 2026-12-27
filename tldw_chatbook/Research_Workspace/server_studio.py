@@ -50,6 +50,7 @@ from .server_studio_audio import ServerStudioAudio, native_speech_ids, speech_ar
 from .server_study import output_creation_time, study_payload, study_result
 from .studio_generation import (
     StudioGeneratedOutput,
+    StudioRetryUnavailable,
     StudioTargetChanged,
     validate_diagram_text,
 )
@@ -978,7 +979,9 @@ class ServerStudioAdapter:
 
         def validated(row):
             if row.get("status") == "unlinked":
-                raise ValueError("The Studio link was removed. Start a new generation.")
+                raise StudioRetryUnavailable(
+                    "The Studio link was removed. Start a new generation"
+                )
             if (
                 row.get("id") != artifact_id or row.get("workspace_id") != ref.workspace_id
                 or row.get("producer_metadata") != producer or row.get("content")
@@ -995,7 +998,10 @@ class ServerStudioAdapter:
                 raise StudioTargetChanged("The previous Workspace output reference changed")
             detail = await self._native_detail(output, client)
             if not _is_current(detail):
-                raise ValueError("The native output changed before linking")
+                raise StudioRetryUnavailable(
+                    "The new output was edited or deleted on the Server before "
+                    "Studio could link it. Look for it there, or start a new generation"
+                )
             try:
                 row = await service.save_workspace_artifact(
                     workspace_id=ref.workspace_id, artifact_id=artifact_id, artifact_type=mapping.artifact_type,

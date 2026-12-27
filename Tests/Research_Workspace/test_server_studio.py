@@ -544,6 +544,41 @@ async def test_slides_saved_during_a_server_change_are_not_generated_twice(monke
     assert len(launches) == 1
 
 
+@pytest.mark.parametrize("change", ("edited", "deleted"))
+async def test_retry_ends_when_a_native_output_changed_before_it_was_linked(
+    monkeypatch, change
+):
+    from types import SimpleNamespace
+
+    from tldw_chatbook.Research_Workspace import server_studio
+
+    launches, deck = [], "0b9c5a52-6a86-4c1b-9a35-3a3f0a6f1c11"
+
+    async def generate(_client, _requested, _cancel):
+        launches.append(True)
+        return StudioGeneratedOutput("complete", native_owner=(deck, 1))
+
+    async def presentation(_deck):
+        return SimpleNamespace(
+            id=deck,
+            version=2,
+            deleted=change == "deleted",
+            source_type="media",
+            source_ref="media-1",
+        )
+
+    server = _ArtifactServer()
+    server.get_presentation = presentation
+    monkeypatch.setattr(server_studio, "generate_native_slides", generate)
+    owner = ServerStudioAdapter(lambda _ref: server)
+    service = ResearchStudioService(owner, owner)
+    turn = replace(server_request(), output_kind="slides")
+    with pytest.raises(StudioRetryUnavailable, match="Look for it there"):
+        await service.generate(turn, lambda _chunk: None, asyncio.Event())
+    assert len(launches) == 1 and server.saved == {}
+    assert service.pending(SERVER) is None and not service.attempt(turn).unsaved_result
+
+
 async def test_native_generation_and_delete_check_their_own_policy_action():
     import asyncio
 
