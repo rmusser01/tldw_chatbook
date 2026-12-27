@@ -1399,60 +1399,181 @@ async def test_character_open_survives_the_cancelled_console_resume_it_joined(
     assert store.saved_session_ready(session)
 
 
-@pytest.mark.asyncio
-async def test_open_returns_to_its_chat_when_a_cancelled_opener_switched_away(
-    monkeypatch,
-):
-    """The other opener had shown this chat, then went back during preparation."""
-    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+def _workspace_screen(store, registry, **seams):
+    """One Console screen's opener and rollback over a shared store and registry."""
+    from types import MethodType
+
     from tldw_chatbook.UI.Console_Modules.workspace import ConsoleWorkspaceController
-
-    store = ConsoleChatStore()
-    before = store.create_session(title="Before")
-    opened = store.restore_persisted_session(
-        title="Saved",
-        workspace_id=None,
-        persisted_conversation_id="saved",
-        all_nodes=[],
-    )
-    assert store.active_session_id == opened.id
-
-    async def prepare(*_args):
-        store.switch_session(before.id)
-
-    monkeypatch.setattr(
-        "tldw_chatbook.UI.Console_Modules.conversation_token_preparation.prepare_conversation_tokens",
-        prepare,
-    )
 
     async def nothing(*args, **kwargs):
         pass
 
-    bound = []
     host = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            workspace_registry_service=registry, notify=lambda *args, **kwargs: None
+        ),
+        bound=[],
         _screen=None,
-        _console_session_id_for_workspace_conversation=lambda _target: opened.id,
+        _console_chat_store=store,
+        _ensure_console_chat_store=lambda: store,
         _ensure_chat_controller_fn=lambda: SimpleNamespace(
             store=store, switch_session=store.switch_session
         ),
         _begin_manual_read_visit=None,
         _complete_manual_read_visit=None,
         _capture_console_draft_switch_snapshot=lambda: None,
-        _bind_composer_after_switch=lambda: bound.append(store.active_session_id),
-        _set_active_workspace_for_console_session=lambda session_id: None,
+        _bind_composer_after_switch=lambda: host.bound.append(store.active_session_id),
         _refresh_console_effective_scope_and_sync=nothing,
         _sync_console_chat_core_state=lambda: None,
         _sync_native_console_chat_ui_fn=nothing,
         _sync_temporary_chip_fn=lambda: None,
         _focus_composer_if_needed_fn=lambda **kwargs: None,
         _refresh_console_conversation_browser_after_selection=nothing,
+        _active_console_workspace_id_for_conversation_search=lambda: registry.active,
+        _current_console_workspace_context=lambda: store.workspace_context,
+        _set_conversation_row_loading_fn=lambda *args: None,
     )
+    for name in (
+        "open_console_workspace_conversation",
+        "_restore_console_session_after_failed_open",
+        "_set_active_workspace_for_console_session",
+        "_activate_console_workspace_for_browser_row",
+        "_console_session_id_for_workspace_conversation",
+    ):
+        setattr(host, name, MethodType(getattr(ConsoleWorkspaceController, name), host))
+    vars(host).update(seams)
+    return host
 
-    assert await ConsoleWorkspaceController.open_console_workspace_conversation(
-        host, "saved"
+
+class _Registry:
+    """The registry calls an open makes: read, set and clear the active workspace."""
+
+    def __init__(self, active):
+        self.active = active
+
+    def get_active_workspace(self):
+        return self.active and SimpleNamespace(
+            workspace_id=self.active, name=self.active
+        )
+
+    def set_active_workspace(self, workspace_id):
+        self.active = workspace_id
+
+    def clear_active_workspace(self):
+        self.active = None
+
+
+def _two_workspace_chats():
+    """The user's chat in one workspace, and a saved chat in front in another."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    store = ConsoleChatStore()
+    other = store.create_session(title="Other", workspace_id="ws-other")
+    opened = store.restore_persisted_session(
+        title="Saved",
+        workspace_id="ws-saved",
+        persisted_conversation_id="saved",
+        all_nodes=[],
     )
     assert store.active_session_id == opened.id
-    assert bound == [opened.id]
+    return store, _Registry("ws-saved"), other, opened
+
+
+def _prepare_with(monkeypatch, step):
+    monkeypatch.setattr(
+        "tldw_chatbook.UI.Console_Modules.conversation_token_preparation.prepare_conversation_tokens",
+        step,
+    )
+
+
+@pytest.mark.asyncio
+async def test_open_returns_to_its_chat_when_a_cancelled_opener_switched_away(
+    monkeypatch,
+):
+    """The cancelled opener had shown this chat; its screen may be gone by now."""
+    store, registry, before, opened = _two_workspace_chats()
+    left_screen = _workspace_screen(store, registry)
+    screen = _workspace_screen(store, registry)
+
+    async def prepare(*_args):
+        assert await left_screen._restore_console_session_after_failed_open(
+            store, before.id
+        )
+        assert (store.active_session_id, registry.active) == (before.id, "ws-other")
+
+    _prepare_with(monkeypatch, prepare)
+
+    assert await screen.open_console_workspace_conversation("saved")
+    assert store.active_session_id == opened.id
+    assert screen.bound == [opened.id]
+    assert registry.active == "ws-saved"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("after_rollback", [False, True])
+async def test_open_leaves_the_user_on_the_chat_they_switched_to(
+    monkeypatch, after_rollback
+):
+    """Only a rollback is followed back, never the user's own tab switch."""
+    store, registry, other, opened = _two_workspace_chats()
+    screen = _workspace_screen(store, registry)
+
+    async def prepare(*_args):
+        if after_rollback:
+            await screen._restore_console_session_after_failed_open(store, other.id)
+        store.switch_session(other.id)
+        registry.set_active_workspace("ws-other")
+
+    _prepare_with(monkeypatch, prepare)
+    screen.bound.clear()
+
+    assert await screen.open_console_workspace_conversation("saved")
+    assert store.active_session_id == other.id
+    assert opened.id not in screen.bound
+    assert registry.active == "ws-other"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("already_open", [False, True])
+@pytest.mark.parametrize("user_moves", [False, True])
+async def test_browser_row_open_keeps_the_workspace_of_the_chat_in_front(
+    monkeypatch, already_open, user_moves
+):
+    """The user changes chat while a row from another workspace is presented."""
+    store, registry, other, opened = _two_workspace_chats()
+    store.switch_session(other.id)
+    registry.set_active_workspace("ws-other")
+
+    async def present(*_args, **_kwargs):
+        if user_moves:
+            store.switch_session(other.id)
+            registry.set_active_workspace("ws-other")
+
+    async def cold_resume(*_args, **_kwargs):
+        store.switch_session(opened.id)
+        registry.set_active_workspace("ws-saved")
+        await present()
+        return True
+
+    async def prepare(*_args):
+        pass
+
+    _prepare_with(monkeypatch, prepare)
+    row = SimpleNamespace(
+        conversation_id="saved", scope_type="workspace", workspace_id="ws-saved"
+    )
+    screen = _workspace_screen(
+        store,
+        registry,
+        _find_console_browser_row=lambda *args, **kwargs: row,
+        _session_id_for_browser_row_fn=lambda _row: opened.id if already_open else None,
+        _refresh_console_conversation_browser_after_selection=present,
+        _resume_console_workspace_conversation=cold_resume,
+    )
+
+    assert await screen.open_console_workspace_conversation("saved", row_key="row")
+    front, workspace = (other, "ws-other") if user_moves else (opened, "ws-saved")
+    assert (store.active_session_id, registry.active) == (front.id, workspace)
 
 
 @pytest.mark.asyncio

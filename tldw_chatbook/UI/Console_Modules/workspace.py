@@ -5675,7 +5675,14 @@ class ConsoleWorkspaceController:
                         "Unable to clear Console conversation-row loading state"
                     )
             if resumed:
-                if browser_row is not None:
+                if (
+                    browser_row is not None
+                    # Not if the user went to another chat while it was presented.
+                    and self._console_session_id_for_workspace_conversation(
+                        row_conversation_id
+                    )
+                    == self._ensure_console_chat_store().active_session_id
+                ):
                     self._activate_console_workspace_for_browser_row(
                         browser_row,
                         previous_workspace_id=prior_browser_workspace_id,
@@ -5716,11 +5723,19 @@ class ConsoleWorkspaceController:
             await prepare_conversation_tokens(self._screen, store, session_id)
             if resume_if is not None and not resume_if():
                 return None
-            # A cancelled opener may have switched back while the tokens loaded.
-            if not prior_active_session_id == session_id == store.active_session_id:
+            shown = store.active_session_id
+            # The chat was in front and is not now: follow it back only if a failed
+            # open took it away, not if the user went to another chat.
+            if prior_active_session_id != session_id or (
+                shown != session_id
+                and store.failed_open_left == (session_id, store.active_session_epoch())
+            ):
                 self._capture_console_draft_switch_snapshot()
                 controller.switch_session(session_id)
                 self._bind_composer_after_switch()
+            elif shown != session_id:
+                self._set_active_workspace_for_console_session(shown)
+                return True
             self._set_active_workspace_for_console_session(session_id)
             session = next(item for item in store.sessions() if item.id == session_id)
             try:
@@ -5756,7 +5771,7 @@ class ConsoleWorkspaceController:
                 timeout=15,
             )
             return None
-        if browser_row is not None:
+        if browser_row is not None and store.active_session_id == session_id:
             self._activate_console_workspace_for_browser_row(
                 browser_row,
                 previous_workspace_id=prior_browser_workspace_id,
@@ -6782,7 +6797,9 @@ class ConsoleWorkspaceController:
             return False
         restored = True
         try:
+            left = store.active_session_id
             store.switch_session(prior_active_session_id)
+            store.failed_open_left = (left, store.active_session_epoch())
             self._bind_composer_after_switch()
             self._set_active_workspace_for_console_session(prior_active_session_id)
             self._sync_console_chat_core_state()

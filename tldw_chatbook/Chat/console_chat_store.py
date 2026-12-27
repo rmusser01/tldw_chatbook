@@ -1885,6 +1885,11 @@ class ConsoleChatStore(
 
     DURABLE_TOMBSTONE_CAP = 128
 
+    #: Chat a failed or cancelled open last switched away from, with the
+    #: activation epoch it made. Kept here because the store outlives the
+    #: Console screen: the opener that wants the chat back may be on a new one.
+    failed_open_left: tuple[str | None, int] | None = None
+
     def __init__(
         self,
         *,
