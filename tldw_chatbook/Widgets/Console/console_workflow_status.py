@@ -254,7 +254,6 @@ class ConsoleWorkflowStatus(SafeModalDismissMixin, ModalScreen[None]):
                     yield Static(
                         "",
                         id="workflow-receipt-body",
-                        classes="workflow-receipt-body",
                         markup=False,
                     )
                     with Horizontal(

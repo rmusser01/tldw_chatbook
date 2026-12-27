@@ -7848,16 +7848,13 @@ class ConsoleTranscript(VerticalScroll):
     def _image_row_widget(self, spec: ConsoleImageRowSpec) -> Widget:
         """Build the mounted widget for one inline-image row."""
         if spec.recovered_status in {"missing", "deleted", "failed"}:
-            return Static(
-                spec.recovered_status.capitalize() + " recovered media",
-                classes="console-transcript-image",
-            )
+            return Static(spec.recovered_status.capitalize() + " recovered media")
         if (
             spec.recovered_status == "ready"
             and spec.pil is None
             and spec.pixels is None
         ):
-            return Static("Loading recovered media", classes="console-transcript-image")
+            return Static("Loading recovered media")
         widget: Widget | None = None
         if spec.mode == "graphics" and spec.pil is not None:
             try:
@@ -7909,7 +7906,6 @@ class ConsoleTranscript(VerticalScroll):
             # here (no textual_image auto-sizing race).
             widget.styles.max_width = PIXELS_MAX_COLS
             widget.styles.max_height = PIXELS_MAX_LINES
-        widget.add_class("console-transcript-image")
         return widget
 
     def _update_row_widget(

@@ -193,7 +193,6 @@ class ConsoleCanvasCard(Vertical):
     ) -> None:
         super().__init__(
             id=f"console-canvas-card-{message_dom_token(message_id)}-{card_index}",
-            classes="console-transcript-canvas-card",
         )
         self.presentation = presentation
         self.session_id = session_id

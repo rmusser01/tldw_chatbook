@@ -2353,7 +2353,6 @@ async def test_conversation_row_renders_custom_icon_in_right_action_slot(request
         children = list(row_line.children)
         title_button = console.query_one("#console-workspace-conversation-0", Button)
         assert children == [title_button, decorated_control]
-        assert not console.query(".console-conversation-appearance")
 
 
 @pytest.mark.asyncio
@@ -2371,8 +2370,8 @@ async def test_conversation_right_action_geometry_stays_contained(request):
     )
     app = _build_test_app()
     # StyledConsoleHarness loads the production CSS bundle -- a bare harness
-    # has no `.console-conversation-appearance` width rule and the control
-    # collapses, which is precisely the "geometry harness must mount the
+    # has no width rule for the row's controls and they
+    # collapse, which is precisely the "geometry harness must mount the
     # production stylesheet" lesson.
     host = StyledConsoleHarness(app)
 
@@ -2497,7 +2496,6 @@ async def test_unpersisted_native_row_keeps_combined_menu_available(request):
         control = console.query_one("#console-conversation-actions-0", Button)
         assert not control.disabled
         assert control.native_session_id == "session-1"
-        assert not console.query(".console-conversation-appearance")
 
 
 @pytest.mark.asyncio

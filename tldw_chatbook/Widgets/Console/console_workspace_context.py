@@ -25,9 +25,6 @@ from tldw_chatbook.Chat.console_chat_models import (
     CONSOLE_RUN_MARKER_MEANINGS_BY_GLYPH,
 )
 from tldw_chatbook.Chat.console_glyphs import (
-    GLYPH_APPEARANCE_ASCII_SET,
-    GLYPH_APPEARANCE_ASCII_UNSET,
-    GLYPH_APPEARANCE_PLACEHOLDER,
     GLYPH_COLLAPSED,
     GLYPH_EXPANDED,
 )
@@ -426,10 +423,6 @@ def _marker_aware_tooltip(text: str, marker_glyph: str) -> str:
 # it; the guarded relabel pass corrects it immediately (see
 # `_maybe_relabel_for_width`).
 _FALLBACK_ROW_CONTENT_WIDTH = 20
-# Grouped-browser rows share their line with the appearance icon control
-# (width 4 + 1 margin, task-31207) and the star control (width 3 + 1 margin),
-# and carry 1 cell of button padding per side.
-_BROWSER_ROW_CHROME_WIDTH = 11
 # Every row button carries a 1-line bottom margin (see the row CSS).
 _ROW_BOTTOM_MARGIN = 1
 # Minimum measured-width change (in cells) that triggers a relabel recompose
@@ -1855,63 +1848,6 @@ class ConsoleWorkspaceContextTray(
         return button
 
     @staticmethod
-    def _conversation_appearance_button(
-        row: ConsoleConversationBrowserRow,
-        index: int,
-        *,
-        row_height: int,
-    ) -> Button:
-        """Build the leftmost icon control for one browser row (task-31207).
-
-        Shows the conversation's custom icon (colored via Rich markup) or a
-        dim placeholder when unset; in ASCII-glyph mode a fixed substitute
-        stands in for both, since arbitrary user emoji cannot map to ASCII.
-        Mirrors the star control: same height math, same identity attributes
-        for the press handler, disabled for rows with no persisted
-        conversation to carry metadata.
-        """
-        icon = str(row.icon or "")
-        color = str(row.color or "")
-        if ascii_glyph_mode():
-            glyph = GLYPH_APPEARANCE_ASCII_SET if icon else GLYPH_APPEARANCE_ASCII_UNSET
-        elif icon:
-            glyph = icon
-        else:
-            glyph = resolve_glyph(GLYPH_APPEARANCE_PLACEHOLDER)
-        label = _escape_markup(glyph)
-        # The color tints the glyph only — never the title button — so the
-        # row's selected/broken CSS states keep their meaning.
-        label = f"[{color}]{label}[/]" if color else f"[dim]{label}[/]"
-        conversation_id = str(row.conversation_id or "").strip()
-        button = Button(
-            Text.from_markup(label),
-            id=f"console-conversation-appearance-{index}",
-            classes="console-workspace-action console-conversation-appearance",
-            compact=True,
-            disabled=not conversation_id,
-        )
-        button.remove_class(*(name for name in button.classes if name.startswith("h-")))
-        # ds-runtime: Wrapped conversation names and live progress determine each browser row height.
-        button.set_styles(height=row_height)
-        button.styles.min_height = row_height
-        # Compact Button supplies one cell of internal line padding per
-        # side, leaving two cells for a wide icon in the four-cell box.
-        button.remove_class(*(name for name in button.classes if name.startswith("w-")))
-        button.set_styles(width=None)
-        button.add_class("w-4")
-        button.styles.min_width = 4
-        button.styles.max_width = 4
-        button.add_class("console-conversation-appearance-spacing")
-        button.styles.text_align = "center"
-        button.tooltip = f"Change icon and color for {_escape_markup(row.title or 'this conversation')}."
-        button.row_key = row.row_key
-        button.conversation_id = row.conversation_id
-        button.conversation_title = row.title
-        button.icon = icon
-        button.color = color
-        return button
-
-    @staticmethod
     def _conversation_browser_rows_height(
         rows: tuple[ConsoleConversationBrowserRow, ...],
         budget: int,
@@ -1933,11 +1869,10 @@ class ConsoleWorkspaceContextTray(
 
         TASK-1142 round 1 review: ``_conversation_browser_list_height`` used
         to assume every empty-copy line ("No starred conversations." etc.)
-        always renders as exactly one row. Unlike a row title, this Static
-        is NOT reduced by ``_BROWSER_ROW_CHROME_WIDTH`` (there is no star
-        column beside it), so at the tray's real content width it can (and
-        does) wrap to two lines while the flat-constant heuristic still
-        counted one. That single missing row silently undercounted the
+        always renders as exactly one row. This Static has the whole row to
+        itself, but at the tray's real content width it can (and does) wrap
+        to two lines while the flat-constant heuristic still counted one.
+        That single missing row silently undercounted the
         `#console-workspace-conversations` container's explicit height,
         clipping whatever composed after it -- including a LATER section's
         entire header, caret and all -- out of the tray's own visible
