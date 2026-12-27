@@ -46,18 +46,15 @@ GLYPH_VOICE_RECORDING = "◉"
 #: voice glyphs, same as the rest of this vocabulary.
 GLYPH_VOICE_WORKING = "◐"
 
-#: task-31207: the dim placeholder drawn by a conversation row's icon control
-#: when no custom icon is set -- an empty slot inviting the click that opens
-#: the appearance picker.
+#: task-31207: the marker the session switcher draws for a conversation with a
+#: color but no custom icon.
 GLYPH_APPEARANCE_PLACEHOLDER = "▢"
 
-#: task-31207: what the icon control renders in ASCII-glyph mode. Arbitrary
-#: user emoji cannot map meaningfully to ASCII (and emoji rendering is what
-#: that mode exists to avoid), so a set icon degrades to a colored ``*`` and
-#: the unset placeholder to a dim ``+`` -- two distinguishable affordances
-#: without any font-dependent glyph.
+#: task-31207: what either marker renders in ASCII-glyph mode. Arbitrary user
+#: emoji cannot map meaningfully to ASCII (and emoji rendering is what that
+#: mode exists to avoid), so it degrades to ``*``, colored when the
+#: conversation has a color.
 GLYPH_APPEARANCE_ASCII_SET = "*"
-GLYPH_APPEARANCE_ASCII_UNSET = "+"
 
 #: Section-row status -> glyph, the ONE vocabulary every Console rail
 #: section shares (TASK-32334; the fleet panel's own map moved here).

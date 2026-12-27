@@ -6,8 +6,7 @@ stylesheet rule ever touches ships invisible or default-styled — PR-2
 found a zero-height toggle with green behavioral tests; PR-4's own
 chat_screen compose calls carried two inert tokens
 (console-library-rag-scope, console-library-rag-run), fixed by deleting
-them (chat_screen.py:14314,14325) since both widgets are already reached
-by their `id=`.
+them since both widgets are already reached by their `id=`.
 
 Scope: literal double-quoted classes="..." only; f-strings and
 add_class(variable) are out of scope by design. Single-quoted
@@ -74,8 +73,9 @@ SCOPES = [
     PACKAGE / "UI" / "Screens" / "library_screen.py",
 ]
 CLASSES_ATTR = re.compile(r'classes="([^"{}]+)"')
+SPLIT_SHEET = re.compile(r'"(screen_\w+\.tcss)"')
 # Final-review fix: `[fF]?` accepts an f-string opener (e.g.
-# console_settings_modal.py:179's `DEFAULT_CSS = f"""`) so an f-string-only
+# console_settings_modal.py's `DEFAULT_CSS = f"""`) so an f-string-only
 # DEFAULT_CSS block isn't invisible to `_styled_tokens()` below -- before
 # this, such a block contributed ZERO selectors, f-string braces or not.
 # A rule with no `{NAME}` interpolation inside its own body (e.g. that
@@ -84,7 +84,7 @@ CLASSES_ATTR = re.compile(r'classes="([^"{}]+)"')
 # lose its own selector text to the interpolation's braces (pinned/
 # explained in test_f_string_default_css_block_is_visible_to_styled_tokens
 # below) -- harmless only because KNOWN_UNSTYLED tokens are cross-checked
-# against the bundle too, never this regex alone.
+# against the loaded sheets too, never this regex alone.
 DEFAULT_CSS_BLOCK = re.compile(
     r'(?:DEFAULT_CSS|CSS)\s*(?::\s*\w+\s*)?=\s*[fF]?(?:"""|\'\'\')(.*?)(?:"""|\'\'\')',
     re.DOTALL,
@@ -96,6 +96,22 @@ KNOWN_UNSTYLED: dict[str, str] = {
     # the point. All entries below predate this program (RAG UX v2
     # PR-4/PR-5) per git blame -- none are tokens tasks 1-7 of this plan
     # composed, so none are fixed here (that would be scope creep).
+    # Exception: TASK-31860 (2026-12-26) added entries for tokens composed, or left
+    # without a rule, since; each checked against its compose and query sites.
+    "archive-recovery-receipt": (
+        "query-selector handle: archive_recovery.py queries it to drop receipt "
+        "cards whose operation is gone; the stacked `archive-recovery-card` "
+        "carries the style."
+    ),
+    "cancel-button": (
+        "styled, but outside the scanned files: MCPRecoveryReviewDialog "
+        "subclasses ConfirmationDialog, whose DEFAULT_CSS has "
+        "`ConfirmationDialog .cancel-button`."
+    ),
+    "confirm-button": (
+        "styled, but outside the scanned files: same inherited "
+        "ConfirmationDialog DEFAULT_CSS as cancel-button."
+    ),
     "console-agent-section": (
         "duplicates the agent rail body's own id "
         "(#console-rail-section-body-agent); toggled via query_one(#id) plus "
@@ -145,6 +161,11 @@ KNOWN_UNSTYLED: dict[str, str] = {
     # "console-inspector-outer-scroll-hint" removed 2026-10-02: the token
     # gained a real .class rule, so the entry went stale — exactly what
     # test_registry_entries_are_still_unstyled exists to catch.
+    "console-inspector-personal-context-selection": (
+        "query-selector handle for the Personal Context Collapsible in "
+        "test_console_conversation_inspector.py (_SELECTION_PANEL), not a "
+        "style hook."
+    ),
     "console-left-rail-outer-hint": (
         "duplicates #console-left-rail-outer-hint; the pinned cue's "
         "height/display are set inline and its copy is updated through the "
@@ -166,13 +187,22 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "query-selector handle used to update the reusable selection strip; "
         "visibility is driven directly by styles.display."
     ),
+    "console-popover-field-label": (
+        "query-selector handle: test_model_config_field_labels.py finds each "
+        "value label by it; `.console-popover-strip > Static` styles it."
+    ),
+    "console-redirect-button": (
+        "per-button identifier stacked on the styled `destination-action-"
+        "button`, like console-stop-button; no distinct rule, not queried. "
+        "PR 4010 styles it: delete this entry when that lands."
+    ),
     "console-save-as-context": (
         "plain descriptive Static (role/excerpt text) with no visual "
         "treatment of its own; not queried by class anywhere."
     ),
     "console-send-button": (
         "query-selector handle pinned by "
-        "test_console_internals_decomposition.py:427 "
+        "test_console_gate15_keeps_existing_chat_send_control_reachable "
         "(button.has_class('console-send-button')), not a style hook -- "
         "visuals come from the styled `destination-action-button` base."
     ),
@@ -182,6 +212,10 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "Tests/UI/test_console_context_controls.py select on; the class "
         "token itself is never used as a selector."
     ),
+    "console-settings-action-group": (
+        "query-selector handle: ConsoleSettingsModal queries it to set each "
+        "action group's layout and size in Python."
+    ),
     "console-settings-model-view": (
         "behavioural grouping marker, not a style hook: "
         "query('.console-settings-model-view') collects the model-mode "
@@ -189,9 +223,17 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "styled console-settings-modal-section class stacked alongside it."
     ),
     "console-settings-error-summary": (
-        "presence pinned by test_console_session_settings.py:1764 "
+        "presence pinned by test_console_settings_modal_has_stable_body_"
+        "error_and_footer_regions "
         "('console-settings-error-summary' in error.classes) for test "
         "identification; no distinct CSS rule."
+    ),
+    "console-settings-field-help": (
+        "never had a rule and is not queried: three Connection help lines and "
+        "the generation-test status keep the default text color (two get "
+        "wrapping from #id rules). Whether they should be muted like "
+        "`console-settings-help-line`, without its one-row ellipsis, is an "
+        "open question (TASK-31860)."
     ),
     "console-setup-modal-detected-action": (
         "per-button identifier stacked on the styled "
@@ -206,14 +248,25 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "query-selector handle used to update the reusable diff selection "
         "strip; visibility is driven directly by styles.display."
     ),
+    "console-transcript-library-activity": (
+        "event-routing handle: ChatScreen.on_button_pressed and the "
+        "transcript's PROTECTED_CLICK_CLASSES match it. Unlike the citation-"
+        "sources button (three rows, muted, on the panel background) it has "
+        "no rule of its own; whether the two should match is an open question "
+        "(TASK-31860)."
+    ),
     "console-transcript-original-attempt": (
         "plain descriptive Static for a repaired citation's original text; "
         "no distinct rule, not queried."
     ),
     "console-transcript-summary-banner": (
-        "query-selector handle pinned by test_console_native_transcript.py"
-        ":1853,1860 (transcript.query('.console-transcript-summary-"
+        "query-selector handle pinned by test_console_transcript_summary_"
+        "banner_mounts_and_clears (transcript.query('.console-transcript-summary-"
         "banner')), not a style hook."
+    ),
+    "console-turn-file-copy-btn": (
+        "event-routing handle: ConsoleTurnFileCard._press_file_action matches "
+        "it with has_class; an otherwise standard compact Button."
     ),
     "console-turn-file-note-delete": (
         "event-routing and test-query handle on an otherwise standard "
@@ -222,6 +275,15 @@ KNOWN_UNSTYLED: dict[str, str] = {
     "console-turn-file-rows": (
         "query-selector handle for the file-card rows container; child rows "
         "carry their own styles."
+    ),
+    "console-turn-file-undo-btn": (
+        "event-routing and query handle in ConsoleTurnFileCard (has_class on "
+        "press, query to sync disabled); an otherwise standard compact Button."
+    ),
+    "console-workspace-files-more": (
+        "event-routing handle: @on(Button.Pressed, "
+        "'.console-workspace-files-more') in console_workspace_files_modal.py; "
+        "an otherwise standard compact Button."
     ),
     "console-workspace-recovery": (
         "plain descriptive recovery-copy Static shared across four compose "
@@ -244,13 +306,24 @@ KNOWN_UNSTYLED: dict[str, str] = {
     # "copy-command" in the tree is an unrelated `id=` in
     # Utils/widget_helpers.py, which this registry does not track.
     "destination-purpose": (
-        "query-selector handle pinned by test_destination_shells.py:1094 "
+        "query-selector handle pinned by test_destination_shells.py's "
+        "test_primary_destination_wrappers_mount "
         "(screen.query_one('.destination-purpose', Static)), not a style "
         "hook."
     ),
     "destination-status-row": (
-        "query-selector handle pinned by test_home_screen.py:135 "
+        "query-selector handle pinned by "
+        "test_home_screen_shows_dashboard_sections "
         "(has_class('destination-status-row')), not a style hook."
+    ),
+    "folder-access-controls": (
+        "event-routing handle: @on(Button.Pressed, '.folder-access-controls "
+        "Button') in console_folder_access_review.py; the stacked "
+        "`approval-row-controls` carries the style."
+    ),
+    "folder-selection-controls": (
+        "query-selector handle: ConsoleFolderAccessReview hides these rows in pin "
+        "mode; the stacked `approval-row-controls` carries the style."
     ),
     "mcp-audit-subview-btn": (
         "shared base marker on the Executions/Findings toggle buttons; "
@@ -268,6 +341,18 @@ KNOWN_UNSTYLED: dict[str, str] = {
         "query-selector handle pinned by test_mcp_permissions_mode.py and "
         "test_mcp_workbench.py (multiple app.query('.mcp-perm-server-"
         "profile-row') assertions), not a style hook."
+    ),
+    "recovery-receipt-open": (
+        "event-routing handle: archive_recovery.py's @on(Button.Pressed, ...) "
+        "for receipt actions matches it."
+    ),
+    "recovery-receipt-refresh": (
+        "event-routing handle: matched by the same @on in archive_recovery.py "
+        "and by has_class in receipt_action."
+    ),
+    "recovery-receipt-rename": (
+        "event-routing handle: matched by the same @on in archive_recovery.py "
+        "and by has_class in receipt_action."
     ),
 }
 
@@ -290,9 +375,34 @@ def _composed_tokens():
     return tokens
 
 
+def _loaded_sheets():
+    """Boot-loaded sheets, plus each split sheet a scoped file loads itself.
+
+    TASK-31860: rules moved out of the bundle into per-screen/per-modal sheets
+    named in the owner's CSS_PATH. A sheet no scoped file loads stays out:
+    it is parsed only once its own screen is first opened, so a class styled
+    only there would look different depending on where the user has been.
+    Limit: a counted sheet counts for every scoped file, not only for the
+    screen or modal that loads it.
+    """
+    css_dir = BUNDLE.parent
+    sheets = {
+        BUNDLE,
+        css_dir / "screen_css_self.tcss",
+        css_dir / "screen_css_scoped.tcss",
+        css_dir / "widget_defaults_self.tcss",
+        css_dir / "widget_defaults_scoped.tcss",
+    }
+    for path in _scoped_files():
+        for name in SPLIT_SHEET.findall(path.read_text(encoding="utf-8")):
+            sheets.add(css_dir / name)
+    return sorted(sheets)
+
+
 def _styled_tokens():
-    bundle_text = BUNDLE.read_text(encoding="utf-8")
-    selectors = css_selectors(bundle_text)
+    selectors = []
+    for sheet in _loaded_sheets():
+        selectors.extend(css_selectors(sheet.read_text(encoding="utf-8")))
     for path in _scoped_files():
         for block in DEFAULT_CSS_BLOCK.finditer(path.read_text(encoding="utf-8")):
             selectors.extend(css_selectors(block.group(1)))
@@ -311,9 +421,18 @@ def test_every_composed_class_is_styled_or_registered():
             continue
         missing.append(f"{token}  (first composed in {path})")
     assert not missing, (
-        "Composed class tokens with no .class or #id rule in the bundle or "
+        "Composed class tokens with no .class or #id rule in a loaded sheet or "
         "any DEFAULT_CSS, and not on KNOWN_UNSTYLED:\n  " + "\n  ".join(missing)
     )
+
+
+def test_split_sheets_count_only_when_a_scoped_file_loads_them():
+    names = {sheet.name for sheet in _loaded_sheets()}
+    assert "screen_agentic_settings.tcss" in names  # ConsoleHooksReviewModal
+    assert "screen_feature_watchlists.tcss" not in names
+    selectors = _styled_tokens()
+    assert css_selectors_contain_class(selectors, ".hook-review-row")
+    assert not css_selectors_contain_class(selectors, ".no-such-class")
 
 
 def test_registry_entries_are_still_unstyled():
@@ -334,7 +453,7 @@ def test_registry_entries_are_still_composed():
 
 def test_f_string_default_css_block_is_visible_to_styled_tokens():
     """Pins the `[fF]?` widening of DEFAULT_CSS_BLOCK: an f-string-opened
-    DEFAULT_CSS block (console_settings_modal.py:179) must still be scanned
+    DEFAULT_CSS block (console_settings_modal.py) must still be scanned
     for .class rules, not silently skipped the way a bare triple-quote-only
     opener regex would skip it (before the fix, `blocks` below was empty --
     the whole file contributed zero selectors). Harmless today (all four
@@ -353,7 +472,7 @@ def test_f_string_default_css_block_is_visible_to_styled_tokens():
     -label rules that used to show the failure moved to the app sheets in
     TASK-33003.2, but the hazard is why f-string DEFAULT_CSS blocks stay
     unreliable enough that KNOWN_UNSTYLED tokens must keep verifying styling
-    against the bundle too, not this regex alone."""
+    against the loaded sheets too, not this regex alone."""
     path = PACKAGE / "Widgets" / "Console" / "console_settings_modal.py"
     text = path.read_text(encoding="utf-8")
     blocks = list(DEFAULT_CSS_BLOCK.finditer(text))
