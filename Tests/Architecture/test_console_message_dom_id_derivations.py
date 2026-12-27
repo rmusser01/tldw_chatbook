@@ -133,6 +133,9 @@ _KEYED_FAMILIES: dict[str, bool] = {
     "canvas-open-revision-": True,
     "canvas-follow-latest-": True,
     "console-cleanup-release-": True,
+    # The token is the session id: a reopened chat's conversation id.
+    "console-session-tab-": True,
+    "console-close-session-tab-": True,
     "console-video-card-": True,
     "console-video-card-status-": True,
     "console-video-card-details-": True,
@@ -911,12 +914,14 @@ def build(message, message_id, row, key, action, node, item, turn, widget, tok):
     selector = f"ConsoleTranscript #console-message-{message_id}"  # FLAG
     widget.id = f"plain-{message.id}"  # FLAG
     widget.id = f"console-foo-{message_id}"  # FLAG
+    Static(id=f"console-session-tab-{session.id}")  # FLAG
+    self.query_one(f"#console-close-session-tab-{session_id}")  # FLAG
     Static(id="console-message-{mid}".format(mid=message.id))  # FLAG
     Static(id=Row.PREFIX + tok)  # FLAG
     raise LookupError(self.query_one(f"#console-message-{message_id}"))  # FLAG
 
 def rebound(tok):
-    p = "console-session-tab-"
+    p = "console-rail-row-"
     p = "console-message-"
     Static(id=p + tok)  # FLAG
 
@@ -1002,7 +1007,7 @@ def test_the_guard_reports_each_shape_of_direct_derivation() -> None:
 
 #: Shapes that are not widget ids built from a message id; none may be reported.
 _ACCEPTED_SHAPES = '''
-CLOSE_PREFIX = "console-session-tab-"
+CLOSE_PREFIX = "console-rail-row-"
 PICKER = "picker"
 PATTERN = re.compile(r"console-message-(.+)")
 VALIDATE = re.compile(r"console-message-[A-Za-z0-9_-]+")
@@ -1013,7 +1018,7 @@ def build(message, message_id, action, index, session, status, node, record, rol
     screen.query_one(f"#console-message-{message_dom_token(message_id)}")
     wid = f"console-message-{message_dom_token(node.id)}"
     widget.id = f"console-message-{message_dom_token(node.id)}"
-    Static(id=f"console-session-tab-{session.id}")
+    Static(id=f"console-session-tab-{message_dom_token(session.id)}")
     Static(id=f"console-rewind-row-{index}")
     Static(id=f"console-message-more-{action.action_id}")
     Static(id=f"console-image-{uuid4().hex}")
@@ -1021,7 +1026,7 @@ def build(message, message_id, action, index, session, status, node, record, rol
     Static(id=f"console-library-activity-row-{row_id}")
     Static(id=f"console-library-activity-action-{index}")
     Static(id=f"console-assistant-picker-{PICKER}")
-    selector = f"#console-session-tab-{session.id}"
+    selector = f"#console-session-tab-{message_dom_token(session.id)}"
     screen.query_one(f"#console-rail-row-{row_id}")
     model_selector = f"{provider}:{message_id}"
     # Data ids, not widget ids.
@@ -1065,7 +1070,7 @@ class Model:
 
 def parse(button_id):
     prefix = "console-message-action-copy-"
-    if button_id.startswith("console-session-tab-"):
+    if button_id.startswith("console-rail-row-"):
         return button_id.removeprefix(CLOSE_PREFIX)
     if button_id.startswith(prefix):
         return message_id_from_dom_token(button_id.removeprefix(prefix))

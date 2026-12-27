@@ -24463,12 +24463,12 @@ class ChatScreen(BaseAppScreen):
         if button_id and button_id.startswith("console-close-session-tab-"):
             event.stop()
             self._session.start_close_console_session_tab(
-                button_id.removeprefix("console-close-session-tab-")
+                ConsoleSessionSurface.tab_session_id(button_id)
             )
             return
         if button_id and button_id.startswith("console-session-tab-"):
             event.stop()
-            session_id = button_id.removeprefix("console-session-tab-")
+            session_id = ConsoleSessionSurface.tab_session_id(button_id)
             controller = self._ensure_console_chat_controller()
             if controller.run_marker_for(session_id) is ConsoleRunMarker.NEEDS_APPROVAL:
                 # task-32277: a tab wearing the ◆ marker routes straight to

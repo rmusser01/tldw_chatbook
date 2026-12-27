@@ -257,6 +257,40 @@ async def test_middle_click_on_tab_presses_its_close_button() -> None:
 
 
 @pytest.mark.asyncio
+async def test_tabs_mount_for_session_ids_that_are_not_widget_ids() -> None:
+    """TASK-51157: a reopened chat's session id is its conversation id.
+
+    ``native:a`` raised BadIdentifier while its tab was built. It must also
+    stay apart from ``native-a``, which a plain character swap would merge.
+    """
+    app = TabStripHost()
+    async with app.run_test(size=(80, 24)) as pilot:
+        surface = app.query_one(ConsoleSessionSurface)
+        sessions = _sessions(2)
+        sessions[0].id, sessions[1].id = "native:a", "native-a"
+        await surface.sync_sessions(sessions=sessions, active_session_id="native-a")
+        tabs = list(app.query(".console-session-tab").results(Button))
+        assert len(tabs) == 2
+
+        # An update in place finds each tab's own session again.
+        sessions[0].title = "Renamed"
+        await surface.sync_sessions(sessions=sessions, active_session_id="native:a")
+        assert list(app.query(".console-session-tab").results(Button)) == tabs
+        assert str(tabs[0].label) == "Renamed"
+        assert surface.highlighted_session_id() == "native:a"
+        surface.show_active_session("native-a", "Session")
+        assert surface.highlighted_session_id() == "native-a"
+        surface.show_active_session("native:a", "Renamed")
+        assert surface.highlighted_session_id() == "native:a"
+
+        await pilot.pause()
+        assert await pilot.click(f"#{tabs[0].id}", button=2)
+        await pilot.pause()
+        closed = [i for i in app.pressed_ids if i.startswith("console-close-")]
+        assert closed == [str(tabs[0].id).replace("session", "close-session", 1)]
+
+
+@pytest.mark.asyncio
 async def test_appending_a_saved_tab_preserves_mounted_tab_controls() -> None:
     app = TabStripHost()
     async with app.run_test(size=(120, 50)) as pilot:

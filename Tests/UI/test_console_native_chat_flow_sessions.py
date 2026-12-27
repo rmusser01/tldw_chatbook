@@ -3999,9 +3999,14 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
                 source="user",
             )
         )
+        # The saved config just changed, so this sync shows nothing yet: it
+        # re-reads the config off the loop, and the card follows that read.
         console._sync_console_transcript_guidance()
-        await pilot.pause()
-        assert console._console_setup_modal_blocking()
+        await _wait_until(
+            pilot,
+            console._console_setup_modal_blocking,
+            lambda: "the setup card never covered the Console",
+        )
         assert console._console_composer_collapsed is True
         assert composer.collapsed is True
 
@@ -4020,8 +4025,11 @@ async def test_console_setup_modal_retains_collapsed_layout_and_restores_expand_
             )
         )
         console._sync_console_transcript_guidance()
-        await pilot.pause()
-        assert console._console_setup_modal_blocking() is False
+        await _wait_until(
+            pilot,
+            lambda: not console._console_setup_modal_blocking(),
+            lambda: "the setup card never left the Console",
+        )
 
         console._restore_console_workbench_focus()
         await pilot.pause()
