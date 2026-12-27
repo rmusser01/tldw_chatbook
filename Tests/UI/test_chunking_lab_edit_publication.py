@@ -794,7 +794,9 @@ async def test_the_message_line_follows_a_late_change(request, monkeypatch):
 
 @pytest.mark.asyncio
 @private_profile_test
-async def test_keys_do_nothing_while_the_fields_are_locked_or_hidden(request):
+async def test_keys_do_nothing_while_the_fields_are_locked_or_hidden(
+    request, monkeypatch
+):
     """A locked field loses the focus; once hidden, it must not get it back."""
     async with mounted_lab() as (host, screen, pilot):
         editor = await type_initial_sample(screen, pilot)
@@ -809,9 +811,24 @@ async def test_keys_do_nothing_while_the_fields_are_locked_or_hidden(request):
         assert not editor.parent.display
         screen._leaving = False
         await screen._refresh_session()
+        await until(lambda: not screen._locked_focus, "the fields stayed locked", 10)
         await pilot.press("z")
         assert (screen.focused, editor.text) == (None, "x")
         assert screen.check_action("lab_save", ())
+
+        async def refuse_after_a_locking_render(_ids):
+            screen.set_focus(screen.query_one("#lab-show-sample", Button))
+            screen._leaving = True
+            await screen._refresh_session()
+            # Only a field keeps its letters: S after a click on a button still works.
+            assert screen._locked_focus and screen.check_action("lab_save", ())
+            screen._leaving = False
+            raise ValueError("refused")
+
+        monkeypatch.setattr(screen.coordinator, "run", refuse_after_a_locking_render)
+        with pytest.raises(ValueError, match="refused"):
+            await screen.run_candidates()
+        await until(lambda: not screen._locked_focus, "the fields stayed locked", 10)
 
 
 @pytest.mark.asyncio

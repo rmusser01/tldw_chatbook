@@ -15,7 +15,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Input, Select, Static, TextArea
+from textual.widgets import Button, Input, OptionList, Select, Static, TextArea
 
 from tldw_chatbook.Chunking import lab_state
 from tldw_chatbook.Chunking.lab_models import RunResult
@@ -817,7 +817,7 @@ class ChunkingLabScreen(BaseAppScreen):
             and (
                 isinstance(self.focused, (Input, TextArea, Select))
                 # A locked field has lost the focus, but the user may be typing on.
-                or self._locked_focus is not None
+                or isinstance(self._locked_focus, (Input, TextArea, Select, OptionList))
             )
         ):
             return False
@@ -975,8 +975,10 @@ class ChunkingLabScreen(BaseAppScreen):
         if self.coordinator is None:
             raise ValueError("Load local recovery before running")
         ids = tuple(self.coordinator.session.candidates) if both else (self._b_id(),)
-        await self.coordinator.run(ids)
-        await self._refresh_session()
+        try:
+            await self.coordinator.run(ids)
+        finally:  # A render may have locked the fields before the Run was refused.
+            await self._refresh_session()
 
     async def _pin(self) -> None:
         await self.drain_edits()
