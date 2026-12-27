@@ -611,3 +611,21 @@ def test_chat_preferences_survive_other_writes_and_never_hold_a_file_path(
     write_payload(store.path, payload)
     damaged = store.load_all()
     assert not damaged.records and len(damaged.quarantined) == 1
+
+
+def test_the_draft_mark_lasts_as_long_as_the_draft(tmp_path) -> None:
+    store = ResearchPresentationOverlayStore(tmp_path / "research" / "overlay.json")
+    ref = server_ref("workspace-server-1")
+    panes = ResearchPanePreferences()
+
+    def save(**values):
+        current = store.load(ref)
+        store.save(
+            ref, panes, expected_revision=current.revision if current else 0, **values
+        )
+        return store.load(ref).chat_draft_from_sources
+
+    assert save(chat_draft="A report", chat_draft_from_sources=True)
+    assert save(), "another write dropped the mark"
+    assert not save(chat_draft="")
+    assert not save(chat_draft="Typed")

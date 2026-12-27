@@ -382,10 +382,10 @@ async def test_editing_and_deleting_an_earlier_message_keeps_the_place(research)
         await _until(pilot, lambda: not control(screen, "edit").disabled, "selected")
         assert place() == (105, "Message 1")
         control(screen, "edit").press()
-        body = "#research-chat-edit-body"
-        await _until(pilot, lambda: bool(app.screen.query(body)), "editor")
-        app.screen.query_one(body, TextArea).load_text("Revised 1")
-        app.screen.query_one("#research-chat-edit-save", Button).press()
+        save = "#research-chat-edit-save"  # Mounted after the text, one level deeper.
+        await _until(pilot, lambda: bool(app.screen.query(save)), "editor")
+        app.screen.query_one("#research-chat-edit-body", TextArea).load_text("Revised 1")
+        app.screen.query_one(save, Button).press()
         await _until(pilot, lambda: "Message saved" in chat_status(screen), "saved")
         assert place() == (105, "Revised 1")
 

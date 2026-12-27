@@ -1,5 +1,6 @@
 import asyncio
 import json
+import sqlite3
 from dataclasses import replace
 from functools import partial
 from types import SimpleNamespace
@@ -659,6 +660,161 @@ def test_an_answer_that_does_not_say_what_it_used_is_withheld(metadata):
     )
     assert messages == [] and withheld and not included
 
+    # A question without the mark is the person's own text.
+    history = [{"role": "user", "content": "Mine", "metadata_json": metadata}]
+    messages, withheld, included = LocalResearchChat._provider_history(
+        turn(), history, share_evidence=False
+    )
+    assert [row["content"] for row in messages] == ["Mine"]
+    assert not withheld and not included
+
+
+SOURCES_OFF = {"mode": "general", "source_snapshot": ()}
+DISCUSSED = 'Discuss the Studio output "Report".\n\nReport made from the sources'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("first", [{}, SOURCES_OFF], ids=["grounded", "sources-off"])
+async def test_a_discussed_studio_output_reaches_only_an_approved_remote_provider(
+    local_chat, first
+):
+    chat, _, _, provider, overlay, _, sources = local_chat
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    await ask(local_chat, session, DISCUSSED, question_from_sources=True, **first)
+    branch = await chat.branch(
+        LOCAL,
+        session.conversation_id,
+        (await chat.load_messages(LOCAL, session.conversation_id))[-1],
+    )
+
+    provider.egress, provider.endpoint = "public_network", "https://remote.example"
+    for conversation in (session, branch):
+        _, outcome = await ask(local_chat, conversation, "Hello", **SOURCES_OFF)
+        assert [row["content"] for row in provider.messages[-1]] == ["Hello"]
+        assert "were not sent" in outcome.notice
+
+    # The output itself needs the same approval, as a new question or a saved one.
+    asked = len(provider.messages)
+    with pytest.raises(ValueError, match="consent"):
+        await ask(
+            local_chat, session, DISCUSSED, question_from_sources=True, **SOURCES_OFF
+        )
+    rows = await chat.load_messages(LOCAL, branch.conversation_id)
+    regenerated = await chat.branch(
+        LOCAL, branch.conversation_id, rows[1], at_question=True
+    )
+    [question] = await chat.load_messages(LOCAL, regenerated.conversation_id)
+    again = {**SOURCES_OFF, "retry_user_message_id": question["id"]}
+    with pytest.raises(ValueError, match="consent"):
+        await ask(local_chat, regenerated, DISCUSSED, **again)
+    assert len(provider.messages) == asked
+
+    consent = ResearchEgressConsentService()
+    request = turn(
+        question_from_sources=True,
+        processing_route=await chat.resolve_route("fixture", "model"),
+        **SOURCES_OFF,
+    )
+    overlay.save(
+        LOCAL,
+        ResearchPanePreferences(),
+        expected_revision=0,
+        chat_egress_consents=consent.approve(consent.preflight(request), ()),
+    )
+    await ask(local_chat, regenerated, DISCUSSED, **again)
+    assert provider.messages[-1][-1]["content"] == DISCUSSED
+    _, outcome = await ask(local_chat, session, "And now?", **SOURCES_OFF)
+    assert "Report made from the sources" in str(provider.messages[-1])
+    assert outcome.notice == ""
+
+
+@pytest.fixture
+def broken_save(local_chat, monkeypatch):
+    """Answers cannot be saved until the returned function is called."""
+    chat = local_chat[0]
+    save = chat._persist_answer
+
+    def locked(*_args):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(chat, "_persist_answer", locked)
+    return lambda: monkeypatch.setattr(chat, "_persist_answer", save)
+
+
+@pytest.mark.asyncio
+async def test_a_new_question_first_saves_the_answer_that_was_kept(
+    local_chat, broken_save
+):
+    chat, provider = local_chat[0], local_chat[3]
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    with pytest.raises(sqlite3.OperationalError):
+        await ask(local_chat, session, "First question")
+
+    with pytest.raises(ValueError, match="Choose Retry"):
+        await ask(local_chat, session, "Second question")
+    assert len(provider.messages) == 1, "a question was paid for that cannot be saved"
+    kept = chat.unsaved_request(LOCAL, session.conversation_id)
+    assert kept.user_text == "First question"
+
+    broken_save()
+    await ask(local_chat, session, "Second question")
+    rows = await chat.load_messages(LOCAL, session.conversation_id)
+    answer = "The study supports the result [S1]."
+    assert [row["content"] for row in rows] == [
+        "First question",
+        answer,
+        "Second question",
+        answer,
+    ]
+    assert len(provider.messages) == 2 and not chat._unsaved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["edited", "deleted", "conversation deleted"])
+async def test_a_kept_answer_is_saved_or_dropped_when_its_question_changed(
+    local_chat, broken_save, change
+):
+    chat, db, _, provider, _, _, sources = local_chat
+    session = await chat.create_session(LOCAL, ResearchChatSessionRequest())
+    chat.persistence.create_message(
+        conversation_id=session.conversation_id, sender="user", content="Question"
+    )
+    [question] = await chat.load_messages(LOCAL, session.conversation_id)
+    with pytest.raises(sqlite3.OperationalError):
+        await ask(local_chat, session, "Question", retry_user_message_id=question["id"])
+    broken_save()
+
+    async def retry():
+        kept = chat.unsaved_request(LOCAL, session.conversation_id)
+        return await chat.answer(kept, lambda _: None, asyncio.Event(), sources)
+
+    if change == "conversation deleted":
+        version = db.get_conversation_by_id(session.conversation_id)["version"]
+        db.soft_delete_conversation(session.conversation_id, version)
+        kept = dict(chat._unsaved)
+        with pytest.raises(ValueError, match="was dropped"):
+            await retry()
+        assert not chat._unsaved
+        # Opening the workspace is enough: that conversation is not offered any more.
+        chat._unsaved.update(kept)
+        await chat.list_sessions(LOCAL)
+        assert not chat._unsaved
+        return
+
+    if change == "edited":
+        await chat.edit(LOCAL, session.conversation_id, question, "Edited question")
+    else:
+        await chat.delete(LOCAL, session.conversation_id, question)
+    outcome = await retry()
+    rows = await chat.load_messages(LOCAL, session.conversation_id)
+    assert [row["content"] for row in rows] == [
+        *(["Edited question"] if change == "edited" else []),
+        "Question",
+        "The study supports the result [S1].",
+    ]
+    assert outcome.assistant_message_id == rows[-1]["id"]
+    assert len(provider.messages) == 1 and not chat._unsaved
+
 
 @pytest.fixture
 def library(local_chat, tmp_path):
@@ -715,7 +871,13 @@ async def test_a_question_that_matches_nothing_reads_how_the_sources_open(
     )
     prompt = provider.messages[-1][0]["content"]
     assert "Bleaching cost" in prompt and "Ferries were late" not in prompt
-    assert "only the start" not in prompt and outcome.notice == ""
+    assert "only the start" not in prompt
+    assert outcome.notice == "Passages from 1 of 2 selected sources were used."
+
+    _, outcome = await ask(
+        fixture, session, "Bleaching or ferries?", mode=mode, source_snapshot=sources
+    )
+    assert outcome.notice == ""
 
 
 @pytest.mark.asyncio

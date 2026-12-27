@@ -31,6 +31,7 @@ class _Provider:
         self.hold = False
         self.requests = []
         self.answer = "Evidence-aware answer."
+        self.egress = "on_device"
 
     async def resolve_for_send(self, selection):
         return SimpleNamespace(
@@ -38,7 +39,7 @@ class _Provider:
             provider=selection.provider,
             model=selection.explicit_model,
             resolved_destination=SimpleNamespace(
-                egress_class="on_device", endpoint_identity="loopback"
+                egress_class=self.egress, endpoint_identity="loopback"
             ),
         )
 

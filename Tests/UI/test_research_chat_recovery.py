@@ -643,3 +643,114 @@ async def test_a_saved_answer_is_shown_when_the_draft_cannot_be_saved(research_a
         assert transcript.highlighted_child.row["sender"] == "assistant"
         # The answer is saved, so nothing may offer to send the question again.
         assert screen.query_one("#research-chat-retry", Button).disabled
+
+
+async def test_a_discussed_output_stays_marked_through_a_saved_draft(
+    tmp_path, monkeypatch
+):
+    app, db, provider = build_research_app(tmp_path, monkeypatch)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen, _composer = await open_chat(app, pilot)
+            chat = screen.query_one("#research-chat-pane")
+            await chat.add_output_to_draft(chat.ref, "Survey", "Text from the sources")
+            await pilot.press("ctrl+1")
+            await _until(pilot, lambda: app.current_tab == "home", "Home")
+            await pilot.press("f5")
+            screen, composer = await open_chat(app, pilot)
+            chat = screen.query_one("#research-chat-pane")
+            draft = composer.text
+            assert "Text from the sources" in draft
+
+            async def press(name, until):
+                screen.query_one(f"#research-chat-{name}", Button).press()
+                await _until(pilot, until, f"{name}: {chat_status(screen)}")
+
+            def saved():
+                return "Answer saved" in chat_status(screen) and not chat.is_busy
+
+            async def refuse():
+                """Answer No to the approval, which names the Studio output."""
+                message = app.screen.query_one(".dialog-message", Static)
+                assert "Studio output" in str(message.render())
+                app.screen.query_one("#cancel-button", Button).press()
+                await _until(
+                    pilot,
+                    lambda: app.screen is screen and not chat.is_busy,
+                    "refused transfer",
+                )
+
+            def asked():
+                return bool(app.screen.query("#cancel-button"))
+
+            screen.query_one("#research-chat-provider", Input).value = "fixture"
+            screen.query_one("#research-chat-model", Input).value = "model"
+            screen.query_one("#research-chat-mode", Select).value = "general"
+            provider.egress = "public_network"
+            await press("send", asked)
+            await refuse()
+            assert provider.requests == [] and composer.text == draft
+
+            provider.egress = "on_device"
+            await press("send", saved)
+            assert composer.text == ""
+
+            # Regenerating it, and asking something else, on a remote provider.
+            provider.egress = "public_network"
+            await press("regenerate", asked)
+            await refuse()
+            assert len(provider.requests) == 1
+            composer.load_text("Hello")
+            await press("send", lambda: len(provider.requests) == 2 and saved())
+            assert [row["content"] for row in provider.requests[-1]] == ["Hello"]
+            assert "were not sent" in chat_status(screen)
+
+
+async def test_a_kept_answer_is_shown_when_the_next_question_fails(
+    tmp_path, monkeypatch
+):
+    app, _db, provider = build_research_app(tmp_path, monkeypatch)
+    save = ChatPersistenceService.create_message
+
+    def unavailable(self, *, sender, **values):
+        if sender == "assistant":
+            raise OSError("disk is busy")
+        return save(self, sender=sender, **values)
+
+    monkeypatch.setattr(ChatPersistenceService, "create_message", unavailable)
+    with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
+        async with app.run_test(size=(160, 40)) as pilot:
+            screen, composer = await open_chat(app, pilot)
+            chat = screen.query_one("#research-chat-pane")
+            screen.query_one("#research-chat-provider", Input).value = "fixture"
+            screen.query_one("#research-chat-model", Input).value = "model"
+            send = screen.query_one("#research-chat-send", Button)
+            composer.load_text("First question")
+            send.press()
+            await _until(
+                pilot,
+                lambda: has_unsaved_chat_answer(app) and not chat.is_busy,
+                "answer without a row",
+            )
+            composer.load_text("Second question")
+            send.press()
+            await _until(
+                pilot, lambda: "Choose Retry" in chat_status(screen), "refusal"
+            )
+            await _until(pilot, lambda: not chat.is_busy, "ready")
+            assert composer.text == "Second question" and len(provider.requests) == 1
+
+            monkeypatch.setattr(ChatPersistenceService, "create_message", save)
+            provider.answer = " "
+            send.press()
+            transcript = screen.query_one("#research-chat-transcript", ListView)
+            await _until(
+                pilot,
+                lambda: len(provider.requests) == 2 and not chat.is_busy,
+                "second answer",
+            )
+            assert [item.row["content"] for item in transcript.children] == [
+                "First question",
+                "Evidence-aware answer.",
+            ]
+            assert composer.text == "Second question"
