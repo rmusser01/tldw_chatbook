@@ -430,3 +430,85 @@ async def test_closing_a_prompt_returns_focus_to_the_openers_item(
         assert getattr(focused, "row_key", None) == expected_key, (
             f"focus went to {focused.id} (item {getattr(focused, 'row_key', None)!r})"
         )
+
+
+class _ScrolledList(RecomposeCaptureGuard, Vertical):
+    RECOMPOSE_KEEPS_SCROLL = "#rows"
+    DEFAULT_CSS = "#rows { height: 1fr; overflow-y: auto; }"
+    count = 40
+    starts_over = ""
+
+    def compose(self) -> ComposeResult:
+        if self.starts_over == "during":
+            self.forget_scroll()
+        with Vertical(id="rows"):
+            for index in range(self.count):
+                yield Static(f"row {index}", id=f"row-{index}")
+
+
+class _ListHost(App[None]):
+    def compose(self) -> ComposeResult:
+        yield _ScrolledList()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("starts_over", "on_top"),
+    [
+        pytest.param("", "row-6", id="stays where it was"),
+        pytest.param("before", "row-0", id="told to start over"),
+        pytest.param("during", "row-0", id="told so while it is rebuilt"),
+    ],
+)
+async def test_a_rebuilt_list_is_in_its_place_from_its_first_layout_on(
+    starts_over, on_top
+) -> None:
+    """TASK-49936: one frame at the top, and a click there hits another row."""
+    app = _ListHost()
+    async with app.run_test(size=(40, 24)) as pilot:
+        canvas = app.query_one(_ScrolledList)
+        old = canvas.query_one("#rows")
+        old.scroll_to(y=6, animate=False, force=True, immediate=True)
+        await pilot.pause()
+        shown = []
+        layout = app.screen._refresh_layout
+
+        def seen(*args, **kwargs):
+            layout(*args, **kwargs)
+            shown.append(app.screen.get_widget_at(1, 0)[0].id)
+
+        app.screen._refresh_layout = seen
+        scrolled = []
+        canvas.watch(old, "scroll_y", lambda: scrolled.append(1), init=False)
+        canvas.starts_over = starts_over
+        if starts_over == "before":
+            canvas.forget_scroll()
+        canvas.refresh(recompose=True)
+        await pilot.pause(0.5)
+
+        rows = canvas.query_one("#rows")
+        assert rows is not old and shown and set(shown) == {on_top}
+        assert not scrolled, "this looks as if the user had scrolled"
+        # The wheel goes on from there, and the thumb shows it.
+        offset = int(on_top.removeprefix("row-"))
+        assert rows.scroll_target_y == rows.vertical_scrollbar.position == offset
+
+
+@pytest.mark.asyncio
+async def test_a_rebuilt_list_that_got_shorter_is_as_far_down_as_it_goes() -> None:
+    app = _ListHost()
+    async with app.run_test(size=(40, 24)) as pilot:
+        canvas = app.query_one(_ScrolledList)
+        canvas.query_one("#rows").scroll_to(
+            y=6, animate=False, force=True, immediate=True
+        )
+        await pilot.pause()
+        canvas.count = 25
+        canvas.refresh(recompose=True)
+        await pilot.pause(0.5)
+        assert app.screen.get_widget_at(1, 0)[0].id == "row-1"
+
+        canvas.count = 5
+        canvas.refresh(recompose=True)
+        await pilot.pause(0.5)
+        assert app.screen.get_widget_at(1, 0)[0].id == "row-0"

@@ -1737,6 +1737,9 @@ MINIMUM_FILES = 3479
 MINIMUM_FILES = 3480
 # TASK-47541 (PR #4486): nine Chunking Lab late-edit and shortcut nodes; 3480 + 9.
 MINIMUM_FILES = 3489
+# TASK-49936 (2026-12-26): clicks during a repaint, the guard's rules and the real
+# Notes list, both whole; 3489 + 2.
+MINIMUM_FILES = 3491
 
 def read_census(path: Path) -> list[str]:
     """Read the census, dropping comments and blank lines.

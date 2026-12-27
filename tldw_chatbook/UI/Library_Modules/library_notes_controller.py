@@ -2210,7 +2210,7 @@ class LibraryNotesController:
             "import": "#library-note-import-canvas",
             # TASK-34000.29 fix round 1 (review R0 m-6): the Trash list
             # scrolls now, so a reload of the SAME page keeps its offset like
-            # every other region (a page change does not; see below).
+            # every other region (a page change replays none; see below).
             "trash": "#library-notes-trash-list",
         }.get(region)
         if selector is None:
@@ -2225,7 +2225,8 @@ class LibraryNotesController:
             # a clamp) finds no owner, so it captures no offset and its
             # replay scrolls the landed control into view instead -- in either
             # direction. Replaying the old page's offset hid the focused Next
-            # below the fold after Previous back to a full page (100x30).
+            # below the fold after Previous back to a full page (100x30). Before
+            # that replay the new list does start at it (TASK-49936).
             trash = self._library_notes_trash
             if trash is None or getattr(owner, "trash_page", None) != trash.page:
                 return None
@@ -2780,7 +2781,10 @@ class LibraryNotesController:
         if owner is None or identity.scroll_offset is None:
             return None
         x, y = identity.scroll_offset
-        owner.scroll_to(x=x, y=y, animate=False, force=True, immediate=True)
+        if owner.container_size or owner.max_scroll_y:
+            # A list has no range before its layout. This would only clamp the
+            # offset it keeps to 0 (``RECOMPOSE_KEEPS_SCROLL``, TASK-49936).
+            owner.scroll_to(x=x, y=y, animate=False, force=True, immediate=True)
         held = (round(owner.scroll_x), round(owner.scroll_y)) == (x, y)
         return None if held else owner
     def _release_library_notes_focus_after_snapshot(self) -> None:
@@ -4032,6 +4036,7 @@ class LibraryNotesController:
             filter_value=self._library_notes_filter,
         ):
             self._library_notes_sort_choices_visible = False
+        removed = getattr(self, "_library_notes_deleted_folder_receipt", None)
         values: dict[str, Any] = {
             "list_state": None,
             "sort_mode": self._library_notes_sort,
@@ -4052,9 +4057,7 @@ class LibraryNotesController:
             "tree_selected_placement_id": getattr(
                 self, "_library_notes_tree_selected_placement_id", ""
             ),
-            "tree_deleted_folder_available": (
-                getattr(self, "_library_notes_deleted_folder_receipt", None) is not None
-            ),
+            "tree_deleted_folder_id": removed.folder_id if removed else "",
             # task-32144: the same snapshot feeds the list pane's "Recently
             # deleted (N)" row and the work pane's Trash view.
             "trash": getattr(self, "_library_notes_trash", None),

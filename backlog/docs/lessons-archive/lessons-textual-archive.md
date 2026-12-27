@@ -778,6 +778,10 @@ TASK-47105 (2026-12-17) added `UI/Console_Modules/right_rail.py`
 removed in the rail's three focus-recovery checks. Two TASK-47105 tests in
 `Tests/UI/test_console_inspector_navigation.py` fail if the flag stops covering the
 focus-handler and outer-reconcile checks.
+TASK-49936 (2026-12-26) added `Utils/text_selection_crash_guard.py` `_is_removed`, by which
+`RepaintClickGuard` tells a control that a repaint has replaced from a live one. Without the
+flag a press during the repaint counts as a press on a live control again and is lost:
+`Tests/UI/test_repaint_click_guard.py` fails.
 
 ---
 

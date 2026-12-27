@@ -1192,8 +1192,8 @@ async def test_superseded_locator_cannot_apply_blocked_containing_range(
     assert fake._notes_state.navigation_status == "Locating note…"
     status_projection = LibraryScreen._build_library_notes_tree_projection(fake)
     assert status_projection is not None
-    assert status_projection.rows[0].placement_id == "status:notes-navigation"
-    assert status_projection.rows[0].disabled
+    assert status_projection.rows[-1].placement_id == "status:notes-navigation"
+    assert status_projection.rows[-1].disabled
 
     LibraryScreen._supersede_library_notes_navigation(fake)
     release.set()

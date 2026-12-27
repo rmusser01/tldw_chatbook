@@ -16826,8 +16826,10 @@ class LibraryScreen(BaseAppScreen):
             loading=True,
             disabled=True,
         )
+        # Last, so that no note moves: a click aimed at one hit the row above it
+        # (TASK-49936).
         return LibraryNotesTreeProjection(
-            rows=(status_row, *(projection.rows if projection is not None else ()))
+            rows=(*(projection.rows if projection is not None else ()), status_row)
         )
 
     def _begin_library_notes_tree_visit(self) -> None:
@@ -19052,7 +19054,7 @@ class LibraryScreen(BaseAppScreen):
         )
 
     def _arm_library_note_editor(self, recompose_generation: int | None = None) -> None:
-        """Track edits after the editor's mount-time Input.Changed."""
+        """Track edits from now on: the editor shows the open note."""
         if (
             recompose_generation is not None
             and recompose_generation != self._notes_state.recompose_generation

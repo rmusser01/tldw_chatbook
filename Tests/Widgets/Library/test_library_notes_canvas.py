@@ -6,9 +6,10 @@ from dataclasses import replace
 from typing import ClassVar
 
 import pytest
+from textual import on
 from textual.app import ComposeResult
 from textual.containers import Vertical
-from textual.widgets import Button, Static
+from textual.widgets import Button, Input, Static, TextArea
 
 from Tests.textual_test_utils import widget_pilot  # noqa: F401
 from Tests.UI.consolidated_css import (
@@ -170,7 +171,7 @@ def _sync_tree_projection(
         presentation_state=None,
         tree_projection=projection,
         tree_selected_placement_id="",
-        tree_deleted_folder_available=False,
+        tree_deleted_folder_id="",
         title_placeholder_only=False,
         compact=False,
         # task-32127 made `pane_width` required. Re-syncing at the width the
@@ -324,7 +325,7 @@ async def test_lasting_setup_retained_wrapper_preserves_input_and_pins_action_at
             import_receipt_available=False,
             tree_projection=None,
             tree_selected_placement_id="",
-            tree_deleted_folder_available=False,
+            tree_deleted_folder_id="",
             title_placeholder_only=False,
             compact=True,
             # task-32127 made `pane_width` required; re-sync at the width the
@@ -1142,10 +1143,16 @@ async def test_deleted_folder_receipt_exposes_restore_action(widget_pilot):  # n
         LibraryNotesCanvas,
         list_state=_list_state(),
         tree_projection=_tree_projection(),
-        tree_deleted_folder_available=True,
+        tree_selected_placement_id="note:work:n1:m1",
+        tree_deleted_folder_id="old",
     ) as pilot:
         await pilot.pause()
-        assert pilot.app.query_one("#library-notes-folder-restore", Button)
+        restore = pilot.app.query_one("#library-notes-folder-restore", Button)
+        # TASK-49936: a click during a repaint goes by the name to the new button.
+        # The others act on the selected note, this one on the removed folder.
+        assert restore.name == "old"
+        move = pilot.app.query_one("#library-notes-placement-move", Button)
+        assert move.name == "note:work:n1:m1"
 
 
 # --- task-32126: empty state must render even when the seeded Agent_Lessons
@@ -1476,3 +1483,33 @@ async def test_editor_status_says_a_held_sync_folder_needs_attention(
         canvas.apply_session_state(replace(held, location_path=""))
         text = getattr(authority.renderable, "plain", str(authority.renderable))
         assert "needs attention" not in text, text
+
+
+async def test_an_editor_built_with_a_note_reports_no_edit() -> None:
+    """TASK-49936: such a report came in late, once the next note was open. That
+    note then counted as changed, and was saved."""
+    edited: list[str | None] = []
+    state = _editor_state()
+    draft = replace(state.snapshot.draft, keywords_text="work")
+    state = replace(state, snapshot=replace(state.snapshot, draft=draft))
+
+    class EditorApp(ConsolidatedCSSApp):
+        def compose(self) -> ComposeResult:
+            yield LibraryNotesCanvas(mode="editor", presentation_state=state)
+
+        @on(Input.Changed)
+        @on(TextArea.Changed)
+        def _edited(self, event: Input.Changed | TextArea.Changed) -> None:
+            edited.append(event.control.id)
+
+    app = EditorApp()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        title = app.query_one("#library-note-title", Input)
+        keywords = app.query_one("#library-note-keywords", Input)
+        assert title.value and keywords.value
+        assert edited == []
+
+        title.focus()
+        await pilot.press("x")
+        assert edited == ["library-note-title"]

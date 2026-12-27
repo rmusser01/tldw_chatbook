@@ -154,7 +154,7 @@ async def test_the_notes_list_action_budget_is_the_stated_number(
         list_state=_list_state(),
         tree_projection=_tree_projection(),
         tree_selected_placement_id="note:work:n1:m1",
-        tree_deleted_folder_available=True,
+        tree_deleted_folder_id="old",
         import_receipt_available=True,
         lasting_sync_snapshot=snapshot,
         filter_value="plan",

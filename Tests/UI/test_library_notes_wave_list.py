@@ -1402,3 +1402,16 @@ def test_the_flat_list_keeps_its_open_sort_chooser() -> None:
     LibraryNotesController._library_notes_canvas_kwargs(fake)
 
     assert fake._library_notes_sort_choices_visible is True
+
+
+@pytest.mark.parametrize(
+    ("receipt", "folder_id"), [(None, ""), (SimpleNamespace(folder_id="old"), "old")]
+)
+def test_the_canvas_gets_the_id_of_the_removed_folder(receipt, folder_id) -> None:
+    """TASK-49936: Restore folder is named by the folder it brings back."""
+    fake = _kwargs_fake(tree_projection=None, sort_choices_visible=False)
+    fake._library_notes_deleted_folder_receipt = receipt
+
+    values = LibraryNotesController._library_notes_canvas_kwargs(fake)
+
+    assert values["tree_deleted_folder_id"] == folder_id

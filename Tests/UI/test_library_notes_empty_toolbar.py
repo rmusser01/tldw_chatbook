@@ -151,7 +151,7 @@ async def test_legacy_list_resize_does_not_repack_a_previous_tree(request):
             presentation_state=None,
             tree_projection=None,
             tree_selected_placement_id="",
-            tree_deleted_folder_available=False,
+            tree_deleted_folder_id="",
             title_placeholder_only=canvas.title_placeholder_only,
             compact=canvas.compact,
             pane_width=86,

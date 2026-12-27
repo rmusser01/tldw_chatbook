@@ -34,6 +34,7 @@
 
 ## Shell, Scripting & Search Gotchas (zsh / macOS / PowerShell)
 
+- **Run an ID sweep with `LC_ALL=C` and `set -o pipefail` (TASK-49936).** macOS `sort` stops with "Illegal byte sequence" at the first bytes that are not UTF-8. The pipe still ended with 0, and 286 of 7,161 numbers in use were missing from the list.
 - **`git grep -E` on macOS (BSD/POSIX ERE) does NOT support `\b` (TASK-33910.4).** A zero-hit ID sweep using `\b` is a regex failure, not a clearance — use `-w`, `[[:<:]]`/`[[:>:]]`, or `rg`.
 - **zsh-specific landmines:**
   - Never assign lowercase `path=...` in zsh; `path` is tied to `$PATH` and wipes command lookup.

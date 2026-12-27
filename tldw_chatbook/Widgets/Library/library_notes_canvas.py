@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Callable, ClassVar, Literal
 
 from loguru import logger
@@ -1052,7 +1053,8 @@ class NoteEditorInput(Input):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         """Build the field with select-on-focus off unless asked otherwise."""
         kwargs.setdefault("select_on_focus", False)
-        super().__init__(*args, **kwargs)
+        with self.prevent(Input.Changed):  # TASK-49936: nobody has edited the note
+            super().__init__(*args, **kwargs)
 
     def _on_focus(self, event: Focus) -> None:
         super()._on_focus(event)
@@ -1483,6 +1485,8 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
     #: TASK-34000.29: ``(pruned child, Textual's predicted landing, mode)``,
     #: set only while ``recompose`` is replacing a focused child.
     focus_before_prune: Any = None
+    RECOMPOSE_KEEPS_CLICKS = True  # TASK-49936; the note pane goes by its mode
+    RECOMPOSE_KEEPS_SCROLL = "#library-notes-list, #library-notes-trash-list"
 
     def __init__(
         self,
@@ -1497,7 +1501,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         lasting_sync_snapshot: LibraryNotesLastingSyncSnapshot | None = None,
         tree_projection: LibraryNotesTreeProjection | None = None,
         tree_selected_placement_id: str = "",
-        tree_deleted_folder_available: bool = False,
+        tree_deleted_folder_id: str = "",
         trash: LibraryNotesTrashState | None = None,
         title_placeholder_only: bool = False,
         compact: bool = False,
@@ -1521,7 +1525,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             import_snapshot: Display state for the one-time import surface.
             tree_projection: Placement-aware folder rows for list mode.
             tree_selected_placement_id: Context row for folder actions.
-            tree_deleted_folder_available: Whether Undo folder removal is available.
+            tree_deleted_folder_id: The folder Restore folder brings back, if any.
             title_placeholder_only: Render an empty title with an Untitled
                 placeholder for a pristine newly-created note.
             compact: Whether 60-column-safe controls and labels are active.
@@ -1550,7 +1554,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self.lasting_sync_snapshot = lasting_sync_snapshot
         self.tree_projection = tree_projection
         self.tree_selected_placement_id = tree_selected_placement_id
-        self.tree_deleted_folder_available = tree_deleted_folder_available
+        self.tree_deleted_folder_id = tree_deleted_folder_id
         self.trash = trash
         self.title_placeholder_only = title_placeholder_only
         self.compact = compact
@@ -2426,7 +2430,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         lasting_sync_snapshot: LibraryNotesLastingSyncSnapshot | None = None,
         tree_projection: LibraryNotesTreeProjection | None,
         tree_selected_placement_id: str,
-        tree_deleted_folder_available: bool,
+        tree_deleted_folder_id: str,
         trash: LibraryNotesTrashState | None = None,
         title_placeholder_only: bool,
         compact: bool,
@@ -2455,7 +2459,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             import_receipt_available: Whether the latest same-session receipt can reopen.
             tree_projection: Placement-aware folder rows for list mode.
             tree_selected_placement_id: Context row for folder actions.
-            tree_deleted_folder_available: Whether Undo folder removal is available.
+            tree_deleted_folder_id: The folder Restore folder brings back, if any.
             title_placeholder_only: Whether the title is placeholder-only.
             compact: Whether compact editor controls are enabled.
             pane_width: Columns the mounted list pane has (see ``__init__``).
@@ -2513,7 +2517,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self.lasting_sync_snapshot = lasting_sync_snapshot
         self.tree_projection = tree_projection
         self.tree_selected_placement_id = tree_selected_placement_id
-        self.tree_deleted_folder_available = tree_deleted_folder_available
+        self.tree_deleted_folder_id = tree_deleted_folder_id
         self.trash = trash
         self.title_placeholder_only = title_placeholder_only
         self.compact = compact
@@ -3110,20 +3114,18 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 )
                 receipt_actions.add_class("h-auto")
                 with receipt_actions:
-                    yield Button(
-                        "Undo",
-                        id="library-notes-delete-undo",
-                        classes="library-canvas-action",
-                        compact=True,
-                        disabled=list_state.operation_running,
-                    )
-                    yield Button(
-                        "Dismiss",
-                        id="library-notes-delete-receipt-dismiss",
-                        classes="library-canvas-action",
-                        compact=True,
-                        disabled=list_state.operation_running,
-                    )
+                    for label, button_id in (
+                        ("Undo", "library-notes-delete-undo"),
+                        ("Dismiss", "library-notes-delete-receipt-dismiss"),
+                    ):
+                        yield Button(
+                            label,
+                            id=button_id,
+                            name=receipt.note_id,  # as in _tree_action_buttons
+                            classes="library-canvas-action",
+                            compact=True,
+                            disabled=list_state.operation_running,
+                        )
         if self.tree_projection is not None:
             # The opener is the row list's last row -- see
             # ``_compose_trash_opener``.
@@ -3313,6 +3315,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 with trash_row:
                     yield Static(
                         compose_note_row_label(row.title, age_label=row.age_label),
+                        name=row.note_id,
                         classes="library-notes-trash-row-copy",
                         markup=False,
                     )
@@ -3733,12 +3736,17 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             "This folder is managed by sync; change its sync root instead."
         )
         stale_reason = "This branch may be out of date; retry it before changing it."
+        # TASK-49936: named by the selection they act on; a click reaches no other's.
+        action = partial(
+            Button,
+            name=self.tree_selected_placement_id,
+            classes="library-canvas-action",
+            compact=True,
+        )
         buttons: list[Button] = [
-            Button(
+            action(
                 "New folder",
                 id="library-notes-folder-new",
-                classes="library-canvas-action",
-                compact=True,
                 disabled=(
                     operation_running
                     or selected_folder_protected
@@ -3760,11 +3768,9 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                 ("Remove", "library-notes-folder-remove"),
             ):
                 buttons.append(
-                    Button(
+                    action(
                         label,
                         id=button_id,
-                        classes="library-canvas-action",
-                        compact=True,
                         disabled=(
                             operation_running
                             or selected.protected
@@ -3837,11 +3843,9 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                     or blocked
                 )
                 buttons.append(
-                    Button(
+                    action(
                         library_disabled_action_label(label, disabled),
                         id=button_id,
-                        classes="library-canvas-action",
-                        compact=True,
                         disabled=disabled,
                         tooltip=(
                             stale_reason
@@ -3854,16 +3858,14 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
                         ),
                     )
                 )
-        if self.tree_deleted_folder_available:
-            buttons.append(
-                Button(
-                    "Restore folder",
-                    id="library-notes-folder-restore",
-                    classes="library-canvas-action",
-                    compact=True,
-                    disabled=operation_running,
-                )
+        if self.tree_deleted_folder_id:
+            restore = action(
+                "Restore folder",
+                id="library-notes-folder-restore",
+                name=self.tree_deleted_folder_id,
+                disabled=operation_running,
             )
+            buttons.append(restore)
         return buttons
 
     @staticmethod

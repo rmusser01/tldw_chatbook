@@ -1543,6 +1543,16 @@ EXPECTED_CLOCK_ROOTS: frozenset[tuple[str, str, str | None, str]] = frozenset(
             "LibraryScreen",
             "_expire_library_list_entry_focus",
         ),
+        # 2026-12-26, TASK-49936: input that waits for the layout of a list
+        # that is being rebuilt looks again each frame, for 120 at most. The
+        # timer runs only while input waits. Checked with census(): no
+        # `.update(` is reachable from it.
+        (
+            "rearming-set_timer",
+            "tldw_chatbook/Utils/text_selection_crash_guard.py",
+            "RepaintClickGuard",
+            "_send_held_input",
+        ),
         (
             "rearming-set_timer",
             "tldw_chatbook/UI/Screens/model_installed_view.py",

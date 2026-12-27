@@ -880,6 +880,13 @@ def _sync_library_canvas(
             # adopt-sync re-enters here once the canvas is displayed.
             screen._sync_library_notes_reader_layout_from_shell()
             sync_kwargs = screen._library_notes_list_canvas_kwargs()
+            if (canvas.filter_value, canvas.sort_mode) != (
+                sync_kwargs["filter_value"],
+                sync_kwargs["sort_mode"],
+            ):
+                # Read from its first note. A repaint alone keeps the list's
+                # place (``RECOMPOSE_KEEPS_SCROLL``, TASK-49936).
+                canvas.forget_scroll()
             sync_kwargs["deferred_guard"] = deferred_guard
             # (wave-8 task 3) `focus_intent_generation` moved to
             # `LibraryNotesState`; the receiver here is the screen OR the
@@ -919,6 +926,13 @@ def _sync_library_canvas(
                 notes_editor_owned = (
                     not note_work_surface_changed and note_work.editor_has_focus()
                 )
+                if note_work_surface_changed and not (
+                    {note_work.mode, note_work_kwargs.get("mode")}
+                    <= {"list", "loading", "editor"}
+                ):
+                    # Another page (New note, Recently deleted, an import) opens
+                    # or closes. A note just created or restored is near the top.
+                    canvas.forget_scroll()
                 note_work.sync_state(**note_work_kwargs)
                 if notes_editor_owned:
                     # task-32185 AC#5: that skipped rebuild is the ONE case
@@ -1064,46 +1078,6 @@ def _sync_library_canvas(
                     _explicit()
 
             follow_up = _restore_then_explicit
-        elif kind == "notes" and notes_editor_owned:
-            # The separate Items recompose resets scroll (6 to 0 at 100x30
-            # in task-32106). Restore that offset while the editor keeps focus.
-            #
-            # The editor lives in the sibling Work pane, so the Items sync
-            # will recompose. Moving the editor into Items could skip its
-            # recompose and leave this callback queued for a later one
-            # (PR #2571 review, finding 8).
-            listing = screen._library_notes_scroll_owner("navigator")
-            list_offset = (
-                (listing.scroll_offset.x, listing.scroll_offset.y)
-                if listing is not None
-                else None
-            )
-
-            def _restore_list_offset(
-                _offset: tuple[int, int] | None = list_offset,
-                _explicit: Callable[[], bool | None] | None = then,
-            ) -> None:
-                if _explicit is not None:
-                    _explicit()
-                if _offset is not None:
-                    # Deferred for the same reason the identity restore
-                    # defers its own offset: the recomposed rows have no
-                    # layout yet, so the container clamps the offset to 0.
-                    screen.call_after_refresh(_apply_offset, _offset)
-
-            def _apply_offset(offset: tuple[int, int]) -> None:
-                owner = screen._library_notes_scroll_owner("navigator")
-                if owner is not None:
-                    owner.scroll_to(
-                        x=offset[0],
-                        y=offset[1],
-                        animate=False,
-                        force=True,
-                        immediate=True,
-                    )
-
-            if list_offset is not None or then is not None:
-                follow_up = _restore_list_offset
         elif kind == "media":
             # task-31567: the Media equivalent of the Notes restore above,
             # and for the same reason -- a canvas-scoped sync recomposes the
