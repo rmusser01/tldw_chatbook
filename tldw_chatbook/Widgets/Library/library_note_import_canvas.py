@@ -234,6 +234,8 @@ def run_disclosure(
         classes=classes,
         collapsed=True,
     )
+    # A repaint gives focus back by id. Textual finds only one set before mounting.
+    disclosure._title.id = f"{disclosure.id}-title"
     disclosure.styles.min_height = 1
     disclosure.add_class("m-0")
     disclosure.add_class("p-0")
@@ -750,15 +752,10 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
         summary.update(_selection_summary(state, budget=budget))
 
     def _tighten_run_disclosures(self) -> None:
-        """Keep a collapsed run's title one line, as the pager budgeted for.
-
-        Its id lets a repaint find it again and give it focus back.
-        """
+        """Keep a collapsed run's title one line, as the pager budgeted for."""
         for title in self.query(".note-import-run > CollapsibleTitle"):
             title.add_class("h-1")
             title.add_class("p-0")
-            if title.id is None:
-                title.id = f"{title.parent.id}-title"
 
     def _update_overflow_hint(self) -> None:
         try:
@@ -1276,7 +1273,8 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
             title=f"Skipped ({state.skipped_count})",
             id="note-import-skipped",
             collapsed=True,
-        ):
+        ) as skipped:
+            skipped._title.id = "note-import-skipped-title"  # as in run_disclosure
             for index, (path, reason) in enumerate(state.skipped_items):
                 yield Static(
                     f"{path} · {reason}",
