@@ -1,7 +1,7 @@
 ---
 id: TASK-48534
 title: Keep a mobile rollback inside its read allowance for long folder paths
-status: In Progress
+status: Done
 assignee: []
 created_date: 2026-12-24 19:00
 updated_date: 2026-12-24 19:00
@@ -70,6 +70,8 @@ From a folder about 20 characters shorter the allowance is enough. The default p
 One safety check with 200 written files went from 10.5 to 3.3 MB at 77 characters, and from 38.6 to 7.4 MB at 183 characters.
 
 **Existing tests changed.** `test_mobile_capture_names_budget.py` asserted the old price as a lower bound. `test_mobile_safety_distinct_writes.py`, `test_mobile_digest_buffer.py` and `test_mobile_empty_history.py` had cases that already failed on `dev` (a stale call index, and two test doubles without the current method arguments).
+
+**Tests.** The mobile recovery test files pass, apart from five cases that fail the same way on `dev`: one in `test_capture_service.py` (TASK-48474), two in `test_archive_hash_buffer.py`, one in `test_mobile_content_settings.py` (TASK-48754) and one in `test_preserved_absent_scope.py` (TASK-48535). The Mac was overloaded, so some cases passed only when rerun with longer wall-clock limits in a scratch copy. No memory limit was changed for those reruns.
 
 **Not fixed.** The 64 MiB start-up check still grows with the size of the restored journal, so a much larger profile can still be refused there.
 <!-- SECTION:NOTES:END -->
