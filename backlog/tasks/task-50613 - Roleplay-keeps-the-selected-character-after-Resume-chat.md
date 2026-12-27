@@ -40,7 +40,9 @@ In Roleplay, a user selects a character and presses Resume chat on one of its sa
 <!-- SECTION:NOTES:BEGIN -->
 **Cause.** Roleplay is built anew on each visit and gets its selection from the snapshot saved when it was left. `_complete_screen_navigation` made that save. Resume chat does not go through it: it pushes Console and removes the Roleplay screen itself, so nothing was saved.
 
-**Fix.** The save is now `NavigationMixin._save_outgoing_screen_snapshot` in `tldw_chatbook/app_navigation.py`. Normal navigation calls it as before. `_complete_character_conversation_post_commit` in `tldw_chatbook/app_destinations.py` calls it once the chat is proved open, just before the Roleplay screen is removed, and only while Roleplay is still the screen under Console. The test-chat preview is kept as well, since it is in the same snapshot. The method uses early returns so that the file stays within its size limit of 1219 lines.
+**Fix.** The save is now `NavigationMixin._save_outgoing_screen_snapshot` in `tldw_chatbook/app_navigation.py`. Normal navigation calls it as before. `_complete_character_conversation_post_commit` in `tldw_chatbook/app_destinations.py` calls it once the chat is proved open, just before the Roleplay screen is removed, and only while Roleplay is still the screen under Console. The test-chat preview is kept as well, since it is in the same snapshot. The method uses early returns so that the file stays within its size limit.
+
+**Unsaved flag.** The snapshot holds no editor draft, but it did hold `has_unsaved_changes`. An edit begun while the chat was opening would have come back as "unsaved" with nothing to save, so `PersonasScreen.save_state` no longer saves the flag. The draft itself is still lost on a successful open, as before.
 
 **Rollback.** An open that fails earlier saves nothing. If removing the Roleplay screen itself fails, the snapshot stays in the store, but the live screen returns and its next departure overwrites it.
 

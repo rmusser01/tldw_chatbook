@@ -1337,6 +1337,8 @@ class PersonasScreen(BaseAppScreen):
         """Snapshot the workbench selection and preview for a later restore."""
         state = dict(super().save_state() or {})
         state["personas_workbench"] = dataclasses.asdict(self.state)
+        # The draft is not in the snapshot, so its flag must not be either.
+        state["personas_workbench"]["has_unsaved_changes"] = False
         preview = getattr(self, "preview", None)
         if preview is not None:
             greeting = ""

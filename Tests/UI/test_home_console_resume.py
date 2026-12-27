@@ -679,6 +679,9 @@ async def test_roleplay_selection_survives_resume_chat(
         assert roleplay.is_running
         assert roleplay.state.selected_entity_id == str(chosen_id)
 
+        # An edit begun while the chat was opening is not kept, so its flag must
+        # not come back either.
+        roleplay.state.has_unsaved_changes = True
         opened = await resume_chat()
         assert opened.kind is ConsoleActivationResultKind.OPENED
         assert app.screen is console
@@ -687,6 +690,7 @@ async def test_roleplay_selection_survives_resume_chat(
         assert returned is not roleplay
         assert returned.state.selected_entity_name == "ZZZ chosen character"
         assert returned.state.selected_entity_id == str(chosen_id)
+        assert not returned.state.has_unsaved_changes
         await _until(
             lambda: (
                 returned.character_handler.current_character_data.get("name")
