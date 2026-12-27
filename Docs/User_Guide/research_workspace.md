@@ -319,7 +319,8 @@ answer. Ask the model to continue. Local OpenAI models that use the Responses AP
 and KoboldCpp, do not report the limit. If an answer fails, it names the cause,
 such as a rejected API key. If a finished Local answer cannot be saved, **Retry**
 saves it without asking the provider again. You can leave Research and come back
-first. The answer is kept only until you close the app.
+first. The answer is kept only until you close the app, which asks first if one is
+not saved yet.
 
 Highlight a saved message to copy it, look up its citations, or open it in
 Quick Notes. **Citations** lists each marker in the answer, such as [S1], with the

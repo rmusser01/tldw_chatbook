@@ -816,6 +816,7 @@ async def test_rapid_medium_companion_saves_follow_committed_revision_order(
                 saved is not None
                 and saved.revision == 2
                 and saved.preferences.preferred_companion == "sources"
+                and screen._overlay_revision == 2
             ):
                 break
 
@@ -968,6 +969,7 @@ async def test_local_aba_reconciles_own_precommit_save_before_final_choice(
                 saved is not None
                 and saved.revision == 2
                 and saved.preferences.preferred_companion == "sources"
+                and screen._overlay_revision == 2
             ):
                 break
 

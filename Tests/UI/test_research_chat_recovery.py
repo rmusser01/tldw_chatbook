@@ -7,7 +7,12 @@ from textual.screen import ModalScreen
 from textual.widgets import Button, Input, ListView, Select, Static, TextArea
 
 from Tests.app_module_patches import patch_app_global
-from Tests.UI.library_quit_guard_support import _settings_without_splash, _until
+from Tests.UI.library_quit_guard_support import (
+    _ctrl_q,
+    _prompt_title,
+    _settings_without_splash,
+    _until,
+)
 from Tests.UI.test_research_chat_messages import send_question
 from Tests.UI.test_research_chat_region import build_research_app, open_chat
 from Tests.UI.test_research_studio_pane import prepare_studio, start_output
@@ -555,6 +560,12 @@ async def test_an_unsaved_answer_can_be_retried_after_leaving_research(
         return save(self, sender=sender, **values)
 
     monkeypatch.setattr(ChatPersistenceService, "create_message", unavailable)
+    quits = []
+
+    async def record_quit():
+        quits.append(True)
+
+    monkeypatch.setattr(app, "_run_approved_quit_cleanup", record_quit)
     assert not has_unsaved_chat_answer(app)
     with patch_app_global("get_cli_setting", side_effect=_settings_without_splash):
         async with app.run_test(size=(160, 40)) as pilot:
@@ -571,6 +582,16 @@ async def test_an_unsaved_answer_can_be_retried_after_leaving_research(
             )
             await pilot.press("ctrl+1")
             await _until(pilot, lambda: app.current_tab == "home", "Home")
+            home = app.screen
+            prompt = await _ctrl_q(pilot, app, quits)
+            assert prompt is not None and not quits, "Ctrl+Q lost an answer"
+            assert "Research result" in _prompt_title(prompt)
+            prompt.query_one("#cancel-button", Button).press()
+            await _until(
+                pilot,
+                lambda: app.screen is home and not app._quit_in_progress,
+                "Home to return",
+            )
             await pilot.press("f5")
             screen, composer = await open_chat(app, pilot)
             assert "was not saved" in chat_status(screen)
