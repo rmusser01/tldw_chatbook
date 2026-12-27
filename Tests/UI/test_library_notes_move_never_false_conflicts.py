@@ -1713,6 +1713,10 @@ FOLLOWED = {
     "moved, turned off": (
         "another", "gone", "off", ("notes", "old"), ("notes", "old", 7, False),
     ),
+    # A row that a closed folder hides: back to the one before.
+    "moved, no successor": (
+        "another", "gone", "none", ("notes", "old"), ("notes", "old", 7, False),
+    ),
 }
 
 
@@ -1734,7 +1738,7 @@ async def test_the_identity_a_notes_repaint_restores(
     scrolled, later = [], []
     here = bool(place) and place.startswith("here")
     control = place and widget("" if "no role" in place else "new", here)
-    successor = SimpleNamespace(
+    successor = target != "none" and SimpleNamespace(
         focusable=target != "off", scroll_visible=lambda **how: scrolled.append(how)
     )
     screen = SimpleNamespace(
@@ -1747,7 +1751,7 @@ async def test_the_identity_a_notes_repaint_restores(
         }[asked_on],
         focused=control if here else None,
         _library_notes_semantic_role=lambda widget: getattr(widget, "role", ""),
-        _library_notes_role_target=lambda identity: successor,
+        _library_notes_role_target=lambda identity: successor or None,
         call_after_refresh=lambda call, *args, **how: call(*args, **how),
         call_later=lambda *call, **how: later.append((call, how)),
     )

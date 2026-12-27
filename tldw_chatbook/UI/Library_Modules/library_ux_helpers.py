@@ -86,8 +86,13 @@ def sync_mounted_notes_subcanvas(
 
     Installs any explicit caller post-recompose callback BEFORE ``child.sync_state``
     so explicit caller focus handoffs always take precedence over child default
-    focus restoration (matching ``import_canvases``).
+    focus restoration (matching ``import_canvases``). A canvas that is about to
+    repaint keeps its callback: it replaces the child, and the callback with it
+    (TASK-49587).
     """
+    # Here, not at the top: the Library's widgets import this module.
+    from ...Widgets.Library.library_canvas_sync import _repaints
+
     children = canvas.query(selector)
     if snapshot is None or not children:
         return False
@@ -101,8 +106,10 @@ def sync_mounted_notes_subcanvas(
     if compact is not None:
         child.compact = compact
     callback = canvas._post_recompose_callback
-    canvas._post_recompose_callback = None
+    if callback is not None and _repaints(canvas):
+        callback = None
     if callback is not None:
+        canvas._post_recompose_callback = None
         child.queue_after_recompose(callback)
     child.sync_state(snapshot)
     if not getattr(child, "_recompose_required", False):

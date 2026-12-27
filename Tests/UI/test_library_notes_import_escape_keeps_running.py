@@ -34,10 +34,12 @@ from __future__ import annotations
 import asyncio
 import threading
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 import pytest
 from textual.binding import Binding
+from textual.events import Key
 from textual.widgets import Button
 
 from Tests.UI.app_factory import _build_test_app
@@ -49,6 +51,7 @@ from Tests.UI.test_library_shell import (
     _wait_for_library_shell,
 )
 from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+from tldw_chatbook.Library import library_note_import_state
 from tldw_chatbook.Library.library_note_import_state import NoteImportPhase
 from tldw_chatbook.Notes.note_folder_repository import LocalNoteFolderRepository
 from tldw_chatbook.Notes.note_import_execution_models import ImportSessionState
@@ -59,12 +62,14 @@ from tldw_chatbook.Notes.note_import_executor import (
 from tldw_chatbook.Notes.Notes_Library import NotesInteropService
 from tldw_chatbook.Notes.notes_scope_service import NotesScopeService
 from tldw_chatbook.UI.Library_Modules import library_note_import_wiring
+from tldw_chatbook.UI.Library_Modules.canvas_sync import _sync_library_canvas
 from tldw_chatbook.UI.Library_Modules.library_skills_browse_controller import (
     LibrarySkillsBrowseController,
 )
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Third_Party.textual_fspicker import FileOpen
 from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
+from tldw_chatbook.Utils.text_selection_crash_guard import DetachedFocusGuard
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
     LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
@@ -73,6 +78,7 @@ from tldw_chatbook.Widgets.Library.library_canvas_sync import PostRecomposeCallb
 from tldw_chatbook.Widgets.Library.library_note_import_canvas import (
     LibraryNoteImportCanvas,
 )
+from tldw_chatbook.Widgets.Library.library_notes_canvas import LibraryNotesCanvas
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
 
@@ -88,8 +94,8 @@ NOTES = 5
 _FRAME = "┃▊▎▌▐│ "
 
 
-class _Host(LibraryProductionCSSHarness):
-    """The production-CSS Library harness plus the app's real F1 seam."""
+class _Host(DetachedFocusGuard, LibraryProductionCSSHarness):
+    """The production-CSS Library harness plus the app's real F1 and key seams."""
 
     BINDINGS = [Binding("f1", "show_workbench_help", "Help")]
 
@@ -296,6 +302,22 @@ async def _review_the_folder(host, screen, pilot) -> None:
     )
 
 
+async def _focus_reaches(screen, pilot, widget_id: str) -> None:
+    """Wait for focus on ``widget_id`` with no Notes repaint or restore to come."""
+    await _until(
+        pilot,
+        lambda: getattr(screen.focused, "id", None) == widget_id
+        and not any(
+            canvas._recompose_required
+            or getattr(canvas, "recompose_in_flight", False)
+            or canvas.has_pending_recompose_callback
+            for kind in (LibraryNotesCanvas, LibraryNoteImportCanvas)
+            for canvas in screen.query(kind)
+        ),
+        lambda: f"focus to settle on {widget_id}, found {screen.focused!r}",
+    )
+
+
 async def _clear_focus(screen, pilot) -> None:
     """Leave the Library with nothing focused, failing closed if it re-lands.
 
@@ -484,6 +506,150 @@ async def test_escape_during_an_import_keeps_it_running(
             assert "Cancelled" not in canvas, canvas
     finally:
         write.release.set()
+        profile.close()
+
+
+async def test_focus_goes_along_with_every_step_of_an_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-49587, M-7 by keyboard: each repaint of the page restores its focus.
+
+    The restores ran one repaint late. A background sync at the first step left
+    focus on a pane grip, and Enter on Check selection was lost. After Enter on
+    Import selected items focus went back to Cancel, and a second Enter threw
+    the import away.
+    """
+    profile = _Profile(tmp_path, monkeypatch)
+    write = _Gate()
+    check = _Gate()
+    monkeypatch.setattr(
+        LocalNoteImportTarget,
+        "create_note",
+        write.wrap(LocalNoteImportTarget.create_note),
+    )
+    host = profile.host()
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            controller = screen._library_note_import_controller
+            _batch_of_one(controller)
+            controller._plan_selection = check.wrap(  # noqa: SLF001 - hold the check
+                controller._plan_selection  # noqa: SLF001
+            )
+
+            focus_reaches = partial(_focus_reaches, screen, pilot)
+            await _open_import_once_on_the_folder(host, screen, pilot, profile.folder)
+            pane = screen.query_one("#library-note-work-pane")
+            screen.query_one("#note-import-check").focus()
+            await focus_reaches("note-import-check")
+            with monkeypatch.context() as patch:
+                # The pane repaints, and a sync comes while the old page goes.
+                patch.setattr(
+                    LibraryNoteImportCanvas,
+                    "on_unmount",
+                    lambda _page: _sync_library_canvas(screen, "notes"),
+                    raising=False,
+                )
+                await pane.recompose()
+            await focus_reaches("note-import-check")
+
+            _sync_library_canvas(screen, "notes")  # the page alone repaints
+            await pilot.press("enter")
+            await _until(pilot, check.entered.is_set, "Enter to start the check")
+            await focus_reaches("note-import-cancel")
+            await pilot.press("escape")
+            await focus_reaches("note-import-check")
+            check.release.set()
+            pane.refresh(recompose=True)  # the pane is about to, page and all
+            _sync_library_canvas(screen, "notes")
+            await pilot.press("enter")
+            await focus_reaches("note-import-import")
+
+            await pilot.press("enter")
+            await _until(pilot, write.entered.is_set, "the first note write to start")
+            await _until(
+                pilot, lambda: _shown(screen, "#note-import-cancel"), "Cancel import"
+            )
+            for _ in range(3):
+                await pilot.press("enter")
+            assert controller.snapshot.cancel_requested is False
+            await focus_reaches("note-import-body")
+
+            write.release.set()
+            await _until(
+                pilot,
+                lambda: controller.snapshot.phase is NoteImportPhase.RECEIPT,
+                lambda: f"the import to settle, phase={controller.snapshot.phase}",
+            )
+            assert controller.snapshot.receipt.state is ImportSessionState.COMPLETED
+            assert profile.database.count_notes() == NOTES
+    finally:
+        check.release.set()
+        write.release.set()
+        profile.close()
+
+
+async def test_the_import_review_keeps_the_keys_on_the_control_in_use(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TASK-49587: each choice rebuilds the review, and a refresh can come any time.
+
+    Tab right behind Enter was lost, or went on from a pane grip. A refresh moved
+    focus from the button in use to Import selected items, and so did Next page
+    where it brought the last one: one more Enter, and the import ran.
+    """
+    monkeypatch.setattr(library_note_import_state, "MAX_IMPORT_REVIEW_PAGE_SIZE", 3)
+    profile = _Profile(tmp_path, monkeypatch)
+    host = profile.host()
+    try:
+        async with host.run_test(size=SIZE) as pilot:
+            screen = _active_library_screen(host)
+            await _wait_for_library_shell(screen, pilot)
+            controller = screen._library_note_import_controller
+            focus_reaches = partial(_focus_reaches, screen, pilot)
+            await _open_import_once_on_the_folder(host, screen, pilot, profile.folder)
+            await _review_the_folder(host, screen, pilot)
+            screen.query_one("#note-import-group-new-skip").focus()
+            await focus_reaches("note-import-group-new-skip")
+
+            listing = screen.query_one("#library-notes-canvas")
+            mount_all = LibraryNoteImportCanvas.mount_all
+
+            async def refresh_and_tab_meanwhile(page, controls):
+                # The page has lost its old controls and not got the new ones.
+                patch.setattr(LibraryNoteImportCanvas, "mount_all", mount_all)
+                _sync_library_canvas(screen, "notes")
+                host.post_message(Key("tab", None).set_sender(host))  # as the driver
+                while listing._recompose_required or listing.recompose_in_flight:
+                    await asyncio.sleep(0)  # the list is done first
+                await mount_all(page, controls)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(
+                    LibraryNoteImportCanvas, "mount_all", refresh_and_tab_meanwhile
+                )
+                await pilot.press("enter")
+                await focus_reaches("note-import-group-new-create")
+
+            await pilot.press("enter")
+            await focus_reaches("note-import-group-new-create")
+            _sync_library_canvas(screen, "notes")
+            await focus_reaches("note-import-group-new-create")
+
+            # A row that differs from its neighbours: equal ones share a page.
+            rows = screen.query_one(LibraryNoteImportCanvas).snapshot.preview_items
+            controller.set_item_action(rows[2].item_id, "skip")
+            await focus_reaches("note-import-group-new-create")
+            screen.query_one("#note-import-page-next").focus()
+            await focus_reaches("note-import-page-next")
+            await pilot.press("enter")
+            await focus_reaches("note-import-body")
+            assert screen.query_one("#note-import-page-next").disabled
+            await pilot.press("enter")
+            await pilot.pause()
+            assert controller.snapshot.phase is NoteImportPhase.REVIEW
+    finally:
         profile.close()
 
 

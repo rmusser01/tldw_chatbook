@@ -292,7 +292,40 @@ _QUICK_KEYS = frozenset(
     "up down left right home end pageup pagedown tab shift+tab slash f6 shift+f6 space"
     .split()
 )
-_NOTES_PANES = ("library-note-work-pane", "library-notes-canvas")
+_NOTES_PANES = (
+    "library-note-work-pane",
+    "library-notes-canvas",
+    "library-note-import-canvas",
+)
+
+
+def _repaints(canvas: Any) -> bool:
+    return canvas._recompose_required or getattr(canvas, "recompose_in_flight", False)
+
+
+def repainting_notes_canvas(note_work: Any, listing: Any) -> Any:
+    """Return the canvas whose repaint a follow-up in the work pane has to wait for.
+
+    That is the pane, unless it keeps the import page. That page repaints by
+    itself, and only if it has something new to show. A focus restore queued on
+    the pane then ran one repaint late: after Enter on Import, focus went back to
+    Cancel (TASK-49587).
+
+    Args:
+        note_work: The work pane, already synced.
+        listing: The list, which every sync repaints.
+
+    Returns:
+        The work pane, the import page, or the list if neither of them repaints.
+    """
+    for page in note_work.query("#library-note-import-canvas"):
+        if page._pruning or note_work._recompose_required:
+            break  # the pane replaces it
+        if _repaints(page):
+            return page
+        if not _repaints(note_work):
+            return listing
+    return note_work
 
 
 class WaitingKeys:
@@ -391,10 +424,7 @@ class WaitingKeys:
         for pane in panes:
             if (
                 pane.id in _NOTES_PANES
-                and (
-                    pane._recompose_required
-                    or getattr(pane, "recompose_in_flight", False)
-                )
+                and _repaints(pane)
                 # Behind the keys that this repaint keeps in the pane's queue.
                 and self._after(pane, partial(self._behind, pane.ancestors, self._send))
             ):
