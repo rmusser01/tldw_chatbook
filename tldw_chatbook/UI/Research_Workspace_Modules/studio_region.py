@@ -581,6 +581,7 @@ class ResearchStudioRegion(VerticalScroll):
                     initial=self._kept_operations(capture.ref).options_for(previous)
                     if previous
                     else None,
+                    local=capture.ref.data_source is WorkspaceDataSource.LOCAL,
                 )
             )
             if (

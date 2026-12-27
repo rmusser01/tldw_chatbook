@@ -82,8 +82,10 @@ class ResearchStudioOptions(
         speech_preview: Callable[[StudioSpeechChoice, float], Awaitable[bytes]] | None = None,
         title: str = "",
         initial: ResearchGenerationConfig | None = None,
+        local: bool = False,
     ) -> None:
         super().__init__()
+        self.local = local
         self.initial_title = title
         self.initial = initial or ResearchGenerationConfig(
             retrieval=ResearchRetrievalSettings(top_k=8, history_limit=0)
@@ -124,6 +126,21 @@ class ResearchStudioOptions(
     def top_k_changed(self, event: Input.Changed) -> None:
         self.query_one("#research-studio-coverage", Static).update(
             self._coverage(event.value)
+        )
+
+    def _sync_threshold(self, threshold: Input, method: object) -> Input:
+        """Local FTS has no score, and Local Hybrid only scores by rank."""
+        scored = not self.local or method == "semantic"
+        threshold.disabled = not scored
+        threshold.placeholder = "" if scored else "Threshold: Vector only"
+        if not scored:
+            threshold.value = ""  # Never show a value that is not applied.
+        return threshold
+
+    @on(Select.Changed, "#research-studio-retrieval")
+    def retrieval_changed(self, event: Select.Changed) -> None:
+        self._sync_threshold(
+            self.query_one("#research-studio-threshold", Input), event.value
         )
 
     def compose(self) -> ComposeResult:
@@ -251,10 +268,15 @@ class ResearchStudioOptions(
                         str(retrieval.top_k), type="integer", id="research-studio-top-k"
                     )
                     yield Static("Score threshold (optional)")
-                    yield Input(
-                        "" if retrieval.threshold is None else str(retrieval.threshold),
-                        type="number",
-                        id="research-studio-threshold",
+                    yield self._sync_threshold(
+                        Input(
+                            ""
+                            if retrieval.threshold is None
+                            else str(retrieval.threshold),
+                            type="number",
+                            id="research-studio-threshold",
+                        ),
+                        retrieval.mode.value,
                     )
                     yield Checkbox(
                         "Rerank evidence",

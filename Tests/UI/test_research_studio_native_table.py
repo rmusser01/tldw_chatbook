@@ -3,10 +3,12 @@ from uuid import UUID
 
 import pytest
 from textual.app import App
-from textual.widgets import Button, DataTable, Input, Static
+from textual.widgets import Button, DataTable, Input, Select, Static
 
 from Tests.Research_Workspace.test_studio_models import SERVER, SOURCE
+from tldw_chatbook.Research_Workspace.chat_models import ResearchRetrievalSettings
 from tldw_chatbook.Research_Workspace.studio_models import (
+    ResearchGenerationConfig,
     ResearchOutputKind,
     WorkspaceOutputRef,
 )
@@ -17,6 +19,36 @@ from tldw_chatbook.UI.Research_Workspace_Modules.studio_dialogs import (
 from tldw_chatbook.UI.Research_Workspace_Modules.studio_output_history import StudioHistoryRow
 
 pytestmark = pytest.mark.asyncio
+
+
+@pytest.mark.parametrize("local", (True, False))
+async def test_a_score_threshold_is_only_offered_where_it_applies(local):
+    app = App()
+    submissions = []
+    earlier = ResearchGenerationConfig(
+        retrieval=ResearchRetrievalSettings(mode="hybrid", threshold=0.4)
+    )
+    async with app.run_test(size=(78, 40)) as pilot:
+        options = ResearchStudioOptions(
+            ResearchOutputKind.REPORT, "Owner", "Route", 1, initial=earlier, local=local
+        )
+        await app.push_screen(options, submissions.append)
+        await pilot.pause()
+        threshold = options.query_one("#research-studio-threshold", Input)
+        assert threshold.disabled == local
+        assert threshold.value == ("" if local else "0.4")
+        if local:
+            assert threshold.placeholder == "Threshold: Vector only"
+        options.query_one("#research-studio-retrieval", Select).value = "semantic"
+        await pilot.pause()
+        assert not threshold.disabled
+        threshold.value = "0.3"
+        options.query_one("#research-studio-retrieval", Select).value = "fts"
+        await pilot.pause()
+        options.query_one("#research-studio-generate", Button).press()
+        await pilot.pause()
+        [submitted] = submissions
+        assert submitted.retrieval.threshold == (None if local else 0.3)
 
 
 async def test_data_table_options_and_native_preview_have_working_controls():
