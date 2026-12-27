@@ -151,11 +151,14 @@ whether or not Full agent tools is on.
 A small local model whose context window cannot hold even the light set gets
 a plain request with no tools. The app asks a local server (llama.cpp,
 Ollama, vLLM and similar) for its context window when you open a chat or
-choose its model (including a blank Model, which uses the model the server
-has loaded), and keeps the last answer that server gave for later sends while
-it checks again in the background. A window the server has not confirmed for
-three minutes counts as unknown again. Only a server it has not sized yet (or
-one that does not report a window) is planned as 4,096 tokens.
+choose its model, and keeps the last answer that server gave for later sends
+while it checks again in the background. On llama.cpp a blank Model works
+too: the app uses the model the server has loaded. Other servers need a
+Model (or a default model in their settings) before a send. The window counts
+as unknown again only once checks have failed or found no window for three
+minutes, counted from the first such check, so a chat left idle keeps it.
+Only a server it has not sized yet (or one that does not report a window) is
+planned as 4,096 tokens.
 Full agent tools needs a much larger window than the light set. On a model
 with about 8,000 tokens (for example a llama.cpp server started with
 `-c 8192`) neither its tools nor its full find-tools fallback fit, so a send
@@ -426,13 +429,16 @@ show no segment. Live counts do not include a price estimate and are separate
 from the completed run's budget-token accounting.
 
 While the model is still writing a tool call — a long `fs_write`, say — the
-line and the "Run:" chip read `Writing fs_write… · 3m 12s · 4.8 MB`, with the
-size growing as its arguments arrive. That growth counts as activity, so the
+line reads `Writing fs_write… · 3m 12s · 4.8 MB` and the "Run:" chip
+`Writing fs_write… · 4.8 MB`, the size being that call's arguments so far,
+growing as they arrive. That growth counts as activity, so the
 "no reply for 90 s" stall timeout ends the run only if the stream really stops.
 One tool call's arguments may grow to 8 MB, and one reply's tool calls to
 16 MB together; past that the run stops, without retrying, with "Tool call
 stopped: it was too large", which usually means the server is ignoring Max
-tokens.
+tokens. A reply that reaches Max tokens partway through a tool call stops with
+"Stopped at Max tokens while writing fs_write" instead of running the tool on
+incomplete arguments: raise Max tokens and send again.
 
 **In the transcript** — each complete primary tool call appears inside its
 Assistant turn as soon as the model proposes it. The same row changes from
