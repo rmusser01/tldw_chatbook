@@ -15,6 +15,7 @@ from tldw_chatbook.DB.recovery_core_schema import (
     CHACHANOTES_V92_ADDITIONS,
     CHACHANOTES_V101_SCHEMAS,
 )
+from tldw_chatbook.DB.Subscriptions_DB import SITE_CONFIGS_DDL
 
 HISTORIES = [("dev", 91), ("dev", 92)] + [("checkpoint", v) for v in range(91, 98)]
 
@@ -210,6 +211,13 @@ def test_both_historical_constructors_preserve_receipts_fts_and_lineage(
             "UPDATE db_schema_version SET version=98 WHERE schema_name='rag_char_chat_schema'",
         ),
         ("dev", 92, "DROP TRIGGER console_trace_surface_replacements_lineage"),
+        # The site settings table may sit in this file, but nothing else on it.
+        (
+            "dev",
+            92,
+            f"{SITE_CONFIGS_DDL} CREATE TRIGGER unexpected_site_trigger"
+            " AFTER INSERT ON site_configs BEGIN SELECT 1; END;",
+        ),
     ],
 )
 def test_mixed_or_unknown_history_is_refused_before_mutation(
@@ -218,8 +226,7 @@ def test_mixed_or_unknown_history_is_refused_before_mutation(
     path = copy_history(tmp_path / "mixed.db", history, version)
     with closing(sqlite3.connect(path)) as c:
         c.execute("PRAGMA journal_mode=DELETE").fetchall()
-        c.execute(alteration)
-        c.commit()
+        c.executescript(alteration)
     original = path.read_bytes()
     with pytest.raises(SchemaError, match="unsupported installed catalog"):
         CharactersRAGDB(path, "must-refuse")

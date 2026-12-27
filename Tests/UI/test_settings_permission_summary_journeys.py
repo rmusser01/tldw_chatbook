@@ -16,10 +16,16 @@ from Tests.UI.test_settings_overview_search_journeys import _category, _painted
 from Tests.UI.test_settings_speech_tts_panel import _StyledDestinationHarness
 
 
+async def _join_saves(host):
+    """Join every worker but the page's prompt count, which each save restarts."""
+    saves = (w.wait() for w in host.workers if w.group != "settings-prompt-summary")
+    await asyncio.wait_for(asyncio.gather(*saves), timeout=10)
+
+
 async def _settle(host, pilot):
     """Deliver queued instant-apply changes before joining their writer."""
     await pilot.pause()
-    await asyncio.wait_for(host.workers.wait_for_complete(), timeout=10)
+    await _join_saves(host)
     await pilot.wait_for_scheduled_animations()
 
 
@@ -388,7 +394,7 @@ async def test_permission_summary_settlement_retains_queued_save_worker(
             release.set()
             if settling is not None:
                 await asyncio.wait_for(asyncio.shield(settling), timeout=10)
-            await asyncio.wait_for(host.workers.wait_for_complete(), timeout=10)
+            await _join_saves(host)
         assert (
             tomllib.loads(path.read_text())["permission_summary"]["provider"]
             == "anthropic"
