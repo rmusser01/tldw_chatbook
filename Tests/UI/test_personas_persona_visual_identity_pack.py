@@ -658,13 +658,12 @@ async def test_dirty_navigation_decline_preserves_persona_reaction_draft_and_acc
         )
         continuation = AsyncMock()
 
-        screen._confirm_discard_unsaved = AsyncMock(return_value=False)
+        app.push_screen_wait = AsyncMock(side_effect=[None, "discard"])
         await screen._confirm_then_run(continuation)
         continuation.assert_not_awaited()
         assert screen._persona_shared_visual_identity_authoring is not None
         assert candidate.cancelled is False
 
-        screen._confirm_discard_unsaved = AsyncMock(return_value=True)
         await screen._confirm_then_run(continuation)
         continuation.assert_awaited_once()
         assert candidate.cancelled is True

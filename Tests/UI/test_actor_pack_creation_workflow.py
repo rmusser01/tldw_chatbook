@@ -376,7 +376,8 @@ async def test_navigation_signals_and_drains_pack_creation_before_continuing(
                 break
             await asyncio.sleep(0.01)
 
-        screen.state.has_unsaved_changes = False
+        # The draft asks at once; its Discard cancels the creation too.
+        app.push_screen_wait = AsyncMock(return_value="discard")
         continued: list[bool] = []
 
         async def continuation() -> None:
@@ -384,6 +385,8 @@ async def test_navigation_signals_and_drains_pack_creation_before_continuing(
             continued.append(True)
 
         await screen._run_guarded(continuation)
+        await app.workers.wait_for_complete()
+        assert app.push_screen_wait.await_count == 1
         assert calls == 1
         assert cancel_observed.is_set()
         assert continued == [True]
@@ -621,7 +624,9 @@ async def test_leaving_after_discard_while_portraits_load_keeps_the_app(
 
     from Tests.UI.removal_window import hold_exit, until
     from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
     from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
         PersonasInspectorPane,
     )
@@ -665,12 +670,12 @@ async def test_leaving_after_discard_while_portraits_load_keeps_the_app(
         await start_new(pilot, "persona:portrait")
         await wait_until(
             pilot,
-            lambda: isinstance(app.screen, UnsavedChangesDialog)
-            and bool(app.screen.query("#confirm-button")),
+            lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+            and bool(app.screen.query("#roleplay-draft-discard-continue")),
             what="the unsaved-changes guard",
         )
         armed.set()
-        assert await pilot.click("#confirm-button")  # Discard.
+        assert await pilot.click("#roleplay-draft-discard-continue")
         # From here a portrait thread may be parked: every exit releases it.
         try:
             assert await asyncio.to_thread(entered.wait, 5)
@@ -708,7 +713,9 @@ async def test_leaving_during_the_kind_switch_after_discard_keeps_the_app(
 
     from Tests.UI.removal_window import hold_exit, until
     from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
-    from tldw_chatbook.Widgets.confirmation_dialog import UnsavedChangesDialog
+    from tldw_chatbook.UI.Navigation.character_conversation_navigation import (
+        RoleplayDraftNavigationDialog,
+    )
     from tldw_chatbook.Widgets.Persona_Widgets.personas_inspector_pane import (
         PersonasInspectorPane,
     )
@@ -731,8 +738,8 @@ async def test_leaving_during_the_kind_switch_after_discard_keeps_the_app(
         await start_new(pilot, "character:portrait")
         await wait_until(
             pilot,
-            lambda: isinstance(app.screen, UnsavedChangesDialog)
-            and bool(app.screen.query("#confirm-button")),
+            lambda: isinstance(app.screen, RoleplayDraftNavigationDialog)
+            and bool(app.screen.query("#roleplay-draft-discard-continue")),
             what="the unsaved-changes guard",
         )
         parked, gate, hold = asyncio.Event(), asyncio.Event(), asyncio.Event()
@@ -744,7 +751,7 @@ async def test_leaving_during_the_kind_switch_after_discard_keeps_the_app(
             await gate.wait()
 
         monkeypatch.setattr(screen.preview, "reset", held_reset)
-        assert await pilot.click("#confirm-button")  # Discard.
+        assert await pilot.click("#roleplay-draft-discard-continue")
         try:
             await until(parked.is_set, "the switch never reached its await")
             (worker,) = [w for w in app.workers if w.group == "personas-guard"]

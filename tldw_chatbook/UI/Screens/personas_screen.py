@@ -65,7 +65,7 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
-from textual.events import Click
+from textual.events import Click, DescendantBlur, DescendantFocus
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker, WorkerCancelled, WorkerFailed
@@ -76,6 +76,7 @@ from textual.widgets import (
     Select,
     Static,
     TabbedContent,
+    Switch,
     TextArea,
 )
 
@@ -215,7 +216,7 @@ from ...Widgets.Console.console_image_viewer_modal import (
     AvatarViewRequested,
     ConsoleImageViewerModal,
 )
-from ...Widgets.confirmation_dialog import ConfirmationDialog, UnsavedChangesDialog
+from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.destination_workbench import DestinationModeStrip
 from ...Widgets.Persona_Widgets.persona_profile_card_widget import (
     PersonaProfileCardWidget,
@@ -389,11 +390,9 @@ from ...Widgets.Persona_Widgets.personas_state import (
     PersonasWorkbenchState,
 )
 from ..Persona_Modules import roleplay_frame_state as frame_state
+from ..Persona_Modules import roleplay_work_area
 from ..Workbench.workbench_widgets import FittedText
-from ...Widgets.workbench_focus import (
-    WorkbenchPaneTarget,
-    focus_relative_workbench_pane,
-)
+from ...Widgets.workbench_focus import focus_relative_workbench_pane
 from ..CCP_Modules import ccp_character_handler
 from ..CCP_Modules.ccp_character_handler import CCPCharacterHandler
 from ..CCP_Modules.ccp_enhanced_handlers import setup_ccp_enhancements
@@ -402,7 +401,7 @@ from ..CCP_Modules.ccp_persona_handler import CCPPersonaHandler
 from .destination_recovery import DestinationRecoveryState
 from ..Navigation.base_app_screen import BaseAppScreen
 from ..Navigation.main_navigation import NavigateToScreen
-from ..Navigation.shortcut_context import ShortcutAction, ShortcutContext
+from ..Navigation.shortcut_context import ShortcutContext
 from ..Workbench.workbench_widgets import DestinationHeader
 from ..Persona_Modules.personas_conversations_controller import (
     _CONVERSATION_VIEW_ID,
@@ -638,7 +637,7 @@ class PersonasScreen(BaseAppScreen):
         ),
         Binding("ctrl+n", "personas_new", "New"),
         Binding("ctrl+f", "personas_search", "Search"),
-        Binding("ctrl+enter", "personas_attach", "Send to Console draft"),
+        Binding("ctrl+enter", "personas_attach", "Add to draft"),
         Binding("ctrl+s", "personas_save", "Save", show=False),
         Binding("escape", "personas_escape", "Back", show=False),
         # Single-letter mode keys mirror the mode strip order (MODE_CHIP_ORDER
@@ -663,40 +662,7 @@ class PersonasScreen(BaseAppScreen):
             "right_square_bracket", "personas_mode_cycle(1)", "Next mode", show=False
         ),
     ]
-    _WORKBENCH_FOCUS_TARGETS = (
-        WorkbenchPaneTarget(
-            "personas-library-rail-handle",
-            ("personas-library-rail-open",),
-        ),
-        WorkbenchPaneTarget(
-            "personas-library-pane",
-            (
-                "personas-library-search",
-                "personas-library-rail-collapse",
-                "personas-library-new",
-            ),
-        ),
-        WorkbenchPaneTarget(
-            "personas-work-area",
-            (
-                "personas-conversation-resume",
-                "personas-preview-input",
-                "personas-preview-toggle",
-            ),
-        ),
-        WorkbenchPaneTarget(
-            "personas-inspector-pane",
-            (
-                "personas-conversations-list",
-                "personas-inspector-rail-collapse",
-                "personas-attach-to-console",
-            ),
-        ),
-        WorkbenchPaneTarget(
-            "personas-inspector-rail-handle",
-            ("personas-inspector-rail-open",),
-        ),
-    )
+    _WORKBENCH_FOCUS_TARGETS = roleplay_work_area.FOCUS_TARGETS
 
     # Baseline workbench geometry so the screen renders correctly even without
     # the app stylesheet (e.g. harness tests). The agentic-terminal TCSS uses
@@ -979,6 +945,7 @@ class PersonasScreen(BaseAppScreen):
         self._server_unfiltered_total: tuple[str | None, int, bool] | None = None
         # The last character reload failed: the title reads "(?)" (spec 1.4.2).
         self._character_list_failed: bool = False
+        self._resource_list_failed: set[str] = set()
         # The items list's window state, shared with the list (TASK-33910.34):
         # the page generation, the fence of the list the loaded rows belong
         # to, rows past the loaded end, the owed End or load-through and the
@@ -992,6 +959,7 @@ class PersonasScreen(BaseAppScreen):
         self._dictionary_total = 0
         self._dictionary_matched = 0
         self._selected_dictionary_version: int | None = None
+        self._dictionary_settings_save_completion: asyncio.Future[None] | None = None
         self._lore_books_cache: list[dict] = []
         self._dictionary_lore_request_generation: int = 0
         # Full record + entries for the currently-selected lore book, kept in
@@ -1023,6 +991,8 @@ class PersonasScreen(BaseAppScreen):
         self._render_lock = asyncio.Lock()
         self._workbench_compact: bool | None = None
         self._workbench_narrow: bool | None = None
+        self._sample_open = False
+        self._compact_inspector_requested = False
         self._compact_active_pane = "work"
         self._library_rail_collapsed: bool = False
         self._inspector_rail_collapsed: bool = False
@@ -1188,10 +1158,10 @@ class PersonasScreen(BaseAppScreen):
                 with Vertical(
                     id="personas-work-area", classes="destination-workbench-pane"
                 ):
-                    # F-039: the preview toggle anchors the TOP of the center
-                    # canvas (immediately above the detail stack) so the
-                    # affordance reads as the canvas's own section instead of
-                    # a bar stranded at the work-area bottom.
+                    work_actions, effect = roleplay_work_area.build_work_actions()
+                    yield work_actions
+                    yield effect
+                    # A disposable test sits below the lasting chat actions.
                     yield PersonasPreviewPane(id="personas-preview-pane")
                     # The center canvas is ONE scrollable column
                     # (task-2231): the visible center view (e.g. the
@@ -1282,6 +1252,7 @@ class PersonasScreen(BaseAppScreen):
                                 "Retry / Refresh",
                                 id="personas-character-link-retry",
                             )
+                    yield roleplay_work_area.build_sample_toggle()
                     tryit = PersonasDictionaryTryItWidget(id="personas-dict-tryit")
                     tryit.display = False
                     yield tryit
@@ -1290,6 +1261,7 @@ class PersonasScreen(BaseAppScreen):
                     yield lore_tryit
 
                 inspector_pane = PersonasInspectorPane(
+                    work_actions=work_actions,
                     id="personas-inspector-pane",
                     classes="destination-workbench-pane ds-inspector",
                 )
@@ -1328,6 +1300,12 @@ class PersonasScreen(BaseAppScreen):
         """
         return (
             self.state.has_unsaved_changes
+            or self._lore_settings_save_in_flight()
+            or self._dictionary_settings_save_completion is not None
+            or (
+                (detail := self._selected_settings_detail()) is not None
+                and detail.has_unsaved_settings
+            )
             or self._persona_visual_has_unsaved_authoring()
             or self._visual_identity_has_unsaved_authoring()
             or None
@@ -1781,7 +1759,7 @@ class PersonasScreen(BaseAppScreen):
             self._sync_responsive_workbench()
             if (
                 link.conversation_id is not None
-                and self.size.width <= 60
+                and roleplay_work_area.single_pane(self)
                 and not self.query_one(_CHARACTER_DEEP_LINK_RECOVERY_ID).display
             ):
                 self._compact_active_pane = "inspector"
@@ -1815,7 +1793,7 @@ class PersonasScreen(BaseAppScreen):
                 copy
             )
             self._show_center(_CHARACTER_DEEP_LINK_RECOVERY_ID)
-            if self.size.width <= 60:
+            if roleplay_work_area.single_pane(self):
                 self._compact_active_pane = "work"
                 self._sync_personas_rails()
             self.query_one("#personas-character-link-retry", Button).focus()
@@ -1984,11 +1962,14 @@ class PersonasScreen(BaseAppScreen):
             event: Textual resize event emitted when the screen size changes.
         """
         self._sync_responsive_workbench()
+        roleplay_work_area.sync_sample_view(self)
+        self._sync_personas_rails()
         self._paint_header()
+        self._sync_footer_shortcuts()
 
     def _sync_responsive_workbench(self) -> None:
         compact = self.size.width <= PERSONAS_COMPACT_WORKBENCH_MAX_WIDTH
-        narrow = self.size.width <= 60
+        narrow = roleplay_work_area.single_pane(self)
         # At 52 columns each action gets one full-width terminal row.
         try:
             actions = self.query_one("#personas-conversation-actions")
@@ -2063,6 +2044,9 @@ class PersonasScreen(BaseAppScreen):
             handle.set_class(narrow, "w-3")
             handle.styles.min_width = 3 if narrow else None
             handle.styles.max_width = 3 if narrow else None
+            button = handle.query_one(Button)
+            is_library = handle_id == "#personas-library-rail-handle"
+            button.label = ("<" if is_library else ">") if narrow else handle.label
         self._sync_personas_rails()
 
     def _sync_personas_rails(self) -> None:
@@ -2070,7 +2054,7 @@ class PersonasScreen(BaseAppScreen):
         if not self.is_mounted:
             return
         try:
-            if self.size.width <= 60:
+            if roleplay_work_area.single_pane(self):
                 library_active = self._compact_active_pane == "library"
                 inspector_active = self._compact_active_pane == "inspector"
                 preview_active = self.query_one(_CONVERSATION_VIEW_ID).display
@@ -2087,7 +2071,10 @@ class PersonasScreen(BaseAppScreen):
                 )
                 return
             library_open = not self._library_rail_collapsed
-            inspector_open = not self._inspector_rail_collapsed
+            compact_details = self.size.height <= 30 and self.size.width < 120
+            inspector_open = not self._inspector_rail_collapsed and (
+                not compact_details or self._compact_inspector_requested
+            )
             self.query_one("#personas-work-area").display = True
             self.query_one("#personas-library-pane").display = library_open
             self.query_one("#personas-library-rail-handle").display = not library_open
@@ -3824,6 +3811,7 @@ class PersonasScreen(BaseAppScreen):
                         query=fence.query,
                         tag=fence.tag,
                     )
+                self._sync_footer_shortcuts()
                 if no_match:
                     self._start_also_in(fence)
                 # On dev the centre kept "Pick a character…" over a search
@@ -4029,6 +4017,7 @@ class PersonasScreen(BaseAppScreen):
                 library.mark_active_row("persona", self.state.selected_entity_id)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence)
+            self._sync_footer_shortcuts()
 
     @on(PersonaSearchChanged)
     def _handle_search_changed(self, message: PersonaSearchChanged) -> None:
@@ -4338,7 +4327,11 @@ class PersonasScreen(BaseAppScreen):
                 self._dictionary_total = total
                 self._dictionary_matched = matched
                 self._window_state.landing(fence)
-                self._update_purpose_line()
+                self._resource_list_failed.discard(expected_mode)
+            else:
+                self._resource_list_failed.add(expected_mode)
+            self._update_purpose_line()
+            self._sync_inspector_console_actions()
             library = self.query_one(PersonasLibraryPane)
             with self._window_state.painting():
                 no_match = await library.update_rows(
@@ -4363,6 +4356,7 @@ class PersonasScreen(BaseAppScreen):
             library.item_list.set_more_available(len(visible) < matched)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence, request_generation)
+            self._sync_footer_shortcuts()
             if (
                 recovery_copy is None
                 and (replay := self._window_state.take_replay(fence)) is not None
@@ -4511,6 +4505,11 @@ class PersonasScreen(BaseAppScreen):
                 return
             if recovery_copy is None:
                 self._lore_books_cache = records
+                self._resource_list_failed.discard(expected_mode)
+            else:
+                self._resource_list_failed.add(expected_mode)
+            self._update_purpose_line()
+            self._sync_inspector_console_actions()
             library = self.query_one(PersonasLibraryPane)
             no_match = await library.update_rows(
                 rows,
@@ -4532,6 +4531,7 @@ class PersonasScreen(BaseAppScreen):
             library.item_list.set_more_available(False)
             from ..Persona_Modules import persona_search_completion
             persona_search_completion.publish_first_match(self, library, fence, request_generation)
+            self._sync_footer_shortcuts()
 
     # ===== Mode switching =====
 
@@ -4565,7 +4565,7 @@ class PersonasScreen(BaseAppScreen):
     def _handle_library_rail_collapse(self, event: Button.Pressed) -> None:
         event.stop()
         self._library_rail_collapsed = True
-        if self.size.width <= 60:
+        if roleplay_work_area.single_pane(self):
             self._compact_active_pane = "work"
         self._sync_personas_rails()
 
@@ -4573,7 +4573,7 @@ class PersonasScreen(BaseAppScreen):
     def _handle_library_rail_open(self, event: Button.Pressed) -> None:
         event.stop()
         self._library_rail_collapsed = False
-        if self.size.width <= 60:
+        if roleplay_work_area.single_pane(self):
             self._compact_active_pane = "library"
         self._sync_personas_rails()
 
@@ -4581,7 +4581,8 @@ class PersonasScreen(BaseAppScreen):
     def _handle_inspector_rail_collapse(self, event: Button.Pressed) -> None:
         event.stop()
         self._inspector_rail_collapsed = True
-        if self.size.width <= 60:
+        self._compact_inspector_requested = False
+        if roleplay_work_area.single_pane(self):
             self._compact_active_pane = "work"
         self._sync_personas_rails()
 
@@ -4589,7 +4590,8 @@ class PersonasScreen(BaseAppScreen):
     def _handle_inspector_rail_open(self, event: Button.Pressed) -> None:
         event.stop()
         self._inspector_rail_collapsed = False
-        if self.size.width <= 60:
+        self._compact_inspector_requested = True
+        if roleplay_work_area.single_pane(self):
             self._compact_active_pane = "inspector"
         self._sync_personas_rails()
 
@@ -4659,6 +4661,11 @@ class PersonasScreen(BaseAppScreen):
         self._update_purpose_line()
         library = self.query_one(PersonasLibraryPane)
         library.set_mode(mode)
+        if not await_read:
+            # A user switch owns focus now. Never move it when a slow read
+            # completes, by which time the user may already be typing.
+            self._reveal_library_for_input()
+            library.item_list.focus()
         if carry_query:
             # After set_mode, whose kind switch forgets any owed move.
             self._window_state.owe_first(self._list_fence())
@@ -4667,11 +4674,11 @@ class PersonasScreen(BaseAppScreen):
         is_lore = mode == "lore"
         self.query_one(PersonasPreviewPane).display = not (is_dictionaries or is_lore)
         tryit = self.query_one(PersonasDictionaryTryItWidget)
-        tryit.display = is_dictionaries
+        self._sample_open = False
         if is_dictionaries:
             tryit.set_ready(False, "Select a dictionary to preview substitutions.")
         lore_tryit = self.query_one(PersonasLoreTryItWidget)
-        lore_tryit.display = is_lore
+        roleplay_work_area.sync_sample_view(self)
         if is_lore:
             lore_tryit.set_ready(False, "Select a lore book to preview injections.")
         if mode in MODE_CHIP_ORDER:
@@ -4789,15 +4796,22 @@ class PersonasScreen(BaseAppScreen):
         mode = self.state.active_mode
         count: int | str | None = None
         if mode == "characters":
-            # One page is loaded; ``_character_total`` counts the library. A failed
-            # read has no count: "(?)" as in the list title, never 0 (TASK-39101).
-            count = "(?)" if self._character_list_failed else self._character_total
+            # One page is loaded; ``_character_total`` counts the library.
+            count = self._character_total
         elif mode == "personas":
             count = len(self._profiles)
         elif mode == "dictionaries":
             count = self._dictionary_total
         elif mode == "lore":
             count = len(self._lore_books_cache)
+        if (
+            mode in self._resource_list_failed
+            or (mode == "characters" and self._character_list_failed)
+            or (mode == "personas" and self._profile_lookup_recovery_state is not None)
+        ):
+            # A failed read has no count: "(?)" as in the list title, never 0
+            # (TASK-39101).
+            count = "(?)"
         return frame_state.purpose_line(mode, count)
 
     def _update_purpose_line(self) -> None:
@@ -5333,6 +5347,7 @@ class PersonasScreen(BaseAppScreen):
             await self._run_guarded(
                 lambda: self._select_lore_entry(message.entity_id, message.entity_name)
             )
+        self.call_after_refresh(roleplay_work_area.focus_open_card_action, self)
         # Prompts are not wired here: prompt management is retired from
         # Personas and lives entirely inside Library (Task 7).
 
@@ -5462,7 +5477,7 @@ class PersonasScreen(BaseAppScreen):
         self._bump_import_intent()
         self._console_changed_character_ids.discard(str(entity_id))
         self.conversations.close_conversation_preview()
-        if self.size.width <= 60:
+        if roleplay_work_area.single_pane(self):
             self._compact_active_pane = "work"
             self._sync_personas_rails()
         session_generation = self._advance_persona_buddy_session()
@@ -5819,6 +5834,19 @@ class PersonasScreen(BaseAppScreen):
         self, message: DictionarySettingsSaveRequested
     ) -> None:
         message.stop()
+        if self._dictionary_settings_save_completion is not None:
+            return
+        completion = asyncio.get_running_loop().create_future()
+        self._dictionary_settings_save_completion = completion
+        try:
+            await self._save_dictionary_settings(message)
+        finally:
+            self._dictionary_settings_save_completion = None
+            completion.set_result(None)
+
+    async def _save_dictionary_settings(
+        self, message: DictionarySettingsSaveRequested
+    ) -> None:
         if (
             self.state.selected_entity_kind != "dictionary"
             or not self.state.selected_entity_id
@@ -6085,7 +6113,7 @@ class PersonasScreen(BaseAppScreen):
                 logger.opt(exception=True).warning(
                     "Could not load conversations for the attach picker."
                 )
-                detail.set_status(f"Attach failed: {exc}")
+                detail.set_status(f"Link failed: {exc}")
                 return
             from ...Widgets.Persona_Widgets.dictionary_attach_picker import (
                 DictionaryAttachPicker,
@@ -6104,14 +6132,14 @@ class PersonasScreen(BaseAppScreen):
                 )
             except ConflictError:
                 detail.set_status(
-                    "Attach failed: the conversation changed since it was loaded. Try again."
+                    "Link failed: the conversation changed since it was loaded. Try again."
                 )
                 return
             except Exception as exc:
                 logger.opt(exception=True).warning(
                     f"Could not attach dictionary {entity_id}."
                 )
-                detail.set_status(f"Attach failed: {exc}")
+                detail.set_status(f"Link failed: {exc}")
                 return
             await self._refresh_dictionary_attachments()
         finally:
@@ -6159,7 +6187,7 @@ class PersonasScreen(BaseAppScreen):
             logger.opt(exception=True).warning(
                 f"Could not detach dictionary {entity_id}."
             )
-            detail.set_status(f"Detach failed: {exc}")
+            detail.set_status(f"Unlink failed: {exc}")
             return
         await self._refresh_dictionary_attachments()
 
@@ -6444,7 +6472,7 @@ class PersonasScreen(BaseAppScreen):
                 return
             await self._refresh_character_worldbooks()
             await self._sync_character_editor_worldbooks(char_id)
-            self._notify("Attached to character.", "information")
+            self._notify("Copied to card. Link to a chat for live use.", "information")
         finally:
             self._io_dialog_active = False
 
@@ -6531,7 +6559,7 @@ class PersonasScreen(BaseAppScreen):
             return
         await self._refresh_character_worldbooks()
         await self._sync_character_editor_worldbooks(char_id)
-        self._notify("Detached from character.", "information")
+        self._notify("Removed copy from card.", "information")
 
     @on(DictionaryVersionViewRequested)
     async def _handle_dictionary_version_view(
@@ -6713,6 +6741,15 @@ class PersonasScreen(BaseAppScreen):
             ),
             "Could not reorder entries",
         )
+
+    @on(Button.Pressed, "#personas-sample-toggle")
+    def _toggle_sample_view(self, event: Button.Pressed) -> None:
+        event.stop()
+        self._sample_open = not self._sample_open
+        roleplay_work_area.sync_sample_view(self)
+        if self._sample_open:
+            prefix = "lore" if self.state.active_mode == "lore" else "dict"
+            self.query_one(f"#personas-{prefix}-tryit-sample", TextArea).focus()
 
     @on(DictionaryTryItRunRequested)
     async def _handle_dictionary_tryit_run(
@@ -7115,7 +7152,7 @@ class PersonasScreen(BaseAppScreen):
                 logger.opt(exception=True).warning(
                     "Could not list conversations for attach."
                 )
-                self._notify(f"Attach failed: {exc}", "error")
+                self._notify(f"Link failed: {exc}", "error")
                 return
             try:
                 picked = await self.app.push_screen_wait(
@@ -7135,10 +7172,10 @@ class PersonasScreen(BaseAppScreen):
                 )
             except Exception as exc:
                 logger.warning("Could not attach the world book.")
-                self._notify(f"Attach failed: {exc}", "error")
+                self._notify(f"Link failed: {exc}", "error")
                 return
             await self._refresh_lore_attachments()
-            self._notify("Attached to conversation.", "information")
+            self._notify("Linked to chat.", "information")
         finally:
             self._io_dialog_active = False
 
@@ -7161,10 +7198,10 @@ class PersonasScreen(BaseAppScreen):
             )
         except Exception as exc:
             logger.opt(exception=True).warning("Could not detach the world book.")
-            self._notify(f"Detach failed: {exc}", "error")
+            self._notify(f"Unlink failed: {exc}", "error")
             return
         await self._refresh_lore_attachments()
-        self._notify("Detached from conversation.", "information")
+        self._notify("Unlinked from chat.", "information")
 
     @on(LoreTryItRunRequested)
     async def _handle_lore_tryit_run(self, message: LoreTryItRunRequested) -> None:
@@ -7220,7 +7257,7 @@ class PersonasScreen(BaseAppScreen):
         ):
             return
         conversation_id = str(message.conversation_id)
-        if self.size.width <= 60:
+        if roleplay_work_area.single_pane(self):
             self._compact_active_pane = "work"
             self._sync_personas_rails()
         await self._run_guarded(
@@ -7294,9 +7331,11 @@ class PersonasScreen(BaseAppScreen):
         """Reveal and focus the conversation list from card or preview."""
 
         self.conversations.close_conversation_preview()
+        self._inspector_rail_collapsed = False
+        self._compact_inspector_requested = True
         self._show_center("#ccp-character-card-view")
         self._sync_title_and_console_actions()
-        if self.size.width <= 60:
+        if roleplay_work_area.single_pane(self):
             # Reveal the destination before hiding the currently focused work
             # pane.  Otherwise Textual repairs focus to the first control in
             # the inspector (the search field) as the Back button disappears.
@@ -7391,8 +7430,7 @@ class PersonasScreen(BaseAppScreen):
                 **(extra_metadata or {}),
             },
         )
-        open_handoff(payload)
-        return True
+        return open_handoff(payload) is not False  # False: refused, already notified
 
     def _console_action_allowed(self) -> bool:
         """True when a saved character/persona profile selection is attachable."""
@@ -7522,6 +7560,9 @@ class PersonasScreen(BaseAppScreen):
             reason=None if allowed else self._console_action_block_reason(),
             provider_block_reason=provider_block_reason,
         )
+        roleplay_work_area.sync_work_effect(
+            self, allowed=allowed, provider_block_reason=provider_block_reason
+        )
 
     def _sync_inspector_buddy_status(self) -> None:
         """Push exact app-owned Buddy ownership and visibility into Inspector."""
@@ -7597,8 +7638,8 @@ class PersonasScreen(BaseAppScreen):
     async def _attach_selection_to_console(self, *, intent: str) -> None:
         """Stage the selected card in Console (intent: "attach" or "start_chat").
 
-        The inspector labels these by intent (F-032): "attach" is the
-        "Send to Console draft" button, "start_chat" is "Chat now".
+        The card actions are labelled by intent (F-032): "attach" is the
+        "Add to draft" button, "start_chat" is "New chat".
         """
         if not self._console_action_allowed():
             # The inspector disables these buttons without a saved selection;
@@ -7606,27 +7647,29 @@ class PersonasScreen(BaseAppScreen):
             self._notify("Select a saved item before using Console actions.", "warning")
             return
         if intent == "start_chat":
-            # Chat now needs a ready handoff provider (task-523 per-intent);
+            # New chat needs a ready handoff provider (task-523 per-intent);
             # defense-in-depth against a press racing a config change.
             block = self._provider_send_block_reason()
             if block:
-                self._notify(f"Chat now blocked: {block}", "warning")
+                self._notify(f"New chat blocked: {block}", "warning")
                 return
         kind = str(self.state.selected_entity_kind)
         name = self.state.selected_entity_name or "Unnamed"
+        target = self.state.selected_metadata()
         body = await self._selection_handoff_body()
+        if target != self.state.selected_metadata() or not self._console_action_allowed():
+            self._notify("Selection changed. Check the open item and try again.", "warning")
+            return
         if body is None:
             return
         if intent == "start_chat":
             suggested_prompt = f"Respond as {name}."
             extra_metadata: dict | None = {"intent": "start_chat"}
             display_summary = f"{name} staged to start a Console chat."
-            success_copy = "Chat staged in Console."
         else:
             suggested_prompt = f"Use {name} to guide the next response."
-            extra_metadata = None
+            extra_metadata = {"intent": "attach"}
             display_summary = f"{name} ({kind}) staged."
-            success_copy = "Staged in Console."
         staged = self._stage_handoff(
             item_type=f"{kind}-card",
             title=f"{name} ({kind})",
@@ -7636,8 +7679,8 @@ class PersonasScreen(BaseAppScreen):
             display_summary=display_summary,
             extra_metadata=extra_metadata,
         )
-        if staged:
-            self._notify(success_copy, "information")
+        if staged and intent == "start_chat":
+            self._notify("Chat staged in Console.", "information")
 
     @on(Button.Pressed, "#personas-attach-to-console")
     async def _handle_attach_to_console(self, event: Button.Pressed) -> None:
@@ -7649,7 +7692,7 @@ class PersonasScreen(BaseAppScreen):
         # The legacy CCP route launched a blank main-chat tab directly via the
         # chat tab container, but that container is only queryable while the
         # chat screen is mounted - never true from a pushed destination
-        # screen. The workbench therefore routes Chat now through the
+        # screen. The workbench therefore routes New chat through the
         # app-level open_chat_with_handoff API with an explicit intent marker.
         event.stop()
         await self._attach_selection_to_console(intent="start_chat")
@@ -7733,6 +7776,12 @@ class PersonasScreen(BaseAppScreen):
     ) -> None:
         message.stop()
         self.preview.open_provider_settings()
+
+    @on(Button.Pressed, "#personas-setup-provider")
+    def _setup_chat_provider(self, event: Button.Pressed) -> None:
+        """Open setup for the actual chat provider from the focused card."""
+        event.stop()
+        self.preview.open_provider_settings(defaults_key="chat_defaults")
 
     @on(Click, "#personas-header-blocked")
     def _open_chat_provider_settings(self, event: Click) -> None:
@@ -14387,8 +14436,7 @@ class PersonasScreen(BaseAppScreen):
             return frame_state.import_landing(
                 # A lore Options draft or its save holds the landing too
                 # (TASK-33910.48 interim; on dev nothing counted it).
-                clean=self._aggregate_roleplay_draft_snapshot().is_clean
-                and not self._lore_settings_unsaved_for_landing(),
+                clean=self._aggregate_roleplay_draft_snapshot().is_clean,
                 intent_current=self._import_intent_now() == expected,
                 presentation_current=self._import_presentation_is_current(kind),
             )
@@ -14531,25 +14579,23 @@ class PersonasScreen(BaseAppScreen):
             or not (previous.is_cancelled or previous.is_finished)
         )
 
-    def _lore_settings_unsaved_for_landing(self) -> bool:
-        """A lore Options draft, or its save in flight, holds an import landing.
+    def _selected_settings_detail(
+        self,
+    ) -> PersonasLoreDetailWidget | PersonasDictionaryDetailWidget | None:
+        """Only the active, loaded record owns its settings draft."""
+        kind = self.state.selected_entity_kind
+        if kind not in {"lore", "dictionary"} or not self.state.selected_entity_id:
+            return None
+        return self._ready_center_view(f"{kind}-detail")
 
-        TASK-33910.48 interim (owner ruling 2026-11-05, "Interim landing
-        check"): only ``_land_import``'s clean test reads this, so a landing
-        never selects over, or switches kind away from, unsaved lore Settings.
-        On dev nothing counted them, and a landing could replace them. They
-        stay out of the R24 aggregate, ``_run_guarded`` and the leave-Roleplay
-        veto, which would offer a Save that cannot save lore Options; B9a
-        (TASK-33910.14) replaces this with its lore-settings domain.
-        """
-        if self._lore_settings_save_in_flight():
-            return True
-        if self.state.selected_entity_kind != "lore":
-            return False  # a kind switch dropped the selection and its form
-        detail = self._ready_center_view("lore-detail")
-        return (
-            isinstance(detail, PersonasLoreDetailWidget) and detail.has_unsaved_settings
-        )
+    @on(Input.Changed, "#personas-lore-name")
+    @on(Input.Changed, "#personas-lore-scan-depth")
+    @on(Input.Changed, "#personas-lore-token-budget")
+    @on(TextArea.Changed, "#personas-lore-description")
+    @on(Switch.Changed, "#personas-lore-recursive")
+    def _on_lore_settings_edited(self) -> None:
+        if self.state.selected_entity_kind == "lore":
+            self._update_title()
 
     def _active_character_import_worker(self) -> Worker[None] | None:
         """Return the active app-owned character import, if any."""
@@ -16367,7 +16413,7 @@ class PersonasScreen(BaseAppScreen):
                 "Character saved, but the editor could not refresh.", "warning"
             )
         else:
-            self._notify("Character saved.", severity="information")
+            self._notify(f"Saved {self.state.selected_entity_name}.", severity="information")
 
     @on(PersonaPolicyRulesChanged)
     async def _handle_policy_rules_changed(
@@ -16693,6 +16739,12 @@ class PersonasScreen(BaseAppScreen):
                 pass
             else:
                 visible_id = "#personas-characters-empty"
+        # A previously mounted editor leaves a flexible parent behind.
+        # Hide that slot too, or every visited editor consumes another
+        # fraction of the available rows even with its body hidden.
+        for key, slot in _DEMAND_CENTER_VIEW_SLOTS.items():
+            # A query, not query_one: the slots are gone while the screen closes.
+            self.query(slot).set(display=_DEMAND_CENTER_VIEW_ROOTS[key] == visible_id)
         for selector in _CENTER_VIEW_IDS:
             try:
                 widget = self.query_one(selector)
@@ -16701,6 +16753,7 @@ class PersonasScreen(BaseAppScreen):
             # All center views are ds-native widgets without `.hidden`-class
             # styling; plain display toggling is the whole mechanism.
             widget.display = selector == visible_id
+        roleplay_work_area.show_work_effect(self)
         try:
             self.query_one(PersonasInspectorPane).set_card_actions_visible(
                 visible_id != _CONVERSATION_VIEW_ID
@@ -16743,6 +16796,11 @@ class PersonasScreen(BaseAppScreen):
         self.query_one("#personas-workbench").set_class(
             actions.display, "personas-transcript-active"
         )
+        if self._sample_open and visible_id in ("#personas-dictionary-detail", "#personas-lore-detail"):
+            self._sample_open = False
+            roleplay_work_area.sync_sample_view(self)
+        if roleplay_work_area.single_pane(self) and visible_id not in (None, "#personas-characters-empty"):
+            self._compact_active_pane = "work"
         # Preview display changes after row navigation revealed the work pane;
         # re-evaluate its rails using the newly committed center view.
         self._sync_personas_rails()
@@ -16750,54 +16808,7 @@ class PersonasScreen(BaseAppScreen):
     def _aggregate_roleplay_draft_snapshot(self) -> RoleplayDraftSnapshot:
         """Capture every Roleplay draft and save owner in one stable snapshot."""
 
-        from ..Navigation.character_conversation_navigation import (
-            RoleplayDraftSnapshot,
-        )
-
-        inflight: list[str] = []
-        if self._character_save_inflight:
-            inflight.append("character form")
-        # ``_profile_save_inflight`` also remains true after a successful
-        # save to deduplicate that editor baseline. Only the operation flag
-        # denotes work that navigation must await.
-        if self._profile_save_operation_inflight:
-            inflight.append("Persona form")
-        if self._visual_identity_publication_inflight or (
-            self._visual_identity_operation_task is not None
-            and not self._visual_identity_operation_task.done()
-        ):
-            inflight.append("character visuals")
-        if self._persona_shared_visual_identity_publication_inflight or (
-            self._persona_shared_visual_identity_operation_task is not None
-            and not self._persona_shared_visual_identity_operation_task.done()
-        ):
-            inflight.append("Persona visuals")
-        if self._persona_visual_publication_inflight or (
-            self._persona_visual_operation_task is not None
-            and not self._persona_visual_operation_task.done()
-        ):
-            inflight.append("Persona visuals")
-        attachments_dirty = False
-        # The cached demand-mounted editor, never a DOM query: the 0.25 s
-        # readiness poll gathers this aggregate on every tick (Roleplay B1).
-        try:
-            editor = self._ready_center_view("character-editor")
-            attachments_dirty = editor is not None and editor.has_unsaved_attachment()
-        except (AttributeError, QueryError):
-            pass
-        return RoleplayDraftSnapshot(
-            form_dirty=bool(self.state.has_unsaved_changes),
-            character_visual_dirty=self._visual_identity_authoring is not None,
-            persona_visual_dirty=bool(
-                self._persona_shared_visual_identity_authoring is not None
-                or (
-                    self._persona_visual_authoring is not None
-                    and self._persona_visual_authoring.dirty
-                )
-            ),
-            attachments_dirty=attachments_dirty,
-            inflight_save_domains=tuple(dict.fromkeys(inflight)),
-        )
+        return roleplay_work_area.aggregate_draft_snapshot(self)
 
     async def confirm_navigation(self) -> bool:
         """App-invoked aggregate Save/Discard/Stay veto for leaving Roleplay."""
@@ -16822,11 +16833,11 @@ class PersonasScreen(BaseAppScreen):
         protected by ``_guard_active`` so a queued second trigger cannot
         double-fire the confirm dialog or its continuation.
         """
-        if not (
-            self.state.has_unsaved_changes
-            or self._visual_identity_has_unsaved_authoring()
-            or self._persona_shared_visual_identity_has_unsaved_authoring()
-            or self._persona_visual_has_unsaved_authoring()
+        if (
+            roleplay_work_area.aggregate_draft_snapshot(self, generation=False).is_clean
+            and not self._visual_identity_has_unsaved_authoring()
+            and not self._persona_shared_visual_identity_has_unsaved_authoring()
+            and not self._persona_visual_has_unsaved_authoring()
         ):
             await self._drain_actor_pack_creation()
             if self._pruning or self._closing:  # TASK-47123: left during the drain.
@@ -16850,43 +16861,28 @@ class PersonasScreen(BaseAppScreen):
         try:
             if not await self._confirm_discard_unsaved():
                 return
-            self.state.has_unsaved_changes = False
-            await self._drain_visual_identity_authoring()
-            await self._drain_persona_shared_visual_identity_authoring()
-            await self._drain_persona_visual_authoring()
+            # The aggregate guard already saved or discarded its exact owners.
             await self._drain_actor_pack_creation()
             if self._pruning or self._closing:  # TASK-47109: left during a drain.
                 return
             self._bump_import_intent()
             await continuation()
             self._sync_title_and_console_actions()
+            self.call_after_refresh(roleplay_work_area.focus_open_card_action, self)
         finally:
             self._guard_active = False
 
     async def _confirm_discard_unsaved(self) -> bool:
-        """True when it is safe to discard the in-progress edit.
+        """Use the same safe, retryable decision for item changes and navigation.
 
-        The dialog path requires a worker context (``push_screen_wait``);
-        message handlers route through ``self.run_worker`` before calling this
-        when ``has_unsaved_changes`` is set.
+        Unlike leaving, this asks at once while reactions or a pack are being made:
+        Discard cancels that work, and only Save waits for it.
         """
-        if not (
-            self.state.has_unsaved_changes
-            or self._visual_identity_has_unsaved_authoring()
-            or self._persona_shared_visual_identity_has_unsaved_authoring()
-            or self._persona_visual_has_unsaved_authoring()
-        ):
-            return True
-        dialog = UnsavedChangesDialog(
-            tab_title=self.state.selected_entity_name or "New character",
+        from ..Persona_Modules.roleplay_draft_guard import confirm_roleplay_drafts
+
+        return await confirm_roleplay_drafts(
+            self, self.app.push_screen_wait, wait_for_generation=False
         )
-        try:
-            return bool(await self.app.push_screen_wait(dialog))
-        except Exception:
-            logger.opt(exception=True).warning(
-                "Could not show unsaved-changes dialog; keeping edits."
-            )
-            return False
 
     def _notify(
         self,
@@ -16918,15 +16914,24 @@ class PersonasScreen(BaseAppScreen):
         """Ctrl+N: same code path as the library New button (the New chooser)."""
         self.post_message(PersonaActionRequested(action="new"))
 
+    def _reveal_library_for_input(self) -> None:
+        """Make a requested keyboard target visible before moving focus."""
+        if roleplay_work_area.single_pane(self):
+            self._compact_active_pane = "library"
+        else:
+            self._library_rail_collapsed = False
+        self._sync_personas_rails()
+
     def action_personas_search(self) -> None:
         """Ctrl+F: focus the library search input."""
+        self._reveal_library_for_input()
         try:
             self.query_one("#personas-library-search", Input).focus()
         except QueryError:
             pass
 
     async def action_personas_attach(self) -> None:
-        """Ctrl+Enter: same path as the inspector Send-to-Console-draft button.
+        """Ctrl+Enter: same path as the Add to draft button.
 
         No-ops silently when the attach buttons would be disabled (no saved
         selection, or unsaved edits) so the shortcut cannot bypass the guard.
@@ -16957,6 +16962,10 @@ class PersonasScreen(BaseAppScreen):
                 except QueryError:
                     logger.warning(f"Save button {button_id} is not mounted.")
                 return
+
+    def _narrow_detail_visible(self) -> bool:
+        """Whether the work area or details have displaced the results list."""
+        return roleplay_work_area.single_pane(self) and self._compact_active_pane != "library"
 
     def action_personas_escape(self) -> None:
         """Escape, context-sensitive; a strict no-op outside its contexts.
@@ -16991,6 +17000,12 @@ class PersonasScreen(BaseAppScreen):
         if transcript is not None and transcript.display:
             # Same path as the "Back to card" button.
             self._return_to_conversations()
+            return
+        if self._narrow_detail_visible():
+            # Reveal the same list without clearing the query, marks, selection
+            # or mounted fields. Editor and transcript guards above run first.
+            self._reveal_library_for_input()
+            self._focus_library_list(force=True)
             return
         focused = self.app.focused
         if focused is not None and focused.id == "personas-library-search":
@@ -17118,7 +17133,8 @@ class PersonasScreen(BaseAppScreen):
         if not force and self._focus_steal_blocked():
             return
         try:
-            self.query_one("#personas-library-rows", RoleplayItemList).focus()
+            self.set_focus(self.query_one("#personas-library-rows", RoleplayItemList))
+            roleplay_work_area.focus_open_card_action(self)
         except QueryError:
             pass
 
@@ -17159,58 +17175,9 @@ class PersonasScreen(BaseAppScreen):
     # ===== Header/console-action sync and footer shortcut context =====
 
     def _shortcut_context(self) -> ShortcutContext:
-        """Truthful footer hints built from the live workbench state.
-
-        Re-registered (replace-on-change) on every transition that changes an
-        availability: entering/leaving an editor, selection changes, saves,
-        deletes, and mode switches.
-        """
-        editing = self._edit_mode in ("create", "edit")
-        try:
-            transcript_open = bool(self.query_one(_CONVERSATION_VIEW_ID).display)
-        except QueryError:
-            transcript_open = False
-        return ShortcutContext(
-            source="personas",
-            actions=(
-                ShortcutAction(
-                    "ctrl+n",
-                    "new",
-                    available=(
-                        self.state.active_mode != "characters"
-                        or self._local_character_actions_allowed()
-                    ),
-                ),
-                ShortcutAction("ctrl+f", "search"),
-                ShortcutAction("ctrl+s", "save", available=editing),
-                ShortcutAction("esc", "back", available=editing or transcript_open),
-                # task-2232: the hint names the one secondary CTA verbatim.
-                ShortcutAction(
-                    "ctrl+enter",
-                    "Send to Console draft",
-                    available=self._console_action_allowed(),
-                ),
-                # F-038: disclose the always-on accelerators that used to be
-                # invisible (show=False bindings with no footer/chip mention).
-                ShortcutAction("f6", "pane"),
-                ShortcutAction("c/p/d/l", "mode"),
-                ShortcutAction("[ ]", "mode"),
-                # F-040: the sort cycle key applies where the Sort button shows.
-                ShortcutAction(
-                    "s",
-                    "sort",
-                    available=self.state.active_mode in ("characters", "personas"),
-                ),
-                # The items list's space binding turns dictionary and lore
-                # book rows on and off (Roleplay frame B2a added lore), so it
-                # is advertised in those two modes only (never claim a key
-                # that does nothing in context).
-                ShortcutAction(
-                    "space",
-                    "toggle",
-                    available=self.state.active_mode in ("dictionaries", "lore"),
-                ),
-            ),
+        """Truthful footer hints built from the live workbench state."""
+        return roleplay_work_area.shortcut_context(
+            self, transcript_open=self._conversation_preview_is_open()
         )
 
     def _sync_title_and_console_actions(self) -> None:
@@ -17225,6 +17192,12 @@ class PersonasScreen(BaseAppScreen):
         self._update_title()
         self._sync_inspector_console_actions()
         self._sync_local_character_actions()
+        self._sync_footer_shortcuts()
+
+    @on(DescendantFocus)
+    @on(DescendantBlur)
+    def _sync_footer_shortcuts(self) -> None:
+        """Advertise the keys that apply at the current keyboard target."""
         try:
             footer = self.query_one("AppFooterStatus")
         except QueryError:

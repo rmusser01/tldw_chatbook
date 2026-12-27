@@ -2638,7 +2638,7 @@ async def test_visual_identity_actor_guard_discards_only_after_approval(
     state = screen._visual_identity_authoring
     transition = AsyncMock()
     monkeypatch.setattr(screen, "_select_character", transition)
-    monkeypatch.setattr(app, "push_screen_wait", AsyncMock(side_effect=[False, True]))
+    monkeypatch.setattr(app, "push_screen_wait", AsyncMock(side_effect=[None, "discard"]))
 
     await screen._run_guarded(lambda: screen._select_character("999", "Other"))
     await app.workers.wait_for_complete()
@@ -2661,7 +2661,7 @@ async def test_visual_identity_mode_transition_signals_then_drains_adapter(
     browser = screen.query_one(personas_screen_module.PersonasVisualIdentityPackWidget)
     asset = browser.selected_asset
     assert asset is not None
-    monkeypatch.setattr(app, "push_screen_wait", AsyncMock(return_value=True))
+    monkeypatch.setattr(app, "push_screen_wait", AsyncMock(return_value="discard"))
     monkeypatch.setattr(
         personas_screen_module,
         "get_image_generation_config",
@@ -3346,7 +3346,7 @@ async def test_character_save_success_emits_one_information_toast(
         screen, {"name": "Packed"}, str(char_id), "edit"
     )
 
-    assert notifications == [("Character saved.", "information")]
+    assert notifications == [(f"Saved {screen.state.selected_entity_name}.", "information")]
     assert not screen._character_save_inflight
 
 

@@ -97,6 +97,22 @@ class PersonasCharacterCardWidget(Container):
             "No character loaded. Select one from the library.",
             id="personas-character-card-empty",
         )
+        with Horizontal(classes="ds-toolbar"):
+            yield Button(
+                "Edit",
+                id="personas-card-edit-character",
+                classes="console-action-secondary",
+                disabled=True,
+                # F-037: a disabled Edit explains itself.
+                tooltip="Select a character to edit.",
+            )
+            yield Button(
+                "Conversations (0)",
+                id="personas-card-conversations",
+                classes="console-action-secondary",
+                disabled=True,
+                tooltip="Select a character to browse its conversations.",
+            )
         with VerticalScroll(id="personas-character-card-body"):
             # markup=False: these Statics render character-card content, which
             # must display literally (an unmatched [/tag] would raise
@@ -121,22 +137,6 @@ class PersonasCharacterCardWidget(Container):
             )
             yield PersonasCharacterTTSWidget(context="card")
             yield Static("Avatar: none", id="personas-card-avatar-status")
-        with Horizontal(classes="ds-toolbar"):
-            yield Button(
-                "Edit",
-                id="personas-card-edit-character",
-                classes="console-action-secondary",
-                disabled=True,
-                # F-037: a disabled Edit explains itself.
-                tooltip="Select a character to edit.",
-            )
-            yield Button(
-                "Conversations (0)",
-                id="personas-card-conversations",
-                classes="console-action-secondary",
-                disabled=True,
-                tooltip="Select a character to browse its conversations.",
-            )
 
     # ===== Public API =====
 

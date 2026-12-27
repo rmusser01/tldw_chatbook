@@ -38,6 +38,7 @@ from tldw_chatbook.Chat.console_context_policy import (
     ContextCompactionRepresentation,
     ContextPolicyError,
 )
+from tldw_chatbook.Chat.console_display_state import resolve_assistant_identity_label
 from tldw_chatbook.Chat.console_provider_endpoints import (
     SAVE_ENDPOINT_ACTION_LABEL,
     effective_provider_endpoint,
@@ -139,7 +140,6 @@ from tldw_chatbook.Provider_Contract.thinking_blocks import (
 )
 from tldw_chatbook.config import save_settings_to_cli_config
 from tldw_chatbook.model_capabilities import is_vision_capable
-from tldw_chatbook.Utils.character_display_text import sanitize_character_display_label
 from tldw_chatbook.UI.Navigation.conversation_settings_navigation import (
     ProviderSettingsNavigationTarget,
 )
@@ -1110,6 +1110,7 @@ class ConsoleSettingsModal(
         transfer: ConsoleSettingsTransfer | None = None,
         user_display_name_override: str | None = None,
         global_user_display_name: str = "User",
+        assistant_identity: str = "",
         app_config: Mapping[str, object],
         providers_models: Mapping[str, list[str]],
         context_estimate: ConsoleSettingsContextEstimate,
@@ -1185,6 +1186,7 @@ class ConsoleSettingsModal(
             )
         except ChatDisplayNameError:
             self._global_user_display_name = "User"
+        self._assistant_identity = assistant_identity
         self._app_config = app_config
         self._providers_models = providers_models
         self._context_estimate = context_estimate
@@ -6108,11 +6110,9 @@ class ConsoleSettingsModal(
         return "None"
 
     def _identity_current_label(self) -> str:
-        character = sanitize_character_display_label(
-            self._settings.character_label,
-            max_characters=180,
+        return self._assistant_identity or resolve_assistant_identity_label(
+            character=self._settings.character_label
         )
-        return f"Character: {character}" if character else "Assistant: General"
 
     @staticmethod
     def _format_value(value: object) -> str:

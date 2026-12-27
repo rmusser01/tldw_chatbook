@@ -124,13 +124,13 @@ class PersonaProfileEditorWidget(Container):
                 )
             pack_portrait.display = False
             with Vertical(classes="ds-field-row"):
-                yield Label("Name")
+                yield Label("AI name (required)")
                 yield Input(id="personas-editor-name", placeholder="Persona name")
             with Vertical(classes="ds-field-row"):
-                yield Label("Description")
+                yield Label("Description for the profile")
                 yield TextArea(id="personas-editor-description")
             with Vertical(classes="ds-field-row"):
-                yield Label("System prompt")
+                yield Label("Instructions for the AI")
                 yield TextArea(id="personas-editor-system-prompt")
             with Vertical(classes="ds-field-row"):
                 yield Label("Personality traits")
@@ -635,8 +635,11 @@ class PersonaProfileEditorWidget(Container):
         # untouched blank form (clicking Save with nothing else edited must
         # still block + mark the offending field).
         self._user_touched = True
-        if any(level == "error" for _fid, _msg, level in self._run_validation()):
-            return
+        for field_id, _message, level in self._run_validation():
+            if level == "error":
+                if field_id == "personas-editor-name":
+                    self.query_one("#personas-editor-name", Input).focus()
+                return
         self.post_message(
             PersonaProfileSaveRequested(
                 self.collect(), submitted_snapshot=self._form_snapshot()

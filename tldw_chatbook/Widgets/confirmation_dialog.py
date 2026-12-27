@@ -448,37 +448,6 @@ async def confirm_quit_discarding_edits(
     return choice is True
 
 
-class UnsavedChangesDialog(ConfirmationDialog):
-    """
-    Specialized confirmation dialog for unsaved changes.
-    """
-
-    def __init__(
-        self,
-        tab_title: str = "Untitled",
-        confirm_callback: Optional[Callable] = None,
-        cancel_callback: Optional[Callable] = None,
-        **kwargs,
-    ):
-        """
-        Initialize unsaved changes dialog.
-
-        Args:
-            tab_title: Title of the tab with unsaved changes
-            confirm_callback: Callback when user confirms close
-            cancel_callback: Callback when user cancels
-        """
-        super().__init__(
-            title="Unsaved Changes",
-            message=f'The tab "{tab_title}" has unsaved changes.\n\nAre you sure you want to close it?',
-            confirm_label="Close Without Saving",
-            cancel_label="Keep Open",
-            confirm_callback=confirm_callback,
-            cancel_callback=cancel_callback,
-            **kwargs,
-        )
-
-
 #
 # End of confirmation_dialog.py
 #######################################################################################################################
