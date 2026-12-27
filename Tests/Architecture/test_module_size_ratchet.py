@@ -2031,7 +2031,9 @@ _BUDGETS: dict[str, int] = {
     # probe's first-answer observation, once per call until its first
     # non-blank item), and +4 (code review, Minor 4: a public is_reachable
     # wrapper for the setup probe): 8434 -> 8451, exact.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8451,
+    # 2026-12-07, PR #3326 / TASK-37237 (filter SSE keep-alive comment frames),
+    # rebased onto dev 2026-12-24: 8,451 -> 8,495 (+44), exact.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8495,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

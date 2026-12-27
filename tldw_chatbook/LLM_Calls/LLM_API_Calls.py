@@ -895,15 +895,33 @@ def chat_with_openai(
                             if isinstance(raw_line, bytes)
                             else str(raw_line)
                         )
-                        if line and line.strip():
-                            if '"usage"' in line:
-                                usage_candidate = _openai_stream_line_usage(line)
-                                if usage_candidate is not None:
-                                    openai_stream_final_usage = usage_candidate
-                            # Pass through OpenAI's SSE lines directly.
-                            # Ensure they end with \n\n if not already.
-                            # OpenAI's SSE usually includes double newlines.
-                            yield line if line.endswith("\n") else line + "\n"
+                        if not line.startswith("data:"):
+                            if not line.lstrip().startswith("{"):
+                                # SSE comment, control field or separator:
+                                # nothing to show ("" lets a tools run's Stop
+                                # see the heartbeat). Log anything else.
+                                if line.strip() and not line.startswith(
+                                    (":", "event:", "id:", "retry:")
+                                ):
+                                    logger.debug(
+                                        "OpenAI stream: dropped unexpected line "
+                                        f"'{safe_llm_error_detail(line[:200])}'"
+                                    )
+                                yield ""
+                                continue
+                            # An endpoint that ignored stream=true sent its
+                            # whole reply (or error) as one bare JSON body.
+                            line = f"data: {line.strip()}"
+                            logger.debug(
+                                "OpenAI stream: framed unframed JSON line "
+                                f"'{safe_llm_error_detail(line[6:206])}'"
+                            )
+                        if '"usage"' in line:
+                            usage_candidate = _openai_stream_line_usage(line)
+                            if usage_candidate is not None:
+                                openai_stream_final_usage = usage_candidate
+                        # Pass through OpenAI's SSE lines directly.
+                        yield line if line.endswith("\n") else line + "\n"
                     if openai_stream_final_usage:
                         _session_ledger().record_provider_payload(
                             openai_stream_final_usage,
