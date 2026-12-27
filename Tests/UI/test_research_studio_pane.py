@@ -333,16 +333,19 @@ async def test_studio_says_which_real_sources_it_read_and_flags_only_real_change
 
             async def recheck():
                 revision = screen.query_one("#research-studio-pane")._refresh_revision
-                detail = screen.query_one("#research-studio-history-detail", Static)
-                detail.update("rechecking")
                 screen.query_one("#research-studio-check-route", Button).press()
+                # A late Select.Changed redraws the previous row, so wait for the
+                # refresh itself and not for the text to change.
                 await _until(
                     pilot,
                     lambda: (
                         screen.query_one("#research-studio-pane")._refresh_revision
                         > revision
-                        and "rechecking"
-                        not in shown(screen, "#research-studio-history-detail")
+                        and not any(
+                            worker.group == "research-studio-view"
+                            and not worker.is_finished
+                            for worker in app.workers
+                        )
                     ),
                     "rechecked history",
                 )

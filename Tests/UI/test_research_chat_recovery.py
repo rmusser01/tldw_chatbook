@@ -430,11 +430,15 @@ async def test_source_failures_do_not_hide_studio_history_or_block_a_chat_retry(
         studio = screen.query_one("#research-studio-pane")
         port = chat._port(chat.ref)
         await _until(pilot, lambda: studio._probe_capture is not None, "first refresh")
-        list_outputs, list_sessions, reads = port.list_outputs, port.list_chat_sessions, []
+        list_records, list_sessions, reads = (
+            port.list_output_records,
+            port.list_chat_sessions,
+            [],
+        )
 
         async def counted(*args, **kwargs):
             reads.append(args)
-            return await list_outputs(*args, **kwargs)
+            return await list_records(*args, **kwargs)
 
         async def offline(*_args, **_kwargs):
             raise OSError("offline")
@@ -442,7 +446,7 @@ async def test_source_failures_do_not_hide_studio_history_or_block_a_chat_retry(
         def broken(*_args, **_kwargs):
             raise WorkspaceRegistryServiceError("source listing failed")
 
-        port.list_outputs = counted
+        port.list_output_records = counted
         port.list_chat_sessions = offline
         ref = chat.ref
         chat.set_workspace(None)

@@ -151,7 +151,7 @@ async def test_workspace_banner_and_pin_reopen_from_device_preferences(
             await _action(app, screen, pilot, "pinned")
             await _until(
                 pilot,
-                lambda: bool(list(app.screen.query("#research-pinned-picker"))),
+                lambda: bool(app.screen.query("#research-pinned-picker SelectCurrent #label")),
                 "pinned workspace picker",
             )
             picker = app.screen.query_one("#research-pinned-picker", Select)
