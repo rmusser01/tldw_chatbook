@@ -57,7 +57,7 @@ Files: `UI/Screens/personas_screen.py`, `UI/Persona_Modules/persona_row_refresh.
 
 Checked live on 2026-12-26 against dev `a475cb983f`, side by side with this branch, on scratch profiles: with a half-typed draft open (character) and with another row picked while a 6,000-entry file imported (lore book, dictionary), dev's list stayed without the row and this branch's list had it, with the draft and the selection unchanged.
 
-Tests on 2026-12-26: 34 cases are new or changed, all green here; on dev `a475cb983f` 23 of them fail, 8 pass as controls and 3 test new functions. Each of seven deliberately broken versions of the change is caught. In the neighbouring suites 3,113 tests pass and 22 are red; run again beside dev `183d6a5712`, 19 of those are red on dev too with the same errors and 3 pass on both.
+Tests on 2026-12-26: 36 cases are new or changed, all green here; on dev 23 of them fail, 10 pass as controls and 3 test new functions. Each of seven deliberately broken versions of the change is caught. In the neighbouring suites 3,113 tests pass and 22 are red; run again beside dev `183d6a5712`, 19 of those are red on dev too with the same errors and 3 pass on both.
 
 One neighbouring test is repaired here, because it read the marks bar before the bar had repainted (dev has the same gap): `test_escape_in_the_list_clears_the_search_then_the_marks`.
 <!-- SECTION:NOTES:END -->

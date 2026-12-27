@@ -3758,7 +3758,7 @@ class PersonasScreen(BaseAppScreen):
         async with self._render_lock:
             if not self._list_fence_is_current(fence):
                 return
-            anchor = request.anchor and (_anchor_in_place(self) or request.anchor)  # They may have moved.
+            anchor = request.anchor and (_anchor_in_place(self) or request.anchor)  # The user may have moved during the read.
             if request.replace:
                 self._count_cache_key = cache_key
                 self._characters = [dict(record) for record in records]
