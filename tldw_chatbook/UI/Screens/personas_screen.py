@@ -16566,9 +16566,7 @@ class PersonasScreen(CharacterTTSMixin, BaseAppScreen):
 
     def _has_in_screen_unsaved_work(self) -> bool:
         """Return True when any in-screen draft requires confirmation before discarding."""
-        return frame_state.roleplay_has_unsaved_work(
-            self._aggregate_roleplay_draft_snapshot()
-        )
+        return bool(self._aggregate_roleplay_draft_snapshot().dirty_domains)
 
     async def _run_guarded(self, continuation: Callable[[], Awaitable[None]]) -> None:
         """Run ``continuation``, confirming first when an edit would be discarded.
