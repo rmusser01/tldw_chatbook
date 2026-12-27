@@ -271,7 +271,6 @@ from tldw_chatbook.Chat.console_library_policy import (
     ConsoleLibraryPolicySnapshot,
 )
 from tldw_chatbook.Chat.console_scratch_space import ConsoleScratchSpaceManager
-from tldw_chatbook.Chat.console_plugin_context import transform_user_text
 from tldw_chatbook.Chat.console_prepared_request import (
     CONTINUATION_OWNER_KEY,
     NATIVE_MESSAGE_ID_KEY,
@@ -11577,6 +11576,8 @@ class ConsoleChatController:
                     provider_messages,
                     citation_context,
                 )
+            from .console_plugin_context import transform_user_text
+
             provider_messages = await transform_user_text(
                 self, provider_messages, session.id, turn_context
             )
@@ -18708,6 +18709,8 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
+        from .console_plugin_context import transform_user_text
+
         provider_messages = join_plugin_rules(
             await transform_user_text(self, provider_messages, session_id, turn_context)
         )
@@ -18916,6 +18919,8 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
+        from .console_plugin_context import transform_user_text
+
         provider_messages = join_plugin_rules(
             await transform_user_text(self, provider_messages, session_id, turn_context)
         )
@@ -20056,6 +20061,8 @@ class ConsoleChatController:
             return refusal
         if refuse is not None:
             return self._block(session_id, refuse)
+        from .console_plugin_context import transform_user_text
+
         provider_messages = join_plugin_rules(
             await transform_user_text(self, provider_messages, session_id, turn_context)
         )
