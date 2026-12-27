@@ -1493,7 +1493,7 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 """
-                SELECT cs.*, ar.created_at AS run_created_at, ar.status AS run_status
+                SELECT cs.*, ar.created_at AS run_created_at, ar.status AS run_status, ar.assistant_message_id
                 FROM change_snapshots cs
                 JOIN agent_runs ar ON ar.id = cs.run_id
                 WHERE cs.run_id = ?
@@ -1516,7 +1516,7 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         with self.connection() as conn:
             rows = conn.execute(
                 """
-                SELECT cs.*, ar.created_at AS run_created_at, ar.status AS run_status
+                SELECT cs.*, ar.created_at AS run_created_at, ar.status AS run_status, ar.assistant_message_id
                 FROM change_snapshots cs
                 JOIN agent_runs ar ON ar.id = cs.run_id
                 WHERE ar.conversation_id = ?

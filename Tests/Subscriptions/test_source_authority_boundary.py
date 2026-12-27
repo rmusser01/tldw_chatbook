@@ -82,6 +82,7 @@ async def test_restored_v2_source_has_conservative_lineage_before_first_fetch(
     tmp_path, monkeypatch, stored, expected, migration_owner
 ):
     import sqlite3
+    from contextlib import closing
 
     import httpx
 
@@ -104,11 +105,12 @@ async def test_restored_v2_source_has_conservative_lineage_before_first_fetch(
     source_id = db.add_subscription("legacy", "url", _URL)
     db.close()
     # v2 and v3 have the same physical columns; v3's migration owns the data.
-    with sqlite3.connect(path) as connection:
+    # Closed each time: a restore candidate never has another connection's live WAL.
+    with closing(sqlite3.connect(path)) as connection, connection:
         remove_clock_columns(connection)
         connection.execute("UPDATE schema_version SET version=2")
         connection.execute("UPDATE subscriptions SET processing_options=?", (stored,))
-    with sqlite3.connect(path) as connection:
+    with closing(sqlite3.connect(path)) as connection, connection:
         trigger = connection.execute(
             "SELECT sql FROM sqlite_schema WHERE name='update_subscriptions_timestamp'"
         ).fetchone()[0]

@@ -77,7 +77,8 @@ Below the chips sit three panes:
   Lore modes the equivalent is a **Try it** preview.
 - **Inspector** (right rail) — what's selected, whether it validates, its
   saved conversations, and the actions that send it to Console. Its
-  header's **>** button collapses it to an **Inspector** handle.
+  header's **>** button collapses it to an **Inspector** handle. Going back
+  to the conversation list from a chat or a card opens it again.
 
 Both rails start open. **F6** and **Shift+F6** cycle focus through the
 panes (handle → Library → centre → Inspector → handle).
@@ -319,7 +320,7 @@ press it again once the first one is done.
 | **Selected:** | The selected item's name, or "Selected: none". |
 | **Type:** | "character", "persona", "dictionary", or "lore" — or "Type: -" with nothing selected. |
 | **Validation:** | "Validation: OK", a list under "Validation errors:", or "Validation: editing..." while an editor is open. |
-| **Conversations** | Saved chats for this item — "Loading conversations..." then the list, or "No saved conversations." |
+| **Conversations** | Saved chats for this item — "Loading conversations..." then the list, or "No saved conversations." If a chat can't be opened in Console, the list is refreshed and the chat's row is selected so you can try again. |
 | **Readiness** | Whether the Console actions will work right now (see below). |
 
 Which action buttons appear depends on what you selected:

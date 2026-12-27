@@ -32,6 +32,8 @@ Found in review of TASK-41943 (PR #3778, 2026-11-25). Paths are under `tldw_chat
 Likely failure, not reproduced: a capture made while the caller holds an agent admission (an agent bridge or service over a file AgentRuns DB) records that admitted set, and the first check inside `execution(sources=...)`, or on a worker with no admission, sees a different set and refuses. The feature then fails closed or is silently dropped.
 
 **Update (TASK-45929, 2026-12-14).** The `Chat/console_plugin_hook_preparation.py` site refused every such send and is fixed there: it now captures and checks `selected_sources(None)`, with red-first tests in `Tests/Chat/test_native_plugin_hook_preparation.py`. In that task's agent-turn test an owned plugin SessionStart command hook also launched, so `hooks_v2/native_commands.py` did not refuse that one event; its other events and `Chat/console_reference_preparation.py` are still unverified under an agent admission.
+
+**Update (TASK-49431, 2026-12-25).** In `hooks_v2/native_commands.py`, `refresh_permissions()` (the read after a turn's admission returned) did refuse, for every plugin `UserPromptSubmit` command hook sent from the Console; it is fixed there. `_CommandEvent.check()` and `admit()` still compare the admitted sources. `UserPromptSubmit` and `Stop` command hooks launched under an agent turn in that task's tests; the other events are still unverified.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

@@ -126,6 +126,7 @@ class PersonasConversationsController:
 
     async def load_conversations(self, character_id: str) -> None:
         """Reset browsing for ``character_id`` and schedule its first page."""
+        self._hide_shown_preview()
         self._reset_conversation_browse(str(character_id))
         attempt = self._claim_conversation_page(initial=True)
         if attempt is None:
@@ -161,6 +162,15 @@ class PersonasConversationsController:
         character_id = self._list_character_id
         if character_id is not None:
             await self.load_conversations(character_id)
+
+    def adopt_typed_query(self) -> None:
+        """Use the search box's text, in case opening a chat dropped its search."""
+        if getattr(self.screen, "_pending_character_conversation_link", None) is None:
+            try:
+                search = self.screen.query_one("#personas-conversations-search", Input)
+            except QueryError:
+                return
+            self._conversation_query = search.value.strip()
 
     def synchronize_deep_link_query(self, query: str) -> None:
         """Synchronize controller and visible query without duplicate search."""
@@ -780,6 +790,14 @@ class PersonasConversationsController:
             )
         except (AttributeError, QueryError):
             pass
+        if (
+            self._requested_conversation_id is not None
+            and link is None
+            and getattr(self.screen.focused, "id", None)
+            != "personas-conversations-list"
+        ):
+            # Only a deep link may take focus from where the user now is.
+            self._requested_conversation_id = None
         if self._requested_conversation_id in self._conversation_rows:
             requested = self._requested_conversation_id
             try:
@@ -829,6 +847,9 @@ class PersonasConversationsController:
                 "warning",
             )
             return
+        # A search still waiting to start would close the chat being opened.
+        # `_return_to_conversations` runs it once the list is back.
+        screen._cancel_conversation_search_debounce()
         preview_attempt = object()
         self._preview_attempt = preview_attempt
         self._open_character_id = (
@@ -1083,6 +1104,35 @@ class PersonasConversationsController:
         self._loaded_conversation_id = None
         self._failed_conversation_id = None
 
+    def _preview_shown(self) -> bool:
+        """Return whether a chat's preview is on screen."""
+        try:
+            return self.screen.query_one(PersonasConversationTranscriptWidget).display
+        except QueryError:
+            return False  # The screen is being removed.
+
+    def _hide_shown_preview(self, *, focus_list: bool = False) -> None:
+        """Swap a preview that is on screen for the card; touch nothing else.
+
+        A list refresh closes the preview, after which its buttons act on nothing.
+
+        Args:
+            focus_list: Also reveal and focus the conversation list, unless the
+                user is typing in a text box.
+        """
+        if not self._preview_shown():
+            return
+        screen = self.screen
+        try:
+            if focus_list and not screen._focus_steal_blocked():
+                screen._return_to_conversations()
+                return
+            self.close_conversation_preview()
+            screen._show_center("#ccp-character-card-view")
+            screen._sync_title_and_console_actions()
+        except QueryError:
+            pass  # The screen is being removed.
+
     def _owns_preview(self, conversation_id: str, preview_attempt: object) -> bool:
         """Return whether an async continuation still owns the open preview."""
         screen = self.screen
@@ -1162,6 +1212,15 @@ class PersonasConversationsController:
         if not await self.screen.confirm_navigation():
             return
         attempt = object()
+        set_phase = partial(self._set_resume_phase, target_id)
+        title = self._open_conversation_title or "Conversation"
+
+        def report(copy: str) -> None:
+            """Warn about this chat, by name when it is not the one on screen."""
+            if self._open_conversation_id != target_id or not self._preview_shown():
+                copy = f"{title}: {copy}"
+            self.screen._notify(copy, "warning")
+
         self._resume_in_flight_attempts[target_id] = attempt
         app = self.screen.app_instance
         activate_descriptor = getattr(
@@ -1181,12 +1240,12 @@ class PersonasConversationsController:
                 1.0, partial(self._restore_resume_button, target_id, attempt)
             )
             return
-        self._set_resume_phase("opening")
+        set_phase("opening")
         try:
             request = self._conversation_activation_requests[target_id]
         except KeyError:
             self._resume_in_flight_attempts.pop(target_id, None)
-            self._set_resume_phase("failure")
+            set_phase("failure")
             return
         cancellation = asyncio.Event()
         self._resume_cancellation = cancellation
@@ -1197,18 +1256,16 @@ class PersonasConversationsController:
         )
         if not callable(activate):
             self._resume_in_flight_attempts.pop(target_id, None)
-            self._set_resume_phase("failure")
+            set_phase("failure")
             return
         try:
-            result = await activate(request, cancellation, self._set_resume_phase)
+            result = await activate(request, cancellation, set_phase)
         except Exception:
             logger.opt(exception=True).warning(
                 "Character conversation activation failed unexpectedly."
             )
-            self._set_resume_phase("failure")
-            self.screen._notify(
-                "The conversation could not be opened. Retry.", "warning"
-            )
+            set_phase("failure")
+            report("The conversation could not be opened. Retry.")
             return
         finally:
             if self._resume_cancellation is cancellation:
@@ -1222,16 +1279,25 @@ class PersonasConversationsController:
             # generation as well as an unexpected Console failure. Never
             # retry its immutable request in place: return to a freshly-read
             # result set, whose rows bind the current authority/revision.
+            # Do so only while its character is still selected and no other
+            # chat is open: the user can move on during "Opening…".
             character_id = self._list_character_id
-            if character_id is not None:
+            if (
+                character_id is not None
+                and character_id == str(self.screen.state.selected_entity_id)
+                and target_id in self._conversation_rows
+                and self._open_conversation_id in (None, target_id)
+            ):
+                self.adopt_typed_query()
+                self._hide_shown_preview(focus_list=True)
                 self.request_conversation_focus(target_id)
                 await self.load_conversations(character_id)
-                self.screen._notify(
-                    "Conversation results refreshed. Open the conversation and retry.",
-                    "warning",
+                report(
+                    "The conversation could not be opened. "
+                    "The list was refreshed; open it again to retry."
                 )
                 return
-        self._set_resume_phase("failure")
+        set_phase("failure")
         copy = {
             ConsoleActivationResultKind.CANCELLED_PRECOMMIT: "Opening cancelled. Retry when ready.",
             ConsoleActivationResultKind.DATA_PROFILE_CHANGED: "The active Data Profile changed.",
@@ -1239,7 +1305,7 @@ class PersonasConversationsController:
             ConsoleActivationResultKind.NOT_FOUND: "Conversation is no longer available.",
             ConsoleActivationResultKind.CONSOLE_UNAVAILABLE: "Console can't open in this window. The Console tab says why.",
         }.get(result.kind, "The conversation could not be opened. Retry.")
-        self.screen._notify(copy, "warning")
+        report(copy)
 
     def cancel_resume(self) -> bool:
         """Cancel the caller-owned opening phase before Console commit."""
@@ -1259,9 +1325,11 @@ class PersonasConversationsController:
         button.disabled = busy
         button.label = "Opening Console…" if busy else "Resume chat"
 
-    def _set_resume_phase(self, phase: str) -> None:
-        """Paint the mounted caller's activation phase or retry state."""
+    def _set_resume_phase(self, target_id: str, phase: str) -> None:
+        """Paint ``target_id``'s phase or retry state while that chat is open."""
 
+        if str(self._open_conversation_id or "").strip() != target_id:
+            return
         try:
             button = self.screen.query_one("#personas-conversation-resume", Button)
         except QueryError:

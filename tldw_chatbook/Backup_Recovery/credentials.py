@@ -24,7 +24,10 @@ from uuid import uuid4
 
 import toml
 
-from tldw_chatbook.runtime_policy.server_credentials import RECOVERY_SETUP_REQUIRED
+from tldw_chatbook.runtime_policy.server_credentials import (
+    RECOVERY_SETUP_REQUIRED,
+    CredentialStoreUnavailable,
+)
 from tldw_chatbook.Utils.platform_files import os
 from tldw_chatbook.Utils.sensitive_config_keys import is_sensitive_config_key
 
@@ -49,6 +52,14 @@ from .models import Inventory
 
 _MAX_BYTES = 16 * 1024**2
 _MATERIAL = "credential-recovery.json"
+# Omission issue code when no secure keychain store can be built, as
+# plan_rollback_credential's refusal has its own (TASK-34100.16.1.3): "no
+# secure keychain" is not "the keychain refused". It is a code nothing else
+# raises: plan_credential_scopes's bare ``credential_store_unavailable`` is an
+# install failure, not an omission. The record itself keeps version 1's
+# ``unreadable`` status (review r2, cr2-N1): older builds refuse any other
+# status, so only this issue code carries the cause.
+_KEYCHAIN_UNAVAILABLE = "credential_keychain_unavailable"
 
 
 def _credential_store():
@@ -114,29 +125,44 @@ def _capture_record(record, material, issues, *, optional=False, check=None):
     if len(material) >= 10000:
         raise ValueError("credential_resource_limit")
     record["id"] = _fingerprint(record)
+    cause = None
     try:
-        value = _read_scope(record, _credential_store())
-        if value is None:
-            if optional:
-                return
-            record["status"] = "missing"
-        elif not isinstance(value, str):
-            record["status"] = "unreadable"
-        else:
-            if (
-                record["kind"] == "citation"
-                and len(base64.b64decode(value, validate=True)) != 32
-            ):
-                raise ValueError("invalid_citation_key")
-            if check is not None and not check(value):
-                raise ValueError("credential_reference_changed")
-            record.update(status="captured", value=value)
-    except Exception:  # noqa: BLE001 - backend errors can contain secret values
-        # Backends can include secret values in exception text. Only an opaque
-        # coverage code leaves this boundary; no exception/log interpolation.
+        store = _credential_store()
+    except CredentialStoreUnavailable:
+        # TASK-34100.16.1.3: no secure keychain backend (a null or plaintext
+        # keyring), so nothing can be read and the value cannot be kept. A
+        # keychain this process cannot use may still hold one, so the record
+        # is reported under its own cause, never dropped as absent.
         record["status"] = "unreadable"
+        cause = _KEYCHAIN_UNAVAILABLE
+    except Exception:  # noqa: BLE001 - backend errors can contain secret values
+        record["status"] = "unreadable"
+    else:
+        try:
+            value = _read_scope(record, store)
+            if value is None:
+                if optional:
+                    return
+                record["status"] = "missing"
+            elif not isinstance(value, str):
+                record["status"] = "unreadable"
+            else:
+                if (
+                    record["kind"] == "citation"
+                    and len(base64.b64decode(value, validate=True)) != 32
+                ):
+                    raise ValueError("invalid_citation_key")
+                if check is not None and not check(value):
+                    raise ValueError("credential_reference_changed")
+                record.update(status="captured", value=value)
+        except Exception:  # noqa: BLE001 - backend errors can contain secret values
+            # Backends can include secret values in exception text. Only an
+            # opaque coverage code leaves this boundary; no interpolation.
+            record["status"] = "unreadable"
     if record["status"] != "captured":
-        issues.append("credential_" + record["status"] + ":" + record["id"])
+        issues.append(
+            (cause or "credential_" + record["status"]) + ":" + record["id"]
+        )
     elif not record["remappable"]:
         issues.append("credential_manual_recovery_required:" + record["id"])
     material.append(record)
@@ -902,12 +928,28 @@ def _capture_profile_key(source, account, file, material, issues):
     )
 
 
-def _capture_caldav_records(source, file, material, issues):
-    """Capture active local CalDAV keyring references without touching revoked rows."""
+def _capture_caldav_records(source, file, material, issues, accounts=None):
+    """Capture active local CalDAV keyring references without touching revoked rows.
+
+    ``accounts`` receives ``(file, reference, name, username, URL)`` for Review's
+    labels only: none of it goes into the credential material.
+    """
     from tldw_chatbook.Calendar_Interop.caldav_credentials import (
         CALDAV_SECRET_REF_PATTERN,
     )
 
+    if accounts is not None:
+        try:
+            accounts.extend(
+                (file, *row)
+                for row in source.execute(
+                    "SELECT secret_ref, display_name, username, server_url "
+                    "FROM external_calendar_accounts "
+                    "WHERE deleted_at IS NULL AND revoked_at IS NULL"
+                )
+            )
+        except sqlite3.Error:
+            pass  # Such as undecodable text: it and later rows say "an account".
     for (secret_ref,) in source.execute(
         "SELECT DISTINCT secret_ref FROM external_calendar_accounts "
         "WHERE deleted_at IS NULL AND revoked_at IS NULL "
@@ -1160,7 +1202,7 @@ def validate_citation_coverage(staging, payloads, records, *, _mobile_partition=
                     raise ValueError("credential_material_missing")
 
 
-def _rewrite_database(staging, path, owner_id, *, export=None):
+def _rewrite_database(staging, path, owner_id, *, export=None, accounts=None):
     from tldw_chatbook.DB.private_sqlite import (
         connect_private_sqlite,
         open_recovery_validation,
@@ -1212,6 +1254,7 @@ def _rewrite_database(staging, path, owner_id, *, export=None):
                             path.relative_to(staging).as_posix(),
                             material,
                             coverage,
+                            accounts,
                         )
                         continue
                     if kind == "citation":
@@ -1510,8 +1553,12 @@ def process_credentials(
     mode: Literal["exclude", "include", "rollback"],
     encrypted: bool,
     profile_scopes: Mapping[str, str | None] | None = None,
+    calendar_accounts: list[tuple] | None = None,
 ) -> tuple[str, ...]:
-    """Process a rebound staging inventory; report unsupported coverage honestly."""
+    """Process a rebound staging inventory; report unsupported coverage honestly.
+
+    ``calendar_accounts`` collects the calendar account rows for Review's labels.
+    """
     if mode in {"include", "rollback"} and not encrypted:
         raise ValueError("credentials_require_encryption")
     if mode not in {"include", "rollback", "exclude"}:
@@ -1586,7 +1633,11 @@ def process_credentials(
                     _rewrite_database(staging, path, item.owner)
                 else:
                     _rewrite_database(
-                        staging, path, item.owner, export=(material, issues)
+                        staging,
+                        path,
+                        item.owner,
+                        export=(material, issues),
+                        accounts=calendar_accounts,
                     )
                 continue
             try:

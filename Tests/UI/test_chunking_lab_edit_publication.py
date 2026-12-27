@@ -4,12 +4,14 @@ import asyncio
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
-from textual.widgets import Input, Static, TextArea
+from textual.widgets import Input, OptionList, Select, Static, TextArea
 
 from Tests.private_profile import private_profile_test
+from Tests.UI.removal_window import until
 from Tests.UI.test_chunking_lab_sample_import_drafts import (
     entered_read,
     mounted_lab,
@@ -103,6 +105,16 @@ async def test_undo_publishes_after_competing_status_preparation(
             assert sample(screen)["text"] == ""
             assert screen.coordinator.session.undo == ()
             assert editor.text == ""
+        # The configure fields too: a status render that is ready first skips them.
+        name = screen.query_one("#lab-name", Input)
+        await changes_applied(screen, 1, partial(setattr, name, "value", "1"))
+        await settle_lab(host, screen, pilot)
+        with held_final_refresh(monkeypatch, screen, ordering) as gate:
+            screen.queue_edit(lab_state.undo_edit)
+            await entered_read(gate.entered)
+            await entered_read(gate.worker_entered)
+            await screen.drain_edits()
+            assert name.value == "", "Undo left the field unchanged"
 
 
 @pytest.mark.asyncio
@@ -299,3 +311,182 @@ async def test_status_preparation_preserves_unhandled_json_input(request):
         # Only present() disables the controls on a parse error: a guard that
         # never reopens would leave them enabled (review of #4258).
         assert screen.query_one("#lab-max-size", Input).disabled
+
+
+#: Every configure Input. The method picker and the JSON editor have their own tests.
+TYPED_FIELDS = (
+    "name",
+    "description",
+    "tags",
+    "max-size",
+    "overlap",
+    "language",
+    "preserve",
+    "min-size",
+)
+
+
+async def show_configure(host, screen, pilot):
+    from tldw_chatbook.UI.Chunking_Lab_Modules.editor_region import EditorRegion
+
+    screen.query_one("#lab-show-configure").press()
+    await pilot.pause()
+    await screen.drain_edits()
+    await settle_lab(host, screen, pilot)
+    return screen.query_one(EditorRegion)
+
+
+@contextmanager
+def held_changes(monkeypatch, region):
+    """Keep each field's Changed from the region, in order, for the test to post."""
+    post, held = region.post_message, []
+
+    def hold(message):
+        if isinstance(message, (Input.Changed, Select.Changed)):
+            held.append(message)
+            return True
+        return post(message)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(region, "post_message", hold)
+        yield held
+
+
+async def changes_applied(screen, count, post):
+    """Run ``post``, then wait until its ``count`` changes are in the draft."""
+    expected = screen._input_generation + count
+    post()
+    await until(
+        lambda: screen._input_generation >= expected,
+        "a change never reached the Lab",
+        10,
+    )
+    await screen.drain_edits()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_render_keeps_field_input_whose_change_is_not_handled_yet(
+    request, monkeypatch
+):
+    """A render must not put the draft's old value over newer field input.
+
+    It did until the change had reached the screen, so the next key built on the
+    old value: "1" then "2" left "2" (TASK-47538; #4461's lane 9, 2026-12-25).
+    """
+    from tldw_chatbook.Chunking import lab_state
+
+    async with mounted_lab() as (host, screen, pilot):
+        region = await show_configure(host, screen, pilot)
+
+        async def typed_over_renders(name):
+            """Type "12" with renders in between; what the field showed each time."""
+            field = region.query_one(f"#lab-{name}", Input)
+            field.focus()
+            await pilot.pause()
+            with held_changes(monkeypatch, region) as held:
+                await pilot.press("1")
+                await until(lambda: len(held) == 1, f"{name} never took a key", 10)
+                await screen._refresh_session()
+                shown = [field.value]
+                await pilot.press("2")
+                await until(lambda: len(held) == 2, f"{name} never took a key", 10)
+                shown.append(field.value)
+            # Handling the first key must not let a render drop the second.
+            for change in held:
+                await changes_applied(screen, 1, partial(region.post_message, change))
+                await screen._refresh_session()
+                shown.append(field.value)
+            # Undo is a render that is meant to change the field.
+            screen.queue_edit(lab_state.undo_edit)
+            await until(lambda: field.value == "1", f"Undo never repainted {name}", 10)
+            return shown
+
+        shown = {name: await typed_over_renders(name) for name in TYPED_FIELDS}
+        assert shown == {name: ["1", "12", "12", "12"] for name in TYPED_FIELDS}
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_render_keeps_a_method_choice_that_is_not_handled_yet(
+    request, monkeypatch
+):
+    """A render must not reset the open list's row, nor the method just chosen."""
+    from tldw_chatbook.Chunking import lab_state
+
+    async with mounted_lab() as (host, screen, pilot):
+        region = await show_configure(host, screen, pilot)
+        method = region.query_one("#lab-method", Select)
+        rows = method.query_one(OptionList)
+        method.focus()
+        await pilot.pause()
+        with held_changes(monkeypatch, region) as held:
+            await pilot.press("enter")
+            # An arrow key that comes before the open list has focus does nothing.
+            await until(lambda: rows.has_focus, "the list never opened", 10)
+            await pilot.press("down")
+            await until(lambda: rows.highlighted == 1, "the list never moved", 10)
+            await screen._refresh_session()
+            assert rows.highlighted == 1, "the open list lost its row"
+            await pilot.press("enter")
+            await until(lambda: held, "the choice was never posted", 10)
+            await screen._refresh_session()
+            assert method.value == "fixed_size", "the choice was reset"
+        (change,) = held
+        await changes_applied(screen, 1, partial(region.post_message, change))
+        await screen._refresh_session()
+        assert method.value == "fixed_size"
+        # Undo is a render that is meant to change the method.
+        screen.queue_edit(lab_state.undo_edit)
+        await until(
+            lambda: method.value == "words", "Undo never repainted the method", 10
+        )
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_restore_and_its_undo_repaint_every_configure_field(request, monkeypatch):
+    """Keeping newer input must not stop a render that is meant to replace it."""
+    from tldw_chatbook.Chunking.lab_recovery import export_recovery
+
+    async with mounted_lab() as (host, screen, pilot):
+        region = await show_configure(host, screen, pilot)
+
+        def shown():
+            return {
+                name: region.query_one(f"#lab-{name}").value
+                for name in (*TYPED_FIELDS, "method")
+            }
+
+        def enter(values):
+            for name, value in values.items():
+                region.query_one(f"#lab-{name}").value = value
+
+        saved = {**dict.fromkeys(TYPED_FIELDS, "5"), "method": "words"}
+        typed = {**dict.fromkeys(TYPED_FIELDS, "7"), "method": "fixed_size"}
+        await changes_applied(
+            screen, len(TYPED_FIELDS), lambda: enter(dict.fromkeys(TYPED_FIELDS, "5"))
+        )
+        payload = export_recovery(screen.coordinator.session)
+        await changes_applied(screen, len(typed), lambda: enter(typed))
+        await until(lambda: shown() == typed, "the typed values never settled", 10)
+
+        await screen.coordinator.replace_recovery(payload)
+        await until(lambda: shown() == saved, "Restore never repainted the fields", 10)
+        await screen.coordinator.undo_restore()
+        await until(lambda: shown() == typed, "Its undo never repainted the fields", 10)
+
+        # A change still on its way holds the render back only until it is handled.
+        with held_changes(monkeypatch, region) as held:
+            enter({"name": "late"})
+            await until(lambda: held, "the late change was never posted", 10)
+            await screen.coordinator.replace_recovery(payload)
+            await screen._refresh_session()
+            assert shown()["name"] == "late"
+        (change,) = held
+        await changes_applied(screen, 1, partial(region.post_message, change))
+        await until(
+            lambda: shown() == {**saved, "name": "late"},
+            "the restored fields never followed the late change",
+            10,
+        )

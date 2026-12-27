@@ -419,8 +419,11 @@ class ConsolePromptQueueCoordinator:
         original_scope = ExitStack()
         try:
             if execution is not None:
-                source = execution._state.native.agent_sources
-                if source is not None:
+                native = execution._state.native
+                source = native.agent_sources
+                # A hold with no custody reserved no Stop handler: nothing will
+                # launch, and the turn's scope has already retired.
+                if source is not None and native.custody is not None:
                     original_scope.enter_context(source.activate())
             if not lifecycle.live or not lifecycle.current():
                 return

@@ -19,12 +19,14 @@
 - **Do not copy a seeded app profile between launches (TASK-33620.15.18, TASK-33620.15.19).** Copied profiles are refused at startup as `recovery_scope_uncertain`; reuse one profile per arm cleanly instead.
 - **Disposable `HOME` does not isolate the macOS Keychain.** Account for host keychain entries when testing fresh-profile credential flows, and freeze native ancestor permissions when verifying recovery paths (TASK-37269).
 - **A restart into recovery mode reaches the real keyring (TASK-48430).** It uses the keyring of the app that starts it; until 2026-12-23 it always forced the null one. Before a live check of Replace, set `PYTHON_KEYRING_BACKEND` in the app's own environment to the null backend or a [stand-in](../../Tests/Backup_Recovery/secretservice_standin.py).
+- **Set the null keyring for every scratch-`HOME` launch, not only recovery (TASK-38935).** Creating a workspace on the first launch called the macOS Keychain, which has no login keychain under a scratch `HOME`: the app froze there and may have put a system dialog on the owner's screen. With `PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring` the same launch went through.
 - **Watch shared disk space and orphaned processes (TASK-33620.15.1.4, TASK-33621.21).** Real model downloads or swap spikes can fill the shared disk, stalling every tool call while previously launched apps keep running. Keep live evidence out of `/tmp` (TASK-37653).
 - **Configure fresh profiles for the capability under test:**
   - Sub-agent / wake checks require Full agent tools and, on a fresh profile, capture off; inspect child steps read-only in `agent_runs.db` (TASK-33621.80).
   - Vision/image rounds on `gpt-4.1-mini` need vision enabled in the profile first (TASK-33621.11).
   - Reused RAG fixtures must be checked for still-searchable vectors (TASK-40290); natural-language prompts find nothing on an unseeded Automatic Library profile (TASK-33620.15.19).
   - Live `Compact now` on a short chat refuses before exercising compaction (TASK-33621.29).
+- **A recorder switched on by its own environment variable goes blind in recovery mode (TASK-34100.16.1.3).** The restart passes on only an allowlist, and the real keychain is in reach there (see the TASK-48430 bullet above). Load the recorder from a `sitecustomize.py` at the root of the code under test, switched on by the scratch `HOME`, and record where a broad `except` hides the error, not only at `issue_code`.
 
 ## Terminal, tmux & Visual Captures
 

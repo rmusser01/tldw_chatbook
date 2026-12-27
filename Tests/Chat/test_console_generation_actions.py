@@ -45,6 +45,7 @@ from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import (
     TTSPlaybackEvent,
     TTSPlaybackLifecycle,
 )
+from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
 from tldw_chatbook.UI.Console_Modules import image as image_module
 from tldw_chatbook.UI.Console_Modules.image import ConsoleImageController
 from tldw_chatbook.UI.Console_Modules.message import ConsoleMessageController
@@ -173,7 +174,9 @@ def _bare_generation_screen(store: ConsoleChatStore) -> ChatScreen:
     screen._session._chat_store_accessor = lambda: screen._console_chat_store
     screen._session._current_chat_store_accessor = lambda: screen._console_chat_store
     screen._session._console_visible_draft_session_id = None
-    screen.app_instance = SimpleNamespace(notify=lambda *a, **k: None)
+    screen.app_instance = SimpleNamespace(
+        notify=lambda *a, **k: None, audio_output=AudioOutputOwnership()
+    )
     screen._sync_native_console_chat_ui = AsyncMock()
     # `_clear_console_composer_draft` now also syncs the slash-command popup;
     # on a detached screen (no `_nodes`) that query dies with AttributeError,
@@ -236,8 +239,6 @@ def _bare_generation_screen(store: ConsoleChatStore) -> ChatScreen:
         active_session_is_ephemeral=(
             lambda: screen._session._console_active_session_is_ephemeral()
         ),
-        active_native_console_session=_unreached,
-        current_console_conversation_id=_unreached,
         active_console_provider_model_display=_unreached,
         console_initial_session_title_for_workspace=lambda workspace_id: "",
         console_change_review_run_id=_unreached,
@@ -1042,7 +1043,7 @@ async def test_rejected_stop_post_does_not_claim_stopped():
 
 
 @pytest.mark.asyncio
-async def test_real_handler_stop_order_settles_and_notifies_once(monkeypatch):
+async def test_real_handler_stop_order_settles_and_notifies_once():
     store = ConsoleChatStore()
     session = store.ensure_session(title="Chat 1")
     message = store.append_message(
@@ -1066,18 +1067,26 @@ async def test_real_handler_stop_order_settles_and_notifies_once(monkeypatch):
     screen._message._console_speech_owner = lifecycle
     assert lifecycle.report("playing") is True
     handler = TTSEventHandler()
-    handler._active_stream_playback_owner = lifecycle
+    attempt = handler._prepare_output(
+        message.id, lifecycle, ticket=screen.app_instance.audio_output.begin_intent()
+    )
+    states_at_retirement: list[str] = []
+
+    async def retire() -> bool:
+        states_at_retirement.append(lifecycle.state)
+        attempt.run.retirement_confirmed = True
+        return True
+
+    attempt.run = SimpleNamespace(lease=None, retirement_confirmed=False, retire=retire)
     screen.app_instance.control_tts_playback = handler.handle_tts_playback
     notified: list[tuple[tuple, dict]] = []
     screen.app_instance.notify = lambda *args, **kwargs: notified.append((args, kwargs))
-    monkeypatch.setattr(
-        "tldw_chatbook.Event_Handlers.TTS_Events.tts_events.stop_live_sink",
-        lambda: None,
-    )
     button = Button("stop", id=f"console-message-action-speak-stop-{message.id}")
 
     assert await screen.handle_console_message_action(Button.Pressed(button)) is True
 
+    # The audio ends first; only then does the message show as stopped.
+    assert states_at_retirement == ["playing"]
     assert lifecycle.state == "stopped"
     assert screen._console_speech_states[message.id] == "stopped"
     assert screen._console_speaking_message_id is None
@@ -1166,6 +1175,11 @@ async def test_dispatch_console_command_blocks_generate_image_when_ephemeral():
     screen._response_rules_ui = SimpleNamespace(
         learn=unexpected_response_rule, manage=unexpected_response_rule
     )
+
+    async def unexpected_prefill(*_args):
+        raise AssertionError("image dispatch reached the reasoning prefill")
+
+    screen._prompts = SimpleNamespace(open_reasoning_prefill=unexpected_prefill)
 
     parse = CommandParse(kind="command", name="generate-image", args="a dragon")
     await screen._dispatch_console_command(parse)

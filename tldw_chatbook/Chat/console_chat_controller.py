@@ -12,6 +12,7 @@ import functools
 import hashlib
 import inspect
 import json
+import logging
 import os
 import re
 import stat
@@ -566,6 +567,7 @@ from tldw_chatbook.Tools.watchlists_tool_service import (
 from tldw_chatbook.Tools.watchlists_command_service import (
     WatchlistsCommandService as WatchlistsCommandService,
 )
+from tldw_chatbook.Utils.persistent_diagnostics import persist_failure
 from tldw_chatbook.Utils.sensitive_paths import SensitiveExclusion
 from tldw_chatbook.Utils.input_validation import validate_console_draft
 from tldw_chatbook.Chat.provider_failures import (  # noqa: F401  (re-export: tests and callers import describe_stream_failure from here)
@@ -9952,39 +9954,39 @@ class ConsoleChatController:
                 queue_entry_id=queue_entry_id,
             )
         finally:
-            hook_owner = getattr(self, "_hooks_v2_submissions", {}).pop(
-                active_task, None
-            )
-            if hook_owner is not None:
-                lifecycle, scope, session_key = hook_owner
-                if lifecycle is not None:
-                    try:
-                        if (
-                            self.run_state_for(session_key).status
-                            is ConsoleRunStatus.COMPLETED
-                        ):
-                            await self.prompt_queue_coordinator.settle_hook_parent(
-                                session_key, scope
-                            )
-                    finally:
-                        lifecycle.close_scope(scope)
-                        lifecycle.turn_scope = None
-                if (
-                    self.run_state_for(session_key).status
-                    is ConsoleRunStatus.VALIDATING
-                ):
-                    self._set_run_state(
-                        ConsoleRunState(ConsoleRunStatus.STOPPED, "Preparation ended."),
-                        session_id=session_key,
-                    )
-            for service, pending_id in getattr(
-                self, "_plugin_pending_submissions", {}
-            ).pop(active_task, ()):
-                await service.retire_pending(pending_id)
-            from .console_ordinary_tree import finish_ordinary_submission
+            try:
+                hook_owner = getattr(self, "_hooks_v2_submissions", {}).pop(active_task, None)
+                if hook_owner is not None:
+                    lifecycle, scope, session_key = hook_owner
+                    if lifecycle is not None:
+                        try:
+                            if (
+                                self.run_state_for(session_key).status
+                                is ConsoleRunStatus.COMPLETED
+                            ):
+                                await self.prompt_queue_coordinator.settle_hook_parent(
+                                    session_key, scope
+                                )
+                        finally:
+                            lifecycle.close_scope(scope)
+                            lifecycle.turn_scope = None
+                    if (
+                        self.run_state_for(session_key).status
+                        is ConsoleRunStatus.VALIDATING
+                    ):
+                        self._set_run_state(
+                            ConsoleRunState(ConsoleRunStatus.STOPPED, "Preparation ended."),
+                            session_id=session_key,
+                        )
+            finally:  # A refused settle still closes its turn.
+                for service, pending_id in getattr(
+                    self, "_plugin_pending_submissions", {}
+                ).pop(active_task, ()):
+                    await service.retire_pending(pending_id)
+                from .console_ordinary_tree import finish_ordinary_submission
 
-            finish_ordinary_submission(self, active_task)
-            self._unregister_submit_task(active_task)
+                finish_ordinary_submission(self, active_task)
+                self._unregister_submit_task(active_task)
 
     async def _submit_draft_inner(
         self,
@@ -12545,9 +12547,9 @@ class ConsoleChatController:
         def provider_row(row: Mapping[str, Any]) -> dict[str, Any]:
             # History annotations identify saved owners, but are not provider
             # values. Match and freeze the same visible shape that serialization
-            # sends; otherwise the agent bridge cannot reuse its saved descriptor.
+            # sends (plugin text as plain str), so the bridge reuses its descriptor.
             return {
-                key: value
+                key: str.__str__(value) if isinstance(value, str) else value
                 for key, value in row.items()
                 if key
                 not in {
@@ -13826,6 +13828,7 @@ class ConsoleChatController:
                 continuation=continuation,
             )
         except ConsoleDispatchSettlementError as exc:
+            persist_failure("console", "accepted_turn_held", exc, level=logging.WARNING)
             if held_gate is not None and not held_gate.started:
                 # Its press ended (a Stop) while its start ran: its card follows
                 # what its write left (review round 3).
@@ -13864,10 +13867,7 @@ class ConsoleChatController:
             from .console_unproven_cleanup import explain_pre_run_stop  # TASK-41307
 
             if not isinstance(exc, asyncio.CancelledError):
-                logger.error(
-                    "Console accepted-turn settlement failed | exception_type={}",
-                    type(exc).__name__,
-                )
+                persist_failure("console", "accepted_turn_failed", exc)
             if native_owner is not None:
                 if not self._ordinary_native_commit_current(native_owner):
                     return self._retain_original_native_commit_recovery(
@@ -14532,8 +14532,10 @@ class ConsoleChatController:
                 claimed.assistant_message_id,
                 generation_token=generation_token,
             )
+            persist_failure("console", "recovery_refused", exc, level=logging.WARNING)
             return ConsoleSubmitResult(False, False, str(exc))
-        except Exception:
+        except Exception as exc:
+            persist_failure("console", "recovery_failed", exc)
             visible_copy = self._preflight_block_copies.get(
                 claimed.assistant_message_id,
                 "Response recovery failed. Try again or discard.",
@@ -14556,11 +14558,7 @@ class ConsoleChatController:
                     ConsoleRunState(ConsoleRunStatus.BLOCKED, visible_copy),
                     session_id=session_id,
                 )
-            return ConsoleSubmitResult(
-                False,
-                False,
-                visible_copy,
-            )
+            return ConsoleSubmitResult(False, False, visible_copy)
         self._retire_live_recovery_continuation(claimed)
         notice = await self._settle_recovered_queue_owner(session_id, claimed, result)
         return replace(
@@ -14671,6 +14669,7 @@ class ConsoleChatController:
                         )
                     claimed = reclaimed
             except _DispatchRecoveryRefusal as exc:
+                persist_failure("console", "recovery_refused", exc, level=logging.WARNING)
                 return ConsoleSubmitResult(False, False, str(exc))
             if not self.store.settle_dispatch_recovery(
                 session_id,
@@ -19575,19 +19574,18 @@ class ConsoleChatController:
             session_id, "The selected conversation range is not ready."
         )
 
-    def _note_provenance_header(self, session_id: str, message_id: str) -> str:
-        """Provenance block prefixed to note content (TASK-31759)."""
-        conversation_id = ""
+    def _note_provenance_header(self, session_id: str, message_id: str | None) -> str:
+        """Provenance block for a note; ``message_id`` is the saved id, if any."""
         owner = next(
             (item for item in self.store.sessions() if item.id == session_id), None
         )
-        if owner is not None and owner.persisted_conversation_id is not None:
-            conversation_id = str(owner.persisted_conversation_id)
+        conversation_id = getattr(owner, "persisted_conversation_id", None)
         generated = datetime.now(UTC).strftime("%Y-%m-%d %H:%M UTC")
         parts = [f"Generated: {generated}"]
         if conversation_id:
             parts.append(f"Conversation: {conversation_id}")
-        parts.append(f"Up to message: {message_id}")
+        if message_id:
+            parts.append(f"Up to message: {message_id}")
         return "\n".join(f"> {part}" for part in parts)
 
     def build_transcript_note(
@@ -19623,7 +19621,7 @@ class ConsoleChatController:
             )
             body_lines.append(f"**{speaker}:** {message.content}")
         content = (
-            self._note_provenance_header(session_id, message_id)
+            self._note_provenance_header(session_id, span[-1].persisted_message_id)
             + "\n\n"
             + "\n\n".join(body_lines)
         )
@@ -19739,9 +19737,8 @@ class ConsoleChatController:
                 session_id, "Summarization returned nothing to save."
             )
         title = "Summary: " + (span[0].content.strip().splitlines() or [""])[0][:48]
-        content = (
-            self._note_provenance_header(session_id, message_id) + "\n\n" + summary
-        )
+        header = self._note_provenance_header(session_id, span[-1].persisted_message_id)
+        content = f"{header}\n\n{summary}"
         return ConsoleNoteDraft(title=title, content=content)
 
     @_maintenance_boundary("impersonate")

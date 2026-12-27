@@ -736,6 +736,7 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         self._runs_refresh_generation = 0
         self._pending_runs_refresh_generation: int | None = None
         self._run_tick_generation = 0
+        self._missing_run_checked = -1  # selection generation already refreshed for
         self._run_selection_generation = 0
         self._run_detail_generation = 0
         # TASK-2306: the selected run's Items and Logs, mirrored here for the
@@ -4142,12 +4143,8 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
         only the screen half leaves the pane half live, and a pane's live
         selection is not inert:
 
-        * `RunsPane.run_poll` re-posts `RunSelected(self.selected_run)` once a
-          second for sixty ticks while that run's status is `running`. A tick
-          landing after a tree move re-selects the pre-move run, which routes
-          through `_select_entity` and snaps `selected_scope` back to "all"
-          with an empty breadcrumb -- with no user action, and again every
-          second, so the user cannot hold the new scope at all.
+        * `RunsPane.run_poll` keeps ticking for the pane's selected run for as
+          long as that run is live, after the tree has moved off it.
         * `SourcesPane`'s Preview/Check-now and `RunsPane`'s Cancel/Re-run
           stay armed against the pre-move row and post messages naming a
           selection the screen believes is gone.
@@ -6265,12 +6262,16 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
             selected: Selected run snapshot captured with the tick.
             selected_identity: Canonical identity captured with the tick.
         """
-        if not self._run_tick_is_current(
-            backend=backend,
-            tick_generation=tick_generation,
-            selection_generation=selection_generation,
-            selected_identity=selected_identity,
-        ):
+
+        def current() -> bool:
+            return self._run_tick_is_current(
+                backend=backend,
+                tick_generation=tick_generation,
+                selection_generation=selection_generation,
+                selected_identity=selected_identity,
+            )
+
+        if not current():
             return
         try:
             record = await self._controller.get_run(
@@ -6278,20 +6279,20 @@ class WatchlistsCollectionsScreen(BaseAppScreen):
                 run_id=run_id,
             )
         except BACKEND_ERRORS as exc:
-            # Deliberately silent: this fires once a second on a timer the
-            # user did not press, so a toast per tick would be its own defect.
-            # The run row keeps its last known state, which is honest.
+            # Deliberately silent: this fires on a timer the user did not
+            # press, so a toast per tick would be its own defect. The run row
+            # keeps its last known state, which is honest.
             logger.opt(exception=True).debug(
                 f"Failed to re-read running watchlist run {run_id!r}: "
                 f"{type(exc).__name__}"
             )
+            if self._run_refresh_not_found(exc, backend) and current():
+                # Deleted? Let the list decide, once: a failed refresh notifies.
+                if self._missing_run_checked != selection_generation:
+                    self._missing_run_checked = selection_generation
+                    self._request_runs_refresh()
             return
-        if not self._run_tick_is_current(
-            backend=backend,
-            tick_generation=tick_generation,
-            selection_generation=selection_generation,
-            selected_identity=selected_identity,
-        ):
+        if not current():
             return
         if not isinstance(record, Mapping) or not record:
             return

@@ -92,3 +92,9 @@ ConsoleWorkflowHistory > .workflow-dialog { width: $ds-size-76; height: $ds-heig
 .workflow-receipt-warning { color: $ds-status-warning-readable; }
 .workflow-receipt-error { color: $ds-status-error-readable; }
 .workflow-receipt-info { color: $ds-status-info; }
+
+/* TASK-38935: Outputs puts each status under its title, on every wrapped line.
+   `TITLE_COLUMN` in Chat/console_outputs.py is the same number. */
+#console-outputs-section .console-inspector-section-row-secondary {
+    padding: $ds-space-0 $ds-space-0 $ds-space-0 $ds-size-9;
+}

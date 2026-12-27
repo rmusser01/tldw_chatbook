@@ -254,7 +254,7 @@ class ChunkingLabScreen(BaseAppScreen):
         self._input_generation = 0
         self._sample_load_generation = 0
         self._sample_input_revision = 0
-        self._json_input_revision = 0
+        self._editor_input_revisions = {}
         self._rendered_session = None
         self._results_cache = {}
         self._result_epoch = None
@@ -500,8 +500,7 @@ class ChunkingLabScreen(BaseAppScreen):
     @on(EditorRegion.Edited)
     def editor_changed(self, event: EditorRegion.Edited) -> None:
         event.stop()
-        if event.kind == "json":
-            self._json_input_revision = event.revision
+        self._editor_input_revisions[event.widget_id] = event.revision
         self._queue_editor_edit(event.kind, event.field, event.value)
 
     def _queue_editor_edit(self, kind: str, field: str, value: str) -> None:
@@ -589,8 +588,8 @@ class ChunkingLabScreen(BaseAppScreen):
                         lab_state.is_result_stale, session, candidate_id
                     )
                 )
-        # The consumer owns its final sample echo: a same-session status
-        # render may have deferred that echo while this edit task was running.
+        # The consumer owns its final echo of the sample and the fields: a newer
+        # same-session status render skips both while this edit task is running.
         # A removal can drop the siblings before the probe (TASK-47111).
         if (
             (generation != self._render_generation and not edit_complete)
@@ -609,11 +608,14 @@ class ChunkingLabScreen(BaseAppScreen):
         # Never replace visible newer keystrokes with a delayed preparation.
         editing = self._edit_task is not None and not self._edit_task.done()
         sample_editor = self.query_one("#lab-sample-text", RevisionTextArea)
-        json_editor = self.query_one("#lab-json", RevisionTextArea)
+        fields = self.query_one(EditorRegion).query("Input, Select, TextArea")
         if (
             inputs == self._input_generation
             and sample_editor.revision == self._sample_input_revision
-            and json_editor.revision == self._json_input_revision
+            and all(
+                field.revision == self._editor_input_revisions.get(field.id, 0)
+                for field in fields
+            )
             and not self._edits
             and (edit_complete or not editing)
         ):
@@ -627,8 +629,7 @@ class ChunkingLabScreen(BaseAppScreen):
                 if editor.text != sample:
                     editor.load_text(sample)
                     self._sample_input_revision = sample_editor.revision
-            if generation == self._render_generation:
-                self.query_one(EditorRegion).present(draft, validation, document)
+            self.query_one(EditorRegion).present(draft, validation, document)
         self.query_one(SampleRegion).disabled = (
             self.coordinator.guarded or self._leaving
         )

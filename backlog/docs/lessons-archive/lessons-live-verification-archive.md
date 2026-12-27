@@ -6389,3 +6389,25 @@ passed with its original five-second visibility assertion.
 When diagnosing this path, check the response status, browser main-thread
 timing and actual terminal glyphs separately. A visible shell alone does
 not establish that the new attachment can accept input.
+
+## Two places the `issue_code` recorder goes blind (TASK-34100.16.1.3, 2026-12-03)
+
+Replace restore needs **Continue in recovery mode**, and that re-exec
+(`recovery_restart.restart`, `isolated_restore._recovery_launch_environment`)
+keeps only an allowlist of variables. It dropped the recorder's own env
+switches, so a wrapper installed from the `tldw-cli` entry recorded nothing in
+the recovery process that actually ran the replacement. It also sets `PYTHONPATH`
+to the running code's root, so provenance survives (the editable install never
+takes over). **It no longer keeps you off the real keychain:** since TASK-48430
+(2026-12-23) recovery mode uses the user's keyring, so start the app itself with
+`PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring` or a stand-in; the restart
+passes that on. What worked: a `sitecustomize.py` at the root of a throwaway
+base worktree (it is on that `PYTHONPATH`), switched on by the scratch
+`HOME` path instead of an env var.
+Second, a Replace that stops for credential review raises a
+`CaptureReviewRequired` subclass, and `RecoveryService._start` records it as
+`review_issues` without calling `issue_code`, so wrapping `issue_code` sees
+nothing. The cause sat one level down, swallowed by `_capture_record`'s broad
+`except`; wrapping `credentials._credential_store` caught
+`CredentialStoreUnavailable` 21 times (evidence `g12v6-L3/07`). Record at the
+raise site that the broad `except` hides, not only at `issue_code`.

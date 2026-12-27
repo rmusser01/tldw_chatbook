@@ -248,7 +248,8 @@ assert (isolated_restore._recovery_launch_environment()['PYTHON_KEYRING_BACKEND'
     if SCENARIO in ('server', 'calendar'):
         # The safety copy kept the current password, with nothing to acknowledge for it.
         assert not {i for i in seen if i.startswith(
-            ('credential_unreadable', 'credential_missing', 'credential_store'))}, seen
+            ('credential_unreadable', 'credential_missing', 'credential_store',
+             'credential_keychain'))}, seen
         copy = service.start_copy_inspection(
             result['result']['journal_operation_id'], password=ROLLBACK)
         assert service.wait(copy)['state'] == 'succeeded'

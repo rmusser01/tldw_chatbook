@@ -600,7 +600,7 @@ def _assert_detached_normalization_source(source: str, module: str) -> None:
         },
         "sqlite_validation": {
             "normalize_detached_candidate": "0958fde34420ac25689ef1b9162c3dc1e3e3401ad71b2b3a4de924c8a0d3093b",
-            "_validate_candidate": "ccbd65e24ea1a4a83ce4474c65994bf6bc9abb6bdd07e387c7236fb080353ade",
+            "_validate_candidate": "f55e9722dd48335841f6ba5a831a74409f311c3f9c6a302bb10514df6004784a",
             "_write_normalized_candidate": "29ee683bec2883fa9d4bb1b962819308b9630efb6c0c5b880373bda3a6bd3ed6",
         },
         "private_sqlite": {
@@ -2586,6 +2586,8 @@ def _open_recovery_validation(owner_id: 'str', candidate: 'Path', *, writable: '
     from tldw_chatbook.Backup_Recovery.sqlite_validation import _installed_owner, _recovery_restriction_scope, _restrict_connection
     from tldw_chatbook.DB import private_sqlite as _sqlite
     _installed_owner(owner_id)
+    if writable:
+        _refuse_sidecar(candidate, '-journal')
     with _sqlite.contextlib.ExitStack() as resources:
         if _custody is None:
             connection = resources.enter_context(_sqlite.contextlib.closing(_sqlite._connect_registered_sqlite('recovery.validation', candidate, read_only=not writable, must_exist=True, immutable=not writable, isolation_level=None, cached_statements=0, timeout=0)))

@@ -81,8 +81,8 @@ async def test_original_character_preference_writer_with_bootstrap_profile(monke
 
 
 @pytest.mark.asyncio
-async def test_original_character_avatar_repaint_with_bootstrap_profile():
+async def test_original_character_avatar_repaint_with_bootstrap_profile(monkeypatch):
     from Tests.UI.test_console_character_context import (
         test_production_avatar_repaint_never_overwrites_identity_variants,
     )
-    await test_production_avatar_repaint_never_overwrites_identity_variants()
+    await test_production_avatar_repaint_never_overwrites_identity_variants(monkeypatch)

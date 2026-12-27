@@ -561,18 +561,36 @@ async def run_console_turn_undo(
     current: Callable[[], bool],
     publish: Callable[[Any, Exception | None], None],
 ) -> None:
-    """Apply off-thread and accept the original result before native retirement."""
+    """Apply off-thread and accept the original result before native retirement.
+
+    Runs as a worker of the Console screen, whose open Outputs section reads again
+    if any file was restored.
+    """
+    from textual.worker import NoActiveWorker, get_current_worker
+
+    from .outputs_section import request_refresh
+
+    try:
+        screen = get_current_worker().node
+    except NoActiveWorker:
+        screen = None  # The undo matters more than the list.
+
+    def publish_and_refresh(outcomes: Any, error: Exception | None) -> None:
+        publish(outcomes, error)
+        if screen is not None and any(outcome.ok for outcome in outcomes or ()):
+            request_refresh(screen)
+
     try:
         if undo is not None:
             await undo.apply(
                 lambda: apply_console_turn_undo(provider, plan),
                 marshal=marshal,
                 current=current,
-                publish=publish,
+                publish=publish_and_refresh,
             )
         else:
             outcomes = await asyncio.to_thread(apply_console_turn_undo, provider, plan)
-            publish(outcomes, None)
+            publish_and_refresh(outcomes, None)
     except Exception as exc:  # noqa: BLE001 -- original feature outcome must reach its host
         publish(None, exc)
 
@@ -601,7 +619,8 @@ class ConsoleReviewSelectionController:
         copy_to_clipboard: Callable[[str], None] | None = None,
         clipboard_revision_accessor: Callable[[], int | None] | None = None,
         selection_note_context_active: Callable[[], bool] | None = None,
-        save_selection_note: Callable[[str, str], Awaitable[str | None]] | None = None,
+        save_selection_note: Callable[[str, str, str | None], Awaitable[str | None]]
+        | None = None,
         open_selection_note: Callable[[str], bool] | None = None,
         offer_selection_note_open: Callable[[str], Awaitable[None]] | None = None,
     ) -> None:
@@ -626,7 +645,8 @@ class ConsoleReviewSelectionController:
             copy_to_clipboard: Send the completed trace on the UI thread.
             clipboard_revision_accessor: Latest app clipboard intent revision.
             selection_note_context_active: Whether the source Console is foreground.
-            save_selection_note: Persist the full selection through Notes authority.
+            save_selection_note: Persist the full selection, linked to its source
+                conversation, through Notes authority.
             open_selection_note: Hand off the exact saved note to Library.
             offer_selection_note_open: Offer retry of a failed handoff without saving again.
         """
@@ -913,7 +933,7 @@ class ConsoleReviewSelectionController:
         source = self._selection_note_source(request.source_session_id)
         if source is None:
             return
-        session_id, title = source
+        session_id, title, conversation_id = source
         if session_id in self._selection_note_inflight:
             self._notify("A note is already being created for this chat.")
             return
@@ -923,6 +943,7 @@ class ConsoleReviewSelectionController:
                 request.quote,
                 source_session_id=session_id,
                 source_title=title,
+                source_conversation_id=conversation_id,
                 open_note=request.open_note,
                 side_answer=side_answer,
             ),
@@ -952,7 +973,11 @@ class ConsoleReviewSelectionController:
             if reason:
                 self._notify(reason, severity="warning")
                 return None
-            return session_id, str(session.title or "Console")
+            return (
+                session_id,
+                str(session.title or "Console"),
+                getattr(session, "persisted_conversation_id", None),
+            )
         except Exception:
             self._notify(
                 "Notes are unavailable (source chat or notes database unavailable).",
@@ -966,6 +991,7 @@ class ConsoleReviewSelectionController:
         *,
         source_session_id: str | None = None,
         source_title: str | None = None,
+        source_conversation_id: str | None = None,
         open_note: bool = False,
         side_answer: SideAnswerNoteSource | None = None,
     ) -> str | None:
@@ -974,7 +1000,7 @@ class ConsoleReviewSelectionController:
             source = self._selection_note_source(source_session_id)
             if source is None:
                 return
-            source_session_id, source_title = source
+            source_session_id, source_title, source_conversation_id = source
         note_id = None
         try:
             if self._save_selection_note is None:
@@ -999,7 +1025,9 @@ class ConsoleReviewSelectionController:
             async def save_current() -> str | None:
                 if side_answer is not None and not side_answer.is_current():
                     return None
-                return await self._save_selection_note(title, content)
+                return await self._save_selection_note(
+                    title, content, source_conversation_id
+                )
 
             save = asyncio.create_task(save_current())
             cancelled = False

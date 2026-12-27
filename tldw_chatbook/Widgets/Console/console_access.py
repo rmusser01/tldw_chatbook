@@ -108,7 +108,7 @@ class ConsoleAccessButton(Button):
         self._policy_reader = AccessPolicyReader()
 
     def on_mount(self) -> None:
-        # The first read waits for the poll, so app start adds no UI worker.
+        # The first read waits for the poll, so mounting adds no UI worker.
         self.set_interval(0.5, self._poll_access)
 
     def _selection(self) -> AccessRequest | None:
@@ -206,7 +206,7 @@ class ConsoleAccessButton(Button):
         if not self.is_mounted:
             return
         if self._selection() != request:
-            self.sync_access()
+            await self._poll_access()  # In this task, not a second worker.
             return
         self._publish(view)
 

@@ -619,7 +619,7 @@ def test_existing_bound_public_builtin_start(tmp_path, monkeypatch):
         result = native_expired(restriction)
         scope = getattr(restriction, "capture_scope", None)
         if result and not expired_observations and type(scope) is _CapturedSQLite:
-            observed_at = sqlite_validation.monotonic()
+            observed_at = sqlite_validation.thread_time()
             members = []
             failing_member = None
             for key, member in scope._connections.items():
@@ -644,7 +644,7 @@ def test_existing_bound_public_builtin_start(tmp_path, monkeypatch):
                     "cancelled": restriction.cancel is not None
                     and restriction.cancel.is_set(),
                     "seconds_limit": sqlite_validation._SECONDS,
-                    "step_limit": sqlite_validation._STEP_BUDGET,
+                    "step_limit": restriction.step_limit,
                     "progress_interval": sqlite_validation._PROGRESS_INTERVAL,
                     "operation_id": scope.journal.operation_id,
                     "member": failing_member,

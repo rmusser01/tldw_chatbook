@@ -842,6 +842,19 @@ def sync_tools_rail_visibility(screen: Any, *, rail_state: Any, previous: Any | 
         from . import tools_inspector_wiring
 
         tools_inspector_wiring.sync_rail_visibility(screen, rail_state=rail_state, previous=previous)
+    if right_open or getattr(previous, "right_open", False):
+        from . import outputs_section
+
+        outputs_section.sync_visibility(screen, rail_state=rail_state)
+
+
+def _sync_outputs(screen: Any) -> None:
+    """Tell an open Outputs section that the Console synced; imports nothing until then."""
+    rail_state = getattr(screen, "_last_console_rail_state", None)
+    if getattr(rail_state, "right_open", False) and rail_state.outputs_open:
+        from . import outputs_section
+
+        outputs_section.sync(screen)
 
 
 def sync_tools_from_screen_state(screen: Any) -> None:
@@ -849,6 +862,7 @@ def sync_tools_from_screen_state(screen: Any) -> None:
         from . import tools_inspector_wiring
 
         tools_inspector_wiring.sync_from_screen_state(screen)
+    _sync_outputs(screen)
 
 
 def resume_tools_inspector(screen: Any, *, mount_already_refreshed: bool = False) -> None:
@@ -858,3 +872,4 @@ def resume_tools_inspector(screen: Any, *, mount_already_refreshed: bool = False
         tools_inspector_wiring.on_screen_resume(
             screen, mount_already_refreshed=mount_already_refreshed
         )
+    _sync_outputs(screen)

@@ -654,6 +654,42 @@ async def test_transformed_project_sends_preserve_source_and_context(
         assert pins and all(row[0] == row[1] for row in pins)
 
 
+@pytest.mark.parametrize("agent_lane", [True, False], ids=["agent", "direct"])
+async def test_plugin_attributed_text_keeps_its_saved_owner(
+    tmp_path, monkeypatch, agent_lane
+):
+    """TASK-49393 where the plugin service cannot run (it is macOS only).
+
+    ``test_plugin_skill_mentions_are_sent_and_captured`` covers the real service.
+    """
+    from tldw_chatbook.Agents.agent_models import PluginContextText
+
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        original = app.controller._substitute_skills
+
+        async def substitute(*args, **kwargs):
+            rows, *rest = await original(*args, **kwargs)
+            text = PluginContextText("RENDERED_SKILL", ())
+            return [*rows[:-1], {**rows[-1], "content": text}], *rest
+
+        monkeypatch.setattr(app.controller, "_substitute_skills", substitute)
+        if not agent_lane:
+            monkeypatch.setattr(
+                app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
+            )
+        result = await app.controller.submit_draft("$skill", session_id=app.session.id)
+        assert not app.reservation_errors
+        assert app.controller.run_state.status.value == "completed"
+        assert app.http_payloads[-1]["messages"][-1]["content"] == "RENDERED_SKILL"
+        saved = app.store.get_message(result.user_message_id)
+        assert saved.content == "$skill"
+        (call,) = ConsoleTraceNativeReader(app.db).read_calls(
+            saved.persisted_message_id
+        )
+        rows = call.capture.request["messages_payload"]
+        assert rows[-1]["content"] == "RENDERED_SKILL"
+
+
 def _llama_failure(kind):
     def fail(request: httpx.Request) -> httpx.Response:
         if kind.startswith("http"):

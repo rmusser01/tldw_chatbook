@@ -114,6 +114,7 @@ from tldw_chatbook.TTS.profile_reference_types import (
 )
 from tldw_chatbook.Third_Party.textual_fspicker import Filters
 from tldw_chatbook.Utils.input_validation import validate_text_input
+from tldw_chatbook.Utils.prune_safe_select import PruneSafeMountMixin
 from tldw_chatbook.Widgets.enhanced_file_picker import EnhancedFileOpen as FileOpen
 from tldw_chatbook.Widgets.pausable_progress import PausableProgressBar
 
@@ -265,6 +266,7 @@ class SpeechPlaygroundPane(
     SpeechCatalogMixin,
     SpeechPlaybackMixin,
     SpeechProfileMixin,
+    PruneSafeMountMixin,
     Vertical,
 ):
     """The TTS Playground body: title, actions, input, settings, status.

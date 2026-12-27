@@ -344,7 +344,8 @@ def _validate_folder_path_rules(path: str | Path) -> Path:
     return resolved
 
 
-def _same_local_folder(left: Path, right: Path) -> bool:
+def same_local_folder(left: Path, right: Path) -> bool:
+    """Whether two paths name one folder, also in another case where that is so."""
     if left == right:
         return True
     if fold_path_part(left.as_posix()) != fold_path_part(right.as_posix()):
@@ -367,15 +368,15 @@ def _validate_folder_overlap(
     """
     for locator in existing_locators:
         existing_path = Path(locator)
-        if _same_local_folder(resolved, existing_path):
+        if same_local_folder(resolved, existing_path):
             raise WorkspaceRegistryServiceError(
                 f"{resolved} is already bound to this workspace."
             )
-        if any(_same_local_folder(parent, existing_path) for parent in resolved.parents):
+        if any(same_local_folder(parent, existing_path) for parent in resolved.parents):
             raise WorkspaceRegistryServiceError(
                 f"{resolved} is inside the already-bound folder {existing_path}."
             )
-        if any(_same_local_folder(parent, resolved) for parent in existing_path.parents):
+        if any(same_local_folder(parent, resolved) for parent in existing_path.parents):
             raise WorkspaceRegistryServiceError(
                 f"The already-bound folder {existing_path} is inside "
                 f"{resolved}; remove it first."
@@ -3110,7 +3111,7 @@ class LocalWorkspaceRegistryService:
                 duplicate = None
                 if reviewed_directory is not None:
                     duplicate = next(
-                        (binding for binding in existing if _same_local_folder(Path(binding.locator), resolved)),
+                        (binding for binding in existing if same_local_folder(Path(binding.locator), resolved)),
                         None,
                     )
                 if duplicate is None:

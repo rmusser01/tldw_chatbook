@@ -179,6 +179,9 @@ async def test_set_focus_refuses_a_pruning_or_detached_widget_and_keeps_the_live
     such a write and leaves focus where it was, so a caller that checks
     ``self.focused is widget`` sees "not landed" and retries against the live
     tree. A ``None`` write is still honoured.
+
+    TASK-49587: ``focus_place`` takes a refused target only while focus is
+    parked or cleared, never over a control that still has focus.
     """
     async with _TwoInputApp().run_test() as pilot:
         screen = pilot.app.screen
@@ -201,6 +204,9 @@ async def test_set_focus_refuses_a_pruning_or_detached_widget_and_keeps_the_live
         assert screen.focused is first, (
             "a focus write onto a detached widget must be refused"
         )
+        assert screen.focus_place is first
 
         screen.set_focus(None)
         assert screen.focused is None
+        screen.set_focus(second)
+        assert (screen.focused, screen.focus_place) == (None, second)

@@ -4,6 +4,7 @@ import pytest
 from Tests.Chat.console_controller_factory import bind_app
 
 from Tests.agent_runs_owner import owned_agent_runs_db
+from Tests.Plugins.platform_support import managed_runtime
 
 pytestmark = [pytest.mark.bootstrap_profile, pytest.mark.requires_cleanup]
 
@@ -16,6 +17,7 @@ def test_explicit_workspace_disable_beats_global_default():
     assert effective_activation(False, "enabled")
 
 
+@managed_runtime
 @pytest.mark.asyncio
 async def test_native_plugin_reaches_actual_console_provider_payload(
     tmp_path, native_package
@@ -85,6 +87,100 @@ async def test_native_plugin_reaches_actual_console_provider_payload(
             await controller.shutdown()
             store.persistence.db.close()
         await service.aclose()
+
+
+@managed_runtime
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("agent_lane", "pii"), [(True, False), (False, True)], ids=["agent", "direct-pii"]
+)
+async def test_plugin_skill_mentions_are_sent_and_captured(
+    tmp_path, monkeypatch, native_package, agent_lane, pii
+):
+    """TASK-49393: a plugin skill's attributed text keeps its message's saved owner.
+
+    Real controller, agent bridge, gateway, trace factory and plugin service;
+    only provider HTTP is faked. Before the fix the send stopped at "Trace
+    capture blocked" (``trace_owner_unavailable``). The direct lane sends the
+    frozen request itself, so its trace also needs the text as a plain ``str``.
+    """
+    from Tests.Chat.console_controller_factory import update_app
+    from Tests.Chat.test_console_project_instruction_traces import _project_console
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_trace_native_reader import ConsoleTraceNativeReader
+    from tldw_chatbook.Plugins.authority_store import FilePluginMarkerStore
+    from tldw_chatbook.Plugins.service import PluginService
+    from tldw_chatbook.Skills_Interop.local_skills_service import LocalSkillsService
+    from tldw_chatbook.Skills_Interop.skills_scope_service import SkillsScopeService
+
+    body = "Check the change and explain actionable findings."
+    # NOTES.md: no project instructions, so the user's row is the request's last.
+    async with _project_console(tmp_path, monkeypatch, source_name="NOTES.md") as app:
+        service = PluginService(
+            tmp_path / "profile",
+            workspace_lookup=app.registry.get_workspace,
+            marker_store_factory=lambda _: FilePluginMarkerStore(tmp_path / "marker"),
+            accept_reduced_protection=True,
+        )
+        try:
+            await service.bootstrap("test passphrase")
+            review = await service.review_install(
+                native_package(), selection=("skill:review",), workspace_id=None
+            )
+            await service.commit(review, review.operation_id)
+            trust = await service.review_trust(review.installation_id)
+            await service.commit(trust, trust.operation_id)
+            enable = await service.review_activation(
+                review.installation_id, workspace_id=None, intent="enabled"
+            )
+            await service.commit(enable, enable.operation_id)
+            name = service.capture_maximum(None)["available_skills"][0]["name"]
+            local = LocalSkillsService(
+                store_dir=tmp_path / "skills", plugin_service=service
+            )
+            skills = SkillsScopeService(local_service=local)
+            app.controller._skills_service = skills
+            app.controller._agent_bridge._skills_service = skills
+            update_app(
+                app.controller, local_skills_service=local, skills_scope_service=skills
+            )
+            if not agent_lane:
+                monkeypatch.setattr(
+                    app.controller, "_agent_dispatch_is_eligible", lambda *_, **__: False
+                )
+            for number, draft in enumerate(
+                (f"${name} this change", f"please use ${name} here"), start=1
+            ):
+                app.controller.set_next_trace_privacy(
+                    app.session.id,
+                    capture_enabled=True,
+                    pii_redaction_enabled=pii,
+                    expected_policy_revision=app.controller.capture_policy_snapshot(
+                        app.session.id
+                    ).policy_revision,
+                )
+                result = await app.controller.submit_draft(
+                    draft, session_id=app.session.id
+                )
+                assert not app.reservation_errors
+                assert result.accepted, result.visible_copy
+                run = app.controller.run_state
+                assert run.status.value == "completed", run.visible_copy
+                assert len(app.http_payloads) == number
+                sent = app.http_payloads[-1]["messages"][-1]
+                assert sent["role"] == "user" and body in sent["content"]
+                saved = [
+                    row
+                    for row in app.store.messages_for_session(app.session.id)
+                    if row.role is ConsoleMessageRole.USER
+                ][-1]
+                assert saved.content == draft
+                (call,) = ConsoleTraceNativeReader(app.db).read_calls(
+                    saved.persisted_message_id
+                )
+                assert body in repr(call.capture.request["messages_payload"][-1])
+        finally:
+            await service.aclose()
 
 
 @pytest.mark.asyncio
@@ -1026,6 +1122,7 @@ async def test_actual_submit_refuses_opaque_edits_to_live_plugin_material(
     assert len(calls) == 1
 
 
+@managed_runtime
 @pytest.mark.asyncio
 async def test_live_service_authority_uses_protected_skills_directory():
     from Tests.Plugins.test_authority_store import MemoryMarker

@@ -491,6 +491,7 @@ def test_console_rail_preferences_serialize_to_public_dict_shape():
         "environment_open": True,
         "tasks_open": True,
         "tools_open": False,
+        "outputs_open": False,
     }
 
 
@@ -929,12 +930,14 @@ def test_console_rail_section_defaults():
     assert prefs.environment_open is True
     assert prefs.tasks_open is True
     assert prefs.tools_open is False
+    assert prefs.outputs_open is False
     assert CONSOLE_RAIL_PREFERENCE_DISCLOSURE_IDS == (
         *CONSOLE_RAIL_SECTION_IDS,
         "inspector_more",
         "environment",
         "tasks",
         "tools",
+        "outputs",
     )
 
 

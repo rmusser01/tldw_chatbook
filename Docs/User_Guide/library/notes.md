@@ -573,6 +573,10 @@ that arrives once your hands are off the field paints normally.
 A refresh of the Notes list also leaves alone a control outside the list
 that you clicked or Tabbed to: a pane grip, or **Library notes** / **Folder
 files** on the source strip, keeps focus when the list repaints beside it.
+Your newest move counts: a click, **Tab**, **/** or **F6** that comes after the
+list was told to refresh, but before it has repainted, is not undone. A key
+pressed while the list repaints acts right after that, on the control you were on;
+only **Shift+F6** acts at once.
 
 **Ctrl+S** saves the open note now, without waiting for the 2-second autosave,
 from anywhere in the note's pane: the body, Title, Keywords, the
@@ -1529,7 +1533,7 @@ in the editor.
 
 A captured note carries three keywords: `console`, `conversation:<id>` and
 `message:<id>`. They are ordinary keywords, so filtering the list on
-`conversation:<id>` finds every answer kept from one chat. Capturing is blocked
+`conversation:<id>` finds every note saved from one chat. Capturing is blocked
 while the Console chat is temporary — a temporary chat promises nothing is
 written locally, and a note is a local write.
 

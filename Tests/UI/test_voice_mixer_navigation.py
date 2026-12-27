@@ -250,6 +250,82 @@ async def test_a_rail_press_while_profiles_is_leaving_does_not_end_the_app(
 
 @pytest.mark.asyncio
 @private_profile_test
+async def test_a_cancelled_profiles_reload_finishes_under_the_mount_lock(
+    request, monkeypatch
+) -> None:
+    """TASK-48551: pressing Profiles on Profiles, then another row.
+
+    The second press cancels the first. The lock has to stay held until the new
+    library has mounted, or the second press removes it half built.
+    """
+    app = _SpeechHost({"view": "profiles"})
+    screen = app.screen_under_test
+    composing, gate = asyncio.Event(), asyncio.Event()
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(
+            pilot, lambda: len(screen.query("#stts-profile-table")) == 1
+        )
+        window = screen.stts_window
+        real_compose = STTSProfileLibrary._compose
+
+        async def held_compose(pane) -> None:
+            composing.set()
+            await gate.wait()
+            await real_compose(pane)
+
+        monkeypatch.setattr(STTSProfileLibrary, "_compose", held_compose)
+        reload = asyncio.create_task(window.request_view("profiles"))
+        try:
+            await until(composing.is_set, "Profiles never reloaded", 30)
+            reload.cancel()
+            await asyncio.wait({reload})
+            assert window._view_mount_lock.locked()
+        finally:
+            gate.set()
+        await until(lambda: not window._view_mount_lock.locked(), timeout=30)
+        assert app._exception is None
+        assert len(screen.query("#stts-profile-table")) == 1
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_exit_while_the_playground_mounts_frees_the_mount_lock(
+    request, monkeypatch, tts_service
+) -> None:
+    """TASK-48551: the wait for the playground's pickers ends if they never come."""
+    app = _SpeechHost({"view": "settings"})
+    screen = app.screen_under_test
+    composing, gate = asyncio.Event(), asyncio.Event()
+    real_compose = SpeechPlaygroundPane._compose
+
+    async def held_compose(pane) -> None:
+        composing.set()
+        await gate.wait()
+        await real_compose(pane)
+
+    monkeypatch.setattr(SpeechPlaygroundPane, "_compose", held_compose)
+
+    async with app.run_test(size=(150, 55)) as pilot:
+        await _wait_until(pilot, lambda: len(screen.query("#voice-blends")) == 1)
+        window = screen.stts_window
+        try:
+            screen.query_one("#lab-speech-row-playground", Button).press()
+            await until(composing.is_set, "the playground never composed", 30)
+            app._exit = True  # What App.exit and TldwCli._shutdown set.
+            gate.set()
+            await until(
+                lambda: not window._view_mount_lock.locked(),
+                "still waiting for pickers that cannot mount",
+                30,
+            )
+        finally:
+            gate.set()
+            app._exit = False  # Let run_test's own teardown run as usual.
+
+
+@pytest.mark.asyncio
+@private_profile_test
 async def test_playground_link_only_for_kokoro(request, tts_service) -> None:
     app = _SpeechHost({"view": "playground", "provider": "openai"})
     screen = app.screen_under_test

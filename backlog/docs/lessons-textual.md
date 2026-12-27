@@ -16,14 +16,18 @@
   - Inside `on_mount`, `is_mounted` is still `False`; gating mount-time apply on it turns mount setup into a no-op.
   - A one-shot close gated on `is_mounted` is lost if it lands between `push_screen` and mount.
   - During removal, `is_mounted` and `is_attached` stay `True` while `_pruning` is set; validate cached widget refs against pruning/recompose state, not just `is_mounted`.
+  - `is_mounted` never turns `False` again in Textual 8.2.8, not even once the widget is gone, so `if not self.is_mounted: return` after an `await` stops nothing. Backup & Restore's guard (TASK-45308) trusted it and `is_attached`, and leaving while a list was being filled still ended the app; check `_pruning`. A guard around a callback also misses a worker that the callback starts: on the same screen the credential reviews ended the app past the repaired guard until they got the same rule (TASK-49467).
   - Textual still sends `Mount` to a screen it is removing, or one caught mounting past `App._exit`, though its children were never created. Guard the lookups once, in `on_event`, for all three flags: `_pruning`, `_closing`, `App._exit` (TASK-48461).
   - In a test, await what `remove()` returns before asserting a widget is gone: checking after one `pilot.pause()` failed 3 of 3 runs at a load average of 70 (TASK-48461).
   - A guard that drops `Mount` only hides the crash if other code still counts the widget as shown. With it, quick Speech rail presses left a blank Voice Mixer: test the view the user ends up on, not just that nothing raised (TASK-48547).
+  - Dropping `Mount` also skips every flag `on_mount` sets. Dictation's "ignore start-up events" flag was one, so leaving mid-mount saved settings nobody had changed. Set such a flag in `__init__` (TASK-48551).
   - While a test holds a widget mid-mount, poll with `until` from `Tests/UI/removal_window.py`. `pilot.pause()` waits for the held widget too, and the test timed out after 300 s (TASK-48547).
   - A child of a widget whose recompose is only queued is not `_pruning` yet, and focus placed on it is lost on recompose (TASK-40293).
 - **Do not `await widget.remove()` or `remove_children()` unshielded in an exclusive worker (TASK-48547).** Cancelling the worker cancels the message pumps the removal waits on, and the app's own. Two quick Speech rail presses stopped the app with no traceback. Use `await asyncio.shield(...)`.
 - **Never name a widget method `_detach` (TASK-37960).** It silently shadows Textual's internal `_detach`.
 - **Shutdown paths must use the module logger, never `self.log`.** Once the app exits, `self.log` raises `NoActiveAppError`.
+
+- **A render that writes an `Input`, `Select` or `TextArea` can undo a change still on its way to the screen (TASK-47537, TASK-47538).** `Changed` needs several message-loop turns to bubble there; in between, a Chunking Lab render put the old value back, and "1" then "2" left "2". Number accepted changes in the widget's `post_message` and stamp the number on the message. Reading the count when the message is handled is too late: it may already include the next key, and the render then writes "1" over "12".
 
 ## Screens, Modals, Workers & Timers
 
@@ -39,6 +43,9 @@
 
 - **`refresh(recompose=True)` can orphan `app.focused` and soft-lock keyboard input (TASK-22281), and disabling/hiding a pressed button drops focus to `None` (TASK-34100.14).** Always restore focus to a live surviving control after recomposing or hiding the focused widget.
 - **Focus order is visual `(y, x)`, not DOM order (TASK-21142).** Query `screen.focus_chain` instead of guessing from `can_focus` + `display`, and note that a button clipped past a row's edge still accepts Tab (TASK-38757) while a widget in a closed pane cannot be focused (TASK-38982).
+- **To tell a user's focus move from Textual's own, watch `Screen._reset_focus` (TASK-49587).** Textual moves focus to a neighbour through it when the focused control is removed, hidden, disabled or blurred; every chosen move goes through `set_focus`. Comparing `screen.focused` before and after a repaint cannot tell the two apart: a Notes repaint either undid the user's click or took that neighbour for their choice. `BaseAppScreen.focus_place` keeps the difference.
+- **A key sent again needs the app as its sender (TASK-49587).** A key held back during a repaint was re-posted with `app.post_message(event.copy())` from a callback of the repainted canvas, reached the focused control and then vanished. A message's sender is whatever message pump was active when it was made, here that canvas, and a message does not bubble past its sender. The driver sets the app: `event.copy().set_sender(app)`.
+- **`widget.focus()` only queues the move (TASK-49587).** It posts `set_focus` with `app.call_later`, so the move is not made when the call returns. In the real app, `/` right after Enter on a folder reached `on_key` in the same millisecond the list's repaint started: the filter was gone when the queued move ran, `BaseAppScreen.set_focus` refused it, and focus went back to the folder (1 of 11 tries, with the rest of the fix already in). No test had caught it, because each sent its key well before or during the repaint.
 - **Textual focuses a clicked widget BEFORE the press bubbles.** Click-outside dismissal must not blindly restore a popup's opener; `Button.press()` never moves focus (TASK-38981).
 - **Inside a modal confirm callback, `screen.focused` still sees the modal, not the underlying screen (TASK-40318).** Restore underlying focus after dismissal.
 - **Screen's `Tab` binding is not `priority`, and terminal `Alt+<letter>` also delivers the letter to focused inputs.** `pilot.press` hides both; verify in a real terminal when touching keybindings.
@@ -63,7 +70,7 @@
   - Widening `#card > .row` to `#card .row` captures nested groups' rows.
   - Widget `DEFAULT_CSS`/`BUNDLED_CSS` cannot override app-tier rules (TASK-32250).
 - **Control-specific traps:**
-  - `Select` posts `Changed` on mount when preselected, its constructor choice is not yet its reactive value (TASK-38542), and narrowing options orphans saved values (TASK-33002). Keep control sentinels outside the saved ID domain (TASK-32776).
+  - `Select` posts `Changed` on mount when preselected, its constructor choice is not yet its reactive value (TASK-38542), and narrowing options orphans saved values (TASK-33002). `set_options` drops the open list's highlighted row, so a render that calls it every time loses the choice being made: call it only when the options change (TASK-47538). Keep control sentinels outside the saved ID domain (TASK-32776).
   - `DataTable.clear()` posts `RowHighlighted` for row 0 before rows return; never carry a row index across an `await` — capture row identity.
   - `ToggleButton` / `RadioButton` is one row tall even with `text-wrap: wrap`.
   - User-visible hotkeys live in four places (bindings, footer/hints, help/command palette, docs) — sweep all four.

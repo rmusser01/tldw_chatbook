@@ -207,7 +207,8 @@ streams the reply into the same pending response. Pressing **Retry anyway** or
 "Discarding…") until the outcome arrives. **Discard** keeps your user message
 and settles the interrupted response without replaying the request. A failed
 recovery leaves the available controls usable so you can address the reported
-problem and try again or discard. Once recovery settles, the composer clears
+problem and try again or discard. The log names the type of error and where in
+Chatbook it happened, without your text. Once recovery settles, the composer clears
 this blocker. After **Discard**, your user message offers **Resend** to ask
 again without forking, including after you reopen the conversation — see
 [Resend a broken turn](#resend-a-broken-turn).
@@ -1114,8 +1115,15 @@ return leg of Library ▸ Notes' **Use in Console**.
 1. Select the assistant reply, click **More…**, then choose **Save as…**.
 2. Choose **Note** — toast: "Saved message as Note." It appears in
    Library ▸ Notes. This route titles the note after the CONVERSATION
-   ("Console message — \<chat\> (date)") and tags it `console` only; for a
-   note that records the exact message, use **Capture as note** above.
+   ("Console message — \<chat\> (date)"); for a note titled by what the
+   reply says, use **Capture as note** above.
+
+Every note saved from Console carries the `conversation:<id>` keyword of its
+saved chat. Notes made from one message, or from the chat up to a message,
+also carry `message:<id>` once that message is saved; notes made from selected
+text or a side answer record the chat only. The Inspector's
+[Outputs](context-and-rag.md#outputs-what-this-chat-produced) section uses these
+keywords to list the notes a chat produced.
 
 ### Fork a chat from a message
 1. Select a stable User or Assistant message and press **f**, or click

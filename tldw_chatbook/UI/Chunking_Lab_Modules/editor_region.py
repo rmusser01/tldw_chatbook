@@ -8,8 +8,12 @@ from textual.containers import VerticalScroll
 from textual.message import Message
 from textual.widgets import Button, Input, Select, Static, TextArea
 
-from tldw_chatbook.UI.Chunking_Lab_Modules.sample_region import RevisionTextArea
+from tldw_chatbook.UI.Chunking_Lab_Modules.sample_region import (
+    RevisionCounter,
+    RevisionTextArea,
+)
 
+METHODS = [("Words", "words"), ("Fixed size", "fixed_size")]
 CONTROLS = {
     "lab-max-size": "chunking.config.max_size",
     "lab-overlap": "chunking.config.overlap",
@@ -19,8 +23,18 @@ CONTROLS = {
 }
 
 
+class RevisionInput(RevisionCounter, Input):
+    """An input whose accepted changes are numbered."""
+
+
+class RevisionSelect(RevisionCounter, Select):
+    """A picker whose accepted changes are numbered."""
+
+
 class EditorRegion(VerticalScroll):
     """Emit immutable field deltas; no persistence or execution in widgets."""
+
+    _method_options = METHODS
 
     BUNDLED_CSS = """
     EditorRegion { height: 1fr; min-height: 0; padding: 0 1; }
@@ -31,40 +45,41 @@ class EditorRegion(VerticalScroll):
     """
 
     class Edited(Message):
-        def __init__(self, kind: str, field: str, value: str, revision: int = 0):
+        def __init__(
+            self,
+            change: Input.Changed | Select.Changed | TextArea.Changed,
+            kind: str,
+            field: str,
+            value: str,
+        ):
             self.kind, self.field, self.value = kind, field, value
-            self.revision = revision
+            self.widget_id, self.revision = change.control.id, change.revision
             super().__init__()
 
     def compose(self) -> ComposeResult:
         yield Static("Configure B · editable recipe", markup=False)
         yield Static("Name", markup=False)
-        yield Input(id="lab-name", placeholder="Name for a reusable template")
+        yield RevisionInput(id="lab-name", placeholder="Name for a reusable template")
         yield Static("Description", markup=False)
-        yield Input(id="lab-description")
+        yield RevisionInput(id="lab-description")
         yield Static("Tags · comma separated", markup=False)
-        yield Input(id="lab-tags")
+        yield RevisionInput(id="lab-tags")
         yield Static("Method", markup=False)
-        yield Select(
-            [("Words", "words"), ("Fixed size", "fixed_size")],
-            value="words",
-            allow_blank=False,
-            id="lab-method",
-        )
+        yield RevisionSelect(METHODS, value="words", allow_blank=False, id="lab-method")
         yield Static("Maximum size · words", id="lab-size-label", markup=False)
-        yield Input(id="lab-max-size", placeholder="Effective default: 400")
+        yield RevisionInput(id="lab-max-size", placeholder="Effective default: 400")
         yield Static("Overlap · words", id="lab-overlap-label", markup=False)
-        yield Input(id="lab-overlap", placeholder="Effective default: 50")
+        yield RevisionInput(id="lab-overlap", placeholder="Effective default: 50")
         yield Static("Language", id="lab-language-label", markup=False)
-        yield Input(id="lab-language", placeholder="Effective default: en")
+        yield RevisionInput(id="lab-language", placeholder="Effective default: en")
         yield Static(
             "Preserve sentences · true / false", id="lab-preserve-label", markup=False
         )
-        yield Input(id="lab-preserve", placeholder="Effective default: false")
+        yield RevisionInput(id="lab-preserve", placeholder="Effective default: false")
         yield Static(
             "Minimum chunk size · words", id="lab-min-size-label", markup=False
         )
-        yield Input(id="lab-min-size", placeholder="Effective default: 0")
+        yield RevisionInput(id="lab-min-size", placeholder="Effective default: 0")
         yield Static(
             "Full JSON · metadata and classifier preserved; classifier is not run",
             markup=False,
@@ -79,24 +94,26 @@ class EditorRegion(VerticalScroll):
         event.stop()
         field = event.input.id or ""
         if field in CONTROLS:
-            self.post_message(self.Edited("control", CONTROLS[field], event.value))
+            self.post_message(
+                self.Edited(event, "control", CONTROLS[field], event.value)
+            )
         elif field in {"lab-name", "lab-description", "lab-tags"}:
             self.post_message(
-                self.Edited("record", field.removeprefix("lab-"), event.value)
+                self.Edited(event, "record", field.removeprefix("lab-"), event.value)
             )
 
     @on(Select.Changed, "#lab-method")
     def method_changed(self, event: Select.Changed) -> None:
         event.stop()
         if isinstance(event.value, str):
-            self.post_message(self.Edited("control", "chunking.method", event.value))
+            self.post_message(
+                self.Edited(event, "control", "chunking.method", event.value)
+            )
 
     @on(TextArea.Changed, "#lab-json")
     def json_changed(self, event: TextArea.Changed) -> None:
         event.stop()
-        self.post_message(
-            self.Edited("json", "", event.text_area.text, event.text_area.revision)
-        )
+        self.post_message(self.Edited(event, "json", "", event.text_area.text))
 
     def present(self, draft: dict, validation: str, document: dict) -> None:
         """Render a prepared draft while suppressing programmatic edit messages."""
@@ -117,10 +134,13 @@ class EditorRegion(VerticalScroll):
             # Invalid-but-parsed JSON remains authored data, not a render crash.
             method = str(chunking.get("method", "words"))
             selector = self.query_one("#lab-method", Select)
-            options = [("Words", "words"), ("Fixed size", "fixed_size")]
+            options = list(METHODS)
             if method not in {"words", "fixed_size"}:
                 options.append((f"Preserved: {method}", str(method)))
-            selector.set_options(options)
+            # Rebuilding the options drops the row highlighted in an open list.
+            if options != self._method_options:
+                selector.set_options(options)
+                self._method_options = options
             selector.value = str(method)
             config = chunking.get("config", {})
             if not isinstance(config, dict):

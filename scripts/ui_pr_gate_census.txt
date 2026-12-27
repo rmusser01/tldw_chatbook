@@ -4868,6 +4868,8 @@ Tests/UI/test_kokoro_mix_pickers.py
 # draft model. 148 tests, none private-profile, 25 s serially at load ~70.
 Tests/UI/test_voice_mixer_model.py
 Tests/UI/test_voice_mixer_pane.py
+# TASK-48551: every Speech pane survives going away mid-mount (16 tests, 21 s).
+Tests/UI/test_speech_pane_mount_exit.py
 # TASK-45821 (Kokoro voice mixer, task 8): the Speech rail row, the Voice
 # tools button and the playground's Kokoro-only "Mix a voice" link open the
 # mixer with no Back, and its Use selects the mix in a Kokoro playground.
@@ -4973,3 +4975,9 @@ Tests/UI/test_personas_dictionaries.py::TestDictionaryAttachFlow::test_attach_vi
 Tests/UI/test_destination_header_compact_floor.py
 # TASK-48530: a second window on one profile stays open and explains the Console tab.
 Tests/UI/test_console_second_window.py
+# TASK-34100.16.1.3: Review restore names Replace safety-copy credential omissions.
+Tests/UI/test_backup_restore_reviewed_credentials.py
+# TASK-47538: a Chunking Lab render keeps field input whose change is still on its way. Three private-profile nodes.
+Tests/UI/test_chunking_lab_edit_publication.py::test_render_keeps_field_input_whose_change_is_not_handled_yet
+Tests/UI/test_chunking_lab_edit_publication.py::test_render_keeps_a_method_choice_that_is_not_handled_yet
+Tests/UI/test_chunking_lab_edit_publication.py::test_restore_and_its_undo_repaint_every_configure_field
