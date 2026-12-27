@@ -158,6 +158,38 @@ async def test_importing_again_reports_what_it_kept(local_studio):
     assert (again.name, again.already_existed, again.left_alone) == ("Reading", True, 1)
 
 
+async def test_importing_again_does_not_bring_back_removed_artifacts(local_studio):
+    registry, chatbooks = local_studio.registry, local_studio.artifacts
+    prepared = PreparedWorkspaceImport(
+        "d" * 64,
+        tuple(
+            WorkspaceBundleItem(f"items/{index}-artifact.md", "artifact", name, "body")
+            for index, name in enumerate(("One", "Two", "Three"), start=1)
+        ),
+    )
+    ref = await publish_workspace_bundle(prepared, "Reading", None, registry, chatbooks)
+    deleted, unlinked, kept = await chatbooks.list_chatbooks()
+    # Library deletes the artifact and leaves its link; Studio removes both.
+    await chatbooks.delete_chatbook(deleted["id"])
+    assert registry.unlink_membership(
+        ref.workspace_id,
+        item_type="chatbook",
+        item_id=str(unlinked["id"]),
+        role="output",
+    )
+
+    for _ in range(2):
+        outcome = WorkspaceImportOutcome()
+        await publish_workspace_bundle(
+            prepared, "Reading", None, registry, chatbooks, outcome=outcome
+        )
+        assert outcome.left_alone == 2
+        rows = await chatbooks.list_chatbooks()
+        assert [row["name"] for row in rows] == ["Two", "Three"]
+        assert not registry.get_item_memberships("chatbook", str(unlinked["id"]))
+        assert registry.get_item_memberships("chatbook", str(kept["id"]))
+
+
 async def test_import_writes_artifacts_away_from_the_event_loop(
     local_studio, monkeypatch
 ):

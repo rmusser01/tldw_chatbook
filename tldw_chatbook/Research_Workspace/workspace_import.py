@@ -12,6 +12,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, BadZipFile, ZipFile
 
 from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
 from tldw_chatbook.Chatbooks.local_chatbook_service import ChatbookRevisionConflict
+from tldw_chatbook.Utils.timestamps import utc_now_iso
 from tldw_chatbook.Workspaces.registry_service import DuplicateWorkspace
 
 from .contracts import QualifiedWorkspaceRef, require_capability
@@ -168,6 +169,28 @@ def read_workspace_bundle(path: Path) -> PreparedWorkspaceImport:
     return PreparedWorkspaceImport(digest.hexdigest(), tuple(items))
 
 
+def _saved_artifacts(db, workspace_id: str) -> dict[str, str]:
+    """Map the entries that earlier imports saved and linked to their Chatbook IDs."""
+    with db.transaction() as conn:
+        rows = conn.execute(
+            """SELECT audit_id, summary FROM workspace_handoff_audit
+               WHERE workspace_id = ? AND direction = 'import'""",
+            (workspace_id,),
+        ).fetchall()
+    return {row["audit_id"]: row["summary"] for row in rows}
+
+
+def _record_artifact(db, workspace_id: str, key: str, chatbook_id: str) -> None:
+    """Remember a finished entry, since a deleted or unlinked artifact leaves no trace."""
+    with db.transaction() as conn:
+        conn.execute(
+            """INSERT OR IGNORE INTO workspace_handoff_audit
+               (audit_id, workspace_id, direction, status, summary, created_at)
+               VALUES (?, ?, 'import', 'completed', ?, ?)""",
+            (key, workspace_id, chatbook_id, utc_now_iso()),
+        )
+
+
 async def publish_workspace_bundle(
     prepared: PreparedWorkspaceImport,
     name: str,
@@ -211,6 +234,24 @@ async def publish_workspace_bundle(
             "Restore the previous import from Archived workspaces to resume it."
         )
     outcome.ref, outcome.name = ref, workspace.name
+
+    async def removed(chatbook_id: str) -> bool:
+        links = await owner_call(registry.get_item_memberships, "chatbook", chatbook_id)
+        if not any(
+            (link.workspace_id, link.role) == (workspace_id, "output") for link in links
+        ):
+            return True
+        try:
+            await chatbook_call(chatbooks.get_chatbook, chatbook_id)
+        except KeyError:
+            return True
+        return False
+
+    earlier = (
+        await owner_call(_saved_artifacts, registry.db, workspace_id)
+        if any(item.kind == "artifact" for item in prepared.items)
+        else {}
+    )
     for item in prepared.items:
         key = sha256(f"{prepared.fingerprint}/{item.filename}".encode()).hexdigest()
         try:
@@ -228,6 +269,8 @@ async def publish_workspace_bundle(
                     raise ValueError(
                         "The Local Notes owner returned a different workspace"
                     )
+            elif key in earlier and await removed(earlier[key]):
+                outcome.left_alone += 1
             else:
                 try:
                     saved = await chatbook_call(
@@ -259,6 +302,9 @@ async def publish_workspace_bundle(
                     role="output",
                     title=item.title,
                     transfer_policy="copy",
+                )
+                await owner_call(
+                    _record_artifact, registry.db, workspace_id, key, str(chatbook_id)
                 )
         except ResearchNoteConflictError:
             # An earlier import saved this note; it was edited or removed since.
