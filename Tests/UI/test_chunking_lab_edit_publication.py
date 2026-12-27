@@ -745,6 +745,7 @@ async def test_the_message_line_follows_a_late_change(request, monkeypatch):
         region = await show_configure(host, screen, pilot)
         name = region.query_one("#lab-name", Input)
         message = screen.query_one("#lab-message", Static)
+        message.update("Review the restored draft")
         with held_changes(monkeypatch, region) as held:
             name.value = "late"
             await until(lambda: held, "the change was never posted", 10)
@@ -759,7 +760,9 @@ async def test_the_message_line_follows_a_late_change(request, monkeypatch):
         dialog = await wait_for_dialog(host, pilot)
         await asyncio.wait(saving, timeout=5, return_when=asyncio.FIRST_COMPLETED)
         assert [type(shown) for shown in host.screen_stack].count(LabDialog) == 1
-        assert str(message.content) == ""
+        assert str(message.content) == "Review the restored draft"
+        await screen._menu_action("clear")
+        assert "Clear local recovery?" in str(message.content)
         dialog.dismiss(None)
         await asyncio.wait_for(asyncio.gather(*saving), 10)
 
@@ -777,6 +780,7 @@ async def test_the_message_line_follows_a_late_change(request, monkeypatch):
         await host.pop_screen()
 
         monkeypatch.setattr(module, "EDIT_WAIT_TURNS", 5)
+        monkeypatch.setattr(module, "REFUSAL_READ_SECONDS", 1000)
         with held_changes(monkeypatch, region) as held:
             name.value = "later"
             await until(lambda: held, "the change was never posted", 10)
@@ -786,6 +790,28 @@ async def test_the_message_line_follows_a_late_change(request, monkeypatch):
         assert "has reached the draft now" in str(message.content)
         # There is nothing left to warn about, so leaving works at once.
         assert await screen.confirm_navigation()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_keys_do_nothing_while_the_fields_are_locked_or_hidden(request):
+    """A locked field loses the focus; once hidden, it must not get it back."""
+    async with mounted_lab() as (host, screen, pilot):
+        editor = await type_initial_sample(screen, pilot)
+        await settle_lab(host, screen, pilot)
+        assert screen.focused is editor
+        screen._leaving = True
+        await screen._refresh_session()
+        await until(lambda: screen.focused is None, "the lock kept the focus", 10)
+        assert not screen.check_action("lab_save", ())
+        screen.action_focus_next_workbench_pane()
+        await settle_lab(host, screen, pilot)
+        assert not editor.parent.display
+        screen._leaving = False
+        await screen._refresh_session()
+        await pilot.press("z")
+        assert (screen.focused, editor.text) == (None, "x")
+        assert screen.check_action("lab_save", ())
 
 
 @pytest.mark.asyncio

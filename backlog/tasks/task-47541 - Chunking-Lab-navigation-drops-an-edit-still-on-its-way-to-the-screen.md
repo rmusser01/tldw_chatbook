@@ -54,10 +54,10 @@ Run, Pin, Save, the Files / Recovery actions and leaving now wait until the Lab 
 - **A leave that was queued during the wait** (a second Escape or F-key) runs right after the refusal, before anyone could read it. A leave within a second of a refusal is therefore refused too.
 - **An edit that arrives while the Lab is being left is applied.** `queue_edit` dropped it although it was recorded as handled, so after a refused leave the field and the draft disagreed and the next render wiped the field.
 - **A refused leave unlocks the fields.** A render during the leave disables them, and until now they stayed disabled until the next render.
-- **After a refused leave the field has the keyboard again**, without its text selected. Locking the fields took the focus away, so the next letters ran the shortcuts `r`, `p` and `s`.
-- **The message line follows the change.** After 0.3 s it says that the Lab waits. Once the change has arrived, the next render takes the notice or the refusal back, and leaving works at once.
+- **After a refused leave the field has the keyboard again**, without its text selected. Locking the fields took the focus away, so the next letters ran the shortcuts `r`, `p` and `s`. These now do nothing while the fields are locked. A field that was hidden meanwhile does not get the keyboard back.
+- **The message line follows the change.** After 0.3 s it says that the Lab waits. Once the change has arrived, the next render brings back the message that the notice replaced, or takes the refusal back, and leaving works at once.
 - **Export recovery goes on without a stuck change** and names it. When saving fails too, a second leave cannot work, so this is the way out.
-- **Only one Lab dialog opens at a time.** Pressing Save twice during the wait opened two. The reason of a failed save now also goes to the message line, so an open dialog cannot hide it.
+- **Only one Lab dialog opens at a time.** Pressing Save twice during the wait opened two. If the second one was a different one, the message line says that it did not open. The reason of a failed save now also goes to the message line, so an open dialog cannot hide it.
 - `_settle_edits()` is the former drain loop. It is for places that must not wait for a change or fail over one: the step after an action's own edit, Cancel, Retry and unmounting.
 
 Measured in the running app on 2026-12-26, this branch against its base f8b53c2101 (PR 4475), in scratch profiles. The last character was sent together with the click or key:

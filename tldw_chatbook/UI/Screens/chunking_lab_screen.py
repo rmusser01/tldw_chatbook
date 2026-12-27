@@ -278,6 +278,7 @@ class ChunkingLabScreen(BaseAppScreen):
         self._late_changes = {}
         self._late_told = float("-inf")
         self._late_refusal = ""
+        self._before_notice = ""
         self._locked_focus = None
         self._rendered_session = None
         self._results_cache = {}
@@ -537,9 +538,10 @@ class ChunkingLabScreen(BaseAppScreen):
         """The draft has every change now: take back what said otherwise."""
         shown = str(self.query_one("#lab-message", Static).content)
         if shown == EDIT_NOTICE:
-            self._message("")
-        elif shown and shown == self._late_refusal:
-            self._message("Your last change has reached the draft now. Try again.")
+            shown = self._before_notice
+            self._message(shown)
+        if shown and shown == self._late_refusal:
+            self._message("Your last change has reached the draft now.")
         self._late_refusal = ""
         self._late_changes, self._late_told = {}, float("-inf")
 
@@ -558,6 +560,9 @@ class ChunkingLabScreen(BaseAppScreen):
             if self._unhandled_changes().items() <= (told or {}).items():
                 return await self._settle_edits()
             if turn == EDIT_NOTICE_TURNS:
+                shown = str(self.query_one("#lab-message", Static).content)
+                if shown != EDIT_NOTICE:
+                    self._before_notice = shown
                 self._message(EDIT_NOTICE)
         raise TimeoutError(
             self._refuse(
@@ -718,7 +723,8 @@ class ChunkingLabScreen(BaseAppScreen):
         self.query_one(SampleRegion).disabled = locked
         self.query_one(EditorRegion).disabled = locked
         if not locked and self._locked_focus is not None:
-            if self.focused is None:
+            # Not to a field that was hidden meanwhile: keys would change it unseen.
+            if self.focused is None and self._locked_focus in self.focus_chain:
                 # As from_app_focus: a plain focus() would select the whole text,
                 # and the next key would replace it.
                 self.set_focus(
@@ -808,7 +814,11 @@ class ChunkingLabScreen(BaseAppScreen):
         if (
             action.startswith("lab_")
             and action != "lab_back"
-            and isinstance(self.focused, (Input, TextArea, Select))
+            and (
+                isinstance(self.focused, (Input, TextArea, Select))
+                # A locked field has lost the focus, but the user may be typing on.
+                or self._locked_focus is not None
+            )
         ):
             return False
         return super().check_action(action, parameters)
@@ -991,8 +1001,14 @@ class ChunkingLabScreen(BaseAppScreen):
         await self._settle_edits()
 
     async def _dialog(self, dialog: LabDialog) -> dict | None:
-        if isinstance(self.app.screen, LabDialog):
-            return None  # The button was pressed again while the Lab waited.
+        opened = self.app.screen
+        if isinstance(opened, LabDialog):
+            # Another button, or the same one again, was pressed while the Lab waited.
+            if opened.title_text != dialog.title_text:
+                self._message(
+                    f"Another dialog was open, so this one was not: {dialog.title_text}"
+                )
+            return None
         future = asyncio.get_running_loop().create_future()
         await self.app.push_screen(
             dialog,
@@ -1073,7 +1089,6 @@ class ChunkingLabScreen(BaseAppScreen):
                 captured=(body, expected, candidate_id, captured_session),
             )
         except Exception as exc:  # noqa: BLE001 - catalog failure must retain the authored draft.
-            self._message(str(exc))  # Seen even if another dialog is in the way.
             await self._dialog(
                 LabDialog(
                     "Template was not saved",
@@ -1081,6 +1096,7 @@ class ChunkingLabScreen(BaseAppScreen):
                     accept="Keep editing",
                 )
             )
+            self._message(str(exc))  # Another dialog may have kept that one away.
 
     async def save_candidate(
         self,

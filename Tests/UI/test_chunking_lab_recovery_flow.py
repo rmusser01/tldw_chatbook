@@ -11,6 +11,7 @@ from unittest.mock import patch
 import pytest
 
 from Tests.UI.app_factory import _build_test_app
+from Tests.UI.removal_window import until
 from tldw_chatbook.UI.Navigation.screen_registry import resolve_screen_route
 
 # TASK-47511: building the full app reads config, which fails closed under the
@@ -47,13 +48,14 @@ async def test_manually_mounted_lab_owns_deferred_initial_screen(lab_app):
 async def wait_for_dialog(app, pilot):
     from tldw_chatbook.UI.Chunking_Lab_Modules.dialogs import LabDialog
 
-    for _ in range(100):
+    await until(
         # The dialog is the current screen before its buttons exist.
-        if isinstance(app.screen, LabDialog) and app.screen.query("#dialog-accept"):
-            await pilot.pause()
-            return app.screen
-        await asyncio.sleep(0.01)
-    raise AssertionError("Expected recovery inspection dialog")
+        lambda: isinstance(app.screen, LabDialog) and app.screen.query("Button"),
+        "Expected a Lab dialog",
+        10,
+    )
+    await pilot.pause()
+    return app.screen
 
 
 @pytest.mark.asyncio
