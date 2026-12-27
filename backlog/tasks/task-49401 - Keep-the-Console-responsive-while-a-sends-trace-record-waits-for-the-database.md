@@ -47,7 +47,7 @@ A send's trace record, and the closing of a queued or agent-started turn whose r
 - The user message's own trajectory record is written in the background once the turn's end has been published, because it can wait for the lock ten times over. A backup waits for it, and a quit gives it the usual grace; a writer still waiting then keeps the process alive until the lock clears or the exit watchdog ends it. It is also written when the turn could not be closed, so a reply retried from the recovery card is recorded in its own turn. The one exception is a quit already under way when the database refuses to close the turn: then it is skipped.
 
 **How turns end** (`Tests/Chat/test_console_trace_write_off_loop.py`)
-- Every combination of Stop, cancel, close and quit during either write closes the turn exactly once, except one: quitting while a queued turn's record is being written leaves it open, and the reopened chat offers it for recovery.
+- Every combination of Stop, cancel, close and quit during either write closes the turn exactly once, except one: quitting while a queued turn's record is being written leaves it open if that record is then saved, and the reopened chat offers it for recovery.
 - Stop during the closing write saves the reply as failed, not stopped, because the turn had already failed.
 - A turn still being written is never offered for recovery, also when its chat is opened again or Regenerate or Edit & resend is tried.
 - Releasing the owner early, or forgetting a cancelled caller, makes these tests fail.
@@ -70,7 +70,7 @@ A send's trace record, and the closing of a queued or agent-started turn whose r
 
 **Fifth review** (Opus) of the first answer to that, which dropped the live state on the path of a cancelled send: one important and three minor findings.
 - Important: that path had not handed the queue on, so a stopped queued turn that could not be shown in the chat kept its queue claimed, and the chat refused every send even after Discard. Such turns now end through `close_turn_failed_before_publication` instead, which already did this, as before this task.
-- A stopped turn kept its one-time reasoning prefill reserved, so no later message used it. It is now given back. The base has the same fault for a send stopped while it is saved.
+- A stopped queued message kept its one-time reasoning prefill reserved, so no later message used it. It is now given back. The base has the same fault for a queued message stopped while it is saved.
 - A sent message stopped while its store was replaced kept its live state. That had no test, and has one now.
 
 **Not fixed here, same on the base:** Stop on an agent start between its save and its owner's registration leaves the turn open with no recovery offered, and the chat refuses the next send until the app restarts.

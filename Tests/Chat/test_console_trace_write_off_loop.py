@@ -512,7 +512,8 @@ async def test_a_stopped_turn_that_cannot_be_shown_does_not_lock_its_chat(
 
 
 @pytest.mark.parametrize(
-    ("origin", "trace_fails"), [("manual", False), ("manual", True), ("queued", True)]
+    ("origin", "trace_fails"),
+    [("manual", False), ("manual", True), ("queued", False), ("queued", True)],
 )
 async def test_a_stopped_turn_gives_back_the_prefill_it_never_sent(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, origin: str, trace_fails: bool

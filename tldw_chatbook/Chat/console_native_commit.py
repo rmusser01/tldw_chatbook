@@ -789,8 +789,8 @@ async def close_turn_failed_before_publication(
 
     TASK-49401: the closing write runs off the event loop. ``owner`` stays
     registered until it ends, so Stop, close, quit and a cancelled caller wait
-    for this one outcome and none of them settles the turn a second time. One that
-    came before this call decides how the turn ends: as stopped, not failed.
+    for this one outcome and none of them settles the turn a second time. A Stop,
+    close or quit that came before this call ends the turn as stopped, not failed.
 
     Args:
         controller: The controller that accepted the turn.
