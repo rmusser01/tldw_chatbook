@@ -70,6 +70,14 @@ Verified 2026-12-19 on fix/task-47846-budgetcopy (base origin/dev 64e6b4b137), s
   cause in `test_console_context_budget_copy.py`; the seam naming the model
   limit and not blaming the window for a count failure in
   `test_console_agent_context_overflow_copy.py`.
+**PR #4319 review fixes (2026-12-26):** `RunOutcome.console_context_overflow`
+held the `ContextBudgetExceeded` itself, whose traceback pinned the request
+payload's frames; it now holds a frozen `ContextOverflowFacts` (cause, used,
+available, window_tokens), which `_word_context_overflow` reads. Type hints on
+`AgentService._request_budget_refusal` and `_word_context_overflow`. The
+`agent_service.py` pin is set to its measure (7,805; the 7,806 row was not
+exact). Test: the run's outcome carries the record, not an exception
+(`test_console_agent_context_overflow_copy.py`).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

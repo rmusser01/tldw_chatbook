@@ -23,6 +23,7 @@ On a local OpenAI-compatible server (llama.cpp) a reasoning model spent the defa
 - [x] #2 Such a reply is not retried as an empty turn
 - [x] #3 Ordinary empty replies keep the existing empty-turn handling (existing tests stay green)
 - [x] #4 Regression tests cover streaming and non-streaming length-exhausted replies
+- [x] #5 A tool call cut off by Max tokens partway through its arguments stops the run with copy naming the tool and Max tokens, on every route, instead of running with empty arguments
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -96,6 +97,21 @@ A local OpenAI-compatible reply that stops on finish_reason `length` with no con
   reply hit Max tokens and to raise it (`test_hosted_provider_engine_policy.py`).
   The local paths keep the reasoning copy: that is this task's case, and a
   local server's model capability is unknown.
+**PR #4319 review fixes (2026-12-26):** a length stop counted any tool call
+as a reply, so a stream cut off inside, say, `fs_write`'s arguments ran the
+call with `{}` on the generic route and read "Native local tool response is
+invalid." on the direct one. `_ToolCallAccumulator.calls()`, which every
+route reads, now raises `ChatToolCallCutOffError` (a subclass of
+`ChatReplyBudgetExhaustedError`: 400, not retried, not re-sent unstreamed)
+when the stream stopped on length and a call's arguments are not JSON:
+"Stopped at Max tokens while writing fs_write. Raise Max tokens (Chat
+settings ▸ Model and generation, Ctrl+O), then send again." A name that is
+not a plain tool name reads "a tool call". AC#5 added for it. Tests: the
+generic route (`test_console_provider_gateway.py`) and the direct native
+route over `httpx.MockTransport` (`test_local_reasoning_prefill.py`), each
+with complete arguments as the negative control. The generic route's own
+transport is `requests`, so its test uses the gateway's `chat_api_call_fn`
+seam, like the route's other tests.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

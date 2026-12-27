@@ -80,6 +80,17 @@ sentence on every route (`safe_provider_error_copy` keeps it), and one
 stream's calls share `MAX_TOOL_CALL_STREAM_BYTES` (16 MB). Tests: the generic
 route (413, not transient, exact copy, one call), the agent run (one
 generation, exact copy) and the stream total.
+**PR #4319 review fixes (2026-12-26):** `ProviderToolCallProgress.argument_bytes`
+was the stream's total beside the last call's name; it is now that call's own
+size, and `stream_bytes` (every call) reaches the bridge as
+`AgentLiveUsageEvent.tool_stream_bytes`, so the live output estimate still
+counts every argument byte. `ThinkingCapture.observe` treats a progress item
+as activity (the direct-reply consumer raised `TypeError` on it). The
+too-large copy says "far larger than any real tool call" (no tool enforces
+8 MB). User Guide: only the reply line shows the elapsed time; the "Run:"
+chip has no clock, so it reads `Writing fs_write… · 4.8 MB`. Tests: per-call
+size and stream total (gateway accumulator, bridge fold, adapter events), the
+capture ignoring progress, and the reworded copy pins.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

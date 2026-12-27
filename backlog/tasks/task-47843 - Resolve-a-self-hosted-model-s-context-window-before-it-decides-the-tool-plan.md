@@ -75,6 +75,21 @@ one last resolved does not warm; an opened chat warms only when that
 target's window is stale; `needs_refresh` is False while a probe is in
 flight. Test: `test_the_warm_coalesces_and_skips_a_fresh_or_unchanged_target`
 (11 resolves per chat before, 1 after).
+**PR #4319 review fixes (2026-12-26):** Critical: a kept window expired
+three TTLs after the last successful probe even when no re-probe had failed.
+Probes are rare (a send past the 60 s freshness, a chat opened or switched, a
+settings write), so after a five-minute run the next send, and a sub-agent
+spawn re-resolving mid-run, planned on the unverified fallback again (AC#1).
+The stale clock now starts at the first re-probe that failed or found no
+window and a report clears it; the window drops 3 TTLs after that probe.
+Tests: 10x TTL idle keeps the window in the cache and at `resolve_for_send`
+(the plan stays direct); the stale test counts from the first unconfirmed
+probe and shows a report clearing it. The warm keeps only window keys
+(credential digest, never the raw key) for the 64 chats warmed last
+(`test_the_warm_keeps_no_raw_key_and_a_bounded_memory`), and calls two public
+gateway methods (`context_window_warm_inputs`, `track_context_window_task`)
+instead of four privates. User Guide: the stale sentence, and only llama.cpp
+accepts a blank Model.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary
