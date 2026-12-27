@@ -186,30 +186,21 @@ class ResearchWorkspaceCopy:
             if candidate.source.workspace != source:
                 raise ValueError("The selected item belongs to another workspace")
             identity = (candidate.source.kind, candidate.source.owner_id)
-            for earlier in (unfinished.get(identity), verified.get(identity)):
+            removed = None
+            for earlier in (unfinished.get(identity), *verified.get(identity, ())):
                 if earlier is None or candidate.source.kind not in available:
                     continue
-                target = earlier.destination
                 finished = earlier.stage is CopyItemStage.VERIFIED
-                if candidate.source.kind is CopyItemKind.ARTIFACT:
-                    target = await self.artifacts.current_local_destination(
-                        target, require_link=finished
-                    )
-                elif candidate.source.kind is CopyItemKind.NOTE:
-                    note = await self.local.get_note(destination, target.owner_id)
-                    version = (
-                        note.version
-                        if note
-                        and (note.ref, note.note_id) == (destination, target.owner_id)
-                        else None
-                    )
-                    target = replace(target, version=version, snapshot_hash="")
+                target = await owner.current_local_destination(
+                    earlier.destination, require_link=finished
+                )
+                if target.version is None:
+                    if finished:
+                        removed = removed or target
+                    continue
                 # Copy itself finishes or remakes an item that an earlier transfer
                 # left behind. Only one the user has edited since needs a choice.
-                if finished or target.version not in {
-                    None,
-                    earlier.destination.version,
-                }:
+                if finished or target.version != earlier.destination.version:
                     candidate = replace(candidate, destination=target)
                     break
             if source.data_source is WorkspaceDataSource.LOCAL:
@@ -259,6 +250,18 @@ class ResearchWorkspaceCopy:
                         estimated_bytes=size,
                         title=getattr(body, "title", "") or candidate.title,
                     )
+            if (
+                removed is not None
+                and candidate.destination is None
+                and candidate.source.has_revision
+            ):
+                # Nothing is left to choose about. Naming the removed copy keeps this
+                # Copy apart from the finished transfer that made it.
+                candidate = replace(
+                    candidate,
+                    destination=removed,
+                    conflict=CopyConflictChoice.COPY_AS_NEW,
+                )
             projected.append(candidate)
         self.server.copy_client(server_ref)
         return ResearchCopyPreflightBuilder().build(

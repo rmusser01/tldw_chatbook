@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from uuid import UUID
 
 from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
@@ -20,7 +21,11 @@ from .contracts import QualifiedWorkspaceRef, WorkspaceDataSource
 from .copy_models import CopyItemKind, CopyOwnerRef, ResearchCopyItem
 from .copy_receipts import CopyReceiptFailure
 from .copy_service import CopyOwnerActionError, CopySourceSnapshot
-from .quick_notes import ResearchNoteSaveRequest, ResearchQuickNote
+from .quick_notes import (
+    ResearchNoteConflictError,
+    ResearchNoteSaveRequest,
+    ResearchQuickNote,
+)
 from .studio_models import COPYABLE_STUDIO_TEXT_KINDS
 from .studio_provenance import server_copy_artifact_id
 
@@ -100,14 +105,23 @@ class LocalCopyNoteOwner:
             or item.treatment != "copy_content"
         ):
             raise CopyOwnerActionError(CopyReceiptFailure.OWNER_UNAVAILABLE)
-        note = await self.local_port.save_note(
-            workspace,
-            ResearchNoteSaveRequest(
-                title=source.body.title,
-                content=source.body.content,
-                operation_id=f"research-note-{UUID(bytes=bytes.fromhex(item_key)[:16], version=4).hex}",
-            ),
-        )
+        while True:
+            try:
+                note = await self.local_port.save_note(
+                    workspace,
+                    ResearchNoteSaveRequest(
+                        title=source.body.title,
+                        content=source.body.content,
+                        operation_id=f"research-note-{UUID(bytes=bytes.fromhex(item_key)[:16], version=4).hex}",
+                    ),
+                )
+                break
+            except ResearchNoteConflictError as exc:
+                if await self.local_port.get_note(workspace, exc.note_id) is not None:
+                    raise
+                # The user removed the note this key saved, and Notes never reuses an
+                # ID. Move on to the key that follows from it, the same on every retry.
+                item_key = sha256(f"{item_key}/{exc.note_id}".encode()).hexdigest()
         if (
             note.ref != workspace
             or note.title != (source.body.title.strip() or "Untitled Note")
@@ -134,6 +148,16 @@ class LocalCopyNoteOwner:
                 ),
             )
         return replace(saved, version=note.version)
+
+    async def current_local_destination(
+        self, target: CopyOwnerRef, *, require_link: bool = True
+    ) -> CopyOwnerRef:
+        """Refresh a saved note's version, or clear it when the note is gone."""
+        note = await self.local_port.get_note(target.workspace, target.owner_id)
+        found = note and (note.ref, note.note_id) == (target.workspace, target.owner_id)
+        return replace(
+            target, version=note.version if found else None, snapshot_hash=""
+        )
 
     async def replace_destination(self, item, source, item_key):
         raise CopyOwnerActionError(CopyReceiptFailure.OWNER_UNAVAILABLE)
@@ -382,6 +406,8 @@ class TextArtifactCopyOwner:
         ):
             return None
         await self._require_local_target(saved.workspace)
+        # Written even when the text already matches: Studio lists a copied artifact
+        # only while it carries the key of a transfer that finished it.
         return await self._overwrite(saved, row, source.body, item_key)
 
     async def replace_destination(
@@ -446,7 +472,7 @@ class TextArtifactCopyOwner:
     async def current_local_destination(
         self, target: CopyOwnerRef, *, require_link: bool = True
     ) -> CopyOwnerRef:
-        """Refresh a previously copied destination through its canonical owner."""
+        """Refresh a saved artifact's version, or clear it when the artifact is gone."""
         if target.workspace.data_source is not WorkspaceDataSource.LOCAL:
             raise ValueError("Choose a Local artifact destination")
         row = await self._read(target, require_link=require_link)

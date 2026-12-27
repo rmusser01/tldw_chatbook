@@ -83,6 +83,11 @@ class CopyItemReceipt:
     retryable: bool
     rolled_back: bool
 
+    @property
+    def stuck(self) -> bool:
+        """Whether it failed in a way that only a new confirmation may retry."""
+        return self.failure is not CopyReceiptFailure.NONE and not self.retryable
+
 
 @dataclass(frozen=True, slots=True)
 class ResearchCopyReceipt:
@@ -352,10 +357,10 @@ class ResearchCopyReceiptStore:
     def earlier_items(
         self, source: QualifiedWorkspaceRef, destination: QualifiedWorkspaceRef
     ) -> tuple[
-        dict[tuple[CopyItemKind, str], CopyItemReceipt],
+        dict[tuple[CopyItemKind, str], list[CopyItemReceipt]],
         dict[tuple[CopyItemKind, str], CopyItemReceipt],
     ]:
-        """Find the last verified and the last unfinished copy of each item.
+        """Find every verified copy, newest first, and the last unfinished one.
 
         An unfinished copy was saved at the destination but never verified. It no
         longer counts once another transfer verified it, or saved its own copy after
@@ -391,7 +396,7 @@ class ResearchCopyReceiptStore:
                 settled.add((kind, item.destination.owner_id))
             if receipt.stage is CopyItemStage.VERIFIED:
                 settled.add((kind, receipt.destination.owner_id))
-                verified.setdefault(item.canonical_identity, receipt)
+                verified.setdefault(item.canonical_identity, []).append(receipt)
             else:
                 left.append(receipt)
         for receipt in left:
@@ -551,7 +556,14 @@ class ResearchCopyReceiptStore:
         failure: CopyReceiptFailure = CopyReceiptFailure.NONE,
         retryable: bool = False,
         rolled_back: bool = False,
+        settle: bool = False,
     ) -> ResearchCopyReceipt:
+        """Record the next acknowledged stage of one item.
+
+        ``settle`` records what was found at the destination instead: ``VERIFIED``
+        with the copy another transfer delivered, or ``PLANNED`` once the copy saved
+        earlier is gone. A verified item stays final.
+        """
         stage, failure = CopyItemStage(stage), CopyReceiptFailure(failure)
         if type(retryable) is not bool or type(rolled_back) is not bool:
             raise TypeError("Copy retry and rollback must be explicit")
@@ -575,13 +587,28 @@ class ResearchCopyReceiptStore:
                 raise ValueError(
                     "The confirmed owner must match the exact destination item"
                 )
-            owner = destination or item.destination
-            if item.destination is not None and owner != item.destination:
+            owner = destination if settle else destination or item.destination
+            if (
+                not settle
+                and item.destination is not None
+                and owner != item.destination
+            ):
                 raise CopyReceiptConflict(
                     "The destination owner changed after its first acknowledgement"
                 )
             before, after = _STAGE_ORDER[item.stage], _STAGE_ORDER[stage]
-            if not (before <= after <= before + 1) or (failure and before != after):
+            if settle:
+                valid = (
+                    item.stage is not CopyItemStage.VERIFIED
+                    and stage in {CopyItemStage.PLANNED, CopyItemStage.VERIFIED}
+                    and not failure
+                    and not rolled_back
+                )
+            else:
+                valid = before <= after <= before + 1 and not (
+                    failure and before != after
+                )
+            if not valid:
                 raise CopyReceiptConflict(
                     "Record the next stage after acknowledging its owner action"
                 )

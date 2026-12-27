@@ -160,11 +160,12 @@ async def test_a_locked_database_while_linking_leaves_the_item_resumable(copies)
     assert len(await copies.saved()) == 2
 
 
-async def _keep_first_and_confirm(copies):
+async def _keep_first_and_confirm(copies, *, second_was_removed=False):
     preview = await copies.workspace.preflight_copy(SERVER, LOCAL)
     first, second = preview.items
     assert first.reason is CopyReason.CHOOSE_CONFLICT
-    assert second.actionable and second.destination is None
+    assert second.actionable
+    assert (second.destination is not None) is second_was_removed
     manifest = await copies.workspace.preflight_copy(
         SERVER,
         LOCAL,
@@ -174,7 +175,11 @@ async def _keep_first_and_confirm(copies):
                 destination=first.destination,
                 conflict=CopyConflictChoice.KEEP_DESTINATION,
             ),
-            ResearchCopyCandidate(second.source),
+            ResearchCopyCandidate(
+                second.source,
+                destination=second.destination,
+                conflict=second.conflict,
+            ),
         ),
     )
     return await copies.confirm(manifest)
@@ -455,3 +460,221 @@ async def test_receipts_keep_the_titles_the_user_reviewed(copies):
     await copies.confirm(manifest)
     [stored] = await copies.workspace.list_history(LOCAL)
     assert stored.manifest.title_of(stored.items[0].item) == "Report 41"
+
+
+async def _stop_after_the_first(copies):
+    """Confirm a Copy and stop it once its first item is verified."""
+    manifest = await copies.workspace.preflight_copy(SERVER, LOCAL)
+    stop = asyncio.Event()
+
+    def observe(receipt):
+        if any(row.stage is CopyItemStage.VERIFIED for row in receipt.items):
+            stop.set()
+
+    stopped = await copies.service.execute_copy(
+        manifest,
+        ResearchCopyConfirmation(manifest.manifest_hash, True),
+        cancel_event=stop,
+        on_progress=observe,
+    )
+    assert [row.stage for row in stopped.items] == [
+        CopyItemStage.VERIFIED,
+        CopyItemStage.PLANNED,
+    ]
+    return stopped
+
+
+@pytest.mark.parametrize("since", ["nothing", "copy edited", "source edited"])
+async def test_resuming_an_older_copy_accepts_what_a_newer_one_delivered(copies, since):
+    copies.server.add("41", "42")
+    stopped = await _stop_after_the_first(copies)
+    newer = await _keep_first_and_confirm(copies)
+    delivered = newer.items[1].destination.owner_id
+    if since == "copy edited":
+        record = await copies.books.get_chatbook(delivered)
+        await copies.books.update_chatbook(
+            delivered, metadata={**record["metadata"], "content": "My edit"}
+        )
+    elif since == "source edited":
+        copies.server.records["42"].update(content="Newer body", version=2)
+    before = await copies.saved()
+
+    done = await copies.service.resume_copy(
+        stopped.manifest.transfer_id, workspace=LOCAL
+    )
+
+    assert done.status is ResearchCopyStatus.COMPLETED
+    assert done.items[1].destination.owner_id == delivered
+    assert await copies.saved() == before and len(before) == 2
+    assert len((await copies.studio.list_outputs(LOCAL)).items) == 2
+
+
+async def test_a_copy_the_user_removed_is_made_again_once_without_asking(copies):
+    copies.server.add("41", "42")
+    first = await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
+    for row in first.items:
+        await copies.books.delete_chatbook(row.destination.owner_id)
+
+    preview = await copies.workspace.preflight_copy(SERVER, LOCAL)
+    assert all(item.actionable for item in preview.items)
+    assert preview.transfer_id != first.manifest.transfer_id
+    stopped = await _stop_after_the_first(copies)
+    newer = await _keep_first_and_confirm(copies, second_was_removed=True)
+    done = await copies.service.resume_copy(
+        stopped.manifest.transfer_id, workspace=LOCAL
+    )
+
+    assert newer.status is done.status is ResearchCopyStatus.COMPLETED
+    assert sorted((await copies.saved()).values()) == [
+        ("Report 41", "Body 41"),
+        ("Report 42", "Body 42"),
+    ]
+
+
+async def test_an_older_copy_that_is_still_there_is_offered_as_the_conflict(copies):
+    copies.server.add("41")
+    first = await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
+    preview = await copies.workspace.preflight_copy(SERVER, LOCAL)
+    second = await copies.confirm(
+        await copies.workspace.preflight_copy(
+            SERVER,
+            LOCAL,
+            (
+                ResearchCopyCandidate(
+                    preview.items[0].source,
+                    destination=preview.items[0].destination,
+                    conflict=CopyConflictChoice.COPY_AS_NEW,
+                ),
+            ),
+        )
+    )
+    await copies.books.delete_chatbook(second.items[0].destination.owner_id)
+
+    preview = await copies.workspace.preflight_copy(SERVER, LOCAL)
+
+    assert preview.items[0].reason is CopyReason.CHOOSE_CONFLICT
+    assert preview.items[0].destination == first.items[0].destination
+
+
+async def test_a_failed_copy_works_again_after_its_leftover_is_deleted(copies):
+    copies.server.add("42")
+    copies.fail_link(RuntimeError("not a passing problem"))
+    failed = await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
+    assert failed.status is ResearchCopyStatus.FAILED_TERMINAL
+    await copies.books.delete_chatbook(failed.items[0].destination.owner_id)
+
+    done = await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
+
+    assert done.manifest.transfer_id == failed.manifest.transfer_id
+    assert done.status is ResearchCopyStatus.COMPLETED
+    assert list((await copies.saved()).values()) == [("Report 42", "Body 42")]
+
+
+@pytest.mark.parametrize("retryable", [False, True])
+@pytest.mark.parametrize("source_edited", [False, True])
+async def test_the_old_receipt_completes_after_a_newer_copy_took_its_item_over(
+    copies, source_edited, retryable
+):
+    copies.server.add("41", "42")
+    copies.fail_link(TimeoutError() if retryable else RuntimeError("for good"))
+    partial = await copies.confirm(await copies.workspace.preflight_copy(SERVER, LOCAL))
+    left = partial.items[1].destination
+    assert partial.items[1].retryable is retryable
+    if source_edited:
+        copies.server.records["42"].update(content="Newer body", version=2)
+    newer = await _keep_first_and_confirm(copies)
+    assert newer.items[1].destination.owner_id == left.owner_id
+
+    done = await copies.service.resume_copy(
+        partial.manifest.transfer_id, workspace=LOCAL
+    )
+
+    assert done.status is ResearchCopyStatus.COMPLETED
+    assert done.items[1].destination == newer.items[1].destination
+    assert len(await copies.saved()) == 2
+    assert len((await copies.studio.list_outputs(LOCAL)).items) == 2
+
+
+@pytest.fixture
+def note_copies(local_notes, monkeypatch):
+    """Copy Server notes into real Local Notes."""
+    local, registry = local_notes
+    registry.create_workspace(workspace_id=LOCAL.workspace_id, name="Destination")
+    rows = {
+        key: ResearchQuickNote(SERVER, key, f"Note {key}", f"Body {key}", 1)
+        for key in ("1", "2")
+    }
+
+    async def get_note(_ref, note_id):
+        return rows[note_id]
+
+    async def candidates(ref):
+        return tuple(
+            ResearchCopyCandidate(CopyOwnerRef(ref, "note", row.note_id, row.version))
+            for row in rows.values()
+        )
+
+    workspace = ResearchWorkspaceCopy(
+        local,
+        SimpleNamespace(copy_client=lambda _ref: object(), get_note=get_note),
+        registry,
+        None,
+    )
+    monkeypatch.setattr(workspace, "candidates", candidates)
+
+    async def confirm(manifest):
+        return await workspace.service.execute_copy(
+            manifest, ResearchCopyConfirmation(manifest.manifest_hash, True)
+        )
+
+    async def saved():
+        page = await local.list_notes(LOCAL, ResearchNotePageRequest())
+        return sorted((row.title, row.content) for row in page.items)
+
+    return SimpleNamespace(
+        workspace=workspace,
+        service=workspace.service,
+        local=local,
+        rows=rows,
+        confirm=confirm,
+        saved=saved,
+    )
+
+
+async def test_resuming_an_older_copy_accepts_a_note_a_newer_one_delivered(note_copies):
+    stopped = await _stop_after_the_first(note_copies)
+    await _keep_first_and_confirm(note_copies)
+
+    done = await note_copies.service.resume_copy(
+        stopped.manifest.transfer_id, workspace=LOCAL
+    )
+
+    assert done.status is ResearchCopyStatus.COMPLETED
+    assert await note_copies.saved() == [("Note 1", "Body 1"), ("Note 2", "Body 2")]
+
+
+async def test_a_failed_copy_works_again_after_its_leftover_note_is_deleted(
+    note_copies, monkeypatch
+):
+    del note_copies.rows["2"]
+    preflight, notes = note_copies.workspace.preflight_copy, note_copies.workspace.notes
+
+    async def stop(*_args):
+        raise RuntimeError("not a passing problem")
+
+    # The second time round, the note that took the first one's place goes as well.
+    for _ in range(2):
+        with monkeypatch.context() as patch:
+            patch.setattr(notes, "associate_destination", stop)
+            failed = await note_copies.confirm(await preflight(SERVER, LOCAL))
+        assert failed.status is ResearchCopyStatus.FAILED_TERMINAL
+        left = failed.items[0].destination
+        await note_copies.local.delete_note(
+            LOCAL, left.owner_id, expected_version=left.version
+        )
+
+    done = await note_copies.confirm(await preflight(SERVER, LOCAL))
+
+    assert done.manifest.transfer_id == failed.manifest.transfer_id
+    assert done.status is ResearchCopyStatus.COMPLETED
+    assert await note_copies.saved() == [("Note 1", "Body 1")]

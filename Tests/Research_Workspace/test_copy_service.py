@@ -70,6 +70,11 @@ class ItemOwner:
         self.calls.append("verify")
         return destination in self.saved.values()
 
+    async def current_local_destination(self, target, *, require_link=True):
+        return (
+            target if target in self.saved.values() else replace(target, version=None)
+        )
+
 
 def scoped_copy_manifest(source=SERVER, destination=LOCAL):
     items = tuple(

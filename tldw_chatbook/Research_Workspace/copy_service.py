@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Protocol
@@ -80,6 +80,12 @@ class CopyItemAdapter(Protocol):
         item_key: str,
     ) -> CopyOwnerRef | None:
         """Take over what an earlier transfer saved, or return None if it is gone."""
+        ...
+
+    async def current_local_destination(
+        self, target: CopyOwnerRef, *, require_link: bool = True
+    ) -> CopyOwnerRef:
+        """Return the Local copy at its current version, or at None if it is gone."""
         ...
 
     async def reference_destination(
@@ -288,7 +294,7 @@ class ResearchCopyService:
                     **_checkpoint(receipt),
                 )
             # A Server destination is always a new workspace, so nothing is there yet.
-            _, unfinished = (
+            verified, unfinished = (
                 await self._off_loop(
                     self.receipts.earlier_items, manifest.source, manifest.destination
                 )
@@ -303,9 +309,7 @@ class ResearchCopyService:
                 if not item.item.actionable:
                     all_acknowledged &= item.item.treatment is CopyTreatment.OMIT
                     continue
-                if item.rolled_back or (
-                    item.failure is not CopyReceiptFailure.NONE and not item.retryable
-                ):
+                if item.rolled_back:
                     all_acknowledged = False
                     continue
                 receipt = await self._off_loop(
@@ -317,6 +321,7 @@ class ResearchCopyService:
                     receipt,
                     item,
                     migrations,
+                    verified.get(item.item.canonical_identity, ()),
                     unfinished.get(item.item.canonical_identity),
                 )
                 all_acknowledged &= acknowledged
@@ -386,6 +391,7 @@ class ResearchCopyService:
         destination: CopyOwnerRef | None = None,
         failure: CopyReceiptFailure = CopyReceiptFailure.NONE,
         retryable: bool = False,
+        settle: bool = False,
     ) -> tuple[ResearchCopyReceipt, CopyItemReceipt]:
         saved = await self._off_loop(
             self.receipts.record_item_stage,
@@ -395,10 +401,53 @@ class ResearchCopyService:
             destination=destination,
             failure=failure,
             retryable=retryable,
+            settle=settle,
             **_checkpoint(receipt),
         )
         updated = next(row for row in saved.items if row.item_key == item.item_key)
         return saved, updated
+
+    async def _settle(
+        self,
+        receipt: ResearchCopyReceipt,
+        item: CopyItemReceipt,
+        owner: CopyItemAdapter,
+        delivered: Sequence[CopyItemReceipt],
+    ) -> tuple[ResearchCopyReceipt, CopyItemReceipt]:
+        """Match an open Local item to what the destination holds by now.
+
+        Another transfer may have finished the copy saved here, or delivered its own
+        copy of an item that had none when the user reviewed it. Either way the item
+        is done. A saved copy that is gone sends the item back to the start.
+        """
+        saved, reviewed = item.destination, item.item.destination
+        found = next(
+            (
+                row.destination
+                for row in delivered
+                if saved is not None
+                and row.destination.owner_id == saved.owner_id
+                and (row.destination.version or 0) >= (saved.version or 0)
+            ),
+            None,
+        )
+        if found is None and (reviewed is None or not reviewed.has_revision):
+            for row in delivered:
+                current = await owner.current_local_destination(row.destination)
+                if current.has_revision:
+                    found = current
+                    break
+        if found is not None:
+            return await self._record(
+                receipt, item, CopyItemStage.VERIFIED, destination=found, settle=True
+            )
+        if saved is not None and not item.stuck:
+            current = await owner.current_local_destination(saved, require_link=False)
+            if not current.has_revision:
+                return await self._record(
+                    receipt, item, CopyItemStage.PLANNED, settle=True
+                )
+        return receipt, item
 
     async def _create(
         self,
@@ -434,12 +483,17 @@ class ResearchCopyService:
         receipt: ResearchCopyReceipt,
         item: CopyItemReceipt,
         migrations: ServerMigrationReceiptService | None,
+        delivered: Sequence[CopyItemReceipt] = (),
         unfinished: CopyItemReceipt | None = None,
     ) -> tuple[ResearchCopyReceipt, bool]:
         # A verified item is done. The user may have edited or deleted it since, so
         # checking it again would block the rest; a Server still needs its receipt.
         if item.stage is CopyItemStage.VERIFIED and migrations is None:
             return receipt, True
+        # Trying again cannot help it, but another transfer may have delivered it.
+        stuck = item.stuck
+        if stuck and migrations is not None:
+            return receipt, False
         manifest = receipt.manifest
         failure = CopyReceiptFailure.OWNER_UNAVAILABLE
         try:
@@ -447,6 +501,10 @@ class ResearchCopyService:
             owner = self.owner_for(item.item, manifest.destination)
             if owner is None:
                 raise CopyOwnerActionError(failure)
+            if migrations is None:
+                receipt, item = await self._settle(receipt, item, owner, delivered)
+                if item.stage is CopyItemStage.VERIFIED or stuck:
+                    return receipt, item.stage is CopyItemStage.VERIFIED
             if item.stage is CopyItemStage.PLANNED:
                 destination = await self._create(manifest, item, owner, unfinished)
                 self.assert_current(manifest)
@@ -500,7 +558,7 @@ class ResearchCopyService:
             if isinstance(exc, (ChatbookRevisionConflict, ResearchNoteConflictError)):
                 # The item this Copy saved earlier was edited or deleted since.
                 failure = CopyReceiptFailure.DESTINATION_CHANGED
-        if (
+        if not stuck and (
             item.stage is not CopyItemStage.VERIFIED
             or failure is CopyReceiptFailure.SERVER_MIGRATION_FAILED
         ):
