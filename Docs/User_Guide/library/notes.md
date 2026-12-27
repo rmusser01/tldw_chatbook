@@ -1207,7 +1207,9 @@ repeat**, **Uncertain match**, **Unsupported**, **Skipped**, **Empty**,
 the group can create notes, **Create all on this page** — both act on exactly
 the rows that page's heading counts, so a later page keeps its own choices.
 **Unchanged repeat** has nothing to create, so its header carries **Skip all
-on this page** alone.
+on this page** alone. After a choice, focus stays on the control you used, or
+goes to the rows if that control is gone, so a second **Enter** does not start
+the import.
 
 Importing the same folder twice recognises every source you already
 imported, whichever kind it is: a `.md` file, and equally a `notes.csv`, a
@@ -1232,7 +1234,8 @@ page break through the middle of it. When there is more than one page,
 three lines close the page under its last group — **Previous page**, "Page 1
 of 4", **Next page** — and the button at either end says which end you are at
 ("Previous page unavailable — this is the first page", "Next page unavailable
-— this is the last page") rather than merely greying out; a group that
+— this is the last page") rather than merely greying out. Focus is on the rows
+then, so one more **Enter** does not start the import. A group that
 continues on another page says so in its header ("New (25 of 73 on this
 page)"). A single-page review has no pager at all.
 A `.git` folder is never walked, whatever the source and whatever the Obsidian
@@ -1284,7 +1287,8 @@ running (use **Cancel import** to stop it): it returns to the Notes list, as
 **‹ Notes** does, and the footer reads `esc back to notes`, as it does
 before the import starts. While the
 selection is still being checked, Escape cancels the check instead (`esc
-cancel`) and keeps you on the import with your selection. Progress counts *planned
+cancel`) and keeps you on the import with your selection. **Enter** does the
+same: focus is on **Cancel check** meanwhile. Progress counts *planned
 changes* — one per note a source creates, one per source otherwise — so a
 two-note CSV is two of them; the line says so ("67 of 67 planned changes
 complete").
