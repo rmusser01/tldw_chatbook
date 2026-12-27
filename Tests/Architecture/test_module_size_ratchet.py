@@ -971,7 +971,11 @@ _BUDGETS: dict[str, int] = {
     # exact measurement).
     # 2026-12-24, rebased onto dev a594361877 (the #4366 batch): dev's file
     # measures 17,243 (row 17,256); with B3's +534 it measures 17,777 (exact).
-    "tldw_chatbook/UI/Screens/personas_screen.py": 17777,
+    # 2026-12-27, rebased onto dev e78891a8fa (#4493 adds 8: dev measures
+    # 17,251). Owner decision that day: move code out, do not raise this row.
+    # BlockedChip moves to Widgets/Persona_Widgets/roleplay_blocked_chip.py:
+    # 17,785 -> 17,765 (exact).
+    "tldw_chatbook/UI/Screens/personas_screen.py": 17765,
     # Roleplay frame B1: recipient ceiling for the moved header code (spec 5.4).
     # Roleplay frame B1 (TASK-33910.2), owner decision 2026-10-04 ("expand the
     # limits"), applied 2026-10-09: the final-review fix that puts a name and a

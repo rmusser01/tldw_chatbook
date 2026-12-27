@@ -66,7 +66,6 @@ from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.css.query import QueryError
 from textual.events import Click, DescendantBlur, DescendantFocus, Key, MouseDown
-from textual.message import Message
 from textual.timer import Timer
 from textual.widget import Widget
 from textual.worker import Worker, WorkerCancelled, WorkerFailed
@@ -393,6 +392,7 @@ from ...Widgets.Persona_Widgets.personas_state import (
     MODE_LABELS,
     PersonasWorkbenchState,
 )
+from ...Widgets.Persona_Widgets.roleplay_blocked_chip import BlockedChip
 from ..Persona_Modules import roleplay_frame_state as frame_state
 from ..Workbench.workbench_widgets import FittedText
 from ...Widgets.workbench_focus import (
@@ -657,26 +657,6 @@ def _focus_role(widget: Widget) -> str:
     if isinstance(widget, (OptionList, ListView, DataTable)):
         return "list"
     return "other"
-
-
-class _BlockedChip(FittedText):
-    """The header's blocked chip (frame slice B3, R11): a Tab stop whose
-    Enter opens Settings for the chat provider, as a click does.
-
-    It is in ``LEAVES_SCREEN_IDS`` (spec I2): no F6 target names it, and
-    arrival falls back to the active kind's chip before Tab's region walk
-    could start on it (``PersonasScreen.arrival_focus_target``). On dev (B1's
-    interim) it was click-only.
-    """
-
-    can_focus = True
-    BINDINGS = [Binding("enter", "open_settings", "Open Settings", show=False)]
-
-    class Activated(Message):
-        """Enter on the focused chip."""
-
-    def action_open_settings(self) -> None:
-        self.post_message(self.Activated())
 
 
 class PersonasScreen(BaseAppScreen):
@@ -1236,7 +1216,7 @@ class PersonasScreen(BaseAppScreen):
                         fit=frame_state.fit_header_item, id="personas-header-item"
                     ),
                     FittedText(hide_when_empty=True, id="personas-header-unsaved"),
-                    _BlockedChip(hide_when_empty=True, id="personas-header-blocked"),
+                    BlockedChip(hide_when_empty=True, id="personas-header-blocked"),
                     id="personas-header-tail",
                 ),
                 id="personas-header",
@@ -7913,9 +7893,9 @@ class PersonasScreen(BaseAppScreen):
         self.preview.open_provider_settings()
 
     @on(Click, "#personas-header-blocked")
-    @on(_BlockedChip.Activated)
+    @on(BlockedChip.Activated)
     def _open_chat_provider_settings(
-        self, event: Click | _BlockedChip.Activated
+        self, event: Click | BlockedChip.Activated
     ) -> None:
         """The blocked chip (a click, or Enter on it) opens Settings for the
         provider a chat would use."""

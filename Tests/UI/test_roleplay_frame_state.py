@@ -35,6 +35,7 @@ B1_PRODUCTION_MODULES = (
     "tldw_chatbook/UI/Persona_Modules/roleplay_frame_state.py",
     "tldw_chatbook/UI/Persona_Modules/roleplay_list_window_state.py",
     "tldw_chatbook/Widgets/Persona_Widgets/roleplay_item_list.py",
+    "tldw_chatbook/Widgets/Persona_Widgets/roleplay_blocked_chip.py",
     "tldw_chatbook/UI/Persona_Modules/personas_preview_controller.py",
     "tldw_chatbook/UI/Persona_Modules/roleplay_draft_guard.py",
     "tldw_chatbook/UI/Screens/personas_screen.py",
