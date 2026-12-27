@@ -70,7 +70,9 @@ def _manifest_bytes(journal, expected, budget, custody, *, parse=True):
             raise ValueError("verified_manifest_changed")
     if not parse:
         return None
-    budget.json(raw)
+    # The decoded tree is dropped; the document has its own price.
+    with budget.reusing("decoded-json"):
+        budget.json(raw)
     budget.reserve(16384 + 32 * len(raw))
     return _manifest(raw, ArchiveLimits(), True)
 
@@ -288,9 +290,13 @@ def _direct_restoration(
             for target in terminal.targets:
                 owner = next(row for row in owners if row.owner_id == target.owner_id)
                 budget.container(12)
-                with _open_completion_read(
-                    Path(target.witnesses[-1].path)
-                ) as connection:
+                # Each database is closed before the next one is opened.
+                with (
+                    budget.reusing("restored-schema"),
+                    _open_completion_read(
+                        Path(target.witnesses[-1].path)
+                    ) as connection,
+                ):
                     connection.execute("BEGIN")
                     restrictions = _restrict_connection(connection, cancel)
                     issues, version = _check(

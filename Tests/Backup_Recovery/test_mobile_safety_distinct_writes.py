@@ -81,10 +81,10 @@ def test_local_distinct_write_mechanics(tmp_path, monkeypatch, mode):
             if actual is budget and state["after_source"]:
                 state["containers"] += 1
                 index = state["containers"]
-                if index == 3 and count == 0:
+                if index == 5 and count == 0:
                     state["set_priced"] = True
-                if (mode == "set_limit" and index == 2) or (
-                    mode == "lookup_limit" and index == 3
+                if (mode == "set_limit" and index == 4) or (
+                    mode == "lookup_limit" and index == 5
                 ):
                     native_reserve(actual, actual._remaining)
                     state["injected"] = True
@@ -107,7 +107,7 @@ def test_local_distinct_write_mechanics(tmp_path, monkeypatch, mode):
             if (
                 mode == "resolve_limit"
                 and actual is budget
-                and paths == (case.root, first)
+                and paths == (first,)
                 and not state["injected"]
             ):
                 native_reserve(actual, actual._remaining)

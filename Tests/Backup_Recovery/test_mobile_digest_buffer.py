@@ -139,8 +139,8 @@ def test_local_digest_faults_defaults_and_physical_retirement(
     native_init = storage._CaptureFileDescriptors.__init__
     native_reserve = _TraceReadBudget.reserve
 
-    def retain_custody(self, scope):
-        native_init(self, scope)
+    def retain_custody(self, scope, **options):
+        native_init(self, scope, **options)
         custodies.append(self)
 
     width = min(65536, max(1, len(payload) + 1))

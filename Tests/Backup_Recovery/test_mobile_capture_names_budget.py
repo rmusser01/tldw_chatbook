@@ -480,7 +480,8 @@ def test_absence_scope_prices_registered_rows_like_an_ordinary_capture(tmp_path)
     rows = sum((str(p).count("/") + 2) * (256 + 16 * len(str(p))) for p in sources)
     ordinary = spent(8, False) - spent(1, False)
     absence = spent(8, True) - spent(1, True)
-    assert ordinary > 7 * rows
+    # TASK-48534: a further captured path is not charged that walk again.
+    assert ordinary < 7 * rows
     assert absence - ordinary < 7 * rows
 
 

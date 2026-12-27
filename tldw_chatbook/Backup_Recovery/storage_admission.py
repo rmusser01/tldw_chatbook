@@ -4116,8 +4116,7 @@ def _consume_recovery_file(
             import hashlib
 
             hasher = hashlib.sha256() if digest else None
-            total = 0
-            digest_buffer = None
+            total, digest_buffer = 0, None
             while True:
                 if cancel is not None and cancel.is_set():
                     raise InterruptedError("cancelled")
@@ -4148,7 +4147,8 @@ def _consume_recovery_file(
                             digest_buffer = scope._digest_buffer
                         else:
                             width = min(65536, max(1, info.st_size + 1))
-                            read_budget.reserve(width + 1024)
+                            with read_budget.reusing("digest-buffer"):
+                                read_budget.reserve(width + 1024)
                             digest_buffer = memoryview(bytearray(width))
                     view = digest_buffer[: min(size, len(digest_buffer))]
                     length = os.readv(fd, [view])

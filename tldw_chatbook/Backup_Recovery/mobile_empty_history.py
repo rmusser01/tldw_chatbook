@@ -2,7 +2,7 @@
 
 from contextlib import contextmanager
 
-from .mobile_preview_budget import path_cost
+from .mobile_preview_budget import parents_cost, path_cost
 
 _OWNER = "agents.history"
 
@@ -57,7 +57,9 @@ def _native_default_history_root(
         or config.path is None
     ):
         raise ValueError("mobile_canonical_history_binding_changed")
-    budget.reserve(4096 + path_cost(config.path, copies=16 + len(config.path.parts)))
+    budget.reserve(
+        4096 + path_cost(config.path, copies=16) + parents_cost(config.path)
+    )
     budget.container(len(proof.prepared.selector_review))
     selected = str(config.path)
     if selected not in (proof.prepared.source_selector, proof.prepared.target_selector):
@@ -306,7 +308,7 @@ def _empty_history_observation(item, record, budget, custody, cancel):
     ):
         raise ValueError("mobile_canonical_history_custody_required")
     _check(cancel)
-    budget.reserve(8192 + path_cost(item.path, copies=16 + len(item.path.parts)))
+    budget.reserve(8192 + path_cost(item.path, copies=16) + parents_cost(item.path))
     ancestors = []
 
     def observe_ancestor(fd):
@@ -468,7 +470,9 @@ def _publication_history_observation(item, plan, context, session, budget, cance
     custody = _CaptureFileDescriptors(None)
     session._scopes.append(custody)
     try:
-        budget.reserve(16384 + path_cost(item.path, copies=24 + len(item.path.parts)))
+        budget.reserve(
+            16384 + path_cost(item.path, copies=24) + parents_cost(item.path)
+        )
         if (
             item.owner != _OWNER
             or item.status != "included_directory"
@@ -518,7 +522,9 @@ def _publication_history_observation(item, plan, context, session, budget, cance
             for bound in roots:
                 if bound not in session._roots:
                     continue
-                budget.reserve(8192 + path_cost(bound, copies=16 + len(bound.parts)))
+                budget.reserve(
+                    8192 + path_cost(bound, copies=16) + parents_cost(bound)
+                )
                 if (
                     not os.path.lexists(bound)
                     or (bound.resolve(strict=True), True)
