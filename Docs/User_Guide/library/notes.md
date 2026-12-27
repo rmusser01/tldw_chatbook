@@ -578,10 +578,12 @@ list was told to refresh, but before it has repainted, is not undone. (A click
 into the list can be missed in the moment it repaints; click again then.) Keys
 pressed while the list repaints act right after that, one after the other,
 starting on the control you were on; only **Ctrl+Q** acts at once. If that
-control is gone by then, **Enter** does nothing: pressing it twice on a note
-opens the note and adds no line to it. If one of these keys starts something,
-such as **n** for a new note, the ones after it are dropped, and a click on
-another control drops all that have not acted yet.
+control is gone by then, **Enter** does nothing. What you type at the list
+while a note opens does not end up in the note: **Enter** twice opens it and
+adds no line to it. A letter such as **n** can be lost then, while **Escape**
+and **Ctrl+N** still act. If one of these keys starts something, such as **n**
+for a new note, the ones after it are dropped, and a click on another control
+drops those that still wait.
 
 **Ctrl+S** saves the open note now, without waiting for the 2-second autosave,
 from anywhere in the note's pane: the body, Title, Keywords, the

@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-25 20:30'
-updated_date: '2026-12-26 20:00'
+updated_date: '2026-12-26 17:20'
 labels:
   - library
   - notes
@@ -37,10 +37,10 @@ It happens in normal use. With nothing slowed down, Tab from the Notes list's Ne
 - [x] #6 A test with real keys and clicks covers #1 to #3 and #5 and is red on the code before the fix
 - [x] #7 Leaving Create or Add from files while the Notes list is still loading ends on the first note row, or on New if the rows come too late. It ends on a rail button or in the filter only if the user clicked or tabbed there, or pressed a key after leaving. A test pins it and is red on the code before the fix
 - [x] #8 A reload of the Notes list that changes nothing on the open Add from files page leaves that page, its buttons and its focus alone. A test pins it and is red on the code before the fix
-- [x] #9 A key that waited does not do what nobody asked for: pressing Enter twice on a note opens it and adds no line, `/` and text typed while it opens are not typed into it, a second Enter on Delete does not press Undo, and a second r, or an Enter after x, does not restore a note of the Trash. A test with real keys pins it
+- [x] #9 A key that waited does not do what nobody asked for: nothing typed at the list while a note opens (Enter, `n`, `/` and text) ends up in that note, a second Enter on Delete does not press Undo, and a second r, or an Enter after x, does not restore a note of the Trash. A key also does nothing to a control that got focus after it was pressed. Escape still goes back, and other rows of the Trash can still be restored. Tests with real keys pin it
 - [x] #10 Letters typed into the filter during a repaint end up in it, at the cursor and in order. A test pins it and is red on the code before the fix
 - [x] #11 After an error in a handler that the app survives, the next key in the Library acts. A test pins it
-- [x] #12 A click drops a key that was handed out but has not acted, and what is typed after the click does not wait for it. A test pins it
+- [x] #12 A click drops a key that was handed out but has not acted, unless it was pressed in a text field, and what is typed after the click does not wait for it. A test pins it
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -64,10 +64,10 @@ Real keys and clicks are affected, so this fixes the product. The failing test w
 **What changed**
 - `BaseAppScreen.focus_place` is the control focus was last put on. Textual's own moves away from a removed, hidden or disabled control leave it alone, and so does clearing focus. A move that is refused because its target is being removed counts while focus is parked: `widget.focus()` only queues the move, so a key pressed right before a repaint would be lost.
 - `follow_notes_focus` (`library_canvas_sync.py`): the restore goes to that control or to its replacement, found by role, or by id if it has none, and scrolls it into view. It compares controls by name, not by widget: several requests can share one repaint, and the restore of the newer one is not a move.
-- `WaitingKeys` (same file): a key waits while a repaint is about to remove the focused control, or has. The app asks before it hands a key out (`DetachedFocusGuard` calls the screen's `holds_key`), and `on_key` asks again. Then the keys act in the order they were typed, each once the one before it has taken effect: `focus()` only queues the move, so `/` and a letter sent together both went to the old control. For the same reason a key typed outside a text field in Notes makes the next one wait even without a repaint. What is dropped: on a click, all keys that have not acted, also one that has been handed out; all waiting keys when a dialog opens; Enter, Space, `/` with the text behind it, r and x if focus is not where they were aimed; and what follows a key that starts something. To wait means to be called back from a widget's queue, or when that queue ends: an error in a handler ends it, and the callback would never come.
+- `WaitingKeys` (same file): a key waits while a repaint is about to remove the focused control, or has. The app asks before it hands a key out (`DetachedFocusGuard` calls the screen's `holds_key`), and `on_key` asks again. Then the keys act in the order they were typed, each once the one before it has taken effect: `focus()` only queues the move, so `/` and a letter sent together both went to the old control. For the same reason a key typed outside a text field in Notes makes the next one wait even without a repaint. What is dropped: on a click, the keys that wait and the one they wait for; all waiting keys when a dialog opens; if focus is not where they were aimed when they were pressed, Enter, Space, r and x, and in a text box everything the box would use itself, so not Escape or Ctrl+N; and what follows a key that starts something. To wait means to be called back from a widget's queue, or when that queue ends: an error in a handler ends it, and the callback would never come.
 - A text box that a repaint has rebuilt keeps its cursor (`BaseAppScreen.set_focus`). Focus used to select all of its text, and the next letter replaced it. The filter's unsubmitted text is read when the box is rebuilt, not when the repaint is asked for: the old box still takes letters in between.
 - The "Load more" button's own restore gives way to a newer move.
-- Restore in the Trash does nothing while Delete forever prepares its question or asks it: an Enter typed right after x was meant for that question.
+- Restore in the Trash does nothing on the row that Delete forever prepares its question for, or while it asks: an Enter typed right after x was meant for that question.
 - Leaving Add from files while the list reloads (#7, #8). The reload rebuilt that page as well, which took focus off its button, and leaving it from there ended on a rail button. An Escape pressed at once used to be early enough; now that keys wait for the repaint, it was not. The page is no longer rebuilt for an equal snapshot, as the import page since TASK-46511. And the list entry (`_arm_library_list_entry_focus`) clears whatever control such an exit finds focused, unless a click or Tab chose it; before, it cleared only a pane grip.
 
 **Evidence**, dev `03ada2ae09` against this branch before the review:
@@ -104,21 +104,33 @@ The review of those fixes compared this branch with its commit `1ccd1fcaa9`:
 | Real app, an error planted in the New button's handler, then Tab, Down, / and letters | nothing acts any more | all act |
 | Real app, Enter on a note, then / and three letters | 5 of 5 typed into the note | 0 of 12 |
 
+The next review compared this branch with its commit `52abc0a6a2`:
+
+| Check | `52abc0a6a2` | Fix |
+|---|---|---|
+| `test_a_key_on_its_way_when_a_click_or_a_repaint_comes`: Enter on New or in the filter, then the app moves focus to a note row | opens that note | does nothing |
+| `test_enter_twice_during_a_notes_repaint_does_one_thing`: Restore on another row while Delete forever prepares its question | refused | restores |
+| Test app, `n` up to 0.45 s after Enter on a note | 8 of 8 typed into the note | 0 of 8 |
+| Test app, text typed after a click that the repaint lost | 4 of 6 typed into the note | 0 of 12 |
+| Test app, `/` and three letters 60 to 150 ms after Enter on a note | 1 of 48 typed into the note | 0 of 48 |
+
+In the real app, 0 to 300 ms after Enter on a note: Escape went back to the list in 5 of 5 and Ctrl+N made a new note in 6 of 6, as on dev; `n` made a new note in 3 of 6, 6 of 6 on dev, and otherwise did nothing.
+
 **Behaviour that changed besides**
 - A control without a focus role, such as Export, keeps focus when nobody moves it. The filter used to get it. That is also the second case of TASK-34000.89.
 - `test_a_capture_in_a_prune_keeps_the_pruned_control_only_on_textuals_landing` had pinned the defect: the replay undid the user's own move to the "Library notes" switch. It now expects that move to stay.
 
 **Known limits, as on dev**
-- A click on a control inside Notes can still be lost while the list repaints, for example to the guard against a Textual crash (TASK-14903). Text typed within a moment of such a click goes to the control that gets focus back: after Enter on a note, into that note. On dev that text went nowhere.
+- A click on a control inside Notes can still be lost while the list repaints, for example to the guard against a Textual crash (TASK-14903), and text typed right after it with it.
 - A click into the rail's search box shortly before a repaint can end on the Notes rail row (TASK-34000.89, first case).
 - What an action asks its own repaint to focus (`then=`) still comes last.
 - Two pairs of controls share a focus role, so a repaint puts focus on the first of each: Restore and Delete of a Trash row (Delete takes focus only with a server profile), the Info region and the Info button.
-- In a text field, keys are handed out as they come. Pressed together with Tab or Escape, the ones after it still go to the field, as everywhere in the app.
+- In a text field, keys are handed out as they come. Pressed together with Tab or Escape, the ones after it still go to the field, as everywhere in the app, and a click does not take back a Tab, Escape or F6 pressed there.
 - A paste does not wait.
 - When the Add from files page itself changes, focus still goes to a pane grip: after Enter on Keep a folder synced, for example. What a sync of that page queues for after its repaint only runs when the page is left.
 - A click up to about 60 ms after leaving Create or Add from files loses to the landing on the first note row.
 
-New with this change, and accepted: there is no limit on how long keys wait. If a repaint stalls, they act when it ends. Of the keys typed during one repaint, those after a key that starts something (`n`, or Enter on a button) are dropped. A key pressed after leaving Add from files, before the note rows are there, more often finds nothing focused; focus is then in the filter once they are. With a slow server, Delete forever needs a moment to prepare its question, and Restore says nothing in that time.
+New with this change, and accepted: there is no limit on how long keys wait. If a repaint stalls, they act when it ends. Of the keys typed during one repaint, those after a key that starts something (`n`, or Enter on a button) are dropped. A key pressed after leaving Add from files, before the note rows are there, more often finds nothing focused; focus is then in the filter once they are. A letter that is a command of the list, such as `n`, is lost if the note that was opened just before gets focus first; on dev it still made a new note. While Delete forever prepares its question, which can take long with a slow server, Restore on the same row does nothing and does not say so.
 
 **Files.** `UI/Navigation/base_app_screen.py`, `Utils/text_selection_crash_guard.py`, `Widgets/Library/library_canvas_sync.py`, `UI/Library_Modules/canvas_sync.py`, `UI/Library_Modules/library_notes_controller.py`, `UI/Screens/library_screen.py`, `Widgets/Library/library_notes_canvas.py`, `Widgets/Library/library_notes_add_from_files_canvas.py`; tests in `Tests/UI/test_library_notes_move_never_false_conflicts.py`, `Tests/UI/test_library_notes_focus_capture_and_export_outcomes.py`, `Tests/UI/test_library_shell.py`, `Tests/Widgets/Library/test_library_notes_add_from_files_canvas.py` and `Tests/Architecture/test_base_app_screen_recompose_focus_seam.py`; the User Guide's Notes page, `Docs/Architecture/library-shell.md` and two lessons files.
 
@@ -127,4 +139,6 @@ New with this change, and accepted: there is no limit on how long keys wait. If 
 A review of the whole branch on 2026-12-26 found that keys which waited could do harm (#9), that letters replaced the filter's text (#10), that waiting keys were sent all at once, that `/` and F6 from the rail were lost, that the mounted tests did not cover any of this, and a wrong sentence in the guide. All six are fixed. The first fix held keys only in the screen's `on_key`: every mounted test passed, but in the real app the filter still came out wrong in 9 of 9 tries, because the keys had already been handed to the neighbour. That is why the app asks now.
 
 The review of those fixes found seven more things, and all are dealt with. After an error in a handler that the app survives, the keyboard was dead on every Library page (#11). A click did not end the wait for the key before it (#12). Enter was lost if a repaint started while it was on its way. `/` and text, typed while a note opened, went into the note. Enter right after x restored the note if the plan for the question took a while, on dev too. The guide promised more than was true. The seventh is the lost click among the limits above. The mounted tests had missed them because their queues never lost a callback, no click came while a key was on its way, and x was tested without the plan step that the real app takes.
+
+The review of those seven fixes found four things, two of them caused by the fixes. A key was aimed at whatever had focus when it came up, not when it was pressed, so an Enter pressed on New could open a note and r could restore another row. What was typed at the list could still end up in the note that was opening: `n`, or text after a click that the repaint lost. Restore was refused on every row while Delete forever prepared its question, not only on that one. And the guide and AC #12 promised more of a click than is true. The proposed fix for the second one dropped every waiting key; Escape and Ctrl+N were then lost in 15 of 16 tries where dev obeys them, so only what a text box would use itself is dropped.
 <!-- SECTION:NOTES:END -->
