@@ -89,12 +89,13 @@ from ...Widgets.confirmation_dialog import (
 )
 from ...Third_Party.textual_fspicker import FileSave
 from ...Utils.path_validation import validate_path_simple
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 
 
 ResearchPaneName = Literal["sources", "chat", "studio"]
 
 
-class ResearchWorkspaceScreen(BaseAppScreen):
+class ResearchWorkspaceScreen(PruneSafeMountMixin, BaseAppScreen):
     """Sources, Grounded Chat, and Studio shell with in-place responsive layout."""
 
     CSS_PATH = None

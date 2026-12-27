@@ -10,6 +10,8 @@ from textual.containers import Vertical
 from textual.message import Message
 from textual.widgets import Button
 
+from ...Utils.prune_safe_select import PruneSafeMountMixin
+
 
 ResearchSidePane = Literal["sources", "studio"]
 
@@ -25,7 +27,7 @@ _HANDLE_COPY = {
 }
 
 
-class ResearchPaneHandle(Vertical):
+class ResearchPaneHandle(PruneSafeMountMixin, Vertical):
     """Mount both handle states once and expose one at a time."""
 
     class Toggled(Message):

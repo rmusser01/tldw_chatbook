@@ -47,6 +47,7 @@ from ...Research_Workspace.overlay_store import (
     ResearchChatPreferences,
     ResearchPresentationOverlay,
 )
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from ...Widgets.confirmation_dialog import ConfirmationDialog, await_quit_prompt
 from .chat_message import ResearchChatMessage, ResearchChatMessageEditor
 from .citation_detail import ResearchCitationDetail
@@ -68,7 +69,7 @@ class _DraftConflictError(OverlayConflictError):
     """Another window saved a different draft since this one was read."""
 
 
-class ResearchChatRegion(Vertical):
+class ResearchChatRegion(PruneSafeMountMixin, Vertical):
     """Publish conversation results only to their still-current workspace."""
 
     can_focus = True

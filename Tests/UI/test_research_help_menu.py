@@ -95,7 +95,7 @@ async def test_help_opens_console_in_the_selected_local_workspace(tmp_path, monk
                 "Console opened the selected Workspace",
             )
             if action == "agent-task":
-                await _until(pilot, lambda: bool(created), "Console created an agent task", timeout=8)
+                await _until(pilot, lambda: bool(created), "Console created an agent task")
                 assert created == ["study"]
 
 
@@ -135,7 +135,7 @@ async def test_retry_opens_the_workspace_when_another_window_had_console(
             app.screen.query_one("#console-unavailable-retry", Button).press()
             await _until(pilot, lambda: isinstance(app.screen, ChatScreen), "Console destination")
             if action == "agent-task":
-                await _until(pilot, lambda: bool(created), "A chat in the asked workspace", timeout=8)
+                await _until(pilot, lambda: bool(created), "A chat in the asked workspace")
                 assert created == ["study"]
             else:
                 await _until(

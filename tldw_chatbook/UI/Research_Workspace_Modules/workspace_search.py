@@ -17,13 +17,14 @@ from ...Research_Workspace.workspace_search import (
     WorkspaceSearchHit,
     search_workspace,
 )
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
 
 SEARCH_RESULT_PAGE_SIZE = 12
 
 
-class ResearchWorkspaceSearch(Vertical):
+class ResearchWorkspaceSearch(PruneSafeMountMixin, Vertical):
     class ResultChosen(Message):
         def __init__(self, hit: WorkspaceSearchHit, context_revision: int) -> None:
             super().__init__()

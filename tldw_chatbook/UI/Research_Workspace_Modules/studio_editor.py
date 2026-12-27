@@ -32,6 +32,7 @@ from ...Research_Workspace.studio_files import (
     save_copy,
 )
 from ...Utils.input_validation import strict_json_loads
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 from ...Workspaces.research_studio import ResearchStudioStore, StudioArtifact
@@ -48,7 +49,7 @@ OUTPUT_LABELS = {
 }
 
 
-class StudioEditor(SafeModalDismissMixin, ModalScreen[str | None]):
+class StudioEditor(PruneSafeMountMixin, SafeModalDismissMixin, ModalScreen[str | None]):
     """Keep drafts in the captured workspace. Slide edits commit independently."""
 
     BINDINGS = [Binding("escape", "request_safe_cancel", "Cancel", show=False)]

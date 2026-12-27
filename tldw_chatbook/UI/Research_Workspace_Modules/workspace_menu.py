@@ -12,10 +12,11 @@ from textual.message import Message
 from textual.widgets import Button, Select, Static
 
 from ...Research_Workspace.contracts import QualifiedWorkspaceRef
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from ..Navigation.main_navigation import NavigateToScreen
 
 
-class ResearchWorkspaceMenu(Horizontal):
+class ResearchWorkspaceMenu(PruneSafeMountMixin, Horizontal):
     """Select within the visible authority's catalog or open its manager."""
 
     class WorkspaceChosen(Message):

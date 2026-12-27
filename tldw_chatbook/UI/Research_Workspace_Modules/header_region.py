@@ -12,13 +12,14 @@ from ...Research_Workspace import (
     ResearchWorkspaceCatalogState,
     WorkspaceDataSource,
 )
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from ..Workbench.workbench_state import WorkbenchHeaderState, WorkbenchStatus
 from ..Workbench.workbench_widgets import DestinationHeader
 from .mode_bar import ResearchModeStrip
 from .workspace_menu import ResearchWorkspaceMenu
 
 
-class ResearchHeaderRegion(Vertical):
+class ResearchHeaderRegion(PruneSafeMountMixin, Vertical):
     """Pinned foundation header with explicit data-authority selection."""
 
     class DataSourceSelected(Message):

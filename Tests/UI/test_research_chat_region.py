@@ -341,3 +341,60 @@ async def test_older_conversations_are_reachable_and_a_failed_load_can_be_retrie
                     "older conversations",
                 )
             assert {row.conversation_id for row in chat._sessions} == created
+
+
+def test_every_research_pane_survives_going_away_while_it_opens():
+    """Textual still sends `Mount` to a pane whose children it never made."""
+    import inspect
+    import pkgutil
+    from importlib import import_module
+
+    from tldw_chatbook.UI import Research_Workspace_Modules as panes
+    from tldw_chatbook.Utils.prune_safe_select import PruneSafeMountMixin
+
+    modules = [import_module(f"{panes.__name__}.{m.name}") for m in pkgutil.iter_modules(panes.__path__)]
+    modules.append(import_module(ResearchWorkspaceScreen.__module__))
+    owners = {
+        cls
+        for module in modules
+        for cls in vars(module).values()
+        if inspect.isclass(cls) and cls.__module__ == module.__name__ and "on_mount" in vars(cls)
+    }
+    assert ResearchWorkspaceScreen in owners
+    assert not [c.__name__ for c in owners if not issubclass(c, PruneSafeMountMixin)]
+
+
+@pytest.mark.parametrize("ending", ("removed", "app exits"))
+async def test_chat_pane_going_away_while_it_opens_does_not_raise(monkeypatch, ending):
+    from textual.app import App
+
+    from tldw_chatbook.UI.Research_Workspace_Modules.chat_region import ResearchChatRegion
+
+    composing, gate = asyncio.Event(), asyncio.Event()
+    real_compose = ResearchChatRegion._compose
+
+    async def held_compose(pane):
+        composing.set()
+        await gate.wait()
+        await real_compose(pane)
+
+    monkeypatch.setattr(ResearchChatRegion, "_compose", held_compose)
+    app = App()
+    async with app.run_test() as pilot:
+        pane = ResearchChatRegion()
+        mounting = app.screen.mount(pane)
+        await composing.wait()
+        try:
+            if ending == "removed":
+                removal = pane.remove()
+                gate.set()
+                await removal
+            else:
+                app._exit = True  # What App.exit and TldwCli._shutdown set.
+                gate.set()
+                await mounting
+            await pilot.pause(0.1)
+            assert not pane.children
+            assert app._exception is None
+        finally:
+            app._exit = False  # Let run_test's own teardown run as usual.

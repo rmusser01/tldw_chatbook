@@ -30,6 +30,7 @@ from ...Research_Workspace import (
 )
 from ...Research_Workspace.source_urls import validate_research_source_url
 from ...Third_Party.textual_fspicker import FileOpen
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from ...Widgets.modal_dismissal import SafeModalDismissMixin
 
 
@@ -63,7 +64,7 @@ _SORT_OPTIONS = (
 
 
 class ResearchAddSourceModal(
-    SafeModalDismissMixin, ModalScreen[ResearchSourceIntakeRequest | None]
+    PruneSafeMountMixin, SafeModalDismissMixin, ModalScreen[ResearchSourceIntakeRequest | None]
 ):
     """Five-path intake modal whose authority never changes while open."""
 

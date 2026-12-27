@@ -34,6 +34,7 @@ from ...tldw_api.sharing_schemas import (
     ShareScopeType,
     ShareWorkspaceRequest,
 )
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 
 
 _PERMISSIONS = {
@@ -95,7 +96,7 @@ class WorkspaceShareDraft:
 
 
 class ResearchSharingDialog(
-    SafeModalDismissMixin, ModalScreen[WorkspaceShareDraft | None]
+    PruneSafeMountMixin, SafeModalDismissMixin, ModalScreen[WorkspaceShareDraft | None]
 ):
     """Prepare or confirm Server shares under the original workspace authority."""
 

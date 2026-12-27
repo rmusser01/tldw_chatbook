@@ -17,6 +17,7 @@ from ...Research_Workspace import (
     WorkspaceDataSource,
 )
 from ...Utils.input_validation import escape_markup
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 
 
 MAX_VISIBLE_SOURCE_ROWS = 25
@@ -199,7 +200,7 @@ class _ResearchSourceRowSlot(Vertical):
         down.tooltip = "Move source down" if reorder_available else reorder_reason
 
 
-class ResearchSourceList(Vertical):
+class ResearchSourceList(PruneSafeMountMixin, Vertical):
     """Demand-grown slot pool; page refreshes never rebuild the region.
 
     The pool starts empty (an unused Research profile pays for zero row

@@ -20,6 +20,7 @@ from ...Research_Workspace import (
 from ...Research_Workspace.overlay_store import ResearchSourceFolder
 from ...Research_Workspace.source_operations import ResearchSourceOperation
 from ...Utils.input_validation import escape_markup
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 from .source_receipt import ResearchSourceReceiptList
 from .source_list import ResearchSourceList
 
@@ -33,7 +34,7 @@ _SOURCE_SORT_OPTIONS = (
 )
 
 
-class ResearchSourcesRegion(VerticalScroll):
+class ResearchSourcesRegion(PruneSafeMountMixin, VerticalScroll):
     """Stable Sources controls; async owners patch their content in place."""
 
     can_focus = True

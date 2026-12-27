@@ -13,6 +13,7 @@ from ...Research_Workspace.source_operations import (
     SourceOperationStage,
     SourceOperationStatus,
 )
+from ...Utils.prune_safe_select import PruneSafeMountMixin
 
 
 MAX_VISIBLE_SOURCE_RECEIPTS = 20
@@ -87,7 +88,7 @@ class _ResearchSourceReceiptSlot(Vertical):
         retry.disabled = operation.error_stage is None
 
 
-class ResearchSourceReceiptList(Vertical):
+class ResearchSourceReceiptList(PruneSafeMountMixin, Vertical):
     """Demand-grown receipt slots plus a bounded-result disclosure.
 
     The pool starts empty (TASK-23024) and grows with the operations shown,
