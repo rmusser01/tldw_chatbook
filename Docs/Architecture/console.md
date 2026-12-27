@@ -1101,10 +1101,10 @@ returning cancellation. Detached task/future failures are consumed.
 
 A cold saved owner defaults to its durable conversation ID (including Goal's
 sealed iteration binding); conflicting requested IDs refuse. A saved ID that
-cannot be a session ID (it is not a widget identifier, or is over 256
-characters) gets a fresh session ID on each cold open. A live session's
-first persistence retains its original ID. Saved opens join its existing staged
-first-identity reservation across SQL commit and native identity/policy
+cannot be a session ID (it is not a widget identifier, starts with the reserved
+`_x` marker, or is over 256 characters) gets a fresh session ID on each cold
+open. A live session's first persistence retains its original ID. Saved opens
+join its existing staged first-identity reservation across SQL commit and native identity/policy
 publication without hiding that already-live session from normal controls.
 Native new_chat and fork reserve their preallocated durable IDs in the same store
 operation before the first commit/copy. They publish their intended settings,
@@ -1283,7 +1283,7 @@ projection, Stop and other non-Send controls do not need it.
 
 Library outcome display reads include the native session incarnation in their
 cache/request identity. Saved chats retain stable canonical session IDs across
-close and reopen (except where the saved ID cannot be a session ID), so the ID alone cannot identify a restored owner. A new
-incarnation rereads trajectory records; unchanged incarnations keep the existing
-read coalescing and worker retirement. During a fresh off-loop read the prior
+close and reopen (except where the saved ID cannot be a session ID), so the ID
+alone cannot identify a restored owner. A new incarnation rereads trajectory
+records; unchanged incarnations keep the existing read coalescing and worker retirement. During a fresh off-loop read the prior
 projection may remain visible until the new read lands.

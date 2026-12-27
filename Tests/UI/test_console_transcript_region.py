@@ -367,6 +367,7 @@ async def test_queued_transcript_quote_expires_even_when_original_chat_returns(
         await wait_for_condition(
             lambda: "current quote" in composer.draft_text(), timeout=30.0
         )
+        assert "older quote" not in composer.draft_text()
 
 
 @pytest.mark.asyncio
@@ -613,6 +614,19 @@ async def test_mid_switch_transcript_keys_reach_screen_bindings_only(monkeypatch
             switch.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await switch
+
+
+@pytest.mark.asyncio
+async def test_more_menu_closed_before_it_is_placed_does_not_crash():
+    """Its placement runs after a refresh, when the menu may already be gone."""
+    host = _ready_console_host()
+    async with host.run_test(size=(120, 50)) as pilot:
+        console = await _mounted_console(host, pilot)
+        _, _, viewport, message = await _warm_two_chats(console, pilot)
+        (menu,) = await _open_overlay(console, pilot, viewport, message.id, "more")
+        await menu.remove()
+        assert menu.is_mounted and not menu.is_attached
+        menu._clamp_within_owner()
 
 
 def test_more_menu_focus_restore_ignores_a_detached_owner():

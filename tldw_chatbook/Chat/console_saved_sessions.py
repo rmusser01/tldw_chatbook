@@ -564,9 +564,9 @@ def restore_persisted_session(
     session = None
     try:
         session = self.create_session(
-            # Tab widget ids carry the session id, so a saved id that is not a
-            # widget identifier, or is over create_session's length limit, gets
-            # a fresh one instead (TASK-50117).
+            # Tab widget ids carry the session id, so a saved id that
+            # message_dom_token would escape, or that is over create_session's
+            # length limit, gets a fresh one instead (TASK-50117).
             session_id=session_id
             or (
                 conv_key
