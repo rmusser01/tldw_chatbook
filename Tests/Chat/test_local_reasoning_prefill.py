@@ -427,8 +427,10 @@ async def test_capture_on_retains_native_wire_and_excludes_runtime_owner():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "change", ["edit", "consume", "navigate", "navigate_back", "configuration"]
+    "change",
+    ["edit", "consume", "navigate", "navigate_back", "configuration", "setting", "rail"],
 )
+@pytest.mark.bootstrap_profile
 async def test_readiness_rejects_changed_origin_or_seed_before_reservation(change):
     import asyncio
 
@@ -474,9 +476,20 @@ async def test_readiness_rejects_changed_origin_or_seed_before_reservation(chang
             store.create_session(title="Other")
             if change == "navigate_back":
                 store.switch_session(session_id)
-        else:
+        elif change == "configuration":
             controller.model = "different"
+        else:
+            from tldw_chatbook.config import save_setting_to_cli_config
+
+            saved = {
+                "setting": ("tools", "calculator_enabled", False),
+                "rail": ("console.rail_state", "k", {"right_open": True}),
+            }[change]
+            assert await asyncio.to_thread(save_setting_to_cli_config, *saved)
         release.set()
+        if change == "rail":  # View state is no source of the admission.
+            await pending
+            return
         with pytest.raises(PrefillUnsupportedError):
             await pending
         assert state.inspect()["reservation_count"] == 0

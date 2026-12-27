@@ -5518,8 +5518,8 @@ def _install_bootstrap_cache_from_raw(
     return loaded_config
 
 
-#: What the app only remembers about its own screens. No running agent, workflow,
-#: command or Undo reads these, so saving one must not end their work (TASK-48853).
+#: What the app only remembers about its own screens. No agent, workflow, command,
+#: Undo or send, running or being prepared, reads these: a save must not end it.
 #: Add a path only when that holds for it; every other setting stays a source.
 _VIEW_STATE_PATHS = frozenset(
     {
@@ -7354,7 +7354,7 @@ def current_config_identity() -> tuple[int, str]:
 
 
 def config_source_identity() -> tuple[int, str]:
-    """``current_config_identity`` for work that is already running.
+    """``current_config_identity`` for work that is running or being prepared.
 
     It does not move for a write that changed only ``_VIEW_STATE_PATHS``: an
     opened rail is no reason to refuse an agent's return (TASK-48853). A

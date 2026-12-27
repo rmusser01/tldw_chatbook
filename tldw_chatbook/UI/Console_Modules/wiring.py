@@ -536,7 +536,7 @@ def receive_console_visible_intent(
             return None
         from ..Screens import chat_screen as screen_module
 
-        config_identity = config.current_config_identity()
+        config_identity = config.config_source_identity()
         resident = getattr(screen.app_instance, "app_config", None)
         raw = (
             config._CONFIG_CACHE
@@ -665,7 +665,7 @@ def receive_console_visible_intent(
         else:
             inputs = _captured_inputs
         launch, revision, _notice = runtime.snapshot_console_staged_evidence(session_id)
-        if config.current_config_identity() != config_identity:
+        if config.config_source_identity() != config_identity:
             raise RuntimeError("Console configuration changed; Send again.")
         intent = ConsoleReceivedTurnIntent(
             str(uuid4()),
@@ -682,7 +682,7 @@ def receive_console_visible_intent(
                 session_id
             ),
         )
-        if config.current_config_identity() != config_identity:
+        if config.config_source_identity() != config_identity:
             raise RuntimeError("Console configuration changed; Send again.")
         send_ack = getattr(screen, "_console_send_ack", None)
         callbacks = (
@@ -831,7 +831,7 @@ async def _precapture_turn_authority(screen: Any, session_id: str) -> Any:
         raise RuntimeError("Console session is closed.")
     identity, config_identity = (
         _configuration_session_identity(session),
-        config.current_config_identity(),
+        config.config_source_identity(),
     )
 
     def current():
@@ -847,7 +847,7 @@ async def _precapture_turn_authority(screen: Any, session_id: str) -> Any:
             or next((item for item in store.sessions() if item.id == session_id), None)
             is not session
             or _configuration_session_identity(session) != identity
-            or config.current_config_identity() != config_identity
+            or config.config_source_identity() != config_identity
         ):
             raise RuntimeError("Console preparation source changed; Send again.")
 

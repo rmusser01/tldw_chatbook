@@ -157,7 +157,7 @@ def capture_run_tool_read(controller, session_id, turn_context, project_guard, *
     session = next((item for item in store.sessions() if item.id == session_id), None)
     revision = store.session_settings_revision(session_id) if session is not None else None
     scratch = controller._scratch_spaces
-    identity = config.current_config_identity()
+    identity = config.config_source_identity()
 
     def current():
         if (
@@ -169,7 +169,7 @@ def capture_run_tool_read(controller, session_id, turn_context, project_guard, *
             or controller._scratch_spaces is not scratch
             or getattr(app, "unified_mcp_service", None) is not service
             or sys.modules.get("tldw_chatbook.config") is not config
-            or config.current_config_identity() != identity
+            or config.config_source_identity() != identity
             or next((item for item in store.sessions() if item.id == session_id), None) is not session
             or (session is not None and store.session_settings_revision(session_id) != revision)
             or (project_guard is not None and not project_guard())

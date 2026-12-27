@@ -1,5 +1,7 @@
 """TASK-48853: saving view state is no change of source for running work."""
 
+import threading
+
 import pytest
 
 from Tests.Backup_Recovery.config_test_support import select_config_source
@@ -154,6 +156,70 @@ def test_a_workflow_keeps_its_policy_across_a_view_state_save(
     assert workflow_phase.workflow_policy_identity() == policy
     _save("tools", "calculator_enabled", False)()
     assert workflow_phase.workflow_policy_identity() != policy
+
+
+@pytest.fixture
+def settings_check():
+    import tldw_chatbook.app_service_wiring  # noqa: F401 - imports the next one
+    from tldw_chatbook.app_skill_wiring import _config_settings_current
+
+    return lambda: _config_settings_current(config_module)
+
+
+def test_the_settings_check_passes_a_view_state_save_all_the_way(
+    saved_config, settings_check, monkeypatch
+):
+    before, checks = settings_check(), []
+    original = config_module._install_bootstrap_cache_from_raw
+
+    def installing(*args, **kwargs):
+        # The save has emptied the cache; the check runs on another thread.
+        assert config_module._CONFIG_CACHE is None
+
+        def check():
+            during = settings_check()
+            checks.extend([before(), during(), during])
+
+        reader = threading.Thread(target=check)
+        reader.start()
+        reader.join(10)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(config_module, "_install_bootstrap_cache_from_raw", installing)
+    _save("console.rail_state", "k", {"right_open": True})()
+    assert checks[:2] == [True, True]
+    during = checks[2]
+    assert before() and during()
+    # A plain read takes an outside edit up without a new generation.
+    saved_config.write_text("[tools]\ncalculator_enabled = false\n")
+    config_module.load_cli_config_and_ensure_existence(force_reload=True)
+    assert not before() and not during()
+
+
+@pytest.mark.parametrize("emptied_by", ["unreadable-file", "password"])
+def test_the_settings_check_refuses_a_cache_that_no_save_emptied(
+    saved_config, settings_check, monkeypatch, emptied_by
+):
+    monkeypatch.setattr(config_module, "_ENCRYPTION_PASSWORD", None)
+    before = settings_check()
+    assert before()
+    if emptied_by == "password":
+        config_module.set_encryption_password("private-test-password")
+    else:
+        saved_config.write_bytes(b'[general]\nnote = "\xff"\n')
+        config_module.load_settings(force_reload=True)  # now serves the defaults
+    assert config_module._CONFIG_CACHE is None
+    assert not before()
+    with config_module._config_write_lock(saved_config):
+        assert not before()  # this thread's own write is no other one's save
+    # A check made on the empty cache starts from the first config installed.
+    cold = settings_check()
+    assert cold()
+    for enabled, same in (("true", True), ("false", False)):
+        saved_config.write_text(f"[tools]\ncalculator_enabled = {enabled}\n")
+        config_module.load_cli_config_and_ensure_existence(force_reload=True)
+        assert cold() is same
+    assert not before()
 
 
 def test_another_config_file_moves_it(saved_config, tmp_path, monkeypatch):
