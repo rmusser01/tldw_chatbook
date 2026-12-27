@@ -1433,10 +1433,7 @@ class _LibraryNotesTreePagerButton(Button):
     def retain_semantic_focus(self) -> None:
         """Restore focus without making a disabled pager activatable."""
         self._retain_disabled_focus = True
-        self.focus()
-        self.app.call_later(self._clear_disabled_focus_override)
-
-    def _clear_disabled_focus_override(self) -> None:
+        self.screen.set_focus(self)
         self._retain_disabled_focus = False
 
 
@@ -1589,6 +1586,8 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
         self._tree_pager_focus_id: str | None = None
         self._tree_pager_focus_guard: Callable[[], bool] | None = None
         self._tree_pager_focus_generation = 0
+        #: The loading pager this recompose mounted, if it is to get focus.
+        self._loading_pager: Any = None
         #: Which backlink rows the mounted Info panel currently holds, so a
         #: sync only remounts them when the set actually changed (task-32145).
         self._rendered_backlinks: tuple[tuple[str, str], ...] = ()
@@ -1640,9 +1639,7 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             return
         pager = matches.first(_LibraryNotesTreePagerButton)
         if pager.disabled:
-            self.call_after_refresh(
-                self._retain_tree_pager_focus, pager, guard, generation
-            )
+            self._loading_pager = pager, guard, generation  # see ``recompose``
         elif self._tree_pager_authority_is_current(guard, generation, focus_id):
             # Restore before this recompose's navigation callback focuses its row.
             self.screen.set_focus(pager)
@@ -1720,10 +1717,15 @@ class LibraryNotesCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vertical)
             if focused_child is not None and self in focused_child.ancestors
             else None
         )
+        self._loading_pager = None
         try:
             await super().recompose()
         finally:
             self.focus_before_prune = None
+        if self._loading_pager is not None:
+            # After this recompose's callbacks, but before the next key: Enter
+            # would press the grip that has focus until then (TASK-49587).
+            self._retain_tree_pager_focus(*self._loading_pager)
         # Review R0 M-3: a list resync's refocus yields to the user's own
         # move inside this window -- the generation advanced for anything but
         # Textual's reset landing. (The editor-mode refocus is TASK-34000.29

@@ -4838,8 +4838,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 3,
-      "diagnostic_digest": "bc5874ee33897dfdf3d8",
+      "call_count": 4,
+      "diagnostic_digest": "6e2b2c46ff6e8ad19be4",
       "owner": "TASK-494",
       "path": "tldw_chatbook/Utils/text_selection_crash_guard.py",
       "reason": "remaining Chatbook production diagnostic owner"
