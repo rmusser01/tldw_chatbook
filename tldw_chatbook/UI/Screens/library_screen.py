@@ -5223,7 +5223,7 @@ class LibraryScreen(BaseAppScreen):
             "notes-sync-roots-back",
         }:
             return f"region-back:{self._library_notes_focus_region()}"
-        if widget_id.startswith("library-note-context-"):
+        if widget_id.startswith(("library-note-context-", "note-import-")):
             return f"context-action:{widget_id}"
         direction = "notes-sync-direction-"
         if widget_id.startswith(direction):

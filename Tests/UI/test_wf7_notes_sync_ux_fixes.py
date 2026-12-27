@@ -633,3 +633,52 @@ def test_sync_mounted_notes_subcanvas_with_none_callback_preserves_pending_defau
     assert queued_calls == []
     assert child._pending_default is not None
     assert child.synced == ["snap-1"]
+
+
+@pytest.mark.parametrize("pane_repaints", [False, True])
+def test_a_pane_that_repaints_keeps_its_callback(pane_repaints) -> None:
+    """TASK-49587: its repaint replaces the child, and the callback with it."""
+    from types import SimpleNamespace
+
+    from tldw_chatbook.UI.Library_Modules.library_ux_helpers import (
+        sync_mounted_notes_subcanvas,
+    )
+
+    def restore() -> None:
+        pass
+
+    given: list[object] = []
+    child = SimpleNamespace(
+        _recompose_required=True,
+        queue_after_recompose=given.append,
+        sync_state=lambda _snapshot: None,
+    )
+    pane = SimpleNamespace(
+        authority_id="authority",
+        _authority_copy=lambda: "",
+        _recompose_required=pane_repaints,
+        _post_recompose_callback=restore,
+        query=lambda _selector: SimpleNamespace(first=lambda _cls: child),
+        query_one=lambda _selector, _cls: SimpleNamespace(update=lambda _text: None),
+    )
+
+    assert sync_mounted_notes_subcanvas(pane, "#child", object, "snapshot")
+    assert given == ([] if pane_repaints else [restore])
+    assert pane._post_recompose_callback is (restore if pane_repaints else None)
+
+
+def test_the_helpers_can_be_imported_before_the_library() -> None:
+    """The app imports them for a search indexing notice, maybe first (TASK-49587)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    module = "tldw_chatbook.UI.Library_Modules.library_ux_helpers"
+    done = subprocess.run(
+        [sys.executable, "-c", f"import {module}"],
+        cwd=Path(__file__).resolve().parents[2],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert done.returncode == 0, done.stderr[-2000:]

@@ -2290,7 +2290,7 @@ class LibraryNotesController:
             "import-destination": "#note-import-destination",
             "import-check": "#note-import-check",
             "import-execute": "#note-import-import",
-            "import-cancel": "#note-import-cancel",
+            "import-cancel": "#note-import-cancel, #note-import-check",  # a cancelled check
             "import-retry": "#note-import-retry",
             "import-back": "#library-notes-import-back",
             "create-template:blank": "#library-notes-create-blank",
@@ -2375,9 +2375,10 @@ class LibraryNotesController:
             return None
         if selector is not None:
             try:
-                return self.query_one(selector, Widget)
+                target = self.query_one(selector, Widget)
             except (NoMatches, QueryError):
                 return None
+            return None if identity.region == "import" and target.disabled else target
 
         if role.startswith("library-row:"):
             row_id = role.removeprefix("library-row:")
@@ -2541,6 +2542,8 @@ class LibraryNotesController:
                 NoteImportPhase.INTERRUPTED: "import-body",
                 NoteImportPhase.RECEIPT: "import-retry",
             }[phase]
+            if role == "import-execute" and identity.semantic_role.startswith("context-action:"):
+                role = "import-body"  # Next on the last page: one more Enter must not import
             return (
                 self._library_notes_role_target(
                     dataclasses.replace(identity, semantic_role=role)
