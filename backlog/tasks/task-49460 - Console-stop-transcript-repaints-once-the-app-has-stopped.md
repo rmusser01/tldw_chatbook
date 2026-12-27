@@ -63,6 +63,8 @@ Console tests fail now and then with `DuplicateIds: 'console-transcript-empty-st
 
 **Transcript region file in CI.** Twelve older tests in `test_console_transcript_region.py` had no `bootstrap_profile` marker, so they failed with `raw_source_selection_changed` once CI ran the file on its own. The throwaway plugin below had hidden that locally. The whole file now carries the marker and is run without the plugin. Its quote test also read the composer after one pause; a probe found the quote needed a second pause in 1 of 15 repeats and was never dropped, so the test now waits for it.
 
+**Character section tests in CI.** `test_opening_shows_progress_counts_without_waiting_for_the_sweep` failed once in the UI lane. The test asserts that its own refresh call did the reload, but a Console background check can take the change first, and the call then rightly returns `False`. All six such calls in `test_console_character_section_collapsed_render.py` now go through one helper that holds new checks and lets a running one finish, as TASK-49221 did for the avatar test. Two tests in that file also required a painted frame at once, or 0.1 s after the new rows existed, although the opening mounts them while paints are held. Both now wait for the frame itself, with the hold's 1 s safety timer removed so that only the opening's own release can produce it. This fix does not change the app.
+
 Other tests that use the changed guard or files were run with the `bootstrap_profile` marker added by a throwaway plugin. Every failure was compared with `dev`:
 
 - Fail on both: three inspector and bounded-section tests, two in `test_console_chat_store.py`, and `test_selecting_a_windowed_out_message_reveals_it_contiguously`.
@@ -70,5 +72,5 @@ Other tests that use the changed guard or files were run with the `bootstrap_pro
 
 **Live app** (scratch profile, local fake model): empty chat, message and reply, new empty chat, back to the first chat, then quit straight after opening another empty chat. The panel and rows were right each time and the app exited 0.
 
-Files: `console_transcript.py`, `console_assistant_turn.py` and `console_background_effect.py` in `tldw_chatbook/Widgets/Console/`, `tldw_chatbook/Widgets/recompose_capture_guard.py`; `test_console_transcript_poll_stop_removal.py`, `test_console_transcript_region.py`, `test_console_character_activation_presentation.py`, `test_console_rename_consistency.py` and `test_console_switcher_reuse_and_modes.py` in `Tests/UI/`; `backlog/docs/lessons-textual.md`.
+Files: `console_transcript.py`, `console_assistant_turn.py` and `console_background_effect.py` in `tldw_chatbook/Widgets/Console/`, `tldw_chatbook/Widgets/recompose_capture_guard.py`; `test_console_transcript_poll_stop_removal.py`, `test_console_transcript_region.py`, `test_console_character_activation_presentation.py`, `test_console_character_section_collapsed_render.py`, `test_console_rename_consistency.py` and `test_console_switcher_reuse_and_modes.py` in `Tests/UI/`; `backlog/docs/lessons-textual.md`.
 <!-- SECTION:NOTES:END -->
