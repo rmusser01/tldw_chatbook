@@ -939,7 +939,8 @@ async def test_a_server_window_outlives_its_freshness_and_a_failed_reprobe(
     cache = ContextWindowCache()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         await cache.resolve(target, client)
-        clock[0] += console_context_window.METADATA_SUCCESS_TTL + 1
+        # Review (Critical 1): idle long past the stale bound, no re-probe.
+        clock[0] += 10 * console_context_window.METADATA_SUCCESS_TTL
         assert cache.needs_refresh(target) is True
         assert _window_facts(cache.cached(target)) == _SERVED_WINDOW
         up[0] = False
@@ -1085,14 +1086,16 @@ async def test_a_llama_cpp_server_window_is_probed_without_a_model_id():
 
 
 @pytest.mark.asyncio
-async def test_a_stale_window_lasts_three_ttls_after_the_servers_last_report(
+async def test_a_stale_window_lasts_three_ttls_after_the_first_unconfirmed_probe(
     monkeypatch,
 ):
     """TASK-47843 review: a window kept past its freshness had no bound, and a
     probe that answered without a window relabelled the old value "server
     metadata" forever. A restart with a smaller ``-c`` replaces it on the
     next probe; while probes fail or report none, the last reported window
-    lasts three TTLs after that report, then the send plans unverified."""
+    lasts three TTLs after the first such probe, then the send plans
+    unverified. Review (Critical 1): the clock starts at that probe, not at
+    the last report, so an idle chat (probes are rare) keeps its window."""
     from tldw_chatbook.Chat import console_context_window
 
     ttl = console_context_window.METADATA_SUCCESS_TTL
@@ -1115,15 +1118,25 @@ async def test_a_stale_window_lasts_three_ttls_after_the_servers_last_report(
         assert (await cache.resolve(target, client)).tokens == 8192
         assert _window_facts(cache.cached(target)) == (8192, "server metadata", True)
 
-        reported_at = clock[0]
         served[0] = 0  # still answers, no longer reports a window
-        for _ in range(2):
-            clock[0] += ttl + 1
-            assert (await cache.resolve(target, client)).tokens == 8192
-        clock[0] = reported_at + 3 * ttl + 1
+        clock[0] += 10 * ttl  # idle: no probe ran, nothing unconfirmed yet
+        assert cache.cached(target).tokens == 8192
+        assert (await cache.resolve(target, client)).tokens == 8192
+        unconfirmed_at = clock[0]
+        clock[0] += ttl + 1
+        assert (await cache.resolve(target, client)).tokens == 8192
+        clock[0] = unconfirmed_at + 3 * ttl + 1
         stale = await cache.resolve(target, client)
-    assert stale.verified is False and stale.source != "server metadata"
-    assert cache.cached(target).verified is False
+        assert stale.verified is False and stale.source != "server metadata"
+        assert cache.cached(target).verified is False
+
+        served[0] = 4096  # a report restarts the window and clears the clock
+        clock[0] += ttl + 1
+        assert _window_facts(await cache.resolve(target, client)) == (
+            4096, "server metadata", True
+        )
+        clock[0] += 10 * ttl
+    assert _window_facts(cache.cached(target)) == (4096, "server metadata", True)
 
 
 @pytest.mark.asyncio

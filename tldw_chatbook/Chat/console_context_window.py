@@ -36,8 +36,9 @@ METADATA_SUCCESS_TTL = 60
 # TASK-32923: a 5 s failure TTL re-probed an unreachable or slow endpoint on
 # nearly every send, each costing up to the 1 s timeout before the message left.
 METADATA_FAILURE_TTL = METADATA_SUCCESS_TTL
-#: TASK-47843 review: a server's last reported window outlives that report by
-#: at most this many success TTLs while re-probes fail or report no window.
+#: TASK-47843 review: a server's last reported window is dropped once re-probes
+#: have failed or reported no window for this many success TTLs, counted from
+#: the first such re-probe (PR #4319 review: not from the last report).
 STALE_WINDOW_TTLS = 3
 #: Families whose metadata endpoint reports the server's own window, so the
 #: probe needs no model id (llama.cpp and llamafile ``/props``).
@@ -181,9 +182,9 @@ class ContextWindowCache:
         self.success_ttl = success_ttl
         self.failure_ttl = failure_ttl
         self._lock = threading.Lock()
-        # (fresh until, window, when the server last reported that window)
+        # (fresh until, window, since when re-probes have not confirmed it)
         self._cache: OrderedDict[
-            tuple[str, ...], tuple[float, int | None, float]
+            tuple[str, ...], tuple[float, int | None, float | None]
         ] = OrderedDict()
         self._pending: dict[tuple[str, ...], Future] = {}
 
@@ -212,29 +213,36 @@ class ContextWindowCache:
         """Read current cached capacity without starting network work.
 
         TASK-47843: the last window this exact target's server reported stays
-        in effect after its freshness TTL, for ``STALE_WINDOW_TTLS`` TTLs
-        after that report; ``needs_refresh`` still asks for a background
-        re-probe. Dropping it at 60 s planned every later send of a long
-        agent run against the unverified fallback.
+        in effect after its freshness TTL; ``needs_refresh`` still asks for a
+        background re-probe. Dropping it at 60 s planned every later send of
+        a long agent run against the unverified fallback. It is dropped only
+        ``STALE_WINDOW_TTLS`` TTLs after the first re-probe that failed or
+        reported no window: probes run only on sends and selection, so
+        timing it from the last report dropped an idle chat's window
+        (PR #4319 review).
 
         Args:
             target: Exact provider, endpoint, model, and credential identity.
 
         Returns:
             The last server-reported capacity, or the model/API/system
-            fallback when the server never reported one or last reported it
-            too long ago.
+            fallback when the server never reported one or re-probes have not
+            confirmed it for too long.
         """
         with self._lock:
             value = self._reported(self._cache.get(target.key))
         return resolve_context_window(target.family, target.model, server_tokens=value)
 
-    def _reported(self, record: tuple[float, int | None, float] | None) -> int | None:
-        """The record's window while its last report is recent enough."""
+    def _reported(
+        self, record: tuple[float, int | None, float | None] | None
+    ) -> int | None:
+        """The record's window unless re-probes have not confirmed it for long."""
         if record is None or record[1] is None:
             return None
-        age = monotonic() - record[2]
-        return record[1] if age <= STALE_WINDOW_TTLS * self.success_ttl else None
+        since = record[2]
+        if since is None or monotonic() - since <= STALE_WINDOW_TTLS * self.success_ttl:
+            return record[1]
+        return None
 
     async def resolve(
         self, target: ContextWindowTarget, client: httpx.AsyncClient
@@ -298,12 +306,14 @@ class ContextWindowCache:
             with self._lock:
                 now = monotonic()
                 ttl = self.success_ttl if stable else self.failure_ttl
-                record = (now + ttl, value, now)
+                record = (now + ttl, value, None)
                 # TASK-47843: a re-probe that finds no window (a restarting
-                # server) keeps the window this exact server last reported,
-                # on the clock of that report, never relabelled as fresh.
+                # server) keeps the window this exact server last reported.
+                # The first such re-probe starts the stale clock, later ones
+                # keep it, and a report clears it (PR #4319 review).
                 if value is None and (previous := self._cache.get(key)):
-                    record = (now + ttl, previous[1], previous[2])
+                    since = now if previous[2] is None else previous[2]
+                    record = (now + ttl, previous[1], since)
                 self._cache[key] = record
                 self._cache.move_to_end(key)
                 while len(self._cache) > self.max_entries:

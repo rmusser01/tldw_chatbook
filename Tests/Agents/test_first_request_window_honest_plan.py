@@ -1002,7 +1002,9 @@ async def test_a_send_after_choosing_a_llama_cpp_model_plans_with_its_served_win
                 *gateway._reasoning_metadata_refreshes.values(),
             }:
                 await asyncio.gather(*pending)
-            clock[0] += console_context_window.METADATA_SUCCESS_TTL + 1
+            # Review (Critical 1): long past the stale bound, but no re-probe
+            # failed in between, so the server's window still holds.
+            clock[0] += 10 * console_context_window.METADATA_SUCCESS_TTL
             resolution = await gateway.resolve_for_send(
                 build_console_provider_selection_from_settings(
                     settings,
