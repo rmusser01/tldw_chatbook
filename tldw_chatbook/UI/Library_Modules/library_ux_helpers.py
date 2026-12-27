@@ -91,7 +91,7 @@ def sync_mounted_notes_subcanvas(
     (TASK-49587).
     """
     # Here, not at the top: the Library's widgets import this module.
-    from ...Widgets.Library.library_canvas_sync import _repaints
+    from ...Widgets.Library.library_canvas_sync import repaints
 
     children = canvas.query(selector)
     if snapshot is None or not children:
@@ -106,7 +106,7 @@ def sync_mounted_notes_subcanvas(
     if compact is not None:
         child.compact = compact
     callback = canvas._post_recompose_callback
-    if callback is not None and _repaints(canvas):
+    if callback is not None and repaints(canvas):
         callback = None
     if callback is not None:
         canvas._post_recompose_callback = None

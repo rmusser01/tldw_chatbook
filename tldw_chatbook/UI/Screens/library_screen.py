@@ -4025,6 +4025,7 @@ class LibraryScreen(BaseAppScreen):
         #: when focus moves elsewhere; a Notes canvas sync leaves it alone.
         self._library_input_focus: Widget | None = None
         self._waiting_keys = WaitingKeys(self)  # TASK-49587
+        self.holds_key = self._waiting_keys.hold  # the app asks it for each key
         # task-2856 review (PR #1410, Qodo): the settle-window timer
         # ``_arm_library_list_entry_focus`` schedules used to be fire-and-
         # forget -- the ``Timer`` ``set_timer`` returns was never kept, so
@@ -7811,13 +7812,8 @@ class LibraryScreen(BaseAppScreen):
         # write: ``on_mouse_down`` reaches the screen some hops after it.
         self._media_state.first_row_landing_owed = False
         self._library_input_focus = super().get_focusable_widget_at(x, y)
-        if self._library_input_focus is not None:
-            self._waiting_keys.drop()
+        self._waiting_keys.drop(self._library_input_focus)
         return self._library_input_focus
-
-    def holds_key(self, event: events.Key) -> bool:
-        """Keep a key back while Notes repaints or an earlier key acts (TASK-49587)."""
-        return self._waiting_keys.hold(event)
 
     def _library_focus_is_held(self) -> bool:
         """Whether a live control holds focus by someone's choice (TASK-43528).
@@ -8728,8 +8724,7 @@ class LibraryScreen(BaseAppScreen):
         gate. Complements ``on_descendant_focus`` (which also catches
         mouse clicks -- see its docstring); together the two mean the
         settle-window timer is only ever the LAST resort for a
-        still-armed, still-idle request. A key that waits for a Notes repaint
-        (TASK-49587) disarms it when it comes again.
+        still-armed, still-idle request. A waiting key does it when sent again.
         """
         if self.holds_key(event):
             return
@@ -17068,9 +17063,7 @@ class LibraryScreen(BaseAppScreen):
             self._library_notes_tree_pager_parked = parking
             if parking is not None:
                 self._library_notes_programmatic_focus_target = parking
-                place = getattr(self, "focus_place", None)
-                self.set_focus(parking, scroll_visible=False)
-                self.focus_place = place  # still the pager: keys wait for it
+                self.park_focus(parking)
         else:
             self._sync_library_notes_tree_canvas_if_present()
         return self.run_worker(
@@ -29807,6 +29800,9 @@ class LibraryScreen(BaseAppScreen):
 
         def finish_list_projection() -> None:
             restore_after_projection()
+            # Textual's reset made the guard stale: right for folders, not for focus.
+            if self.focused is not self.focus_place:
+                self._restore_library_notes_focus_identity(identity)
             self._refresh_local_source_snapshot()
             # TASK-34000.14: every editor-to-list return (a create, a deep
             # link, a media "Note" action) shows a list that owes its root

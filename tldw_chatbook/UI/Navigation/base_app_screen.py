@@ -424,6 +424,12 @@ class BaseAppScreen(Screen):
         super()._reset_focus(widget, avoiding)
         self.focus_place = place
 
+    def park_focus(self, widget: "Widget") -> None:
+        """Park focus on ``widget``: what has it now is about to be replaced."""
+        place = self.focus_place
+        self.set_focus(widget, scroll_visible=False)
+        self.focus_place = place
+
     def _queue_focus_restore_after_recompose(self, previous: Optional[str]) -> None:
         """Re-post the restore behind everything else this refresh queued."""
         self.call_after_refresh(self.restore_focus_after_recompose, previous)

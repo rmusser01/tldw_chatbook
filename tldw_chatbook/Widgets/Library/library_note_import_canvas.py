@@ -584,19 +584,15 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
         # destination and collision inputs while the user was typing in them.
         self.compact = compact
         self._composed_compact = compact
-        self._destination_value = snapshot.destination
-        self._collision_name = (
-            snapshot.collision_rename_input or snapshot.collision_name
-        )
+        #: Whether the last check began in the review, by "Obsidian vault".
+        self._checked_again = False
 
     def sync_state(self, snapshot: LibraryNoteImportSnapshot) -> None:
         """Apply one snapshot without replacing an actively edited input."""
         previous = self.snapshot
         self.snapshot = snapshot
-        self._destination_value = snapshot.destination
-        self._collision_name = (
-            snapshot.collision_rename_input or snapshot.collision_name
-        )
+        if snapshot.phase == "checking" and previous.phase != "checking":
+            self._checked_again = previous.phase == "review"
         if not self.is_attached or previous.phase != snapshot.phase:
             self.refresh(recompose=True)
             return
@@ -611,9 +607,7 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
             # re-sync this canvas with an unchanged snapshot. Recomposing then
             # replaced Import, Cancel, Retry or View under the pointer, and
             # Textual only makes a Click when MouseUp lands on the widget
-            # MouseDown did, so the click was lost. (When this skips its
-            # recompose, the parent notes canvas runs its follow-up after the
-            # next refresh instead.)
+            # MouseDown did, so the click was lost.
             return
         collision_only = (
             snapshot.phase == "review"
@@ -625,11 +619,33 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
             return
         self.refresh(recompose=True)
 
+    def _typed_in(self, box_id: str | None) -> Input | None:
+        """Return this box, or the one it replaces, if the user put focus on it.
+
+        Its text is then the user's. The state can be some letters behind: the
+        page used to write those back, that counted as typing, and two texts went
+        around in turn without end (TASK-49587).
+        """
+        place = getattr(self.screen, "focus_place", self.screen.focused)
+        return place if getattr(place, "id", None) == box_id else None
+
+    def _show_name(self, box: Input, name: str) -> None:
+        if box.value != name and self._typed_in(box.id) is None:
+            with self.prevent(Input.Changed):  # only typing counts
+                box.value = name
+
+    def _build_name_box(self, name: str, *, placeholder: str, id: str) -> Input:
+        with self.prevent(Input.Changed):
+            box = Input(name, placeholder, id=id)
+        old = self._typed_in(id)
+        if old is not None:
+            box.value = old.value  # counts: the old box may be gone before it told
+        return box
+
     def _sync_destination_controls(self, snapshot: LibraryNoteImportSnapshot) -> None:
         try:
             destination = self.query_one("#note-import-destination", Input)
-            if destination.value != snapshot.destination:
-                destination.value = snapshot.destination
+            self._show_name(destination, snapshot.destination)
             self.query_one("#note-import-destination-error", Static).update(
                 snapshot.destination_error
             )
@@ -655,8 +671,7 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
                 snapshot.collision_reason
             )
             rename_input = self.query_one("#note-import-collision-name", Input)
-            if rename_input.value != snapshot.collision_rename_input:
-                rename_input.value = snapshot.collision_rename_input
+            self._show_name(rename_input, snapshot.collision_rename_input)
             self.query_one("#note-import-collision-rename-error", Static).update(
                 snapshot.collision_rename_error
             )
@@ -735,10 +750,15 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
         summary.update(_selection_summary(state, budget=budget))
 
     def _tighten_run_disclosures(self) -> None:
-        """Keep a collapsed run's title one line, as the pager budgeted for."""
+        """Keep a collapsed run's title one line, as the pager budgeted for.
+
+        Its id lets a repaint find it again and give it focus back.
+        """
         for title in self.query(".note-import-run > CollapsibleTitle"):
             title.add_class("h-1")
             title.add_class("p-0")
+            if title.id is None:
+                title.id = f"{title.parent.id}-title"
 
     def _update_overflow_hint(self) -> None:
         try:
@@ -913,8 +933,8 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
                 id="note-import-destination-label",
                 markup=False,
             )
-            yield Input(
-                value=state.destination,
+            yield self._build_name_box(
+                state.destination,
                 placeholder="Existing or new folder path",
                 id="note-import-destination",
             )
@@ -963,10 +983,10 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
                         and not state.collision_rename_available
                     ),
                 )
-            yield Input(
+            yield self._build_name_box(
                 # task-32262: an untouched field carries its placeholder, not
                 # the colliding name with an error already painted under it.
-                value=state.collision_rename_input,
+                state.collision_rename_input,
                 placeholder="New top-level folder name",
                 id="note-import-collision-name",
             )
@@ -982,12 +1002,15 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
         # Obsidian toggle and its reason line live here (task-32129).
         with Vertical(id="notes-import-review-options"):
             if state.obsidian_available:
-                yield Button(
+                vault = Button(
                     _choice_label(selected=state.obsidian_mode, text="Obsidian vault"),
                     id="note-import-obsidian-mode",
                     classes="library-canvas-action",
                     compact=True,
                 )
+                # Marked, it gets focus back after the check that it has started.
+                vault.set_class(self._checked_again, "note-import-checked-again")
+                yield vault
                 yield Static(
                     state.obsidian_reason,
                     id="note-import-obsidian-reason",
@@ -1271,16 +1294,10 @@ class LibraryNoteImportCanvas(PostRecomposeCallback, RecomposeCaptureGuard, Vert
 
     @on(Input.Changed, "#note-import-destination")
     def _destination_changed(self, event: Input.Changed) -> None:
-        if event.value == self._destination_value:
-            return
-        self._destination_value = event.value
         self.post_message(self.DestinationChanged(event.value))
 
     @on(Input.Changed, "#note-import-collision-name")
     def _collision_name_changed(self, event: Input.Changed) -> None:
-        if event.value == self._collision_name:
-            return
-        self._collision_name = event.value
         self.post_message(self.CollisionNameChanged(event.value))
 
     @on(Button.Pressed, "#note-import-add-source")
