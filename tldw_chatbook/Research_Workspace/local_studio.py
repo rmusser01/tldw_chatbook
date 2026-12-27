@@ -21,7 +21,7 @@ from .chatbook_artifact_payload import build_research_chatbook_payload
 from .chat_service import MAX_ANSWER_BYTES
 from .contracts import BoundedPageResult, QualifiedWorkspaceRef, WorkspaceDataSource
 from .contracts import ResearchCapability
-from .studio_generation import StudioGeneratedOutput
+from .studio_generation import StudioGeneratedOutput, StudioTargetChanged
 from .studio_mapping import STUDIO_OUTPUT_MAPPINGS, StudioOwnerMapping
 from .studio_models import (
     COPYABLE_STUDIO_TEXT_KINDS,
@@ -428,7 +428,7 @@ class LocalStudioAdapter:
                 return self._as_ref(ref, previous.item_id, saved_details, owner, record)
 
             if supersedes is not None and await self.resolve_output(supersedes) is None:
-                raise StudioOutputConflict("The previous output is unavailable")
+                raise StudioTargetChanged("The previous output is unavailable")
             if replace_output is not None:
                 return await self._replace(
                     request, generated, owner, replace_output, metadata
@@ -498,7 +498,7 @@ class LocalStudioAdapter:
     ) -> WorkspaceOutputRef:
         link = await self._related_link(output)
         if not link or output.owner_version is None:
-            raise StudioOutputConflict("Reload the output before replacing it")
+            raise StudioTargetChanged("Reload the output before replacing it")
         if (
             owner.owner_kind is not StudioOwnerKind.LOCAL_CHATBOOK
             or self.chatbooks is None
@@ -519,7 +519,7 @@ class LocalStudioAdapter:
                     output.owner_id, expected_revision=output.owner_version, **payload
                 )
             except (KeyError, ChatbookRevisionConflict) as exc:
-                raise StudioOutputConflict(
+                raise StudioTargetChanged(
                     "The output changed. Reload it before replacing it"
                 ) from exc
         try:

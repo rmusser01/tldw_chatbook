@@ -12,6 +12,7 @@ from .studio_generation import (
     StudioGeneratedOutput,
     StudioJobRunning,
     StudioRetryUnavailable,
+    StudioTargetChanged,
 )
 from .studio_models import (
     ResearchGenerationConfig,
@@ -33,6 +34,8 @@ class StudioAttempt:
     retryable: bool = True
     # The owner has a job that Retry reconnects to.
     job_running: bool = False
+    # Saved as a new output, because the one to replace or follow had changed.
+    target_changed: bool = False
 
     @property
     def unsaved_result(self) -> bool:
@@ -124,15 +127,7 @@ class ResearchStudioService:
                 # An item its owner already created still gets its workspace link.
                 generated = StudioGeneratedOutput("cancelled")
             attempt.truncated = generated.truncated
-            result = await self.owner.save(
-                # Record the sources that were read, not every selected one.
-                replace(request, source_snapshot=generated.sources)
-                if generated.sources
-                else request,
-                generated,
-                replace_output=replace_output,
-                supersedes=supersedes,
-            )
+            result = await self._save(attempt, generated)
             if (
                 result.workspace != request.workspace
                 or result.output_kind is not request.output_kind
@@ -160,6 +155,27 @@ class ResearchStudioService:
             ]
             for stale in idle[: max(0, len(self._attempts) - 32)]:
                 del self._attempts[stale]
+
+    async def _save(
+        self, attempt: StudioAttempt, generated: StudioGeneratedOutput
+    ) -> WorkspaceOutputRef:
+        """Save the result, as a new output if the one to replace has changed."""
+        request = attempt.request
+        if generated.sources:
+            # Record the sources that were read, not every selected one.
+            request = replace(request, source_snapshot=generated.sources)
+        replaced, previous = attempt.replace_output, attempt.supersedes
+        while True:
+            try:
+                return await self.owner.save(
+                    request, generated, replace_output=replaced, supersedes=previous
+                )
+            except StudioTargetChanged:
+                if replaced is None and previous is None:
+                    raise
+                # Follow an edited output. One that is gone has nothing to follow.
+                replaced, previous = None, replaced
+                attempt.target_changed = True
 
     def cancel(self, ref: QualifiedWorkspaceRef, operation_id: str) -> bool:
         event = self._active.get((ref, operation_id))

@@ -31,6 +31,7 @@ from tldw_chatbook.Research_Workspace.studio_generation import (
     StudioCitation,
     StudioGeneratedOutput,
 )
+from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
 from tldw_chatbook.Study_Interop.local_quiz_service import LocalQuizService
 from tldw_chatbook.Study_Interop.local_study_service import LocalStudyService
 from tldw_chatbook.Workspaces import LocalWorkspaceRegistryService
@@ -161,6 +162,68 @@ async def test_local_chatbook_replacement_rejects_stale_owners_and_new_version_r
         "content"
     ] == "Replacement"
     assert await local_studio.adapter.export_output(third, "markdown") == b"New version"
+
+
+class FinishedGenerator:
+    """Return one paid result, and count how often it was asked for."""
+
+    def __init__(self, text="Paid result"):
+        self.text = text
+        self.calls = 0
+
+    async def generate(self, _request, *, on_chunk, cancel_event):
+        self.calls += 1
+        return StudioGeneratedOutput("complete", text=self.text)
+
+
+@pytest.mark.parametrize(
+    ("change", "role"),
+    (
+        ("edited", "replace_output"),
+        ("deleted", "replace_output"),
+        ("deleted", "supersedes"),
+    ),
+)
+async def test_retry_saves_a_new_output_when_the_selected_one_changed(
+    local_studio, monkeypatch, change, role
+):
+    owner, artifacts = local_studio.adapter, local_studio.artifacts
+    turn = request()
+    first = await owner.save(
+        turn, StudioGeneratedOutput("complete", text="First output")
+    )
+    generator = FinishedGenerator()
+    service = ResearchStudioService(generator, owner)
+    later = replace(turn, operation_id="later")
+
+    async def unavailable(*_args, **_kwargs):
+        raise OSError("artifact storage is busy")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(artifacts, "create_chatbook", unavailable)
+        broken.setattr(artifacts, "update_chatbook", unavailable)
+        with pytest.raises((OSError, RuntimeError)):
+            await service.generate(
+                later, lambda _chunk: None, asyncio.Event(), **{role: first}
+            )
+    if change == "edited":
+        await owner.edit_output(first, "Edited elsewhere")
+    else:
+        await artifacts.delete_chatbook(
+            first.owner_id, expected_revision=first.owner_version
+        )
+
+    saved = await service.retry(turn.workspace, "later")
+    assert saved.owner_id != first.owner_id
+    record = await owner.resolve_output(saved)
+    assert record["metadata"]["content"] == "Paid result"
+    if change == "edited":
+        kept = await artifacts.get_chatbook(first.owner_id)
+        assert kept["metadata"]["content"] == "Edited elsewhere"
+    assert generator.calls == 1
+    attempt = service.attempt(later)
+    assert attempt.target_changed and not attempt.unsaved_result
+    assert await service.retry(turn.workspace, "later") == saved
 
 
 async def test_local_flashcard_child_failure_leaves_no_visible_partial_owner(

@@ -1,8 +1,10 @@
+import asyncio
 from dataclasses import replace
 
 import pytest
 
 from Tests.Research_Workspace.test_copy_models import LOCAL
+from Tests.Research_Workspace.test_local_studio import FinishedGenerator
 from Tests.Research_Workspace.test_local_studio import local_studio as local_studio
 from Tests.Research_Workspace.test_studio_generation import request
 from Tests.Research_Workspace.test_studio_models import ROUTE, SERVER, SOURCE
@@ -17,8 +19,9 @@ from tldw_chatbook.Research_Workspace.studio_generation import (
     StudioGeneratedOutput,
     StudioRetryUnavailable,
 )
+from tldw_chatbook.Research_Workspace.studio_service import ResearchStudioService
 from tldw_chatbook.Research_Workspace.workspace_search import search_workspace
-from tldw_chatbook.tldw_api.exceptions import APIResponseError
+from tldw_chatbook.tldw_api.exceptions import APIConnectionError, APIResponseError
 
 pytestmark = pytest.mark.asyncio
 
@@ -201,6 +204,51 @@ async def test_server_studio_uses_canonical_artifact_versions_and_reloads_proven
             server_request(operation_id="replace-2"), body, replace_output=first
         )
     assert server.writes == [("create", first.owner_id), ("update", first.owner_id, 1)]
+
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.parametrize("change", ("edited", "raced", "deleted"))
+async def test_a_server_result_is_kept_when_its_target_changed(monkeypatch, change):
+    server = _ArtifactServer()
+    owner = ServerStudioAdapter(lambda _ref: server)
+    first = await owner.save(
+        server_request(), StudioGeneratedOutput("complete", text="First output")
+    )
+    generator = FinishedGenerator()
+    service = ResearchStudioService(generator, owner)
+    later = server_request(operation_id="later")
+
+    async def unavailable(_workspace_id):
+        raise APIConnectionError("offline")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(server, "list_workspace_artifacts", unavailable)
+        with pytest.raises(APIConnectionError):
+            await service.generate(
+                later, lambda _chunk: None, asyncio.Event(), replace_output=first
+            )
+    if change == "edited":
+        await owner.edit_output(first, "Edited elsewhere")
+    elif change == "deleted":
+        del server.saved[first.owner_id]
+    else:
+
+        async def edited_first(_workspace_id, artifact_id, _payload):
+            server.saved[artifact_id].update(version=2, content="Edited elsewhere")
+            raise APIResponseError(409, "Conflict")
+
+        monkeypatch.setattr(server, "update_workspace_artifact", edited_first)
+
+    saved = await service.retry(SERVER, "later")
+    assert saved.owner_id != first.owner_id
+    assert server.saved[saved.owner_id]["content"] == "Paid result"
+    if change != "deleted":
+        assert server.saved[first.owner_id]["content"] == "Edited elsewhere"
+    metadata = server.saved[saved.owner_id]["producer_metadata"]
+    assert metadata["research_generation"].get("supersedes_owner_id") == (
+        None if change == "deleted" else first.owner_id
+    )
+    assert generator.calls == 1 and service.attempt(later).target_changed
 
 
 async def test_server_output_requires_a_confirmed_owner_receipt_and_scoped_authority():

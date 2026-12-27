@@ -162,6 +162,10 @@ class StudioRetryUnavailable(ValueError):
     """Retry cannot continue the captured Studio generation."""
 
 
+class StudioTargetChanged(ValueError):
+    """The output to replace or follow was edited or deleted meanwhile."""
+
+
 class StudioJobRunning(ValueError):
     """A native job may still finish, and Retry reconnects to it."""
 

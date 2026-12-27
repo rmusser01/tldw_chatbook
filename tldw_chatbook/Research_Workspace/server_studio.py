@@ -48,7 +48,11 @@ from .server_slides import (
 )
 from .server_studio_audio import ServerStudioAudio, native_speech_ids, speech_artifact_path
 from .server_study import output_creation_time, study_payload, study_result
-from .studio_generation import StudioGeneratedOutput, validate_diagram_text
+from .studio_generation import (
+    StudioGeneratedOutput,
+    StudioTargetChanged,
+    validate_diagram_text,
+)
 from .studio_mapping import (
     SERVER_DIAGRAM_TYPES,
     SERVER_NATIVE_OWNERS,
@@ -887,14 +891,14 @@ class ServerStudioAdapter:
                     or self._metadata(row) is None
                     or row.get("version") != replace_output.owner_version
                 ):
-                    raise ValueError(
+                    raise StudioTargetChanged(
                         "The output changed. Reload it before replacing it"
                     )
                 if (
                     self._reference(ref, row, self._metadata(row)).output_kind
                     is not request.output_kind
                 ):
-                    raise ValueError(
+                    raise StudioTargetChanged(
                         "The output kind changed. Reload it before replacing it"
                     )
             elif row is not None:
@@ -905,7 +909,7 @@ class ServerStudioAdapter:
                 candidate.get("id") == supersedes.owner_id and self._metadata(candidate)
                 for candidate in records
             ):
-                raise ValueError("The previous Server output is unavailable")
+                raise StudioTargetChanged("The previous Server output is unavailable")
 
             try:
                 row = await service.save_workspace_artifact(
@@ -933,7 +937,7 @@ class ServerStudioAdapter:
                     )
                     if replay is not None and self._metadata(replay) == metadata:
                         return self._reference(ref, replay, metadata)
-                    raise ValueError(
+                    raise (StudioTargetChanged if replace_output else ValueError)(
                         "The output changed. Reload it before retrying"
                     ) from exc
                 raise
@@ -988,7 +992,7 @@ class ServerStudioAdapter:
                 if row.get("id") == artifact_id:
                     return validated(row)
             if supersedes and not self._matching_native_link(supersedes, rows, mapping.artifact_type):
-                raise ValueError("The previous Workspace output reference changed")
+                raise StudioTargetChanged("The previous Workspace output reference changed")
             detail = await self._native_detail(output, client)
             if not _is_current(detail):
                 raise ValueError("The native output changed before linking")

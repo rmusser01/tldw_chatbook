@@ -687,13 +687,17 @@ class ResearchStudioRegion(VerticalScroll):
                 owner = STUDIO_OUTPUT_MAPPINGS[
                     ref.data_source, request.output_kind
                 ].owner_label
+                attempt = self._kept_operations(ref).attempt(request)
                 notes = [f"Saved to {owner}"]
+                if attempt and attempt.target_changed:
+                    notes[0] += (
+                        " as a new output, because the original was edited or deleted"
+                    )
                 if row.evidence:
                     notes.append(
                         f"Excerpts from {len(output.source_snapshot)} of "
                         f"{len(request.source_snapshot)} selected sources"
                     )
-                attempt = self._kept_operations(ref).attempt(request)
                 if attempt and attempt.truncated:
                     notes.append(
                         "Cut off at the Max output tokens limit. Raise it and generate again"
