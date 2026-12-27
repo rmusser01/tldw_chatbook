@@ -18,6 +18,7 @@ from tldw_chatbook.Library.library_shell_state import (
     LIBRARY_GLYPH_SELECTED,
 )
 from tldw_chatbook.Library.library_note_import_state import (
+    UNIFORM_RUN_MIN,
     LibraryNoteImportItemSnapshot,
     LibraryNoteImportSnapshot,
 )
@@ -454,6 +455,28 @@ async def test_a_name_box_and_the_state_agree_when_the_state_is_letters_behind(
         await pilot.pause()
         box = app.query_one(f"#{box_id}", Input)
         assert (box.value, told()) == ("ab", ["a", "ab", "ab"])
+
+
+@pytest.mark.parametrize(
+    "changes",
+    (
+        dict(
+            phase="review",
+            preview_items=tuple(
+                _item(item_id=f"item-{n}", name=f"{n}.md")
+                for n in range(UNIFORM_RUN_MIN)
+            ),
+        ),
+        dict(phase="receipt", skipped_count=1, skipped_items=(("a.bin", "No note."),)),
+    ),
+    ids=("equal rows", "skipped files"),
+)
+async def test_a_repaint_can_find_the_title_of_a_fold_by_its_id(changes) -> None:
+    """TASK-49587: Textual does not find an id that was set after mounting."""
+    app = _CanvasApp(_snapshot(**changes))
+    async with app.run_test(size=(80, 30)):
+        title = app.query_one("CollapsibleTitle")
+        assert app.query_one(f"#{title.id}") is title
 
 
 async def test_uncertain_update_requires_explicit_match_confirmation() -> None:
