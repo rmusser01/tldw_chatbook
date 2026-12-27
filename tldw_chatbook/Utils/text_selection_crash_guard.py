@@ -735,6 +735,13 @@ class RepaintClickGuard:
     _held_input: list[tuple[events.Event, _Press | None]] | None = None
     _frames_left = 0
 
+    @property
+    def click_waits(self) -> bool:
+        """Whether a press waits. A key that waits for a repaint too was typed before
+        it, and must not follow it (``key_waits_for_notes_repaint``)."""
+        held = self._held_input or ()
+        return any(isinstance(event, events.MouseDown) for event, _ in held)
+
     async def on_event(self, event: events.Event) -> None:
         if not isinstance(event, _USER_INPUT) or event.is_forwarded:
             await super().on_event(event)  # type: ignore[misc]
@@ -776,11 +783,14 @@ class RepaintClickGuard:
     async def _send_held_input(self) -> None:
         """Send on the input that waits, in order, as far as that goes by now.
 
-        After each press and each release the rest waits for the next frame.
-        Widgets take their messages from queues of their own, so without that
-        the second of two clicks could act first, and an input would take hold
-        of the mouse only after the release of a drag.
+        A frame passes before and after each press and each release. Widgets
+        take their messages from queues of their own. Without the frame after,
+        a key could overtake the click before it, and an input would take hold
+        of the mouse too late for a drag. Without the one before, Backspace,
+        which Textual looks up only once it has come up to the app, would act
+        where the next click has put focus.
         """
+        sent = False
         while self._held_input and self.is_running:  # type: ignore[attr-defined]
             event, press = self._held_input[0]
             is_press = isinstance(event, events.MouseDown)
@@ -789,7 +799,7 @@ class RepaintClickGuard:
                 self._press = press
             elif is_release and self._mouse_down_widget is None:
                 self._press = None  # dropped, or ``Widget.suppress_click``
-            if (is_press or is_release) and not self._aim(event):
+            if (is_press or is_release) and (sent or not self._aim(event)):
                 break
             del self._held_input[0]
             if is_press and self._press is None:
@@ -807,6 +817,7 @@ class RepaintClickGuard:
                     event.ctrl,
                 )
             await super().on_event(event)  # type: ignore[misc]
+            sent = True
             if is_release:
                 self._press, self._moved = None, Offset()
             if is_press or is_release:

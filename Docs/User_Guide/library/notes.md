@@ -573,8 +573,10 @@ that arrives once your hands are off the field paints normally.
 A click in the Notes list, in Recently deleted or on the New note page counts
 also while that page repaints: it acts right after that, on the control you
 clicked, even if the control has moved. If it is gone, or its text has changed
-in more than a number, the click does nothing: click again. A turn of the mouse
-wheel and a drag of the scrollbar can still get lost in that moment.
+in more than a number, the click does nothing: click again. A key pressed at the
+list in that moment acts right after it too, but not if you click before that:
+then only the click counts. A turn of the mouse wheel and a drag of the scrollbar
+can still get lost.
 
 The list stays scrolled where it was while it repaints and when you open a note
 from it. It goes to its top with another filter or sort order, when you come to

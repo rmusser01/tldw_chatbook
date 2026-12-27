@@ -16826,9 +16826,7 @@ class LibraryScreen(BaseAppScreen):
             loading=True,
             disabled=True,
         )
-        # Last, so that no note moves: a click aimed at one hit the row above it
-        # (TASK-49936).
-        return LibraryNotesTreeProjection(
+        return LibraryNotesTreeProjection(  # last, so that no note moves (TASK-49936)
             rows=(*(projection.rows if projection is not None else ()), status_row)
         )
 

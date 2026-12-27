@@ -21,7 +21,7 @@ This document describes the `TldwCli` Textual application: startup phases, the s
 
 ## The app class
 
-`TldwCli` composes `TextualAppGuards` before `App`. The aggregate in `Utils/text_selection_crash_guard.py` includes the Textual 8.x text-selection crash guard, detached-focus recovery, input activity tracking, thread-worker context isolation, and `RepaintClickGuard`: a mouse press or release on a control that a repaint has just removed, or is about to remove, waits for the new layout and then goes to the control's replacement, or nowhere if there is none. All input behind it waits too, for 120 frames at most: about two seconds, longer in a busy app. A widget opts in with `RECOMPOSE_KEEPS_CLICKS` (`Widgets/recompose_capture_guard.py`), so far the Notes list, Recently deleted and the New note page (TASK-49936).
+`TldwCli` composes `TextualAppGuards` before `App`. The aggregate in `Utils/text_selection_crash_guard.py` includes the Textual 8.x text-selection crash guard, detached-focus recovery, input activity tracking, thread-worker context isolation, and `RepaintClickGuard`: a mouse press or release on a control that a repaint has just removed, or is about to remove, waits for the new layout and then goes to the control's replacement, or nowhere if there is none. All input behind it waits too. The wait for a new layout ends after 120 frames in all: about two seconds, longer in a busy app. A widget opts in with `RECOMPOSE_KEEPS_CLICKS` (`Widgets/recompose_capture_guard.py`), so far the Notes list, Recently deleted and the New note page (TASK-49936).
 
 On Windows, `ThreadWorkerContextGuard.on_load` installs dev's short/coarse
 `textual.timer.sleep` policy before checking for an already-installed executor

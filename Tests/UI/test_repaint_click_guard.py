@@ -30,6 +30,7 @@ from contextlib import asynccontextmanager
 import pytest
 from textual import events
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen
 from textual.widgets import Button, Input, ListView, Static
@@ -57,12 +58,13 @@ class _Canvas(RecomposeCaptureGuard, Vertical):
     #: The name of the attribute that says which note a row is, or ``""``.
     record = "note_id"
     header = ""
+    text = ""
     _hold: tuple[str, asyncio.Event, asyncio.Event] | None = None
 
     def compose(self) -> ComposeResult:
         if self.header:
             yield Static(self.header, id="header", markup=False)
-        yield Input(id="filter")
+        yield Input(self.text, id="filter")
         with Vertical(), Vertical(), Vertical():
             yield Button(self.mode, id="mode", compact=True, disabled=self.busy)
         yield Button("Move note", id="move", name=self.selected, compact=True)
@@ -107,6 +109,10 @@ class _App(TextualAppGuards, App[None]):
     Input { height: 3; }
     Vertical { height: auto; }
     """
+    BINDINGS = [
+        Binding("n", "act('n')"),
+        Binding("space", "act('space')", priority=True),
+    ]
 
     def __init__(self) -> None:
         super().__init__()
@@ -121,6 +127,9 @@ class _App(TextualAppGuards, App[None]):
         below.active_effect_duration = 0  # or it ignores a second click for 0.2 s
         yield below
         yield Input(id="outside")
+
+    def action_act(self, key: str) -> None:
+        self.acted.append(key)
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.acted.append(str(event.button.label))
@@ -351,8 +360,9 @@ async def test_a_click_that_a_handler_suppressed_stays_suppressed() -> None:
 
 
 async def test_input_behind_a_click_keeps_its_place() -> None:
-    """Text typed after a click into the filter goes into the filter, later clicks
-    go to what was on screen when they were made, and the mouse ends where it is."""
+    """Text typed after a click into the filter goes into the filter, and so does
+    Backspace, which Textual looks up a moment later. Later clicks go to what was
+    on screen when they were made, and the mouse ends where it is."""
     async with _running() as (app, canvas, settle):
         app.query_one("#outside").focus()
         await settle()
@@ -363,15 +373,32 @@ async def test_input_behind_a_click_keeps_its_place() -> None:
             notes=("New 0m", "Apple 1m", "Bread 2m", "Cake 3m")
         ):
             await app.send(*CLICK, at=filter_)
-            await app.send("h", "i")
+            await app.send("h", "i", "backspace")
             await app.send(*CLICK, at=mode)
             await app.send(*CLICK, at=cake)
             await app.send(events.MouseMove, at=mode)
         await settle()
-        assert app.query_one("#filter", Input).value == "hi"
+        assert app.query_one("#filter", Input).value == "h"
         assert app.query_one("#outside", Input).value == ""
         assert app.acted == ["Select", "Cake 3m"]
         assert app.get_widget_at(*app.mouse_position)[0] is app.query_one("#mode")
+
+
+async def test_only_a_press_counts_as_a_waiting_click() -> None:
+    """A key that waits for a repaint too is dropped if the user has clicked since
+    (``key_waits_for_notes_repaint``). One typed between a press and its release
+    is for what was pressed, and only the release waits then."""
+    async with _running() as (app, canvas, settle):
+        at = _centre(app, "#filter")
+        await app.send(DOWN, at=at)
+        async with canvas.rebuilding():
+            await app.send(UP, at=at)
+            assert app._held_input and not app.click_waits
+            await app.send(DOWN, at=at)
+            assert app.click_waits
+            await app.send(UP, at=at)
+        await settle()
+        assert not app.click_waits
 
 
 async def test_waiting_clicks_act_in_the_order_they_were_made() -> None:
@@ -384,6 +411,19 @@ async def test_waiting_clicks_act_in_the_order_they_were_made() -> None:
             await app.send(*CLICK, at=cake)
         await settle()
         assert app.acted == ["Select", "Cake 3m"]
+
+
+@pytest.mark.parametrize("key", ["n", "space"])
+@pytest.mark.parametrize("aimed_at", ["#mode", "#row-1"])
+async def test_a_key_does_not_overtake_the_click_before_it(aimed_at, key) -> None:
+    """The button posts ``Pressed`` only once it has handled its click. The app
+    looks up a priority key (Space) at once."""
+    async with _running() as (app, canvas, settle):
+        at, label = _centre(app, aimed_at), app.query_one(aimed_at, Button).label
+        async with canvas.rebuilding():
+            await app.send(*CLICK, key, at=at)
+        await settle()
+        assert app.acted == [str(label), key]
 
 
 async def test_input_that_comes_in_as_the_rest_is_sent_stays_behind_it() -> None:
@@ -446,16 +486,17 @@ async def test_a_waiting_click_on_an_empty_list_is_still_a_click() -> None:
         assert clicked == [listing]
 
 
-async def test_a_drag_during_a_rebuild_lets_the_mouse_go() -> None:
-    """The input takes the mouse when it handles the press, and gives it back on
-    the release, wherever that is."""
-    async with _running() as (app, canvas, settle):
+async def test_a_drag_during_a_rebuild_selects_and_lets_the_mouse_go() -> None:
+    """The input takes the mouse when it handles the press. It then gets the moves
+    outside it too, and gives the mouse back on the release, wherever that is."""
+    async with _running(text="abcdefghij") as (app, canvas, settle):
         text, below = _centre(app, "#filter"), _centre(app, "#below")
         async with canvas.rebuilding():
             await app.send(DOWN, at=text)
             await app.send(events.MouseMove, UP, at=below)
         await settle()
         assert app.mouse_captured is None
+        assert app.query_one("#filter", Input).selected_text
         await app.send(*CLICK, at=below)
         await settle()
         assert app.acted == ["Below"]

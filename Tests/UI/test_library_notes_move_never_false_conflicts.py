@@ -1259,6 +1259,7 @@ async def test_the_identity_a_notes_repaint_restores(
     [
         pytest.param(False, True, ["enter"], id="sent"),
         pytest.param(True, True, [], id="clicked-elsewhere"),
+        pytest.param("waits", True, [], id="clicked-and-that-waits"),  # TASK-49936
         # It could press a button in the dialog that opened meanwhile.
         pytest.param(False, False, [], id="under-a-dialog"),
     ],
@@ -1269,9 +1270,15 @@ async def test_a_key_that_waited_for_a_notes_repaint(clicked, on_top, sent) -> N
         key_waits_for_notes_repaint,
     )
 
-    after_repaint, posted = [], []
+    after_repaint, app_queue, posted = [], [], []
+
+    async def on_event(event) -> None:
+        posted.append(event)
+
     canvas = SimpleNamespace(
-        _pruning=False, _recompose_required=True, call_next=after_repaint.append
+        _pruning=False,
+        _recompose_required=True,
+        call_next=lambda *call: after_repaint.append(call),
     )
     screen = SimpleNamespace(
         focused=object(),  # the neighbour
@@ -1279,14 +1286,19 @@ async def test_a_key_that_waited_for_a_notes_repaint(clicked, on_top, sent) -> N
         _library_input_focus=None,
         is_active=True,
         query=lambda selector: [canvas],
-        app=SimpleNamespace(post_message=posted.append),
+        app=SimpleNamespace(call_later=app_queue.append, on_event=on_event),
     )
     assert key_waits_for_notes_repaint(screen, events.Key("enter", None))
+    ((call, *args),) = after_repaint
+    call(*args)
     assert not posted
-    if clicked:
+    # The app takes what came in before the end of the repaint first.
+    if clicked == "waits":
+        screen.app.click_waits = True
+    elif clicked:
         screen._library_input_focus = object()
     screen.is_active = on_top
-    after_repaint[0]()
+    await app_queue[0]()
     assert [event.key for event in posted] == sent
     canvas._pruning = True  # it may never get to the callback
     assert not key_waits_for_notes_repaint(screen, events.Key("enter", None))

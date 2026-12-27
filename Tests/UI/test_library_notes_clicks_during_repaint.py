@@ -23,7 +23,7 @@ import sqlite3
 
 import pytest
 from textual import events
-from textual.widgets import Button, TextArea
+from textual.widgets import Button, Input, TextArea
 
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.library_notes_bulk_support import (
@@ -58,6 +58,13 @@ def _patient(monkeypatch) -> None:
         "test_library_notes_trash_pages_and_purges",
     ):
         monkeypatch.setattr(f"Tests.UI.{helper}.WAIT", WAIT)
+    # The app gives up on a note after 3 s and on its sources after 5 s. That is
+    # too short for a test at a busy machine's pace, and says nothing about clicks.
+    for limit in (
+        "LIBRARY_NOTE_LOAD_DEADLINE_SECONDS",
+        "LIBRARY_SOURCE_SNAPSHOT_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.setattr(f"tldw_chatbook.UI.Screens.library_screen.{limit}", WAIT)
 
 
 class _Host(TextualAppGuards, LibraryProductionCSSHarness):
@@ -107,18 +114,22 @@ async def _settled(host, screen) -> None:
         raise AssertionError(f"Notes does not come to rest: {busy}") from None
 
 
+def _send(host, event: events.Event) -> None:
+    event.set_sender(host)
+    host._driver.send_message(event)
+
+
 def _click(host, at) -> None:
     for kind in (events.MouseDown, events.MouseUp):
-        event = kind(None, *at, 0, 0, 1, False, False, False)
-        event.set_sender(host)
-        host._driver.send_message(event)
+        _send(host, kind(None, *at, 0, 0, 1, False, False, False))
 
 
 async def _click_during_a_repaint(
-    host, screen, find, change=None, repaint=None
+    host, screen, find, change=None, repaint=None, typed=""
 ) -> None:
     """Click the control ``find()`` returns while the list or page it is on
-    repaints, after ``change()``."""
+    repaints, after ``change()``. The key ``typed`` comes first, and waits for the
+    repaint as well."""
     await _settled(host, screen)
     control = find()
     canvas = next(
@@ -140,10 +151,24 @@ async def _click_during_a_repaint(
         change()
     (repaint or screen._refresh_library_notes_trash)()
     await until(stopped.is_set, "there was no repaint", WAIT)
+    if typed:
+        _send(host, events.Key(typed, typed))
+        await until(lambda: canvas._next_callbacks, "the key does not wait", WAIT)
     taken = host.taken + 2
     _click(host, at)
     await until(lambda: host.taken >= taken, "the click did not come in", WAIT)
     go_on.set()
+    await _settled(host, screen)
+
+
+async def _started(host) -> None:
+    """Wait until the Library has started. The helpers that open a page look for its
+    row once, and the rail is still rebuilt after the Library says it is loaded."""
+    screen = host.screen
+    row = f"#library-row-{LIBRARY_ROW_BROWSE_NOTES}"
+    await until(
+        lambda: screen._library_loaded and screen.query(row), "no Library", WAIT
+    )
     await _settled(host, screen)
 
 
@@ -193,6 +218,7 @@ async def test_a_click_during_a_repaint_of_the_list_acts_on_its_control(
         return read(**query)
 
     async with host.run_test(size=(160, 45)) as pilot:
+        await _started(host)
         screen = await notes_ready(host, pilot)
         edits: list[dict[str, str]] = []
         monkeypatch.setattr(
@@ -203,11 +229,16 @@ async def test_a_click_during_a_repaint_of_the_list_acts_on_its_control(
             return _click_during_a_repaint(host, screen, find, change, repaint)
 
         async def opened(title: str) -> None:
-            await until(
-                lambda: screen._notes_state.selected_note_id == seed.note_ids[title],
-                f"{title} did not open",
-                WAIT,
-            )
+            def is_open() -> bool:
+                note = screen._library_note_session.snapshot
+                return (
+                    note is not None
+                    and note.note_id == seed.note_ids[title]
+                    and bool(screen.query("#library-note-save"))
+                )
+
+            await until(is_open, f"{title} did not open", WAIT)
+            await _settled(host, screen)
 
         def offsets_shown(*what):
             return _offsets_shown_by_a_repaint(host, screen, monkeypatch, *what)
@@ -219,9 +250,13 @@ async def test_a_click_during_a_repaint_of_the_list_acts_on_its_control(
             )
             await _settled(host, screen)
 
+        # What was typed at New before the click must not end up in the filter.
         screen.query_one("#library-notes-new").focus()
-        await click(lambda: screen.query_one("#library-notes-filter"))
-        assert screen.focused is screen.query_one("#library-notes-filter")
+        await _click_during_a_repaint(
+            host, screen, lambda: screen.query_one("#library-notes-filter"), typed="z"
+        )
+        field = screen.query_one("#library-notes-filter", Input)
+        assert (screen.focused, field.value) == (field, "")
 
         await click(lambda: folder_row(screen, "Recipes"))
         await until(
@@ -276,7 +311,6 @@ async def test_a_click_during_a_repaint_of_the_list_acts_on_its_control(
             patch.setattr(service, "locate_note_tree_placement", located)
             await click(lambda: row_for(screen, "Soup"))
             await opened("Soup")
-            await _settled(host, screen)
         assert len(lines) > 1 and len(set(lines)) == 1, lines
         # Nor does the open note's text move, with its cursor in view.
         screen.query_one("#library-note-save").focus()
@@ -369,6 +403,7 @@ async def test_a_click_during_a_repaint_of_the_pane_acts_on_its_control(
         return lambda: db.restore_note(seed.ids[title], expected_version=2)
 
     async with host.run_test(size=(160, 45)) as pilot:
+        await _started(host)
         screen = await _open_trash(host, pilot, count=len(titles))
 
         def restore_of(title: str) -> Button:
