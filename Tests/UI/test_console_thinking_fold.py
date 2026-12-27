@@ -105,7 +105,6 @@ def test_the_run_status_says_thinking_before_the_reply_streams():
 
     node.thinking = ThinkingEnvelope((_displayable(SHORT),))
     assert store.live_reply_phase(session.id) == "thinking"
-    assert store.has_live_reply_output(session.id)
     assert copy() == "Thinking…"
 
     store._stream_chunks_by_message[current.id] = ["Here is"]

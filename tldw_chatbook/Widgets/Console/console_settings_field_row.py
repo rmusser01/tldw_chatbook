@@ -42,7 +42,10 @@ from textual.css.query import NoMatches, QueryError
 from textual.widget import Widget
 from textual.widgets import Button, Collapsible, Input, Select, Static
 
-from tldw_chatbook.Chat.console_provider_endpoints import effective_provider_endpoint
+from tldw_chatbook.Chat.console_provider_endpoints import (
+    console_send_endpoint,
+    effective_provider_endpoint,
+)
 from tldw_chatbook.Chat.console_provider_support import (
     MODEL_CONFIG_FIELDS,
     MODEL_FIELD_LABELS,
@@ -161,8 +164,8 @@ GENERATION_CONTROL_UNKNOWN_COPY = "Support not verified for this model."
 #: Settings labels it, and its row says why (TASK-33002.7).
 UNSENT_CHOICE_SUFFIX = "(not supported here)"
 UNSENT_CHOICE_COPY = "{level} is not supported here, so it is not sent."
-#: An inherited 4,096 a reasoning model is sent more of (A2 review round 1):
-#: the Source cell (18 cells) and the help line name what goes on the wire.
+#: An inherited 4,096 a reasoning model is sent more of: the Source cell
+#: (18 cells) and the help line name what goes on the wire.
 REASONING_MAX_TOKENS_SOURCE = "auto · {budget:,}"
 REASONING_MAX_TOKENS_HELP = (
     "Sends {budget:,} for this reasoning model; a value you type is sent as typed."
@@ -1013,6 +1016,8 @@ class ConsoleSettingsFieldRowsMixin:
             except (NoMatches, QueryError):  # composing: the field is not mounted
                 endpoint = None
             endpoint = endpoint or self._base_url_for_provider(provider)
+            # The server the send reads, as the send resolves it.
+            endpoint = console_send_endpoint(self._app_config, provider, endpoint)
             offered = reasoning_effort_values_sent(
                 provider, domain, self._app_config, endpoint=endpoint, model=model
             )
@@ -1180,8 +1185,8 @@ class ConsoleSettingsFieldRowsMixin:
         edited = frozenset(
             name for name in FIELD_ROW_FIELDS if MODEL_FIELD_LABELS[name] in labels
         )
-        # A2 review round 1: a typed Max tokens is the chat's own even at the
-        # value it showed, so a reasoning model is sent what was typed.
+        # A typed Max tokens is the chat's own even at the value it showed,
+        # so a reasoning model is sent what was typed.
         edited |= {"max_tokens"} & getattr(self, "_edited_generation_fields", set())
         key = (provider, model, edited, chat_pair)
         if self._field_source_cache is None or self._field_source_cache[0] != key:
@@ -1220,8 +1225,8 @@ class ConsoleSettingsFieldRowsMixin:
     def _reasoning_max_tokens(self) -> int | None:
         """Return what a send carries for the inherited Max tokens, if it differs.
 
-        A2 review round 1: a self-hosted model known to reason is sent more
-        than the provider table's 4,096 (``reasoning_reply_max_tokens``).
+        A self-hosted model known to reason is sent more than the provider
+        table's 4,096 (``reasoning_reply_max_tokens``).
 
         Returns:
             The budget sent, or None when the field's own value is sent.
@@ -1232,11 +1237,14 @@ class ConsoleSettingsFieldRowsMixin:
             endpoint = self._discovery_endpoint_value(provider)
         except (NoMatches, QueryError, ValueError):
             return None
+        endpoint = endpoint or self._base_url_for_provider(provider)
+        estimate = self._context_estimate  # the window Model shows, once known
         return reasoning_max_tokens_default(
             provider,
             self._current_model_value(),
-            endpoint or self._base_url_for_provider(provider),
+            console_send_endpoint(self._app_config, provider, endpoint),
             value,
+            window=estimate.token_limit if estimate.token_limit_verified else None,
         )
 
     def _focus_view_open_target(self) -> None:

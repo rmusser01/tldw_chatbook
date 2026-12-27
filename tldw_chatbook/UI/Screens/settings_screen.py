@@ -100,6 +100,7 @@ from ...Widgets.state_checkbox import StateCheckbox
 from ...Chat.console_provider_endpoints import (
     URL_BASED_PROVIDER_KEYS,
     builtin_provider_endpoint,
+    console_send_endpoint,
     effective_provider_endpoint,
     first_configured_endpoint,
     generic_endpoint_differs,
@@ -13572,8 +13573,8 @@ class SettingsScreen(BaseAppScreen):
         edited = tokens != (state.effective_tokens or 0) or bool(
             self._provider_draft_value("model_context_window_reset")
         )
-        if self._provider_draft_value("endpoint") is None:  # A2 review round 1:
-            self._endpoint_override = None  # Revert, Save or a switch dropped the edit
+        if self._provider_draft_value("endpoint") is None:  # Revert, Save or a
+            self._endpoint_override = None  # switch dropped the Endpoint edit
         note = override_saved_elsewhere(self._endpoint_override, provider, model_id)
         if tokens <= 0 and not edited and state.server_reported:
             return "not set", state.unknown_copy + note  # no assumed size is true
@@ -14070,10 +14071,11 @@ class SettingsScreen(BaseAppScreen):
                 ]
             ]
         endpoint = self._provider_display_setting_values().get("endpoint")
+        endpoint = console_send_endpoint(self._app_config_mapping(), str(provider or ""), endpoint)
         offered = self._model_profile_reasoning_effort_options(
             provider, model, self._app_config_mapping(), endpoint
         )
-        # A2 review round 1: "high (sent as xhigh)" where the server lists xhigh.
+        # "high (sent as xhigh)" where the server lists xhigh but not high.
         options = [(v + server_effort_note(v, endpoint, model), v) for v in offered]
         saved_text = str(saved or "").strip()
         if saved_text in REASONING_EFFORT_OPTIONS - {""} - set(offered):

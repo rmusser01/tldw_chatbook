@@ -491,6 +491,59 @@ def console_own_table_endpoint(
     return resolved
 
 
+def console_send_endpoint(
+    app_config: Mapping[str, object], provider: str, base_url: object = None
+) -> str | None:
+    """The endpoint a Console send of ``provider`` reaches.
+
+    The chat's own Endpoint (``base_url``) when it sets one, else the one the
+    send falls back to: a custom endpoint's entry, llama.cpp's override chain,
+    or the provider's configured (then built-in) endpoint, as the gateway
+    resolves them. The send selection and Chat settings read a server's
+    ``/props`` report under this one URL, so both describe the same server.
+
+    Args:
+        app_config: The loaded configuration.
+        provider: The provider identity.
+        base_url: The chat's Endpoint, if any.
+
+    Returns:
+        The endpoint, or None when the provider has none.
+    """
+    import os
+
+    from .console_provider_support import resolve_console_provider_identity
+    from .console_session_settings import (
+        console_provider_settings,
+        normalize_llamacpp_base_url,
+    )
+    from .custom_endpoint_registry import entry_for
+
+    def text(value: object) -> str | None:
+        value = str(value).strip() if value is not None else ""
+        return value if value and value.lower() not in {"none", "null"} else None
+
+    entry = entry_for(app_config, provider)
+    if entry is not None:
+        return entry.base_url
+    selected = text(base_url)
+    identity = resolve_console_provider_identity(provider)
+    settings = console_provider_settings(app_config, identity.readiness_key or provider)
+    if identity.uses_direct_llama_path:
+        console = app_config.get("console")
+        console = console if isinstance(console, Mapping) else {}
+        fallback = (
+            os.environ.get("TLDW_CONSOLE_LLAMA_CPP_BASE_URL")
+            or console.get("llama_cpp_base_url_override")
+            or first_configured_endpoint(settings)
+        )
+        return normalize_llamacpp_base_url(selected or text(fallback))
+    resolved = effective_provider_endpoint(identity.readiness_key, selected, settings)
+    return console_own_table_endpoint(
+        identity.execution_key, app_config, resolved, settings, selected
+    )
+
+
 def adapter_api_base_url(execution_key: str, base_url: str | None) -> str | None:
     """Project the transport base; legacy custom slots accept the full endpoint.
 

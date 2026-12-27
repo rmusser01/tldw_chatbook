@@ -126,10 +126,8 @@ _TEMPLATE_KWARGS_THINKING_KEYS = frozenset({"local_mlx_lm"})
 # Qwen3.8's validate reasoning_effort and raise on unknown values ("minimal"
 # -> HTTP 500). "high" is aliased to "xhigh" by the template and is safe;
 # "none" is safe because we pair it with enable_thinking=false which
-# short-circuits the template's validation block. A2 review round 1
-# (2026-12-21): that server reports only low/medium/xhigh in /props, so
-# server_sent_effort sends "high" as "xhigh"; a re-read of the walkthrough
-# server's /props (0.0.0.0:9931) was not possible, it was not running.
+# short-circuits the template's validation block. Such a server's /props
+# lists only low/medium/xhigh, so server_sent_effort sends "high" as "xhigh".
 _TEMPLATE_SAFE_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "none"})
 
 _LOCAL_REASONING_EXECUTION_KEYS = (
@@ -436,19 +434,19 @@ def _registry_family_provider(
 #: whether it reports reasoning support. Written by the Console's ``/props``
 #: reads (the chat-open window probe and the send-time reasoning metadata
 #: read), and the window the same read reported (TASK-47851). A router serves
-#: each model's own ``/props?model=`` (A2 review round 1: keyed by server, an
-#: 8k model was sent a 131k reasoner's budget); model "" is a read that named
-#: no model, the one-model server's answer for every model.
+#: each model's own ``/props?model=``, so one model's report must not set
+#: another's levels or budget; model "" is a read that named no model, the
+#: one-model server's answer for every model.
 _SERVER_REASONING: dict[
     tuple[str, str], tuple[frozenset[str] | None, bool, int | None]
 ] = {}
 _SERVER_REASONING_MAX_ENTRIES = 64
-#: A2 review round 2: the model a send that named none resolved to, per
+#: The model a send that named none resolved to, per
 #: server (llama.cpp's first ``/v1/models`` entry). That send's reads name it
 #: (``?model=``) and record under it, so a blank-model chat's lookups read it
 #: there (``_report_key``).
 _SERVER_DEFAULT_MODEL: dict[str, str] = {}
-#: A2 review round 3: whether a server's no-model report may stand for a
+#: Whether a server's no-model report may stand for a
 #: model with no read of its own: True when its ``/v1/models`` listed exactly
 #: one model, False for more, or when a ``/props`` read answered as a router.
 #: Unknown (absent) counts as one model.
@@ -457,8 +455,8 @@ _SERVER_ONE_MODEL: dict[str, bool] = {}
 
 def _server_root(endpoint: object) -> str:
     """One spelling per server, the send's: no chat or ``/props`` route, no
-    ``/v1`` or slash, and a scheme-less loopback read as ``http://`` (A2
-    review round 3: the editors passed the Endpoint text as typed)."""
+    ``/v1`` or slash, and a scheme-less loopback read as ``http://``, so the
+    Endpoint text an editor holds names the server the send reads."""
     from .console_session_settings import normalize_llamacpp_base_url
 
     text = str(endpoint or "").strip()
@@ -508,8 +506,7 @@ def record_server_reasoning_caps(
 
     A report without levels forgets earlier ones: the server may now run
     another model and template. It is kept as that model's own "no
-    reasoning", so the lookup does not fall back to a no-model read's report
-    (A2 review round 2).
+    reasoning", so the lookup does not fall back to a no-model read's report.
 
     Args:
         endpoint: The URL that was read.
@@ -544,8 +541,8 @@ def server_reasoning_report(
 
     ``model``'s own report, else, only when it has none and the server serves
     one model, what a read naming no model got. A router's unread model keeps
-    the factory budget and the full level list until its own read lands (A2
-    review round 3): over-budgeting an unknown 8k model is the worse error.
+    the factory budget and the full level list until its own read lands:
+    over-budgeting an unknown 8k model is the worse error.
     """
     key = _report_key(endpoint, model)
     report = _SERVER_REASONING.get(key)
@@ -563,7 +560,7 @@ def server_sent_effort(
     skips the template's level check), not a level, so it is never rejected.
     A listed "xhigh" carries an unlisted "high": live (llama.cpp b10430 +
     Qwen3.8) the template aliases "high" to "xhigh" while ``/props`` lists
-    only low/medium/xhigh (A2 review round 1). Another unlisted level is
+    only low/medium/xhigh. Another unlisted level is
     rejected (None).
     """
     levels = server_reasoning_report(endpoint, model)[0]
@@ -621,9 +618,11 @@ def reasoning_reply_max_tokens(
     self-hosted model known to reason -- its server reports reasoning support
     (``/props``) or this process saw it stream thinking -- gets
     ``REASONING_DEFAULT_MAX_TOKENS`` instead, at most half the known window
-    so the rest stays for input. Only the provider table's template value is
-    replaced: a Max tokens set on this chat, as a model default, as a saved
-    Console default or in Console Behavior is the user's, whatever its value.
+    so the rest stays for input (the gateway bounds it again by the window it
+    attaches to the send, ``reasoning_budget_within``). Only the provider
+    table's template value is replaced: a Max tokens set on this chat, as a
+    model default, as a saved Console default or in Console Behavior is the
+    user's, whatever its value.
 
     Args:
         settings: The chat's ``ConsoleSessionSettings``.
@@ -636,7 +635,7 @@ def reasoning_reply_max_tokens(
         The Max tokens to send, or None to send none.
     """
     value = settings.max_tokens
-    budget = _reasoning_default_budget(provider, model, endpoint, value)
+    budget = reasoning_max_tokens_default(provider, model, endpoint, value)
     if budget is None:
         return value
     from .console_session_settings import (
@@ -654,49 +653,66 @@ def reasoning_reply_max_tokens(
     return budget if layer is ConsoleValueLayer.PROVIDER_SCALARS else value
 
 
-def _reasoning_default_budget(
-    provider: str, model: object, endpoint: object, value: object
+def reasoning_budget_within(budget: int | None, window: int | None) -> int | None:
+    """Hold a reasoning default ``budget`` to half ``window``, never under 4,096.
+
+    The other half stays for input. The send's selection applies it with the
+    window it knows; the gateway applies it again with the window it attaches
+    to the send, which may be newer or a saved Context window override.
+
+    Args:
+        budget: The reasoning default, or None.
+        window: The context window, or None when unknown.
+
+    Returns:
+        The bounded budget; ``budget`` itself when either is None.
+    """
+    if budget is None or window is None:
+        return budget
+    return max(FACTORY_PROVIDER_MAX_TOKENS, min(budget, window // 2))
+
+
+def reasoning_max_tokens_default(
+    provider: str,
+    model: object,
+    endpoint: object,
+    value: object,
+    *,
+    window: int | None = None,
 ) -> int | None:
-    """What an inherited factory ``value`` becomes for a known reasoner, or None."""
+    """Return what an inherited factory ``value`` is sent as for a known reasoner.
+
+    The send (``reasoning_reply_max_tokens``) and Chat settings' Max tokens
+    row both read it, so the field names what goes on the wire.
+
+    Args:
+        provider: The send's or draft's provider.
+        model: Its model, or None.
+        endpoint: Its endpoint, or None.
+        value: The inherited Max tokens.
+        window: The window the send will use, when the caller knows it: the
+            gateway bounds the budget by it too.
+
+    Returns:
+        The budget sent, or None when a send carries ``value`` itself.
+    """
     if value != FACTORY_PROVIDER_MAX_TOKENS:
         return None
     from .console_session_settings import CONSOLE_SEND_OUTCOMES
     from .provider_readiness import is_self_hosted_provider
 
     model_id = _report_key(endpoint, model)[1]  # a blank model: the resolved one
-    _levels, reasons, window = server_reasoning_report(endpoint, model_id)
+    _levels, reasons, known = server_reasoning_report(endpoint, model_id)
     if not is_self_hosted_provider(provider) or not (
         reasons or (provider_config_key(provider), model_id) in _REASONING_OBSERVED
     ):
         return None
-    if window is None:
+    if known is None:
         observed = CONSOLE_SEND_OUTCOMES.window_for(provider, model_id, endpoint)
-        window = observed[0] if observed and observed[1] else None
-    budget = REASONING_DEFAULT_MAX_TOKENS
-    if window is not None:
-        budget = min(budget, window // 2)
-    budget = max(FACTORY_PROVIDER_MAX_TOKENS, budget)
+        known = observed[0] if observed and observed[1] else None
+    budget = reasoning_budget_within(REASONING_DEFAULT_MAX_TOKENS, known)
+    budget = reasoning_budget_within(budget, window)
     return budget if budget != FACTORY_PROVIDER_MAX_TOKENS else None
-
-
-def reasoning_max_tokens_default(
-    provider: str, model: object, endpoint: object, value: object
-) -> int | None:
-    """Return the Max tokens a send carries for an inherited ``value``, if other.
-
-    Chat settings shows the provider table's 4,096 while a reasoning model is
-    sent more (A2 review round 1); the field names what goes on the wire.
-
-    Args:
-        provider: The draft's provider.
-        model: The draft's model.
-        endpoint: The draft's endpoint.
-        value: The field's inherited value.
-
-    Returns:
-        The budget sent, or None when a send carries ``value`` itself.
-    """
-    return _reasoning_default_budget(provider, model, endpoint, value)
 
 
 def reasoning_effort_values_sent(

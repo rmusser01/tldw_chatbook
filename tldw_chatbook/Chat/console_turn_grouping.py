@@ -74,9 +74,9 @@ _REGIONAL_INDICATOR = regex.compile(r"\p{Regional_Indicator}")
 def _char_start(text: str, start: int) -> int:
     """Move a cut at ``start`` to the first grapheme boundary at or after it.
 
-    A2 review rounds 1-2: a tail cut inside a character (a combining or
-    spacing mark, a skin tone, a keycap, a tag sequence, a ZWJ sequence, half
-    a flag) painted half of it. Only a window around the cut is segmented; it
+    A tail cut inside a character (a combining or spacing mark, a skin tone,
+    a keycap, a tag sequence, a ZWJ sequence, half a flag) paints half of
+    it. Only a window around the cut is segmented; it
     starts before any regional-indicator run so flags pair from the run's
     start.
 

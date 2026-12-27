@@ -48,7 +48,8 @@ Tests: Tests/UI/test_console_thinking_fold.py covers three things: a block opens
 
 Live (2026-12-21, sandboxed app at 235x52 against a fake llama.cpp): the title read "▸ Thinking · 55,254 chars · …pellet count -217. · live" and the status row read "Run: Thinking…". A click opened the block, which showed its live tail.
 
-Files: Chat/console_turn_grouping.py, Chat/console_chat_store.py (+3, pin 22430 -> 22433), UI/Console_Modules/agent.py, Widgets/Console/console_transcript.py (+2, pin 8539 -> 8541), the two test files, Docs/User_Guide/console/chat-basics.md.
+Files: Chat/console_turn_grouping.py, Chat/console_chat_store.py (+3, under its unchanged pin), UI/Console_Modules/agent.py, Widgets/Console/console_transcript.py (+2; the final pin is in TASK-47850's 2026-12-26 entry), the two test files, Docs/User_Guide/console/chat-basics.md.
+PR #4333 merge-gate review fixes (2026-12-26): `ConsoleChatStore.has_live_reply_output` had no production caller (the run status reads `live_reply_phase`) and is deleted. Its tests now assert `live_reply_phase` itself, which keeps what they pinned ("" for proprietary-only thinking and a finished or quarantined reply, "writing" for answer text, "thinking" for displayable thinking): Tests/Chat/test_console_live_reply_output_proprietary_thinking.py, Tests/UI/test_console_send_activity_copy.py, Tests/UI/test_console_thinking_fold.py.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

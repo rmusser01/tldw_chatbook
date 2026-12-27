@@ -229,11 +229,11 @@ def initial_settings_draft(
 def committed_explicit_fields(draft: ConsoleSettingsDraftState) -> tuple[str, ...]:
     """Return the generation fields an Apply leaves set on the chat.
 
-    A2 review round 1: a value equal to its default read as inherited, so a
-    chat set to 4,096 was sent the reasoning default. A field the user typed
-    in this open is the chat's own whatever its value; one cleared to inherit
-    is not. The draft's settings carry the chat's earlier marks, which a
-    re-derive (a new pair, Use saved defaults) drops with the values.
+    Telling a set value from an inherited one by value would send a chat set
+    to 4,096 the reasoning default. A field the user typed in this open is
+    the chat's own whatever its value; one cleared to inherit is not. The
+    draft's settings carry the chat's earlier marks, which a re-derive (a new
+    pair, Use saved defaults) drops with the values.
 
     Args:
         draft: The submission's draft.

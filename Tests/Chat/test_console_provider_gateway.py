@@ -3394,7 +3394,7 @@ async def test_resolve_for_send_normalizes_scheme_less_llamacpp_base_url_before_
     assert resolved.ready is True
     assert resolved.base_url == "http://127.0.0.1:9099"
     # Both /props reads name the model: a llama.cpp router answers per model
-    # (A2 review round 1; the send-time read named none before).
+    # (TASK-47850 review round 1; the send-time read named none before).
     assert seen_urls == [
         "http://127.0.0.1:9099/v1/models",
         "http://127.0.0.1:9099/props?model=server-model&autoload=false",

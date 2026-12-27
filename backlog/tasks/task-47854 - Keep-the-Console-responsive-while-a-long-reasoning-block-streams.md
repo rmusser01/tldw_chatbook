@@ -48,7 +48,7 @@ Measurements (method: scratch/a2-live; a fake llama.cpp streams reasoning_conten
 
 Guard: Tests/UI/test_console_thinking_live_tail.py: a long live block paints only its tail, while the text read for copy is whole; an ended block that stays open paints in full; unit checks for the view. Both negative controls failed (the old Content line, and the old signature).
 
-Files: Chat/console_turn_grouping.py, Widgets/Console/console_transcript.py (+3, pin 8536 -> 8539 with a dated comment), Tests/UI/test_console_thinking_live_tail.py, Docs/User_Guide/console/chat-basics.md.
+Files: Chat/console_turn_grouping.py, Widgets/Console/console_transcript.py (+3; the final pin is in TASK-47850's 2026-12-26 entry), Tests/UI/test_console_thinking_live_tail.py, Docs/User_Guide/console/chat-basics.md.
 
 A2 review round 1 (2026-12-21):
 - Harness committed: Tests/UI/test_console_thinking_live_tail_bench.py (marked optional and bootstrap_profile; a private-profile child is not passed --run-optional, so it would always skip). Exact command: `pytest Tests/UI/test_console_thinking_live_tail_bench.py --run-optional -s -p no:xdist`. For the before numbers, copy the file into a checkout of cea07dab0e and run the same command. Rerun 2026-12-21 at load 37-51 through the scratch runner: before 36.7 / 49.4 / 80.4 / 106.4 ms median at 2.6k / 31k / 91k / 181k characters (its size assertion fails); after 30.7 / 34.2 / 35.3 / 35.8 ms (passes). These are lower than the first scratch run's 60 / 258 ms; the committed bench differs from that one (it opens the block itself, since TASK-47855 folds a long live block, and drops each size's first step) and the load differed, so compare only a before/after pair from one sitting.

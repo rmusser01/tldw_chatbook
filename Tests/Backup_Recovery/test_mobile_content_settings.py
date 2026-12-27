@@ -2,7 +2,7 @@
 
 import json
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 
 import pytest
 
@@ -14,7 +14,10 @@ def _seed_settings(connection, purpose):
         ProjectInstructionControlState,
         encode_project_context_json,
     )
-    from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSessionSettings,
+        console_settings_v1_values,
+    )
     from tldw_chatbook.Chat.message_metadata import MessageMetadata
     from tldw_chatbook.Chat.provider_usage import ProviderUsage
 
@@ -28,7 +31,8 @@ def _seed_settings(connection, purpose):
         pinned_prefill="Exact prefix",
     )
     metadata = {
-        "console_session_settings": {"version": 1, **asdict(settings)},
+        # The v1 body its writers store (explicit_fields has its own key).
+        "console_session_settings": {"version": 1, **console_settings_v1_values(settings)},
         "active_dictionaries": [11],
         "pinned_response_prefill": "Exact prefix",
     }
@@ -256,6 +260,54 @@ def test_native_appearance_and_local_authority_are_not_silently_completed(
         assert proof.context_name == "default"
         with pytest.raises(ValueError, match="pending"):
             plan.require_complete()
+
+
+def test_a_chats_own_generation_fields_carry_through_consolidation(
+    tmp_path, monkeypatch
+):
+    """PR #4333 review: Chat settings records the generation fields a user
+    set (``console_generation_explicit_fields``, a sibling of the v1 key);
+    the allowlist refused it, so such a chat blocked consolidation."""
+    from tldw_chatbook.Chat.console_generation_settings_metadata import (
+        merge_console_generation_settings,
+        parse_console_generation_settings,
+        snapshot_from_session_settings,
+    )
+    from tldw_chatbook.Chat.console_session_settings import (
+        parse_persisted_console_session_settings,
+    )
+
+    def seed(connection, purpose):
+        _seed_settings(connection, purpose)
+        raw = connection.execute(
+            "SELECT metadata FROM conversations WHERE id='conversation'"
+        ).fetchone()[0]
+        settings = parse_persisted_console_session_settings(raw)
+        metadata = merge_console_generation_settings(
+            raw,
+            snapshot_from_session_settings(
+                replace(settings, explicit_fields=("max_tokens", "temperature"))
+            ),
+        )
+        connection.execute(
+            "UPDATE conversations SET metadata=? WHERE id='conversation'",
+            (json.dumps(metadata),),
+        )
+
+    with content_reads(tmp_path, monkeypatch, seed) as reads:
+        plan = reads.content_settings_plan()
+        assert not plan.blockers
+        conversation = next(
+            dict(row.values)
+            for row in plan.rows
+            if row.table == "conversations" and row.original == ("conversation",)
+        )
+    metadata = json.loads(conversation["metadata"])
+    assert metadata["console_generation_explicit_fields"] == ["max_tokens", "temperature"]
+    assert parse_console_generation_settings(metadata).snapshot.explicit_fields == (
+        "max_tokens",
+        "temperature",
+    )
 
 
 def test_native_video_terminal_metadata_keeps_exact_writer_shape():
@@ -791,6 +843,24 @@ def test_fixed_native_adapters_reject_extra_nested_fields_and_scalar_coercion():
     )
 
 
+#: A valid v1 generation snapshot; "@" is the explicit-fields list's contents.
+_GENERATION = (
+    '{"console_generation_settings":{"version":1,"provider":"openai","model":"m",'
+    '"temperature":null,"top_p":null,"min_p":null,"top_k":null,"max_tokens":null,'
+    '"seed":null,"presence_penalty":null,"frequency_penalty":null,'
+    '"reasoning_effort":null,"reasoning_summary":null,"verbosity":null,'
+    '"thinking_effort":null,"thinking_budget_tokens":null,"streaming":true},'
+    '"console_generation_explicit_fields":[@]}'
+)
+
+
+def test_the_generation_negative_controls_differ_only_in_the_fields_record():
+    from tldw_chatbook.Backup_Recovery.mobile_content_settings import _metadata
+
+    raw = _GENERATION.replace("@", '"max_tokens","temperature"')
+    assert _metadata(None, {"metadata": raw}, lambda *args: None) == raw
+
+
 @pytest.mark.parametrize(
     "metadata",
     [
@@ -803,6 +873,15 @@ def test_fixed_native_adapters_reject_extra_nested_fields_and_scalar_coercion():
         '{"console_appearance":{"icon":"x","color":null,"new":true}}',
         '{"active_dictionaries":[true]}',
         '{"console_agent_handoff":{"draft":"keep","created_via":"new_chat","source_run_id":"run","extra":1}}',
+        # A chat's own generation fields: only beside a valid v1 snapshot, as
+        # the one writer stores them (sorted, unique, known, never empty).
+        '{"console_generation_explicit_fields":["max_tokens"]}',
+        _GENERATION.replace("@", '"max_tokens","bogus"'),
+        _GENERATION.replace("@", '"temperature","max_tokens"'),
+        _GENERATION.replace("@", '"max_tokens","max_tokens"'),
+        _GENERATION.replace("@", "1"),
+        _GENERATION.replace("@", ""),
+        _GENERATION.replace("[@]", '"max_tokens"'),
     ],
 )
 def test_unknown_native_metadata_never_becomes_accepted_defaults(metadata):

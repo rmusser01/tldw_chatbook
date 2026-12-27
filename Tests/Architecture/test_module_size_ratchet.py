@@ -630,7 +630,9 @@ _BUDGETS: dict[str, int] = {
     # rebased 2026-12-28 onto dev 51c7766b23 (28,945): the send selection drops a rejected
     # reasoning level (TASK-47850), gives a local reasoning model a reply budget (TASK-47851)
     # and filters effort by the send's own model's /props report (round 1): +15, 28,960, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28960,
+    # 2026-12-26, PR #4333 review fixes (owner rule 2026-10-04): -15, exact; the send's
+    # endpoint resolution moved to console_provider_endpoints.console_send_endpoint: 28,945.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28945,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -1196,7 +1198,9 @@ _BUDGETS: dict[str, int] = {
     # server-reported levels (TASK-47850), the stall timeout is set here (TASK-47852), the
     # Context window row explains an override saved before an Endpoint edit (TASK-47853)
     # and round 1's labels: +30, 34,956, exact.
-    "tldw_chatbook/UI/Screens/settings_screen.py": 34956,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
+    # 2026-12-26, PR #4333 review fixes (owner rule 2026-10-04): +2, exact; the effort
+    # options read the server a send reaches (console_send_endpoint, TASK-47850).
+    "tldw_chatbook/UI/Screens/settings_screen.py": 34958,  # 2026-11-05: +27, a save that writes a koboldcpp endpoint off /api/v1/generate is refused (TASK-36516, owner waiver); 2026-11-06: +74, the stale model, endpoint and provider echo checks (TASK-38975, +7) and one pane at a time at 70 columns and below, with "/" showing the rail (TASK-38953, +67) (owner waiver); 2026-11-10: +36 (exact measurement), a focus the user moves during a same-category pane rebuild or before a landing's deferred focus is kept (TASK-39169) (owner waiver); 2026-11-10: +17 (exact measurement), review r13p-rev1: Textual's focus reset is told from a user's move, and a removed control lands on its rail row (TASK-39169) (owner waiver); 2026-11-10: +5 (exact measurement), review r13p-rev2: a region removes inside its batch and a pane-opener origin counts (TASK-39169) (owner waiver); 2026-11-12, restack onto dev e0186fa10a: dev's 35,852 (+1) plus round 13's +59, measured (owner waiver)
     # TASK-33007.8: the two Settings region modules Phase 7 created, pinned
     # at birth so the split cannot regrow a god module there. New code for
     # either goes in a sibling module under UI/Settings_Modules/.
@@ -2102,7 +2106,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, stream A2 (same rule): a blank-model llama.cpp send notes the
     # model it resolved to (round 2): +2; rebased onto the PR #4319 fixes, the
     # warm seam keeps round 3's blank-Model re-resolve: +3, exact.
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8404,
+    # 2026-12-26, PR #4333 review fixes (same rule): +4, exact; an auto
+    # reasoning budget is held to the window the send attaches (TASK-47851).
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8408,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

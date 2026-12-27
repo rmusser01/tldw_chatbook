@@ -47,7 +47,7 @@ async def test_the_stall_timeout_saves_and_the_console_reads_it(request, monkeyp
         assert control.value == "90"
         help_text = str(screen.query_one(f"{FIELD}-help").render())
         assert "go quiet" in help_text and "0 never stops waiting" not in help_text
-        # A2 review round 1: the connection's own read timeout still ends a
+        # TASK-47852 review round 1: the connection's own read timeout still ends a
         # silent stream at 0, so the copy says what 0 turns off.
         assert "0 turns the check off; the connection's read timeout" in help_text
 

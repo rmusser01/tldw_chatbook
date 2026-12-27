@@ -12205,12 +12205,11 @@ class ConsoleChatStore(
             if message.persisted_message_id
         }
 
-    def has_live_reply_output(self, session_id: str) -> bool:
-        """Read current reply output without copying history or persisting chunks."""
-        return bool(self.live_reply_phase(session_id))
-
     def live_reply_phase(self, session_id: str) -> str:
-        """``"writing"`` once answer text streams, ``"thinking"`` before, else ``""``."""
+        """``"writing"`` once answer text streams, ``"thinking"`` before, else ``""``.
+
+        Reads the live reply without copying history or persisting chunks.
+        """
         self._session_or_raise(session_id)
         for message in reversed(self._messages_by_session[session_id]):
             if message.role is ConsoleMessageRole.ASSISTANT:

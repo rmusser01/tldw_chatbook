@@ -95,7 +95,7 @@ def test_a_short_or_ended_block_is_painted_as_it_is():
     assert live_thinking_view(LONG, "complete") == LONG
 
 
-# A2 review rounds 1-2: the tail must not start inside a character. Round 2:
+# TASK-47854 review rounds 1-2: the tail must not start inside a character. Round 2:
 # unicodedata.combining is 0 for most of these, so the cut now steps to the
 # next grapheme boundary (regex \X).
 FLAGS = "\U0001F1EF\U0001F1F5\U0001F1FA\U0001F1F8"  # JP US: four regional indicators

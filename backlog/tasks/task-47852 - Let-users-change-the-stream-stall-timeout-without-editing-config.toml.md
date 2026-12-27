@@ -44,7 +44,7 @@ Cause: the stall window is read from `[chat_defaults] stream_stall_timeout_secon
 - Validation at the save boundary: whole seconds 10-3600, or 0 = no limit (the readers already treat a non-positive value as "watchdog off"); anything else is refused with "Stream stall timeout must be 10 to 3600 seconds, or 0 for no limit." Decision: 10 s floor (shorter cuts off a working model mid-thought), 1 h ceiling; a blank field is refused rather than written.
 - The help line names `TLDW_STREAM_STALL_TIMEOUT_SECONDS` when it is set, because the env var outranks the saved value.
 - Copy: "no reply for 90 s — the provider stopped sending. Retry, or wait longer by raising Stream stall timeout (Settings ▸ Console Behavior)." Settings search finds "Stream stall timeout". The first-token copy keeps naming its own config key (not in this task's scope).
-- Size pin: settings_screen.py 35141 -> 35156 (+15: two key lines, the save normalisation, the compose, handler and sync hooks; owner decision 2026-10-04).
+- Size: settings_screen.py +15 (two key lines, the save normalisation, the compose, handler and sync hooks), within the stream's final settings_screen.py pin (TASK-47850's 2026-12-26 entry).
 - Docs: Docs/User_Guide/settings.md (Console Behavior row), Docs/User_Guide/console/chat-basics.md (the copy).
 - Tests: Tests/UI/test_settings_stream_stall_timeout.py (5: Pilot save into config.toml and both readers return 300 with no restart, re-entry shows 300; an out-of-range value refused with the range; the range; the env-var help; the copy). Tests/Chat/test_first_reply_failure_copy.py updated deliberately (it pinned the config.toml key).
 - Verification (2026-12-21, fix/console-ux-A2-reasoning): the 5 new tests and the updated copy test pass.

@@ -821,7 +821,7 @@ async def test_overlapping_sends_share_one_reasoning_metadata_refresh(monkeypatc
         entered.set()
         return await real_read(*args, **kwargs)
 
-    # A2 review round 1: the reasoning read and the context-window probe (a
+    # TASK-47850 review round 1: the reasoning read and the context-window probe (a
     # separate consumer with its own single-flight cache) ask the same
     # /props?model=&autoload=false, so the reasoning reads are counted here.
     monkeypatch.setattr(window, "read_local_reasoning_metadata", counted_read)
@@ -978,7 +978,7 @@ async def _settle_window_warms(gateway):
 
 @pytest.fixture
 def _window_probe_only(monkeypatch):
-    """Leave only the window probe on the wire. Since A2 review round 1 the
+    """Leave only the window probe on the wire. Since TASK-47850's review round 1 the
     reasoning read asks the same ``/props?model=&autoload=false``, so these
     tests, which count window probes, take it out instead."""
     from tldw_chatbook.Chat import console_context_window as window
@@ -1355,7 +1355,7 @@ async def test_the_warm_coalesces_and_skips_a_fresh_or_unchanged_target(monkeypa
 
 @pytest.mark.asyncio
 async def test_a_blank_model_chats_send_reads_the_report_its_warm_resolved():
-    """A2 review round 3: a blank-model chat's send selection is built before
+    """TASK-47850 review round 3: a blank-model chat's send selection is built before
     its resolve, so it reads the model a warm resolved. A restored chat's
     first send after the open warm reads that model's report, and a reopen
     after the server's model changed (a router reload) re-resolves, so the

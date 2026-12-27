@@ -448,7 +448,7 @@ class ConsoleSessionSettings:
     #: means the session has no workspace-default persona provenance.
     #: Snapshot semantics: stamped once at creation, never re-resolved.
     persona_memory_mode: str | None = None
-    #: Generation fields the user set on this chat (A2 review round 1), so a
+    #: Generation fields the user set on this chat, so a
     #: value equal to its default still reads as the chat's own.
     explicit_fields: tuple[str, ...] = ()
 
@@ -460,7 +460,7 @@ class ConsoleSessionSettings:
         )
 
 
-#: A2 review round 2: the v1 snapshot's fields. ``explicit_fields`` lives in
+#: The v1 snapshot's fields. ``explicit_fields`` lives in
 #: the sibling metadata key, so older builds' exact-key parse still accepts v1.
 _V1_FIELD_NAMES = tuple(
     item.name for item in fields(ConsoleSessionSettings) if item.name != "explicit_fields"

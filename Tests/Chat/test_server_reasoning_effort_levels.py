@@ -71,7 +71,7 @@ async def test_reported_levels_narrow_the_offer_after_the_chat_open_probe():
     )
 
     # "none" is the thinking-off switch (enable_thinking=false), not a level;
-    # "high" stays, sent as the listed "xhigh" (A2 review round 1).
+    # "high" stays, sent as the listed "xhigh" (TASK-47850 review round 1).
     assert offered == ("none", "low", "medium", "high", "xhigh")
     # Another server, or a caller that does not know its endpoint, is unchanged.
     assert reasoning_effort_values_sent("llama_cpp", EDITOR_LEVELS) == TODAY
@@ -174,7 +174,7 @@ async def test_the_settings_model_default_selector_offers_the_reported_levels():
     assert options("llama_cpp", "m", {}) == TODAY
 
 
-# --- A2 review round 1 -------------------------------------------------------
+# --- TASK-47850 review round 1 -------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -319,7 +319,7 @@ async def test_the_send_time_read_names_the_model():
 
 @pytest.mark.asyncio
 async def test_a_chat_with_no_model_reads_the_report_its_send_recorded():
-    """A2 review round 2: the reads record under the model the gateway
+    """TASK-47850 review round 2: the reads record under the model the gateway
     resolved ("server-model"), while a blank-model chat looked up "", so it
     lost both the effort filter and the reasoning budget."""
     import asyncio
@@ -376,7 +376,7 @@ def _listing(*models: str) -> httpx.Response:
 async def test_the_no_model_report_stands_only_for_a_one_model_server(
     shape, unread_gets_it
 ):
-    """A2 review rounds 2-3. Round 2: a per-model "no reasoning" dropped its
+    """TASK-47850 review rounds 2-3. Round 2: a per-model "no reasoning" dropped its
     key, so the lookup fell back to the no-model report. Round 3: on a router
     a model whose own read had not landed got that report too, so an unknown
     8k model was sent 32,768; one under-budgeted send is the lesser harm."""
@@ -413,7 +413,7 @@ async def test_the_no_model_report_stands_only_for_a_one_model_server(
 
 @pytest.mark.asyncio
 async def test_a_scheme_less_loopback_editor_reads_the_sends_report(monkeypatch):
-    """A2 review round 3: the editors named the server by the raw Endpoint
+    """TASK-47850 review round 3: the editors named the server by the raw Endpoint
     text, the send by its normalized URL, so a typed 127.0.0.1:8080 missed."""
     from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
 

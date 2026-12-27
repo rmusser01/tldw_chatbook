@@ -3,7 +3,7 @@
 Live verification on 2026-11-28 (Moonshot ``kimi-k2.6``, first Console reply)
 exited the app with ``AttributeError: 'ProprietaryThinkingBlock' object has no
 attribute 'text'``. The status-bar sync asks the store whether the live reply
-has output yet (``console_run_feedback_copy`` -> ``has_live_reply_output``),
+has output yet (``console_run_feedback_copy`` -> ``live_reply_phase``),
 and that check read ``.text`` on every thinking block of the streaming
 assistant message. A proprietary block is content-free evidence that the
 provider reasoned privately, so it has no text: whenever one was attached
@@ -124,7 +124,7 @@ def test_a_proprietary_block_before_any_answer_is_not_live_reply_output(
         envelope_for, status=status
     )
 
-    assert store.has_live_reply_output(session_id) is False
+    assert store.live_reply_phase(session_id) == ""
 
 
 @_ENVELOPE_SOURCES
@@ -137,7 +137,7 @@ def test_the_first_answer_chunk_after_a_proprietary_block_is_reply_output(
 
     store.append_stream_chunk(assistant_id, "Hello")
 
-    assert store.has_live_reply_output(session_id) is True
+    assert store.live_reply_phase(session_id) == "writing"
 
 
 def test_displayable_thinking_after_a_proprietary_round_still_counts() -> None:
@@ -172,7 +172,7 @@ def test_displayable_thinking_after_a_proprietary_round_still_counts() -> None:
         assistant_id, mixed, generation_token=token, validated=True
     )
 
-    assert store.has_live_reply_output(session_id) is True
+    assert store.live_reply_phase(session_id) == "thinking"
 
 
 #: The copy ``console_send_activity_copy`` shows for a streaming run.
@@ -321,7 +321,7 @@ def test_the_real_stream_loop_attaches_the_block_before_the_answer_and_survives(
         live = store.get_message(assistant.id)
         blocks = tuple(type(b).__name__ for b in getattr(live.thinking, "blocks", ()))
         try:
-            output: object = store.has_live_reply_output(session.id)
+            output: object = bool(store.live_reply_phase(session.id))
             copy: object = _status_copy(store)
         except Exception as error:  # noqa: BLE001 -- the RED evidence
             output = copy = f"{type(error).__name__}: {error}"

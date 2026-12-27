@@ -124,12 +124,12 @@ def test_live_output_read_is_bounded_and_never_materializes_or_snapshots(monkeyp
 
     monkeypatch.setattr(store, "_snapshot", unexpected)
     monkeypatch.setattr(store, "_materialize_stream_buffer", unexpected)
-    assert not store.has_live_reply_output(session.id)
+    assert store.live_reply_phase(session.id) == ""
     store._stream_chunks_by_message[current.id] = [" ", "new delta"]
-    assert store.has_live_reply_output(session.id)
+    assert store.live_reply_phase(session.id) == "writing"
     assert current_node.content == ""
     current_node.status = "complete"
-    assert not store.has_live_reply_output(session.id)
+    assert store.live_reply_phase(session.id) == ""
     current_node.status = "streaming"
     current_node.generation_projection_quarantined = True
-    assert not store.has_live_reply_output(session.id)
+    assert store.live_reply_phase(session.id) == ""

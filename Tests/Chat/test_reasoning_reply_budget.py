@@ -445,7 +445,7 @@ def test_the_max_tokens_field_learns_what_an_inherited_value_sends():
 
 
 def test_the_written_v1_snapshot_keeps_its_exact_shape(tmp_path, chachanotes_template_db):
-    """A2 review round 2: the v1 writers spread asdict(), which now carried
+    """TASK-47851 review round 2: the v1 writers spread asdict(), which now carried
     explicit_fields, and older builds' v1 parse wants the exact key set."""
     import json
     import shutil
@@ -478,3 +478,122 @@ def test_the_written_v1_snapshot_keeps_its_exact_shape(tmp_path, chachanotes_tem
     assert parse_persisted_console_session_settings(raw) == replace(
         settings, explicit_fields=()
     )
+
+
+# --- PR #4333 review: the bound comes from the window the send itself uses ----
+#
+# The selection bounded the budget only by the /props n_ctx or a
+# CONSOLE_SEND_OUTCOMES record, which lasts 60 s, while the gateway's window
+# cache keeps a server's window for 3 TTLs. A vLLM reasoner (window from
+# /v1/models) sent again 90 s later carried 32,768 against a 32k window, and
+# the capacity check left it no input. The gateway now holds an auto-raised
+# budget to half the window it attaches to the send.
+
+
+async def _gateway_send(gateway, settings, config):
+    import asyncio
+
+    selection = build_console_provider_selection_from_settings(
+        settings, app_config=config, workspace_context=None
+    )
+    resolution = await gateway.resolve_for_send(selection)
+    await asyncio.gather(
+        *set(gateway._context_window_refreshes),
+        *list(gateway._reasoning_metadata_refreshes.values()),
+    )
+    return resolution
+
+
+@pytest.mark.asyncio
+async def test_a_follow_up_send_keeps_the_bound_after_the_window_record_expires(
+    monkeypatch,
+):
+    from tldw_chatbook.Chat import console_context_window
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    vllm = "http://localhost:9000"
+    config = {"api_settings": {"vllm": {"api_url": vllm, "max_tokens": 4096}}}
+    settings = replace(
+        build_default_console_session_settings(config, "vllm", "m"), base_url=vllm
+    )
+    support.note_reasoning_observed("vllm", "m")
+    clock = [1000.0]
+    monkeypatch.setattr(console_context_window, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(CONSOLE_SEND_OUTCOMES, "_clock", lambda: clock[0])
+    models = {"data": [{"id": "m", "max_model_len": 32768}]}
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=models))
+    ) as client:
+        gateway = ConsoleProviderGateway(
+            http_client=client, config_provider=lambda: config, environ={}
+        )
+        await _gateway_send(gateway, settings, config)  # learns the window
+        assert (await _gateway_send(gateway, settings, config)).max_tokens == 16384
+
+        clock[0] += 90  # past the 60 s record, inside the cache's 3 TTLs
+        assert CONSOLE_SEND_OUTCOMES.window_for("vllm", "m", vllm) is None
+        resolution = await _gateway_send(gateway, settings, config)
+
+    assert resolution.context_window.tokens == 32768
+    assert resolution.max_tokens == 16384
+
+
+@pytest.mark.asyncio
+async def test_a_saved_context_window_override_bounds_the_auto_budget(monkeypatch):
+    """Settings ▸ Advanced ▸ Context window (``model_capabilities``) is the
+    window a llama.cpp send uses when ``/props`` reports none."""
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+    from tldw_chatbook.model_capabilities import ModelCapabilities
+
+    monkeypatch.setattr(
+        "tldw_chatbook.model_capabilities._global_capabilities",
+        ModelCapabilities({"models": {"m": {"context_window": 32768}}}),
+    )
+    props = {"chat_template_caps": {"supports_reasoning_effort": True}}  # no n_ctx
+
+    def respond(request):
+        if request.url.path == "/props":
+            return httpx.Response(200, json=props)
+        return httpx.Response(200, json={"data": [{"id": "m"}]})
+
+    settings = build_default_console_session_settings(FACTORY, "llama_cpp", "m")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        gateway = ConsoleProviderGateway(
+            http_client=client, config_provider=lambda: FACTORY, environ={}
+        )
+        await _gateway_send(gateway, settings, FACTORY)  # reads /props
+        resolution = await _gateway_send(gateway, settings, FACTORY)
+
+    assert (resolution.context_window.tokens, resolution.context_window.source) == (
+        32768,
+        "model catalog",
+    )
+    assert resolution.max_tokens == 16384
+
+
+@pytest.mark.asyncio
+async def test_the_gateway_never_bounds_a_value_the_user_set():
+    """A chat's own 32,768 is sent whole: only the auto-raised budget is held."""
+    from tldw_chatbook.Chat.console_provider_gateway import ConsoleProviderGateway
+
+    payload = {
+        "default_generation_settings": {"n_ctx": 32768},
+        "chat_template_caps": {"supports_reasoning_effort": True},
+    }
+    settings = replace(
+        build_default_console_session_settings(FACTORY, "llama_cpp", "m"),
+        max_tokens=32768,
+        explicit_fields=("max_tokens",),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))
+    ) as client:
+        gateway = ConsoleProviderGateway(
+            http_client=client, config_provider=lambda: FACTORY, environ={}
+        )
+        await _gateway_send(gateway, settings, FACTORY)
+        resolution = await _gateway_send(gateway, settings, FACTORY)
+
+    assert resolution.context_window.verified
+    assert resolution.max_tokens == 32768

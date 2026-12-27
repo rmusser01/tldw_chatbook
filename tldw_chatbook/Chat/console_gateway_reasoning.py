@@ -520,7 +520,7 @@ async def refresh_reasoning_metadata(
             self._active_http_client(),
             base + route,
             headers=self._authorization_headers(resolution.api_key),
-            # A2 review round 1: a llama.cpp router answers per model.
+            # A llama.cpp router answers per model.
             model=(
                 resolution.model
                 if family in {"llama_cpp", "strata", "polystrata"}

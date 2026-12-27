@@ -537,7 +537,7 @@ def _valid_snapshot_settings_mapping(source: Mapping[str, object]) -> bool:
         elif name == "streaming":
             if type(value) is not bool:
                 return False
-        elif name == "explicit_fields":  # A2 review round 1
+        elif name == "explicit_fields":  # the fields the chat set itself
             if not isinstance(value, (tuple, list)):
                 return False
         else:

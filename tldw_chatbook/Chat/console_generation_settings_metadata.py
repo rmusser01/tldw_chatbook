@@ -15,7 +15,7 @@ from tldw_chatbook.Chat.console_session_settings import ConsoleSessionSettings
 
 CONSOLE_GENERATION_SETTINGS_METADATA_KEY = "console_generation_settings"
 CONSOLE_GENERATION_SETTINGS_VERSION = 1
-#: A2 review round 1: the generation fields the user set on the chat, so a
+#: The generation fields the user set on the chat, so a
 #: value equal to its default still reads as the chat's own. A sibling of the
 #: v1 key, which older builds validate by its exact shape; omitted when empty.
 CONSOLE_GENERATION_EXPLICIT_FIELDS_KEY = "console_generation_explicit_fields"

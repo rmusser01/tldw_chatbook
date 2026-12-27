@@ -157,6 +157,7 @@ from tldw_chatbook.Chat.console_provider_support import (
     CUSTOM_OPENAI_EXECUTION_KEYS,
     ConsoleProviderIdentity,
     note_server_default_model,
+    reasoning_budget_within,
     resolve_console_provider_identity,
 )
 from tldw_chatbook.Chat.console_session_settings import (
@@ -4016,7 +4017,7 @@ class ConsoleProviderGateway:
             )
 
         model = self._first_model_id(response)
-        note_server_default_model(base_url, model, response)  # A2 review rounds 2-3
+        note_server_default_model(base_url, model, response)  # a blank Model's report key
         if model is None:
             return ConsoleProviderResolution(
                 provider="llama_cpp",
@@ -4275,6 +4276,9 @@ class ConsoleProviderGateway:
                     window.verified,
                     endpoint=target.endpoint,
                 )
+            budget = resolution.max_tokens  # a reasoning default fits this window too
+            if selection.max_tokens_auto:
+                budget = reasoning_budget_within(budget, window.tokens)
             resolution = replace(
                 resolution,
                 context_window=window,
@@ -4282,9 +4286,9 @@ class ConsoleProviderGateway:
                 # fit check, history bounding and the wire max_tokens all
                 # reserve the reply the send preflight and readiness use.
                 max_tokens=(
-                    min(resolution.max_tokens, estimated_window_reply_cap(window.tokens))
-                    if resolution.max_tokens is not None and not window.verified
-                    else resolution.max_tokens
+                    min(budget, estimated_window_reply_cap(window.tokens))
+                    if budget is not None and not window.verified
+                    else budget
                 ),
             )
         resolution = replace(
@@ -4342,8 +4346,8 @@ class ConsoleProviderGateway:
         from .console_context_window import SERVER_REPORTED_WINDOW_FAMILIES
 
         chosen = self._context_window_target(settings)
-        # A2 review round 3: a blank Model always re-resolves, which re-notes
-        # the server's model (a router reload) before the chat's next send.
+        # A blank Model always re-resolves, which re-notes the server's model
+        # (a router reload) before the chat's next send.
         if chosen.family not in SERVER_REPORTED_WINDOW_FAMILIES or (
             last is not None and last[0] == chosen.key and chosen.model
             and not (opened and self._get_context_windows().needs_refresh(last[1]))

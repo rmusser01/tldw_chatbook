@@ -99,7 +99,7 @@ async def test_choosing_another_model_without_an_endpoint_edit_says_nothing_new(
 @pytest.mark.asyncio
 @private_profile_test
 async def test_revert_forgets_the_note_with_the_endpoint_edit(request):
-    """A2 review round 1: the remembered override outlived Revert, so the
+    """TASK-47853 review round 1: the remembered override outlived Revert, so the
     note stayed on a card whose Endpoint was back to the saved one."""
     from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
 

@@ -1,4 +1,4 @@
-"""Chat settings' Max tokens for a reasoning model (TASK-47851, A2 review round 1).
+"""Chat settings' Max tokens for a reasoning model (TASK-47851, review round 1).
 
 The review found that a chat set to 4,096 read as the provider table's 4,096
 (the THIS_CHAT layer was decided by value), so the send carried 32,768 while
@@ -92,7 +92,7 @@ async def test_a_chat_that_set_4096_reads_as_this_chat():
 
 @pytest.mark.asyncio
 async def test_high_says_it_is_sent_as_xhigh_where_only_xhigh_is_listed():
-    """A2 review round 1: Chat settings' label for TASK-47850's alias."""
+    """TASK-47850 review round 1: Chat settings' label for TASK-47850's alias."""
     from textual.widgets import Select
 
     support.record_server_reasoning_caps(
@@ -109,3 +109,66 @@ async def test_high_says_it_is_sent_as_xhigh_where_only_xhigh_is_listed():
 
         assert ("High (sent as xhigh)", "high") in select._options
         assert ("Medium", "medium") in select._options
+
+
+@pytest.mark.asyncio
+async def test_chat_settings_and_the_send_read_one_server_for_llamafile():
+    """PR #4333 review: the send resolved an endpoint only for llama.cpp, so a
+    llamafile chat with no Endpoint of its own looked up no ``/props`` report
+    while Chat settings read the configured URL's. The editor said "High (sent
+    as xhigh)" and "auto · 8,192" for a send that carried high and 4,096."""
+    from textual.widgets import Select
+
+    from Tests.UI.test_console_settings_core_first import _modal
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_console_provider_selection_from_settings,
+    )
+
+    url = "http://127.0.0.1:8081"
+    support.record_server_reasoning_caps(
+        f"{url}/props",
+        {"reasoning_effort_levels": ["low", "medium", "xhigh"]},
+        16384,
+        model="model-a",
+    )
+    app = _harness()
+    app.app_config["api_settings"]["local_llamafile"] = {
+        "api_url": f"{url}/v1/chat/completions",
+        "max_tokens": 4096,
+    }
+    chat = _settings("local_llamafile", reasoning_effort="high", max_tokens=4096)
+    assert chat.base_url is None  # the chat names no Endpoint of its own
+    sent = build_console_provider_selection_from_settings(
+        chat, app_config=app.app_config, workspace_context=None
+    )
+    modal = _modal(app, chat)
+    async with app.run_test(size=(211, 44)) as pilot:
+        await app.push_screen(modal)
+        await settle(pilot, app)
+        select = modal.query_one(f"#{field_control_id('reasoning_effort')}", Select)
+        offered = select._options
+        source = _row(modal, "source")
+
+    assert (sent.reasoning_effort, sent.max_tokens) == ("xhigh", 8192)
+    assert ("High (sent as xhigh)", "high") in offered
+    assert source == "auto · 8,192"
+
+
+@pytest.mark.asyncio
+async def test_the_field_names_the_budget_a_known_window_bounds():
+    """TASK-47851: the gateway holds an auto budget to the window the send uses
+    (a saved Context window override, say), so the row says so too."""
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSettingsContextEstimate,
+    )
+
+    app = _harness()
+    estimate = ConsoleSettingsContextEstimate(
+        10, 32768, "10 / 32k", token_limit_verified=True
+    )
+    modal = pick_modal(app, _settings(max_tokens=4096), context_estimate=estimate)
+    async with app.run_test(size=(211, 44)) as pilot:
+        await app.push_screen(modal)
+        await settle(pilot, app)
+
+        assert _row(modal, "source") == "auto · 16,384"
