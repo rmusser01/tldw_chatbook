@@ -620,7 +620,9 @@ class DetachedFocusGuard:
                         getattr(focused, "_pruning", False) or not focused.is_attached
                     )
                 )
-            except Exception:  # noqa: BLE001 - never let a guard break input
+            except Exception as error:  # noqa: BLE001 - never let a guard break input
+                # The type only: a message could quote the key, and this persists.
+                logger.debug("The check of a key failed ({}).", type(error).__name__)
                 focused, dead = None, False
             if dead:
                 # The widget id or class name only -- never the key: a healed
