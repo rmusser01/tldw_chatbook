@@ -14,6 +14,7 @@ from types import SimpleNamespace
 import pytest
 from textual.app import App
 from textual.css.query import NoMatches
+from textual.widgets.text_area import Selection
 
 
 async def _no_profile_service():
@@ -127,7 +128,10 @@ async def test_a_playground_that_never_mounts_leaves_the_saved_script_alone(
     monkeypatch,
 ) -> None:
     """TASK-46173: its `Mount` is dropped but its `Unmount` still runs."""
-    from tldw_chatbook.UI.Speech.speech_playback_mixin import speech_editor_session
+    from tldw_chatbook.UI.Speech.speech_playback_mixin import (
+        SpeechDraft,
+        speech_editor_session,
+    )
     from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
 
     composing, gate = asyncio.Event(), asyncio.Event()
@@ -142,7 +146,7 @@ async def test_a_playground_that_never_mounts_leaves_the_saved_script_alone(
     app = App()
     async with app.run_test():
         session = speech_editor_session(app)
-        saved = session.script = object()
+        saved = session.script = SpeechDraft("my script", Selection(), 0, 0)
         pane = SpeechPlaygroundPane()
         app.screen.mount(pane)
         await composing.wait()
