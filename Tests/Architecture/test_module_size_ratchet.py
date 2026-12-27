@@ -1865,8 +1865,12 @@ _BUDGETS: dict[str, int] = {
     # +39 (the planner's light rung after compact discovery). Re-measured
     # 2026-12-13 after rebasing onto dev 82fb2072c4: 7,789 -> 7,828, exact.
     # 2026-12-20, TASK-47846 review: the request-budget fit moved to
-    # Agents/request_budget_fit.py: 7,828 -> 7,806 (-22), exact.
-    "tldw_chatbook/Agents/agent_service.py": 7806,
+    # Agents/request_budget_fit.py: 7,828 -> 7,806 (-22). Not exact: the file
+    # measured 7,799 at PR #4319's head.
+    # 2026-12-26, PR #4319 review fixes (owner rule 2026-10-04): +6, exact. The
+    # outcome keeps the overflow's facts, not the exception, and the refusal
+    # helper is typed: 7,799 -> 7,805.
+    "tldw_chatbook/Agents/agent_service.py": 7805,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at

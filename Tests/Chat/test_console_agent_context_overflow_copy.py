@@ -22,7 +22,7 @@ from Tests.Chat.test_console_agent_bridge import (
     _run,
     _test_resolution,
 )
-from tldw_chatbook.Agents.agent_models import AgentConfig, ContextBudgetExceeded
+from tldw_chatbook.Agents.agent_models import AgentConfig, ContextOverflowFacts
 from tldw_chatbook.Chat.console_agent_preparation import _word_context_overflow
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_context_budget_copy import (
@@ -60,6 +60,13 @@ def test_a_run_that_outgrows_its_window_names_it_and_the_fix(tmp_path, verified)
     # Refused before the second request went out, for the context budget.
     assert gateway.calls == 1
     assert outcome.status == "error"
+    # PR #4319 review (Minor 5): the outcome kept the live exception, whose
+    # traceback pinned the request payload's frames; it keeps the facts.
+    facts = outcome.console_context_overflow
+    assert not isinstance(facts, BaseException)
+    assert facts == ContextOverflowFacts(
+        "over_budget", facts.used, facts.available, facts.window_tokens
+    )
     assert outcome.steps[-1].summary == "request exceeds model context budget"
     copy = ConsoleChatController._agent_failure_visible_copy(outcome)
     assert "exceeds model context budget" not in copy
@@ -81,12 +88,8 @@ def test_the_window_named_is_the_model_limit_when_that_was_compared(verified):
     """TASK-47846 review: the run compared the model's own limit (8,192), not
     the plan's window (262,144); the copy named the plan's."""
     outcome = _overflow_outcome(
-        ContextBudgetExceeded(
-            "request exceeds model context budget",
-            cause="over_budget",
-            used=9_000,
-            available=7_168,
-            window_tokens=8_192,
+        ContextOverflowFacts(
+            cause="over_budget", used=9_000, available=7_168, window_tokens=8_192
         )
     )
     resolution = SimpleNamespace(
@@ -103,7 +106,9 @@ def test_the_window_named_is_the_model_limit_when_that_was_compared(verified):
 
 def test_a_count_failure_is_not_worded_as_a_window_overflow():
     outcome = _overflow_outcome(
-        ContextBudgetExceeded("request tokens could not be counted", cause="count_failed")
+        ContextOverflowFacts(
+            cause="count_failed", used=None, available=None, window_tokens=None
+        )
     )
     resolution = SimpleNamespace(
         model="qwen", context_window=ContextWindowResolution(4_096, "default", False)

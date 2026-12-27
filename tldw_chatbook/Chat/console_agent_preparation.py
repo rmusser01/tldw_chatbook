@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from tldw_chatbook.Agents.agent_models import AgentConfig, RunOutcome
+
     from .reasoning_prefill import PrefillSnapshot
 
 from . import console_agent_bridge as native_host
@@ -20,7 +22,9 @@ PRESET_FALLBACK_NOT_CAPTURED = (
 )
 
 
-def _word_context_overflow(outcome, resolution, config, api_endpoint) -> None:
+def _word_context_overflow(
+    outcome: RunOutcome, resolution: object, config: AgentConfig, api_endpoint: str
+) -> None:
     """Word a run its context budget stopped, for the Console (TASK-47846).
 
     The refusal carries its cause, the numbers it compared, and the model
@@ -29,10 +33,10 @@ def _word_context_overflow(outcome, resolution, config, api_endpoint) -> None:
     was sized against from the same inputs. The turn's resolution says
     whether a window is assumed.
     """
-    from tldw_chatbook.Agents.agent_models import ContextBudgetExceeded
+    from tldw_chatbook.Agents.agent_models import ContextOverflowFacts
 
     error = getattr(outcome, "console_context_overflow", None)
-    if not isinstance(error, ContextBudgetExceeded):
+    if not isinstance(error, ContextOverflowFacts):
         return
     from tldw_chatbook.Agents.first_request_window import planning_window
 

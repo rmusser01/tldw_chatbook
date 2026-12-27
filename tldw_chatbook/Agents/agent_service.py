@@ -123,6 +123,7 @@ from .agent_models import (
     FirstRequestSchemaPlan,
     AgentStep,
     ContextBudgetExceeded,
+    ContextOverflowFacts,
     ContinuationEventContext,
     ModelTurn as ModelTurn,
     ProviderContinuationEvent,
@@ -3222,8 +3223,9 @@ class AgentService:
         ) is None
 
     def _request_budget_refusal(
-        self, config, api_endpoint, request, *, input_budget_tokens=None
-    ):
+        self, config: AgentConfig, api_endpoint: str, request: ModelRequest, *,
+        input_budget_tokens: int | None = None,
+    ) -> ContextBudgetExceeded | None:
         """TASK-47846 review: the refusal (cause and numbers), or None."""
         from .request_budget_fit import request_budget_refusal
 
@@ -7112,7 +7114,11 @@ class AgentService:
                     status=RUN_ERROR,
                     steps=[self._service_error_step(run_id, str(error))],
                     console_context_overflow=(
-                        error if isinstance(error, ContextBudgetExceeded) else None
+                        ContextOverflowFacts(
+                            error.cause, error.used, error.available, error.window_tokens
+                        )
+                        if isinstance(error, ContextBudgetExceeded)
+                        else None
                     ),
                 )
             except Exception as exc:  # noqa: BLE001 — a run never raises out

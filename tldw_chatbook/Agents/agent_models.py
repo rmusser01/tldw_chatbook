@@ -1400,6 +1400,20 @@ class AgentConfig:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class ContextOverflowFacts:
+    """What a ``ContextBudgetExceeded`` refusal compared (TASK-47846).
+
+    PR #4319 review: the outcome kept the exception itself, whose traceback
+    pinned the request payload's frames; the Console needs only these.
+    """
+
+    cause: str
+    used: int | None
+    available: int | None
+    window_tokens: int | None
+
+
 @dataclass
 class RunOutcome:
     status: str
@@ -1429,9 +1443,9 @@ class RunOutcome:
     console_image_rejection: bool = field(
         default=False, repr=False, compare=False, kw_only=True
     )
-    # TASK-47846: the ``ContextBudgetExceeded`` that refused a request; the
-    # Console words it from its cause and numbers, as for console_copy.
-    console_context_overflow: ContextBudgetExceeded | None = field(
+    # TASK-47846: what the ``ContextBudgetExceeded`` that refused a request
+    # compared; the Console words it from that, as for console_copy.
+    console_context_overflow: ContextOverflowFacts | None = field(
         default=None, repr=False, compare=False, kw_only=True
     )
 
