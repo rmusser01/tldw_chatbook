@@ -109,6 +109,10 @@ async def plugins_answered_for_text(
     screen: Any, session_id: str | None, unsent: str
 ) -> bool | None:
     """``plugin_lock_hold.plugins_answered`` for text only the caller holds."""
+    from tldw_chatbook.Plugins.availability import plugins_settled
+
+    if plugins_settled(getattr(screen, "app_instance", None) or screen.app):
+        return True  # Nothing to ask: do not wait for a thread first.
     with text_on_hold(screen, session_id):  # The first check of a run loads it.
         hold = await asyncio.to_thread(import_module, ".plugin_lock_hold", __package__)
     return await hold.plugins_answered(screen, session_id, notice=None, unsent=unsent)

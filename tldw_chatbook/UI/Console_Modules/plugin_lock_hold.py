@@ -235,10 +235,13 @@ async def _ask(
         # Its own "not now" is False; None is navigation closing every dialog.
         return False if choice is False else None
     if lost.can_unlock:
-        modal = await asyncio.to_thread(
+        await asyncio.to_thread(
             import_module, "tldw_chatbook.Widgets.plugin_review_modal"
         )
-        dialog = modal.PluginAuthorityDialog(lost.service, "unlock")
+        # Loaded by now; by name, so the Console modal inventory sees this launch.
+        from tldw_chatbook.Widgets.plugin_review_modal import PluginAuthorityDialog
+
+        dialog = PluginAuthorityDialog(lost.service, "unlock")
         result = await _answer(app, dialog, unsent)
         if result is True:
             return True

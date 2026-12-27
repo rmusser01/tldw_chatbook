@@ -882,6 +882,20 @@ def _start_with_text(console, start: str):
     )
 
 
+async def test_text_never_waits_for_a_thread_once_there_is_nothing_to_ask():
+    from tldw_chatbook.UI.Console_Modules import sent_draft
+
+    screen = SimpleNamespace(
+        app_instance=SimpleNamespace(
+            _build_plugin_service=lambda: None, _console_plugin_hold_cleared=True
+        )
+    )
+    answered = sent_draft.plugins_answered_for_text(screen, "s1", "feedback")
+    with pytest.raises(StopIteration) as done:  # It ends without suspending once.
+        answered.send(None)
+    assert done.value.value is True
+
+
 @pytest.mark.parametrize("start", ["edit", "feedback"])
 async def test_text_survives_a_check_cancelled_before_it_asks(
     start, restarted, monkeypatch
