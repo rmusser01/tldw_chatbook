@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import asyncio
 from importlib import import_module
+from types import SimpleNamespace
 
 import pytest
 from textual.app import App
+from textual.css.query import NoMatches
 
 
 async def _no_profile_service():
@@ -117,3 +119,60 @@ async def test_leaving_dictation_while_it_mounts_writes_no_settings(monkeypatch)
         await removal
 
     assert written == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_a_playground_that_never_mounts_leaves_the_saved_script_alone(
+    monkeypatch,
+) -> None:
+    """TASK-46173: its `Mount` is dropped but its `Unmount` still runs."""
+    from tldw_chatbook.UI.Speech.speech_playback_mixin import speech_editor_session
+    from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
+
+    composing, gate = asyncio.Event(), asyncio.Event()
+    real_compose = SpeechPlaygroundPane._compose
+
+    async def held_compose(pane) -> None:
+        composing.set()
+        await gate.wait()
+        await real_compose(pane)
+
+    monkeypatch.setattr(SpeechPlaygroundPane, "_compose", held_compose)
+    app = App()
+    async with app.run_test():
+        session = speech_editor_session(app)
+        saved = session.script = object()
+        pane = SpeechPlaygroundPane()
+        app.screen.mount(pane)
+        await composing.wait()
+        removal = pane.remove()
+        gate.set()
+        await removal
+        assert hasattr(pane, "_script_editor"), "compose must have run"
+        assert session.script is saved
+        assert session.editor_token is None
+
+
+def test_speech_shortcuts_ignore_a_playground_that_is_going_away() -> None:
+    """TASK-46173: such a pane reports itself mounted but has no buttons."""
+    from tldw_chatbook.UI.Screens.stts_screen import STTSScreen
+
+    def no_buttons(*_args):
+        raise NoMatches("the pane never got its children")
+
+    pane = SimpleNamespace(
+        is_mounted=True, _pruning=True, _closing=False, query_one=no_buttons
+    )
+    window = SimpleNamespace(is_attached=True, current_view="playground")
+    synced: list[str] = []
+    screen = SimpleNamespace(
+        stts_window=window,
+        _playground=lambda: pane,
+        _SHORTCUT_CONTROLS=STTSScreen._SHORTCUT_CONTROLS,
+        _sync_rail_active=synced.append,
+        _pending_rail_target=None,
+    )
+    event = SimpleNamespace(window=window, mounted_view="playground", stop=lambda: None)
+    STTSScreen._speech_content_changed(screen, event)
+    assert synced == ["playground"]

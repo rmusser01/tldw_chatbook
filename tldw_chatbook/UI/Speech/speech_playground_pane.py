@@ -393,6 +393,9 @@ class SpeechPlaygroundPane(
         self._clone_setup_validation_lock = asyncio.Lock()
         self._clone_setup_error: str | None = None
         self._profile_mount_generation = 0
+        # Claimed in `on_mount`, which a pane removed mid-mount never runs, but
+        # read by `remember_script` on every unmount.
+        self._editor_token = object()
         self.init_synthesis_state()
         self.init_catalog_state()
         self._seed_session_control_snapshot()
@@ -2693,7 +2696,6 @@ class SpeechPlaygroundPane(
         which looks like a finished screen and cannot synthesize anything.
         """
         self._sync_split_layout()
-        self._editor_token = object()
         session = speech_editor_session(self.app)
         session.editor_token = self._editor_token
         draft = session.script

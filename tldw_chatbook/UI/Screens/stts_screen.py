@@ -18,6 +18,7 @@ from textual.widgets import Button, Static
 from ...Constants import LIBRARY_NAV_CONTEXT_INGEST, TAB_LIBRARY
 from ...TTS import TTSPlaygroundSelectionPreset
 from ...TTS.provider_ids import BUILT_IN_TTS_PROVIDER_IDS
+from ...Utils.prune_safe_select import is_retired
 from ..Lab_Modules.lab_speech_status import (
     SPEECH_CAPABILITY_SELECTOR,
     speech_capability_detail,
@@ -239,6 +240,8 @@ class STTSScreen(LabScreen):
                 event.mounted_view == "playground"
                 and (pane := self._playground()) is not None
                 and pane.is_mounted
+                # A pane removed mid-mount is "mounted" with no children.
+                and not is_retired(pane)
             ):
                 for selector in self._SHORTCUT_CONTROLS.values():
                     self.watch(
