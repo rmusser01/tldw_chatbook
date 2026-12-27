@@ -1,11 +1,11 @@
 ---
 id: TASK-50454
 title: Let the live speech check finish a run again
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-26 18:55'
-updated_date: '2026-12-27 15:37'
+updated_date: '2026-12-27 19:21'
 labels:
   - tts
   - tests
@@ -28,9 +28,9 @@ The last two were found by reading the code; no run has got that far. Until all 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 On a machine with a speaker, a run with the default scenarios ends as `runtime_passed_content_pending`, once with WAV and once with MP3
-- [ ] #2 The evidence names the player process or the output device that really played each reply
-- [ ] #3 A test fails when the app changes how it starts a file player or opens its output device and the script has not followed
+- [x] #1 On a machine with a speaker, a run with the default scenarios ends as `runtime_passed_content_pending`, once with WAV and once with MP3
+- [x] #2 The evidence names the player process or the output device that really played each reply
+- [x] #3 A test fails when the app changes how it starts a file player or opens its output device and the script has not followed
 - [x] #4 `Docs/Development/TTS/Live_Validation.md` no longer says that a run cannot finish
 <!-- AC:END -->
 
@@ -44,3 +44,36 @@ The last two were found by reading the code; no run has got that far. Until all 
 5. Ask the owner, then run it with sound.
 6. Update the docs page.
 <!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+A run of `scripts/validate_live_tts.py` gets to the end again. The script now follows the three changes from PR 4035 that it had missed:
+
+- **Shared audio output:** its stand-in app has the app's own `audio_output` property.
+- **Private file players:** it watches `FileOutputRun.start` (`observe_file_players`) instead of the one global player, and waits until the app has let go of the file.
+- **Output device:** it puts a subclass in place of `sounddevice.OutputStream` (`observe_output_streams`), because the app needs a class there.
+
+The evidence names what played each reply: the file player and its process ID, or the output device that the stream opened. If Play fails in the Speech Lab, the run now stops at once with the app's message. Before, it waited for the whole phase timeout.
+
+**Runs on 2026-12-27**, default scenarios, Kokoro ONNX. All four ended as `runtime_passed_content_pending`. Each played nine replies and cancelled a tenth on purpose.
+
+| Run | Speech Lab reply | Console replies |
+|---|---|---|
+| Real speakers, WAV | `afplay` | "MacBook Pro Speakers" |
+| Real speakers, MP3 | `afplay` | `afplay` |
+| Silent stand-ins, WAV | stand-in player | stand-in device |
+| Silent stand-ins, MP3 | stand-in player | stand-in player |
+
+- The Mac was not muted while it played on the real speakers.
+- With a player that cannot start, the run ended as `failed` with "The real file player did not start".
+- `scripts/verify_live_tts_content.py` accepts the evidence of both real runs. The transcription itself, the separate content check, was not run.
+- MP3 needs `pydub`. It came from a scratch folder; the project's `.venv` still lacks it.
+
+**Tests:** three new cases play one clip through the app's two file routes (Speech Lab and Console) and one stream through the app's own sink, with a silent player and a silent device. Seven deliberate breaks each turned exactly the expected tests red:
+
+- In the app: a new name for `FileOutputRun.start`, for its player field, for the player's process field, and for the method that streams a reply; a raw output stream; and a stream that does not come from `sounddevice`.
+- In the script: the old function in place of the class.
+
+Changed: `scripts/validate_live_tts.py`, `Tests/TTS/test_live_validation_harness.py`, `Docs/Development/TTS/Live_Validation.md`, `backlog/docs/lessons-testing-evidence.md`.
+<!-- SECTION:NOTES:END -->
