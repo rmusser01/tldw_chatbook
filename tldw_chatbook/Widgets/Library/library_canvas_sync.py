@@ -308,10 +308,10 @@ class WaitingKeys:
       or ``/`` still goes to the old control.
 
     So a key waits until the repaint is done and the key before it has taken
-    effect. A click on a control drops the keys that have not acted yet, and a
-    dialog those that wait. A key is dropped too if it would do what nobody
-    asked for: a second Enter on a note row must not add a line to the note that
-    the first one opened.
+    effect. A click on a control drops the keys that wait and the one they wait
+    for, and a dialog those that wait. A key is dropped too if it would do what
+    nobody asked for: what is typed at the list while a note opens must not end
+    up in that note.
     """
 
     def __init__(self, screen: Any) -> None:
@@ -343,6 +343,9 @@ class WaitingKeys:
             return False
         screen, waiting = self._screen, bool(self._keys or self._sent)
         came_up, again = event.is_forwarded, event is self._sent
+        if not waiting and not came_up:
+            # Noted as it is typed: focus can be elsewhere when it has come up.
+            self._aim = self._name(screen.focus_place)
         # Typed before all that wait, if any do.
         first = came_up or again or not waiting
         if first and not self._wait(event):
@@ -353,8 +356,6 @@ class WaitingKeys:
             if ahead and not again and screen._library_notes_workflow_active():
                 self._follow(event)
             return False
-        if first:
-            self._aim = self._name(screen.focus_place)
         if again:
             self._sent = None
         if came_up:
@@ -445,11 +446,18 @@ class WaitingKeys:
             return
         field = self._in_a_field()
         if self._name(screen.focused) != self._aim:
+            if field:
+                # Typed elsewhere, so not for this text: that of a note which has
+                # opened since, for example. Keys it has no use for still act.
+                uses = screen.focused._bindings.key_to_bindings
+                keys[:] = [
+                    key
+                    for key in keys
+                    if not (key.is_printable or key.key == "enter" or key.key in uses)
+                ]
             # r and x restore and delete the note of a focused Trash row.
-            acting = ("enter", "slash") if field else ("enter", "space", "r", "x")
-            while keys and keys[0].key in acting:
-                if keys.pop(0).key == "slash":
-                    keys.clear()  # the text behind it was for the filter
+            while keys and keys[0].key in ("enter", "space", "r", "x"):
+                keys.pop(0)
         while keys:
             key = self._sent = keys.pop(0)
             # Text needs no following: it all goes to the field, in order.
