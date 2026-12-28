@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 pytestmark = pytest.mark.bootstrap_profile
 
-from Tests.console_provider_doubles import AgentModeGateway
 from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
 from tldw_chatbook.Chat.console_controller_host import (
@@ -23,7 +21,6 @@ from tldw_chatbook.Chat.console_project_index_preparation import (
     prepare_project_index_scopes,
 )
 from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
-from tldw_chatbook.Web_Server.mobile_service import MobileChatService
 
 
 def test_controller_without_host_uses_no_host_and_read_only_property() -> None:
@@ -129,23 +126,28 @@ def test_console_runtime_ensure_chat_controller_wires_host_from_services() -> No
     assert controller.host.raw_cli_runtime is raw_cli_runtime
 
 
-@pytest.mark.asyncio
-async def test_mobile_service_build_engine_wires_host_members(tmp_path: Path) -> None:
-    """TASK-36947.4.3 AC #1: MobileChatService builds the host with its live members."""
-    service = MobileChatService(
-        data_dir=tmp_path,
-        provider_gateway=AgentModeGateway(final_answer="ok"),
+def test_console_controller_host_accepts_explicit_service_overrides() -> None:
+    """TASK-36947.4.3 AC #1: console_controller_host binds explicit service overrides."""
+    override_db = object()
+    override_registry = object()
+    override_mcp = object()
+    base_app = SimpleNamespace(
+        chachanotes_db=object(),
+        workspace_registry_service=object(),
+        unified_mcp_service=object(),
     )
-    try:
-        service._build_engine()
-        engine = service._engine
-        assert engine is not None
-        assert isinstance(engine.controller.host, ConsoleControllerHost)
-        assert engine.controller.host.chachanotes_db is engine.storage.chachanotes
-        assert engine.controller.host.workspace_registry_service is engine.registry
-        assert (
-            engine.controller.host.unified_mcp_service
-            is engine.app_context.unified_mcp_service
-        )
-    finally:
-        await service.shutdown()
+    host = console_controller_host(
+        base_app,
+        unified_mcp_service=override_mcp,
+        workspace_registry_service=override_registry,
+        chachanotes_db=override_db,
+    )
+    controller = ConsoleChatController(
+        store=ConsoleChatStore(),
+        provider_gateway=None,
+        host=host,
+    )
+    assert controller.host is host
+    assert controller.host.chachanotes_db is override_db
+    assert controller.host.workspace_registry_service is override_registry
+    assert controller.host.unified_mcp_service is override_mcp
