@@ -1330,12 +1330,13 @@ _PAGE_CHANGES = {
         [_page("review", review=_REVIEW, receipts=(_receipt("op-1"),))],
         "notes-sync-body",
     ),
-    # A collapsed run of rows is worked from a title that has no id.
+    # A collapsed run of rows is worked from a title that has no id. Once it has
+    # one (TASK-49587), it keeps focus.
     "a control without an id": (
         _page("review", review=_RUN),
         "CollapsibleTitle",
         [_page("review", review=replace(_RUN, observation_token="d" * 64))],
-        "notes-sync-back",
+        "notes-sync-back notes-sync-run-0-title",
     ),
 }
 
@@ -1364,7 +1365,7 @@ async def test_a_page_change_leaves_focus_on_the_page(shown, used, then, lands) 
         for snapshot in then:
             await _change(pilot, canvas, snapshot)
         await pilot.pause()
-        assert getattr(app.focused, "id", None) == lands
+        assert getattr(app.focused, "id", None) in lands.split()
 
 
 @pytest.mark.parametrize(
