@@ -4997,3 +4997,5 @@ Tests/UI/test_chunking_lab_shortcuts.py::test_candidate_readiness_hides_pin_hint
 Tests/UI/test_library_media_trash.py::test_media_trash_type_filter_uses_one_bounded_complete_facet_chooser
 Tests/UI/test_library_media_trash.py::test_media_trash_type_chooser_paints_its_option_and_its_focus
 Tests/UI/test_library_media_trash.py::test_media_trash_type_chooser_keeps_long_types_on_its_one_row
+# TASK-52147: only the custody privacy test; the file's other 15 cases still fail on dev.
+Tests/UI/test_console_turn_navigation_continuity.py::test_pre_durable_custody_does_not_publish_sensitive_inputs

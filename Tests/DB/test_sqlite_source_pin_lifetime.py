@@ -22,6 +22,11 @@ POSIX_HELPER = pytest.mark.skipif(
 
 
 def _probe(control, names):
+    """Ask from another process: "entered", or "blocked" by a refused lock.
+
+    A timeout whose last lock request was granted only says the machine is slow,
+    so the child asks again with more time.
+    """
     import json
 
     result = subprocess.run(
@@ -31,19 +36,31 @@ def _probe(control, names):
             """
 import json, sys
 from pathlib import Path
-from tldw_chatbook.Backup_Recovery.admission import Admission, AdmissionTimeout
-try:
-    with Admission(Path(sys.argv[1])).maintenance(tuple(json.loads(sys.argv[2])), .15):
-        print("entered")
-except AdmissionTimeout:
-    print("blocked")
+from tldw_chatbook.Backup_Recovery.admission import Admission, AdmissionTimeout, fcntl
+native, refused, limit = fcntl.flock, False, .15
+def flock(fd, mode):
+    global refused
+    refused = True  # stays so when the call raises
+    native(fd, mode)
+    refused = False
+fcntl.flock = flock
+while True:
+    try:
+        with Admission(Path(sys.argv[1])).maintenance(tuple(json.loads(sys.argv[2])), limit):
+            print("entered")
+            break
+    except AdmissionTimeout:
+        if refused:
+            print("blocked")
+            break
+        limit *= 2
 """,
             str(control),
             json.dumps(names),
         ],
         capture_output=True,
         text=True,
-        timeout=4,
+        timeout=10,
     )
     assert result.returncode == 0, result.stderr
     return result.stdout.strip()
