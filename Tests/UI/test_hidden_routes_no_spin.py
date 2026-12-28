@@ -73,6 +73,32 @@ async def test_hidden_console_bounded_section_does_not_spin_under_held_updates()
         app.set_presentation_hidden(False)
         await pilot.pause()
 
+    # Negative control (Carbon M1): prove the same harness catches a widget that
+    # re-queues call_after_refresh under batch_update() + presentation_hidden=True.
+    spinner_calls = 0
+
+    class _SpinningWidget(Static):
+        def trigger_spin(self) -> None:
+            def _again() -> None:
+                nonlocal spinner_calls
+                spinner_calls += 1
+                if spinner_calls < 20:
+                    self.call_after_refresh(_again)
+
+            self.call_after_refresh(_again)
+
+    spinner = _SpinningWidget("spin-probe", id="spin-probe")
+    spin_app = _HiddenSpinHarness(lambda: spinner)
+    async with spin_app.run_test(size=(60, 24)) as pilot:
+        await pilot.pause()
+        spin_app.set_presentation_hidden(True)
+        with spin_app.batch_update():
+            spinner.trigger_spin()
+            await asyncio.sleep(0.15)
+            assert spinner_calls >= 20, f"negative control failed to detect spin: {spinner_calls}"
+        spin_app.set_presentation_hidden(False)
+        await pilot.pause()
+
 
 @pytest.mark.ui
 @pytest.mark.asyncio

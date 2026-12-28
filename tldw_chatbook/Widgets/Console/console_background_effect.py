@@ -676,21 +676,25 @@ def acknowledge_console_transcript(
     """Acknowledge exact mounted receipts once their projection is published."""
     runtime_accessor = getattr(screen, "_console_runtime", None)
     runtime = runtime_accessor() if callable(runtime_accessor) else None
+    rendered = screen._rendered_console_terminal_receipts(
+        transcript, messages, conversation_id=conversation_id
+    )
     # ADR-385 Rule 3: while the Textual host is hidden behind an external shell,
-    # nothing counts as seen -- skip acknowledging receipts, but STILL advance
-    # refresh_key and sync token so the 0.2s Console poll does not redraw the
-    # transcript on every tick. Mark the screen so set_presentation_hidden(False)
-    # resets both markers once on show and acknowledges the newly visible view.
+    # nothing counts as seen -- stash exact rendered receipts and skip
+    # acknowledging them, while STILL advancing refresh_key and sync token so
+    # the 0.2s Console poll does not redraw the transcript on every tick.
     if runtime is not None and getattr(runtime, "host_presentation_hidden", False) is True:
         screen._hidden_receipt_resync_needed = True
+        screen._hidden_deferred_receipts = (
+            rendered,
+            getattr(screen, "_console_runtime_attachment_generation", None),
+        )
         screen._last_native_transcript_refresh_key = refresh_key
         if gate is not None:
             screen._console_transcript_sync_token = gate
         return
     screen._hidden_receipt_resync_needed = False
-    rendered = screen._rendered_console_terminal_receipts(
-        transcript, messages, conversation_id=conversation_id
-    )
+    screen._hidden_deferred_receipts = None
     acknowledge = getattr(runtime, "acknowledge_rendered_terminal_receipts", None)
     if rendered and callable(acknowledge):
         acknowledge(
