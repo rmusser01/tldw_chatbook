@@ -14,7 +14,10 @@ from textual.notifications import Notification
 from textual.widgets import Static
 
 from tldw_chatbook import app_entry
-from tldw_chatbook.app_host_presentation import _MAX_HIDDEN_NOTICES
+from tldw_chatbook.app_host_presentation import (
+    _MAX_HIDDEN_NOTICES,
+    HostPresentationMixin,
+)
 from tldw_chatbook.app_lifecycle import LifecycleMixin
 from tldw_chatbook.app_services import read_presentation_hidden
 from tldw_chatbook.Backup_Recovery import launcher as recovery_launcher
@@ -24,7 +27,10 @@ from tldw_chatbook.Chat.console_interrupt_rounds import (
     CONSOLE_PENDING_APPROVAL_KIND,
     _DecisionClock,
 )
-from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
+from tldw_chatbook.Chat.console_runtime import (
+    ConsoleRuntime,
+    _ProjectDispatchDecision,
+)
 from tldw_chatbook.UI.Console_Modules.session import (
     ConsoleManualReadVisit,
     ConsoleSessionController,
@@ -879,4 +885,163 @@ def test_adr336_retained_decision_and_project_instruction_pause_on_hide_and_remo
     assert remount_approval_calls == [True]
     assert remount_kinds_calls == [session.id]
     assert project_pi_calls == [True]
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_real_textual_on_notify_prevents_default_while_hidden_and_no_double_dispatch_visible() -> (
+    None
+):
+    """Carbon R3-1: real App.run_test() MRO dispatch must intercept in-flight Notify and avoid double-dispatch."""
+    on_notify_super_calls: list[str] = []
+
+    class _CountingApp(App[None]):
+        def _on_notify(self, event: object) -> None:
+            notif = getattr(event, "notification", None)
+            on_notify_super_calls.append(getattr(notif, "message", ""))
+            super()._on_notify(event)  # type: ignore[misc]
+
+    class _RealHostApp(HostPresentationMixin, _CountingApp):
+        def compose(self) -> ComposeResult:
+            yield Static("host")
+
+    app = _RealHostApp()
+    async with app.run_test() as pilot:
+        # 1. Post a toast and hide BEFORE the message pump drains Notify.
+        app.notify("in-flight-before-hide", severity="warning", timeout=5.0)
+        app.set_presentation_hidden(True)
+        await pilot.pause()
+
+        assert list(app._notifications) == []
+        assert on_notify_super_calls == []
+        assert [n["message"] for n in app.pending_hidden_notices] == [
+            "in-flight-before-hide"
+        ]
+
+        # 2. Show again: flushed toast plus a new visible toast each hit App._on_notify exactly once.
+        app.set_presentation_hidden(False)
+        await pilot.pause()
+        assert on_notify_super_calls == ["in-flight-before-hide"]
+
+        app.notify("visible-once", severity="information", timeout=5.0)
+        await pilot.pause()
+        assert on_notify_super_calls == ["in-flight-before-hide", "visible-once"]
+
+
+@pytest.mark.unit
+def test_console_is_on_screen_false_while_hidden_and_refreshes_attention() -> None:
+    """Carbon R3-2: _console_is_on_screen returns False when host_presentation_hidden is True."""
+    app = _HostApp()
+    runtime = ConsoleRuntime(app)
+    fake_view = SimpleNamespace(app=app)
+    app.screen = fake_view
+    app.screen_stack = [fake_view]
+    runtime.view = fake_view
+    runtime._reconciled_view = fake_view
+    app.console_runtime = runtime
+
+    attention_refreshes: list[bool] = []
+    runtime.request_console_attention_refresh = lambda: attention_refreshes.append(True)  # type: ignore[method-assign]
+
+    assert runtime._console_is_on_screen() is True
+
+    app.set_presentation_hidden(True)
+    assert runtime._console_is_on_screen() is False
+    assert len(attention_refreshes) == 1
+
+    app.set_presentation_hidden(False)
+    assert runtime._console_is_on_screen() is True
+    assert len(attention_refreshes) == 2
+
+
+@pytest.mark.unit
+def test_settled_decision_while_hidden_clears_stale_card_on_show() -> None:
+    """Carbon R3-3: a decision card mounted before hide and settled while hidden clears on show."""
+    app = _HostApp()
+    store = ConsoleChatStore()
+    session = store.create_session(title="Settled Hidden Decision")
+    store.active_session_id = session.id
+
+    controller = ConsoleChatController(store=store, provider_gateway=MagicMock())
+    controller.app = app
+    runtime = ConsoleRuntime(app)
+    runtime._chat_controller = controller
+    runtime._chat_store = store
+    app.console_runtime = runtime
+
+    fake_view = SimpleNamespace(
+        app=app,
+        _hidden_receipt_resync_needed=False,
+        _hidden_deferred_receipts=None,
+        _task_resume_state=SimpleNamespace(
+            pending_approval={"round_id": "dec-settled"},
+            pending_skill_install=None,
+            pending_skill_script=None,
+        ),
+    )
+    app.screen = fake_view
+    runtime.view = fake_view
+    runtime._reconciled_view = fake_view
+    runtime._attached_generation = 1
+
+    clear_calls: list[bool] = []
+    controller.pending_decision_projection = lambda _sid: None  # type: ignore[method-assign]
+    controller.project_pending_decision_for_active_session = lambda: (  # type: ignore[method-assign]
+        clear_calls.append(True) or True
+    )
+
+    app.set_presentation_hidden(True)
+    # Settled while hidden: _console_answerable_decision_by_session was cleared,
+    # but view._task_resume_state.pending_approval still carries the stale card.
+    controller._console_answerable_decision_by_session.pop(session.id, None)
+
+    app.set_presentation_hidden(False)
+    assert clear_calls == [True]
+
+
+@pytest.mark.unit
+def test_open_project_instruction_modal_pauses_on_hide_and_resumes_timer_on_show() -> None:
+    """Carbon R3-4: open ProjectInstructionNoticeModal keeps projected_generation and resumes timer on show."""
+    app = _HostApp()
+    runtime = ConsoleRuntime(app)
+    fake_modal = object()
+    fake_view = SimpleNamespace(
+        app=app,
+        _hidden_receipt_resync_needed=False,
+        _hidden_deferred_receipts=None,
+        _session=SimpleNamespace(
+            _project_instruction_decision_modals={"pi-dec-1": fake_modal}
+        ),
+    )
+    # Modal is on top of screen_stack, so app.screen is fake_modal (has_answerable_view() is False).
+    app.screen = fake_modal
+    app.screen_stack = [fake_view, fake_modal]
+    runtime.view = fake_view
+    runtime._reconciled_view = fake_view
+    runtime._attached_generation = 7
+    app.console_runtime = runtime
+
+    decision = _ProjectDispatchDecision(
+        decision_id="pi-dec-1",
+        session_id="sess-1",
+        order=1,
+        notice=SimpleNamespace(),
+        completed=threading.Event(),
+        projected_generation=7,
+        answerable_since=time.monotonic() - 2.0,
+        answerable_seconds_remaining=30.0,
+        ever_answerable=True,
+    )
+    runtime._project_dispatch_decisions["pi-dec-1"] = decision
+
+    app.set_presentation_hidden(True)
+    assert decision.projected_generation == 7
+    assert decision.answerable_since is None
+    assert decision.answerable_seconds_remaining < 30.0
+
+    app.set_presentation_hidden(False)
+    assert runtime.has_answerable_view() is False
+    assert decision.projected_generation == 7
+    assert decision.answerable_since is not None
+
 
