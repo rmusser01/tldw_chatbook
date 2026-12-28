@@ -54,6 +54,8 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable, Iterator
 from loguru import logger
 from textual.actions import SkipAction
 
+from tldw_chatbook.app_keep_alive import _exception_frames
+
 if TYPE_CHECKING:
     from textual.worker import Worker
 
@@ -189,23 +191,15 @@ def contains_wizard_errors(node: Any) -> bool:
 
 def _raise_sites(
     error: BaseException,
-) -> tuple[tuple[str, str, int], tuple[str, str, int]]:
+) -> tuple[tuple[str, str, int | None], tuple[str, str, int | None]]:
     """Return the innermost frame and the innermost Chatbook frame.
 
     Identifiers only (module, function, line), the same selection
     ``app_lifecycle._handle_exception`` persists: the innermost frame is often
     Textual's own (``query_one`` for ``NoMatches``), so the deepest
     ``tldw_chatbook.`` frame is the one that names the failing call site.
-    Walked here rather than imported, because ``app_lifecycle`` pulls in the
-    whole application.
     """
-    frames: list[tuple[str, str, int]] = []
-    trace = error.__traceback__
-    while trace is not None:
-        frame = trace.tb_frame
-        name = str(frame.f_globals.get("__name__", ""))
-        frames.append((name, frame.f_code.co_name, trace.tb_lineno))
-        trace = trace.tb_next
+    frames = _exception_frames(error)
     if not frames:
         return _NO_FRAME, _NO_FRAME
     own = (frame for frame in reversed(frames) if frame[0].startswith("tldw_chatbook."))

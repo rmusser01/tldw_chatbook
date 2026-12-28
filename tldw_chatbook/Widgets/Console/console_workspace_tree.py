@@ -904,7 +904,7 @@ class ConsoleWorkspaceTree(Tree[WorkspaceTreeNodeData]):
         focused = self.screen.focused
         if focused is None:
             # In a background terminal window, Textual parks the focus here.
-            focused = getattr(self.app, "_last_focused_on_app_blur", None)
+            focused = self.app._last_focused_on_app_blur
         if focused is self:
             self.post_message(WorkspaceTreeFocusRecoveryRequested())
 
