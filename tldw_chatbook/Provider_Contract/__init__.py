@@ -301,6 +301,10 @@ class ChatUnreadableReplyError(ChatProviderError):
 def project_provider_error(exc: BaseException, provider: str) -> ChatAPIError | None:
     """Preserve known retry semantics with content-free diagnostic bodies."""
     status = getattr(exc, "status_code", None)
+    if isinstance(exc, ChatToolCallCutOffError):
+        # PR #4418 review round 2: the run is marked by this type, and its
+        # sentence holds only a checked tool name, so there is no body to drop.
+        return exc.with_traceback(None)
     if isinstance(exc, ChatUnreadableReplyError):
         return ChatUnreadableReplyError(provider=provider)
     if isinstance(exc, ChatModelUnavailableError):

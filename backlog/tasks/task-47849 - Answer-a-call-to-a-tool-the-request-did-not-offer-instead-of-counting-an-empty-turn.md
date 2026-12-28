@@ -107,7 +107,8 @@ The unoffered answer, and the second-turn stop, now cover only tools the run all
 - User Guide: the unoffered-call paragraph in Docs/User_Guide/console/agent-runs-and-tools.md said the kept text gives way to "its next answer in text" and named only the empty-reply and repeated-call stops. It now says an answer in text ends the run as usual, newer text beside a later call (even a held one) replaces the kept text, a tool that actually runs drops it, and any stop (repeated calls, the budget, the emergency stop) ends on it.
 - `test_a_held_batch_keeps_its_newer_answer` also asserts console_replace_stream (set only for the RUN_DONE case).
 - agent_runtime.py: the kept_answer comment names rounds 2-5, and `_dispatch_load_tools`'s `ran` is `handled`, which is what its text says. Net 0 lines; the pin stays 4,315.
-**PR #4418 review fixes (2026-12-26, nit).** _StreamingProviderResponse declares synthetic_text in its __init__ (default False). console_streaming_request passes it to the constructor instead of setting the attribute afterward. The reader in agent_request_execution is unchanged. Pin: console_agent_bridge.py 10,396 to 10,398 (+2, dated).
+**PR #4418 review fixes (2026-12-26, nit).** _StreamingProviderResponse declares synthetic_text in its __init__ (default False). console_streaming_request passes it to the constructor instead of setting the attribute afterward. The reader in agent_request_execution is unchanged. Pin: console_agent_bridge.py 10,400 to 10,402 (+2, dated).
+**PR #4418 review round 2, 2026-12-26.** The pin numbers above were stale: they were taken before the rebase onto the PR #4319 fixes, which add 4 lines to console_agent_bridge.py. After the rebase the pin went 10,400 to 10,402 (+2), as the dated comment in Tests/Architecture/test_module_size_ratchet.py records; the line above is corrected.
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 ## Final Summary
 

@@ -219,7 +219,7 @@ class _ToolCallAccumulator:
         for call in calls if self._length_stopped else ():
             try:
                 json.loads(call["function"]["arguments"])
-            except ValueError:
+            except (RecursionError, ValueError):  # TASK-48414, PR #4418 round 2
                 raise ChatToolCallCutOffError(call["function"]["name"]) from None
         return calls
 

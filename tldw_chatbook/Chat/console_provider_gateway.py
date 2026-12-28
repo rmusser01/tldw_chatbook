@@ -39,6 +39,7 @@ from tldw_chatbook.Provider_Contract import (
     ChatConfigurationError,
     ChatProviderError,
     ChatReplyBudgetExhaustedError,
+    ChatToolCallCutOffError,
     ChatToolCallTooLargeError,
     length_stop_facts,
 )
@@ -1505,6 +1506,9 @@ def _automatic_generation(
         completed = True
     except PRE_EFFECT_ERRORS:
         pre_effect = True
+        raise
+    except ChatToolCallCutOffError:
+        completed = True  # the reply ended on Max tokens: settle its usage
         raise
     finally:
         actual = 0 if pre_effect else None
@@ -7592,6 +7596,8 @@ class ConsoleProviderGateway:
                     if item.adapter_error is not None:
                         raise item.adapter_error
                     if isinstance(item.payload, ChatAPIError):
+                        if isinstance(item.payload, ChatToolCallCutOffError):
+                            item.payload.args = (item.text,)  # str(): whole sentence
                         item.payload.console_copy = item.text
                         item.payload.image_input_rejected = item.image_rejected
                         raise item.payload

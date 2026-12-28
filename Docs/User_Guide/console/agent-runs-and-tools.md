@@ -163,14 +163,17 @@ assistant content.". On llama.cpp an empty reply
 has no such copy and is asked again; two in a row end the run with "Agent run
 stuck: 2 consecutive empty responses …", followed by the kept text. A reply
 that stops partway through a tool call written into its text (even one whose
-arguments hold a code block), on any provider and with or without tools, ends
+arguments hold a code block, as long as the model wrote the call correctly up
+to where it stopped), on any provider and with or without tools, ends
 the run at once with "Agent run stuck: The reply from <provider>
 · <model> stopped partway through a tool call, probably because it hit the
 reply limit (Max tokens), so the call did not run …". It is not asked again,
 since a second try runs into the same limit. Text the reply wrote before the
 call stays shown, but is not sent to the model with your next message; a
-reply with none ends on the kept text. Ask for smaller steps (one file at a
-time, say), or raise Max tokens in Chat settings ▸ Model and generation
+reply with none ends on the kept text. One case is still missed: when the
+model put a real line break inside a quoted value of the call and a code block
+comes after it, the reply is not seen as cut off, and the run ends on it as
+written. Ask for smaller steps (one file at a time, say), or raise Max tokens in Chat settings ▸ Model and generation
 (Ctrl+O). In a goal or workflow run each reply is also capped by Maximum
 output tokens per call (Settings (F4) ▸ Console Behavior ▸ Goal runs or
 Workflow runs), so the row names both limits: raise the lower one. A goal
@@ -483,7 +486,8 @@ One tool call's arguments may grow to 8 MB, and one reply's tool calls to
 stopped: it was too large", which usually means the server is ignoring Max
 tokens. A reply that reaches Max tokens partway through a tool call stops with
 "Stopped at Max tokens while writing fs_write" instead of running the tool on
-incomplete arguments: raise Max tokens and send again.
+incomplete arguments: raise Max tokens and send again. A goal pauses on it, as
+it does for a cut-off call written into the reply's text.
 
 **In the transcript** — each complete primary tool call appears inside its
 Assistant turn as soon as the model proposes it. The same row changes from

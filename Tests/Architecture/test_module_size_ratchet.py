@@ -1884,7 +1884,9 @@ _BUDGETS: dict[str, int] = {
     # helper is typed: 7,799 -> 7,805.
     # 2026-12-28, PR #4319 review round 3 (same rule): +3, exact. A context-budget
     # refusal's failure record is a warning (and the logging import): 7,808.
-    "tldw_chatbook/Agents/agent_service.py": 7808,
+    # 2026-12-26, PR #4418 review round 2 (owner rule 2026-10-04): +6, exact. A
+    # native tool call cut off by Max tokens ends the run as REPLY_CUT_OFF.
+    "tldw_chatbook/Agents/agent_service.py": 7814,
     # 2026-10-31, PR #3259: explicit user size-limit waiver. Pin the
     # actual current-base N-32 file-body F6 integration at 9,541 lines.
     # TASK-36513, 2026-11-03 (size waiver per the burn-down brief: re-pin at
@@ -2105,7 +2107,10 @@ _BUDGETS: dict[str, int] = {
     # exact. No fallback copy beside a collected unoffered call (+2), the
     # Inspector records that call (+2), and the direct llama.cpp completion
     # decodes its body once, so a non-JSON body is no reply there too (+6).
-    "tldw_chatbook/Chat/console_provider_gateway.py": 8437,
+    # 2026-12-27, PR #4418 review round 2 (owner rule 2026-10-04): +6, exact. A
+    # native call cut off by Max tokens keeps its type and whole sentence, and
+    # settles automatic work on the reported usage.
+    "tldw_chatbook/Chat/console_provider_gateway.py": 8443,
     # 2026-10-27, TASK-33620.15.22 (owner decision: a fix over a size ratchet
     # raises the row with a dated comment; never squeeze code to fit):
     # 7024 -> 7043 (+19). Send's readiness gets one owner,

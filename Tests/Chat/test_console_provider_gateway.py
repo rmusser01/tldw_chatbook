@@ -8229,8 +8229,13 @@ def _length_stopped_fs_write(calls, arguments):
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("arguments", "cut_off"),
-    [('{"path": "a.txt", "content": "half a fi', True), ('{"path": "a.txt"}', False)],
-    ids=["cut-off", "complete"],
+    [
+        ('{"path": "a.txt", "content": "half a fi', True),
+        # PR #4418 review round 2: json.loads raises RecursionError here.
+        ('{"path": "a.txt", "content": ' + "[" * 100_000, True),
+        ('{"path": "a.txt"}', False),
+    ],
+    ids=["cut-off", "cut-off-deeply-nested", "complete"],
 )
 async def test_a_tool_call_cut_off_at_max_tokens_stops_instead_of_running_empty(
     arguments, cut_off
@@ -8245,6 +8250,7 @@ async def test_a_tool_call_cut_off_at_max_tokens_stops_instead_of_running_empty(
     a cloud provider is never re-sent, so it could not show it."""
     from tldw_chatbook.Agents.model_retry import is_transient_model_error
     from tldw_chatbook.Chat.provider_failures import describe_stream_failure
+    from tldw_chatbook.Provider_Contract import ChatToolCallCutOffError
 
     calls = []
     gateway = ConsoleProviderGateway(
@@ -8262,6 +8268,8 @@ async def test_a_tool_call_cut_off_at_max_tokens_stops_instead_of_running_empty(
     with pytest.raises(ChatProviderError) as stopped:
         await _collect(gateway, resolution, tools=TOOLS)
     error = stopped.value
+    # PR #4418 review round 2: the type survives the worker-thread projection.
+    assert isinstance(error, ChatToolCallCutOffError)
     assert error.status_code == 400
     assert not is_transient_model_error(error)
     assert error.console_copy == CUT_OFF_TOOL_CALL_COPY
