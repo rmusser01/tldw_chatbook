@@ -67,7 +67,7 @@ Machine CPU is whole-machine (20 logical CPUs) and includes the app's own share:
 
 ### The exception: the DB-size update on the App's message pump
 
-While the DB-size update runs on the App's message pump, the pump awaits its stat thread, and that thread waits for the config locks. A key typed then waits too. These runs typed no key in those windows; two other tasks did.
+While the DB-size update runs on the App's message pump, the pump awaits its stat thread, and that thread waits for the config locks. A key typed then waits too. These runs typed no key during the start-up update and did not tie keys to the tick; two other tasks measured both.
 
 - **At start-up (TASK-47433, PR 4228).**
   - On dev before PR 4213, the start-up update ran on the pump (`app_startup.py`, `set_timer(db_size_delay, self.update_db_sizes)`). A key typed at the first frame waited a median of 273 ms (185-538) and showed in 347 ms (234-644).
@@ -133,7 +133,7 @@ While the DB-size update runs on the App's message pump, the pump awaits its sta
 1. **Two hooks-config reads per send.**
    - **The cost.** Each send reads the hooks config twice under the config write lock, about 119 ms on a quiet machine and 246 ms on a busy one, roughly a fifth of Enter -> request.
    - **What is already shared.** The received dispatch's `HookPermissions.authority_read()` already answers the submission's hook admission (ADR-230 decision 3): `console_received_dispatch.py` passes it as `_hook_read`, and `submission_hook_admission` returns it without reading again while `attempt_read_current` holds.
-   - **The read that is left.** By the code path, the second read is the final pre-dispatch admission: `ConsoleChatController.hook_admission_reason()` in dispatch settlement, which reaches `authority_read()` through `console_automatic_submission.hook_admission_reason`. That read is fresh on purpose. `HookAuthorityRead`, `attempt_read_current` and `submission_hook_admission` all say so, because only a fresh read sees a consent change made by another process before dispatch. Which admission the runs recorded is inferred from the code; the probe stacks are gone.
+   - **The read that is left.** By the code path, the second read is the final pre-dispatch admission: `ConsoleChatController.hook_admission_reason()` in `resume_durable_postcommit`, after the turn's durable commit and before the provider call, which reaches `authority_read()` through `console_automatic_submission.hook_admission_reason`. That read is fresh on purpose. `HookAuthorityRead`, `attempt_read_current` and `submission_hook_admission` all say so, because only a fresh read sees a consent change made by another process before dispatch. Which admission the runs recorded is inferred from the code; the probe stacks are gone.
    - **The question.** Is part of 119-246 ms per send worth revisiting that deliberate fresh gate? Doing so would weaken a permission check, so this is recorded, not proposed. Whether to keep the question at all is the owner's call.
 2. **A blocking acquire on the UI thread.** `read_global_context_policy_overrides` takes the locks with a blocking acquire on the UI thread when its memo misses. Measured harm is 8.5 ms at most, so this is recorded rather than recommended.
 
