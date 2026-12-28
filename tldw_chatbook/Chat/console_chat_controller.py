@@ -10690,8 +10690,15 @@ class ConsoleChatController:
         library_authority = (
             resumed_preparation.execution_context.library_authority
             if resumed_preparation is not None
+            and (session.ephemeral or not resumed_preparation.ephemeral)
             else await self._capture_turn_library_authority(session.id, configuration)
         )
+        if resumed_preparation is not None:
+            # Saved since it was prepared as temporary: the durable commit takes
+            # only the saved chat's own authority, under the same attempt.
+            library_authority = replace(
+                library_authority, attempt_id=resumed_preparation.attempt_id
+            )
         if _prompt_mixin_capture is not None:
             _prompt_mixin_capture[2]()
         existing_preparation = self.store.preparation_for_session(session.id)
@@ -10855,7 +10862,7 @@ class ConsoleChatController:
                         else None
                     ),
                     attachments=staged_attachments,
-                    persist=False,
+                    awaits_acceptance=True,
                 )
                 if origin
                 not in (
@@ -10998,6 +11005,7 @@ class ConsoleChatController:
         if resumed_preparation is not None:
             turn_context = replace(
                 resumed_preparation.execution_context,
+                library_authority=library_authority,
                 configuration=replace(
                     resumed_preparation.execution_context.configuration,
                     skill_context_maximum=configuration.skill_context_maximum,

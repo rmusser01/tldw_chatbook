@@ -218,6 +218,74 @@ async def test_save_and_send_saves_the_chat_and_its_send_gets_a_reply(monkeypatc
         )
 
 
+@pytest.mark.parametrize("choice", ["save-send", "send-without", "cancel"])
+async def test_the_held_question_is_answered_after_a_plain_save(monkeypatch, choice):
+    """Save chat leaves out a question held on its card; the card still works."""
+    async with _received_console_case(
+        monkeypatch, f"temporary-plain-save-{choice}", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        button = case.console.query_one(f"#console-trace-{choice}", Button)
+        assert await _until(lambda: button.display and not button.disabled, 10)
+
+        await case.console._session._promote_console_temporary_session()
+
+        assert not store.session_is_ephemeral(session_id)
+        held = store.messages_for_session(session_id)[-1]
+        assert (held.content, held.persisted_message_id) == ("Held question", None)
+        button.press()
+        if choice == "cancel":
+            assert await _until(
+                lambda: store.preparation_for_session(session_id) is None, 10
+            )
+            assert store.messages_for_session(session_id) == []
+            assert case.provider_calls == []
+            return
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        assert store.get_message(held.id).persisted_message_id is not None
+
+
+async def test_a_chat_saved_while_its_held_question_is_checked_again(monkeypatch):
+    """The resumed send commits to the saved chat, not with temporary authority."""
+    async with _received_console_case(
+        monkeypatch, "temporary-save-while-resumed", durable=True
+    ) as case:
+        store, session_id = case.store, await _temporary_tab(case)
+        await _turn_capture_on(case, session_id)
+        await _send_draft(case, "Held question")
+        assert await _until(lambda: _paused_for_capture(case, session_id), 15)
+        held = store.messages_for_session(session_id)[-1]
+        button = case.console.query_one("#console-trace-send-without", Button)
+        assert await _until(lambda: button.display and not button.disabled, 10)
+        resolve = case.controller._resolve_for_send_bounded
+        checking, checked = asyncio.Event(), asyncio.Event()
+
+        async def slow_check(selection):
+            checking.set()
+            await checked.wait()
+            return await resolve(selection)
+
+        monkeypatch.setattr(case.controller, "_resolve_for_send_bounded", slow_check)
+        button.press()
+        assert await _until(checking.is_set, 10)
+
+        assert store.promote_ephemeral_session(session_id)
+
+        assert store.get_message(held.id).persisted_message_id is None
+        checked.set()
+        assert await _until(lambda: _replied(case, session_id), 20), (
+            case.controller.run_state_for(session_id)
+        )
+        question = store.get_message(held.id).persisted_message_id
+        reply = store.messages_for_session(session_id)[-1]
+        assert question and reply.parent_message_id == question
+
+
 def _unsent_turns(runtime, session_id: str) -> list:
     """Every unsent turn the runtime keeps for the chat, offered or not."""
     return [
