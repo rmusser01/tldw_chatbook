@@ -284,8 +284,9 @@ class RecomposeCaptureGuard:
                 f"{type(self).__name__}: mouse-capture release {context} skipped."
             )
 
-    def _focus_to_keep(self) -> Optional[tuple[FocusAnchor, Optional[Widget]]]:
-        """The focused descendant's anchor and where Textual's reset sends it.
+    def _focus_to_keep(self) -> Optional[tuple[FocusAnchor, Optional[Widget], bool]]:
+        """The focused descendant's anchor, where Textual's reset sends it, and
+        whether Textual had only parked focus there.
 
         Returns ``None`` unless a descendant of ``self`` (not ``self``) with a
         :func:`focus_identity` holds this screen's focus. Read from the screen
@@ -304,7 +305,8 @@ class RecomposeCaptureGuard:
         anchor = capture_focus_anchor(focused, scope=self)  # type: ignore[arg-type]
         if anchor is None:
             return None
-        return anchor, self._predicted_reset_target(focused)
+        parked = getattr(self.screen, "focus_place", focused) is not focused
+        return anchor, self._predicted_reset_target(focused), parked
 
     def _recompose_kept_child(self) -> Optional[Widget]:
         """The child this widget's own rebuild keeps mounted, else ``None``.
@@ -358,7 +360,7 @@ class RecomposeCaptureGuard:
         return None
 
     def _refocus_rebuilt_descendant(
-        self, anchor: FocusAnchor, reset_target: Optional[Widget]
+        self, anchor: FocusAnchor, reset_target: Optional[Widget], parked: bool
     ) -> None:
         """Return focus to the replacement a rebuild just mounted, or a stand-in.
 
@@ -373,6 +375,9 @@ class RecomposeCaptureGuard:
         id is never enough on its own, see :func:`focus_identity`), else the
         control now in its place -- so focus is never left on the reset
         target outside this widget while it has a control to offer.
+
+        ``parked`` focus is still nobody's choice after the rebuild, so
+        ``focus_place`` (``BaseAppScreen``, TASK-49587) stays where it was.
         """
         if not self.is_attached:
             return
@@ -384,7 +389,10 @@ class RecomposeCaptureGuard:
             return
         target = resolve_focus_anchor(anchor, self)  # type: ignore[arg-type]
         if target is not None:
+            place = getattr(screen, "focus_place", None)
             screen.set_focus(target)
+            if parked:
+                screen.focus_place = place
 
     def refresh(
         self,
