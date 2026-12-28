@@ -57,7 +57,7 @@ from ...Widgets.Library import (
     LibraryStudyHandoffCanvas,
 )
 from ...Widgets.Library.library_canvas_sync import (
-    PostRecomposeCallback, follow_notes_focus, repainting_notes_canvas
+    PostRecomposeCallback, follow_notes_focus, repainting_notes_canvas, sync_notes_layout
 )
 from .screen_constants import (
     LIBRARY_NOTES_SOURCE_FILES,
@@ -880,7 +880,7 @@ def _sync_library_canvas(
             # AFTER the residency refusal above: an off-route canvas has no
             # `.library-notes-route` shell to resolve, and the route swap's
             # adopt-sync re-enters here once the canvas is displayed.
-            screen._sync_library_notes_reader_layout_from_shell()
+            sync_notes_layout(screen)
             sync_kwargs = screen._library_notes_list_canvas_kwargs()
             sync_kwargs["deferred_guard"] = deferred_guard
             # (wave-8 task 3) `focus_intent_generation` moved to
