@@ -46,6 +46,7 @@ from tldw_chatbook.Chat.console_turn_resend import (
     RESEND_COMPOSER_BUSY_COPY,
     RESEND_NOT_BROKEN_COPY,
     RESEND_STAGED_ATTACHMENTS_COPY,
+    CONTINUE_NOT_SENT_COPY,
     is_refused_echo,
     resend_refused_echo,
     resend_target_id,
@@ -1132,6 +1133,10 @@ async def test_an_earlier_reply_can_be_replayed_below_a_refused_send(
         assert "refused question" not in str(hook_input.await_args)
         answer = [row for row in _path(console) if row.role is ASSISTANT][-1]
         assert answer.status == ("complete" if step == action else "failed")
+        # Library activity and the character's mood read the turn's question too.
+        turn = console.store.current_library_activity_turn_id(console.session_id)
+        assert turn == user.id
+        assert console.store._preceding_user_text(answer.id) == "hello there"
 
     assert answer.content == REPLY
     owners = console.db.get_connection().execute(
@@ -1145,6 +1150,24 @@ async def test_an_earlier_reply_can_be_replayed_below_a_refused_send(
     sent = await console.controller.submit_draft("next question")
     assert sent.accepted
     assert "refused question" not in str(console.gateway.seen[-1])
+
+
+@pytest.mark.asyncio
+async def test_a_refused_question_cannot_be_continued(tmp_path, databases):
+    """Its reply would be saved without the question it answers."""
+    console = _console(tmp_path, databases)
+    await console.controller.submit_draft("hello there")
+    console.gateway.mode = "blocked"
+    await console.controller.submit_draft("refused question")
+    echo = next(row for row in _path(console) if is_refused_echo(row))
+    console.gateway.mode = "ok"
+    await console.controller.submit_draft("next question")
+    before, calls = _path_snapshot(console), len(console.gateway.seen)
+
+    result = await console.controller.continue_from_message(echo.id)
+
+    assert (result.accepted, result.visible_copy) == (False, CONTINUE_NOT_SENT_COPY)
+    assert (_path_snapshot(console), len(console.gateway.seen)) == (before, calls)
 
 
 @pytest.mark.asyncio

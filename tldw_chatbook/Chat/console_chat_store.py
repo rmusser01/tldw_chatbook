@@ -5006,10 +5006,10 @@ class ConsoleChatStore(
 
         self._session_or_raise(session_id)
         nodes = self._nodes_by_session.get(session_id, {})
-        for message_id in reversed(self.active_path_message_ids(session_id)):
-            message = nodes.get(message_id)
-            if message is not None and message.role is ConsoleMessageRole.USER:
-                return message.id
+        from .console_message_actions import turn_user
+        path = [nodes[key] for key in self.active_path_message_ids(session_id)]
+        if (user := turn_user(path)) is not None:
+            return user.id
         raise RuntimeError("Library activity requires an active USER turn opener.")
 
     def library_activity_snapshot(
@@ -15481,11 +15481,10 @@ class ConsoleChatStore(
         except ValueError:
             return None
         nodes = self._nodes_by_session[session_id]
-        for candidate_id in reversed(message_ids[:index]):
-            candidate = nodes[candidate_id]
-            if candidate.role is ConsoleMessageRole.USER:
-                return candidate.content
-        return None
+        from .console_message_actions import turn_user
+
+        user = turn_user([nodes[key] for key in message_ids[:index]])
+        return user.content if user is not None else None
 
     def set_message_metadata(
         self, message_id: str, metadata: MessageMetadata

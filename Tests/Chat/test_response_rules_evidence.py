@@ -38,6 +38,28 @@ def test_capture_contains_only_original_user_text_and_response():
     assert value.work_revision is None
 
 
+def test_capture_skips_a_question_that_was_refused_and_never_sent():
+    store, session, user, _answer, _origin = exchange()
+    store.append_message(
+        session.id,
+        role=ConsoleMessageRole.USER,
+        content="Refused",
+        status="failed",
+        persist=False,
+    )
+    answer = store.append_message(
+        session.id, role=ConsoleMessageRole.ASSISTANT, content="Continued"
+    )
+    origin = source(
+        session_id=session.id,
+        conversation_id=None,
+        branch_id=answer.id,
+        message_id=answer.id,
+        message_version=store.response_rule_source_version(answer.id),
+    )
+    assert capture_rule_input(store, origin).request_text == user.content
+
+
 @pytest.mark.parametrize(
     "change", ["branch", "version", "missing", "other_chat", "conversation"]
 )

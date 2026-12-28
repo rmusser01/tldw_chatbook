@@ -44,6 +44,7 @@ if TYPE_CHECKING:
 
 RESEND_NOT_BROKEN_COPY = "Only the last broken turn can be resent."
 RESEND_OTHER_SESSION_COPY = "Open the original session before resending this message."
+CONTINUE_NOT_SENT_COPY = "This message was not sent. Send it again to get a reply."
 TURN_CHANGED_COPY = "Turn changed before replay; try again."
 RESEND_COMPOSER_BUSY_COPY = (
     "Send or clear the composer draft before resending this message."

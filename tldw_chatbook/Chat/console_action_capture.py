@@ -139,6 +139,7 @@ class _OnceSent:
             MessageMetadata,
         )
         from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+        from tldw_chatbook.Chat.console_message_actions import turn_user
 
         store = self._controller.store
         for note in self._notes:
@@ -150,10 +151,8 @@ class _OnceSent:
         text = self._context["content"]
         rows = store.messages_for_session(self._session_id)
         reply = next(i for i, row in enumerate(rows) if row.id == self._assistant_id)
-        turn = next(
-            (i for i in range(reply, -1, -1) if rows[i].role is ConsoleMessageRole.USER),
-            0,
-        )
+        user = turn_user(rows[:reply])
+        turn = rows.index(user) if user is not None else 0
         if any(row.role is ConsoleMessageRole.USER for row in rows[reply:]):
             # Only a Retry sent with Capture Off; SYSTEM rows render literally.
             words = " ".join(rows[turn].content.split()) or "an image"
@@ -226,11 +225,13 @@ def continues_earlier_message(
     at the end of the chat.
     """
     from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_message_actions import is_refused_echo
 
     rows = controller.store.messages_for_session(session_id)
     position = next((i for i, row in enumerate(rows) if row.id == message_id), None)
     return position is None or any(
-        row.role is not ConsoleMessageRole.SYSTEM for row in rows[position + 1 :]
+        row.role is not ConsoleMessageRole.SYSTEM and not is_refused_echo(row)
+        for row in rows[position + 1 :]
     )
 
 

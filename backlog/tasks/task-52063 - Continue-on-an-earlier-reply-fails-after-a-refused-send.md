@@ -23,7 +23,8 @@ When a send is refused before it reaches the model (for example because the llam
 - [ ] #1 After a refused send, Continue on an earlier reply sends its request and shows the reply
 - [ ] #2 Retry, Regenerate and Continue of that new reply work too
 - [ ] #3 The refused question is in no request, no hook input and no saved turn of these actions
-- [ ] #4 The saved reply belongs to the last question that was sent
+- [ ] #4 The refused question itself cannot be continued; the app says to send it again
+- [ ] #5 The saved reply belongs to the last question that was sent
 <!-- AC:END -->
 
 ## Implementation Plan

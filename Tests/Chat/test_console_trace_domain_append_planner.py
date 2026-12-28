@@ -1086,10 +1086,15 @@ async def test_what_a_request_begins_is_done_once(monkeypatch):
 
     # A retried message that was only an image, with a later turn.
     did.clear()
-    user = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="")
-    later = SimpleNamespace(role=ConsoleMessageRole.USER, metadata=None, id="later")
-    user.content = ""
-    store.messages_for_session = lambda _session: [user, reply, later]
+    def asked(row_id, content, status="complete"):
+        return SimpleNamespace(
+            role=ConsoleMessageRole.USER, metadata=None, id=row_id, content=content,
+            status=status, persisted_message_id=None,
+        )
+
+    user, later = asked("", ""), asked("later", "Later")
+    refused = asked("refused", "Refused?", "failed")  # never sent: not named
+    store.messages_for_session = lambda _session: [user, refused, reply, later]
     context = capture.HookContextRow(role="user", content="context")
     capture._OnceSent(SimpleNamespace(store=store), stream, None, context=context)
     signals.provider_dispatch_callback()

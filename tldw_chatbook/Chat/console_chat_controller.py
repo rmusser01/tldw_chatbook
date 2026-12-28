@@ -312,7 +312,7 @@ from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
     stream_action,
     turn_user_id,
 )
-from tldw_chatbook.Chat.console_message_actions import turn_user
+from tldw_chatbook.Chat.console_message_actions import is_refused_echo, turn_user
 from tldw_chatbook.Chat.console_trace_custom_pii import (
     redact_pii_value_for_ruleset_revision,
 )
@@ -18630,9 +18630,11 @@ class ConsoleChatController:
             )
             return ConsoleSubmitResult(False, False, visible_copy)
 
-        from .console_turn_resend import _replay_message
+        from .console_turn_resend import CONTINUE_NOT_SENT_COPY, _replay_message
 
         message = self.store.get_message(message_id)
+        if is_refused_echo(message):
+            return ConsoleSubmitResult(False, False, CONTINUE_NOT_SENT_COPY)
         return await _replay_message(
             self,
             message_id,
@@ -27955,7 +27957,8 @@ class ConsoleChatController:
     ) -> list[dict[str, Any]]:
         collected: list[ConsoleChatMessage] = []
         for message in self.store.messages_for_session(session_id):
-            collected.append(message)
+            if not is_refused_echo(message):  # never sent, so in no request
+                collected.append(message)
             if message.id == message_id:
                 break
         return self._leading_system_message(
