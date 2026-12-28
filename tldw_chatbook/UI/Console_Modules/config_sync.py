@@ -782,9 +782,7 @@ def run_coalesced_control_bar_sync(screen: Any, is_torn_down: Callable) -> None:
         screen._console_control_bar_replay_whole_sync = False
         return
     if getattr(screen, "_console_sync_suspended", False) and not screen.is_current:
-        # The user left (no dialog covers it): their return replays the sync.
-        screen._console_control_bar_replay_whole_sync = True
-        return
+        return  # The user left (no dialog covers it): a return syncs everything.
     paused = getattr(screen, "_console_sync_maintenance_paused", False)
     if paused:
         _abandon_console_config_handoffs(screen)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
 import traceback
 from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
@@ -219,6 +220,9 @@ def _build_navigation_app(tmp_path):
 
 async def _admit_turn(chat, draft, session_id):
     """Admit a turn as a send does: read its authority off the UI loop first."""
+    # The reply before this one is painted a little before its turn has retired.
+    runtime = chat._console_runtime()
+    await _settle(lambda: not runtime.has_custodied_turns(session_id), _STEP_SECONDS)
     preparation = await _precapture_turn_authority(chat, session_id)
     with preparation():
         turn_id = _admit_console_turn_to_runtime(chat, draft, session_id)
@@ -297,9 +301,18 @@ async def _wait_until_quiet(screen) -> None:
             for work in screen.console_pending_startup_work()
         )
 
-    async with asyncio.timeout(_STEP_SECONDS):
-        while not await _quiet(busy):
-            await _settle(lambda: not busy(), _STEP_SECONDS)
+    deadline = time.monotonic() + _STEP_SECONDS
+    while not await _quiet(busy):
+        assert time.monotonic() < deadline, screen.console_pending_startup_work()
+        await _settle(lambda: not busy(), _STEP_SECONDS)
+
+
+async def _count_hidden_work(screen, state, counters) -> None:
+    """Count from the moment the user left; searches once that paint has ended."""
+    state["detached"] = True
+    await _wait_until_quiet(screen)
+    counters.dom_queries = 0
+    counters.searches.clear()
 
 
 async def _wait_for_paint_and_read(screen, marks_service, mark, content) -> None:
@@ -345,7 +358,10 @@ async def _assert_hidden_turn_reconciles_all_four_layers(
 ):
     """Assert live, mounted, durable, and continuation evidence separately."""
     terminal_rows = _unique_terminal_rows(store, session_id, final_content)
-    assert len(terminal_rows) == 1
+    assert len(terminal_rows) == 1, [
+        (message.role.value, message.status, message.content)
+        for message in store.messages_for_session(session_id)
+    ]
     receipt_id = terminal_receipt_id_for_message(terminal_rows[0])
     assert receipt_id
     marks_service = runtime._console_local_marks_service()
@@ -617,8 +633,7 @@ async def test_accepted_turn_survives_both_outer_navigation_races(
         assert runtime.chat_store is store
         assert runtime.chat_controller is controller
         assert not task.done()
-        await _wait_until_quiet(chat)
-        counter_state["detached"] = True
+        await _count_hidden_work(chat, counter_state, counters)
 
         if race == "before_task":
             pretask_release.set()
@@ -641,6 +656,7 @@ async def test_accepted_turn_survives_both_outer_navigation_races(
         outcome = await asyncio.wait_for(task, timeout=_STEP_SECONDS)
         assert outcome.accepted
         await pilot.pause()
+        await _wait_until_quiet(chat)
 
         # Layer 1: the app-owned store advanced while there was no Console.
         terminal_rows = _unique_terminal_rows(store, session_id, final_content)
@@ -895,8 +911,7 @@ async def test_agent_interior_work_survives_real_navigation_with_origin_evidence
             expect="LibraryScreen",
             allow_confirmation=False,
         )
-        await _wait_until_quiet(chat)
-        counter_state["detached"] = True
+        await _count_hidden_work(chat, counter_state, counters)
         assert not runtime.has_answerable_view()
         reply.release_second.set()
         await _reach(reply.second_chunk, task)
@@ -1170,6 +1185,34 @@ async def test_a_mark_written_after_its_reply_was_painted_is_still_cleared(
 
 
 @pytest.mark.asyncio
+async def test_a_paint_during_a_mark_read_keeps_another_chats_news(tmp_path):
+    """A first paint voids the read under way, so the runtime has to read again."""
+    app, gateway = _build_navigation_app(tmp_path)
+
+    async with app.run_test(size=(160, 48), notifications=True) as pilot:
+        chat, marks_service, mark, *_ = await _console_with_a_read_reply(
+            app, pilot, gateway
+        )
+        runtime = chat._console_runtime()
+        await _settle(lambda: not runtime.console_needs_attention, _STEP_SECONDS)
+        assert runtime.console_needs_attention is False
+        # As when the user opens an old chat: its receipts are new to the runtime.
+        runtime._acknowledged_receipt_pairs.clear()
+
+        marks_service.set_mark(
+            "another-chat", marks_service.console_unseen_mark_type(str(uuid4()))
+        )
+        runtime.request_console_attention_refresh()
+        assert not runtime._attention_refresh_task.done()
+        runtime.acknowledge_rendered_terminal_receipts(
+            (mark,),
+            view=chat,
+            attachment_generation=chat._console_runtime_attachment_generation,
+        )
+        assert await _settle(lambda: runtime.console_needs_attention, _STEP_SECONDS)
+
+
+@pytest.mark.asyncio
 async def test_a_paint_that_ends_after_the_user_left_keeps_the_mark(
     tmp_path, monkeypatch
 ):
@@ -1235,8 +1278,7 @@ async def test_late_requests_do_not_wake_a_hidden_console(tmp_path, monkeypatch)
             expect="LibraryScreen",
             allow_confirmation=False,
         )
-        await _wait_until_quiet(chat)
-        counter_state["detached"] = True
+        await _count_hidden_work(chat, counter_state, counters)
 
         chat._request_console_control_bar_sync(delayed=True)
         chat.request_transcript_sync()
@@ -1249,10 +1291,13 @@ async def test_late_requests_do_not_wake_a_hidden_console(tmp_path, monkeypatch)
 
         # The return makes up for the control bar.
         counter_state["detached"] = False
-        assert await _navigate(app, pilot, "chat", expect="ChatScreen") is chat
-        assert await _settle(
-            lambda: not chat._console_control_bar_replay_whole_sync, _STEP_SECONDS
+        drawn = []
+        draw = chat._sync_console_control_bar
+        monkeypatch.setattr(
+            chat, "_sync_console_control_bar", lambda: (drawn.append(1), draw())[1]
         )
+        assert await _navigate(app, pilot, "chat", expect="ChatScreen") is chat
+        assert await _settle(lambda: bool(drawn), _STEP_SECONDS)
 
 
 @pytest.mark.asyncio
