@@ -1,11 +1,14 @@
 """Native reasoning compatibility must agree with admission before a user echo."""
 
+import asyncio
+from dataclasses import replace
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
 from Helper_Scripts.QA import reasoning_prefill as qa
+from Tests.Chat.test_reasoning_prefill_bridge import record_routes
 from Tests.integration.test_reasoning_prefill_end_to_end import CONFIG
 from Tests.integration.test_reasoning_prefill_final_fixes import responder
 from tldw_chatbook.Chat.reasoning_prefill import PrefillValue
@@ -240,3 +243,89 @@ async def test_refresh_after_acceptance_keeps_only_original_native_target(
                 assert posted[0]["messages"][-1]["reasoning_content"] == seed.text
                 assert qa._last_assistant(h, s.id).status == "complete"
                 assert state.next_value is None
+
+
+async def test_turn_with_both_prefills_is_admitted_on_the_agent_route_it_runs(
+    tmp_path, monkeypatch
+):
+    """TASK-49483: the turn's own reservation hides its seed from the editor.
+
+    No shipped destination accepts both prefills, so this one is qualified here.
+    """
+    posted = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(responder(posted))
+    ) as client:
+        gateway = qa.qualification_gateway(CONFIG, client=client)
+        async with qa.qualification_runtime(CONFIG, tmp_path, gateway, tools=True) as h:
+            admitted, dispatched = record_routes(monkeypatch, h.controller)
+            s = h.store.create_session()
+            qa.configure_session(h, s.id, "llama_cpp", "local-model", streaming=False)
+            gateway.candidate = await qa.capture_target(h, s.id)
+            qualify = gateway.resolve_reasoning_prefill
+            monkeypatch.setattr(
+                gateway,
+                "resolve_reasoning_prefill",
+                lambda target: replace(
+                    qualify(replace(target, response_prefill=False)),
+                    target=target,
+                    supports_response_prefill=True,
+                ),
+            )
+            h.store.reasoning_prefill_state(s.id).set_next(PrefillValue(text="Seed"))
+            h.store.set_session_one_shot_prefill(s.id, "Answer: ")
+            result = await h.controller.submit_draft("Hello", session_id=s.id)
+            assert result.accepted
+            assert (admitted, dispatched) == (["agent"], ["agent"])
+            assert qa._last_assistant(h, s.id).status == "complete", result.visible_copy
+            assert len(posted) == 1
+
+
+async def test_queued_turn_is_not_admitted_on_a_seed_typed_after_it(
+    tmp_path, monkeypatch
+):
+    """TASK-49483: a later seed belongs to the next turn, not to a queued one."""
+    posted = []
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(responder(posted))
+    ) as client:
+        gateway = qa.qualification_gateway(CONFIG, client=client)
+        async with qa.qualification_runtime(CONFIG, tmp_path, gateway, tools=True) as h:
+            admitted, dispatched = record_routes(monkeypatch, h.controller)
+            entered, release = asyncio.Event(), asyncio.Event()
+            run_direct = h.controller._run_direct_provider_reply
+
+            async def held(**kwargs):
+                entered.set()
+                await release.wait()
+                return await run_direct(**kwargs)
+
+            monkeypatch.setattr(h.controller, "_run_direct_provider_reply", held)
+            s = h.store.create_session()
+            qa.configure_session(h, s.id, "llama_cpp", "local-model", streaming=False)
+            h.store.replace_session_settings(
+                s.id, replace(s.settings, pinned_prefill="Answer: ")
+            )
+            chain = asyncio.create_task(
+                h.controller.run_prompt_chain("First", session_id=s.id)
+            )
+            try:
+                await asyncio.wait_for(entered.wait(), 30)
+                queued = await h.controller.queue_prompt(
+                    s.id,
+                    text="Second",
+                    expected_revision=h.controller.prompt_queue_registry.snapshot(
+                        s.id
+                    ).revision,
+                )
+                assert queued.applied
+                later = PrefillValue(text="For a later turn")
+                state = h.store.reasoning_prefill_state(s.id)
+                state.set_next(later)
+            finally:
+                release.set()
+                await chain
+            assert len(posted) == 2
+            assert dispatched == ["direct", "direct"]
+            assert admitted == dispatched
+            assert state.next_value == later
