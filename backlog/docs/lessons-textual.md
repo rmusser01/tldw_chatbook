@@ -64,6 +64,7 @@
   - `Button.label` repaints without re-laying out, wrapping longer text inside the old box (TASK-34000.22), and `Button` raises at 2 content cells (TASK-38740).
   - An empty `Static` still occupies its row — set `display = False` to collapse it. A `Static` with no width takes the whole row (TASK-38757); `width: auto` on a card container can render blank.
   - `call_after_refresh` is two message hops, not a guaranteed layout pass; measure a surviving container rather than a freshly recomposed child (TASK-34000.25, TASK-32554).
+  - A widget that measures layout behind a "scheduled" flag lists `OwnScreenRefresh` (`console_bounded_section.py`) before its Textual base. Textual queues `call_after_refresh` on the screen on top; one closed before its next idle takes the callback along. With that order forced, both Console rails, their sections and the transcript's trimming stopped for good (TASK-54573).
   - Reserve scrollbar gutters on panes whose content just fits so focus borders do not flip scrollbars.
 - **CSS cascade traps:**
   - `A:focus-within B` restyles `B` only if `A` carries its own `:focus-within` rule (TASK-33007.3).

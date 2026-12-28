@@ -109,6 +109,7 @@ from ...Widgets.Console import (
     ConsoleStagedContextTray,
     ConsoleStagedSourceOpenRequested,
 )
+from ...Widgets.Console.console_bounded_section import OwnScreenRefresh
 from ...Widgets.Console.console_inspector_section import (
     ConsoleInspectorSection,
     ConsoleInspectorSectionState,
@@ -437,7 +438,7 @@ def _resolve_inspector_ownership_policy() -> InspectorOwnershipPolicy:
     return InspectorOwnershipPolicy.RESILIENT
 
 
-class ConsoleInspectorRail(Vertical):
+class ConsoleInspectorRail(OwnScreenRefresh, Vertical):
     """The Console shell's right rail: staged Context, Scope, and the run Inspector.
 
     All display data is supplied at construction, computed by the screen
