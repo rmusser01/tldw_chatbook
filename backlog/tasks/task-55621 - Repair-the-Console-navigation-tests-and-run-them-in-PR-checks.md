@@ -1,11 +1,11 @@
 ---
 id: TASK-55621
 title: Repair the Console navigation tests and run them in PR checks
-status: In Progress
+status: Done
 assignee:
 - '@claude'
 created_date: 2026-12-28 10:35
-updated_date: 2026-12-28 10:35
+updated_date: 2026-12-28 15:10
 labels:
 - test-debt
 - console
@@ -26,12 +26,12 @@ references:
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 All 16 cases pass on a branch from the current `dev`
-- [ ] #2 The notes say for each case whether the test or the product was wrong, and why
-- [ ] #3 A Console the user has left does not search its own screen when a turn starts or finishes
-- [ ] #4 A reply the user can see does not stay marked as unread
-- [ ] #5 No assertion is dropped or loosened, and each repaired test still fails when what it protects is broken
-- [ ] #6 PRs that change UI code or this file run the whole file
+- [x] #1 All 16 cases pass on a branch from the current `dev`
+- [x] #2 The notes say for each case whether the test or the product was wrong, and why
+- [x] #3 A Console the user has left does not search its own screen when a turn starts or finishes
+- [x] #4 A reply the user can see does not stay marked as unread
+- [x] #5 No assertion is dropped or loosened, and each repaired test still fails when what it protects is broken
+- [x] #6 PRs that change UI code or this file run the whole file
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -78,22 +78,26 @@ The review found a second order with the same result: any paint threw away a rea
 - The time limits of 3 to 10 seconds are one hang guard of 60 seconds. No test asserts a speed. With slow running forced on a busy Mac, single steps took 22 to 53 seconds, and every one was reached.
 - After coming back, the tests wait until the reply is painted and marked as read before they check it. Both happen on background workers.
 - A test turn now starts the Console's refresh timer, as a real send does. Without it, the check that a hidden Console stops refreshing could not fail.
-- The tests that count work on a hidden Console count transcript refreshes and shell updates from the moment the user left, as before. Screen searches now count only once the Console has gone quiet. A paint that was running when the user left ends on the hidden screen, and that costs up to 35 searches, once. A Console that never goes quiet fails the test, and so does any search after that. A failure names who searched the screen.
+- The tests that count work on a hidden Console count transcript refreshes from the moment the user left, as before. Screen searches and shell updates now count only once the Console has gone quiet. A paint that was running when the user left ends on the hidden screen, and that costs up to 35 searches, once. The next screen's navigation bar also publishes the unread state once. The turn is held at a fixed point during this wait, so nothing it does is missed. A Console that never goes quiet fails the test. A failure names who searched the screen.
 - After the turn ends, these tests wait for quiet again before they check the counts. A refresh that the end of a turn asks for comes 0.2 seconds later.
-- `_admit_turn` waits until the turn before it has retired. A reply is painted a little earlier than that, and a send in between is refused.
+- `_admit_turn` waits until the turn before it has retired. The test admits turns directly, without the prompt queue, so a second one shortly after a painted reply is refused. A user's Enter is queued there.
 - A turn that ends before the point a test waits for now fails with the turn's result, not with a bare timeout.
 - `return_during_live_turn` also checks that the text appears while the turn still runs. The second fix would otherwise hide a returned Console that no longer refreshes.
 
-**Evidence** (2026-12-28, on dev fa318394fb)
-- EVIDENCE_RUNS
-- No assertion is dropped. Six checks for `runtime.view is None` now ask `has_answerable_view()`, because the route keeps the screen. One check reads only the transcripts on display. Three assertions in existing tests are new.
-- Three tests are new, one for each order in which a mark stayed or went wrongly, and one for late requests to a hidden Console. All three fail without the fixes.
-- `terminal_row_and_receipt` passed 15 of 15 repeats with the second fix. The log shows that the paint came before the mark was read in 10 of them.
-- Eight throw-away copies, each with one thing broken. Each made the tests fail that protect it: the old search order, leaving cancels the turn, no repaint after coming back, an old screen may detach its successor, no refresh for a returned Console, a background approval is not announced, a hidden Console goes on refreshing, a late request starts a hidden Console's refresh timer.
-- `test_console_archive_recovery_cards.py`, `test_console_archive_recovery_dispatch.py`, `test_console_archive_recovery_followup.py` and `test_console_runtime_ownership.py` pass.
+**Evidence** (2026-12-28, on dev 097186b3c3)
+- The whole file passes in one run (21 cases: the 16 old ones and 5 new), and twice more in repeats (42 of 42). Before the counting rule for searches was final, 1 of 10, 1 of 16 and 4 of 12 repeats failed. With it, none has.
+- With slow running forced on a busy Mac, cases can still fail, because Textual gives an app 30 seconds to start and that limit is not ours.
+- No assertion is dropped. Six checks for `runtime.view is None` now ask `has_answerable_view()`, because the route keeps the screen. One check reads only the transcripts on display. Searches and shell updates count from a later moment, as described above. Three assertions in existing tests are new.
+- Four tests are new: a mark written after its reply was painted (two orders), a paint during a read of the marks, a paint that ends after the user left, and late requests to a hidden Console. Each fails without the fix it covers.
+- Eight throw-away copies of the final version, each with one thing broken. Each made the tests fail that protect it: the old search order (9 searches), leaving cancels the turn, no repaint after coming back, an old screen may detach its successor, no refresh for a returned Console, a background approval is not announced, a hidden Console goes on refreshing (507 searches), a late control bar refresh runs on a hidden Console (20 searches).
+- Related tests pass: turn attention, receipt acknowledgements, poll reconciliation, terminal attention, hook review (130), runtime ownership (100), and the archive recovery cards, dispatch and follow-up files (145).
 - `test_console_archive_recovery_flow.py`: 42 of 43 passed. In `test_restore_as_requires_fresh_final_name_confirmation` the click on Save in the rename window missed once on a busy machine. It is not this change: with slow running forced, the test fails 3 of 6 times with the old product file and 1 of 6 with the new one.
+- One failure is not explained. During the review, `return_during_live_turn` once timed out at normal speed (1 of 26) before the first text arrived. It has not come back since, and the test now says why a turn ends early.
 
 **PR checks.** `scripts/ui_pr_gate_census.txt` names the whole file instead of one test. The number of entries stays 3490.
 
-**Still failing on `dev`, not part of this task:** 4 of 6 tests in `test_console_store_continuity.py` and 3 in `test_console_headless_wake_fires.py`, both for the missing `bootstrap_profile` mark. No PR check runs them.
+**Still failing on `dev`, not part of this task:**
+- 4 of 6 tests in `test_console_store_continuity.py`, 3 in `test_console_headless_wake_fires.py` and 3 in `test_console_agent_fleet_sync_coalescing.py`, for the missing `bootstrap_profile` mark. No PR check runs them.
+- `test_screen_push_runs_a_bounded_number_of_control_bar_syncs` counts 10 to 12 refreshes where 8 are allowed, with and without this change.
+- `test_console_visible_turn_attention.py[start_chatting]` fails whenever `test_console_poll_reconciliation.py` runs before it in the same process, with and without this change (2 of 2 each). Alone it passes (16 of 16 each).
 <!-- SECTION:NOTES:END -->
