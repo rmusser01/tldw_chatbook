@@ -42,6 +42,8 @@ from textual.screen import Screen
 from textual.timer import Timer
 from textual.widget import Widget
 
+from tldw_chatbook.Utils.persistent_diagnostics import exception_frames
+
 # TASK-32533. The three `textual.message_pump` frames that mean "one pump's own
 # handler raised": `_dispatch_message` (a message handler, and the compose/mount
 # dispatch in `_pre_process` -- the P0's own path), `_flush_next_callbacks`
@@ -58,6 +60,9 @@ _PUMP_DISPATCH_FRAMES = frozenset(
     {"_dispatch_message", "_flush_next_callbacks", "_process_messages_loop"}
 )
 
+#: The old name, which open PRs #3981 and #4540 still import from here. Remove
+#: it once both have landed (TASK-51247).
+_exception_frames = exception_frames
 
 #: ``App.get_default_screen()``'s id. Textual's blank default screen sits at
 #: the bottom of every stack; ``TldwCli`` pushes its routed content screen on
