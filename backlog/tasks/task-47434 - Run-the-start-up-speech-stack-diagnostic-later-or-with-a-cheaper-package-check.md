@@ -14,7 +14,7 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-TASK-47433 moved the start-up speech-stack diagnostic to a worker thread and did not keep it: on top of PR 4213 the first frame and the first key did not come sooner: other start-up callbacks filled the freed UI-thread time, and the worker's package scans held the interpreter's import lock, which start-up imports on the UI thread waited on for 5-35 ms a run. The owner asked to try the two options that task named but did not test: running the diagnostic after the start-up imports finish, and a cheaper package check. Either is kept only if it measurably moves the first frame or the first key and weakens nothing the diagnostic checks.
+TASK-47433 moved the start-up speech-stack diagnostic to a worker thread and did not keep it. On top of PR 4213 the first frame and the first key did not come sooner: other start-up callbacks filled the freed UI-thread time, and the worker's package scans held the interpreter's import lock, which start-up imports on the UI thread waited on for 5-35 ms a run. The owner asked to try the two options that task named but did not test: running the diagnostic after the start-up imports finish, and a cheaper package check. Either is kept only if it measurably moves the first frame or the first key and weakens nothing the diagnostic checks.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -114,8 +114,8 @@ See the Implementation Plan, step 1. Neither variant changes what is checked or 
   - five absent-package `find_spec` lookups: 28-59 ms, each 2.6-18 ms of wall time at almost no CPU;
   - webrtcvad and the write: 8-13 ms.
 - **A.** Quiet runs, 9 a side:
-  - The UI-loop callback that ran the diagnostic took a median 92 ms of the stretch from readiness to the first frame (the 7 quiet base runs of the first two batches). The diagnostic itself was 53 ms of it (48-76). The rest, about 40 ms, was other start-up work queued in the same callback, which A does not move.
-  - With A the whole diagnostic left that stretch in 12 of 13 runs, its `console_voice_input` import included. The Console's composer bar imports that module itself (`_reconcile_console_after_attach` -> ... -> `sync_dictation_state` -> `_load_console_voice_states`), but 0.2-0.6 s after the first frame; in one run (28% CPU) about 0.2 s before it.
+  - The UI-loop callback that ran the diagnostic took a median 92 ms of the stretch from readiness to the first frame. The diagnostic itself was 53 ms of it (48-76). The rest, about 40 ms, was other start-up work queued in the same callback, which A does not move.
+  - With A the whole diagnostic left that stretch in all 9 quiet runs (12 of all 13), its `console_voice_input` import included. The Console's composer bar imports that module itself (`_reconcile_console_after_attach` -> ... -> `sync_dictation_state` -> `_load_console_voice_states`), but 0.2-0.6 s after the first frame; in one loaded run (28% CPU) about 0.2 s before it.
   - Inside the stretch the diagnostic's time fell from 53 to 5 ms (A's re-checks). The stretch shrank by about 37 ms (567 to 530). The time outside long callbacks was about equal (200 vs 195).
   - Run late, after the pre-import pass, the whole body took 3-8 ms.
 - **The cost of A.** The pre-import pass ended 4.5-7.4 s after the first frame in these runs, with a key typed every 0.5 s. It paces itself, parks during navigation and waits out typing, and A's own check waits out input too. Until then no line is written. On a slower machine or with faster typing it is later still, up to the 30 s cap.
