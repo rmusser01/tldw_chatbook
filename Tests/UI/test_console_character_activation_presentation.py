@@ -51,7 +51,7 @@ async def activation_library(library, request):  # noqa: F811 - imported pytest 
         yield library
     finally:
         runtime = owner.console_runtime
-        await asyncio.wait_for(runtime.dispose(), 5)
+        await asyncio.wait_for(runtime.dispose(), WAIT_SECONDS)
         # The fixture owns this runtime's entire temporary AgentRuns file.
         from Tests.conftest import _close_database_instance
 
@@ -60,8 +60,12 @@ async def activation_library(library, request):  # noqa: F811 - imported pytest 
             _close_database_instance(database)
 
 
+#: Only stops a hang. 3 and 5 s ran out at load 95-155 (TASK-49460).
+WAIT_SECONDS = 30.0
+
+
 async def _until(predicate):
-    async with asyncio.timeout(5):
+    async with asyncio.timeout(WAIT_SECONDS):
         while not predicate():
             await asyncio.sleep(0.01)
 
@@ -258,13 +262,14 @@ async def test_token_preparation_is_off_loop_before_activation_and_fences_settin
             activate=False,
         )
         entered, release = threading.Event(), threading.Event()
+        released = []  # A raise in held() would look like the refused open.
         main_thread = threading.get_ident()
         estimate = console_session_settings._estimate_tokens_locally
 
         def held(messages, model, provider):
             assert threading.get_ident() != main_thread
             entered.set()
-            assert release.wait(3), "bounded estimator release"
+            released.append(release.wait(WAIT_SECONDS))
             return estimate(messages, model, provider)
 
         monkeypatch.setattr(console_session_settings, "_estimate_tokens_locally", held)
@@ -287,7 +292,8 @@ async def test_token_preparation_is_off_loop_before_activation_and_fences_settin
                 store._bump_payload_revision(session.id)
         finally:
             release.set()
-            await asyncio.wait_for(task, 5)
+            await asyncio.wait_for(task, WAIT_SECONDS)
+        assert released and all(released), "the held estimator was not released"
         if change == "none":
             assert store.active_session_id == session.id
             assert task.result() is True
@@ -342,7 +348,7 @@ async def test_installed_activation_rejects_stale_or_failed_owner_and_preserves_
         async def held(request):
             result = await original(request)
             entered.set()
-            await asyncio.wait_for(release.wait(), 3)
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
             if fault == "transcript":
                 # After held()'s last await: nothing (e.g. a re-projection of
                 # the retained viewport, ADR-365) can repair the visible
@@ -360,7 +366,7 @@ async def test_installed_activation_rejects_stale_or_failed_owner_and_preserves_
         monkeypatch.setattr(workspace, name, held)
         await pilot.press("enter")
         try:
-            await asyncio.wait_for(entered.wait(), 3)
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             if fault == "cancel":
                 await pilot.press("escape")
             elif fault == "transcript":
@@ -373,7 +379,7 @@ async def test_installed_activation_rejects_stale_or_failed_owner_and_preserves_
                 modal._request_generation += 1
         finally:
             release.set()
-            await asyncio.wait_for(modal._activation_task, 5)
+            await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
         if fault == "transcript":
             assert len(faulted) == 1 and faulted[0] is not None
         assert store.active_session_id == prior
@@ -426,7 +432,7 @@ async def test_character_open_under_quit_question_explains_only_owned_interrupti
         async def held(request):
             opened = await original(request)
             entered.set()
-            await asyncio.wait_for(release.wait(), 5)
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
             if cause == "open-failure":
                 return ConsoleActivationCommit(False, opened.owned_runtime_token)
             return opened
@@ -435,26 +441,28 @@ async def test_character_open_under_quit_question_explains_only_owned_interrupti
             chat._workspace, "_open_character_conversation_activation", held
         )
         await pilot.press("enter")
-        await asyncio.wait_for(entered.wait(), 5)
-        await _until(
-            lambda: modal._activation_phase is ConsoleActivationPhase.COMMITTING
-        )
         quit_worker = None
-        if cause == "foreign-question":
-            # Identical words are not evidence that this switcher owns the question.
-            question = ConfirmationDialog(
-                title="Quit while still working?", cancel_label="Wait"
+        try:
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
+            await _until(
+                lambda: modal._activation_phase is ConsoleActivationPhase.COMMITTING
             )
-            await host.push_screen(question)
-        else:
-            assert await modal.confirm_quit() is False
-            quit_worker = host.run_worker(modal.confirm_quit(), exit_on_error=False)
-            await _until(lambda: isinstance(host.screen, ConfirmationDialog))
-            question = host.screen
-        if cause == "stale-owner":
-            modal._request_generation += 1
-        release.set()
-        await asyncio.wait_for(modal._activation_task, 5)
+            if cause == "foreign-question":
+                # Identical words are not evidence that this switcher owns the question.
+                question = ConfirmationDialog(
+                    title="Quit while still working?", cancel_label="Wait"
+                )
+                await host.push_screen(question)
+            else:
+                assert await modal.confirm_quit() is False
+                quit_worker = host.run_worker(modal.confirm_quit(), exit_on_error=False)
+                await _until(lambda: isinstance(host.screen, ConfirmationDialog))
+                question = host.screen
+            if cause == "stale-owner":
+                modal._request_generation += 1
+        finally:
+            release.set()
+            await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
         assert host.screen is question
         assert modal in host.screen_stack
         assert store.active_session_id == prior
@@ -505,7 +513,7 @@ async def test_character_open_under_quit_question_explains_only_owned_interrupti
             else:
                 await pilot.click("#console-switcher-recovery")
             await _until(lambda: modal._activation_task is not previous_attempt)
-            await asyncio.wait_for(modal._activation_task, 5)
+            await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
             assert host.screen is chat, (
                 modal._activation_failure_kind,
                 str(modal.query_one("#console-switcher-status", Static).renderable),
@@ -553,7 +561,7 @@ async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
         calls += 1
         if calls > 1:
             entered.set()
-            await asyncio.wait_for(release.wait(), 5)
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
         rows = (
             (neighbor,)
             if calls > 1 and change in ("deleted", "deleted-enter")
@@ -589,7 +597,7 @@ async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
             )
         )
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             refresh_attempt = modal._activation_task
             if change == "deleted-enter":
                 submitted = asyncio.create_task(pilot.press("enter"))
@@ -603,13 +611,13 @@ async def test_interrupted_retry_refreshes_only_the_same_live_target(change):
             elif change == "close":
                 modal.dismiss_safe_once(None)
             release.set()
-            await asyncio.wait_for(retry, 5)
-            await asyncio.wait_for(refresh_attempt, 5)
+            await asyncio.wait_for(retry, WAIT_SECONDS)
+            await asyncio.wait_for(refresh_attempt, WAIT_SECONDS)
             if submitted is not None:
-                await asyncio.wait_for(submitted, 5)
+                await asyncio.wait_for(submitted, WAIT_SECONDS)
             await pilot.pause()
             if change is None:
-                await asyncio.wait_for(modal._activation_task, 5)
+                await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
                 assert len(opened) == 1
                 assert opened[0].target == exact.target
                 assert opened[0].data_revision == 2
@@ -656,6 +664,25 @@ async def test_ordinary_caller_cannot_claim_underlay_and_source_consumes_once(
             return consumes[0]
 
         monkeypatch.setattr(modal, "complete_character_activation", observed)
+        # The refused open can reload the list and change the database. Wait for
+        # those reloads, because an Enter whose own refresh is overtaken is
+        # dropped (TASK-50118). Then refresh: a stale revision is refused.
+        hydration = owner.console_runtime.ensure_activity_hydration()
+        if hydration is not None:
+            await hydration
+        await pilot.pause()
+        modal._poll_active_projection()
+        await _until(
+            lambda: (
+                not modal._query_pending
+                and all(
+                    worker.is_finished
+                    for worker in host.workers
+                    if worker.group == "console-session-switcher-reconcile"
+                )
+            )
+        )
+        assert await modal._refresh_results("Exact")
         await pilot.press("enter")
         await _until(
             lambda: modal._activation_task is not None and modal._activation_task.done()
@@ -696,7 +723,7 @@ async def test_queued_switcher_acknowledges_only_its_own_commit(
             result = await actual_validate(candidate)
             if candidate is not request:
                 b_validate.set()
-                await asyncio.wait_for(release_validate.wait(), 5)
+                await asyncio.wait_for(release_validate.wait(), WAIT_SECONDS)
             return result
 
         async def open_target(candidate):
@@ -704,10 +731,10 @@ async def test_queued_switcher_acknowledges_only_its_own_commit(
             if candidate is request:
                 result = await actual_open(candidate)
                 a_open.set()
-                await asyncio.wait_for(release_a.wait(), 5)
+                await asyncio.wait_for(release_a.wait(), WAIT_SECONDS)
                 return result
             b_open.set()
-            await asyncio.wait_for(release_b.wait(), 5)
+            await asyncio.wait_for(release_b.wait(), WAIT_SECONDS)
             return await actual_open(candidate)
 
         monkeypatch.setattr(
@@ -720,7 +747,7 @@ async def test_queued_switcher_acknowledges_only_its_own_commit(
             workspace.activate_character_conversation(request)
         )
         try:
-            await asyncio.wait_for(a_open.wait(), 5)
+            await asyncio.wait_for(a_open.wait(), WAIT_SECONDS)
             await pilot.press("enter")
             await pilot.pause()
             assert modal._activation_request == request
@@ -730,11 +757,11 @@ async def test_queued_switcher_acknowledges_only_its_own_commit(
                 await pilot.press("escape")
                 assert modal._activation_cancellation.is_set()
             release_a.set()
-            await asyncio.wait_for(b_validate.wait(), 5)
+            await asyncio.wait_for(b_validate.wait(), WAIT_SECONDS)
             assert modal._activation_phase is ConsoleActivationPhase.OPENING_CANCELLABLE
             release_validate.set()
             if not cancel:
-                await asyncio.wait_for(b_open.wait(), 5)
+                await asyncio.wait_for(b_open.wait(), WAIT_SECONDS)
                 await _until(
                     lambda: modal._activation_phase is ConsoleActivationPhase.COMMITTING
                 )
@@ -744,9 +771,9 @@ async def test_queued_switcher_acknowledges_only_its_own_commit(
             release_a.set()
             release_validate.set()
             release_b.set()
-            await asyncio.wait_for(ordinary, 5)
+            await asyncio.wait_for(ordinary, WAIT_SECONDS)
             if modal._activation_task is not None:
-                await asyncio.wait_for(modal._activation_task, 5)
+                await asyncio.wait_for(modal._activation_task, WAIT_SECONDS)
         assert ordinary.result().kind is ConsoleActivationResultKind.FAILED
         if cancel:
             assert len(opens) == 1
@@ -794,7 +821,7 @@ async def test_successful_joined_character_adopts_before_original_creator_rollba
             )
         )
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             row = db.get_conversation_by_id("exact")
             target = LocalCharacterConversationTarget(
                 ResolvedLocalCharacterKey(

@@ -302,6 +302,51 @@ async def _collapse_loaded_character_section(pilot) -> Widget:
     return body
 
 
+async def _refresh_to(
+    monkeypatch, controller, screen, revision: list[int], newer: int
+) -> None:
+    """Move ``revision`` on and reload through the check every Console sync runs.
+
+    A background check that is still running can take the change first, and the
+    direct call then rightly reports that it reloaded nothing. Hold new checks
+    and let a running one finish; they are back once this returns.
+    """
+    from tldw_chatbook.UI.Console_Modules import wiring
+
+    with monkeypatch.context() as held:
+        held.setattr(
+            wiring, "request_console_character_context_refresh", lambda *_a, **_k: None
+        )
+        for worker in list(screen.workers):
+            if worker.group == "console-character-context-refresh":
+                await worker.wait()
+        revision[0] = newer
+        assert await character_presentation_work(controller, screen) is True
+
+
+def _hold_paints_without_the_timer(monkeypatch) -> None:
+    """Let only the opening's own render release its paint hold.
+
+    ``hold_paints`` also ends a hold after 1 s. A test that waits for a painted
+    frame would pass on that timer even if the render never released the hold.
+    """
+    from tldw_chatbook.UI.Console_Modules import left_rail
+
+    def hold(app):
+        app._begin_batch()
+        held = [True]
+
+        def release() -> None:
+            if held:
+                held.clear()
+                app._end_batch()
+                app.screen.refresh()
+
+        return release
+
+    monkeypatch.setattr(left_rail, "hold_paints", hold)
+
+
 async def test_opening_after_a_collapsed_refresh_shows_its_chats_without_refreshing(
     monkeypatch,
 ) -> None:
@@ -318,9 +363,8 @@ async def test_opening_after_a_collapsed_refresh_shows_its_chats_without_refresh
         published = _observe_publications(monkeypatch, controller)
 
         renders.start(body)
-        revision[0] = 8
         # The check every Console sync runs, including the one ending a send.
-        assert await character_presentation_work(controller, screen) is True
+        await _refresh_to(monkeypatch, controller, screen, revision, 8)
         await pilot.pause(0.3)
         renders.stop()
         phases = [state.phase for state in published]
@@ -350,6 +394,7 @@ async def test_opening_after_a_collapsed_refresh_shows_its_chats_without_refresh
             return paint(painting)
 
         monkeypatch.setattr(Screen, "_compositor_refresh", recorded_paint)
+        _hold_paints_without_the_timer(monkeypatch)
         # A click on the disclosure, in the order the live app runs it: the
         # rail activates the section (arming its reveal), then the screen
         # opens it. Pressing through the pilot lets this harness run one
@@ -376,10 +421,15 @@ async def test_opening_after_a_collapsed_refresh_shows_its_chats_without_refresh
             "Chat r8-2",
         ]
         assert not browser.query("#console-character-loading")
+        # The rows exist before the opening's held paint shows them.
+        await _wait_for(
+            pilot,
+            lambda: any("Chat r8-2" in title for frame in painted for title in frame),
+            "no frame painted the newest chats",
+        )
         # Not even one frame painted the chats from before the send.
         stale = [frame for frame in painted if any("Chat r7-" in t for t in frame)]
         assert stale == [], f"{len(stale)} of {len(painted)} frames painted old chats"
-        assert any("Chat r8-2" in title for frame in painted for title in frame)
         # And the open reveals the section as it did before the render was
         # deferred: no allocation pass measured the half-mounted body.
         outer = screen.query_one("#console-left-rail-body")
@@ -418,8 +468,7 @@ async def test_a_screen_tick_queued_before_the_opening_paints_no_old_chats(
         controller = screen._character_context
         await _collapse_loaded_character_section(pilot)
         browser = screen.query_one(ConsoleCharacterContext)
-        revision[0] = 8
-        assert await character_presentation_work(controller, screen) is True
+        await _refresh_to(monkeypatch, controller, screen, revision, 8)
         await pilot.pause(0.3)
         assert browser._render_deferred, "precondition: a snapshot waits to render"
 
@@ -438,20 +487,17 @@ async def test_a_screen_tick_queued_before_the_opening_paints_no_old_chats(
             return paint(painting)
 
         monkeypatch.setattr(Screen, "_compositor_refresh", recorded_paint)
+        _hold_paints_without_the_timer(monkeypatch)
         asyncio.get_running_loop().call_soon(screen._on_timer_update)
         screen.refresh(layout=True)
         screen._toggle_console_rail_section("character", next_open=True)
         await _wait_for(
             pilot,
-            lambda: any(
-                "Chat r8-2" in str(button.label)
-                for button in browser.query(".console-character-row")
-            ),
-            "the opened section never showed the newest chats",
+            lambda: any("Chat r8-2" in title for frame in painted for title in frame),
+            "no frame painted the newest chats",
         )
         await pilot.pause(0.1)
         opened = [frame for frame in painted if frame]
-        assert opened, "the opening painted no Character rows"
         stale = [frame for frame in opened if any("Chat r7-" in t for t in frame)]
         assert stale == [], f"{len(stale)} of {len(opened)} frames painted old chats"
         assert screen.app._batch_count == 0, "the opening left paints held"
@@ -498,8 +544,7 @@ async def test_return_from_roleplay_keeps_focus_on_search_over_a_deferred_render
         controller = screen._character_context
         await _collapse_loaded_character_section(pilot)
         browser = screen.query_one(ConsoleCharacterContext)
-        revision[0] = 8
-        assert await character_presentation_work(controller, screen) is True
+        await _refresh_to(monkeypatch, controller, screen, revision, 8)
         await pilot.pause(0.3)
         assert browser.state.data_revision == 8, "precondition: a newer snapshot"
 
@@ -662,8 +707,7 @@ async def test_a_reopen_before_the_first_render_settles_holds_passes_for_both(
         screen = pilot.app.screen
         controller = screen._character_context
         await _collapse_loaded_character_section(pilot)
-        revision[0] = 8
-        assert await character_presentation_work(controller, screen) is True
+        await _refresh_to(monkeypatch, controller, screen, revision, 8)
         await pilot.pause(0.3)
 
         gates: list[asyncio.Event] = []
@@ -690,8 +734,7 @@ async def test_a_reopen_before_the_first_render_settles_holds_passes_for_both(
             screen._toggle_console_rail_section("character", next_open=True)
             await _wait_for(pilot, lambda: len(gates) == 1, "no first render")
             screen._toggle_console_rail_section("character", next_open=False)
-            revision[0] = 9
-            assert await character_presentation_work(controller, screen) is True
+            await _refresh_to(monkeypatch, controller, screen, revision, 9)
             screen._toggle_console_rail_section("character", next_open=True)
             await _wait_for(pilot, lambda: len(gates) == 2, "no second render")
 
@@ -730,8 +773,7 @@ async def test_opening_shows_progress_counts_without_waiting_for_the_sweep(
         for timer in list(browser._timers):
             timer.pause()
         monkeypatch.setattr(controller, "pending_progress_count", lambda _row: 2)
-        revision[0] = 8
-        assert await character_presentation_work(controller, screen) is True
+        await _refresh_to(monkeypatch, controller, screen, revision, 8)
         await pilot.pause(0.3)
 
         screen._toggle_console_rail_section("character", next_open=True)

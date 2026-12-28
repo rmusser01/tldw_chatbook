@@ -13,6 +13,8 @@ import asyncio
 import pytest
 from textual.app import App, ComposeResult
 from textual.containers import Vertical
+from textual.screen import ModalScreen
+from textual.widget import Widget
 from textual.widgets import Static
 
 from Tests.private_profile import private_profile_test
@@ -21,7 +23,14 @@ from tldw_chatbook.Chat.console_chat_models import (
     ConsoleMessageRole,
 )
 from tldw_chatbook.UI.Navigation.surface_swap_guard import finish_removal
-from tldw_chatbook.Widgets.Console.console_transcript import ConsoleTranscript
+from tldw_chatbook.Widgets.Console.console_assistant_turn import (
+    ConsoleActivityDisclosure,
+)
+from tldw_chatbook.Widgets.Console.console_transcript import (
+    ConsoleMessageHeader,
+    ConsoleTranscript,
+    ConsoleTranscriptEmptyPanel,
+)
 
 
 def _msg(i: int) -> ConsoleChatMessage:
@@ -190,3 +199,109 @@ async def test_stopping_the_paint_timer_mid_removal_still_removes_the_row(
         assert [
             row.message_id for row in transcript.query(".console-transcript-message")
         ] == ["m1"]
+
+
+class _ActsOnExit(ModalScreen[None]):
+    """A modal whose unmount runs after the app stopped, before the screen below."""
+
+    def __init__(self, during_exit) -> None:
+        super().__init__()
+        self._during_exit = during_exit
+
+    async def on_unmount(self) -> None:
+        await self._during_exit()
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_repaints_after_the_app_stopped_do_not_mount_a_dead_empty_panel(
+    request: pytest.FixtureRequest,
+) -> None:
+    """TASK-49460: a chat rolled back to empty as the app stops repaints twice.
+
+    ``run_test`` teardown stops the app without ``App.exit()``'s ``_exit``
+    fence and prunes the top screen first. Textual starts no message pump for
+    a widget mounted then: the first repaint left an untracked empty panel
+    that nothing could remove, and the second raised ``DuplicateIds``.
+    """
+    app = _TranscriptHost()
+    seen: list[tuple[bool, bool]] = []
+    async with app.run_test() as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        transcript.set_messages([_msg(0)])
+        await transcript.refresh_messages()
+        assert not transcript.query(ConsoleTranscriptEmptyPanel)
+        await pilot.pause()
+        shown = list(transcript.children)
+        assert [
+            row.message_id for row in transcript.query(".console-transcript-message")
+        ] == ["m0"]
+
+        async def two_repaints() -> None:
+            seen.append((app.is_running, transcript.is_attached))
+            transcript.set_messages([])
+            await transcript.refresh_messages()
+            await transcript.refresh_messages()
+            await transcript.recompose()
+            await transcript.recompose()
+            # The rows stay as they were: nothing removed, nothing mounted.
+            assert list(transcript.children) == shown
+
+        await app.push_screen(_ActsOnExit(two_repaints))
+        await pilot.pause()
+    # Leaving ``run_test`` re-raises what the repaints raised.
+    assert seen == [(False, True)], "the repaints missed the stopped-app window"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("owner", [ConsoleTranscriptEmptyPanel, ConsoleMessageHeader])
+@private_profile_test
+async def test_transcript_parts_do_not_rebuild_after_the_app_stopped(
+    request: pytest.FixtureRequest, owner: type[Widget]
+) -> None:
+    """TASK-49460: a part that rebuilds itself has the same stopped-app window."""
+    app = _TranscriptHost()
+    seen: list[tuple[bool, bool]] = []
+    async with app.run_test() as pilot:
+        transcript = app.query_one(ConsoleTranscript)
+        if owner is ConsoleMessageHeader:
+            transcript.set_messages([_msg(0)])
+            await transcript.refresh_messages()
+            await pilot.pause()
+        part = transcript.query_one(owner)
+        shown = list(part.children)
+
+        async def two_rebuilds() -> None:
+            seen.append((app.is_running, part.is_attached))
+            await part.recompose()
+            await part.recompose()
+            assert list(part.children) == shown
+
+        await app.push_screen(_ActsOnExit(two_rebuilds))
+        await pilot.pause()
+    assert shown and seen == [(False, True)], "the rebuilds missed the stopped app"
+
+
+@pytest.mark.asyncio
+@private_profile_test
+async def test_activity_details_are_not_replaced_after_the_app_stopped(
+    request: pytest.FixtureRequest,
+) -> None:
+    """TASK-49460: details mounted then would be dead rows in the disclosure."""
+    app = _TranscriptHost()
+    seen: list[tuple[bool, bool]] = []
+    async with app.run_test() as pilot:
+        shown = Static("shown")
+        disclosure = ConsoleActivityDisclosure(
+            "a1", "Tool", "done", detail_widgets=[shown]
+        )
+        await app.mount(disclosure)
+
+        async def replace() -> None:
+            seen.append((app.is_running, disclosure.is_attached))
+            await disclosure.replace_detail_widgets([Static("late")])
+            assert list(disclosure.detail_stack.children) == [shown]
+
+        await app.push_screen(_ActsOnExit(replace))
+        await pilot.pause()
+    assert seen == [(False, True)], "the replacement missed the stopped app"

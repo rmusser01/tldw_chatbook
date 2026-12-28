@@ -40,6 +40,12 @@ class TranscriptCompositionMixin:
             if not self._closing and not self._pruning and self.is_attached:
                 await super().mount_composed_widgets(widgets)
 
+    async def recompose(self) -> None:
+        # As RecomposeCaptureGuard.recompose: a child mounted after the app
+        # stops never starts, and nothing can remove it (TASK-49460).
+        if self.app.is_running:
+            await super().recompose()
+
     def _size_updated(
         self, size: Size, virtual_size: Size, container_size: Size, layout: bool = True
     ) -> bool:
@@ -473,6 +479,7 @@ class ConsoleActivityDisclosure(Vertical):
                 not self._closing
                 and not self._pruning
                 and self.is_attached
+                and self.app.is_running
                 and self.detail_stack.parent is self
                 and not self.detail_stack._closing
                 and not self.detail_stack._pruning

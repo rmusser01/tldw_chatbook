@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from . import console_chat_store as host
+from .console_chat_models import message_dom_token
 
 
 def _saved_operation(self, conversation_id: str) -> host._SavedSessionOperation | None:
@@ -563,7 +564,15 @@ def restore_persisted_session(
     session = None
     try:
         session = self.create_session(
-            session_id=session_id or conv_key,
+            # Tab widget ids carry the session id, so a saved id that
+            # message_dom_token would escape, or that is over create_session's
+            # length limit, gets a fresh one instead (TASK-50117).
+            session_id=session_id
+            or (
+                conv_key
+                if len(conv_key) <= 256 and message_dom_token(conv_key) == conv_key
+                else None
+            ),
             title=title,
             workspace_id=workspace_id,
             settings=settings,

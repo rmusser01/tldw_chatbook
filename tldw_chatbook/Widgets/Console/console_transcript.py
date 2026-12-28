@@ -7171,6 +7171,8 @@ class ConsoleTranscript(VerticalScroll):
             not self._closing
             and not self._pruning
             and self.is_attached
+            # A row mounted after the app stops never starts or leaves (TASK-49460).
+            and self.app.is_running
             and not widget._closing
             and not widget._pruning
             and widget.is_attached
@@ -7240,7 +7242,7 @@ class ConsoleTranscript(VerticalScroll):
             """Mount one contiguous missing run and validate attachment."""
             if not pending_widgets:
                 return True
-            if self._closing or self._pruning or not self.is_attached:
+            if not self._can_mutate_widget(self):
                 for pending_row in pending_rows:
                     self._row_widgets.pop(pending_row.key, None)
                     self._row_signatures.pop(pending_row.key, None)
@@ -7259,7 +7261,7 @@ class ConsoleTranscript(VerticalScroll):
             return True
 
         for row in rows:
-            if self._closing or self._pruning or not self.is_attached:
+            if not self._can_mutate_widget(self):
                 return
             widget = self._row_widgets.get(row.key)
             if widget is not None:

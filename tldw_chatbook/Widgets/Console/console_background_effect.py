@@ -426,6 +426,9 @@ class ConsoleTranscriptSurface(Container):
             def current() -> bool:
                 return (
                     self.is_attached
+                    # A transcript mounted after the app stops never starts
+                    # and can never be retired (TASK-49460).
+                    and self.app.is_running
                     and viewport.parent is self
                     and not viewport._pruning
                     and runtime.view is screen

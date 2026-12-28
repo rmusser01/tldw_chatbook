@@ -280,7 +280,7 @@ class ConsoleMessageMoreMenu(Vertical):
 
     def _clamp_within_owner(self) -> None:
         """Keep the scrollable action viewport inside the transcript."""
-        if not self.is_mounted:
+        if not self.is_attached:  # ``is_mounted`` stays true after removal
             return
         bounds = self._owner.region.intersection(self.screen.region)
         if not bounds:

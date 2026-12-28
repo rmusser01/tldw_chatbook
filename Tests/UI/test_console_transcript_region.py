@@ -48,6 +48,7 @@ from textual.widgets import Button, Static
 
 from Tests.UI.consolidated_css import APP_STYLESHEETS, BUNDLED_STYLESHEET
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+from Tests.UI.test_console_transcript_poll_stop_removal import _ActsOnExit
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
@@ -79,6 +80,8 @@ from tldw_chatbook.Widgets.Console.console_selection_menu import (
 )
 from tldw_chatbook.Widgets.Console.console_transcript import ConsoleMarkdownMessage
 from tldw_chatbook.Widgets.Console.console_selection_menu import transcript_callback
+
+pytestmark = pytest.mark.bootstrap_profile
 
 
 class _SpeechHeaderHarness(App):
@@ -284,7 +287,6 @@ async def test_transcript_region_composes_its_ids_in_the_documented_nesting():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_console_reads_and_focuses_surface_owned_transcript():
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:
@@ -331,8 +333,9 @@ async def test_console_reads_and_focuses_surface_owned_transcript():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
-async def test_queued_transcript_quote_expires_even_when_original_chat_returns():
+async def test_queued_transcript_quote_expires_even_when_original_chat_returns(
+    wait_for_condition,
+):
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:
         console = await _mounted_console(host, pilot)
@@ -360,12 +363,14 @@ async def test_queued_transcript_quote_expires_even_when_original_chat_returns()
         assert transcript.post_message(
             ConsoleSelectionQuoteRequested("current quote").set_sender(transcript)
         )
-        await pilot.pause()
-        assert "current quote" in composer.draft_text()
+        # The quote bubbles up to the screen, which can outlast one pause.
+        await wait_for_condition(
+            lambda: "current quote" in composer.draft_text(), timeout=30.0
+        )
+        assert "older quote" not in composer.draft_text()
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_active_switch_reuses_previous_rows_and_reprojects_background_edit(
     monkeypatch,
 ):
@@ -448,7 +453,6 @@ async def test_active_switch_reuses_previous_rows_and_reprojects_background_edit
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_warm_swap_hides_outgoing_hit_targets_without_disabled_restyles(
     monkeypatch,
 ):
@@ -545,7 +549,6 @@ async def _open_overlay(console, pilot, viewport, message_id, overlay):
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 @pytest.mark.parametrize("overlay", ["more", "selection"])
 async def test_keyboard_switch_to_retained_chat_removes_message_overlays(overlay):
     host = _ready_console_host()
@@ -571,7 +574,6 @@ async def test_keyboard_switch_to_retained_chat_removes_message_overlays(overlay
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_mid_switch_transcript_keys_reach_screen_bindings_only(monkeypatch):
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:
@@ -614,6 +616,19 @@ async def test_mid_switch_transcript_keys_reach_screen_bindings_only(monkeypatch
                 await switch
 
 
+@pytest.mark.asyncio
+async def test_more_menu_closed_before_it_is_placed_does_not_crash():
+    """Its placement runs after a refresh, when the menu may already be gone."""
+    host = _ready_console_host()
+    async with host.run_test(size=(120, 50)) as pilot:
+        console = await _mounted_console(host, pilot)
+        _, _, viewport, message = await _warm_two_chats(console, pilot)
+        (menu,) = await _open_overlay(console, pilot, viewport, message.id, "more")
+        await menu.remove()
+        assert menu.is_mounted and not menu.is_attached
+        menu._clamp_within_owner()
+
+
 def test_more_menu_focus_restore_ignores_a_detached_owner():
     """A menu that outlives its viewport must not raise NoScreen on dismissal."""
     from tldw_chatbook.Widgets.Console.console_message_more_menu import (
@@ -624,7 +639,6 @@ def test_more_menu_focus_restore_ignores_a_detached_owner():
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
 async def test_retention_checks_mounted_controls_without_css_matching(monkeypatch):
     from tldw_chatbook.Widgets.Console.console_transcript import ConsoleRoleplayMarkdown
 
@@ -667,7 +681,37 @@ async def test_retention_checks_mounted_controls_without_css_matching(monkeypatc
 
 
 @pytest.mark.asyncio
-@pytest.mark.bootstrap_profile
+async def test_chat_switch_after_the_app_stopped_mounts_no_second_transcript():
+    """TASK-49460: a transcript mounted then never starts and cannot be retired."""
+    host = _ready_console_host()
+    seen = []
+    async with host.run_test(size=(120, 50)) as pilot:
+        console = await _mounted_console(host, pilot)
+        store = console._ensure_console_chat_store()
+        first = store.ensure_session()
+        second = store.create_session(title="Other", activate=False)
+        for session in (first, second):
+            store.append_message(
+                session.id, role=ConsoleMessageRole.USER, content="Text"
+            )
+        await console._sync_native_console_transcript()
+        await pilot.pause()
+        surface = console.query_one(ConsoleTranscriptSurface)
+        shown = list(surface.children)
+
+        async def switch() -> None:
+            seen.append((host.is_running, surface.is_attached))
+            store.switch_session(second.id)
+            projected = await surface.project(console)
+            assert list(surface.children) == shown
+            assert projected is False
+
+        await host.push_screen(_ActsOnExit(switch))
+        await pilot.pause()
+    assert seen == [(False, True)], "the switch missed the stopped app"
+
+
+@pytest.mark.asyncio
 async def test_cancelled_viewport_stage_is_retired_before_switch_retries(monkeypatch):
     host = _ready_console_host()
     async with host.run_test(size=(120, 50)) as pilot:

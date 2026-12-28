@@ -40,6 +40,7 @@ from PIL import Image as PILImage
 from rich_pixels import Pixels
 from textual.app import ComposeResult
 from textual.css.tokenize import IDENTIFIER
+from textual.dom import check_identifiers
 from textual.widget import Widget
 from textual.widgets import Button
 
@@ -783,3 +784,39 @@ def test_the_button_id_parser_and_raw_cli_stop_decode_a_colon_id() -> None:
 
     assert handled is True
     assert stopped == [marker]
+
+
+@pytest.mark.parametrize(
+    ("saved_id", "reused"),
+    [
+        ("6e475df2-ffdc-4e3b-b557-321015186fef", True),
+        ("native:6e475df2", False),
+        ("a" * 257, False),
+    ],
+)
+def test_restored_session_id_is_always_a_widget_identifier(saved_id, reused):
+    """TASK-50117: a tab's widget id carries it, and Textual refuses a colon."""
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+
+    store = ConsoleChatStore()
+
+    session = store.restore_persisted_session(
+        title="Saved",
+        workspace_id=None,
+        persisted_conversation_id=saved_id,
+        all_nodes=[],
+        active_leaf_persisted_id=None,
+    )
+
+    check_identifiers("id", f"console-session-tab-{session.id}")
+    assert (session.id == saved_id) is reused
+    assert session.persisted_conversation_id == saved_id
+    # Opening it again returns the same live session, not a second tab.
+    again = store.restore_persisted_session(
+        title="Saved",
+        workspace_id=None,
+        persisted_conversation_id=saved_id,
+        all_nodes=[],
+        active_leaf_persisted_id=None,
+    )
+    assert again is session

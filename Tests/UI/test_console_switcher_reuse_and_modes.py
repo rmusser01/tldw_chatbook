@@ -9,6 +9,7 @@ from textual.widgets import Button, Input
 
 from Tests.UI.app_factory import swap_app_aliases
 from Tests.UI.test_console_character_activation_presentation import (
+    WAIT_SECONDS,
     _seed,
     _until,
     activation_library,  # noqa: F401
@@ -95,11 +96,11 @@ async def test_character_activation_publishes_target_during_coalesced_console_sy
         background = asyncio.create_task(chat._sync_native_console_chat_ui())
         activation = None
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             activation = asyncio.create_task(
                 chat._workspace.activate_character_conversation(target)
             )
-            result = await asyncio.wait_for(asyncio.shield(activation), 10)
+            result = await asyncio.wait_for(asyncio.shield(activation), WAIT_SECONDS)
             assert result.kind is ConsoleActivationResultKind.OPENED
             assert store.active_session_id == warm_id
             assert active_console_transcript(chat)._session_identity == warm_id
@@ -112,7 +113,9 @@ async def test_character_activation_publishes_target_during_coalesced_console_sy
         finally:
             release.set()
             tasks = [background] + ([activation] if activation is not None else [])
-            await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), 10)
+            await asyncio.wait_for(
+                asyncio.gather(*tasks, return_exceptions=True), WAIT_SECONDS
+            )
         await pilot.pause()
 
 
@@ -160,7 +163,7 @@ async def test_native_tab_publishes_current_draft_and_transcript_during_scope_lo
             chat._session._activate_native_console_session(warm_id)
         )
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             assert store.active_session_id == warm_id
             await _until_stage(
                 lambda: (
@@ -178,7 +181,7 @@ async def test_native_tab_publishes_current_draft_and_transcript_during_scope_lo
             )
         finally:
             release.set()
-            await asyncio.wait_for(activation, 5)
+            await asyncio.wait_for(activation, WAIT_SECONDS)
 
 
 @pytest.mark.asyncio
@@ -234,7 +237,7 @@ async def test_active_return_publishes_transcript_during_character_sidebar_read(
         monkeypatch.setattr(chat, "run_worker", observe_worker)
         background = asyncio.create_task(chat._sync_native_console_chat_ui())
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             await chat.action_open_console_session_switcher()
             await _until(lambda: isinstance(host.screen, ConsoleSessionSwitcherModal))
             modal = host.screen
@@ -265,11 +268,11 @@ async def test_active_return_publishes_transcript_during_character_sidebar_read(
                 ),
                 "exact transcript and composer focus with the sidebar read held",
             )
-            await asyncio.wait_for(asyncio.shield(background), 5)
+            await asyncio.wait_for(asyncio.shield(background), WAIT_SECONDS)
             assert len(calls) == 1
         finally:
             release.set()
-            await asyncio.wait_for(background, 5)
+            await asyncio.wait_for(background, WAIT_SECONDS)
 
         await _until_stage(
             lambda: (
