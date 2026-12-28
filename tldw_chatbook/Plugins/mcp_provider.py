@@ -315,7 +315,9 @@ class PluginMCPProvider(MCPToolProvider):
         finally:
             _permission_profile.reset(token)
 
-    def _apply_verdict(self, verdict, tool, args, *, unanswered=False):
+    def _apply_verdict(
+        self, verdict, tool, args, *, unanswered=False, one_way_door=False
+    ):
         try:
             self._check_permission(tool, args)
         except Exception:  # noqa: BLE001
@@ -324,7 +326,9 @@ class PluginMCPProvider(MCPToolProvider):
                 error="plugin_permission_changed",
                 dispatch_state="not_started",
             )
-        return super()._apply_verdict(verdict, tool, args, unanswered=unanswered)
+        return super()._apply_verdict(
+            verdict, tool, args, unanswered=unanswered, one_way_door=one_way_door
+        )
 
     def _execute(self, tool, args, *, decision):
         mapping = self._tool_mappings.get(tool.tool_id)
