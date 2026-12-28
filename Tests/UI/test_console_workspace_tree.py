@@ -645,6 +645,138 @@ async def test_hover_tooltip_clears_when_projection_reflows_hovered_line() -> No
 
 
 @pytest.mark.asyncio
+async def test_pointer_hover_reaches_other_rows_while_the_cursor_is_on_a_chat() -> None:
+    """TASK-48992: the tooltip of one row must not cancel hover on the next."""
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(
+        (
+            _workspace("ws", "Work", ("a", "Chat A"), ("b", "Chat B")),
+            _workspace("other", "Other"),
+        ),
+        expanded_workspace_ids={"ws"},
+    )
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["a"])
+        await pilot.pause()
+        assert str(tree.tooltip) == "Chat A · m: conversation actions"
+
+        for node, tooltip in (
+            # `m` opens the cursor row's menu, so only that row's help offers it.
+            (tree.conversation_nodes["b"], "Chat B"),
+            (tree.workspace_nodes["other"], "None"),
+            (tree.conversation_nodes["a"], "Chat A · m: conversation actions"),
+        ):
+            assert await pilot.hover(tree, offset=(6, node.line))
+            await pilot.pause()
+            assert tree.hover_line == node.line
+            assert str(tree.tooltip) == tooltip
+
+        # The key is offered as soon as the cursor reaches the hovered row.
+        assert await pilot.hover(tree, offset=(6, tree.conversation_nodes["b"].line))
+        await pilot.pause()
+        assert str(tree.tooltip) == "Chat B"
+        tree.move_cursor(tree.conversation_nodes["b"])
+        await pilot.pause()
+        assert str(tree.tooltip) == "Chat B · m: conversation actions"
+
+
+@pytest.mark.asyncio
+async def test_a_row_that_moved_under_the_pointer_does_not_stay_highlighted() -> None:
+    """TASK-48992: only the row under the pointer is highlighted after a reorder."""
+
+    def projection(order: str):
+        chats = [(key, f"Chat {key.upper()}") for key in order]
+        return (_workspace("ws", "Work", *chats),)
+
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection("abcd"), expanded_workspace_ids={"ws"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        rows = tree.conversation_nodes
+
+        def background(key: str):
+            label = f"Chat {key.upper()}"
+            return next(
+                segment.style.bgcolor
+                for segment in tree.render_line(rows[key].line)
+                if label in segment.text
+            )
+
+        tree.move_cursor(rows["a"])
+        assert await pilot.hover(tree, offset=(6, rows["b"].line))
+        await pilot.pause()
+        assert background("b") != background("c")
+
+        tree.sync_projection(projection("cabd"), expanded_workspace_ids={"ws"})
+        await pilot.pause()
+        assert tree.hover_line == -1
+        assert tree.cursor_node is rows["a"]
+        assert str(tree.tooltip) == "Chat A · m: conversation actions"
+
+        assert await pilot.hover(tree, offset=(6, rows["d"].line))
+        await pilot.pause()
+        assert background("d") != background("c")
+        assert background("b") == background("c")
+        assert str(tree.tooltip) == "Chat D"
+
+
+@pytest.mark.asyncio
+async def test_tooltip_follows_the_cursor_row_when_a_reorder_moves_it() -> None:
+    """TASK-48992: with nothing hovered, the tooltip describes the cursor's chat."""
+
+    def projection(order: str):
+        chats = [(key, f"Chat {key.upper()}") for key in order]
+        return (_workspace("ws", "Work", *chats),)
+
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection("abcd"), expanded_workspace_ids={"ws"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["a"])
+        await pilot.pause()
+
+        tree.sync_projection(projection("dcba"), expanded_workspace_ids={"ws"})
+        await pilot.pause()
+
+        assert tree.cursor_node is tree.conversation_nodes["a"]
+        assert str(tree.tooltip) == "Chat A · m: conversation actions"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("key", ["down", "home"])
+async def test_a_key_pressed_while_a_search_loads_does_not_strand_the_cursor(
+    key: str,
+) -> None:
+    """TASK-48992: a search empties the tree, then fills it again under focus."""
+
+    projection = (_workspace("ws", "Work", ("a", "Chat A")),)
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection, expanded_workspace_ids={"ws"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.focus()
+        await pilot.pause()
+
+        # With no row selected, the emptied tree keeps the focus.
+        tree.sync_projection((), expanded_workspace_ids={"ws"})
+        await pilot.press(key)
+        await pilot.pause()
+        assert tree.has_focus
+        tree.sync_projection(projection, expanded_workspace_ids={"ws"})
+        await pilot.pause()
+
+        assert tree.cursor_line == -1
+        await pilot.press("down")
+        await pilot.pause()
+        assert tree.cursor_node is tree.workspace_nodes["ws"]
+
+
+@pytest.mark.asyncio
 async def test_hover_clears_when_same_label_line_gets_a_different_stable_key() -> None:
     raw = "Same " + "界🙂" * 20
     tree = ConsoleWorkspaceTree()
@@ -703,7 +835,7 @@ async def test_collapse_does_not_transfer_fitting_child_hover_to_long_row() -> N
         child_line = child.line
         tree.hover_line = child_line
         await pilot.pause()
-        assert str(tree.tooltip) == "Fits · m: conversation actions"
+        assert str(tree.tooltip) == "Fits"
 
         parent.collapse()
         await pilot.pause()
@@ -873,6 +1005,54 @@ async def test_removal_cursor_fallback_uses_logical_neighbors_before_hidden_root
 
 
 @pytest.mark.asyncio
+async def test_removing_the_row_above_too_keeps_the_cursor_on_its_neighbor() -> None:
+    """TASK-48992: the first removal leaves the neighbor's line number stale."""
+
+    chats = tuple((name, f"Chat {name}") for name in "abcde")
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(
+        (_workspace("w1", "One", *chats),), expanded_workspace_ids={"w1"}
+    )
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["b"])
+
+        tree.sync_projection(
+            (_workspace("w1", "One", *chats[2:]),), expanded_workspace_ids={"w1"}
+        )
+        await pilot.pause()
+
+        assert tree.cursor_node is tree.conversation_nodes["c"]
+
+
+@pytest.mark.asyncio
+async def test_a_push_that_collapses_and_removes_the_cursor_row_keeps_its_workspace() -> (
+    None
+):
+    """TASK-48992: the removed row's neighbors are hidden, so none may be picked."""
+
+    others = (_workspace("w2", "Two"), _workspace("w3", "Three"))
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(
+        (_workspace("w1", "One", ("c1", "First"), next_cursor="more"), *others),
+        expanded_workspace_ids={"w1"},
+    )
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.auxiliary_nodes["action:w1:load-more"])
+
+        tree.sync_projection(
+            (_workspace("w1", "One", ("c1", "First")), *others),
+            expanded_workspace_ids=set(),
+        )
+        await pilot.pause()
+
+        assert tree.cursor_node is tree.workspace_nodes["w1"]
+
+
+@pytest.mark.asyncio
 async def test_collapsing_workspace_moves_descendant_cursor_to_workspace() -> None:
     tree = _tree()
     app = _TreeHarness(tree)
@@ -884,6 +1064,70 @@ async def test_collapsing_workspace_moves_descendant_cursor_to_workspace() -> No
         await pilot.pause()
         assert tree.cursor_node is tree.workspace_nodes["w1"]
         assert tree.workspace_nodes["w1"].is_collapsed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("collapse", ["click", "hover", "push"])
+async def test_a_hidden_cursor_moves_to_its_own_collapsed_workspace(
+    collapse: str,
+) -> None:
+    """TASK-48992: the rows can be rebuilt before NodeCollapsed is handled."""
+
+    projection = (
+        _workspace("w1", "One", ("c1", "First"), ("c2", "Second")),
+        _workspace("w2", "Two"),
+        _workspace("w3", "Three"),
+    )
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection, expanded_workspace_ids={"w1"})
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["c1"])
+        await pilot.pause()
+
+        if collapse == "click":
+            assert await pilot.click(tree, offset=(0, 0))
+        elif collapse == "hover":
+            assert await pilot.hover(tree, offset=(6, 2))
+            assert tree.hover_line == 2
+            tree.workspace_nodes["w1"].collapse()
+        else:
+            tree.sync_projection(projection, expanded_workspace_ids=set())
+        await pilot.pause()
+
+        assert tree.workspace_nodes["w1"].is_collapsed
+        assert tree.cursor_node is tree.workspace_nodes["w1"]
+        assert tree.cursor_line == tree.workspace_nodes["w1"].line
+
+
+@pytest.mark.asyncio
+async def test_clearing_a_search_scrolls_to_the_workspace_it_collapses() -> None:
+    """TASK-48992: the cursor leaves a hidden chat, so the view must follow."""
+
+    chats = tuple((f"c{index}", f"Chat {index}") for index in range(30))
+    projection = (_workspace("w0", "Zero"), _workspace("w1", "One", *chats)) + tuple(
+        _workspace(f"x{index}", f"Other {index}") for index in range(12)
+    )
+    tree = ConsoleWorkspaceTree()
+    tree.sync_projection(projection, expanded_workspace_ids=set())
+    app = _TreeHarness(tree)
+    async with app.run_test(size=(60, 20)) as pilot:
+        await pilot.pause()
+        tree.set_search_active(True, forced_workspace_ids={"w1"})
+        await pilot.pause()
+        tree.move_cursor(tree.conversation_nodes["c29"])
+        await pilot.pause()
+        assert tree.scroll_y > 20
+
+        # The rail's order: the full projection first, then the search ends.
+        tree.sync_projection(projection, expanded_workspace_ids=set())
+        tree.set_search_active(False)
+        await pilot.pause()
+
+        workspace = tree.workspace_nodes["w1"]
+        assert tree.cursor_node is workspace
+        assert tree.scroll_y <= workspace.line < tree.scroll_y + tree.size.height
 
 
 @pytest.mark.asyncio

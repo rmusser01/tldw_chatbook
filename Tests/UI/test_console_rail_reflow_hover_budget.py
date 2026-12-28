@@ -16,18 +16,26 @@ unchanged tree keeps its hover, a moved tree loses it.
 from __future__ import annotations
 
 import pytest
+from textual import events
 
+from Tests.UI.console_rail_section_helpers import (
+    _wait_for_console_quiet,
+    open_rail_section,
+)
 from Tests.UI.test_destination_shells import _build_test_app, _wait_for_selector
 from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
+from Tests.UI.test_console_rail_reconciliation import _wait_for_rail_condition
 from Tests.UI.test_console_workspace_tree_cursor_layout import (
     APP_SIZE,
-    _console_with_probe_tree,
+    _console_with_visible_probe_tree,
     _settle,
 )
 from Tests.UI.test_product_maturity_gate1_core_loop_screen_adaptation import (
     ConsoleHarness,
 )
 from tldw_chatbook.Widgets.Console.console_workspace_tree import ConsoleWorkspaceTree
+
+pytestmark = pytest.mark.bootstrap_profile
 
 #: Reconcile passes per probe -- more than a second of streaming at ~5 Hz.
 PASSES = 8
@@ -58,7 +66,7 @@ async def test_reconcile_passes_that_move_nothing_keep_the_hover_row(
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         hovered = tree.workspace_nodes["ws-alpha"]
         tree.hover_line = int(hovered.line)
         await _settle(pilot, passes=4)
@@ -94,7 +102,7 @@ async def test_a_reflow_that_moves_the_tree_still_clears_hover() -> None:
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         hovered = tree.workspace_nodes["ws-alpha"]
         tree.hover_line = int(hovered.line)
         await _settle(pilot, passes=4)
@@ -111,6 +119,56 @@ async def test_a_reflow_that_moves_the_tree_still_clears_hover() -> None:
 
 
 @pytest.mark.asyncio
+async def test_wheel_scrolling_the_rail_clears_hover_under_a_still_pointer() -> None:
+    """TASK-48992: the wheel scrolls the rail, which moves the tree's rows."""
+
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = ConsoleHarness(app)
+
+    # A short terminal with open sections, so the rail itself has to scroll.
+    async with host.run_test(size=(160, 30)) as pilot:
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
+        await open_rail_section(console, pilot, "character")
+        await open_rail_section(console, pilot, "model")
+        outer = rail.query_one("#console-left-rail-body")
+        tree.move_cursor(tree.conversation_nodes["conv-a0"])
+        # Opening a section scrolls the rail to it, so let that finish first.
+        await _wait_for_console_quiet(pilot, console)
+        await _wait_for_rail_condition(pilot, rail, lambda: True)
+        outer.scroll_to(y=0, animate=False, immediate=True, force=True)
+        hovered = tree.conversation_nodes["conv-a1"]
+        await _wait_for_rail_condition(
+            pilot,
+            rail,
+            lambda: (
+                outer.scroll_y == 0
+                and outer.region.contains(tree.region.x, tree.region.y + hovered.line)
+            ),
+        )
+
+        pointer = (tree.region.x + 8, tree.region.y + hovered.line)
+        assert await pilot.hover(tree, offset=(8, hovered.line))
+        await _settle(pilot)
+        assert tree.hover_line == hovered.line
+        assert "conversation 1" in str(tree.tooltip)
+        before = tree.region
+
+        await pilot._post_mouse_events(
+            [events.MouseScrollDown], host.screen, pointer, button=0
+        )
+        await _settle(pilot, passes=6)
+
+        # The rail scrolled, not the tree, and another row is under the pointer.
+        assert outer.scroll_y > 0 and tree.scroll_y == 0
+        assert tree.region != before
+        line = host.screen.get_style_at(*pointer).meta.get("line")
+        assert line is not None and line != hovered.line
+        assert tree.hover_line == -1
+        assert "conversation 0" in str(tree.tooltip)
+
+
+@pytest.mark.asyncio
 async def test_hover_survives_a_reconcile_burst_then_clears_on_a_real_move() -> None:
     """Both halves in one session: quiet ticks, then a genuine reflow."""
 
@@ -119,7 +177,7 @@ async def test_hover_survives_a_reconcile_burst_then_clears_on_a_real_move() -> 
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         hovered = tree.workspace_nodes["ws-alpha"]
         tree.hover_line = int(hovered.line)
         await _settle(pilot, passes=4)
@@ -144,7 +202,7 @@ async def test_reflow_leg_is_safe_when_the_tree_is_gone() -> None:
     host = ConsoleHarness(app)
 
     async with host.run_test(size=APP_SIZE) as pilot:
-        console, rail, tree = await _console_with_probe_tree(host, pilot)
+        console, rail, tree = await _console_with_visible_probe_tree(host, pilot)
         rail.request_allocation_reconcile()
         await tree.remove()
         await _settle(pilot, passes=6)
