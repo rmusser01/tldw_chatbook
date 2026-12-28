@@ -3095,7 +3095,11 @@ class ConsoleSessionController:
 
     def schedule_manual_read_acknowledgement(self) -> None:
         """Schedule at most one pending reminder acknowledgement after painting."""
+        from tldw_chatbook.app_services import read_presentation_hidden
+
         if self._pending_manual_read_visit is None or self._manual_read_scheduled:
+            return
+        if read_presentation_hidden(self.app_instance):
             return
         self._manual_read_scheduled = True
         self._screen.call_after_refresh(self._finish_manual_read_after_paint)
@@ -3113,6 +3117,10 @@ class ConsoleSessionController:
     async def _acknowledge_manual_read_visit(
         self, visit: ConsoleManualReadVisit
     ) -> bool:
+        from tldw_chatbook.app_services import read_presentation_hidden
+
+        if read_presentation_hidden(self.app_instance):
+            return False
         store = self._ensure_console_chat_store()
         active = next(
             (item for item in store.sessions() if item.id == store.active_session_id),

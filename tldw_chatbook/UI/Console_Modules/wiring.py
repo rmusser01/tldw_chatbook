@@ -952,8 +952,11 @@ def _load_console_turn_recovery(screen: Any, session_id: str) -> None:
 
 def _console_screen_is_displayed(screen: Any) -> bool:
     """Return whether ``screen`` is displayed, preserving fixture fallback."""
+    from tldw_chatbook.app_services import read_presentation_hidden
+
     try:
-        return screen.app.screen is screen
+        app = screen.app
+        return app.screen is screen and not read_presentation_hidden(app)
     except Exception:  # noqa: BLE001 -- no reachable app: unmounted fixtures
         return True
 
