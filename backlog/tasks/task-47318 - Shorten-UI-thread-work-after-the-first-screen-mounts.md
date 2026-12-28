@@ -373,11 +373,11 @@ compiling the route modules in a child process before importing them, or splitti
   was traced in the code, not run.
 - The hidden-host case from the ADR-385 spike was not re-measured with this change.
 - The 120 s periodic DB-size update was not measured.
-- AC #1 was left open until 2026-12-28 (see "Closed" below): the start-up harness (ConPTY launch, terminal replay, in-process
-  probe) is not in the repository and these notes give no path to it, so nobody else
-  can repeat the tables above; the 2026-12-17 review could not re-run them. The
-  criterion is met once the harness is committed or the owner accepts the tables as
-  they stand.
+- AC #1 was left open until 2026-12-28 (see "Closed" below): the start-up harness
+  (ConPTY launch, terminal replay, in-process probe) is not in the repository and these
+  notes give no path to it, so nobody else can repeat the tables above; the 2026-12-17
+  review could not re-run them. The criterion is met once the harness is committed or
+  the owner accepts the tables as they stand.
 
 ### Closed
 

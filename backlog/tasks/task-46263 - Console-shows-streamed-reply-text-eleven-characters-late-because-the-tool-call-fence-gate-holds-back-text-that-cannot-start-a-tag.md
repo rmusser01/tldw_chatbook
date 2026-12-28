@@ -95,6 +95,6 @@ Reason: a local change to when already-visible text is released, under the exist
 
 **Files.** `tldw_chatbook/Agents/agent_stream.py` (the only product file), `Tests/Agents/test_agent_stream.py`, `Tests/Chat/test_console_live_reply_output_proprietary_thinking.py`, two test files with a comment change only (`Tests/Chat/test_kimi_zai_native_tools.py`, `Tests/Chat/test_qwencloud_native_tools.py`), `Tests/Chat/test_console_project_instruction_traces.py` (a comment and the one assertion above), this task file. No User Guide page describes the holdback, so none changed. No ADR.
 
-**Closed.** Closed on 2026-12-28 at the owner's request. The change landed in
-PR #4163 (merged 2026-12-17).
+**Closed** on 2026-12-28 at the owner's request. The change landed in PR #4163
+(merged 2026-12-17).
 <!-- SECTION:NOTES:END -->
