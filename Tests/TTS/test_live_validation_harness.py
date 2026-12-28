@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import os
@@ -13,6 +14,7 @@ import wave
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -442,9 +444,107 @@ def test_sink_observer_sees_the_sink_the_app_builds():
     assert [type(event).__name__ for event in delivered] == ["SinkStopped"]
 
 
+async def play_in_speech_lab(app, path):
+    from tldw_chatbook.UI.file_output_attempt import FileOutputSurface
+
+    surface = FileOutputSurface()
+    attempt = surface.begin(app, app.audio_output.begin_intent())
+    return await surface.play(attempt, path, "Speech Lab", lambda: True)
+
+
+async def play_in_console(app, path):
+    from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import TTSEventHandler
+
+    handler = TTSEventHandler()
+    handler.app = app
+    attempt = handler._prepare_output("reply", None, path=path)
+    return await handler._play_file_output(attempt, None, 5)
+
+
+@pytest.mark.parametrize("play", [play_in_speech_lab, play_in_console])
+async def test_file_player_observer_sees_the_player_the_app_starts(
+    tmp_path, monkeypatch, play
+):
+    # Both routes start their own private player. The one here makes no sound.
+    from tldw_chatbook.app_service_wiring import ServiceWiringMixin
+    from tldw_chatbook.TTS import audio_player
+
+    class App:
+        audio_output = ServiceWiringMixin.audio_output  # what the runner's app has
+
+    child = SimpleNamespace(pid="child", poll=lambda: 0, wait=lambda timeout=None: 0)
+    monkeypatch.setattr(audio_player.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(
+        audio_player.shutil,
+        "which",
+        lambda name: sys.executable if name == "aplay" else None,
+    )
+    monkeypatch.setattr(audio_player.subprocess, "Popen", lambda *_, **__: child)
+    runner = script("validate_live_tts")
+    row, started = {"id": "reply"}, []
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    with runner.observe_file_players([row], started, copies):
+        assert await play(App(), wav_file(tmp_path / "clip.wav"))
+    ((run, process, owner),) = started
+    assert process is child and owner is row
+    assert row["playback"]["pid"] == "child" and row["playback"]["player"] == "aplay"
+    assert row["audio"]["path"] == str(copies / "reply.wav")
+    assert row["audio"]["frames"] == 24000
+    async with asyncio.timeout(10):
+        while not run.retirement_confirmed:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
+    assert await run.get_state() is audio_player.PlaybackState.FINISHED
+
+
+async def test_output_observer_sees_the_device_the_app_opens(monkeypatch):
+    from tldw_chatbook.Audio import streaming_sink
+    from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
+    from tldw_chatbook.TTS.audio_output_runs import PcmOutputRun
+
+    opened = []
+
+    class OutputStream:
+        device = 3
+
+        def __init__(self, *, callback, finished_callback, **settings):
+            self._ptr, self.callback = object(), callback
+            opened.append(self)
+
+        def start(self):
+            pass
+
+        def abort(self, ignore_errors=True):
+            pass
+
+        close = abort
+
+    # Only what the app uses today: another way to open a device fails here.
+    backend = SimpleNamespace(
+        OutputStream=OutputStream,
+        query_devices=lambda device: {"name": f"speaker {device}"},
+        _ffi=SimpleNamespace(NULL=None, typeof=type),
+    )
+    monkeypatch.setattr(streaming_sink, "_import_sounddevice", lambda: backend)
+    runner = script("validate_live_tts")
+    row = {"devices": []}
+    with runner.observe_output_streams(backend, [row], threading.RLock()):
+        run = PcmOutputRun(24000, on_event=lambda _: None)
+        lease = await AudioOutputOwnership().acquire("reply", run.retire)
+        assert await run.start(lease), run.sink.fail_reason
+    run.sink.feed(b"\1\0" * 12000)
+    opened[0].callback(np.zeros((480, 1), dtype="int16"), 480, None, None)
+    assert await run.retire()
+    (device,) = row["devices"]
+    assert device["name"] == "speaker 3"
+    assert device["frames"] == device["audible_frames"] == 480
+
+
 def test_handler_resources_follow_the_app_handler():
     from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import TTSEventHandler
 
+    # The runner overrides this to keep the audio of each streamed reply.
+    assert callable(TTSEventHandler._stream_response_via_sink)
     runner = script("validate_live_tts")
     handler = TTSEventHandler()
     runner.assert_quiescent(runner.handler_resources(handler))
