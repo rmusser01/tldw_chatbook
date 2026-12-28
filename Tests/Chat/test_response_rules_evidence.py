@@ -40,13 +40,10 @@ def test_capture_contains_only_original_user_text_and_response():
 
 def test_capture_skips_a_question_that_was_refused_and_never_sent():
     store, session, user, _answer, _origin = exchange()
-    store.append_message(
-        session.id,
-        role=ConsoleMessageRole.USER,
-        content="Refused",
-        status="failed",
-        persist=False,
+    refused = store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="Refused"
     )
+    store.mark_message_send_blocked(refused.id)
     answer = store.append_message(
         session.id, role=ConsoleMessageRole.ASSISTANT, content="Continued"
     )
