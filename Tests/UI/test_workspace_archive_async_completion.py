@@ -133,6 +133,7 @@ async def test_late_existing_resume_keeps_authority_through_token_preparation(
         active_session_id="prior",
         sessions=lambda: [session],
         resolve_saved_session=AsyncMock(return_value=session),
+        saved_session_ready=lambda _session: True,
     )
     chat = SimpleNamespace(store=store, switch_session=Mock())
     current = [True]

@@ -5675,7 +5675,14 @@ class ConsoleWorkspaceController:
                         "Unable to clear Console conversation-row loading state"
                     )
             if resumed:
-                if browser_row is not None:
+                if (
+                    browser_row is not None
+                    # Not if the user went to another chat while it was presented.
+                    and self._console_session_id_for_workspace_conversation(
+                        row_conversation_id
+                    )
+                    == self._ensure_console_chat_store().active_session_id
+                ):
                     self._activate_console_workspace_for_browser_row(
                         browser_row,
                         previous_workspace_id=prior_browser_workspace_id,
@@ -5693,7 +5700,10 @@ class ConsoleWorkspaceController:
         controller = self._ensure_chat_controller_fn()
         store = controller.store
         candidate = next(row for row in store.sessions() if row.id == session_id)
+        rescued = False
         if candidate.persisted_conversation_id is not None:
+            # The opener that began this load may be gone before refreshing the row.
+            rescued = not store.saved_session_ready(candidate)
             await store.resolve_saved_session(
                 candidate.persisted_conversation_id, cleanup_owner=restore_cleanup_owner
             )
@@ -5704,15 +5714,28 @@ class ConsoleWorkspaceController:
             else None
         )
         try:
+            if rescued:
+                from .workspace_activation import refresh_resumed_session
+
+                await refresh_resumed_session(self, store, candidate)
             from .conversation_token_preparation import prepare_conversation_tokens
 
             await prepare_conversation_tokens(self._screen, store, session_id)
             if resume_if is not None and not resume_if():
                 return None
-            if prior_active_session_id != session_id:
+            shown = store.active_session_id
+            # The chat was in front and is not now: follow it back only if a failed
+            # open took it away, not if the user went to another chat.
+            if prior_active_session_id != session_id or (
+                shown != session_id
+                and store.failed_open_left == (session_id, store.active_session_epoch())
+            ):
                 self._capture_console_draft_switch_snapshot()
                 controller.switch_session(session_id)
                 self._bind_composer_after_switch()
+            elif shown != session_id:
+                self._set_active_workspace_for_console_session(shown)
+                return True
             self._set_active_workspace_for_console_session(session_id)
             session = next(item for item in store.sessions() if item.id == session_id)
             try:
@@ -5748,7 +5771,7 @@ class ConsoleWorkspaceController:
                 timeout=15,
             )
             return None
-        if browser_row is not None:
+        if browser_row is not None and store.active_session_id == session_id:
             self._activate_console_workspace_for_browser_row(
                 browser_row,
                 previous_workspace_id=prior_browser_workspace_id,
@@ -6628,7 +6651,7 @@ class ConsoleWorkspaceController:
         request: LocalCharacterConversationTarget
         | CharacterConversationActivationRequest,
     ) -> ConsoleActivationCommit:
-        """Open a target and capture only a runtime session created by this call."""
+        """Open a target and capture only this call's claim on its runtime session."""
         from . import workspace_activation
 
         return await workspace_activation._open_character_conversation_activation(
@@ -6774,7 +6797,12 @@ class ConsoleWorkspaceController:
             return False
         restored = True
         try:
+            # A failed activation restores twice; the second keeps the first's chat.
+            left, epoch = store.failed_open_left or (None, None)
+            if epoch != store.active_session_epoch():
+                left = store.active_session_id
             store.switch_session(prior_active_session_id)
+            store.failed_open_left = (left, store.active_session_epoch())
             self._bind_composer_after_switch()
             self._set_active_workspace_for_console_session(prior_active_session_id)
             self._sync_console_chat_core_state()
@@ -6901,7 +6929,9 @@ class ConsoleWorkspaceController:
                         matches[0],
                     )
                     return await self.open_console_workspace_conversation(
-                        f"native:{session.id}", resume_if=resume_if
+                        f"native:{session.id}",
+                        resume_if=resume_if,
+                        restore_cleanup_owner=restore_cleanup_owner,
                     )
 
             conversation = tree.get("conversation")
@@ -6933,49 +6963,9 @@ class ConsoleWorkspaceController:
                     activate=False,
                     cleanup_owner=cleanup_owner,
                 )
-                # Re-derive display-only agent TOOL markers from AgentRunsDB and
-                # overlay them onto the restored active-path view.
-                store.apply_resume_marker_overlay(
-                    session.id,
-                    self._inject_resume_agent_markers(
-                        store.messages_for_session(session.id), target
-                    ),
-                )
-                # Live identity re-resolution on resume (task-32481, ADR-346):
-                # refresh the display name from the live card/profile. Dev's
-                # hydration already set the label from the persisted snapshot,
-                # which stays as the fallback when live resolution fails.
-                if (
-                    session.runtime_backend == "local"
-                    and session.assistant_kind == "character"
-                    and session.character_id is not None
-                ):
-                    resolved_character_name = await self._resolve_resumed_character_name(
-                        session.character_id
-                    )
-                    if resolved_character_name:
-                        session.character_name = resolved_character_name
-                        if session.settings is not None:
-                            session.settings = replace(
-                                session.settings,
-                                character_label=resolved_character_name,
-                            )
-                elif session.assistant_kind == "persona" and session.assistant_id:
-                    # Persona sessions carry no local projection; the display name
-                    # is re-resolved from the live profile on every resume
-                    # (ADR-346), for local and server backends alike.
-                    persona_name = await self._resolve_resumed_persona_name(
-                        session.assistant_id, session.runtime_backend
-                    )
-                    session.assistant_name = persona_name or None
-                    if persona_name:
-                        # One-name invariant: a persona session never shows a
-                        # stale character label.
-                        session.character_name = None
-                    if session.settings is not None:
-                        session.settings = replace(session.settings, character_label="")
-                elif session.settings is not None:
-                    session.settings = replace(session.settings, character_label="")
+                from .workspace_activation import refresh_resumed_session
+
+                await refresh_resumed_session(self, store, session)
                 # Warm the effective conversation/workspace scope before the final
                 # activation commit so any failure leaves the prior session active.
                 await self._resolve_console_effective_scope_state(session)

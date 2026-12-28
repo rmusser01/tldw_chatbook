@@ -749,7 +749,9 @@ _BUDGETS: dict[str, int] = {
     # chat holds its private history and its place in a recall. 22412, exact.
     # 2026-12-23 batch merge (PR #4342 joined after the rows above): 22,479 and 22,412 were each
     # raised from 22,411; the merged file measures 22,479 (sum of both changes 22,480).
-    "tldw_chatbook/Chat/console_chat_store.py": 22479,
+    # 2026-12-28, TASK-49363 (owner rule: raise by the change's own lines): +6,
+    # the claims on a shared saved-chat load and the chat a failed open left. 22,485, measured.
+    "tldw_chatbook/Chat/console_chat_store.py": 22485,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
@@ -1984,7 +1986,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-24, batch merge of dev 344aeac73f (PR #3345): both sides' changes, measured.
     # 2026-12-24, TASK-48790 +17 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): a character return that used the composer moves focus once.
-    "tldw_chatbook/UI/Console_Modules/workspace.py": 9212,
+    # 2026-12-26, TASK-49363: 9212 -> 9202, measured. The agent markers and live
+    # names of a resumed chat moved to workspace_activation.py.
+    "tldw_chatbook/UI/Console_Modules/workspace.py": 9202,
     # 2026-11-29, TASK-42655 (owner rule 2026-10-04: a fix over a size ratchet
     # raises the row): crosses 4000 at 4000 (+21: dev 3979), exact measurement.
     # The ordinary send route captures the chat's mix-ins and their revision
