@@ -13,6 +13,7 @@ from Tests.UI.test_settings_tool_profiles import (
     _build_test_app,
     _open_settings_category,
     _profile,
+    _settle_workers,
     _WorkflowService,
 )
 from tldw_chatbook.Widgets.confirmation_dialog import ConfirmationDialog
@@ -34,7 +35,7 @@ def _host():
 
 async def _open(pilot):
     await _open_settings_category(pilot, "#settings-category-tool-profiles")
-    await pilot.app.workers.wait_for_complete()
+    await _settle_workers(pilot.app)
     return pilot.app.screen.query_one(ToolProfilesPanel)
 
 
@@ -203,7 +204,7 @@ async def test_overlapping_renders_finish_teardown_and_keep_latest_listing(
             await pilot.pause()
             assert not worker.is_cancelled
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
             assert panel.profile_ids == ("beta",)
             assert panel.row("beta").revision == 4
@@ -211,7 +212,7 @@ async def test_overlapping_renders_finish_teardown_and_keep_latest_listing(
             _visible(host, host.focused)
         finally:
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
@@ -233,7 +234,7 @@ async def test_cancel_returns_to_the_invoking_profile_action(request, operation)
             while host.screen is settings:
                 await pilot.pause(0.025)
         await pilot.press("escape")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         assert host.screen is settings
         assert host.focused is old

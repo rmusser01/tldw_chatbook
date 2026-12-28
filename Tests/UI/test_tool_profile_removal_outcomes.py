@@ -13,6 +13,7 @@ from Tests.UI.test_settings_tool_profiles import (
     _build_test_app,
     _open_settings_category,
     _profile,
+    _settle_workers,
     _WorkflowService,
 )
 from Tests.UI.test_tool_profile_review_lifetime import _activate, _wait
@@ -70,7 +71,7 @@ def _host(outcome, profile_id="research"):
 
 async def _begin(pilot, entered):
     await _open_settings_category(pilot, "#settings-category-tool-profiles")
-    await pilot.app.workers.wait_for_complete()
+    await _settle_workers(pilot.app)
     settings = pilot.app.screen
     await _activate(pilot, "#tool-profile-remove-3")
     await _wait(pilot, lambda: isinstance(pilot.app.screen, ConfirmationDialog))
@@ -92,7 +93,7 @@ async def test_removal_outcome_is_truthful_current_and_visible(
         try:
             settings = await _begin(pilot, entered)
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
             assert service.calls == [("remove", "research", 3)]
             if checkpoint == "copy":
@@ -121,7 +122,7 @@ async def test_removal_outcome_is_truthful_current_and_visible(
                 _visible(host, focused)
         finally:
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
@@ -147,7 +148,7 @@ async def test_removal_refusal_and_unknown_outcomes_offer_a_current_continuation
         try:
             settings = await _begin(pilot, entered)
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
             assert service.calls == [("remove", profile_id, 3)]
             text = settings._tool_profiles_result
@@ -178,7 +179,7 @@ async def test_removal_refusal_and_unknown_outcomes_offer_a_current_continuation
             assert not receipt._render_markup
         finally:
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
@@ -220,8 +221,9 @@ async def test_late_removal_outcome_does_not_move_newer_navigation(request, depa
             expected_screen, expected_id = host.screen, host.focused.id
             scroll = settings.query_one("#settings-detail-pane-body").scroll_y
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
+            assert "changed" in settings._tool_profiles_result.casefold()
             assert host.screen is expected_screen
             assert host.focused.id == expected_id
             assert settings.query_one("#settings-detail-pane-body").scroll_y == scroll
@@ -230,7 +232,7 @@ async def test_late_removal_outcome_does_not_move_newer_navigation(request, depa
             release.set()
             if isinstance(host.screen, ConfirmationDialog):
                 await pilot.press("escape")
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
 
 
 @pytest.mark.asyncio
@@ -242,7 +244,7 @@ async def test_refusal_after_confirmation_refresh_keeps_feedback_and_fallback_vi
     async with host.run_test(size=(80, 24)) as pilot:
         try:
             await _open_settings_category(pilot, "#settings-category-tool-profiles")
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             settings = host.screen
             await _activate(pilot, "#tool-profile-remove-3")
             await _wait(pilot, lambda: isinstance(host.screen, ConfirmationDialog))
@@ -258,7 +260,7 @@ async def test_refusal_after_confirmation_refresh_keeps_feedback_and_fallback_vi
             await _activate(pilot, "#confirm-button")
             await _wait(pilot, entered.is_set)
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)
             await pilot.pause()
             assert host.focused.id == "tool-profile-export-3"
             assert settings.query_one("#tool-profile-remove-3", Button).disabled
@@ -271,4 +273,4 @@ async def test_refusal_after_confirmation_refresh_keeps_feedback_and_fallback_vi
             _visible(host, host.focused)
         finally:
             release.set()
-            await host.workers.wait_for_complete()
+            await _settle_workers(host)

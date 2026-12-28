@@ -17,6 +17,7 @@ from Tests.UI.test_settings_tool_profiles import (
     _open_settings_category,
     _PanelHarness,
     _profile,
+    _settle_workers,
     _WorkflowService,
 )
 from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
@@ -115,7 +116,7 @@ async def test_settings_cancellation_preserves_shared_profile_initialization(
     app.tool_pack_service_unavailable_reason = "starting"
     host = _LoadingHost(app)
     async with host.run_test(size=(120, 35)) as pilot:
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         host.start_composition(threaded)
         await host.started.wait()
         other_observer = host.run_worker(host.composition.wait(), exit_on_error=False)
@@ -138,7 +139,7 @@ async def test_settings_cancellation_preserves_shared_profile_initialization(
         if departure == "remove":
             await host.push_screen(SettingsScreen(app))
             await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await host.workers.wait_for_complete()
+        await _settle_workers(host)
         await pilot.pause()
         panel = host.screen.query_one(
             "#settings-tool-profiles-panel", ToolProfilesPanel

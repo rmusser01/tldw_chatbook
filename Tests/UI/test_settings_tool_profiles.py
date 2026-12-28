@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -11,6 +13,7 @@ from unittest.mock import AsyncMock
 import pytest
 from textual.app import ComposeResult
 from textual.widgets import Button, Input, Static, TextArea
+from textual.worker import WorkerCancelled
 
 from Tests.private_profile import private_profile_test
 from Tests.UI.consolidated_css import ConsolidatedCSSApp as App
@@ -72,6 +75,34 @@ from tldw_chatbook.Widgets.Settings_Widgets.tool_profiles_panel import (
     ToolProfilesPanel,
 )
 from tldw_chatbook.Workspaces.models import WorkspaceAssistantDefaults
+
+
+async def _settle_workers(app) -> None:
+    """Wait until no worker is left, including those that other workers start.
+
+    Opening the page runs a chain: the pane swap starts the list loader, and the loader
+    starts the render. ``workers.wait_for_complete()`` joins only the workers that exist
+    when it is called, so on a busy machine the profile buttons are not there yet.
+    Cancelled workers are skipped: every newer list request cancels a running one.
+    """
+    while workers := list(app.workers):
+        waits = (worker.wait() for worker in workers)
+        for outcome in await asyncio.gather(*waits, return_exceptions=True):
+            if isinstance(outcome, Exception) and not isinstance(
+                outcome, WorkerCancelled
+            ):
+                raise outcome
+
+
+async def _wait_for_result(pilot, screen) -> None:
+    """Wait for the outcome of a pressed button; its worker may not exist yet.
+
+    If none comes, return anyway: the caller's assertions then say what is missing.
+    """
+    with suppress(TimeoutError):
+        async with asyncio.timeout(10):
+            while not (text := screen._tool_profiles_result) or "in progress" in text:
+                await pilot.pause(0.02)
 
 
 def _profile(
@@ -530,7 +561,7 @@ async def test_canonical_settings_category_loads_app_owned_listing_off_thread(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
 
         panel = screen.query_one("#settings-tool-profiles-panel", ToolProfilesPanel)
@@ -557,7 +588,7 @@ async def test_tool_profiles_category_retries_failed_service_composition_once(
 
     async with host.run_test(size=(120, 35)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
 
     assert attempts == [True]
@@ -586,7 +617,7 @@ async def test_tool_profiles_first_use_refreshes_after_composition(request) -> N
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
 
         panel = screen.query_one("#settings-tool-profiles-panel", ToolProfilesPanel)
@@ -610,7 +641,7 @@ async def test_tool_profiles_refresh_when_settings_resumes_after_policy_edit(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
 
         service.listing = ToolProfileListing(
@@ -625,7 +656,7 @@ async def test_tool_profiles_refresh_when_settings_resumes_after_policy_edit(
             )
         )
         screen.on_screen_resume()
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
 
         panel = screen.query_one("#settings-tool-profiles-panel", ToolProfilesPanel)
@@ -653,7 +684,7 @@ async def test_listing_worker_does_not_surface_private_exception_categories(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
 
         panel = screen.query_one("#settings-tool-profiles-panel", ToolProfilesPanel)
@@ -686,7 +717,7 @@ async def test_tool_profile_actions_remain_focusable_at_narrow_size(request) -> 
     async with host.run_test(size=(80, 24)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
 
         for action in ("export", "edit", "bind", "remove"):
@@ -712,10 +743,10 @@ async def test_edit_policy_deep_link_captures_exact_profile_authority(request) -
 
     async with host.run_test(size=(120, 35)) as pilot:
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         await pilot.pause()
         host.screen.query_one("#tool-profile-edit-0", Button).scroll_visible(
-            animate=False
+            animate=False, immediate=True
         )
         await pilot.pause()
         await pilot.click("#tool-profile-edit-0")
@@ -1001,11 +1032,10 @@ async def test_import_worker_reinspects_revised_options_then_imports_unbound(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         host.push_screen_wait = AsyncMock(side_effect=choose)
         await pilot.click("#tool-profiles-import")
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_result(pilot, screen)
 
         assert service.calls[:2] == [
             ("inspect", "research", ()),
@@ -1044,13 +1074,15 @@ async def test_export_worker_uses_exact_profile_context_and_captured_destination
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
+        await pilot.pause()
         host.push_screen_wait = AsyncMock(side_effect=choose)
-        screen.query_one("#tool-profile-export-0", Button).scroll_visible(animate=False)
+        screen.query_one("#tool-profile-export-0", Button).scroll_visible(
+            animate=False, immediate=True
+        )
         await pilot.pause()
         await pilot.click("#tool-profile-export-0")
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_result(pilot, screen)
 
         assert service.calls[0] == (
             "capture",
@@ -1088,11 +1120,10 @@ async def test_removal_worker_confirms_and_uses_the_rendered_revision(request) -
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         host.push_screen_wait = AsyncMock(side_effect=choose)
         screen.query_one("#tool-profile-remove-0", Button).press()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_result(pilot, screen)
 
         assert [type(dialog) for dialog in shown] == [ConfirmationDialog]
         assert service.calls[0] == ("remove", "research", 3)
@@ -1127,11 +1158,10 @@ async def test_removal_worker_rechecks_cancellation_after_confirmation(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         host.push_screen_wait = AsyncMock(side_effect=choose)
         screen.query_one("#tool-profile-remove-0", Button).press()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_result(pilot, screen)
 
         assert [type(dialog) for dialog in shown] == [ConfirmationDialog]
         assert not service.calls
@@ -1160,11 +1190,10 @@ async def test_removal_confirmation_names_the_profile_id_verbatim(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         host.push_screen_wait = AsyncMock(side_effect=choose)
         screen.query_one("#tool-profile-remove-0", Button).press()
-        await pilot.app.workers.wait_for_complete()
-        await pilot.pause()
+        await _wait_for_result(pilot, screen)
 
         assert not service.calls
         # TASK-42005: since 88ae92a234 (TASK-32802.2) ConfirmationDialog shows
@@ -1196,7 +1225,7 @@ async def test_bind_request_stages_profile_in_active_workspace_without_binding(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         screen.query_one("#tool-profile-bind-0", Button).press()
         await pilot.pause(0.3)
 
@@ -1227,9 +1256,10 @@ async def test_bind_request_without_explicit_workspace_shows_recovery_guidance(
     async with host.run_test(size=(120, 35)) as pilot:
         screen = _active_destination_screen(host)
         await _open_settings_category(pilot, "#settings-category-tool-profiles")
-        await pilot.app.workers.wait_for_complete()
+        await _settle_workers(pilot.app)
         screen.query_one("#tool-profile-bind-0", Button).press()
         await pilot.pause(0.3)
+        await _settle_workers(pilot.app)
 
         assert screen.active_category == "workspaces"
         result = screen.query_one("#settings-workspaces-result", Static)

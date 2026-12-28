@@ -12,6 +12,7 @@ from Tests.UI.test_settings_tool_profiles import (
     _build_test_app,
     _open_settings_category,
     _profile,
+    _settle_workers,
     _WorkflowService,
 )
 from Tests.UI.test_settings_workspace_assistant_defaults import (
@@ -45,7 +46,7 @@ def _host(*, active=True):
 
 
 async def _settle(pilot):
-    await pilot.app.workers.wait_for_complete()
+    await _settle_workers(pilot.app)
     await pilot.wait_for_scheduled_animations()
     await pilot.pause()
 
