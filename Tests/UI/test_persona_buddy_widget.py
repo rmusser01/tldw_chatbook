@@ -2209,6 +2209,14 @@ async def test_real_changes_still_repaint_within_one_poll(monkeypatch, change: s
         await _wait_until(lambda: "STATIC-A" in _compositor_text(app.screen))
         await asyncio.sleep(0.4)
         counter[0] = 0
+        paint_calls = [0]
+        original_paint_frame = buddy._paint_frame
+
+        def _counted_paint_frame() -> None:
+            paint_calls[0] += 1
+            original_paint_frame()
+
+        monkeypatch.setattr(buddy, "_paint_frame", _counted_paint_frame)
         baked = buddy._painted_authority
 
         if change == "state":
@@ -2247,7 +2255,13 @@ async def test_real_changes_still_repaint_within_one_poll(monkeypatch, change: s
         # The focus leg is applied eagerly by `on_descendant_focus`, so wait for
         # the poll to observe it rather than racing that handler.
         await _wait_until(lambda: buddy._painted_authority != baked, timeout=1.0)
-        assert counter[0] > 0
+        assert paint_calls[0] > 0
+        if change == "focus":
+            # Focusing a control changes button labels without altering the
+            # static frame content, so repaint_static skips Static.update.
+            assert counter[0] == 0
+        else:
+            assert counter[0] > 0
 
 
 @pytest.mark.asyncio

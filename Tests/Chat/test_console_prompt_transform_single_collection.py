@@ -203,6 +203,10 @@ async def test_one_console_send_collects_world_books_and_dictionaries_once(
         WorldBookManager, "get_world_books_for_conversation", spy_book_fetch
     )
     monkeypatch.setattr(
+        "tldw_chatbook.Chat.console_configuration_capture.capture_prompt_transform_inputs",
+        spy_capture,
+    )
+    monkeypatch.setattr(
         "tldw_chatbook.Chat.console_chat_controller.capture_prompt_transform_inputs",
         spy_capture,
     )
