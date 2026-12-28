@@ -70,7 +70,6 @@ from tldw_chatbook.UI.Library_Modules.library_skills_browse_controller import (
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
 from tldw_chatbook.Third_Party.textual_fspicker import FileOpen
 from tldw_chatbook.UI.Workbench.help import WorkbenchHelpPanel
-from tldw_chatbook.Utils.text_selection_crash_guard import DetachedFocusGuard
 from tldw_chatbook.Widgets.AppFooterStatus import AppFooterStatus
 from tldw_chatbook.Widgets.Library.library_adaptive_reader_shell import (
     LIBRARY_ADAPTIVE_READER_GRIP_CLASS,
@@ -95,7 +94,7 @@ NOTES = 5
 _FRAME = "┃▊▎▌▐│ "
 
 
-class _Host(DetachedFocusGuard, LibraryProductionCSSHarness):
+class _Host(LibraryProductionCSSHarness):
     """The production-CSS Library harness plus the app's real F1 and key seams."""
 
     BINDINGS = [Binding("f1", "show_workbench_help", "Help")]
