@@ -434,7 +434,8 @@ def observe_file_players(
         row["audio"] = await asyncio.to_thread(inspect_audio, saved)
         started_at = time.monotonic()
         accepted = await original(run, lease)
-        process = run._player._current.process
+        current_info = getattr(getattr(run, "_player", None), "_current", None)
+        process = getattr(current_info, "process", None)
         if not accepted or process is None:
             raise ValueError("The real file player did not start")
         row["playback"] = {

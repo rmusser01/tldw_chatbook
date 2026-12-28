@@ -2243,3 +2243,9 @@ async def test_a_persona_row_paints_no_active_marker(ascii_glyphs):
             assert row.active and row.lines[0].startswith("Archivist")
     finally:
         set_ascii_glyph_mode(False)
+
+
+def test_list_anchor_cursor_in_uses_cursor_index_when_ids_empty():
+    anchor = frame_state.ListAnchor(cursor_id="removed", cursor_index=2, ids=())
+    assert anchor.cursor_in(("a", "b", "c", "d")) == 2
+    assert anchor.cursor_in(("a", "b")) == 1

@@ -103,6 +103,8 @@ class ListAnchor:
             return ids.index(self.cursor_id)
         if self.cursor_index is None:
             return None
+        if not self.ids:
+            return min(self.cursor_index, len(ids) - 1)
         return self._split(self.cursor_index, ids)[1][0]
 
     def first_line_in(self, ids: Sequence[str], density: int) -> int:

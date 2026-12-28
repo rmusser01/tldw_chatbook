@@ -679,3 +679,27 @@ def test_missing_success_audio_fails_instead_of_shrinking_the_denominator(tmp_pa
         verifier.success_audio(
             {"phases": [{"id": "retry", "outcome": "success"}]}, tmp_path.resolve()
         )
+
+
+@pytest.mark.asyncio
+async def test_observe_file_players_raises_value_error_when_player_missing(
+    tmp_path, monkeypatch
+):
+    from tldw_chatbook.TTS.audio_output_runs import FileOutputRun
+
+    runner = script("validate_live_tts")
+    clip = tmp_path / "clip.wav"
+    clip.write_bytes(b"RIFF")
+    monkeypatch.setattr(runner, "inspect_audio", lambda _path: {"ok": True})
+
+    async def fake_start(_run, _lease):
+        return False
+
+    monkeypatch.setattr(FileOutputRun, "start", fake_start)
+    run = SimpleNamespace(path=clip, _player=SimpleNamespace(_current=None))
+    row = {"id": "clip-1"}
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    with runner.observe_file_players([row], [], copies):
+        with pytest.raises(ValueError, match="The real file player did not start"):
+            await FileOutputRun.start(run, None)

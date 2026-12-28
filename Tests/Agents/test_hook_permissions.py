@@ -1858,3 +1858,25 @@ async def test_v2_actual_process_creation_serializes_revoke_and_rejects_late_res
         await asyncio.gather(
             firing, *([revoking] if revoking else []), return_exceptions=True
         )
+
+
+def test_recover_returns_snapshot_when_config_emptied_after_precheck(
+    hook_file, monkeypatch
+):
+    """TOCTOU between recover()'s precheck and self._current() returns snapshot."""
+    owner = _owner()
+    assert _approve(owner).ready
+
+    original_refresh = config.refresh_runtime_config_from_cli_config
+
+    def refresh_then_empty():
+        result = original_refresh()
+        hook_file.write_text("", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(
+        config, "refresh_runtime_config_from_cli_config", refresh_then_empty
+    )
+    recovered = owner.recover()
+    assert not recovered.ready
+    assert "missing or holds no settings" in (recovered.blocked_reason or "")

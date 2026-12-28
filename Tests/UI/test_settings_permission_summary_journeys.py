@@ -19,8 +19,28 @@ from Tests.UI.test_settings_speech_tts_panel import _StyledDestinationHarness
 
 async def _join_saves(host):
     """Join every worker but the page's prompt count, which each save restarts."""
-    saves = (w.wait() for w in host.workers if w.group != "settings-prompt-summary")
-    await asyncio.wait_for(asyncio.gather(*saves), timeout=10)
+    from textual.worker import WorkerCancelled
+
+    async def _wait_one(worker):
+        try:
+            await worker.wait()
+        except WorkerCancelled:
+            return None
+
+    deadline = time.monotonic() + 10
+    while True:
+        saves = [
+            w
+            for w in host.workers
+            if w.group != "settings-prompt-summary" and not w.is_finished
+        ]
+        if not saves:
+            return
+        remaining = max(0.05, deadline - time.monotonic())
+        await asyncio.wait_for(
+            asyncio.gather(*(_wait_one(w) for w in saves)),
+            timeout=remaining,
+        )
 
 
 async def _settle(host, pilot):
@@ -41,6 +61,7 @@ async def _until_painted(host, pilot, widget):
         except AssertionError:
             if time.monotonic() > deadline:
                 raise
+            await asyncio.sleep(0.01)
 
 
 def _setup(monkeypatch, writer=None):

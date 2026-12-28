@@ -1176,7 +1176,7 @@ class HookPermissions:
         with ExitStack() as stack:
             try:
                 current, state, _precondition = stack.enter_context(self._current())
-            except _UNPARSED_CONFIG:
+            except (*_UNPARSED_CONFIG, _ConfigWithoutSettings):
                 return self.snapshot()  # Names the error the file has now.
             if result.caches_reloaded and state is not None:
                 with self._cache_lock:

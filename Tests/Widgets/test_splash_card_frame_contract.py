@@ -102,6 +102,8 @@ def _play(card_name, width, height, ticks=None, seed=134, **overrides):
 def _frame(card_name, width, height, ticks=40):
     """The card's frame after ``ticks`` intervals of 0.05 s."""
     return _play(card_name, width, height, ticks)[-1]
+
+
 def _get_style(style):
     """Resolve a style as ``Widget._get_style`` does: unknown names are plain."""
     try:
