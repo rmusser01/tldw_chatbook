@@ -77,8 +77,7 @@ class ConsoleBrowserSearchInput(Input):
 
     TASK-33622.6 / TASK-38010: neither rail search box is re-mounted by those
     syncs any more -- the tray keeps its mounted box across a rebuild (see
-    `_KeepsConversationFilterRow`) -- so this mount path now runs only for
-    a fresh tray.
+    `_KeepsSearchBox`) -- so this mount path now runs only for a fresh tray.
     """
 
     def __init__(
@@ -865,7 +864,7 @@ def _clear_conversation_filter_input(row: Widget) -> None:
         search.value = ""
 
 
-class _KeepsConversationFilterRow:
+class _KeepsSearchBox:
     """Rebuild the tray's children around its mounted search box (TASK-33622.6).
 
     The tray rebuilds every child on a sync that changes what it shows, and a
@@ -877,32 +876,31 @@ class _KeepsConversationFilterRow:
     the query, landed on a button, or reached a screen binding ('y' opened
     Trace).
 
-    "Filter row" below is that box and its Clear button; TASK-38010 keeps the
-    Workspaces tray's bare 'Search workspaces' input through the same names.
-
-    A rebuild now removes every child except a mounted filter row, composes
-    with that row offered back to ``compose`` (``_retained_filter_row``), and
-    mounts the new children around it. The input keeps its instance, value,
-    cursor and focus; the state's query is never written into it while it
-    has focus (see `_sync_kept_search`). Sits
-    between ``RecomposeCaptureGuard`` and ``Vertical`` so the guard's
-    mouse-capture release and focus keeping still wrap the rebuild.
+    A rebuild now removes every child except the mounted search box (the
+    Conversations filter row with its Clear button, or since TASK-38010 the
+    'Search workspaces' input), composes with that box offered back to
+    ``compose`` (``_retained_search``), and mounts the new children around
+    it. The input keeps its instance, value, cursor and focus; the state's
+    query is never written into it while it has focus (see
+    `_sync_kept_search`). Sits between ``RecomposeCaptureGuard`` and
+    ``Vertical`` so the guard's mouse-capture release and focus keeping
+    still wrap the rebuild.
     """
 
-    #: The mounted filter row or search input the running rebuild keeps, else
-    #: None. Read while composing; set only inside ``recompose``.
-    _retained_filter_row: Widget | None = None
+    #: The mounted search box the running rebuild keeps, else None. Read while
+    #: composing; set only inside ``recompose``.
+    _retained_search: Widget | None = None
 
     async def recompose(self) -> None:
         """Rebuild every child except a mounted search box, which stays put."""
-        kept = self._filter_row_to_keep()
+        kept = self._search_to_keep()
         if kept is None:
             await super().recompose()  # type: ignore[misc]
             return
         tray: Any = self
         if not tray.is_attached or tray._pruning:
             return
-        # The kept row stays laid out while the new children are not, so a
+        # The kept box stays laid out while the new children are not, so a
         # fit before the next layout would pin a short height (TASK-37160's
         # mechanism, made routine by this rebuild): make it wait.
         tray._fit_waits_for_layout = True
@@ -916,17 +914,17 @@ class _KeepsConversationFilterRow:
                 await tray.remove_children(doomed)
             if not tray.is_attached:
                 return
-            self._retained_filter_row = kept
+            self._retained_search = kept
             try:
                 nodes = compose(tray)
             finally:
-                self._retained_filter_row = None
+                self._retained_search = None
             index = next(
                 (position for position, node in enumerate(nodes) if node is kept),
                 None,
             )
             if index is None:
-                # This state renders no browser, so no filter row either.
+                # This state renders no search box.
                 await kept.remove()
                 await tray.mount_all(nodes)
                 return
@@ -936,15 +934,15 @@ class _KeepsConversationFilterRow:
                 await tray.mount_all(nodes[index + 1 :], after=kept)
 
     def _recompose_kept_child(self) -> Widget | None:
-        """Name the kept row to ``RecomposeCaptureGuard``'s focus prediction.
+        """Name the kept box to ``RecomposeCaptureGuard``'s focus prediction.
 
-        Textual's reset lands on the kept filter input when a focused row
+        Textual's reset lands on the kept search input when a focused row
         control is torn down; counted as removed, the guard missed that and
-        left focus in the filter, where the next key started a search.
+        left focus in the search box, where the next key started a search.
         """
-        return self._filter_row_to_keep()
+        return self._search_to_keep()
 
-    def _filter_row_to_keep(self) -> Widget | None:
+    def _search_to_keep(self) -> Widget | None:
         """The tray's own mounted search box, when a rebuild can keep it.
 
         One child at most: the combined ``"all"`` tray keeps its filter row.
@@ -959,9 +957,7 @@ class _KeepsConversationFilterRow:
         return None
 
 
-class ConsoleWorkspaceContextTray(
-    RecomposeCaptureGuard, _KeepsConversationFilterRow, Vertical
-):
+class ConsoleWorkspaceContextTray(RecomposeCaptureGuard, _KeepsSearchBox, Vertical):
     """Render workspace selection, conversation scope, and recovery copy."""
 
     #: TASK-33621.12: a state sync (e.g. the one that follows closing a row
@@ -995,7 +991,7 @@ class ConsoleWorkspaceContextTray(
     _composed_browser_paint: _BrowserPaintRecord | None = None
     #: Live collector for the compose pass currently running, or None.
     _composing_browser_paint: _BrowserPaintRecord | None = None
-    #: TASK-33622.6: set when a rebuild kept the filter row; the height fit
+    #: TASK-33622.6: set when a rebuild kept the search box; the height fit
     #: waits for the screen's next layout (see `_fit_height_to_content`).
     _fit_waits_for_layout: bool = False
 
@@ -1676,11 +1672,19 @@ class ConsoleWorkspaceContextTray(
             return
 
         if self._fit_waits_for_layout:
-            # TASK-33622.6: a rebuild kept the (laid-out) filter row, so the
+            # TASK-33622.6: a rebuild kept the (laid-out) search box, so the
             # check below cannot tell that the new children are not laid
             # out yet; wait for the layout instead of pinning a short tray.
-            self._fit_after_screen_layout()
-            return
+            if self.recompose_in_flight or any(
+                child.display and child.virtual_region.height <= 0
+                for child in self.children
+            ):
+                self._fit_after_screen_layout()
+                return
+            # TASK-49220: that layout has already run, and no other may follow
+            # (a section reopened after a rebuild while it was collapsed).
+            self._fit_waits_for_layout = False
+            self.call_after_refresh(self._request_owning_section_reconcile)
 
         browser_unlaid = (
             self.content in {"all", "conversations"}
@@ -1733,14 +1737,14 @@ class ConsoleWorkspaceContextTray(
         """Retry once after the owning screen supplies fresh child geometry."""
         screen.screen_layout_refresh_signal.unsubscribe(self)
         self._height_fit_layout_signal = None
-        # A layout after a kept-row rebuild finished has laid out its new
+        # A layout after a kept-box rebuild finished has laid out its new
         # children (TASK-33622.6).
         settled_rebuild = self._fit_waits_for_layout and not self.recompose_in_flight
         if settled_rebuild:
             self._fit_waits_for_layout = False
         self.call_after_refresh(self._fit_height_to_content)
         if settled_rebuild:
-            # The owning section measured this tray while only the kept row
+            # The owning section measured this tray while only the kept box
             # was laid out; nothing else re-measures it once the tray settles.
             self.call_after_refresh(self._request_owning_section_reconcile)
 
@@ -2157,7 +2161,7 @@ class ConsoleWorkspaceContextTray(
             )
             yield self._record_composed_node(files_button)
 
-        workspace_search = self._retained_filter_row
+        workspace_search = self._retained_search
         if workspace_search is not None and workspace_search.id == _WORKSPACE_SEARCH_ID:
             # TASK-38010: a rebuild keeps the mounted input, a top-level child.
             _sync_kept_search(workspace_search, self.state.workspace_query)
@@ -2337,11 +2341,11 @@ class ConsoleWorkspaceContextTray(
                 classes="console-workspace-selected-conversation"
                 + _selected_conversation_active_class(browser.selected_summary),
             )
-        retained_row = self._retained_filter_row
+        retained_row = self._retained_search
         if retained_row is not None and retained_row.id == _CONVERSATION_FILTER_ROW_ID:
             # TASK-33622.6: a rebuild keeps the mounted filter row (see
-            # `_KeepsConversationFilterRow`). It must stay a top-level child:
-            # the rebuild mounts the other children around it.
+            # `_KeepsSearchBox`). It must stay a top-level child: the rebuild
+            # mounts the other children around it.
             _sync_retained_filter_row(retained_row, str(browser.query or ""))
             yield retained_row
         else:

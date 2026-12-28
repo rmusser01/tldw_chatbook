@@ -309,7 +309,7 @@ class RecomposeCaptureGuard:
     def _recompose_kept_child(self) -> Optional[Widget]:
         """The child this widget's own rebuild keeps mounted, else ``None``.
 
-        A rebuild that keeps one child (the Console tray keeps its filter row,
+        A rebuild that keeps one child (the Console tray keeps its search box,
         TASK-33622.6) leaves it and its descendants in the focus chain, so
         Textual's reset can land on them. Cooperative: a mixin after this one
         in the MRO that keeps a child answers through ``super()``; no other

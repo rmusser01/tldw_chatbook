@@ -26,10 +26,11 @@ A key pressed while a search rebuilds the section is lost as well: the box is re
 <!-- AC:BEGIN -->
 - [x] #1 A key typed after the results for 'Search workspaces' land extends the query, with focus still in the box
 - [x] #2 A search that empties the workspace tree leaves focus in the box, or in the composer if the user moved there before the results landed
-- [x] #3 When the tree itself had focus and becomes empty, focus still goes to the Workspaces toggle, also when the tree lost focus before the rail handled the request
+- [x] #3 When the tree has focus and a selected row and becomes empty, focus still goes to the Workspaces toggle, also when the tree lost focus before the rail handled the request
 - [x] #4 A search never replaces the box or moves focus while the user types in it
 - [x] #5 Space on the workspace tree does nothing when no row is selected
 - [x] #6 Mounted tests with the real search box fail without each fix and pass with it
+- [x] #7 Rows added to a rail section while it is collapsed are fully visible when it reopens, whichever order the layout and the height fit run in
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -51,9 +52,11 @@ A key pressed while a search rebuilds the section is lost as well: the box is re
 
 **Space.** With no cursor row, Textual toggled `_tree_lines[-1]`, the last workspace. The tree now ignores it.
 
+**Height after a collapsed rebuild.** A rebuild that keeps the box makes the tray's height fit wait for the next layout. For a tray rebuilt while its section was collapsed, that layout could run before the fit did, and the fit then waited for one that never came. A tray with an explicit height from an earlier fit stayed short and clipped its last rows. The fit now waits only while a shown row has no layout. The Conversations tray had the same gap since TASK-33622.6 and shares the fix. The test forces the order and the explicit height; neither was seen in the running app.
+
 **Tests.** `Tests/UI/test_console_workspace_search_typing.py`, and a Space test in `test_console_workspace_tree.py`. Two tests there now focus the tree first, as a real mouse press does. Each fix was removed in turn and its tests failed. The test for a tree blurred before the rail answers is a guard that also passes without them, as do the order and height checks for the rows around the box.
 
 **Not changed by this work.** On the merge base 4588596edd (2026-12-25) these fail the same way in a local run: two tooltip tests in `test_console_workspace_tree_cursor_layout.py`, three in `test_console_rail_reflow_hover_budget.py`, `test_old_projection_baseline_is_reproducible`, two archive tests (`test_console_workspace_tray_shutdown_rebuild.py`, `test_console_workspace_lifecycle.py`) and `test_switcher_modal_is_keyboard_operable`. `test_content_and_allocation_changes_clamp_and_reconcile_state` (`test_console_bounded_section.py`, code this work does not touch) failed twice in grouped runs on the loaded machine and passes alone on both sides.
 
-The User Guide does not describe any of the changed behaviour, so it is unchanged.
+**User Guide.** The 'Search workspaces' row in `Docs/User_Guide/console/sessions-tabs-workspaces.md` now says that the box keeps your text, its case and the cursor while results update.
 <!-- SECTION:NOTES:END -->
