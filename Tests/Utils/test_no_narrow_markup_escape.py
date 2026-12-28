@@ -27,8 +27,6 @@ MARKUP_OFF_SINKS: dict[str, str] = {
     "Chat/console_provider_gateway.py":
         "the escaped model id becomes a persisted error message and renders "
         "through Content.assemble as a literal segment",
-    "Event_Handlers/STTS_Events/stts_events.py":
-        "writes into RichLog(markup=False) (#tts-generation-log)",
     "Library/library_rag_state.py":
         "titles and snippets double as the LLM answer prompt payload",
     "TTS/audio_cpp_supervisor.py":

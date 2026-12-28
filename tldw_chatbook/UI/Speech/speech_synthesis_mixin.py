@@ -645,7 +645,7 @@ class SpeechSynthesisMixin:
 
         # Log the request
         log = self.query_one("#tts-generation-log", RichLog)
-        log.write("[bold blue]Generating TTS...[/bold blue]")
+        log.write("Generating TTS...")
         log.write(f"Speed: {speed}")
         log.write(f"Format: {format}")
         log.write(f"Text length: {len(text)} characters")

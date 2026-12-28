@@ -174,6 +174,11 @@ cloning, independent of the audio.cpp runtime.
   Settings ▸ Speech & TTS ▸ OmniVoice. The speech playground's knobs of the
   same names start blank — blank uses the Settings value; a typed value
   overrides it for that request only.
+- **Formats**: WAV and PCM need nothing extra. MP3, Opus and AAC need `pydub`
+  and FFmpeg (plus `audioop-lts` on Python 3.13+). FLAC uses them too, or
+  `soundfile` if `pydub` is not installed. Without `pydub` (for FLAC, without
+  both), the Console and Speech Lab say what to install: restart afterwards, or
+  choose WAV.
 - **Language**: *Auto* lets the model infer the language; picking the
   language (e.g. `es`) is slightly better when you know it.
 - **Voice profiles** support metadata editing and folder-based package export.

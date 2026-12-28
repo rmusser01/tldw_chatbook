@@ -1748,7 +1748,7 @@ async def test_stts_forwards_typed_progress_sink_to_service(
     assert scheduled
     status_text.update.assert_called_with("Generating")
     progress_bar.update.assert_any_call(progress=50.0)
-    generation_log.write.assert_any_call("[dim]Processed 1/2 item(s)[/dim]")
+    generation_log.write.assert_any_call("Processed 1/2 item(s)")
     assert created_tasks == []
     assert handler._current_audio_file is not None
     audio_file = handler._current_audio_file

@@ -739,7 +739,8 @@ class AudioBookGenerator:
 
         except ImportError:
             logger.warning(
-                "Audio normalization requires pydub and numpy. Install with: pip install pydub numpy"
+                "Audio normalization requires pydub and numpy (plus audioop-lts on "
+                "Python 3.13+). Install them with pip."
             )
             return audio_data  # Return unchanged
         except Exception as e:

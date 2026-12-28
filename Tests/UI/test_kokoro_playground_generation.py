@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from textual.app import App, ComposeResult
-from textual.widgets import Button, Select, Switch, TextArea
+from textual.widgets import Button, Collapsible, RichLog, Select, Switch, TextArea
 
 from Tests.TTS.adapter_fakes import FakeAdapter
 from Tests.UI.speech_playground_fixtures import _resolved, _wait_until
@@ -14,7 +14,12 @@ from tldw_chatbook.Event_Handlers.STTS_Events.stts_events import (
     STTSPlaygroundGenerateEvent,
 )
 from tldw_chatbook.TTS.adapter_registry import TTSAdapterRegistry
-from tldw_chatbook.TTS.adapter_types import TTSProviderDescriptor, TTSProviderSpec
+from tldw_chatbook.TTS.adapter_types import (
+    TTSOperationError,
+    TTSProgress,
+    TTSProviderDescriptor,
+    TTSProviderSpec,
+)
 from tldw_chatbook.TTS.legacy_catalogs import legacy_catalog
 from tldw_chatbook.TTS.preferences import TTSPreferencesSnapshot
 from tldw_chatbook.TTS.studio_preferences import StudioTTSPreferencesSnapshot
@@ -24,6 +29,10 @@ from tldw_chatbook.UI.stts_playground_catalog import (
     LOADING_SELECT_VALUE,
     UNAVAILABLE_SELECT_VALUE,
 )
+
+# Without it the guarded config loader refuses the per-test config
+# (RecoveryRequired "raw_source_selection_changed", TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
 
 
 class _RecordingAdapter(FakeAdapter):
@@ -257,3 +266,56 @@ async def test_transient_language_placeholder_is_omitted(lab_factory, placeholde
         language.value = placeholder
         request = await _generate(lab)
         assert "language" not in request.options["_legacy_openai_request"].extra_params
+
+
+@pytest.mark.asyncio
+async def test_generation_log_shows_no_tags_and_keeps_user_text_literal(lab_factory):
+    async with lab_factory() as lab:
+        lab.pane.query_one("#speech-log-group", Collapsible).collapsed = False
+        adapter = lab.adapters["kokoro"]
+        succeed = adapter.synthesize
+
+        async def report_progress(request, progress_sink=None):
+            for info in (
+                TTSProgress("Working", metrics={"audio_duration": 1.5}),
+                TTSProgress("Working", processed=1),
+                TTSProgress("Working", processed=1, total=2),
+            ):
+                await progress_sink(info)
+            return await succeed(request, progress_sink)
+
+        async def fail(request, progress_sink=None):
+            raise TTSOperationError(
+                code="request_invalid",
+                message="No voice is called [draft] or [/old].",
+                retryable=False,
+                operation_id="unknown-voice",
+            )
+
+        adapter.synthesize = report_progress
+        await _generate(lab)
+        adapter.synthesize = fail
+        lab.pane.action_generate_tts()
+        await lab.handler.handle_playground_generate(
+            STTSPlaygroundGenerateEvent(lab.app.requests[-1])
+        )
+        await lab.pilot.pause()
+
+        log = lab.pane.query_one("#tts-generation-log", RichLog)
+        started = [
+            "Generating TTS...",
+            "Speed: 1.0",
+            "Format: wav",
+            "Text length: 19 characters",
+        ]
+        assert [line.text.rstrip() for line in log.lines] == [
+            *started,
+            "Generated 1.5s of audio",
+            "Processed 1 item(s)",
+            "Processed 1/2 item(s)",
+            "Generation complete",
+            "✓ TTS generation complete!",
+            *started,
+            "Generation failed: No voice is called [draft] or [/old].",
+            "✗ TTS generation failed!",
+        ]
