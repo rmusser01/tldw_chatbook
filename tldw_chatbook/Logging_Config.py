@@ -470,10 +470,21 @@ class LogsBufferHandler(logging.Handler):
             app._logs_session_buffer = buf
         self._buffer = buf
         self._sequence = buf.sequence
+        self._record_listeners: list[object] = []
         app._log_buffer = buf.lines
         app._log_records = buf.records
         app._log_records_lock = buf.lock
         app._log_records_seq = buf.sequence
+
+    def add_record_listener(self, listener: object) -> None:
+        """Register a loop-thread callback ``(level, name, message, sequence)``."""
+        if listener not in self._record_listeners:
+            self._record_listeners.append(listener)
+
+    def remove_record_listener(self, listener: object) -> None:
+        """Unregister a previously registered record listener."""
+        if listener in self._record_listeners:
+            self._record_listeners.remove(listener)
 
     def snapshot_report_tail(
         self, limit: int = 500
@@ -516,6 +527,11 @@ class LogsBufferHandler(logging.Handler):
             self.handleError(record)
 
     def _display(self, level: str, name: str, message: str, sequence: int) -> None:
+        for listener in tuple(self._record_listeners):
+            try:
+                listener(level, name, message, sequence)
+            except Exception:
+                pass
         app = self.app
 
         # Preferred live path: the Logs screen's LogsWindow applies the user's

@@ -556,6 +556,54 @@ impl ShellControlSession {
         LogsCommandResponse::from_control_message(&reply)
     }
 
+    /// Send one `health.request` and verify the host returns `health.response` with `status == "ok"`.
+    pub fn send_health_check(&self, timeout: Duration) -> Result<(), ProtocolError> {
+        let req_id = self.next_request_id("health");
+        let deadline_ms = now_epoch_ms().saturating_add(timeout.as_millis() as i64);
+        let msg = ControlMessage::new("health.request", req_id, Some(deadline_ms), json!({}))?;
+        let reply = self.send_request(msg, timeout)?;
+        if reply.message_type != "health.response" {
+            return Err(ProtocolError::new(
+                "out_of_order_reply",
+                format!("expected health.response, got {}", reply.message_type),
+            ));
+        }
+        let status = reply
+            .payload
+            .get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        if status != "ok" {
+            return Err(ProtocolError::new(
+                "invalid_payload_field",
+                format!("unexpected health status '{status}'"),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Send one `shutdown.request` and verify the host acknowledges `shutdown.response`.
+    pub fn send_shutdown(&self, timeout: Duration) -> Result<String, ProtocolError> {
+        let req_id = self.next_request_id("shutdown");
+        let deadline_ms = now_epoch_ms().saturating_add(timeout.as_millis() as i64);
+        let msg = ControlMessage::new("shutdown.request", req_id, Some(deadline_ms), json!({}))?;
+        let reply = self.send_request(msg, timeout)?;
+        if reply.message_type != "shutdown.response" {
+            return Err(ProtocolError::new(
+                "out_of_order_reply",
+                format!("expected shutdown.response, got {}", reply.message_type),
+            ));
+        }
+        let status = reply
+            .payload
+            .get("status")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| {
+                ProtocolError::new("invalid_payload_field", "missing shutdown status")
+            })?;
+        Ok(status.to_string())
+    }
+
     fn next_request_id(&self, prefix: &str) -> String {
         let seq = self.next_request_seq.fetch_add(1, Ordering::Relaxed);
         format!("{prefix}-{seq}")
