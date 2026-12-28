@@ -3,6 +3,8 @@
 import random
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -18,7 +20,7 @@ class LevelUpEffect(BaseEffect):
         self.progress = 0
         self.particles = []
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         self.progress += 1
         if self.progress >= 100:
             self.progress = 0
@@ -43,6 +45,11 @@ class LevelUpEffect(BaseEffect):
         for i, char in enumerate(text):
             grid[y_start][x_start + i] = char
             styles[y_start][x_start + i] = "bold yellow"
+
+        bar_width = min(40, self.width - 12)
+        filled = bar_width * self.progress // 100
+        xp_bar = f"[{'#' * filled}{'-' * (bar_width - filled)}] {self.progress:2d}%"
+        self._add_centered_text(grid, styles, xp_bar, y_start + 2, "green")
 
         for p in self.particles:
             p["x"] += p["vx"]
