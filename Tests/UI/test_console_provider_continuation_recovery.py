@@ -6,6 +6,7 @@ import asyncio
 
 import pytest
 from textual.app import App, ComposeResult
+from textual.widget import Widget
 from textual.widgets import Button, Static
 
 from Tests.Chat.test_console_provider_continuation import _MOONSHOT_RUN_TARGET
@@ -570,6 +571,45 @@ async def test_real_region_hides_live_owner_then_exposes_interruption() -> None:
             assert store.get_message(owner.id).provider_continuation is None
     finally:
         database.close_connection()
+
+
+@pytest.mark.parametrize("leaving", ("removed", "exiting"))
+async def test_the_region_leaving_while_it_mounts_does_not_raise(
+    monkeypatch, leaving
+) -> None:
+    """Quitting, or leaving, while Console still composes must not end in NoMatches.
+
+    Textual creates no children in a widget that is going away but still sends
+    it ``Mount``, after which the region's queued sync looked its callouts up.
+    The departure starts as each widget of the region, in turn, first composes.
+    """
+    real_compose = Widget._compose
+    region: Widget | None = None
+    composed = leave_at = 0
+
+    async def compose_as_the_region_leaves(widget):
+        nonlocal composed
+        if region is not None and (widget is region or widget in region.query("*")):
+            if composed == leave_at:
+                if leaving == "removed":
+                    region.remove()
+                else:
+                    widget.app._exit = True  # What App.exit and TldwCli._shutdown set.
+            composed += 1
+        await real_compose(widget)
+
+    monkeypatch.setattr(Widget, "_compose", compose_as_the_region_leaves)
+    app = App()
+    async with app.run_test(size=(48, 18)) as pilot:
+        while composed >= leave_at:
+            region, composed = next(iter(_RegionApp(_message).compose())), 0
+            await app.screen.mount(region)
+            await pilot.pause()
+            assert app._exception is None, (leave_at, app._exception)
+            app._exit = False  # Let the next round, and the teardown, run as usual.
+            await region.remove()
+            leave_at += 1
+    assert leave_at > 2, "no child of the region composed"
 
 
 async def _served_sync(console, host, pilot) -> None:
