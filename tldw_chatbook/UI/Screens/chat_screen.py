@@ -19382,7 +19382,9 @@ class ChatScreen(BaseAppScreen):
         snapshots = controller._durable_context_snapshots(session_id)
         if snapshots:
             units = complete_durable_units(snapshots)
-            if not units or units[-1].boundary_message_id != snapshots[-1].message_id:
+            # A saved notice can be the newest row; it belongs to no exchange.
+            rows = [row for row in snapshots if row.role != "system"]
+            if not units or units[-1].boundary_message_id != rows[-1].message_id:
                 return "Finish the current exchange before summarizing."
         return ""
 

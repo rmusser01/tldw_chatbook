@@ -84,6 +84,19 @@ def _message(
             ),
             (("u1", "a1"),),
         ),
+        (
+            # TASK-54937: saved notices are in no unit and end none.
+            (
+                ("u1", "user"),
+                ("hook-context", "system"),
+                ("a1", "assistant"),
+                ("blocked-send", "system"),
+                ("u2", "user"),
+                ("a2", "assistant"),
+                ("newest", "system"),
+            ),
+            (("u1", "a1"), ("u2", "a2")),
+        ),
     ],
 )
 def test_complete_durable_units_accept_only_closed_user_led_exchanges(
@@ -100,6 +113,18 @@ def test_complete_durable_units_accept_only_closed_user_led_exchanges(
         tuple(tuple(message.message_id for message in unit.messages) for unit in units)
         == expected_units
     )
+
+
+def test_a_notice_below_a_summary_keeps_its_boundary() -> None:
+    """TASK-54937: a summary made before the notice still ends where it did."""
+
+    roles = {"u1": "user", "a1": "assistant", "notice": "system", "u2": "user"}
+    messages = [_message(key, role) for key, role in roles.items()]
+    messages.append(_message("a2", "assistant"))
+
+    [unit] = compaction.compactable_units_after(messages, boundary_message_id="a1")
+
+    assert unit.boundary_message_id == "a2"
 
 
 @pytest.mark.parametrize(

@@ -595,8 +595,7 @@ def compaction_retry_fence(
 
     user_positions = [i for i, row in enumerate(snapshots) if row.role == "user"]
     pending = bool(user_positions) and (
-        active_request
-        or not _is_complete_durable_unit(snapshots[user_positions[-1] :])
+        active_request or not complete_durable_units(snapshots[user_positions[-1] :])
     )
     split = user_positions[-1] if pending else len(snapshots)
     history = tuple(snapshots[:split])
@@ -796,19 +795,17 @@ def complete_durable_units(
 
     Returns:
         Complete user-led units in path order, stopping at the first incomplete
-        or malformed unit.
+        or malformed unit. No request carries SYSTEM rows, so no unit does.
     """
 
-    rows = tuple(messages)
+    rows = tuple(message for message in messages if message.role != "system")
     first_user = next(
         (index for index, message in enumerate(rows) if message.role == "user"),
         None,
     )
     if first_user is None:
         return ()
-    if any(
-        message.role not in {"system", "assistant"} for message in rows[:first_user]
-    ):
+    if any(message.role != "assistant" for message in rows[:first_user]):
         return ()
 
     units: list[DurableConversationUnit] = []
@@ -1493,7 +1490,7 @@ def _plan_manual_memory(
         or requested_output_cap <= 0
     ):
         return ManualMemoryPlanResult(None, "invalid_manual_memory_request")
-    rows = tuple(messages)
+    rows = tuple(message for message in messages if message.role != "system")
     positions = {message.message_id: index for index, message in enumerate(rows)}
     anchor_index = positions.get(selected_prompt_message_id)
     if anchor_index is None or rows[anchor_index].role != "user":
@@ -1521,9 +1518,9 @@ def _plan_manual_memory(
         if (
             current_leaf_message_id is None
             or not rows
-            or rows[-1].message_id != current_leaf_message_id
+            or messages[-1].message_id != current_leaf_message_id
             or not all_units
-            or all_units[-1].boundary_message_id != current_leaf_message_id
+            or all_units[-1].boundary_message_id != rows[-1].message_id
         ):
             return ManualMemoryPlanResult(None, "incomplete_or_invalid_range_end")
         selected = all_units[unit_index:]
@@ -1556,9 +1553,7 @@ def _plan_manual_memory(
 
     first_user_index = positions[all_units[0].messages[0].message_id]
     leading = tuple(
-        _snapshot_wire_message(message)
-        for message in rows[:first_user_index]
-        if message.role != "system"
+        _snapshot_wire_message(message) for message in rows[:first_user_index]
     )
     semantic_units = tuple(
         _semantic_unit(unit, include_visuals=True) for unit in all_units
