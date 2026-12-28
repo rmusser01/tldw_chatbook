@@ -356,7 +356,7 @@ def one_way_door_call_fingerprint(
     """Return a canonical SHA-256 hex digest binding a stamp to one exact call.
 
     Args:
-        tool_name: Tool name being invoked.
+        tool_name: Tool being invoked: its name, or its server-qualified id for MCP.
         args: Final post-hook tool arguments (or ``None``).
 
     Returns:
@@ -414,8 +414,8 @@ class OneWayDoorStampStore:
 
     Every stamp is keyed by ``(run_id, call_id)`` and stores the coerced verdict
     (``"approve_once"`` or ``"deny"``), canonical SHA-256 fingerprint of
-    ``(tool_name, args)``, and unanswered-provenance flag. ``pop_verified``
-    always pops on lookup and returns a verdict only when ``call_id`` is
+    ``(tool_name, args)`` (MCP passes the server-qualified tool id), and
+    unanswered-provenance flag. ``pop_verified`` always pops on lookup and returns a verdict only when ``call_id`` is
     non-empty and the final call arguments match the recorded fingerprint.
     """
 
