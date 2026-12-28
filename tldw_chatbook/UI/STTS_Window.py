@@ -263,7 +263,11 @@ class AudioBookGenerationWidget(Widget):
     
     .audiobook-container {
         padding: 1;
-        height: 100%;
+        height: 1fr;
+    }
+    
+    #content-preview {
+        height: 12;
     }
     
     .chapter-list {
@@ -1196,6 +1200,7 @@ class AudioBookGenerationWidget(Widget):
         log = self.query_one("#audiobook-generation-log", RichLog)
         log.clear()
         log.write("[bold yellow]Starting audiobook generation...[/bold yellow]")
+        log.scroll_visible()
         log.write(f"Provider: {provider}")
         log.write(f"Format: {audio_format}")
         log.write(f"Content length: {len(self.content_text)} characters")
@@ -1377,11 +1382,15 @@ class AudioBookGenerationWidget(Widget):
 
             shutil.copy2(self.generated_audiobook_path, path)
             self.app.notify(
-                f"AudioBook exported to: {Path(path).name}", severity="information"
+                f"AudioBook exported to: {Path(path).name}",
+                severity="information",
+                markup=False,
             )
         except Exception as e:
             logger.error(f"Failed to export audiobook: {e}")
-            self.app.notify(f"Failed to export audiobook: {e}", severity="error")
+            self.app.notify(
+                f"Failed to export audiobook: {e}", severity="error", markup=False
+            )
 
     def audiobook_generation_complete(
         self, success: bool, path: Optional[Path] = None

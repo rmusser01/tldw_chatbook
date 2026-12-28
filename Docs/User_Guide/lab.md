@@ -609,3 +609,19 @@ the mixer, and the old entries are kept in it unchanged. A voice stored as
 and the AudioBook voice list show it as that mix. One exception: a
 Settings ▸ Speech & TTS default voice stored as `blend:<name>` shows there as
 "blend:<name> (custom)", and still speaks with the converted mix.
+
+## Speech: audiobooks
+
+In Lab ▸ **Speech**, choose **AudioBook/Podcast** in the rail.
+
+- **Bring in text.** Open **Import Content**, choose a text file, notes, a
+  conversation or **Paste Text**, and press the **Import Content** button. The
+  text goes to **Content Preview**, where you can edit it. Chapters are detected
+  again shortly after you stop typing.
+- **Check the chapters.** **Chapter Editor** lists each chapter with its length.
+  Highlight one and press Enter to read its text and change its title. **Split**
+  cuts it at the cursor's line in the chapter text, and **Merge** joins it with
+  the next one.
+- **Generate.** **Generate AudioBook** and **Export AudioBook** stay at the top.
+  Generating scrolls down to **Generation Progress**, which also says why a book
+  failed.
