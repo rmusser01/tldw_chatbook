@@ -55,7 +55,9 @@ class SplashFrame(Content):
         rows = self.plain.split("\n")
         frame_width = len(rows[0])
         if (
-            any(len(row) != frame_width or cell_len(row) != frame_width for row in rows)
+            any(len(row) != frame_width for row in rows)
+            # Per character: in a row total, a wide one hides a tab or a joiner.
+            or any(cell_len(char) != 1 for char in {*self.plain} - {"\n"})
             or not 0 < frame_width <= width
             or (frame_width < width and options.rules.get("text_align") != "center")
             or options.rules.get("line_pad")

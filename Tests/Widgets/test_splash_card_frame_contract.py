@@ -173,22 +173,37 @@ def test_shared_style_frame_paints_the_same_cells_as_content(width, height):
     assert _cells(frame, width, height) == _cells(plain, width, height)
 
 
-@pytest.mark.parametrize(
-    "rows", [["\ta", "\tb"], ["～", "ab", "x"], ["", ""], ["👨\u200d👨"]]
-)
+@pytest.mark.parametrize("rows", [["\ta", "\tb"], ["～", "ab"], ["abc", "a"], ["", ""]])
 def test_frame_the_fast_path_cannot_measure_is_laid_out_by_content(rows):
     frame = SplashFrame("\n".join(rows))
     assert _cells(frame, 20, 5) == _cells(Content(frame.plain), 20, 5)
 
 
-def test_control_code_in_a_cell_does_not_move_the_styles():
-    """Content drops the code, so a span measured with it ended past the text."""
-    frame = BaseEffect(None)._grid_to_string(
-        [["\x08", "b"], ["a", "\x07"]], [["bold", None], [None, "red"]]
+@pytest.mark.parametrize(
+    ("row", "styles"),
+    [
+        (["\t", "～"], [None, None]),
+        (["👨", "\u200d", "👨", "～"], ["red", "red", "blue", "blue"]),
+    ],
+    ids=["tab", "joined_emoji"],
+)
+def test_wide_and_zero_width_characters_do_not_cancel_out(row, styles):
+    """Each row measures one cell per character in total, but not one by one."""
+    frame = BaseEffect(None)._grid_to_string([row], [styles])
+    assert _cells(frame, 20, 1) == _cells(
+        Content(frame.plain, spans=frame.spans), 20, 1
     )
-    assert frame.plain == "b\na"
-    assert all(span.end <= len(frame.plain) for span in frame.spans)
-    assert [[cell[0] for cell in row] for row in _cells(frame, 1, 2)] == [["b"], ["a"]]
+
+
+def test_control_code_in_a_cell_does_not_move_the_styles():
+    """Content drops the code, so a span measured with it styled the next cell."""
+    frame = BaseEffect(None)._grid_to_string(
+        [["\x08", "b", "c"], ["a", "d", "\x07"]], [[None, "red", None], [None] * 3]
+    )
+    assert frame.plain == "bc\nad"
+    assert [(span.start, span.end, span.style) for span in frame.spans] == [
+        (0, 1, "red")
+    ]
 
 
 def test_frames_that_differ_only_in_style_are_not_equal():
