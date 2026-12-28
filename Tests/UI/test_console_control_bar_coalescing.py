@@ -25,6 +25,8 @@ window past the pause heuristic before suspecting the coalescer itself.
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
@@ -97,7 +99,7 @@ async def test_requested_sync_still_executes(sync_spy):
     )
 
 
-async def test_a_request_made_under_another_screen_outlives_that_screen():
+async def test_a_request_made_under_another_screen_outlives_that_screen(sync_spy):
     """TASK-54387: a run asked for while Settings covers the Console is the
     Console's own. ``call_after_refresh`` queued it on the covering screen; one
     that closed before its next idle took the run along, the request stayed
@@ -114,16 +116,28 @@ async def test_a_request_made_under_another_screen_outlives_that_screen():
     async with app.run_test(size=(235, 52)) as pilot:
         screen = ChatScreen(app)
         await app.push_screen(screen)
+
+        async def ran_since(count: int) -> bool:
+            for _ in range(250):
+                await pilot.pause(0.02)
+                if len(sync_spy) > count and not (
+                    screen._console_control_bar_sync_scheduled
+                ):
+                    return True
+            return False
+
         for _ in range(8):
             await pilot.pause()
+        assert await ran_since(0), "the mount's own run never finished"
 
         await app.push_screen(ClosesBeforeItsNextIdle())
+        settled = len(sync_spy)
         screen._request_console_control_bar_sync()
-        await pilot.pause()
+        assert screen._console_control_bar_sync_scheduled
+        # The Console has handled the request before the covering screen closes.
+        handled = asyncio.Event()
+        screen.call_later(handled.set)
+        await asyncio.wait_for(handled.wait(), 10)
         await app.pop_screen()
 
-        for _ in range(100):
-            if not screen._console_control_bar_sync_scheduled:
-                break
-            await pilot.pause(0.02)
-        assert not screen._console_control_bar_sync_scheduled
+        assert await ran_since(settled), "the run was lost with the covering screen"

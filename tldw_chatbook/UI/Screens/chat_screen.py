@@ -7161,7 +7161,7 @@ class ChatScreen(BaseAppScreen):
             | None
         ) = None
         # PR2b Task 5: coalescing flag for `_request_console_agent_fleet_
-        # sync` -- mirrors `_console_control_bar_sync_scheduled` exactly
+        # sync` -- follows `_console_control_bar_sync_scheduled`
         # (see that flag's own call site, `_request_console_control_bar_
         # sync`, for the precedent this follows).
         self._console_agent_fleet_sync_scheduled = False
@@ -8582,7 +8582,7 @@ class ChatScreen(BaseAppScreen):
     def _request_console_agent_fleet_sync(self) -> None:
         """Coalesce Agent-fleet-section syncs into one trailing run (task-5).
 
-        Mirrors ``_request_console_control_bar_sync`` exactly -- a
+        Follows ``_request_console_control_bar_sync``, but still with a
         scheduled-flag + ``call_after_refresh`` trailing run, not a timer.
         That precedent's own docstring records the measurement that
         motivated the shape (one screen push ran a ~47ms sync 14 times --
