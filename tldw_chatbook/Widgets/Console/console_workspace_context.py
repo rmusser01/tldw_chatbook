@@ -1285,8 +1285,11 @@ class ConsoleWorkspaceContextTray(
 
             # The screen owns the awaiting rename worker. A rail recompose
             # may retire this tray's message pump before refresh; enqueue on
-            # the surviving screen, then refuse a detached tray below.
-            if not screen.call_after_refresh(complete_refresh):
+            # the surviving screen, then refuse a detached tray below. Not
+            # `call_after_refresh`: that queues on the screen on top, and if
+            # it closes first this never ends, nor does any later rename
+            # (TASK-54610).
+            if not screen.call_later(screen._invoke_later, complete_refresh, screen):
                 return False
             await refreshed
             if self.has_current_publication():
