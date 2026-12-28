@@ -44,4 +44,6 @@ test symptom with a per-test loop drain in
 
 <!-- SECTION:NOTES:BEGIN -->
 **2026-09-27.** The TextArea detach race behind TASK-32049 is fixed at class level by `tldw_chatbook/Widgets/detach_safe_text_area.py::DetachSafeTextArea` (#2866) for the five MCP-module TextAreas. A per-call-site `app.batch_update()` patch (as TASK-32114 applied to the MCP Test Tool panel) does not close the class of bug for every other TextArea. `NoteEditorTextArea` subclassing `DetachSafeTextArea` is likely the fix for this task's Library Notes canvas instance. Status unchanged.
+
+**2026-12-28.** TASK-33162 closes this crash for every widget of the app: `_install_removed_widget_style_guard` (`tldw_chatbook/__init__.py`) gives a removed widget empty component styles, so a paint before the next layout comes out blank. `Tests/Widgets/test_detach_safe_text_area.py` reproduces the `KeyError` on stock Textual. Status unchanged.
 <!-- SECTION:NOTES:END -->
