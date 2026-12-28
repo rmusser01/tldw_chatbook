@@ -1,7 +1,7 @@
 ---
 id: TASK-51217
 title: Keep the user on the chat they switch to during a character activation
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-26 17:30'
@@ -54,5 +54,7 @@ Where to look: `activate_character_conversation_after_commit` in `tldw_chatbook/
 **Known limits.** A user who closes the tab they started from, and only then picks another chat, is still taken to the character chat. If a window is open over the Console when an activation from Roleplay is superseded, the Console is not swapped in for Roleplay: it stays on top of it, as before. In the Ctrl+K switcher a superseded open shows as failed with Retry: chats cannot be switched under that window.
 
 **Tests.** The new app tests run with eager tasks, as the real app does and `run_test` does not: a repaint that made a blank chat before the restore was invisible without it. Real tab presses in eight entry and phase combinations; the seven without a failing recheck all failed before the change; failing loads through the real openers; the first Console of an app run, opened from Roleplay in the real app; a trace showed that such a Console makes its blank chat before the activation starts, so the rule for one that appears later is a safeguard with a unit test. `test_character_navigation_screen_reuse.py` could not start on `dev` (it moved the profile after the settings were loaded: `raw_source_selection_changed`); all its tests now use `private_profile_test`.
+
+**Checked.** Five tests in `test_console_roleplay_resume_navigation.py` fail with and without this change (TASK-33001.12).
 
 **Files.** `Chat/console_conversation_activation.py`, `UI/Console_Modules/workspace.py` (size row 9202 -> 9225, fix over a ratchet), `UI/Console_Modules/session.py` (7069 -> 7073, same), `UI/Console_Modules/wiring.py`, `UI/Console_Modules/workspace_activation.py`, `app_destinations.py`, `personas_conversations_controller.py`, `console_session_switcher_modal.py`, `Docs/Architecture/console.md`, `Docs/User_Guide/console/sessions-tabs-workspaces.md`.
