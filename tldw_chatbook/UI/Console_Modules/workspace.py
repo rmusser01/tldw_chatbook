@@ -777,7 +777,6 @@ class ConsoleWorkspaceController:
         set_conversation_row_loading: Callable[[str, bool], None] | None = None,
         mark_conversation_row_broken: Callable[[str], None] | None = None,
         rail_body_height_accessor: Callable[[], int | None] | None = None,
-        notify_character_navigation: Callable[..., None] | None = None,
         resolve_resumed_character_name: Callable[[int], Any] | None = None,
         resolve_resumed_persona_name: Callable[[str, str], Any] | None = None,
         begin_manual_read_visit: Callable[..., Any] | None = None,
@@ -851,9 +850,6 @@ class ConsoleWorkspaceController:
                 terminal lines (or ``None`` before layout) so the browser's
                 per-section/group visible-row cap can adapt to fill the
                 available space.
-            notify_character_navigation: Report a character-conversation
-                activation result to the user; defaults to the app-level
-                ``notify`` when not supplied.
             resolve_resumed_character_name: Optionally resolve a resumed
                 character's display name from its live card (bare-controller/
                 test construction keeps the persisted snapshot label).
@@ -866,7 +862,6 @@ class ConsoleWorkspaceController:
         self._screen = screen
         self._begin_manual_read_visit = begin_manual_read_visit
         self._complete_manual_read_visit = complete_manual_read_visit
-        self._notify_character_navigation = notify_character_navigation
         self.app_instance = app_instance
         self._conversation_rename_lock = asyncio.Lock()
         self._sync_session_titles_fn = sync_session_titles
@@ -6542,8 +6537,7 @@ class ConsoleWorkspaceController:
         ):
             return True
         self._screen._failed_character_conversation_target = target
-        notify = self._notify_character_navigation or self.app_instance.notify
-        notify(
+        self.app_instance.notify(
             {
                 ConsoleActivationResultKind.NOT_FOUND: "Conversation is no longer available.",
                 ConsoleActivationResultKind.DATA_PROFILE_CHANGED: "The active Data Profile changed. Return to Roleplay and try again.",
@@ -6889,7 +6883,11 @@ class ConsoleWorkspaceController:
         target = str(conversation_id or "").strip()
         if not target:
             return None
-        from .workspace_activation import refresh_resumed_session, undo_failed_open
+        from .workspace_activation import (
+            refresh_resumed_session,
+            remove_restored_row,
+            undo_failed_open,
+        )
 
         # Every resume caller (rail, Library and switcher) shares this window,
         # including awaits before the conversation tree itself is loaded.
@@ -6996,11 +6994,8 @@ class ConsoleWorkspaceController:
 
                 await prepare_conversation_tokens(self._screen, store, session.id)
                 if resume_if is not None and not resume_if():
-                    store.rollback_restored_session(
-                        session.id,
-                        expected_session=session,
-                        prior_active_session_id=prior_active_session_id,
-                        cleanup_owner=cleanup_owner,
+                    remove_restored_row(
+                        self, store, session, cleanup_owner, prior_active_session_id
                     )
                     return None
                 store.switch_session(session.id)

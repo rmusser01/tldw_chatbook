@@ -1268,6 +1268,7 @@ async def test_character_open_cancelled_after_joining_releases_its_custody():
         await asyncio.Event().wait()
 
     controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
+    controller._screen = SimpleNamespace(_console_sync_in_progress=True)
     controller._chat_store_accessor = lambda: store
     controller.open_console_workspace_conversation = open_joined
     opening = asyncio.create_task(

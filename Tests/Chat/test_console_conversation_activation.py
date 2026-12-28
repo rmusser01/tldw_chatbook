@@ -782,6 +782,7 @@ async def test_cancelled_transcript_publication_removes_only_owned_cold_runtime(
     controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
     controller._screen = SimpleNamespace(
         _sync_native_console_transcript=suspend_transcript,
+        _console_sync_in_progress=True,
     )
     controller._chat_store_accessor = lambda: store
 
@@ -1052,8 +1053,16 @@ async def test_committed_workspace_revalidates_after_hydration_and_rolls_back_ow
         "closed_start",
     ],
 )
-async def test_only_a_user_switch_outranks_an_activation_in_progress(ending) -> None:
+async def test_only_a_user_switch_outranks_an_activation_in_progress(
+    monkeypatch, ending
+) -> None:
     """TASK-51217: what each way out of an activation does to the chat in front."""
+    from tldw_chatbook.UI.Console_Modules import workspace_activation
+
+    repaints = []
+    monkeypatch.setattr(
+        workspace_activation, "request_console_repaint", repaints.append
+    )
 
     store = ConsoleChatStore()
     prior = store.create_session(title="Prior")
@@ -1149,6 +1158,8 @@ async def test_only_a_user_switch_outranks_an_activation_in_progress(ending) -> 
         assert store._saved_operation("conversation-X").published
     elif ending not in ("failed", "cancelled"):  # Raised before giving a handle.
         assert kept == []
+        # A removed chat takes its tab along; the user closed one of them.
+        assert bool(repaints) is (ending != "closed_tab")
 
 
 @pytest.mark.asyncio
@@ -1167,8 +1178,22 @@ async def test_a_chat_the_starting_console_made_for_itself_is_not_a_user_switch(
     assert not user_left_character_activation(controller, TARGET, start)
 
     start = character_activation_start(controller)
-    store.create_session(title="Picked")
+    picked = store.create_session(title="Picked")
     assert user_left_character_activation(controller, TARGET, start)
+    # Another saved chat then fails to open and goes back to the picked one.
+    store.switch_session(picked.id)
+    store.failed_open_left = ("gone", store.active_session_epoch())
+    assert user_left_character_activation(controller, TARGET, start)
+    # Closing the chat they came from does not undo their choice.
+    store.close_session(start[0])
+    assert user_left_character_activation(controller, TARGET, start)
+
+    # A failed open that puts the starting chat back is not a move.
+    start = character_activation_start(controller)
+    other = store.create_session(title="Other")
+    store.switch_session(picked.id)
+    store.failed_open_left = (other.id, store.active_session_epoch())
+    assert not user_left_character_activation(controller, TARGET, start)
 
 
 @pytest.mark.asyncio

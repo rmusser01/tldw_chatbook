@@ -932,9 +932,9 @@ def _hold_activation(monkeypatch, workspace, phase):
     [
         (entry, phase)
         for entry in ("roleplay", "console")
-        for phase in ("loading", "opened", "repainting", "rechecking")
+        for phase in ("loading", "opened", "repainting", "rechecking", "recheck_fails")
         # Opening from the Console itself has no recheck after the open.
-        if (entry, phase) != ("console", "rechecking")
+        if entry == "roleplay" or not phase.startswith("recheck")
     ],
 )
 async def test_switching_chats_during_a_character_activation_keeps_the_users_chat(
@@ -958,11 +958,19 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
         tab = f"#console-session-tab-{elsewhere.id}"
         await _until(lambda: chat.query(tab))
         notices = []
-        monkeypatch.setattr(
-            workspace, "_notify_character_navigation", lambda *a, **k: notices.append(a)
-        )
         monkeypatch.setattr(owner, "notify", lambda *a, **k: notices.append(a))
         entered, release = _hold_activation(monkeypatch, workspace, phase)
+        if phase == "recheck_fails":
+            recheck = workspace._revalidate_character_conversation_target
+
+            async def fail_recheck(target):
+                await recheck(target)
+                if entered.is_set():
+                    return ConsoleActivationResultKind.NOT_FOUND
+
+            monkeypatch.setattr(
+                workspace, "_revalidate_character_conversation_target", fail_recheck
+            )
         promoted = []
 
         async def promote():
@@ -980,6 +988,11 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
             await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
             chat.query_one(tab, Button).press()
             await _until(lambda: store.active_session_id == elsewhere.id)
+            # The strip shows the character chat too, even before it has loaded.
+            (opening,) = [
+                s for s in store.sessions() if s.persisted_conversation_id == "exact"
+            ]
+            await _until(lambda: chat.query(f"#console-session-tab-{opening.id}"))
         finally:
             release.set()
         result = await asyncio.wait_for(activation, WAIT_SECONDS)
@@ -988,7 +1001,7 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
         assert store.active_session_id == elsewhere.id
         assert chat._session._console_visible_draft_session_id == elsewhere.id
         assert registry.get_active_workspace().workspace_id == "ws-elsewhere"
-        assert notices == []
+        assert len(notices) == (phase == "recheck_fails")
         if entry == "roleplay":
             assert result.kind is ConsoleActivationResultKind.SUPERSEDED
             # The Console the user is working in replaces Roleplay, once.
@@ -996,7 +1009,14 @@ async def test_switching_chats_during_a_character_activation_keeps_the_users_cha
         else:
             assert result is True
         exact = [s for s in store.sessions() if s.persisted_conversation_id == "exact"]
-        assert len(exact) == (0 if phase == "loading" else 1)
+        assert exact == ([] if phase in ("loading", "recheck_fails") else [opening])
+        if not exact:
+            # Its tab goes too. Until then, pressing it must not end the screen.
+            await chat._session._handle_console_session_tab_press(
+                Button.Pressed(Button(id=f"console-session-tab-{opening.id}"))
+            )
+            await _until(lambda: not chat.query(f"#console-session-tab-{opening.id}"))
+            assert store.active_session_id == elsewhere.id
         assert prior in {session.id for session in store.sessions()}
         # Nothing provisional is left behind: the same chat still opens.
         assert await workspace.open_console_workspace_conversation("exact")
@@ -1098,3 +1118,29 @@ async def test_closing_the_starting_tab_during_a_load_still_opens_the_chat(
 
         assert result.kind is ConsoleActivationResultKind.OPENED
         assert workspace._character_conversation_target_visible(request)
+
+
+@pytest.mark.asyncio
+async def test_a_failed_open_from_the_console_says_so_and_goes_back(
+    activation_library, monkeypatch
+):
+    """The user did not move, so the open really failed: they are told."""
+    owner, _, db = activation_library
+    _seed(owner, db)
+    host = ConsoleHarness(owner)
+    async with host.run_test(size=(120, 50)):
+        chat = host.screen
+        await _until(lambda: chat.query("#console-native-composer"))
+        workspace, store = chat._workspace, chat._ensure_console_chat_store()
+        prior = store.active_session_id
+        monkeypatch.setattr(
+            workspace, "_character_conversation_target_visible", lambda _request: False
+        )
+        notices = []
+        monkeypatch.setattr(owner, "notify", lambda *a, **k: notices.append(a[0]))
+
+        assert not await workspace.open_character_navigation_target(_exact_request(db))
+
+        assert notices == ["The conversation could not be opened."]
+        assert store.active_session_id == prior
+        assert "exact" not in {s.persisted_conversation_id for s in store.sessions()}

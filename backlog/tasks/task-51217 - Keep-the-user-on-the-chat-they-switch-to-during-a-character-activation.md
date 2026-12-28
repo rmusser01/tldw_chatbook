@@ -43,12 +43,16 @@ Where to look: `activate_character_conversation_after_commit` in `tldw_chatbook/
 
 **Fix.**
 - New result `SUPERSEDED`: the user went to another chat. No failure notice, their chat and workspace stay, the Console stays, and a character chat that had opened stays as an ordinary tab.
-- `user_left_character_activation` (`workspace_activation.py`) decides it: the activation epoch moved, no failed open moved it, another chat is in front, and the chat the user started from still exists. The last rule keeps two automatic moves from counting: the blank chat a Console makes when it mounts for the first time, and the neighbour that closing a tab uncovers.
+- `user_left_character_activation` (`workspace_activation.py`) decides it: the activation epoch moved, no failed open moved it, another chat is in front, and the chat the user started from still existed at the last switch. The last rule keeps two automatic moves from counting: the blank chat a Console makes when it mounts for the first time, and the neighbour that closing a tab uncovers.
 - `undo_failed_open`: an open that fails goes back only if the chat in front is the one it started from or put there. This covers ordinary saved chats as well.
 - If the open really failed after the user moved, the failure is still reported, the chat is removed, and the user stays where they are.
 
-**Known limits.** A user who goes to chat B and then closes the chat they started from is still taken to the character chat. In the Ctrl+K switcher a superseded open shows as failed with Retry: chats cannot be switched under that window.
+- A chat that is removed takes its tab off the strip at once (`remove_restored_row`), and pressing a tab whose chat is gone does nothing. Before, that press raised `KeyError` and ended the Console screen.
 
-**Tests.** Real tab presses in seven entry and phase combinations, all failing before the change; failing loads through the real openers; the first Console of an app run, opened from Roleplay in the real app. `test_character_navigation_screen_reuse.py` could not start on `dev` (it moved the profile after the settings were loaded: `raw_source_selection_changed`); all its tests now use `private_profile_test`.
+- A failed open from the Console now shows its notice. The wire to `ChatScreen._notify`, which does not exist, raised `AttributeError` instead; it is gone and the app's own `notify` is used.
 
-**Files.** `Chat/console_conversation_activation.py`, `UI/Console_Modules/workspace.py` (size row 9202 -> 9225, fix over a ratchet), `UI/Console_Modules/workspace_activation.py`, `app_destinations.py`, `personas_conversations_controller.py`, `console_session_switcher_modal.py`, `Docs/Architecture/console.md`, `Docs/User_Guide/console/sessions-tabs-workspaces.md`.
+**Known limits.** If a window is open over the Console when an activation from Roleplay is superseded, the Console is not swapped in for Roleplay: it stays on top of it, as before. In the Ctrl+K switcher a superseded open shows as failed with Retry: chats cannot be switched under that window.
+
+**Tests.** Real tab presses in eight entry and phase combinations; the seven without a failing recheck all failed before the change; failing loads through the real openers; the first Console of an app run, opened from Roleplay in the real app, with its blank chat held back until the load runs (left alone, it was made before the activation in the run traced). `test_character_navigation_screen_reuse.py` could not start on `dev` (it moved the profile after the settings were loaded: `raw_source_selection_changed`); all its tests now use `private_profile_test`.
+
+**Files.** `Chat/console_conversation_activation.py`, `UI/Console_Modules/workspace.py` (size row 9202 -> 9220, fix over a ratchet), `UI/Console_Modules/session.py` (7069 -> 7073, same), `UI/Console_Modules/wiring.py`, `UI/Console_Modules/workspace_activation.py`, `app_destinations.py`, `personas_conversations_controller.py`, `console_session_switcher_modal.py`, `Docs/Architecture/console.md`, `Docs/User_Guide/console/sessions-tabs-workspaces.md`.

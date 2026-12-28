@@ -476,7 +476,10 @@ async def test_reused_library_accepts_character_repair_and_returns_to_roleplay(r
         apply.press()
         for _ in range(100):
             await pilot.pause(0.05)
-            if type(app.screen).__name__ == "PersonasScreen":
+            # Leaving the app while Roleplay still mounts would fail its mount.
+            if type(app.screen).__name__ == "PersonasScreen" and app.screen.query(
+                "#personas-library-pane"
+            ):
                 break
         assert type(app.screen).__name__ == "PersonasScreen"
         assert library._navigation_controller.pending_repair_context is None
@@ -496,6 +499,7 @@ async def test_first_console_of_the_run_opens_the_character_chat(request, monkey
     from Tests.UI.test_console_native_chat_flow import _configure_native_ready_console
     from tldw_chatbook.app import TldwCli
     from tldw_chatbook.UI.Console_Modules import workspace
+    from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 
     app = TldwCli()
     _configure_native_ready_console(app)
@@ -530,17 +534,30 @@ async def test_first_console_of_the_run_opens_the_character_chat(request, monkey
         assert type(app.screen).__name__ == "PersonasScreen"
         assert app.console_runtime.view is None
         load = workspace.load_console_conversation_tree
+        sync = ChatScreen._sync_native_console_chat_ui
+        loading = asyncio.Event()
         blank = []
 
+        async def sync_once_the_load_runs(screen, **kwargs):
+            # The first pass makes the blank chat. It runs beside the activation,
+            # so hold it to get the order in which the chat appears mid-load.
+            await asyncio.wait_for(loading.wait(), 30)
+            return await sync(screen, **kwargs)
+
         async def load_after_the_blank_chat(*args):
-            # Hold the load until the new Console has made its own first chat.
-            for _ in range(200):
-                store = app.console_runtime.chat_store
-                if store is not None and store.active_session_id is not None:
+            store = app.console_runtime.chat_store
+            assert store.active_session_id is None
+            loading.set()
+            for _ in range(600):
+                if store.active_session_id is not None:
                     blank.append(store.active_session_id)
                     break
                 await asyncio.sleep(0.05)
             return await load(*args)
+
+        monkeypatch.setattr(
+            ChatScreen, "_sync_native_console_chat_ui", sync_once_the_load_runs
+        )
 
         monkeypatch.setattr(
             workspace, "load_console_conversation_tree", load_after_the_blank_chat

@@ -3594,6 +3594,10 @@ class ConsoleSessionController:
         if controller.store.active_session_id == session_id:
             self._open_console_session_rename_modal(session_id)
             return
+        if not self._native_switcher_destination_exists(session_id):
+            # TASK-51217: a tab can outlive its chat until the next repaint.
+            request_console_repaint(self._screen)
+            return
         await self._activate_native_console_session(
             session_id, click_record=session_tab_click_record(pressed)
         )
