@@ -1015,6 +1015,14 @@ CLASSIFIED_SITES: dict[tuple[str, str, str], str] = {
     (
         "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
         "ChatApprovalCard._update_mounted_single_row",
+        "warning_widgets[0]",
+    ): (
+        "NOT-PER-TICK: behind set_batch's unchanged-round guard, as header "
+        "above."
+    ),
+    (
+        "tldw_chatbook/Widgets/Chat_Widgets/chat_approval_card.py",
+        "ChatApprovalCard._update_mounted_single_row",
         "context_widgets[0]",
     ): (
         "NOT-PER-TICK: behind set_batch's unchanged-round guard, as header "
