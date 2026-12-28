@@ -49,3 +49,7 @@ If you see errors about missing models:
 If you see import errors:
 - Make sure you've installed the required dependencies for your chosen backend
 - Try running `pip install -e ".[local_tts]"` to install all TTS dependencies
+
+If Speech Lab says "Kokoro could not encode the audio as MP3" (or another format), or the Console says "Audio encoding failed":
+- `kokoro-onnx` alone does not bring an encoder. Run `pip install -e ".[local_tts]"`, which includes `pydub`, install FFmpeg and restart the app
+- Or choose WAV, which needs neither

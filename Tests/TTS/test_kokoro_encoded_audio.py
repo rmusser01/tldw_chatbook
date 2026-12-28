@@ -9,6 +9,7 @@ import numpy as np
 import pytest
 
 from tldw_chatbook.TTS import audio_service
+from tldw_chatbook.TTS.adapter_types import TTSOperationError
 from tldw_chatbook.TTS.audio_schemas import OpenAISpeechRequest
 from tldw_chatbook.TTS.backends.kokoro import KokoroTTSBackend
 from tldw_chatbook.TTS.kokoro_voice_mix import KOKORO_MIX_VOICES
@@ -95,8 +96,11 @@ async def test_failed_encoding_does_not_emit_a_partial_audio_file(generated_audi
         voice="af_heart",
         response_format="mp3",
     )
-    chunks = [chunk async for chunk in backend.generate_speech_stream(request)]
-    assert not any(chunks)
+    chunks = []
+    with pytest.raises(TTSOperationError, match="MP3.*choose WAV"):
+        async for chunk in backend.generate_speech_stream(request):
+            chunks.append(chunk)
+    assert chunks == []
 
 
 @pytest.mark.asyncio

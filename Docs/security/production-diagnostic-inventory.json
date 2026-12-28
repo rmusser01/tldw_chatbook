@@ -3067,8 +3067,8 @@
       "reason": "remaining Chatbook production diagnostic owner"
     },
     {
-      "call_count": 50,
-      "diagnostic_digest": "d94c1e60c6336217d182",
+      "call_count": 49,
+      "diagnostic_digest": "6059ab35ae2c6bd8d250",
       "owner": "TASK-494",
       "path": "tldw_chatbook/TTS/backends/kokoro.py",
       "reason": "remaining Chatbook production diagnostic owner"

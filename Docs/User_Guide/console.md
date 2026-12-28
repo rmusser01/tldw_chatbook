@@ -615,7 +615,10 @@ the end of the speech.
 
 Kokoro WAV, MP3 and other encoded files are limited to five minutes per request.
 For longer speech, shorten the text or choose PCM; an oversized encoded request
-fails without playing a truncated file.
+fails without playing a truncated file. For every format except WAV and PCM, also
+install `pydub` (part of `tldw_chatbook[local_tts]`) and FFmpeg. If Kokoro cannot
+encode the chosen format, the Console and Speech Lab say so and keep no empty clip:
+install both and restart, or choose WAV.
 
 ### Rails and handles
 

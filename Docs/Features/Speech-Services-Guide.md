@@ -55,6 +55,9 @@ The TTS Playground allows you to experiment with different voices and settings:
 WAV, MP3, AAC, FLAC, and Opus output is delivered as one complete audio file,
 including replies generated in several chunks. AAC uses an ADTS container.
 Encoded conversions require the optional audio conversion dependencies and FFmpeg.
+If a conversion is not possible, generation fails with a message and keeps no empty
+clip. Choose WAV, or install `pydub` (part of the `audio` and `local_tts` extras)
+and FFmpeg and restart.
 If a generated clip exceeds a backend's buffering limit, shorten the text.
 
 Raw PCM output is signed 16-bit little-endian audio. Kokoro, Chatterbox, Higgs,
