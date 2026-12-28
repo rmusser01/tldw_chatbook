@@ -5,6 +5,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -82,7 +84,7 @@ class ZenGardenEffect(BaseEffect):
 
         return " "
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         """Update the zen garden animation."""
         elapsed = time.time() - self.start_time
 
@@ -204,31 +206,31 @@ class ZenGardenEffect(BaseEffect):
                 else:
                     grid[y][bamboo_x] = "║"
 
-        # Convert grid to string with styling
-        lines = []
+        # Style each cell by what it shows
+        styles = []
         for y, row in enumerate(grid):
-            line = ""
-            for x, char in enumerate(row):
+            row_styles = []
+            for char in row:
                 if y == 2 and char != " ":  # Title
-                    line += f"[bold white]{char}[/bold white]"
+                    row_styles.append("bold white")
                 elif y == 4 and char != " ":  # Subtitle
-                    line += f"[dim cyan]{char}[/dim cyan]"
+                    row_styles.append("dim cyan")
                 elif char in "◯○●◉":  # Stones
-                    line += f"[white]{char}[/white]"
+                    row_styles.append("white")
                 elif char == "░":  # Shadows
-                    line += f"[dim black]{char}[/dim black]"
+                    row_styles.append("dim black")
                 elif char in "～∽─╱╲":  # Sand patterns
-                    line += f"[dim yellow]{char}[/dim yellow]"
+                    row_styles.append("dim yellow")
                 elif char == "·":  # Unraked sand
-                    line += f"[dim white]{char}[/dim white]"
+                    row_styles.append("dim white")
                 elif char in "≈~":  # Water
-                    line += f"[blue]{char}[/blue]"
+                    row_styles.append("blue")
                 elif char in "✿❀✾":  # Petals
-                    line += f"[light_pink]{char}[/light_pink]"
+                    row_styles.append("light_pink")
                 elif char in "║╫":  # Bamboo
-                    line += f"[green]{char}[/green]"
+                    row_styles.append("green")
                 else:
-                    line += char
-            lines.append(line)
+                    row_styles.append(None)
+            styles.append(row_styles)
 
-        return "\n".join(lines)
+        return self._grid_to_string(grid, styles)

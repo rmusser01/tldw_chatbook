@@ -4,6 +4,8 @@ import random
 import time
 from typing import Optional, Any
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -53,7 +55,7 @@ class AntColonyEffect(BaseEffect):
         self.message = "TLDW"
         self.message_progress = 0.0
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         """Update the ant colony animation."""
         elapsed = time.time() - self.start_time
 
@@ -194,31 +196,31 @@ class AntColonyEffect(BaseEffect):
                                 if char == "█":
                                     grid[y][x] = "▓"
 
-        # Convert grid to string with styling
-        lines = []
+        # Style each cell by what it shows
+        styles = []
         for y, row in enumerate(grid):
-            line = ""
-            for x, char in enumerate(row):
+            row_styles = []
+            for char in row:
                 if y == 2 and char != " ":  # Title
-                    line += f"[bold white]{char}[/bold white]"
+                    row_styles.append("bold white")
                 elif y == 4 and char != " ":  # Subtitle
-                    line += f"[dim cyan]{char}[/dim cyan]"
+                    row_styles.append("dim cyan")
                 elif char == "♛":  # Queen
-                    line += f"[bold yellow]{char}[/bold yellow]"
+                    row_styles.append("bold yellow")
                 elif char == "○":  # Chamber walls
-                    line += f"[yellow]{char}[/yellow]"
+                    row_styles.append("yellow")
                 elif char == "●":  # Food
-                    line += f"[green]{char}[/green]"
+                    row_styles.append("green")
                 elif char in "∴:⁚":  # Ants
-                    line += f"[red]{char}[/red]"
+                    row_styles.append("red")
                 elif char == "▪":  # Strong pheromone
-                    line += f"[bright_magenta]{char}[/bright_magenta]"
+                    row_styles.append("bright_magenta")
                 elif char == "·":  # Tunnel/weak pheromone
-                    line += f"[dim white]{char}[/dim white]"
+                    row_styles.append("dim white")
                 elif char == "▓":  # Message blocks
-                    line += f"[bold cyan]{char}[/bold cyan]"
+                    row_styles.append("bold cyan")
                 else:
-                    line += char
-            lines.append(line)
+                    row_styles.append(None)
+            styles.append(row_styles)
 
-        return "\n".join(lines)
+        return self._grid_to_string(grid, styles)

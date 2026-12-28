@@ -4,6 +4,8 @@ import random
 import time
 from typing import Optional, Any, List
 
+from textual.content import Content
+
 from ..base_effect import BaseEffect, register_effect
 
 
@@ -80,16 +82,15 @@ class SoundBarsEffect(BaseEffect):
             elif self.bar_heights[i] > self.bar_targets[i]:
                 self.bar_heights[i] = max(self.bar_targets[i], self.bar_heights[i] - 1)
 
-    def update(self) -> Optional[str]:
+    def update(self) -> Optional[Content]:
         current_time = time.time()
         if current_time - self._last_bar_update_time >= self.update_speed:
             self._update_bar_heights()
             self._last_bar_update_time = current_time
 
         output_lines = [
-            [" " for _ in range(self.display_width)] for _ in range(self.display_height)
+            [(" ", None)] * self.display_width for _ in range(self.display_height)
         ]
-        styled_output_lines = [""] * self.display_height
 
         # Render title if present
         title_start_row = 0
@@ -98,7 +99,7 @@ class SoundBarsEffect(BaseEffect):
             for c, char_val in enumerate(self.title):
                 if title_x_start + c < self.display_width:
                     output_lines[title_start_row][title_x_start + c] = (
-                        char_val.replace("[", r"\["),
+                        char_val,
                         self.title_style,
                     )
             title_start_row += 1  # Move down for next line (e.g. spacing or bars)
@@ -152,16 +153,7 @@ class SoundBarsEffect(BaseEffect):
             current_c += 1  # Next char column for this bar (if multi-char wide)
             current_c += spacing  # Move to start of next bar
 
-        # Convert the character grid to styled lines
-        for r_idx in range(self.display_height):
-            line_segments = []
-            for c_idx in range(self.display_width):
-                cell = output_lines[r_idx][c_idx]
-                if isinstance(cell, tuple):
-                    char, style = cell
-                    line_segments.append(f"[{style}]{char}[/{style}]")
-                else:  # Space
-                    line_segments.append(" ")  # Default background
-            styled_output_lines[r_idx] = "".join(line_segments)
-
-        return "\n".join(styled_output_lines)
+        return self._grid_to_string(
+            [[char for char, _ in row] for row in output_lines],
+            [[style for _, style in row] for row in output_lines],
+        )
