@@ -2,7 +2,9 @@
 
 import pytest
 from textual.screen import ModalScreen
+from textual.widgets import Button, Static
 
+from Tests.Agents.test_hook_permissions import _approve
 from Tests.Agents.test_hook_permissions import hook_file as _hook_file
 from Tests.UI.test_console_hook_review_send_freeze import (
     DRAFT,
@@ -161,6 +163,69 @@ async def test_stopped_review_retires_after_covering_modal_is_removed(hook_file)
                         await host.pop_screen()
                     if isinstance(host.screen, ConsoleHooksReviewModal):
                         await host.screen.request_safe_cancel(source="test_cleanup")
+                    await _release(host, modal, requester)
+    finally:
+        if runtime is not None:
+            await runtime.dispose()
+
+
+async def test_a_broken_config_file_is_named_until_it_is_repaired(hook_file):
+    """TASK-51871: a Send refused for a broken config file names that file.
+
+    "Retry refresh" names it again with the error it has now, and lets the
+    kept message go once the file parses.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+    """
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = NavigatedConsoleHarness(app)
+    runtime = None
+    try:
+        with _task_factory("eager"):
+            async with host.run_test(size=(120, 40)) as pilot:
+                assert await _until(
+                    lambda: (
+                        isinstance(host.screen, ChatScreen) and host.screen.is_mounted
+                    ),
+                    10,
+                ), "the navigation worker never mounted the Console"
+                console = host.screen
+                await pilot.pause()
+                calls = _record_dispatch(console)
+                runtime = console._console_runtime()
+                assert _approve(runtime.ensure_hook_permissions()).ready
+                saved = hook_file.read_bytes()
+                hook_file.write_bytes(b"[hoo")
+                console, composer, modal, requester = await _open_review_from(
+                    "send-button", host, pilot
+                )
+
+                def notice():
+                    return str(modal.query_one("#console-hooks-notice", Static).content)
+
+                def retry():
+                    modal.query_one("#console-hooks-retry", Button).press()
+
+                try:
+                    assert f"The saved {hook_file.name} is not valid TOML" in notice()
+                    assert "(at end of document)" in notice()
+                    assert "Repair and save the file, then retry." in notice()
+
+                    hook_file.write_bytes(b"\n\nkey =\n")
+                    retry()
+                    assert await _until(
+                        lambda: "(at line 3, " in notice() and not modal._busy, 10
+                    ), f"the retry did not show the current error: {notice()}"
+                    assert calls == [] and composer.draft_text() == DRAFT
+
+                    hook_file.write_bytes(saved)
+                    retry()
+                    assert await _until(lambda: calls == [DRAFT], 10), (
+                        "the repaired file did not let the kept message go"
+                    )
+                finally:
                     await _release(host, modal, requester)
     finally:
         if runtime is not None:

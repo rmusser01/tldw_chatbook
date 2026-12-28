@@ -967,6 +967,12 @@ with failed runtime publication reports **refresh pending**; **Retry refresh**
 refreshes that file instead of replaying the write. Resetting invalid permission
 state requires confirmation and removes all grants.
 
+Every Send checks the hooks in the saved `config.toml`. While that file is
+broken, for example because another program saved it half-way through an edit,
+Send is refused, and review names the file, what is wrong with it, and where.
+Repair and save the file, then choose **Retry refresh**. Your draft is kept;
+send it again if Console asks you to.
+
 **The six events.** Each firing delivers one JSON document: a common
 envelope — `hook_event`, `session_id`, `run_id`, `timestamp`, `cwd` — plus
 an event-specific `data` object:
