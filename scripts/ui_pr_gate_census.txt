@@ -4993,5 +4993,5 @@ Tests/UI/test_chunking_lab_edit_publication.py::test_the_message_line_follows_a_
 Tests/UI/test_chunking_lab_edit_publication.py::test_keys_do_nothing_while_the_fields_are_locked_or_hidden
 Tests/UI/test_chunking_lab_shortcuts.py::test_recovery_and_leaving_refresh_hints_without_focus_change
 Tests/UI/test_chunking_lab_shortcuts.py::test_candidate_readiness_hides_pin_hint_but_keeps_refusal_guidance
-# TASK-52147: only the custody privacy test; the file's other 15 cases still fail on dev.
-Tests/UI/test_console_turn_navigation_continuity.py::test_pre_durable_custody_does_not_publish_sensitive_inputs
+# TASK-52147, TASK-55621: accepted Console turns survive leaving the Console.
+Tests/UI/test_console_turn_navigation_continuity.py
