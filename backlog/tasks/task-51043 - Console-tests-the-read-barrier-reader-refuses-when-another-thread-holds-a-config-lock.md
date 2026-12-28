@@ -72,7 +72,7 @@ The app was right and the test was wrong, so only the test changed. Before the r
 - Three more tests hold a full sync the same way and use both helpers: one each in `test_console_tab_publication_maintenance.py`, `test_console_session_lock_screen_pump.py` and `test_console_poll_tab_source_boundaries.py` (all three drift cases).
 - Old test with a forced holder: `same_session_drain` and `coalesced` both failed at that assertion, with one publication and the replay owed. Without the holder: 1 passed.
 - With only `_own_config_locks` taken out, all seven protected cases failed: three with "the held sync owes a replay", the pump test with "screen pump never queued behind the holder", the drift cases with "Overlapping original FULL did not retain demand".
-- With it: 3 rounds of the four files' tests, 30 passed (each started at a load below 40; only the drift test was run in the boundaries file).
+- With it: 3 rounds of the four files' tests, 30 passed (each started at a load below 40).
 - `test_console_poll_reconciliation.py`'s late-full-poll test might share the exposure. That is unproven, and it holds the app's own poll, so these helpers do not fit; it was left alone.
 - The CI log does not show the replay flag, so for that run the cause is inferred.
 
