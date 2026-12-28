@@ -312,6 +312,7 @@ from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
     stream_action,
     turn_user_id,
 )
+from tldw_chatbook.Chat.console_message_actions import is_refused_echo
 from tldw_chatbook.Chat.console_trace_custom_pii import (
     redact_pii_value_for_ruleset_revision,
 )
@@ -23118,16 +23119,15 @@ class ConsoleChatController:
                 return None
             persisted_id = message.persisted_message_id
             if not persisted_id:
-                # The just-created assistant placeholder is not part of the
-                # request and has no durable content to summarize.
-                if (
-                    message.role is ConsoleMessageRole.ASSISTANT
+                # A refused question or new assistant placeholder is in no request.
+                if not (
+                    message.role is ConsoleMessageRole.SYSTEM
+                    or is_refused_echo(message)
+                    or message.role is ConsoleMessageRole.ASSISTANT
                     and message.status != "complete"
                 ):
-                    continue
-                if message.role is ConsoleMessageRole.SYSTEM:
-                    continue
-                return None
+                    return None
+                continue
             if batched_versions is not None:
                 # A positive int if present; absent means missing/deleted/
                 # untrustworthy, which the point-read path treated as fatal.
