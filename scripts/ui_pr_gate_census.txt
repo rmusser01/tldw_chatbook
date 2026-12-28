@@ -4993,3 +4993,7 @@ Tests/UI/test_chunking_lab_edit_publication.py::test_the_message_line_follows_a_
 Tests/UI/test_chunking_lab_edit_publication.py::test_keys_do_nothing_while_the_fields_are_locked_or_hidden
 Tests/UI/test_chunking_lab_shortcuts.py::test_recovery_and_leaving_refresh_hints_without_focus_change
 Tests/UI/test_chunking_lab_shortcuts.py::test_candidate_readiness_hides_pin_hint_but_keeps_refusal_guidance
+# task-32293: the focused Trash type chooser paints its option, on no lane before (about 10 s together).
+Tests/UI/test_library_media_trash.py::test_media_trash_type_filter_uses_one_bounded_complete_facet_chooser
+Tests/UI/test_library_media_trash.py::test_media_trash_type_chooser_paints_its_option_and_its_focus
+Tests/UI/test_library_media_trash.py::test_media_trash_type_chooser_keeps_long_types_on_its_one_row

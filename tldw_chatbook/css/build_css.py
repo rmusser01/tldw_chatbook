@@ -520,7 +520,8 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
     # TASK-45801 / ADR-097: Input's placeholder, selection and cursor
     # component classes are claimed exactly (as the Roleplay split claims
     # `input--placeholder`), so the LIB-03 input rules #4023 wrote for this
-    # sheet leave boot as their source comment says. No other rule in these
+    # sheet leave boot as their source comment says. task-32293 claims
+    # OptionList's highlight class the same way. No other rule in these
     # modules names them, and each such selector is anchored by a library
     # id or the LibraryScreen type, which
     # Tests/UI/test_css_generated_comments.py keeps true.
@@ -541,6 +542,7 @@ SCREEN_OWNED_SPLITS: tuple[ScreenOwnedSplit, ...] = (
                 "input--placeholder",
                 "input--selection",
                 "input--cursor",
+                "option-list--option-highlighted",
             )
         },
         pinned=frozenset(),
