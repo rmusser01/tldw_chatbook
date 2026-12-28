@@ -38,7 +38,13 @@ TASK-47377 found that, under machine load, the DB-size stat worker waits from 10
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Answer: no.** Waiting for the config locks adds 0-17 ms to a send on a quiet machine, at most 1.6% of Enter -> provider request, and nothing to opening Settings or to key echo. On a busy or overloaded machine it adds at most 228 ms, and never more than 4.3% of a send. No product code changed.
+**Answer: no, except for the first key at start-up, which these runs did not cover (below).** Waiting for the config locks adds 0-17 ms to a send on a quiet machine, at most 1.6% of Enter -> provider request, and nothing to opening Settings or to key echo. On a busy or overloaded machine it adds at most 228 ms, and never more than 4.3% of a send. No product code changed.
+
+**The start-up exception: measured by TASK-47433 (draft PR 4228), not by these runs.**
+- **What it found.** On dev without PR 4213, a key typed at the first frame waited a median of 273 ms (185-538) before the App started on it, and showed on screen in 347 ms (234-644). The key was queued behind the DB-size update, which then ran on the App's message pump. That update's collect spent 0.4-0.6 s waiting for the config locks, which a convoy of start-up readers held, each resolving a path under them.
+- **With PR 4213.** On top of PR 4213 the same key waited 1 ms and showed in 51 ms. PR 4213 took the update off the pump and merged on 2026-12-18.
+- **Why these runs missed it.** Every run here started typing 30 s after the first frame.
+- **What the answer covers.** Sends, navigation and typing after start-up, on dev of 2026-12-14 and on PR 4224's head. It does not cover the first key at start-up on dev before PR 4213, where config-lock contention did delay what a user sees. Current dev was not re-measured.
 
 ### Wall-clock time per action
 
@@ -81,7 +87,7 @@ The figures below are medians, with the range in brackets. Runs are grouped by t
   - Per run that is 73-287 ms over about 130 s. The poll-driven full syncs over the same window took 4.7-8.2 s. In the overloaded run replays took 1.5 s, 17% of the poll's time.
   - Keys typed while a replay ran: 1 on a quiet machine (5 ms wait) and 3 under busy loops (31 ms or less).
   - The refused core-state push (`_sync_console_chat_core_state`) only updates the native Console services' selection, and a send makes its own push. So the deferral shows only if the provider selection changed in that window.
-- **Start-up.** There were 2-32 refusals per start, and the refreshes they deferred ran up to 6.7 s late. Even so, the provider status was on screen within 55 ms of the first frame in all 17 runs, and the composer within 161 ms in the 3 runs checked. Before its first frame the UI thread also runs about 44 guarded operations, 243-4,034 ms per run, with no waits.
+- **Start-up.** There were 2-32 refusals per start, and the refreshes they deferred ran up to 6.7 s late. Even so, the provider status was on screen within 55 ms of the first frame in all 17 runs, and the composer within 161 ms in the 3 runs checked. Before its first frame the UI thread also runs about 44 guarded operations, 243-4,034 ms per run, with no waits. No key was typed during start-up in these runs; the start-up exception under the answer above is from TASK-47433's runs.
 
 ### Design questions for the owner (nothing changed)
 
@@ -104,6 +110,7 @@ The figures below are medians, with the range in brackets. Runs are grouped by t
 - **DB-size interval.** PR 4224's runs used a 6 s DB-size interval, a stress setting; dev used the real 120 s.
 - **Windows only.** Storage admission's file-security calls are Windows-specific.
 - **Typing.** Keys were x and Backspace alternating every 50 ms, not natural typing.
+- **Keys at start-up.** Typing began 30 s after the first frame in all 17 runs, so no key met the start-up lock waits. TASK-47433 measured that case.
 - **Probe overhead was not measured:**
   - the Python proxy on every acquire and release;
   - the timed wrapper on every full Console sync;
@@ -124,7 +131,7 @@ Busy loops were skipped when the machine was already at 80% or more. That check 
 
 ### Picking this up (state on 2026-12-14)
 
-- **Done.** The measurement this task asked for is finished; the findings are above. This branch does not depend on PR 4213 or PR 4224. PR 4224's head was one of the two trees measured, but nothing here needs it merged.
+- **Done.** The measurement this task asked for is finished; the findings are above. This branch does not depend on PR 4213 or PR 4224. PR 4224's head was one of the two trees measured, but nothing here needs it merged. PR 4213 merged on 2026-12-18, and this branch was rebased onto dev on 2026-12-28.
 - **Left.**
   - The owner's answers to the two design questions above.
   - Moving this task to Done once the owner accepts the findings.
@@ -144,5 +151,5 @@ Busy loops were skipped when the machine was already at 80% or more. That check 
 
   Rebuilding the probe needs only the description above. The numbers in these notes are the record.
 
-Files changed in the repo: this task file, and one lesson in `backlog/docs/lessons-live-verification.md`.
+Files changed in the repo: this task file; one lesson, as a rule in `backlog/docs/lessons-live-verification.md` and its incident in `backlog/docs/lessons-archive/lessons-live-verification-archive.md`.
 <!-- SECTION:NOTES:END -->
