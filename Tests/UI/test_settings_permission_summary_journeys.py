@@ -36,7 +36,9 @@ async def _join_saves(host):
         ]
         if not saves:
             return
-        remaining = max(0.05, deadline - time.monotonic())
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Timed out waiting for save workers")
         await asyncio.wait_for(
             asyncio.gather(*(_wait_one(w) for w in saves)),
             timeout=remaining,
