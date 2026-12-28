@@ -5,6 +5,9 @@ cancellation and bounded repetition. They use the mounted Speech Lab pane and
 the trusted Console destination/admission/handler path. They do not navigate
 the complete Console shell or record acoustic loopback from a microphone.
 
+**A run of `validate_live_tts.py` cannot finish at the moment.** The app's audio
+output has changed, and the runner has not followed yet (TASK-50454).
+
 Run one invocation at a time, with other model/audio work paused. Ordinary
 pytest collection and either script's `--help` do not run speech or ASR.
 
@@ -213,8 +216,11 @@ python -m pytest Tests/TTS/test_live_validation_harness.py Tests/TTS/test_live_t
 The targeted module uses synthetic records and small local WAVs. It checks
 inert imports/help, asset/opt-in admission, inference interval and cleanup
 negative controls, full-duration playback, complete WAV decoding, hash binding,
-and multilingual content coverage. No live model, audio device, ASR, download,
-or server is needed by these tests.
+and multilingual content coverage. It also checks that the runner still observes
+the sink the app builds and still counts what the app's speech handler holds.
+Run it after moving either: CI does not pick this file for a change to the app
+alone. No live model, audio device, ASR, download, or server is needed by these
+tests.
 
 CUDA controls use a fake runtime and bounded thread gates to check admission,
 fallback rejection, synchronization ordering on normal/error exits and

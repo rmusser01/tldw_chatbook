@@ -429,6 +429,30 @@ def test_native_observer_delegates_and_retains_the_original_request():
     assert calls[0]["exception"] == "RuntimeError"
 
 
+def test_sink_observer_sees_the_sink_the_app_builds():
+    # PR 4035 moved the sink; a live run then died on the old name unnoticed.
+    from tldw_chatbook.TTS.audio_output_runs import PcmOutputRun
+
+    runner = script("validate_live_tts")
+    row, delivered = {"sink_events": []}, []
+    with runner.observe_sinks([row], threading.RLock()):
+        run = PcmOutputRun(24000, on_event=delivered.append)
+    run.sink.stop()  # never opened, so no audio device is involved
+    assert [event["event"] for event in row["sink_events"]] == ["SinkStopped"]
+    assert [type(event).__name__ for event in delivered] == ["SinkStopped"]
+
+
+def test_handler_resources_follow_the_app_handler():
+    from tldw_chatbook.Event_Handlers.TTS_Events.tts_events import TTSEventHandler
+
+    runner = script("validate_live_tts")
+    handler = TTSEventHandler()
+    runner.assert_quiescent(runner.handler_resources(handler))
+    handler._prepare_output("reply", None, ticket=object())
+    with pytest.raises(ValueError, match="speech_outputs"):
+        runner.assert_quiescent(runner.handler_resources(handler))
+
+
 @pytest.mark.parametrize(
     "stop, end, settled, passes",
     [
