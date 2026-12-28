@@ -34,7 +34,7 @@ The test holds the Console's display read at its entry, closes a tab, releases t
 - [x] #2 It is shown whether the app gets a current display by itself after a refused read
 - [x] #3 The `coalesced` case passes while another thread holds a config lock at the moment of release, and still requires the same held read to reach native code and return checked source proof
 - [x] #4 All three cases, and the maintenance test that shares the gate, pass in repeated runs
-- [x] #5 `coalesced`, `same_session_drain` and the maintenance test pass while another thread holds a config lock as the held full sync starts
+- [x] #5 `coalesced`, `same_session_drain` and the three other tests that hold a full sync pass while another thread holds a config lock as the held full sync starts
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -67,10 +67,13 @@ The app was right and the test was wrong, so only the test changed. Before the r
 - maintenance file: 2 runs, 6 passed.
 - `preflight.sh` and `Tests/lint/ruff_gate.py` pass.
 
-**A second collision, same cause, earlier in the test (2026-12-28).** `same_session_drain` failed in CI on PR 4504 at `_console_session_tabs_sync_calls >= 2`. The full sync that the test holds at the Surface await also probes the config locks as it starts (`config_sync.sync_console_core_state`). If another thread holds one, it owes a whole replay, and until that replay runs every other full sync returns before its tab publication, the closing tab's included. The replay waits for the held sync, so the second publication never comes. In the app nothing holds that sync.
-- `_own_config_locks` holds both locks on the loop's thread while that sync starts, and the test then checks that no replay is owed. The maintenance test with the same setup uses it too.
+**A second collision, same cause, earlier in the test (2026-12-28).** `same_session_drain` failed in CI on PR 4504 at `_console_session_tabs_sync_calls >= 2`. The full sync that the test holds at the Surface await also probes the config locks as it starts (`config_sync.sync_console_core_state`). If another thread holds one, it owes a whole replay, and until that replay runs every other full sync returns before its tab publication, the closing tab's included. The replay waits for the held sync, so the second publication never comes. In the app that sync's waits end by themselves and the replay follows about 0.2 s later, so a closed tab can stay in the strip a little longer but not for good. Only the test holds the sync open.
+- `_own_config_locks` holds both locks on the loop's thread while that sync starts. `_busy_config_lock` makes another thread hold the file lock for 0.3 s just before, so the collision is there on every run.
+- Three more tests hold a full sync the same way and use both helpers: one each in `test_console_tab_publication_maintenance.py`, `test_console_session_lock_screen_pump.py` and `test_console_poll_tab_source_boundaries.py` (all three drift cases).
 - Old test with a forced holder: `same_session_drain` and `coalesced` both failed at that assertion, with one publication and the replay owed. Without the holder: 1 passed.
-- New tests with another thread holding the lock for 0.5 s as the sync starts: 3 passed, and the maintenance test passed.
+- With only `_own_config_locks` taken out, all seven protected cases failed: three with "the held sync owes a replay", the pump test with "screen pump never queued behind the holder", the drift cases with "Overlapping original FULL did not retain demand".
+- With it: 3 rounds of the four files' tests, 30 passed (each started at a load below 40; only the drift test was run in the boundaries file).
+- `test_console_poll_reconciliation.py`'s late-full-poll test might share the exposure. That is unproven, and it holds the app's own poll, so these helpers do not fit; it was left alone.
 - The CI log does not show the replay flag, so for that run the cause is inferred.
 
 **Not covered.** A real config save at that moment would still fail the test, because a save changes the config generation and the read then gets no proof. That was so before, and no probe showed one.

@@ -20,6 +20,7 @@ from Tests.UI.test_console_session_tab_close import (
     _show_tabs,
 )
 from Tests.UI.test_console_tab_publication_read_barrier import (
+    _busy_config_lock,
     _OriginalReadGate,
     _own_config_locks,
     _shape,
@@ -188,6 +189,7 @@ async def test_original_maintenance_drain_waits_for_coalesced_actual_tab_publica
             # readiness correctly returns False instead of blocking FULL.
             await surface._session_sync_lock.acquire()
             lock_owned = True
+            _busy_config_lock()
             with _own_config_locks():
                 whole = asyncio.create_task(console._sync_native_console_chat_ui())
                 entry.task = whole

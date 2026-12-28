@@ -671,6 +671,25 @@ def _original_close_read_drain(runtime, session_id):
         assert type(runtime).close_session is close and close.__code__ is close_code
 
 
+def _busy_config_lock():
+    """Have another thread hold the config file lock for the next 0.3 s.
+
+    Any app thread can. A full sync started now refuses its core push on every
+    run, unless ``_own_config_locks`` guards it (TASK-51043).
+    """
+    from tldw_chatbook import config
+
+    held = threading.Event()
+
+    def hold():
+        with config._config_file_lock():
+            held.set()
+            time.sleep(0.3)
+
+    threading.Thread(target=hold, daemon=True).start()
+    assert held.wait(4), "config lock never held"
+
+
 @contextmanager
 def _own_config_locks():
     """Hold both config locks on the event loop's thread while a sync starts.
@@ -856,6 +875,7 @@ async def test_actual_close_publishes_real_tabs_before_stock_read_release(
                 lock_owned = True
                 entry = _OriginalSurfaceEntry(console, surface)
                 entry.start()
+                _busy_config_lock()
                 with _own_config_locks():
                     held_sync = asyncio.create_task(console._sync_native_console_chat_ui())
                     entry.task = held_sync

@@ -22,6 +22,10 @@ from Tests.UI.test_console_poll_reconciliation import (
     _transition_parent,
 )
 from Tests.UI.test_console_received_intent_feedback import _received_console_case
+from Tests.UI.test_console_tab_publication_read_barrier import (
+    _busy_config_lock,
+    _own_config_locks,
+)
 from tldw_chatbook import config
 from tldw_chatbook.Backup_Recovery import raw_participants as raw
 from tldw_chatbook.Backup_Recovery import storage_admission as storage
@@ -473,11 +477,13 @@ async def test_original_full_tab_loop_rechecks_live_ensure_after_surface_await(
             await lock.acquire()
             held_lock = True
             with observation.installed(record_property):
-                initial = asyncio.create_task(_request_original_full(screen, "initial"))
-                issued_tasks.append(initial)
-                assert await _until(lambda: "tabs" in observation.held, 10), (
-                    "Original FULL never suspended at the real Surface lock"
-                )
+                _busy_config_lock()
+                with _own_config_locks():
+                    initial = asyncio.create_task(_request_original_full(screen, "initial"))
+                    issued_tasks.append(initial)
+                    assert await _until(lambda: "tabs" in observation.held, 10), (
+                        "Original FULL never suspended at the real Surface lock"
+                    )
                 assert (
                     observation.held["task"] is initial
                     and not observation.held["future"].done()
