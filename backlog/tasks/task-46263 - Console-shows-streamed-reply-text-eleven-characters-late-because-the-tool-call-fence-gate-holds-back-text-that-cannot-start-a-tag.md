@@ -3,10 +3,11 @@ id: TASK-46263
 title: >-
   Console shows streamed reply text eleven characters late because the tool-call
   fence gate holds back text that cannot start a tag
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-12T06:42:00Z'
+updated_date: '2026-12-28 19:17'
 labels:
   - console
   - streaming
@@ -93,4 +94,7 @@ Reason: a local change to when already-visible text is released, under the exist
 **Kept partial pinned end to end** (AC 8, added 2026-12-12 at the owner's request). `test_a_retry_after_a_mid_stream_failure_replaces_the_partial_reply` in `Tests/Chat/test_console_project_instruction_traces.py` accepted any prefix of the failed attempt's text; it now requires all of it (`reply.content == _PARTIAL`). With the old gate its two cases where the retries run out fail (`'The ca' == 'The capital of Fr'`: the last 11 characters are missing); with the new gate all four cases pass. The two cases where the retry succeeds do not reach that assertion.
 
 **Files.** `tldw_chatbook/Agents/agent_stream.py` (the only product file), `Tests/Agents/test_agent_stream.py`, `Tests/Chat/test_console_live_reply_output_proprietary_thinking.py`, two test files with a comment change only (`Tests/Chat/test_kimi_zai_native_tools.py`, `Tests/Chat/test_qwencloud_native_tools.py`), `Tests/Chat/test_console_project_instruction_traces.py` (a comment and the one assertion above), this task file. No User Guide page describes the holdback, so none changed. No ADR.
+
+**Closed** on 2026-12-28 at the owner's request. The change landed in PR #4163
+(merged 2026-12-17).
 <!-- SECTION:NOTES:END -->
