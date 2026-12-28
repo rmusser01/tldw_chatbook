@@ -14,7 +14,7 @@ priority: low
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-TASK-47377 found that, under machine load, a DB-size stat tick takes from 10 ms to 14 s, mostly waiting for the two config locks (its stat thread waited up to 1.0 s for them before its change, and up to 14.3 s after) (`_settings_rebuild_lock`, `_config_file_lock`) that `Backup_Recovery/config_participants.py` `operation()` takes around every guarded config read. Meanwhile other worker threads hold them: Console's readiness projection, the scheduler heartbeat, the emergency-stop path and the user-data-dir stamp check. Nobody measured what those waits cost anything other than the stat worker. This task measures who holds the two locks, for how long, and who waits for them, idle and while a reply streams, on a quiet and a loaded machine, and ties each wait to what a user sees. Nothing changes unless a user-visible delay is measured.
+TASK-47377 found that, under machine load, a DB-size stat tick takes from 10 ms to 14 s, mostly waiting for the two config locks, `_settings_rebuild_lock` and `_config_file_lock`, that `Backup_Recovery/config_participants.py` `operation()` takes around every guarded config read. Its stat thread waited up to 1.0 s for them before that task's change, and up to 14.3 s after. Meanwhile other worker threads hold them: Console's readiness projection, the scheduler heartbeat, the emergency-stop path and the user-data-dir stamp check. Nobody measured what those waits cost anything other than the stat worker. This task measures who holds the two locks, for how long, and who waits for them, idle and while a reply streams, on a quiet and a loaded machine, and ties each wait to what a user sees. Nothing changes unless a user-visible delay is measured.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -38,7 +38,9 @@ TASK-47377 found that, under machine load, a DB-size stat tick takes from 10 ms 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-**Answer: no for sends, navigation and typing after start-up; yes while the DB-size update runs on the App's message pump.** Waiting for the config locks adds 0-17 ms to a send on a quiet machine, at most 1.6% of Enter -> provider request, and nothing to opening Settings or to key echo. On a busy or overloaded machine it adds at most 228 ms, and never more than 4.3% of a send. The exception: a key typed while the DB-size update holds the App's message pump waits behind it, and that update waits for the config locks. Other tasks measured it, at start-up on dev before PR 4213 (TASK-47433) and at the periodic 120 s tick, which still runs on the pump on dev until PR 4224 lands (TASK-47377). Both are in the last two rows of the table and in the section after it. No product code changed.
+**Answer: no, except while the DB-size update runs on the App's message pump: at start-up on dev before PR 4213, and at each 120 s tick on dev until PR 4224.** Waiting for the config locks adds 0-17 ms to a send on a quiet machine, at most 1.6% of Enter -> provider request, and nothing to opening Settings or to key echo. On a busy or overloaded machine it adds at most 228 ms, and never more than 4.3% of a send.
+
+The exception works like this: a key typed while the DB-size update holds the App's message pump waits behind it, and that update waits for the config locks. Other tasks measured it: TASK-47433 at start-up, and TASK-47377 at the tick. Both are in the last two rows of the table and in the section after it. No product code changed.
 
 ### Wall-clock time per action
 
@@ -49,7 +51,7 @@ The figures below are medians, with the range in brackets. Runs are grouped by t
 - **Busy loops:** two busy loops on each of the app's four pinned CPUs, so those CPUs ran at 100%. 4 runs, 12 sends.
 - **Overloaded:** machine CPU 92%, mostly other programs. 1 run, 5 sends.
 
-Machine CPU is whole-machine (20 logical CPUs) and includes the app's own 3-4 points. The last two rows come from other tasks' runs, not these.
+Machine CPU is whole-machine (20 logical CPUs) and includes the app's own share: about 1.5-3 points, its CPU time averaged over each run. The last two rows come from other tasks' runs, not these.
 
 | action | quiet | busy | busy loops | overloaded | config-lock wait inside it |
 |---|---|---|---|---|---|
@@ -61,7 +63,7 @@ Machine CPU is whole-machine (20 logical CPUs) and includes the app's own 3-4 po
 | Key echo p95, idle / while streaming, ms | 24 / 72 | 49 / 182 | 283 / 1,089 | 5,608 / 4,502 | - |
 | Console readiness and provider status | within 55 ms of the first frame | within 55 ms of the first frame | within 55 ms of the first frame | within 55 ms of the first frame | "Provider: llama.cpp" and the model showed within 55 ms of the first frame in all 17 runs. Readiness reads waited up to 346 / 936 / 728 / 2,840 ms, start-up reads included. In at least three of the five quiet runs, the longest wait was a read before the first frame. A read with no earlier value has nothing to serve: `ConsoleReadinessConfigProjection.run` defers it. The longest quiet wait known to fall after the first frame is 147 ms (a read at +37 ms). The busy 936 ms (+1.3 s) and the overloaded 2,840 ms (while streaming) came after the first frame; the busy-loops 728 ms cannot be placed from the summaries. After the first frame the previous value is served while a re-read waits, so nothing on screen changed. |
 | First key typed at the first frame: wait / echo, ms (TASK-47433's runs, gated on machine CPU under 35%) | dev before PR 4213: 273 (185-538) / 347 (234-644); on top of PR 4213: 1 / 51 | - | - | - | On dev before PR 4213 the key waited behind the start-up DB-size update on the App's message pump. That update's collect spent most of its 0.4-0.6 s waiting for the config locks (58-78 of its 67-87 samples). |
-| Key typed during a periodic DB-size tick: wait, ms (TASK-47377's runs on PR 4213's head, tick on the App's message pump) | under 40% CPU, streaming: 22 (p90 270, max 349); idle: 9 (max 50) | all 20 runs (CPU 18-85%), streaming: 144 (p90 529, max 995) | - | at the real 120 s interval, about 90% CPU: one tick held the pump 461 ms; keys typed during it waited up to 458 ms | Ticks held the pump 51-1,043 ms. The stat thread's wait for the config locks is part of that hold: up to 1.0 s on that tree (not split out per tick there). The quiet and busy columns used a 6 s interval set by that task's probe; the overloaded column used the real 120 s. |
+| Key typed during a periodic DB-size tick: wait, ms (TASK-47377's runs on PR 4213's head, tick on the App's message pump) | runs under 40% CPU, streaming: 22 (p90 270, max 349); idle: 9 (max 50) | all loads (CPU 18-85%, under-40% runs included), streaming: 144 (p90 529, max 995); idle: 41 (p90 180, max 324) | - | at the real 120 s interval, about 90% CPU: one tick held the pump 461 ms; keys typed during it waited up to 458 ms | Across all loads, the ticks that held the pump 50 ms or more (32 of 75 streaming, 15 of 75 idle) held it 51-1,043 ms. The stat thread's wait for the config locks is part of that hold: up to 1.0 s on that tree (not split out per tick there). The quiet and busy columns used a 6 s interval set by that task's probe; the overloaded column used the real 120 s. |
 
 ### The exception: the DB-size update on the App's message pump
 
@@ -77,14 +79,14 @@ While the DB-size update runs on the App's message pump, the pump awaits its sta
   - busy loops: 17, 39 and 289 ms;
   - overloaded: 1,453 ms.
 
-  So under load it grew well past TASK-47433's 0.4-0.6 s.
-- **At the periodic tick (TASK-47377, PR 4224, still open).** Every 120 s, dev runs `lambda: self.app.call_later(self.update_db_sizes)` on the pump (`Utils/db_status_manager.py`, still so on dev `fa318394fb`). TASK-47377 measured it on PR 4213's head with a 6 s interval (see the table's last row):
-  - ticks held the pump 51-1,043 ms;
+  On a busy or overloaded machine it reached 0.7-1.9 s in three of four runs; with busy loops on the app's CPUs it was 17-289 ms.
+- **At the periodic tick (TASK-47377, PR 4224, still open).** Every 120 s, dev runs `lambda: self.app.call_later(self.update_db_sizes)` on the pump (`Utils/db_status_manager.py`, still so on dev `fa318394fb`). TASK-47377 measured it on PR 4213's head, mostly with a 6 s interval set by its probe (see the table's last row):
+  - across all loads, the ticks that held the pump 50 ms or more (32 of 75 streaming, 15 of 75 idle) held it 51-1,043 ms;
   - its stat thread waited up to 1.0 s for the config locks;
   - at the real 120 s interval at about 90% CPU, one tick held the pump 461 ms and keys typed during it waited up to 458 ms.
 
-  In these runs each dev run caught one tick. Its collect took 10.5-140 ms, and its lock wait was 8.5 ms in one run and 0 in the other eight. Keys were not tied to the tick here.
-- **What the answer covers.** Sends, navigation and typing after start-up, on the two trees measured:
+  In these runs each dev run caught one tick, and its collect took 10.5-140 ms. Its lock wait was 8.5 ms in one run and 0 in seven. It was not recorded in the ninth (the overloaded run), whose tick fell between the short sends, outside both measured windows; its whole collect took 42 ms. Keys were not tied to the tick here.
+- **What the answer covers.** Sends, navigation, and typing after start-up outside the tick, on the two trees measured:
   - dev `a687dcc72b` (2026-12-14), where both the start-up update and the tick ran on the pump;
   - PR 4224's head of that day, `9cafb68262`, which took both off it.
 
@@ -93,7 +95,7 @@ While the DB-size update runs on the App's message pump, the pump awaits its sta
 ### Where the lock time goes: holding, not waiting
 
 - **The send's own work inside `operation()`.** The send itself holds the locks for 197 ms per send on a quiet machine (85-492) and 309 ms on a busy one (97-911), a fifth to a third of Enter -> request.
-  - Most of that time is two `locked_hooks_config_snapshot` reads under the config write lock: the received-dispatch authority read and the hook admission check. Together they take a median of 119 ms on a quiet machine and 246 ms on a busy one, up to 710 ms.
+  - Most of that time is two `locked_hooks_config_snapshot` reads under the config write lock. The first is the received dispatch's authority read. The second is, by the code path, the final pre-dispatch hook admission; the probe stacks that would show which admission it was are gone. Together they take a median of 119 ms on a quiet machine and 246 ms on a busy one, up to 710 ms.
   - Guarded path getters (sensitive paths, DB paths) add 46 / 57 ms.
   - This is the send waiting for its own reads, not for another thread.
 - **Readiness reads hold the locks longest.** The longest readiness hold per run was 0.2-2.4 s; the median of those per-run maxima was 0.7 s on a quiet machine and 1.3 s on a busy one. That time is mostly off-CPU: 9-22% of it was on the thread's CPU in the three runs checked. What was seen during these holds:
@@ -130,8 +132,9 @@ While the DB-size update runs on the App's message pump, the pump awaits its sta
 
 1. **Two hooks-config reads per send.**
    - **The cost.** Each send reads the hooks config twice under the config write lock, about 119 ms on a quiet machine and 246 ms on a busy one, roughly a fifth of Enter -> request.
-   - **What already shares a read.** Both reads are `HookPermissions.authority_read()` calls: the received dispatch (`console_received_dispatch.py`) and the hook admission check (`console_automatic_submission.hook_admission_reason`). ADR-230 decision 3 already lets each one share its read with its own attempt's later preparation (`HookAuthorityRead`). That class's docstring keeps every hook launch's guard and the final pre-dispatch admission as fresh reads.
-   - **The open question.** Whether one send's received dispatch and its hook admission may share one such read. That would move a permission check, so it is the owner's call, not a proposed change.
+   - **What is already shared.** The received dispatch's `HookPermissions.authority_read()` already answers the submission's hook admission (ADR-230 decision 3): `console_received_dispatch.py` passes it as `_hook_read`, and `submission_hook_admission` returns it without reading again while `attempt_read_current` holds.
+   - **The read that is left.** By the code path, the second read is the final pre-dispatch admission: `ConsoleChatController.hook_admission_reason()` in dispatch settlement, which reaches `authority_read()` through `console_automatic_submission.hook_admission_reason`. That read is fresh on purpose. `HookAuthorityRead`, `attempt_read_current` and `submission_hook_admission` all say so, because only a fresh read sees a consent change made by another process before dispatch. Which admission the runs recorded is inferred from the code; the probe stacks are gone.
+   - **The question.** Is part of 119-246 ms per send worth revisiting that deliberate fresh gate? Doing so would weaken a permission check, so this is recorded, not proposed. Whether to keep the question at all is the owner's call.
 2. **A blocking acquire on the UI thread.** `read_global_context_policy_overrides` takes the locks with a blocking acquire on the UI thread when its memo misses. Measured harm is 8.5 ms at most, so this is recorded rather than recommended.
 
 ### Not verified
@@ -171,7 +174,7 @@ The plan said dev and PR 4224 alternating, three rounds each. What ran:
 - **Batch b2:** 2 rounds of 3 conditions, with four short sends before the long one. These runs used probe6, which adds full-sync timing by trigger.
 - **A pilot.**
 
-Busy loops were skipped when the machine was already at 80% or more. Three b1 runs went without busy loops. In two of them, the check read the second right after the warm-up quit, which read high (95.9 and 87.5%). The third came after the check was fixed to take the lowest of three 1 s samples: the machine read 99.7% just before it, although the run itself then averaged 55.5%. All three are counted under the load they actually had.
+Busy loops were skipped when the machine was already at 80% or more. Three b1 runs went without busy loops. In two of them, the check read the second right after the warm-up quit, which read high (95.9 and 87.5%). The third came after the check was fixed to take the lowest of three 1 s samples: the machine read 99.7% just before it, although the run itself then had a median machine CPU of 55.5%. All three are counted under the load they actually had.
 
 ### Picking this up (state on 2026-12-28)
 
