@@ -6,11 +6,10 @@ from types import SimpleNamespace
 
 import pytest
 
+from tldw_chatbook.Chat.console_chat_controller import ConsoleChatController
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
-from Tests.Chat.console_interrupt_test_bindings import (
-    make_interrupt_host as InterruptRoundHost,
-)
+from tldw_chatbook.Chat.console_runtime import ConsoleRuntime
 from tldw_chatbook.Persona_Buddy.interaction import BuddyBinding
 from tldw_chatbook.UI.Navigation.buddy_speech import BuddySpeechCoordinator
 from tldw_chatbook.TTS.audio_output_ownership import AudioOutputOwnership
@@ -51,15 +50,13 @@ def setup():
     )
     other = store.create_session(ephemeral=True)
     handler = Handler()
-    host = InterruptRoundHost(SimpleNamespace(store=store))
-    app = SimpleNamespace(
-        audio_output=AudioOutputOwnership(),
-        app_config={},
-        console_runtime=SimpleNamespace(
-            chat_store=store,
-            chat_controller=SimpleNamespace(_interrupt_host=host),
-            alive=True,
-        ),
+    app = SimpleNamespace(audio_output=AudioOutputOwnership(), app_config={})
+    # The real runtime and controller: a stand-in with an attribute the class
+    # never had kept every test here green while speech never worked.
+    app.console_runtime = ConsoleRuntime(app)
+    app.console_runtime.set_chat_store(store)
+    app.console_runtime.set_chat_controller(
+        ConsoleChatController(store=store, provider_gateway=SimpleNamespace())
     )
 
     async def ensure():
@@ -83,6 +80,90 @@ async def test_hidden_named_reply_uses_consent_and_does_not_select_or_acknowledg
         assert handler.spoken == ["Research. Owned response"]
         assert store.active_session_id == other.id
         assert not owner.speech_preferences.auto_speak
+    finally:
+        await speech.aclose()
+
+
+async def wait_until(condition):
+    """Wait for app-owned polling (one tick a second) to reach a state."""
+    async with asyncio.timeout(20):
+        while not condition():
+            await asyncio.sleep(0.05)
+
+
+@pytest.mark.asyncio
+async def test_background_poll_speaks_with_the_real_console_runtime():
+    app, store, owner, _, _, handler = setup()
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+    speech = BuddySpeechCoordinator(app)
+    speech.configure(BuddyBinding.for_session(owner), True)
+    try:
+        await wait_until(lambda: handler.spoken or speech.notice)
+        assert handler.spoken == ["Research. Owned response"]
+        assert speech.notice == ""
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
+async def test_disposed_runtime_queues_no_speech():
+    app, store, owner, _, _, handler = setup()
+    store.confirm_auto_speak_destination(owner.id, DESTINATION)
+    await app.console_runtime.dispose()
+    speech = BuddySpeechCoordinator(app)
+    speech.configure(BuddyBinding.for_session(owner), True)
+    try:
+        await speech.refresh()
+        await speech.queue.wait_idle()
+        assert handler.spoken == [] and speech.queue.state.queued == 0
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
+async def test_unavailable_notice_clears_once_a_later_poll_succeeds(monkeypatch):
+    """A workspace's first poll raises while its saved results still load."""
+    from tldw_chatbook.UI.Navigation.buddy_workspace import BuddyWorkspaceCoordinator
+
+    app, *_ = setup()
+    loading = True
+
+    async def snapshot(_self):
+        if loading:
+            raise ValueError("Loading saved results.")
+        return "Workspace", ()
+
+    monkeypatch.setattr(BuddyWorkspaceCoordinator, "snapshot", snapshot)
+    speech = BuddySpeechCoordinator(app)
+    speech.configure(BuddyBinding("workspace", "workspace"), True)
+    try:
+        await wait_until(lambda: "unavailable" in speech.notice)
+        loading = False
+        await wait_until(lambda: speech.notice == "")
+    finally:
+        await speech.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_poll_keeps_the_instruction_the_user_still_needs(monkeypatch):
+    app, _store, owner, *_ = setup()
+    speech = BuddySpeechCoordinator(app)
+    refresh, polls = speech.refresh, 0
+
+    async def flaky():
+        nonlocal polls
+        polls += 1
+        if polls == 2:
+            raise RuntimeError("transient")
+        await refresh()
+
+    monkeypatch.setattr(speech, "refresh", flaky)
+    speech.configure(BuddyBinding.for_session(owner), True)
+    try:
+        await wait_until(lambda: "Confirm" in speech.notice)
+        await wait_until(lambda: polls >= 4)
+        assert speech.needs_consent
+        assert "Confirm" in speech.notice
     finally:
         await speech.aclose()
 
@@ -251,7 +332,7 @@ async def test_workspace_questions_precede_named_results_and_never_acknowledge(
         store.confirm_auto_speak_destination(session.id, DESTINATION)
     receipt = SimpleNamespace(activity_id="receipt", assistant_message_id=message.id)
     receipts = [receipt]
-    app.console_runtime.activity_receipts = SimpleNamespace(
+    app.console_runtime._activity_receipts = SimpleNamespace(
         unseen_snapshot=lambda: tuple(receipts)
     )
     host = app.console_runtime.chat_controller._interrupt_host
