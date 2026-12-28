@@ -16,6 +16,10 @@ from tldw_chatbook.UI.Speech.speech_playground_model import AXIS_CONTROLS
 from Tests.UI.test_speech_playground_pane import _PaneScreen, _build_layout_test_app
 from tldw_chatbook.UI.Speech.speech_playground_pane import SpeechPlaygroundPane
 
+# Without it the guarded config loader refuses the per-test config
+# (RecoveryRequired "raw_source_selection_changed", TASK-45911).
+pytestmark = pytest.mark.bootstrap_profile
+
 BOX_DRAWING = set("▔▁▊▎│─┌┐└┘━╸╺")
 
 
