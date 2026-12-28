@@ -1099,6 +1099,11 @@ joins the same provisional row holds its own claim: cancelling or failing one
 releases only that claim, and the row is rolled back when the last claim goes and
 no opener is still waiting for it. A successful remote or other opener
 publishes/adopts the owner and revokes cleanup.
+A character activation is superseded, not failed, when the user goes to another
+chat before it commits: it keeps an already opened row as an ordinary tab, does
+not open one still loading, and never restores the chat it started from. The
+store's activation epoch tells the two apart; `failed_open_left` marks an epoch
+that a failed open made (TASK-51217).
 Runtime shutdown drains the physical read and existing native teardown before
 returning cancellation. Detached task/future failures are consumed.
 

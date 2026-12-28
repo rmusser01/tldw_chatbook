@@ -712,7 +712,7 @@ async def test_production_workspace_predicate_failure_rolls_back_exact_owned_ses
             _console_runtime_shutdown_task=asyncio.create_task(asyncio.sleep(0))
         )
 
-    async def hydrate(_conversation_id, *, restore_cleanup_owner=None):
+    async def hydrate(_conversation_id, *, resume_if, restore_cleanup_owner=None):
         store.restore_persisted_session(
             cleanup_owner=restore_cleanup_owner,
             title="Target",
@@ -785,7 +785,7 @@ async def test_cancelled_transcript_publication_removes_only_owned_cold_runtime(
     )
     controller._chat_store_accessor = lambda: store
 
-    async def hydrate(conversation_id, *, restore_cleanup_owner=None):
+    async def hydrate(conversation_id, *, resume_if, restore_cleanup_owner=None):
         nonlocal target_runtime
         assert conversation_id == "conversation-X"
         if target_runtime is None:
@@ -1036,3 +1036,108 @@ async def test_committed_workspace_revalidates_after_hydration_and_rolls_back_ow
         # The committed owner and its off-loop revalidation have both settled.
         _close_database_instance(db)
         assert db.registered_connection_count() == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "ending", ["opened", "closed_tab", "cancelled", "failed", "own_rollback"]
+)
+async def test_user_switch_during_activation_outranks_restoring_the_prior_chat(
+    ending,
+) -> None:
+    """TASK-51217: only an activation's own rollback goes back to the prior chat."""
+
+    store = ConsoleChatStore()
+    prior = store.create_session(title="Prior")
+    elsewhere = store.create_session(title="Elsewhere")
+    store.switch_session(prior.id)
+    switched, release = asyncio.Event(), asyncio.Event()
+
+    async def open_target(_request):
+        owner = object()
+        opened = store.restore_persisted_session(
+            cleanup_owner=owner,
+            title="Target",
+            workspace_id=None,
+            persisted_conversation_id="conversation-X",
+            all_nodes=[],
+        )
+        handle = ConsoleSavedSessionCleanup(opened, owner)
+        if ending == "own_rollback":
+            # The opener failed and went back by itself, as the real one records.
+            store.switch_session(prior.id)
+            store.failed_open_left = (opened.id, store.active_session_epoch())
+            return ConsoleActivationCommit(False, handle)
+        store.switch_session(elsewhere.id)
+        if ending == "closed_tab":
+            store.close_session(opened.id)
+        elif ending == "failed":
+            raise RuntimeError("presentation failed")
+        elif ending == "cancelled":
+            switched.set()
+            await release.wait()
+        return ConsoleActivationCommit(True, handle)
+
+    async def restore(prior_session_id):
+        store.switch_session(prior_session_id)
+
+    controller = ConsoleWorkspaceController.__new__(ConsoleWorkspaceController)
+    controller._chat_store_accessor = lambda: store
+    controller._open_character_conversation_activation = open_target
+    controller._revalidate_character_conversation_target = AsyncMock(return_value=None)
+    controller._restore_character_conversation_prior_session = restore
+    controller._character_conversation_target_visible = lambda _request: False
+    promote = AsyncMock()
+    task = asyncio.create_task(
+        controller.activate_character_conversation_after_commit(
+            CharacterConversationActivationRequest(TARGET, "authority-A", 1),
+            finalize_visible=promote,
+        )
+    )
+    if ending == "cancelled":
+        await asyncio.wait_for(switched.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        kind = (await task).kind
+        superseded = ending in ("opened", "closed_tab")
+        assert (kind is ConsoleActivationResultKind.SUPERSEDED) is superseded
+        assert (kind is ConsoleActivationResultKind.FAILED) is not superseded
+        assert promote.await_count == superseded
+
+    shown = prior if ending == "own_rollback" else elsewhere
+    assert store.active_session_id == shown.id
+    if ending == "opened":
+        # Kept as an ordinary tab: no opener can roll it back any more.
+        kept = [s for s in store.sessions() if s.persisted_conversation_id]
+        assert [s.persisted_conversation_id for s in kept] == ["conversation-X"]
+        assert store._saved_operation("conversation-X").published
+
+
+@pytest.mark.asyncio
+async def test_coordinator_does_not_open_over_a_user_who_left_during_the_check():
+    """A chat picked while the target is still being checked is left in front."""
+
+    front = ["prior"]
+
+    async def revalidate(_target):
+        front[0] = "elsewhere"
+
+    opened = AsyncMock()
+    restored = AsyncMock()
+    coordinator = ConsoleConversationActivationCoordinator(
+        capture_state=lambda: front[0],
+        revalidate=revalidate,
+        open_target=opened,
+        rollback_opened_target=AsyncMock(),
+        restore_state=restored,
+        exact_target_visible=lambda _target: False,
+        user_left=lambda _target, prior: front[0] != prior,
+    )
+    result = await coordinator.activate(TARGET)
+
+    assert result.kind is ConsoleActivationResultKind.SUPERSEDED
+    assert not result.commit_started
+    opened.assert_not_awaited()
+    restored.assert_not_awaited()

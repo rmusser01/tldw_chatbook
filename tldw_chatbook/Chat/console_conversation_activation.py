@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Generic, TypeVar
 
@@ -52,6 +52,8 @@ class ConsoleActivationResultKind(StrEnum):
     """Closed outcome set returned to every activation caller."""
 
     OPENED = "opened"
+    #: The user went to another chat first. Nothing failed: keep them there.
+    SUPERSEDED = "superseded"
     CANCELLED_PRECOMMIT = "cancelled_precommit"
     NOT_FOUND = "not_found"
     DATA_PROFILE_CHANGED = "data_profile_changed"
@@ -89,6 +91,8 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
     hydration/open, rollback, and visible-destination checks. The coordinator
     owns ordering: revalidation and cancellation finish before the commit
     acknowledgement, and every post-commit failure restores the captured state.
+    A user who has moved to another chat since the capture outranks the attempt:
+    it then neither opens its target over them nor restores the captured state.
     """
 
     def __init__(
@@ -115,6 +119,15 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
         ],
         mutation_lock: asyncio.Lock | None = None,
         commit_opened_target: Callable[[object], None] | None = None,
+        user_left: Callable[
+            [
+                LocalCharacterConversationTarget
+                | CharacterConversationActivationRequest,
+                ConsoleStateT,
+            ],
+            bool,
+        ] = lambda _target, _state: False,
+        keep_opened_target: Callable[[object], None] = lambda _token: None,
     ) -> None:
         self._capture_state = capture_state
         self._revalidate = revalidate
@@ -123,6 +136,8 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
         self._rollback_opened_target = rollback_opened_target
         self._restore_state = restore_state
         self._exact_target_visible = exact_target_visible
+        self._user_left = user_left
+        self._keep_opened_target = keep_opened_target
         self._mutation_lock = mutation_lock or asyncio.Lock()
         self._admission_lock = asyncio.Lock()
         self._admission_changed = asyncio.Event()
@@ -309,6 +324,17 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
                     False,
                 )
 
+            superseded = ConsoleConversationActivationResult(
+                ConsoleActivationResultKind.SUPERSEDED,
+                target.target
+                if isinstance(target, CharacterConversationActivationRequest)
+                else target,
+                True,
+            )
+            if self._user_left(target, prior_state):
+                self.phase = ConsoleActivationPhase.IDLE
+                return replace(superseded, commit_started=False)
+
             commit_started = True
             self.phase = ConsoleActivationPhase.COMMITTING
             commit_event.set()
@@ -341,6 +367,10 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
                     self._commit_opened_target(opened_token)
                 self.phase = ConsoleActivationPhase.IDLE
                 return result
+            if not presentation_refused and self._user_left(target, prior_state):
+                self._keep_opened_target(opened_token)
+                self.phase = ConsoleActivationPhase.IDLE
+                return superseded
         except asyncio.CancelledError:
             if not commit_started:
                 self.phase = ConsoleActivationPhase.IDLE
@@ -381,7 +411,10 @@ class ConsoleConversationActivationCoordinator(Generic[ConsoleStateT]):
                         "Could not remove owned Console session after failed activation"
                     )
             try:
-                if await _maybe_await(self._restore_state(prior_state)) is False:
+                if (
+                    not self._user_left(target, prior_state)
+                    and await _maybe_await(self._restore_state(prior_state)) is False
+                ):
                     presentation_refused = False
             except Exception:  # noqa: BLE001 - rollback is best-effort at boundary
                 presentation_refused = False

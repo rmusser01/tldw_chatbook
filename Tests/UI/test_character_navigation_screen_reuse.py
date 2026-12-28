@@ -253,10 +253,16 @@ async def test_unavailable_route_returns_to_originating_console_character(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "fail_visibility,prior_resume_gate", [(False, False), (True, False), (True, True)]
+    "fail_visibility,prior_resume_gate,switch_away",
+    [
+        (False, False, False),
+        (True, False, False),
+        (True, True, False),
+        (False, False, True),
+    ],
 )
 async def test_character_activation_uses_cached_console_and_preserves_rollback(
-    monkeypatch, tmp_path, fail_visibility, prior_resume_gate
+    monkeypatch, tmp_path, fail_visibility, prior_resume_gate, switch_away
 ):
     _scratch_env(monkeypatch, tmp_path)
     from tldw_chatbook.app import TldwCli
@@ -310,6 +316,24 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
                 lambda _request: False,
             )
 
+        if switch_away:
+            # TASK-51217: the user presses another tab while the chat is rechecked.
+            elsewhere = store.create_session(title="Elsewhere", activate=False)
+            revalidate = console._workspace._revalidate_character_conversation_target
+
+            async def switch_then_revalidate(target):
+                if store.active_session_id != prior_session:
+                    await console._session._activate_native_console_session(
+                        elsewhere.id
+                    )
+                return await revalidate(target)
+
+            monkeypatch.setattr(
+                console._workspace,
+                "_revalidate_character_conversation_target",
+                switch_then_revalidate,
+            )
+
         console._resume_navigation_startup_in_progress = prior_resume_gate
         result = await app.activate_character_conversation_from_roleplay(
             request, asyncio.Event(), lambda _phase: None
@@ -330,6 +354,11 @@ async def test_character_activation_uses_cached_console_and_preserves_rollback(
                 session.persisted_conversation_id != conversation_id
                 for session in store.sessions()
             )
+        elif switch_away:
+            assert result.kind is ConsoleActivationResultKind.SUPERSEDED
+            assert app.screen is console
+            assert roleplay not in app.screen_stack
+            assert store.active_session_id == elsewhere.id
         else:
             assert result.kind is ConsoleActivationResultKind.OPENED
             assert app.screen is console

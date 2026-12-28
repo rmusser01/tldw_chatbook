@@ -1012,17 +1012,32 @@ class ConsoleWorkspaceController:
         )
 
         if self._character_conversation_activation_coordinator is None:
+            from .workspace_activation import (
+                keep_superseded_activation,
+                user_left_character_activation,
+            )
+
+            def capture_state() -> tuple[str | None, int]:
+                store = self._ensure_console_chat_store()
+                return store.active_session_id, store.active_session_epoch()
+
             self._character_conversation_activation_coordinator = ConsoleConversationActivationCoordinator[
-                str | None
+                tuple[str | None, int]
             ](
-                capture_state=lambda: (
-                    self._ensure_console_chat_store().active_session_id
-                ),
+                capture_state=capture_state,
                 revalidate=self._revalidate_character_conversation_target,
                 open_target=self._open_character_conversation_activation,
                 rollback_opened_target=self._rollback_character_conversation_activation,
                 commit_opened_target=self._commit_character_conversation_activation,
-                restore_state=self._restore_character_conversation_prior_session,
+                restore_state=lambda prior: (
+                    self._restore_character_conversation_prior_session(prior[0])
+                ),
+                user_left=lambda target, prior: user_left_character_activation(
+                    self, target, prior[1]
+                ),
+                keep_opened_target=lambda owned: keep_superseded_activation(
+                    self, owned
+                ),
                 exact_target_visible=self._character_conversation_target_visible,
                 mutation_lock=getattr(
                     getattr(self.app_instance, "console_runtime", None),
@@ -6530,7 +6545,10 @@ class ConsoleWorkspaceController:
         from ...Chat.console_conversation_activation import ConsoleActivationResultKind
 
         result = await self.activate_character_conversation(target)
-        if result.kind is ConsoleActivationResultKind.OPENED:
+        if result.kind in (
+            ConsoleActivationResultKind.OPENED,
+            ConsoleActivationResultKind.SUPERSEDED,
+        ):
             return True
         self._screen._failed_character_conversation_target = target
         notify = self._notify_character_navigation or self.app_instance.notify
@@ -6555,8 +6573,14 @@ class ConsoleWorkspaceController:
             ConsoleActivationResultKind,
             ConsoleConversationActivationResult,
         )
+        from .workspace_activation import (
+            keep_superseded_activation,
+            user_left_character_activation,
+        )
 
-        prior_session_id = self._ensure_console_chat_store().active_session_id
+        store = self._ensure_console_chat_store()
+        prior_session_id = store.active_session_id
+        start_epoch = store.active_session_epoch()
         owned_runtime: object | None = None
         failure_kind = ConsoleActivationResultKind.FAILED
         cancellation: asyncio.CancelledError | None = None
@@ -6581,6 +6605,14 @@ class ConsoleWorkspaceController:
                     )
                 if validation is not None:
                     failure_kind = validation
+            if user_left_character_activation(self, request, start_epoch):
+                # The user went to another chat: leave them there, on this Console.
+                if finalize_visible is not None:
+                    await finalize_visible()
+                keep_superseded_activation(self, owned_runtime)
+                return ConsoleConversationActivationResult(
+                    ConsoleActivationResultKind.SUPERSEDED, request.target, True
+                )
         except asyncio.CancelledError as error:
             cancellation = error
         except Exception:  # noqa: BLE001 - committed adapters must enter exact-runtime rollback
@@ -6611,6 +6643,8 @@ class ConsoleWorkspaceController:
                     ).opt(exception=True).error(
                         "Could not remove owned Console session after committed failure"
                     )
+            if user_left_character_activation(self, request, start_epoch):
+                return
             try:
                 await self._restore_character_conversation_prior_session(
                     prior_session_id

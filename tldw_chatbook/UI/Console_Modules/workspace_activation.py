@@ -61,6 +61,61 @@ async def refresh_resumed_session(self, store: Any, session: Any) -> None:
         session.settings = host.replace(session.settings, character_label="")
 
 
+def user_left_character_activation(
+    self,
+    request: host.LocalCharacterConversationTarget
+    | host.CharacterConversationActivationRequest,
+    start_epoch: int,
+) -> bool:
+    """Tell a user who went to another chat apart from an open that failed.
+
+    Args:
+        request: The chat being activated.
+        start_epoch: The store's activation epoch when the activation began.
+
+    Returns:
+        True when another chat is in front and no failed open put it there.
+    """
+    from ...Chat.console_conversation_activation import (
+        CharacterConversationActivationRequest,
+    )
+
+    target = (
+        request.target
+        if isinstance(request, CharacterConversationActivationRequest)
+        else request
+    )
+    store = self._ensure_console_chat_store()
+    epoch = store.active_session_epoch()
+    if epoch == start_epoch or (store.failed_open_left or (None, None))[1] == epoch:
+        return False
+    shown = next(
+        (row for row in store.sessions() if row.id == store.active_session_id), None
+    )
+    return (
+        shown is not None and shown.persisted_conversation_id != target.conversation_id
+    )
+
+
+def keep_superseded_activation(self, owned_runtime: object) -> None:
+    """Leave the opened chat in its tab, unless the user has closed it already.
+
+    Args:
+        owned_runtime: This activation's handle, or None if it opened nothing.
+    """
+    from ...Chat.console_chat_store import ConsoleSavedSessionCleanup
+
+    store = self._ensure_console_chat_store()
+    if (
+        isinstance(owned_runtime, ConsoleSavedSessionCleanup)
+        and owned_runtime.matches(store._sessions.get(owned_runtime.session.id))
+        and store.restored_cleanup_session(owned_runtime.owner) is owned_runtime.session
+    ):
+        store.publish_restored_session(
+            owned_runtime.session, cleanup_owner=owned_runtime.owner
+        )
+
+
 async def _open_character_conversation_activation(
     self,
     request: host.LocalCharacterConversationTarget
@@ -81,10 +136,15 @@ async def _open_character_conversation_activation(
     from ...Chat.console_chat_store import ConsoleSavedSessionCleanup
 
     cleanup_owner = object()
+    start_epoch = store.active_session_epoch()
     try:
         opened = bool(
             await self.open_console_workspace_conversation(
-                target.conversation_id, restore_cleanup_owner=cleanup_owner
+                target.conversation_id,
+                resume_if=lambda: (
+                    not user_left_character_activation(self, target, start_epoch)
+                ),
+                restore_cleanup_owner=cleanup_owner,
             )
         )
     except BaseException:

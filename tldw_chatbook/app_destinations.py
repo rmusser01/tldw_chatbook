@@ -607,7 +607,8 @@ async def activate_character_conversation_from_roleplay(
     Roleplay remains the current screen. Once that check settles, the
     operation enters its non-cancellable finishing phase and mounts Console
     for the final atomic revalidation/hydration.  Failure restores the exact
-    mounted Roleplay caller; only ``OPENED`` replaces it.
+    mounted Roleplay caller; only ``OPENED`` replaces it, or ``SUPERSEDED``
+    when the user has already gone on to another chat in that Console.
     """
 
     from tldw_chatbook.Chat.console_conversation_activation import (
@@ -798,7 +799,10 @@ async def _complete_character_conversation_post_commit(
                 finalize_visible=finalize_visible,
             )
         )
-        if result.kind is ConsoleActivationResultKind.OPENED and transferred:
+        if transferred and result.kind in (
+            ConsoleActivationResultKind.OPENED,
+            ConsoleActivationResultKind.SUPERSEDED,
+        ):
             if not app.is_screen_installed(candidate):
                 app._retain_reusable_navigation_screen(
                     TAB_CHAT, runtime_identity, candidate

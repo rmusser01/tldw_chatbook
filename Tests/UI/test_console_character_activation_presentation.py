@@ -856,3 +856,148 @@ async def test_successful_joined_character_adopts_before_original_creator_rollba
         finally:
             release.set()
             await asyncio.gather(creator, return_exceptions=True)
+
+
+def _exact_request(db):
+    from tldw_chatbook.Character_Chat.character_conversation_navigation import (
+        LocalCharacterConversationTarget,
+        ResolvedLocalCharacterKey,
+    )
+
+    authority = db.get_local_authority_id()
+    row = db.get_conversation_by_id("exact")
+    return CharacterConversationActivationRequest(
+        LocalCharacterConversationTarget(
+            ResolvedLocalCharacterKey(authority, int(row["character_id"])), "exact"
+        ),
+        authority,
+        db.get_character_conversation_search_revision(),
+    )
+
+
+def _hold_activation(monkeypatch, workspace, phase):
+    """Pause the next character activation at one point; return its two events."""
+    import tldw_chatbook.UI.Console_Modules.conversation_token_preparation as tokens
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    chat = workspace._screen
+    opened = []
+
+    async def hold():
+        if not entered.is_set():
+            entered.set()
+            await asyncio.wait_for(release.wait(), WAIT_SECONDS)
+
+    def held(owner, name, *, before=False, ready=lambda: True):
+        actual = getattr(owner, name)
+
+        async def call(*args, **kwargs):
+            if before and ready():
+                await hold()
+            result = await actual(*args, **kwargs)
+            if name == "open_console_workspace_conversation":
+                opened.append(asyncio.current_task())
+            if not before and ready():
+                await hold()
+            return result
+
+        monkeypatch.setattr(owner, name, call)
+
+    held_open = "open_console_workspace_conversation"
+    if phase == "loading":
+        held(tokens, "prepare_conversation_tokens", before=True)
+    elif phase == "opened":
+        held(workspace, held_open)
+    elif phase == "repainting":
+        held(workspace, held_open, ready=lambda: False)
+        held(
+            chat,
+            "_sync_native_console_transcript",
+            ready=lambda: asyncio.current_task() in opened,
+        )
+    else:
+        held(workspace, held_open, ready=lambda: False)
+        held(
+            workspace,
+            "_revalidate_character_conversation_target",
+            before=True,
+            ready=lambda: bool(opened),
+        )
+    return entered, release
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("entry", "phase"),
+    [
+        (entry, phase)
+        for entry in ("roleplay", "console")
+        for phase in ("loading", "opened", "repainting", "rechecking")
+        # Opening from the Console itself has no recheck after the open.
+        if (entry, phase) != ("console", "rechecking")
+    ],
+)
+async def test_switching_chats_during_a_character_activation_keeps_the_users_chat(
+    activation_library, monkeypatch, entry, phase
+):
+    """TASK-51217: the user's own tab press outranks an activation in progress."""
+    owner, _, db = activation_library
+    _seed(owner, db)
+    host = ConsoleHarness(owner)
+    async with host.run_test(size=(120, 50)) as pilot:
+        chat = host.screen
+        await _until(lambda: chat.query("#console-native-composer"))
+        workspace, store = chat._workspace, chat._ensure_console_chat_store()
+        registry = owner.workspace_registry_service
+        registry.create_workspace(workspace_id="ws-elsewhere", name="Elsewhere")
+        prior = store.active_session_id
+        elsewhere = store.create_session(
+            title="Elsewhere", workspace_id="ws-elsewhere", activate=False
+        )
+        await chat._sync_native_console_chat_ui()
+        tab = f"#console-session-tab-{elsewhere.id}"
+        await _until(lambda: chat.query(tab))
+        notices = []
+        monkeypatch.setattr(
+            workspace, "_notify_character_navigation", lambda *a, **k: notices.append(a)
+        )
+        monkeypatch.setattr(owner, "notify", lambda *a, **k: notices.append(a))
+        entered, release = _hold_activation(monkeypatch, workspace, phase)
+        promoted = []
+
+        async def promote():
+            promoted.append(store.active_session_id)
+
+        request = _exact_request(db)
+        activation = asyncio.create_task(
+            workspace.activate_character_conversation_after_commit(
+                request, finalize_visible=promote
+            )
+            if entry == "roleplay"
+            else workspace.open_character_navigation_target(request)
+        )
+        try:
+            await asyncio.wait_for(entered.wait(), WAIT_SECONDS)
+            chat.query_one(tab, Button).press()
+            await _until(lambda: store.active_session_id == elsewhere.id)
+        finally:
+            release.set()
+        result = await asyncio.wait_for(activation, WAIT_SECONDS)
+        await pilot.pause()
+
+        assert store.active_session_id == elsewhere.id
+        assert chat._session._console_visible_draft_session_id == elsewhere.id
+        assert registry.get_active_workspace().workspace_id == "ws-elsewhere"
+        assert notices == []
+        if entry == "roleplay":
+            assert result.kind is ConsoleActivationResultKind.SUPERSEDED
+            # The Console the user is working in replaces Roleplay, once.
+            assert promoted == [elsewhere.id]
+        else:
+            assert result is True
+        exact = [s for s in store.sessions() if s.persisted_conversation_id == "exact"]
+        assert len(exact) == (0 if phase == "loading" else 1)
+        assert prior in {session.id for session in store.sessions()}
+        # Nothing provisional is left behind: the same chat still opens.
+        assert await workspace.open_console_workspace_conversation("exact")
+        assert workspace._character_conversation_target_ready(request)

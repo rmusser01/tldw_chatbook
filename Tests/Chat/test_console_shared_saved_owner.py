@@ -1259,7 +1259,7 @@ async def test_character_open_cancelled_after_joining_releases_its_custody():
     await _cancel(first)
     presenting = asyncio.Event()
 
-    async def open_joined(conversation_id, *, restore_cleanup_owner=None):
+    async def open_joined(conversation_id, *, resume_if, restore_cleanup_owner=None):
         release.set()
         await store.resolve_saved_session(
             conversation_id, cleanup_owner=restore_cleanup_owner
