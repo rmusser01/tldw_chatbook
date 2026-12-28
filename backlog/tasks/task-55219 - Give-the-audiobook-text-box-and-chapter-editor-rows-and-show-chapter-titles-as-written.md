@@ -3,7 +3,7 @@ id: TASK-55219
 title: >-
   Give the audiobook text box and chapter editor rows and show chapter titles as
   written
-status: In Progress
+status: Done
 assignee:
   - '@claude'
 created_date: '2026-12-28 22:00'
@@ -30,12 +30,12 @@ In Lab ▸ Speech ▸ AudioBook/Podcast, two parts of the view cannot be used an
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 In a full-screen terminal (200 by 60), the Content Preview, the chapter table, the chapter details and the chapter text can be scrolled into view whole, each with rows to read
-- [ ] #2 The generation log can be seen whole, with its last line, and pressing Generate brings it into view
-- [ ] #3 The chapter table shows a detected or typed title with its brackets as written
-- [ ] #4 The two toasts after an export show the file name and the error with their brackets as written
-- [ ] #5 The chapter being edited stays highlighted while its title is typed
-- [ ] #6 Each fault has a test that fails without its fix
+- [x] #1 In a full-screen terminal (200 by 60), the Content Preview, the chapter table, the chapter details and the chapter text can be scrolled into view whole, each with rows to read
+- [x] #2 The generation log can be seen whole, with its last line, and pressing Generate brings it into view
+- [x] #3 The chapter table shows a detected or typed title with its brackets as written
+- [x] #4 The two toasts after an export show the file name and the error with their brackets as written
+- [x] #5 The chapter being edited stays highlighted while its title is typed
+- [x] #6 Each fault has a test that fails without its fix
 <!-- AC:END -->
 
 ## Implementation Plan
