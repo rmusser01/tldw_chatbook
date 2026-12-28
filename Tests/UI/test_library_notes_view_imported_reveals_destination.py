@@ -19,6 +19,7 @@ on the receipt's "View 10 imported notes".
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from dataclasses import replace
 from uuid import uuid4
@@ -31,6 +32,7 @@ from Tests.UI.test_library_notes_folder_picker_lists_every_folder import (
     _notes_collapsed,
     _painted,
     _painted_list,
+    _unsettled,
     _wait,
 )
 from Tests.UI.test_library_shell import _wait_for_selector
@@ -116,12 +118,15 @@ async def _landing_window_closed(screen, pilot) -> None:
     )
 
 
-async def _click_settled(host, pilot, selector: str) -> None:
+async def _click_settled(host, pilot, selector: str, *, held: str = "") -> None:
     """Click ``selector`` once it is on screen, uncovered and settled.
 
     Pilot reads the button's cells, then pauses before MouseDown; a repaint
-    in that gap drops the click. Ready on two polls running (the same
-    button in the same cells) before the real click is sent.
+    in that gap drops the click, or presses the button's replacement and
+    reports a miss. Entering Notes starts reads that repaint the list when
+    they land, so the same button in the same cells on two polls running is
+    not enough: no Library worker or Notes repaint may be pending either
+    (``_unsettled``). ``held`` names a worker group the test holds open.
     """
     library = host.screen
     placed = None
@@ -129,7 +134,7 @@ async def _click_settled(host, pilot, selector: str) -> None:
     def clickable() -> bool:
         nonlocal placed
         found = library.query(selector)
-        if not found:
+        if not found or _unsettled(host, library, held=held):
             placed = None
             return False
         button = found.first()
@@ -145,7 +150,10 @@ async def _click_settled(host, pilot, selector: str) -> None:
     await _wait(
         pilot,
         clickable,
-        lambda: f"{selector} on screen, enabled and settled: {_painted(host)}",
+        lambda: (
+            f"{selector} on screen, enabled and settled "
+            f"(pending: {_unsettled(host, library, held=held)}): {_painted(host)}"
+        ),
     )
     assert await pilot.click(selector), f"the click on {selector} hit nothing"
 
@@ -420,6 +428,10 @@ async def test_a_user_who_moves_during_the_reveal_keeps_their_focus(
     """
     if window == "closed-tab":
         _shorten_the_landing_window(monkeypatch)
+    else:  # the click waits for the screen to settle; the window must outlast it
+        monkeypatch.setattr(
+            library_screen_module, "LIBRARY_LIST_ENTRY_FOCUS_ARMED_SECONDS", 60.0
+        )
     host, tree = _mounted(tmp_path)
     folder_id, note_ids = _seed_import(tree)
     gate = _hold_locator(tree, monkeypatch)
@@ -428,7 +440,10 @@ async def test_a_user_who_moves_during_the_reveal_keeps_their_focus(
         await _view_imported(host, screen, pilot, note_ids, (folder_id,))
         await _reveal_held_behind_the_landing(screen, pilot)
         if window == "armed-click":
-            await _click_settled(host, pilot, "#library-notes-filter")
+            assert screen._library_pending_list_entry_focus
+            await _click_settled(
+                host, pilot, "#library-notes-filter", held="library_notes_locator"
+            )
             await _wait(
                 pilot,
                 lambda: getattr(screen.focused, "id", None) == "library-notes-filter",
@@ -569,6 +584,67 @@ async def test_the_first_imported_note_is_revealed_in_other_destination_shapes(
         assert getattr(screen.focused, "folder_id", None) == folder_id
         if folder_id:
             assert folder_id in screen._notes_state.tree_expanded_ids
+
+
+async def test_a_click_waits_for_the_reads_that_repaint_the_list(
+    tmp_path, monkeypatch
+) -> None:
+    """CI run 52271750512: "the click on #library-notes-add-from-files hit nothing".
+
+    Entering Notes also reads Recently deleted, and the list repaints when that
+    read lands. Here one lands at the worst moment: between Pilot's lookup of the
+    button and its MouseDown. A click that waits for the read is sent later.
+    """
+    host, tree = _mounted(tmp_path)
+    scope = tree.profile.scope_service
+    real_read = scope.list_deleted_notes
+    # Not an asyncio.Event: the read runs in a worker thread with its own loop.
+    landed = threading.Event()
+
+    async def held_read(**kwargs):
+        landed.wait(60.0)
+        return await real_read(**kwargs)
+
+    selector = "#library-notes-add-from-files"
+    async with host.run_test(size=(160, 45)) as pilot:
+        screen = await _notes_collapsed(host, pilot)
+        await _wait(pilot, lambda: not _unsettled(host, screen), "the entry reads")
+        try:
+            monkeypatch.setattr(scope, "list_deleted_notes", held_read)
+            screen._refresh_library_notes_trash()
+            real_click, real_pause = pilot.click, pilot.pause
+            aimed_at: Button | None = None
+            polls = 0
+
+            async def pause(*args):
+                nonlocal polls
+                if aimed_at is not None and not landed.is_set():
+                    landed.set()  # the click did not wait for the read
+                    await _wait(
+                        pilot,
+                        lambda: any(
+                            button is not aimed_at and button.region.area
+                            for button in screen.query(selector)
+                        ),
+                        "the repaint to replace the button",
+                    )
+                    return
+                polls += 1
+                if polls == 10:  # two polls are enough for a click that does not wait
+                    landed.set()
+                await real_pause(*args)
+
+            async def click(target):
+                nonlocal aimed_at
+                aimed_at = screen.query_one(target, Button)
+                return await real_click(target)
+
+            monkeypatch.setattr(pilot, "pause", pause)
+            monkeypatch.setattr(pilot, "click", click)
+            await _click_settled(host, pilot, selector)
+            await _wait_for_selector(screen, pilot, "#notes-add-import-once")
+        finally:
+            landed.set()  # a failure above must not leave the reader blocked
 
 
 @private_profile_test
