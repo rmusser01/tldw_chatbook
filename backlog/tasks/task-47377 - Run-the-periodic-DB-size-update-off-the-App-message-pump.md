@@ -233,6 +233,37 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   exit watchdog is armed, and no tick can start an update after it (Textual stops the
   App's timers before Unmount). The wall-clock
   figures above were measured on the dev of 2026-12-13 and not re-run.
+- Later on 2026-12-28: rebased onto dev `097186b3c3` (all 8 commits unchanged, checked
+  with `git range-diff`), reviewed again by a fresh Opus reviewer (2 passes; the fixes are
+  `Review pass 1 (2026-12-28)`), then rebased onto `51c7766b23` (4 backlog-only commits).
+  On `097186b3c3`, Windows private profile, the machine at up to 100% CPU from other
+  programs:
+  - Affected set (this PR's 3 test files, the 11 other test files that reach
+    `DBStatusManager`, the size-ratchet file): 496 passed and 33 failed in 29 min. 31 of
+    the 33 fail on unchanged dev too (footer, Library honesty, footer-token, TTS ownership,
+    and the census layout test). The other two pass on their own on both sides: Library's
+    emergency-return test, and `test_db_status_maintenance.py`'s `cancel_drain` case, which
+    also passes on the head right after the whole start-up performance file (32 passed;
+    dev 30). Its one failure, in the combined head run, was a child process refused at
+    profile binding (`close_unenrolled_clients_and_restart`) before the DB-size code ran.
+  - Library's DB-size Details tests in `test_library_honesty_accessibility.py` are among
+    the 31 here, so `test_library_shell.py::test_details_recomputes_db_sizes_on_open`,
+    which opens Details and recomputes through the direct `update_db_sizes` call, was run
+    instead: it passes on both sides.
+  - `Tests/Architecture -n 4`: 68 failed and 1622 passed on the head (40 min), 76 failed
+    and 1614 passed on dev (54 min). Every head failure also fails on dev; dev's 8 extra are
+    backup-inventory and diagnostic-inventory tests on a run that lost 10 workers to load
+    (the head's lost 3).
+  - After the review fixes: the two booted tests, `test_db_status_manager.py` and #4213's
+    start-up test, 16 passed. Negative controls on unchanged dev with the new test file:
+    the periodic test fails at the App-callback wait (`lambda: ran`), and the shutdown test
+    fails at the pending-task check and quits in 13 s, so a failure before the quit no
+    longer waits out the held thread.
+  - ruff 0.16.6 `check`, the backlog checks and `check_markup_interpolation.py` pass.
+  - The census layout test fails on dev and head alike: dev `3751118836` added the approval
+    card's `warning_widgets[0].update(...)` without a census row. #4556 adds that row; this
+    PR does not copy it, so one PR owns it. CI runs that file for this PR because the PR
+    edits it, so the PR should leave draft only once dev has the row.
 
 ### Not verified
 
