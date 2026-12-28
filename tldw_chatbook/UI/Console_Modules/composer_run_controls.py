@@ -1085,8 +1085,6 @@ async def _dispatch_console_draft_send(
 ) -> bool:
     """Compatibility delegate for the one typed queue-aware dispatcher."""
 
-    import asyncio
-
     from tldw_chatbook.Chat.console_send_diagnostics import send_diagnostic_scope
 
     self._console_draft_spend_refresh.stop()
@@ -1124,12 +1122,12 @@ async def _dispatch_console_draft_send(
 
             diagnostic.outcome = "awaiting_review"
             if in_worker_task():
-                task = self._console_runtime()._turn_custody[received].task
-                outcome = await asyncio.shield(task)
-                return bool(
-                    getattr(outcome, "accepted", False)
-                    or getattr(outcome, "applied", False)
-                )
+                from tldw_chatbook.Chat.console_received_dispatch import received_send_outcome
+
+                sent = await received_send_outcome(self._console_runtime(), received)
+                if not sent:
+                    diagnostic.outcome = "refused"
+                return sent
             return False
         from tldw_chatbook.Chat.console_received_dispatch import own_methods
 

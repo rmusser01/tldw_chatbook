@@ -49,7 +49,7 @@ from typing import Literal, cast
 import pytest
 from textual import events
 from textual.widgets import Button
-from textual.worker import NoActiveWorker, get_current_worker
+from textual.worker import NoActiveWorker, WorkerFailed, get_current_worker
 
 from Tests.UI.app_factory import run_on_host
 from Tests.Agents.test_hook_permissions import hook_file as _hook_file
@@ -60,6 +60,7 @@ from Tests.UI.test_console_workbench_contract import (
     _configure_native_ready_console,
 )
 from Tests.UI.test_destination_shells import _build_test_app
+from tldw_chatbook.Backup_Recovery.bootstrap import RecoveryRequired
 from tldw_chatbook.UI.Console_Modules.dictation import _VOICE_ACK_NOT_SENT
 from tldw_chatbook.UI.Console_Modules.prompt_queue import (
     ConsolePromptDispatchResult,
@@ -600,3 +601,71 @@ async def test_spoken_send_acknowledges_the_reviewed_outcome(
             assert calls == sent
         finally:
             await _release(host, modal, requester)
+
+
+@pytest.mark.parametrize(
+    ("error", "accepted", "said"),
+    [
+        (RuntimeError(CANCELLED), False, [_VOICE_ACK_NOT_SENT]),
+        (RuntimeError("Hooks changed; Send again."), False, [_VOICE_ACK_NOT_SENT]),
+        (
+            RecoveryRequired("console_snapshot_owner_changed"),
+            False,
+            [_VOICE_ACK_NOT_SENT],
+        ),
+        (ValueError("Another session's turn."), False, [_VOICE_ACK_NOT_SENT]),
+        (TypeError("a programming error"), False, None),
+        (RuntimeError("the reply failed"), True, None),
+    ],
+    ids=["cancelled", "hooks", "chat", "value", "programming-error", "after-accept"],
+)
+async def test_spoken_send_says_a_received_refusal_was_not_sent(
+    error, accepted, said, hook_file, monkeypatch
+):
+    """TASK-52417: the received route ends a refused Send with an error, which
+    left the spoken Send silent. A refusal now reads "not sent", after the one
+    notice it always showed; any other error (``said`` is None) still reaches
+    the worker."""
+    from tldw_chatbook.Chat import console_received_dispatch as received
+    from tldw_chatbook.UI.Console_Modules.emergency_stop_hold import received_send_held
+
+    reached = []
+
+    async def refuse(_runtime, record, _source):
+        reached.append(record.session_id)
+        record.inputs.durable_accepted = accepted
+        raise error
+
+    monkeypatch.setattr(received, "_run_received_intent_bound", refuse)
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    notices = _record_notices(app)
+    host = ConsoleHarness(app)
+    async with host.run_test(size=(120, 40)) as pilot:
+        console = host.screen
+        composer = console._console_composer_or_none()
+        composer.load_draft(DRAFT)
+        await pilot.pause()
+        # Until the emergency stop's arrival read lands, a Send takes the older
+        # dispatch route.
+        assert await _until(lambda: not received_send_held(console), 30)
+        spoken: list[str] = []
+        console._speak_status = spoken.append
+        console._console_pending_voice_action = "send"
+        session_id = console._console_visible_send_session_id()
+        worker = console.run_worker(
+            console._run_pending_console_voice_action(session_id),
+            group="test-spoken-send",
+            exit_on_error=False,
+        )
+        if said is None:
+            with pytest.raises(WorkerFailed) as failed:
+                await asyncio.wait_for(worker.wait(), 10)
+            assert failed.value.error is error
+        else:
+            await asyncio.wait_for(worker.wait(), 10)
+            copy = received.preparation_refusal_copy(error)
+            assert notices.count(copy) == 1, notices
+        assert reached == [session_id], "the Send took another route"
+        assert spoken == (said or [])
+        assert composer.draft_text() == DRAFT
