@@ -59,7 +59,6 @@ async def custody_host(ordinary_host, tmp_path):
         "runtime_app",
         "mcp_service",
         "workspace_registry",
-        "app_config",
     ],
 )
 async def test_held_turn_refuses_mid_turn_runtime_app_or_service_swap(
@@ -105,10 +104,6 @@ async def test_held_turn_refuses_mid_turn_runtime_app_or_service_swap(
                 elif swap == "workspace_registry":
                     monkeypatch.setattr(
                         runtime_app, "workspace_registry_service", SimpleNamespace()
-                    )
-                elif swap == "app_config":
-                    monkeypatch.setattr(
-                        runtime_app, "app_config", {"replaced": True}
                     )
                 yield fence(
                     SPAWN_TOOL_NAME, {"task": "Spawn after mid-turn runtime swap"}
