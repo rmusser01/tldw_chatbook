@@ -234,18 +234,22 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   App's timers before Unmount). The wall-clock
   figures above were measured on the dev of 2026-12-13 and not re-run.
 - Later on 2026-12-28: rebased onto dev `097186b3c3` (all 8 commits unchanged, checked
-  with `git range-diff`), reviewed again by a fresh Opus reviewer (2 passes; the fixes are
-  `Review pass 1 (2026-12-28)`), then rebased onto `51c7766b23` (4 backlog-only commits).
+  with `git range-diff`), reviewed again by a fresh Opus reviewer (3 passes; the test and
+  docstring fixes are `Review pass 1 (2026-12-28)`, the text fixes are in these notes and
+  the PR description), then rebased onto `51c7766b23` (4 backlog-only commits, so these
+  runs stand for it).
   On `097186b3c3`, Windows private profile, the machine at up to 100% CPU from other
   programs:
-  - Affected set (this PR's 3 test files, the 11 other test files that reach
-    `DBStatusManager`, the size-ratchet file): 496 passed and 33 failed in 29 min. 31 of
+  - Affected set (this PR's 3 test files; 11 other test files that reach
+    `DBStatusManager`, picked by a grep for `start_update_task`, `_periodic_db_size` and
+    `db_status_manager`: `Backup_Recovery/test_db_status_maintenance.py`, `DB/test_sync_log_retention.py`, `Performance/test_footer_token_timer_retired.py`, `TTS/test_tts_app_ownership.py`, `UI/test_app_footer_shortcut_context.py`, `UI/test_footer_token_counter_retired.py`, `UI/test_library_crit10_notes_details.py`, `UI/test_library_crit9_rail.py`, `UI/test_library_honesty_accessibility.py`, `UI/test_ui_responsiveness.py` and `UI/test_writing_helper_runtime.py`; the size-ratchet file): 496 passed and 33 failed in 29 min. 31 of
     the 33 fail on unchanged dev too (footer, Library honesty, footer-token, TTS ownership,
     and the census layout test). The other two pass on their own on both sides: Library's
     emergency-return test, and `test_db_status_maintenance.py`'s `cancel_drain` case, which
-    also passes on the head right after the whole start-up performance file (32 passed;
-    dev 30). Its one failure, in the combined head run, was a child process refused at
-    profile binding (`close_unenrolled_clients_and_restart`) before the DB-size code ran.
+    also passed on the head right after the whole start-up performance file, the order it
+    failed in (32 passed; dev 30). Its one failure, in the combined head run, was a child
+    process refused at profile binding (`close_unenrolled_clients_and_restart`, a 0.1 s
+    maintenance-admission wait timing out) before the DB-size code ran.
   - Library's DB-size Details tests in `test_library_honesty_accessibility.py` are among
     the 31 here, so `test_library_shell.py::test_details_recomputes_db_sizes_on_open`,
     which opens Details and recomputes through the direct `update_db_sizes` call, was run
@@ -253,7 +257,7 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   - `Tests/Architecture -n 4`: 68 failed and 1622 passed on the head (40 min), 76 failed
     and 1614 passed on dev (54 min). Every head failure also fails on dev; dev's 8 extra are
     backup-inventory and diagnostic-inventory tests on a run that lost 10 workers to load
-    (the head's lost 3).
+    (the head's lost 5).
   - After the review fixes: the two booted tests, `test_db_status_manager.py` and #4213's
     start-up test, 16 passed. Negative controls on unchanged dev with the new test file:
     the periodic test fails at the App-callback wait (`lambda: ran`), and the shutdown test
