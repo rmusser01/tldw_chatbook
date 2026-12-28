@@ -324,17 +324,31 @@ async def _choose(
     Returns the mutation the choice ran.
     """
     ran = len(outcomes)
-    await _open_picker(host, pilot, button_id)
+    picker = await _open_picker(host, pilot, button_id)
     await pilot.press(*query)
+    # TASK-50078: "stud" lists the same rows as "study". Until the list answers
+    # all of ``query``, Down only asks for it and Enter may choose nothing.
     await _wait(
         pilot,
-        lambda: _picker_rows(host) == rows and total in _painted(host),
         lambda: (
-            f"the list narrowed to {rows} ({total}): {_picker_rows(host)} "
+            picker._shown_query == query
+            and _picker_rows(host) == rows
+            and total in _painted(host)
+        ),
+        lambda: (
+            f"the list narrowed to {rows} ({total}) for {query!r}: "
+            f"{_picker_rows(host)} for {picker._shown_query!r} "
             f"{_painted(host)}"
         ),
     )
-    await pilot.press("down", "enter")
+    await pilot.press("down")
+    # Focus moves in a later callback; until then Enter still goes to the filter.
+    await _wait(
+        pilot,
+        lambda: picker.focused is picker._rows()[0],
+        lambda: f"Down to focus the first folder ({picker.focused!r})",
+    )
+    await pilot.press("enter")
     await _wait(pilot, lambda: host.screen is screen, "the picker to choose")
     await _wait(pilot, lambda: len(outcomes) > ran, "the chosen mutation to run")
     return outcomes[-1]
