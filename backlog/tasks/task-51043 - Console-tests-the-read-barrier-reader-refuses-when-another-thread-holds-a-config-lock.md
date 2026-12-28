@@ -34,6 +34,7 @@ The test holds the Console's display read at its entry, closes a tab, releases t
 - [x] #2 It is shown whether the app gets a current display by itself after a refused read
 - [x] #3 The `coalesced` case passes while another thread holds a config lock at the moment of release, and still requires the same held read to reach native code and return checked source proof
 - [x] #4 All three cases, and the maintenance test that shares the gate, pass in repeated runs
+- [x] #5 `coalesced`, `same_session_drain` and the maintenance test pass while another thread holds a config lock as the held full sync starts
 <!-- AC:END -->
 
 ## Implementation Plan
@@ -65,6 +66,12 @@ The app was right and the test was wrong, so only the test changed. Before the r
 - new test, all three cases: 3 runs, 9 passed.
 - maintenance file: 2 runs, 6 passed.
 - `preflight.sh` and `Tests/lint/ruff_gate.py` pass.
+
+**A second collision, same cause, earlier in the test (2026-12-28).** `same_session_drain` failed in CI on PR 4504 at `_console_session_tabs_sync_calls >= 2`. The full sync that the test holds at the Surface await also probes the config locks as it starts (`config_sync.sync_console_core_state`). If another thread holds one, it owes a whole replay, and until that replay runs every other full sync returns before its tab publication, the closing tab's included. The replay waits for the held sync, so the second publication never comes. In the app nothing holds that sync.
+- `_own_config_locks` holds both locks on the loop's thread while that sync starts, and the test then checks that no replay is owed. The maintenance test with the same setup uses it too.
+- Old test with a forced holder: `same_session_drain` and `coalesced` both failed at that assertion, with one publication and the replay owed. Without the holder: 1 passed.
+- New tests with another thread holding the lock for 0.5 s as the sync starts: 3 passed, and the maintenance test passed.
+- The CI log does not show the replay flag, so for that run the cause is inferred.
 
 **Not covered.** A real config save at that moment would still fail the test, because a save changes the config generation and the read then gets no proof. That was so before, and no probe showed one.
 

@@ -8,7 +8,7 @@ import os
 import sys
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from types import CodeType, FunctionType
@@ -671,6 +671,24 @@ def _original_close_read_drain(runtime, session_id):
         assert type(runtime).close_session is close and close.__code__ is close_code
 
 
+@contextmanager
+def _own_config_locks():
+    """Hold both config locks on the event loop's thread while a sync starts.
+
+    A full sync only probes them: if another thread holds one, it owes a whole
+    replay, and until that runs every other full sync returns before its tab
+    publication. A sync held at the Surface await keeps the replay waiting, so
+    the second publication these tests wait for never comes (TASK-51043).
+    """
+    from tldw_chatbook import config
+
+    with ExitStack() as held:
+        for lock in (config._settings_rebuild_lock(), config._config_file_lock()):
+            assert lock.acquire(timeout=4), "a config lock was never freed"
+            held.callback(lock.release)
+        yield
+
+
 async def _event_within(event, *, timeout=10.0):
     """Observe an existing completion event without periodic UI work."""
     try:
@@ -838,12 +856,16 @@ async def test_actual_close_publishes_real_tabs_before_stock_read_release(
                 lock_owned = True
                 entry = _OriginalSurfaceEntry(console, surface)
                 entry.start()
-                held_sync = asyncio.create_task(console._sync_native_console_chat_ui())
-                entry.task = held_sync
-                # Current FULL returns False for cold readiness. Hold its real
-                # earlier Surface await, and admit the original read separately.
-                warming = asyncio.create_task(projection.warm())
-                assert await _event_within(entry.entered)
+                with _own_config_locks():
+                    held_sync = asyncio.create_task(console._sync_native_console_chat_ui())
+                    entry.task = held_sync
+                    # Current FULL returns False for cold readiness. Hold its real
+                    # earlier Surface await, and admit the original read separately.
+                    warming = asyncio.create_task(projection.warm())
+                    assert await _event_within(entry.entered)
+                assert not getattr(
+                    console, "_console_control_bar_replay_whole_sync", False
+                ), "the held sync owes a replay"
                 assert await _event_within(gate.entered_async), "original reader was never admitted"
                 assert console._console_sync_in_progress
                 assert doomed.id in _session_ids(controller.store)

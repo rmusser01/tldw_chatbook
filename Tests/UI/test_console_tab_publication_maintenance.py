@@ -21,6 +21,7 @@ from Tests.UI.test_console_session_tab_close import (
 )
 from Tests.UI.test_console_tab_publication_read_barrier import (
     _OriginalReadGate,
+    _own_config_locks,
     _shape,
     _source_code,
 )
@@ -187,10 +188,14 @@ async def test_original_maintenance_drain_waits_for_coalesced_actual_tab_publica
             # readiness correctly returns False instead of blocking FULL.
             await surface._session_sync_lock.acquire()
             lock_owned = True
-            whole = asyncio.create_task(console._sync_native_console_chat_ui())
-            entry.task = whole
-            warming = asyncio.create_task(projection.warm())
-            assert await _loop_wait(entry.entered.is_set)
+            with _own_config_locks():
+                whole = asyncio.create_task(console._sync_native_console_chat_ui())
+                entry.task = whole
+                warming = asyncio.create_task(projection.warm())
+                assert await _loop_wait(entry.entered.is_set)
+            assert not getattr(
+                console, "_console_control_bar_replay_whole_sync", False
+            ), "the held sync owes a replay"
             assert await _loop_wait(
                 read_gate.entered.is_set
             ), "original stock reader not admitted"
