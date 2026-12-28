@@ -235,11 +235,15 @@ async def main():
         screen.query_one('#backup-start-restore', Button).focus()
         await pilot.press('enter')
         service = app.recovery_service
-        operation = service.current()['operation_id']
         async with asyncio.timeout(35):
-            while service.status(operation)['state'] == 'running':
+            # Start runs start_restore on a worker thread; until it does,
+            # current() is still the inspection. Read status() only at the end:
+            # it reads the pending records, and the restore may be writing one.
+            while (current := service.current())['kind'] != 'restore' or current['state'] == 'running':
                 await asyncio.sleep(.03)
-        state = service.status(operation)
+                text = str(screen.query_one('#backup-message', Static).render())
+                assert 'could not start' not in text, text
+        state = service.status(current['operation_id'])
         print('checkpoint: isolated terminal', dict(state), flush=True)
         assert state['state'] == 'succeeded' and state['result']['restoration_validated'], dict(state)
         await pilot.pause()
