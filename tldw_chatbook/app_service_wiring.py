@@ -3057,6 +3057,15 @@ class ServiceWiringMixin(
             local_service=self.local_mcp_control_service,
             server_service=self.server_unified_mcp_service,
         )
+        # Built now, not on first read: a reader could build it while a Send was
+        # being prepared, and the Send, which pins this slot, was then refused
+        # (TASK-49013). After a failure here the next reader tries again.
+        try:
+            self.unified_mcp_service.permission_store  # noqa: B018
+        except Exception as exc:  # noqa: BLE001 - a bad file must not stop start-up
+            logger.warning(
+                f"MCP permission store not built at start-up: {type(exc).__name__}"
+            )
         try:
             self.server_text2sql_service = ServerText2SQLService.from_config(
                 self.app_config,

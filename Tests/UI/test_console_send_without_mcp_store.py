@@ -21,6 +21,10 @@ Console default). Unbound, the turn's native sources refused it with
 `mcp_source_not_installed`; a bound store keeps its source proofs.
 TASK-42016: so do the draft-snapshot sends.
 
+TASK-49013: the app has its permission store from start-up. It used to be built
+on first read. When that happened while the first Send was being prepared, the
+Send was refused.
+
 TASK-42018: the launcher for the probes that show an unseen receipt never
 reaches the next bootstrap-profile test lives here, in a laned file. With
 that clear in ``Tests/conftest.py``, TASK-42138 removed this file's own two
@@ -60,12 +64,18 @@ from tldw_chatbook.Chat import console_configuration_preparation as preparation
 from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
 from tldw_chatbook.MCP.console_snapshot import (
     UNBOUND_MCP_STORE_REASON,
+    _CapturedSources,
     _source_identity,
 )
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from tldw_chatbook.Widgets.Console.console_run_inspector import ConsoleRunInspector
 
 pytestmark = pytest.mark.bootstrap_profile
+# Where files cannot be pinned (Windows), stores stay unbound: a Send does not
+# prove them, and a link is not refused.
+bound_stores_only = pytest.mark.skipif(
+    not raw_participants._pinned_io_available(), reason="stores stay unbound here"
+)
 
 
 class _ToolRecordingGateway(CapturingGateway):
@@ -216,6 +226,46 @@ def _agent_sources(app) -> native_source_storage._AgentSources:
     )
 
 
+@bound_stores_only
+def test_the_first_read_of_the_permission_store_does_not_refuse_a_send():
+    """TASK-49013: a Send pins its MCP sources before anything else reads them.
+
+    Any other reader, such as the Console's access display, could build the
+    permission store in the meantime. The Send was then refused
+    (`mcp_source_selection_changed`).
+    """
+    app = _build_console_send_test_app()
+    service = app.unified_mcp_service
+    send = _CapturedSources(service)
+    turn = _agent_sources(app)
+
+    store = service.permission_store  # what the access display reads
+
+    send.require_current()
+    assert send.permission_owner() is store
+    assert turn.permission is store
+
+
+@bound_stores_only
+def test_an_unusable_permission_file_does_not_stop_start_up(tmp_path):
+    """TASK-49013: start-up builds the store, but the app never depends on it."""
+    path = config_module.get_user_data_dir() / "mcp_permissions.json"
+    kept = path.with_name("mcp_permissions.kept")
+    if path.exists():  # every test here shares the bootstrap profile
+        path.rename(kept)
+    path.symlink_to(tmp_path / "elsewhere.json")
+    try:
+        service = _build_console_send_test_app().unified_mcp_service
+
+        assert service._permission_store is None
+        with pytest.raises(RecoveryRequired):
+            service.permission_store  # noqa: B018 - a later read still says why
+    finally:
+        path.unlink()
+        if kept.exists():
+            kept.rename(path)
+
+
 @pytest.mark.parametrize("profile", ["bound", "no-pinned-io", "replaced-reader"])
 def test_turn_sources_prove_a_bound_store_and_select_an_unbound_ones_permissions(
     monkeypatch, profile
@@ -239,7 +289,8 @@ def test_turn_sources_prove_a_bound_store_and_select_an_unbound_ones_permissions
         monkeypatch.setattr(
             service, "get_kill_switch", lambda *a, **k: original(*a, **k), raising=False
         )
-    assert service._permission_store is None
+    assert service._permission_store is not None  # start-up built it
+    service._permission_store = None  # as when start-up could not
 
     if profile == "replaced-reader":
         with pytest.raises(RecoveryRequired, match="mcp_source_not_installed"):
