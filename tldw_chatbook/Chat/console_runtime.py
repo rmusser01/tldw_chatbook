@@ -2008,15 +2008,9 @@ class ConsoleRuntime:
         """Acknowledge exact durable receipts, serialized with attention reads."""
         if not rendered or self.host_presentation_hidden:
             return ()
-        attached_view = self.view
-        attached_generation = self._attached_generation
-        if (
-            attached_view is not None
-            or view is not None
-            or attachment_generation is not None
-        ) and (
-            view is not attached_view
-            or attachment_generation != attached_generation
+        attached_view, attached_generation = self.view, self._attached_generation
+        if (attached_view is not None or view is not None or attachment_generation is not None) and (
+            view is not attached_view or attachment_generation != attached_generation
         ):
             return ()
         service = self._console_local_marks_service()
@@ -2027,15 +2021,9 @@ class ConsoleRuntime:
         with self._attention_operation_lock:
             if self.host_presentation_hidden:
                 return ()
-            attached_view = self.view
-            attached_generation = self._attached_generation
-            if (
-                attached_view is not None
-                or view is not None
-                or attachment_generation is not None
-            ) and (
-                view is not attached_view
-                or attachment_generation != attached_generation
+            attached_view, attached_generation = self.view, self._attached_generation
+            if (attached_view is not None or view is not None or attachment_generation is not None) and (
+                view is not attached_view or attachment_generation != attached_generation
             ):
                 return ()
             acknowledged: list[str] = []
@@ -5539,7 +5527,7 @@ class ConsoleRuntime:
     def has_answerable_view(self) -> bool:
         """A reconciled attachment must also be the currently displayed screen."""
         view = self.view
-        if view is None or self._reconciled_view is not view:
+        if view is None or self._reconciled_view is not view or self.host_presentation_hidden:
             return False
         try:
             return view.app.screen is view

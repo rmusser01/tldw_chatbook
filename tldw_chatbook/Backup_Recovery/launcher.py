@@ -660,11 +660,11 @@ def recovery_app(reason: str, *, restart_request=None):
 
 def minimal_recovery(reason: str, *, restart_request=None) -> int:
     """Run a recovery-only UI when ordinary startup cannot safely proceed."""
-    from tldw_chatbook.app_entry import _resolve_app_exit_code
+    from tldw_chatbook.app_services import resolve_app_exit_code
 
     app = recovery_app(reason, restart_request=restart_request)
     app.run()
-    return _resolve_app_exit_code(app, crashed=False)
+    return resolve_app_exit_code(app, crashed=False)
 
 
 def _path(value: str) -> Path:
