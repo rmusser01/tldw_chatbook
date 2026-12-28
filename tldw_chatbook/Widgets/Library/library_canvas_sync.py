@@ -37,6 +37,8 @@ from textual.css.query import NoMatches
 from textual.events import Key
 from textual.widgets import Button, Input, TextArea
 
+from ..adaptive_pane_shell import AdaptivePaneGrip
+
 
 class PostRecomposeCallback:
     """Mixin: run one queued callback right after this widget recomposes.
@@ -289,11 +291,29 @@ def follow_notes_focus(screen: Any, asked_on: Any = None) -> Callable[[Any], Any
     return follow
 
 
+def sync_notes_layout(screen: Any) -> None:
+    """Fit the Notes panes to the window, which is no move of the user's focus.
+
+    In a small window ``n`` closes the list, and the layout then moves focus to
+    the list's grip. Nobody chose that grip (TASK-51367).
+
+    Args:
+        screen: The Library screen, or a controller that holds it.
+    """
+    owner = getattr(screen, "_screen", screen)
+    place = getattr(owner, "focus_place", None)
+    screen._sync_library_notes_reader_layout_from_shell()
+    if isinstance(getattr(owner, "focused", None), AdaptivePaneGrip):
+        owner.focus_place = place
+
+
 #: Keys that only move focus or tick a row, so the next key can follow at once.
 _QUICK_KEYS = frozenset(
     "up down left right home end pageup pagedown tab shift+tab slash f6 shift+f6 space"
     .split()
 )
+#: How long Enter does nothing on a grip that has focus although nobody chose it.
+_UNCHOSEN_GRIP_SECONDS = 1.0
 _NOTES_PANES = (
     "library-note-work-pane",
     "library-notes-canvas",
@@ -359,6 +379,9 @@ class WaitingKeys:
         #: What had focus when the key that came up last was handed out. A click
         #: or another key can be faster than that key's way up.
         self.typed_on: Any = None
+        #: A grip nobody chose, what had focus before, and when a key was first
+        #: dropped there with nothing running.
+        self._parked: Optional[tuple[Any, Any, float]] = None
 
     def drop(self, clicked: Any) -> None:
         """Drop the keys if the user clicked a control after them."""
@@ -397,6 +420,9 @@ class WaitingKeys:
         first = came_up or again or not waiting
         if first and not self._wait(event):
             if again and came_up and self._misses(event):
+                event.stop().prevent_default()
+                return True
+            if self._comes_too_early(event):
                 event.stop().prevent_default()
                 return True
             # It acts now. The next key waits until it has, except in a field,
@@ -443,6 +469,39 @@ class WaitingKeys:
             ):
                 return True
         return False
+
+    def _comes_too_early(self, key: Key) -> bool:
+        """Return whether ``key`` was typed before its control has focus.
+
+        TASK-51367: after ``n`` or Undo there are moments without a repaint in
+        which focus is still parked on a pane's grip. Enter closed that pane, for
+        good, and a letter of the new note's title ran a command of the list.
+
+        If nothing runs any more and focus stays on that grip, it works again
+        after a second: a key must not be dead for good.
+        """
+        screen, press = self._screen, key.key in ("enter", "space")
+        if (
+            not (press or key.is_printable)
+            or self._in_a_field()
+            or not screen._library_notes_workflow_active()
+        ):
+            return False
+        running = {worker.group for worker in screen.workers if not worker.is_finished}
+        changing = "library_note_mutation" in running
+        # "n" first goes to the New note page, like a press on a rail row.
+        switching = "library_rail_row_switch" in running
+        if not press:
+            return switching or (changing and screen._notes_state.create_running)
+        grip, place = screen.focused, screen.focus_place
+        if grip is place or not isinstance(grip, AdaptivePaneGrip):
+            return False
+        if changing or switching:
+            self._parked = None
+            return True
+        if self._parked is None or self._parked[:2] != (grip, place):
+            self._parked = (grip, place, key.time)
+        return key.time - self._parked[2] < _UNCHOSEN_GRIP_SECONDS
 
     def _in_a_field(self) -> bool:
         return isinstance(self._screen.focused, (Input, TextArea))

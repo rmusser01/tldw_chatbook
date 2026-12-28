@@ -72,13 +72,14 @@ from tldw_chatbook.Notes.note_import_execution_models import (
 )
 from tldw_chatbook.UI.Screens import library_screen as library_screen_module
 from tldw_chatbook.UI.Screens.library_screen import LibraryScreen
-from tldw_chatbook.Widgets.Library.library_canvas_sync import WaitingKeys
+from tldw_chatbook.Widgets.Library.library_canvas_sync import WaitingKeys, repaints
 from tldw_chatbook.Widgets.Library.library_file_notes_workspace import (
     LibraryFileNotesWorkspace,
 )
 from tldw_chatbook.Widgets.Library.library_note_folder_dialog import (
     LibraryNoteFolderTargetDialog,
 )
+from tldw_chatbook.Widgets.adaptive_pane_shell import AdaptivePaneGrip
 from tldw_chatbook.app_keep_alive import _exception_frames, retire_dead_pump
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.bootstrap_profile]
@@ -1876,6 +1877,245 @@ async def test_enter_twice_during_a_notes_repaint_does_one_thing(
         assert seed.deleted() == still_deleted
 
 
+async def _on_a_grip(screen) -> None:
+    """Wait until focus is on a pane grip, no repaint is on its way, and the key
+    before has taken effect: what is typed then does not wait."""
+    late = time.monotonic() + WAIT
+    waiting = screen._waiting_keys
+    while True:
+        canvases = screen.query("#library-notes-canvas, #library-note-work-pane")
+        state = (
+            screen.focused,
+            [canvas.id for canvas in canvases if repaints(canvas)],
+            waiting._sent,
+            list(waiting._keys),
+        )
+        if isinstance(state[0], AdaptivePaneGrip) and not any(state[1:]):
+            return
+        assert time.monotonic() < late, f"no key-ready grip: {state}"
+        await asyncio.sleep(0.01)
+
+
+@contextlib.asynccontextmanager
+async def _notes_with_a_held_change(tmp_path, monkeypatch, size=SIZE):
+    """Notes over a real database, where a new or restored note stops halfway.
+
+    Yields what the tests use. While ``held.on``, the note is in the database but
+    the screen hears of it only after ``held.release``. ``held.saved`` lists the
+    pane settings that were to be saved.
+    """
+    held = SimpleNamespace(release=asyncio.Event(), saved=[], on=False)
+    call = LibraryScreen._run_library_service_call
+
+    async def halfway(service, *args, **kwargs):
+        result = await call(service, *args, **kwargs)
+        name = getattr(service, "__name__", "")
+        if held.on and name in ("save_note", "restore_note"):
+            await held.release.wait()
+        return result
+
+    async def save(self, *preference, **_kwargs) -> None:
+        held.saved.append(preference)
+
+    monkeypatch.setattr(
+        LibraryScreen, "_run_library_service_call", staticmethod(halfway)
+    )
+    monkeypatch.setattr(LibraryScreen, "_persist_library_reader_preference", save)
+    plain, held.seed = _mounted_with_trash(tmp_path, 1)
+    host = _Host(plain.app_instance, screen=LibraryScreen(plain.app_instance))
+    async with host.run_test(size=size) as pilot:
+        screen = _active_library_screen(host)
+        await _wait_for_library_shell(screen, pilot)
+        await _open_notes_settled(screen, pilot)
+        await _until(pilot, lambda: notes_settled(screen), "the list")
+        yield host, pilot, screen, held
+        held.release.set()
+
+
+async def _delete_a_note(host, pilot, screen, held) -> None:
+    """Delete a note in its editor. Focus ends on Undo."""
+    row = next(
+        row
+        for row in screen.query(".library-notes-tree-note-row")
+        if row.note_id == held.seed.profile.other_id
+    )
+    row.press()
+    await _until(
+        pilot,
+        lambda: _focus_is(screen, "library-note-body") and notes_settled(screen),
+        "the note",
+        timeout=3 * WAIT,  # the first editor in a process is slow
+    )
+    screen.query_one("#library-note-context").press()
+    await _until(
+        pilot, lambda: _laid_out(screen, "#library-note-context-delete"), "Info"
+    )
+    screen.query_one("#library-note-context-delete").press()
+    await _until(
+        pilot, lambda: _focus_is(screen, "library-note-delete-cancel"), "the question"
+    )
+    screen.query_one("#library-note-delete-confirm").press()
+    await _settled_on(
+        pilot,
+        host,
+        screen,
+        lambda: _focus_is(screen, "library-notes-delete-undo"),
+        lambda: f"Undo: {screen.focused!r}",
+    )
+
+
+@pytest.mark.parametrize(
+    ("typed", "size"),
+    [(typed, SIZE) for typed in ("enter", "space", "i", "slash", "h,i,n,t", "n,i")]
+    # Here the list closes for the New note page, and the layout moves focus.
+    + [("enter", (80, 24)), ("space", (80, 24))],
+)
+async def test_a_key_right_after_n_closes_no_pane_and_runs_no_command(
+    tmp_path, monkeypatch, typed, size
+) -> None:
+    """TASK-51367: until the new note's title has focus, it can be parked on the
+    Library pane's grip with no repaint on its way. Enter closed that pane, and
+    that was saved. ``i`` opened Import media, and ``/`` went to the filter."""
+    async with _notes_with_a_held_change(tmp_path, monkeypatch, size) as parts:
+        host, pilot, screen, held = parts
+        preferences = screen._notes_state.reader_preferences
+        before = len(held.seed.profile.rows())
+        held.on = True
+        if not typed.startswith("n,"):  # else all of it is typed at once
+            await _send_input(host, screen, "n")
+            await _on_a_grip(screen)
+        await _send_input(host, screen, typed)
+        await pilot.pause(0.3)
+        assert not held.saved
+        # Nor anything else. A repaint of something else can come in between.
+        await _on_a_grip(screen)
+        held.on = False
+        held.release.set()
+        await _until(
+            pilot,
+            lambda: _focus_is(screen, "library-note-title") and notes_settled(screen),
+            f"the title: {screen.focused!r}",
+            timeout=3 * WAIT,
+        )
+        await pilot.pause(0.3)
+        assert not held.saved
+        assert screen._notes_state.reader_preferences == preferences
+        assert _focus_is(screen, "library-note-title")
+        assert screen._notes_state.filter == ""
+        assert screen._library_selected_row_id == "browse-notes"
+        assert len(held.seed.profile.rows()) == before + 1
+
+
+@pytest.mark.parametrize("typed", ["enter", "space", "enter,enter"])
+async def test_a_key_right_after_undo_closes_no_pane(
+    tmp_path, monkeypatch, typed
+) -> None:
+    """TASK-51367: the same after Undo for a deleted note, until its row has
+    focus: a second Enter on Undo closed the Library pane."""
+    async with _notes_with_a_held_change(tmp_path, monkeypatch) as parts:
+        host, pilot, screen, held = parts
+        await _delete_a_note(host, pilot, screen, held)
+        held.on = True
+        await _send_input(host, screen, "enter")
+        await _on_a_grip(screen)
+        await _send_input(host, screen, typed)
+        await pilot.pause(0.3)
+        assert not held.saved
+        # Nor anything else. A repaint of something else can come in between.
+        await _on_a_grip(screen)
+        held.on = False
+        held.release.set()
+        note_id = held.seed.profile.other_id
+        await _settled_on(
+            pilot,
+            host,
+            screen,
+            lambda: getattr(screen.focused, "note_id", None) == note_id,
+            lambda: f"the note's row: {screen.focused!r}",
+        )
+        assert not held.saved
+        assert screen._notes_state.reader_layout.library_open
+        assert screen._notes_state.view == "list"
+
+
+@pytest.mark.parametrize("saving", [False, True])
+async def test_a_pane_grip_the_user_chose_takes_enter_and_space(
+    tmp_path, monkeypatch, saving
+) -> None:
+    """TASK-51367: only a grip that nobody chose ignores Enter. One that the user
+    clicked or tabbed to works, also while a new note is still being saved."""
+    async with _notes_with_a_held_change(tmp_path, monkeypatch) as parts:
+        host, pilot, screen, held = parts
+        grip = screen.query_one("#library-browse-library-grip")
+        if saving:
+            held.on = True
+            await _send_input(host, screen, "n")
+            await _on_a_grip(screen)
+            assert screen.focused is grip
+
+        async def toggles(act: str, open_after: bool) -> None:
+            count = len(held.saved)
+            # Textual's button takes no press for 0.2 s after the one before.
+            await _soon(lambda: not grip.has_class("-active"), "the flash to end")
+            if act == "click":
+                assert await pilot.click(f"#{grip.id}")
+            else:
+                await _send_input(host, screen, act)
+            await _until(
+                pilot,
+                lambda: screen._notes_state.reader_layout.library_open is open_after
+                and len(held.saved) == count + 1,
+                f"{act} to toggle the pane",
+            )
+            await pilot.pause()
+
+        await toggles("click", False)
+        await toggles("enter", True)  # focus goes into the pane
+        chain = screen.focus_chain
+        screen.set_focus(chain[chain.index(grip) - 1])
+        await pilot.pause()
+        await _send_input(host, screen, "tab")
+        assert screen.focused is grip
+        await toggles("space", False)
+        await toggles("space", True)
+
+
+def test_a_grip_that_keeps_its_focus_works_again_after_a_moment() -> None:
+    """TASK-51367: if focus stays on a grip nobody chose, Enter is not dead for
+    good. The second starts when nothing runs any more, not before."""
+    grip = AdaptivePaneGrip(
+        "library", open=True, pane_label="Library", destination_class="grip"
+    )
+    work = SimpleNamespace(group="library_note_mutation", is_finished=False)
+    screen = SimpleNamespace(
+        focused=grip,
+        focus_place=object(),
+        workers=[work],
+        _library_notes_workflow_active=lambda: True,
+        _notes_state=SimpleNamespace(create_running=False),
+    )
+    waiting = WaitingKeys(screen)
+
+    def ignored(key: str, at: float) -> bool:
+        event = events.Key(key, " " if key == "space" else None)
+        event.time = at
+        return waiting._comes_too_early(event)
+
+    assert ignored("enter", 10.0)
+    assert ignored("space", 15.0), "still running"
+    work.is_finished = True
+    assert ignored("enter", 15.1) and ignored("enter", 16.0)
+    assert not ignored("tab", 16.0) and not ignored("n", 16.0), "not a press"
+    assert not ignored("enter", 16.2)
+    screen.focus_place = object()  # focus was elsewhere, and is parked again
+    assert ignored("enter", 20.0)
+    screen._library_notes_workflow_active = lambda: False
+    assert not ignored("enter", 20.1), "the panes of other pages"
+    screen._library_notes_workflow_active = lambda: True
+    screen.focus_place = grip
+    assert not ignored("enter", 20.1), "chosen"
+
+
 #: The control the repaint was asked on, the one focus was last put on, what the
 #: latter's successor does, the captured identity, and the one to restore (its
 #: last item: does the list scroll there).
@@ -2069,6 +2309,7 @@ async def test_keys_that_wait_for_a_notes_repaint(happens, sent) -> None:
         focus_place=control("the control"),
         is_active=True,
         query=lambda selector: [canvas],
+        workers=[],
         _library_notes_semantic_role=lambda control: "",
         _library_notes_workflow_active=lambda: True,
     )
