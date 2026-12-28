@@ -28,6 +28,9 @@ from tldw_chatbook.Agents.ordinary_tree import (
 )
 from tldw_chatbook.Utils.filesystem_identity import capture_directory_chain
 
+# RAW_SHELL_ALL_TOOL_NAMES, spelled out to avoid importing the provider on every first send.
+_RAW_SHELL_TOOL_NAMES = ("shell_exec", "shell_start", "shell_poll", "shell_stop")
+
 def _bootstrap_personal_service(app):
     from tldw_chatbook.Personal_Context.bootstrap import (
         bootstrap_personal_context_service,
@@ -624,10 +627,9 @@ def _capture_maximum(tree, *, hook_read=None):
                     opaque |= "opaque" in tree.local_maximum.values()
                     opaque |= not capture_ordinary_local_sources(tree)
                     raw = getattr_static(tree.app, "raw_cli_runtime", None)
-                    if (
-                        raw is not None
-                        and advertised("shell_exec")
-                        and catalog_allowed("raw_shell", "shell_exec")
+                    if raw is not None and any(
+                        advertised(name) and catalog_allowed("raw_shell", name)
+                        for name in _RAW_SHELL_TOOL_NAMES
                     ):
                         from tldw_chatbook.Tools.raw_cli_executor import ordinary_raw_shell_metadata
 
@@ -1007,12 +1009,13 @@ def _capture_other_providers(tree):
                     ).state
                     != "deny"
                 )
-            if tree.catalog_permits("raw_shell", "shell_exec"):
-                # RAW_SHELL_ALL_TOOL_NAMES, spelled out: importing the provider
-                # here would load it on every first send.
-                tree.other_maximum["raw_shell"] = frozenset(
-                    name
-                    for name in ("shell_exec", "shell_start", "shell_poll", "shell_stop")
-                    if tree.catalog_permits("raw_shell", name)
-                )
+            # RAW_SHELL_ALL_TOOL_NAMES, spelled out: importing the provider
+            # here would load it on every first send.
+            raw_shell_permitted = frozenset(
+                name
+                for name in _RAW_SHELL_TOOL_NAMES
+                if tree.catalog_permits("raw_shell", name)
+            )
+            if raw_shell_permitted:
+                tree.other_maximum["raw_shell"] = raw_shell_permitted
     return opaque
