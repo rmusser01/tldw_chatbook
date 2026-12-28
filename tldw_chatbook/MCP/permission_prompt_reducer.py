@@ -15,8 +15,10 @@ from tldw_chatbook.MCP.hub_tool_catalog import HubTool
 from tldw_chatbook.MCP.permission_store import (
     ALWAYS_ASK_TOOLS,
     HIGH_RISK_TAGS,
+    ONE_WAY_DOOR_TAGS,
     EffectiveToolState,
     definition_hash,
+    is_tool_one_way_door,
 )
 
 from tldw_chatbook.Utils.persistent_diagnostics import safe_metadata_token
@@ -34,6 +36,7 @@ _EXCLUSION_LABELS = {
     "denied": "explicitly denied",
     "definition-changed": "definition changed",
     "definition-unverified": "approval definition unavailable or changed",
+    "one-way-door-floor": "one-way door safety floor",
     "high-risk-floor": "high-risk safety floor",
     "tool-not-found": "missing from the current catalog",
     "tool-unavailable": "currently unavailable",
@@ -244,6 +247,13 @@ def build_permission_prompt_report(
         # code-owned ALWAYS_ASK identities are checked directly against
         # the SAME constants permission_store's resolution uses -- the
         # reducer re-derives nothing, it cannot drift.
+        if (
+            state.one_way_door
+            or set(tool.tags) & ONE_WAY_DOOR_TAGS
+            or is_tool_one_way_door(tool)
+        ):
+            excluded[key] = "one-way-door-floor"
+            continue
         if (
             state.risk_floored
             or set(tool.tags) & HIGH_RISK_TAGS

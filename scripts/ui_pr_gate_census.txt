@@ -3574,6 +3574,8 @@ Tests/UI/test_review_set_walker.py::test_browse_rows_carry_no_marks_without_an_a
 Tests/UI/test_review_set_walker.py::test_marking_the_loaded_item_done_flips_its_browse_row
 Tests/UI/test_review_set_walker.py::test_decoration_fails_open_on_a_storage_error
 Tests/UI/test_library_speaker_rename_no_blob_read.py
+# TASK-45712 / ADR-419: Console irreversible one-way-door permission floor UI safety pins.
+Tests/UI/test_one_way_door_ui.py
 # TASK-36952.3 review r1 (2026-11-18): the series' retargets in 11 more
 # Tests/UI files, found by recomputing every slice merge's changed test defs
 # (the slices' lane notes had named only the files above, and four files

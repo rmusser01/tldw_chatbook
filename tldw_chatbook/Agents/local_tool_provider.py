@@ -49,7 +49,7 @@ from tldw_chatbook.MCP.execution_log import (
 )
 from tldw_chatbook.MCP.hub_tool_catalog import HubTool
 from tldw_chatbook.MCP.local_runtime_delegate import PERMISSION_STATE_UNRESOLVED_CLAUSE
-from tldw_chatbook.MCP.permission_store import ALWAYS_ASK_TOOLS, EffectiveToolState
+from tldw_chatbook.MCP.permission_store import ALWAYS_ASK_TOOLS, EffectiveToolState, is_tool_one_way_door
 from tldw_chatbook.Tools.remote_root_types import (
     AdmittedRoot,
     LocalRoot,
@@ -1980,22 +1980,17 @@ class LocalToolProvider:
             run_id: The run whose turn these decisions belong to.
             decisions: ``{tool_name: verdict}`` for this turn.
         """
-        from .approval_observation import remember_approval_contexts
+        from .local_approval_state import apply_local_batch_decisions
 
-        remember_approval_contexts(self, run_id, decisions)
-        with self._stamps_lock:
-            self._index_call_stamps = {
-                key: value
-                for key, value in self._index_call_stamps.items()
-                if key[0] != run_id
-            }
-            self._stamps = {
-                key: value for key, value in self._stamps.items() if key[0] != run_id
-            }
-            for name, verdict in (decisions or {}).items():
-                self._stamps[(run_id, name)] = approval_stamp(
-                    verdict, unanswered=approval_key_unanswered(decisions, name)
-                )
+        apply_local_batch_decisions(self, run_id, decisions)
+
+    def stamp_one_way_door_call(
+        self, run_id: str, call_id: str, tool_name: str, args: Mapping[str, Any] | None, verdict: str, *, unanswered: bool = False
+    ) -> None:
+        """Record a single-use, call-id + args-bound one-way-door stamp."""
+        from .local_approval_state import stamp_local_one_way_door_call
+
+        stamp_local_one_way_door_call(self, run_id, call_id, tool_name, args, verdict, unanswered=unanswered)
 
     def stamped(self, run_id: str, name: str) -> str | None:
         """Peek at ``run_id``'s stamped verdict for ``name``, if any."""
@@ -2330,23 +2325,27 @@ class LocalToolProvider:
         except Exception:  # noqa: BLE001 — fail closed to "let invoke handle it"
             logger.warning("Local tool approval-state resolution failed")
             return None, True
-        if state.state != "ask":
+        if state.state == "deny":
             return None, False
-        # Finding I1 parity: a live session approval makes invoke() execute
-        # without a stamp, so asking again here would be a pure re-prompt.
-        if not index_read_floor and self._is_session_approved_safe(hub):
-            return None, False
-        reason = (
-            "config_changed"
-            if state.config_changed
-            else "risk_floored"
-            if state.risk_floored
-            else "ask"
+        from .local_approval_state import local_one_way_door_gate_fields, local_one_way_door_match
+
+        owd_match = local_one_way_door_match(hub, args)
+        if owd_match is None:
+            if state.state != "ask":
+                return None, False
+            # Finding I1 parity: a live session approval makes invoke() execute
+            # without a stamp, so asking again here would be a pure re-prompt.
+            if not index_read_floor and self._is_session_approved_safe(hub):
+                return None, False
+        default_reason = "config_changed" if state.config_changed else "risk_floored" if state.risk_floored else "ask"
+        default_options = (
+            ("approve_once", "deny")
+            if index_read_floor or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+            else ("approve_once", "approve_session", "always_allow", "deny")
         )
-        # ADR-332: description rides every gate this resolver builds -- both
-        # `pending_gate_for()`'s rows and `_verdict_for()`'s callback gate.
-        # `pending_gate_for()` already verified the spec exists; None here
-        # (impossible for its calls) still degrades to "" via the getattr.
+        reason, options, requires_review, warning = local_one_way_door_gate_fields(
+            owd_match, default_reason, default_options
+        )
         spec = self._specs.get(name)
         captured_arguments = copy.deepcopy(dict(args))
         approval_arguments: Mapping[str, Any] = args
@@ -2354,8 +2353,6 @@ class LocalToolProvider:
             try:
                 approval_arguments = self._specs[name].approval_arguments(args)
             except Exception:  # noqa: BLE001 - a summary failure must not break the gate
-                # Never fall back to the raw args: the summary exists to keep
-                # full field text off the card.
                 logger.warning("Local tool approval summary failed")
                 approval_arguments = {"summary": "unavailable"}
         gate = MCPPendingCall(
@@ -2374,17 +2371,9 @@ class LocalToolProvider:
             call_id=str(call_id or ""),
             effects=self._specs[name].approval_effects,
             execution_policy=self._specs[name].execution_policy,
-            # TASK-26012 review finding 3: exclude "allow_matching" -- the
-            # card would otherwise offer it (empty options => full set) but
-            # LocalToolProvider has no arg-rule path to consume it, so it
-            # would fail closed silently. Local tools keep the whole-tool
-            # choices only.
-            # TASK-32956: an ALWAYS_ASK_TOOLS card offers no standing grant.
-            options=(
-                ("approve_once", "deny")
-                if index_read_floor or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
-                else ("approve_once", "approve_session", "always_allow", "deny")
-            ),
+            options=options,
+            requires_individual_review=requires_review,
+            warning=warning,
         )
         return gate, False
 
@@ -3184,20 +3173,24 @@ class LocalToolProvider:
         if spec is not None and spec.gate_exempt:
             return _LocalGateDecision(verdict="allow", approval_consumed=False)
         hub = self.hub_tool_for(name)
+        from .local_approval_state import (
+            discard_local_owd_stamp,
+            local_one_way_door_match,
+            local_one_way_door_verdict,
+        )
+
         try:
             state, index_read_floor = self._effective_local_state(hub)
         except Exception:  # noqa: BLE001 — fail closed on a resolution failure
+            discard_local_owd_stamp(self, run_id)
             logger.warning("Local tool state resolution failed")
-            # Fix Round H, Item 1: a distinct verdict from "deny" -- the
-            # resolver crashed, so the tool's actual state was never
-            # determined; it is not necessarily Off at all. invoke() renders
-            # this as LOCAL_GATE_ERROR_REFUSAL, not LOCAL_DENY_REFUSAL.
             return _LocalGateDecision(
                 verdict="gate_error",
                 approval_consumed=False,
                 refusal_reason=LocalToolInvocationReason.PERMISSION_UNRESOLVED,
             )
         if state.state == "deny":
+            discard_local_owd_stamp(self, run_id)
             return _LocalGateDecision(
                 verdict="deny",
                 approval_consumed=False,
@@ -3211,6 +3204,8 @@ class LocalToolProvider:
             )
         if index_read_floor or exact_index_review:
             return self._index_read_verdict(name, args, run_id)
+        if local_one_way_door_match(hub, args) is not None:
+            return local_one_way_door_verdict(self, name, args, hub, run_id)
         if state.state == "allow":
             return _LocalGateDecision(verdict="allow", approval_consumed=False)
         # ask: per-turn stamp wins; then a live session approval; then the
@@ -3286,10 +3281,8 @@ class LocalToolProvider:
                     run_id,
                     row=replace(gate, call_id=current_tool_call_id() or ""),
                 )
-            try:
-                decisions = self._approval_callback([gate])
-            except Exception:  # noqa: BLE001 — fail closed on a callback failure
-                logger.warning("Local tool approval callback failed")
+            decisions, callback_failed = self._invoke_approval_callback(gate)
+            if callback_failed:
                 return _LocalGateDecision(
                     verdict="timeout",
                     approval_consumed=False,
@@ -3306,7 +3299,7 @@ class LocalToolProvider:
                     verdict="allow",
                     approval_consumed=decision == "approve_once",
                     approval_decision=approval_stamp(
-                        decision, unanswered=approval_key_unanswered(decisions, name)
+                        decision, unanswered=approval_key_unanswered(decisions or {}, name)
                     ).approval_decision,
                 )
             from .approval_provenance import append_denial_reason
@@ -3335,11 +3328,23 @@ class LocalToolProvider:
             refusal_reason=LocalToolInvocationReason.APPROVAL_TIMEOUT,
         )
 
+    def _invoke_approval_callback(
+        self, gate: MCPPendingCall
+    ) -> tuple[dict[str, str] | None, bool]:
+        if self._approval_callback is None:
+            return None, True
+        try:
+            return self._approval_callback([gate]), False
+        except Exception:  # noqa: BLE001 — fail closed on a callback failure
+            logger.warning("Local tool approval callback failed")
+            return None, True
+
     def _is_session_approved_safe(self, hub: HubTool) -> bool:
         """Never-raise session-grant read; absent/failed read means not approved."""
         if (
             self._is_session_approved is None
             or (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS
+            or is_tool_one_way_door(hub)
         ):
             return False
         try:
@@ -3372,13 +3377,8 @@ def _every_call_decision(hub: HubTool, decision: Any) -> Any:
     """TASK-32956: for an ``ALWAYS_ASK_TOOLS`` tool every approval is
     ``approve_once`` -- a stale or forged session/always verdict writes no
     grant and covers only this call."""
-    if (
-        decision in ("approve_session", "always_allow")
-        and (
-            hub.server_key,
-            hub.name,
-        )
-        in ALWAYS_ASK_TOOLS
+    if decision in ("approve_session", "always_allow", "allow_matching") and (
+        (hub.server_key, hub.name) in ALWAYS_ASK_TOOLS or is_tool_one_way_door(hub)
     ):
         return "approve_once"
     return decision

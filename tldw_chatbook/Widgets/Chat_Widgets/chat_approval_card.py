@@ -173,24 +173,51 @@ def _options_for_row(call: Mapping[str, Any]) -> list[tuple[str, str]]:
     Rows that omit ``options`` (every MCP row) get the full set, so MCP
     behavior is unchanged. A row may narrow it -- built-in tools offer
     only the session-scoped choices in P1, because persistent decisions
-    for them cannot yet be undone in the UI. Unknown values are dropped,
-    and an empty result falls back to the full set rather than rendering
-    an unusable empty ``Select``.
+    for them cannot yet be undone in the UI. One-way-door rows (ADR-419)
+    always restrict choices to ``("approve_once", "deny")``. Unknown values
+    are dropped, and an empty result falls back to the safe set rather than
+    rendering an unusable empty ``Select``.
     """
+    is_one_way_door = isinstance(call, Mapping) and call.get("reason") == "one_way_door"
+    owd_allowed = {"approve_once", "deny"}
     if "_captured_options" in call:
-        allowed = call["_captured_options"]
+        allowed = set(call["_captured_options"])
+        if is_one_way_door:
+            allowed &= owd_allowed
         return [pair for pair in _DECISION_OPTIONS if pair[1] in allowed]
-    if _is_raw_shell_row(call):
-        return _RAW_SHELL_DECISION_OPTIONS
     requested = call.get("options") if isinstance(call, Mapping) else None
+    has_requested = isinstance(requested, (list, tuple)) and bool(requested)
+    if _is_raw_shell_row(call):
+        if not has_requested and not is_one_way_door:
+            return _RAW_SHELL_DECISION_OPTIONS
+        wanted = set(requested) if has_requested else set(owd_allowed)
+        if is_one_way_door:
+            wanted &= owd_allowed
+        narrowed = [pair for pair in _RAW_SHELL_DECISION_OPTIONS if pair[1] in wanted]
+        if narrowed:
+            return narrowed
+        return (
+            [pair for pair in _RAW_SHELL_DECISION_OPTIONS if pair[1] in owd_allowed]
+            if is_one_way_door
+            else _RAW_SHELL_DECISION_OPTIONS
+        )
+    if is_one_way_door:
+        wanted = (set(requested) & owd_allowed) if has_requested else owd_allowed
+        narrowed = [pair for pair in _DECISION_OPTIONS if pair[1] in wanted]
+        return narrowed or [pair for pair in _DECISION_OPTIONS if pair[1] in owd_allowed]
     return approval_options(requested)
 
 
 def _default_decision_for_row(
     call: Mapping[str, Any], row_values: Sequence[str]
 ) -> str:
-    """Choose Deny for raw shell and preserve Approve once everywhere else."""
-    preferred = "deny" if _is_raw_shell_row(call) else _DEFAULT_DECISION
+    """Choose Deny for raw shell and one-way-door rows; Approve once elsewhere."""
+    preferred = (
+        "deny"
+        if _is_raw_shell_row(call)
+        or (isinstance(call, Mapping) and call.get("reason") == "one_way_door")
+        else _DEFAULT_DECISION
+    )
     return preferred if preferred in row_values else row_values[0]
 
 
@@ -213,7 +240,7 @@ _TARGET_PREVIEW_COUNT = 3
 _TARGET_PREVIEW_CHARS = 512
 
 
-def _captured_row_header(row: ApprovalRowView) -> str:
+def _captured_row_header(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
     """Bound the preview by complete identifiers; Details retains every target.
 
     Request-controlled: a chosen path or tool name can word-wrap anywhere, so
@@ -240,7 +267,12 @@ def _captured_row_header(row: ApprovalRowView) -> str:
                 else f"{omitted} {noun} omitted from preview; complete {noun} in Details"
             )
             target = f"{target} · {continuation}" if target else continuation
-    return f"{row.action_label} · {target}"
+    owd_suffix = (
+        _REASON_SUFFIXES["one_way_door"]
+        if entry.get("reason") == "one_way_door"
+        else ""
+    )
+    return f"{row.action_label} · {target}{owd_suffix}"
 
 
 def _captured_row_profile(row: ApprovalRowView, entry: Mapping[str, Any]) -> str:
@@ -265,7 +297,7 @@ def _show_row_identity(
 ) -> None:
     """Fill the barred request line and the card's own profile line under it."""
     header.update(
-        _format_row_header(entry) if row is None else _captured_row_header(row)
+        _format_row_header(entry) if row is None else _captured_row_header(row, entry)
     )
     profile.update("" if row is None else _captured_row_profile(row, entry))
     profile.display = row is not None
@@ -302,6 +334,7 @@ def _raw_shell_metadata(entry: Mapping[str, Any]) -> str:
 _REASON_SUFFIXES: dict[str, str] = {
     "config_changed": " (definition changed)",
     "risk_floored": " (high risk)",
+    "one_way_door": " · one-way door",
 }
 
 #: task-32278 AC#3: why this row is asking. Fleet-UX expert review F5/F7
@@ -314,6 +347,10 @@ _REASON_COPY: dict[str, str] = {
     "risk_floored": "High risk: current policy requires approval for this call.",
     "config_changed": (
         "Definition changed since you last allowed it; review the arguments."
+    ),
+    "one_way_door": (
+        "Irreversible one-way door action — explicit per-call confirmation is "
+        "always required; standing grants do not apply."
     ),
 }
 
@@ -432,11 +469,55 @@ def _collapse_pending_calls(calls: Sequence[Mapping[str, Any]]) -> list[dict[str
             # NON-EMPTY value win even when it arrives on a later call.
             entry.setdefault("rationale", "")
             entry.setdefault("description", "")
+            entry["requires_individual_review"] = bool(
+                entry.get("requires_individual_review")
+                or entry.get("reason") == "one_way_door"
+            )
             grouped[name] = entry
             order.append(name)
         else:
-            grouped[name]["count"] += 1
-            grouped[name].setdefault("all_arguments", []).append(call.get("arguments"))
+            existing = grouped[name]
+            existing["count"] += 1
+            existing.setdefault("all_arguments", []).append(call.get("arguments"))
+            existing["requires_individual_review"] = bool(
+                existing.get("requires_individual_review")
+            ) or bool(call.get("requires_individual_review"))
+            incoming_owd = call.get("reason") == "one_way_door"
+            existing_owd = existing.get("reason") == "one_way_door"
+            if incoming_owd:
+                existing["reason"] = "one_way_door"
+                existing["requires_individual_review"] = True
+                if call.get("warning") and (
+                    not existing_owd or not existing.get("warning")
+                ):
+                    existing["warning"] = call["warning"]
+            elif call.get("warning") and not existing.get("warning"):
+                existing["warning"] = call["warning"]
+            existing_opts = existing.get("options")
+            incoming_opts = call.get("options")
+            has_existing = isinstance(existing_opts, (list, tuple)) and bool(
+                existing_opts
+            )
+            has_incoming = isinstance(incoming_opts, (list, tuple)) and bool(
+                incoming_opts
+            )
+            merged_opts: list[Any] | None = None
+            if has_existing and has_incoming:
+                incoming_set = set(incoming_opts)
+                merged_opts = [opt for opt in existing_opts if opt in incoming_set]
+            elif has_incoming:
+                merged_opts = list(incoming_opts)
+            elif has_existing:
+                merged_opts = list(existing_opts)
+            if existing.get("reason") == "one_way_door":
+                owd_allowed = ("approve_once", "deny")
+                merged_opts = (
+                    [opt for opt in merged_opts if opt in owd_allowed]
+                    if merged_opts is not None
+                    else list(owd_allowed)
+                )
+            if merged_opts is not None:
+                existing["options"] = merged_opts
         # ADR-332 (task 5): first non-empty wins -- a blank rationale on an
         # earlier call must not mask a real reason stated on a later one.
         if call.get("rationale") and not grouped[name].get("rationale"):
@@ -1500,6 +1581,8 @@ class ChatApprovalCard(Container):
             if self._batch_view
             else not any(
                 _is_raw_shell_row(entry)
+                or entry.get("reason") == "one_way_door"
+                or bool(entry.get("requires_individual_review"))
                 or "approve_once" not in [value for _, value in _options_for_row(entry)]
                 for entry in grouped
             )
@@ -1634,15 +1717,18 @@ class ChatApprovalCard(Container):
                         markup=False,
                         classes="approval-row-raw-warning",
                     ),
-                    Static(
-                        "Session scope: "
-                        + _bounded_text(
-                            entry.get("scope_notice"), _RAW_SHELL_COPY_LIMIT
-                        ),
-                        markup=False,
-                        classes="approval-row-raw-scope",
-                    ),
                 ]
+                scope_notice_text = _bounded_text(
+                    entry.get("scope_notice"), _RAW_SHELL_COPY_LIMIT
+                ).strip()
+                if scope_notice_text:
+                    detail_children.append(
+                        Static(
+                            "Session scope: " + scope_notice_text,
+                            markup=False,
+                            classes="approval-row-raw-scope",
+                        )
+                    )
             else:
                 # Originals are serialized only by the Details worker; a captured
                 # row puts its bounded proposal here, or leaves the slot empty.
@@ -1651,6 +1737,17 @@ class ChatApprovalCard(Container):
                 )
                 _show_row_preview(args_preview, captured.get(names[-1]), entry)
                 detail_children = [args_preview]
+                warning_text = _bounded_text(
+                    entry.get("warning"), _RAW_SHELL_COPY_LIMIT
+                ).strip()
+                if warning_text:
+                    detail_children.append(
+                        Static(
+                            warning_text,
+                            markup=False,
+                            classes="approval-row-warning w-fill h-auto",
+                        )
+                    )
             effect_copy = format_approval_effects(entry)
             if effect_copy:
                 detail_children.append(
@@ -1934,6 +2031,7 @@ class ChatApprovalCard(Container):
             return False
         effect_widgets = list(row.query(".approval-row-effects"))
         reason_widgets = list(row.query(".approval-row-reason"))
+        warning_widgets = list(row.query(".approval-row-warning"))
         context_widgets = [
             widget
             for widget in row.query(Static)
@@ -1942,10 +2040,14 @@ class ChatApprovalCard(Container):
 
         effect_copy = format_approval_effects(entry)
         reason_copy = format_approval_reason(entry)
+        warning_text = _bounded_text(
+            entry.get("warning"), _RAW_SHELL_COPY_LIMIT
+        ).strip()
         context = format_context_line(entry.get("rationale"))
         if (
             bool(effect_copy) != (len(effect_widgets) == 1)
             or bool(reason_copy) != (len(reason_widgets) == 1)
+            or bool(warning_text) != (len(warning_widgets) == 1)
             or bool(context) != (len(context_widgets) == 1)
         ):
             return False
@@ -1973,6 +2075,8 @@ class ChatApprovalCard(Container):
             effect_widgets[0].update(effect_copy)
         if reason_widgets:
             reason_widgets[0].update(reason_copy)
+        if warning_widgets:
+            warning_widgets[0].update(warning_text)
         scope_static.update(
             _captured_scope_copy(self._batch_view.rows[0], str(select.value))
             if self._batch_view
@@ -2332,7 +2436,8 @@ class ChatApprovalCard(Container):
         if not self._information_ready or self._view_retired or not self.is_attached:
             return
         if decision == "approve_once" and (
-            any(self._batch_is_raw_shell)
+            not self._bulk_once_available
+            or any(self._batch_is_raw_shell)
             or any(decision not in values for values in self._batch_legal_values)
             or (self._batch_view is not None and not self._batch_view.bulk_once)
         ):

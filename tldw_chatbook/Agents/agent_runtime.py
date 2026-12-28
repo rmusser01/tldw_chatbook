@@ -481,6 +481,7 @@ class LoopDeps:
     # result omits only that exact call from review and approval Trace rows;
     # exceptions fail closed by keeping the call on the ordinary review path.
     is_tool_call_preauthorized: Callable[[ToolCall], bool] | None = None
+    classify_one_way_door: Callable[[ToolCall], Any] | None = None  # ADR-419
     # Optional post-review/pre-dispatch observation seam. The runtime calls
     # it once with only calls whose effective review verdict is `proceed`.
     # It runs after project-instruction preparation and review, but before
@@ -3373,14 +3374,16 @@ def _phase_review(state: LoopState) -> RunOutcome | None:
     guard_refusals = state.guard_refusals
     preauthorized_call_ids: set[int] = set()
     if deps.is_tool_call_preauthorized is not None:
+        from tldw_chatbook.MCP.one_way_door import is_one_way_door_tool_call
+
         for call in calls:
             try:
-                if deps.is_tool_call_preauthorized(call):
+                if deps.is_tool_call_preauthorized(call) and not is_one_way_door_tool_call(
+                    deps.classify_one_way_door, call
+                ):
                     preauthorized_call_ids.add(id(call))
             except Exception:  # noqa: BLE001 - classification fails closed
-                logger.warning(
-                    f"tool preauthorization classification failed: {call.name}"
-                )
+                logger.warning(f"tool preauthorization classification failed: {call.name}")
     review_required_calls = [
         review_call
         for call, review_call in zip(calls, state.review_calls)
@@ -3856,7 +3859,7 @@ def _execute_call(state: LoopState, call: ToolCall) -> tuple[ToolResult, str, st
             tool_name=call.name,
             args=state.display_call_arguments,
         )
-        with tool_output_scope(state.output_observer):
+        with tool_output_scope(state.output_observer), use_tool_call_id(state.current_call_correlation):
             if deps.invoke_tool_at_step is not None:
                 result = deps.invoke_tool_at_step(
                     call,
