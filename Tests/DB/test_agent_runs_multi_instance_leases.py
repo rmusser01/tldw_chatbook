@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+from Tests.agent_runs_owner import owned_agent_runs_db
 from tldw_chatbook.DB import agent_run_leases as leases
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
 
@@ -20,24 +21,44 @@ pytestmark = pytest.mark.bootstrap_profile
 _CHILD_HELPER = """
 import json, os, sys, time
 from pathlib import Path
+from tldw_chatbook.DB import agent_run_leases as leases
 from tldw_chatbook.DB.AgentRuns_DB import AgentRunsDB
+from tldw_chatbook.DB.console_execution_owner import ConsoleExecutionOwner
 
 db_path = Path(sys.argv[1])
-mode = sys.argv[2]  # 'hold' or 'graceful'
-db = AgentRunsDB(db_path)
+mode = sys.argv[2]  # 'hold', 'graceful', or 'hold_lease'
+if mode == "hold_lease":
+    lease = leases.get_or_acquire_process_lease(db_path)
+    print(json.dumps({
+        "run_id": None,
+        "owner_instance_id": lease.owner_instance_id,
+        "host_pid": lease.host_pid,
+        "lock_path": str(lease.lock_path),
+    }), flush=True)
+    time.sleep(60)
+    sys.exit(0)
+
+owner_lock = ConsoleExecutionOwner.acquire(db_path)
+db = AgentRunsDB(db_path, execution_owner=owner_lock)
 run_id = db.create_run(conversation_id="conv-child", agent_kind="primary", task="live work")
 owner = db.get_run_owner(run_id)
-print(json.dumps({
+payload = {
     "run_id": run_id,
     "owner_instance_id": owner.owner_instance_id if owner else None,
     "host_pid": owner.host_pid if owner else None,
     "lock_path": str(db._owner_lease.lock_path) if db._owner_lease else None,
-}), flush=True)
+}
 if mode == "graceful":
     db.set_status(run_id, "done", result="completed cleanly")
     db.close()
+    owner_lock.close()
+    print(json.dumps(payload), flush=True)
     sys.exit(0)
-# Stay alive until signalled (SIGTERM or SIGKILL).
+# Release SQLite execution-owner lock so a sibling process can open the DB while
+# this child keeps its ProcessRunLease advisory lock held alive until SIGKILL.
+db.close()
+owner_lock.close()
+print(json.dumps(payload), flush=True)
 time.sleep(60)
 """
 
@@ -92,9 +113,9 @@ def test_concurrent_processes_never_orphan_each_others_active_runs(tmp_path: Pat
         assert info["host_pid"] == proc.pid
         assert Path(info["lock_path"]).exists()
 
-        # Second process (this pytest process) opens the SAME SQLite DB while child is active:
+        # Second process (this pytest process) opens the SAME SQLite DB while child's lease is live:
         AgentRunsDB._swept_paths.discard(str(db_path))
-        db_b = AgentRunsDB(db_path)
+        db_b = owned_agent_runs_db(db_path)
         try:
             # Child's active run MUST remain 'running'!
             row = db_b.get_run(child_run_id)
@@ -160,7 +181,7 @@ def test_graceful_child_exit_removes_lock_and_claim_files(tmp_path: Path):
     assert not Path(info["lock_path"]).exists()
 
     AgentRunsDB._swept_paths.discard(str(db_path))
-    db = AgentRunsDB(db_path)
+    db = owned_agent_runs_db(db_path)
     try:
         row = db.get_run(info["run_id"])
         assert row is not None
@@ -175,11 +196,11 @@ def test_legacy_unowned_row_skipped_while_sibling_alive_and_reconciled_when_alon
     tmp_path: Path,
 ):
     db_path = tmp_path / "legacy_unowned.db"
-    # Start a live sibling process first so its advisory lock is active:
-    proc, _info = _spawn_child(db_path, "hold")
+    # Start a live sibling process holding its advisory lease in owners_dir:
+    proc, _info = _spawn_child(db_path, "hold_lease")
     try:
         # Seed a legacy unowned 'running' row (no claim file on disk) while sibling is alive:
-        db_seed = AgentRunsDB(db_path, reconcile_on_init=False)
+        db_seed = owned_agent_runs_db(db_path, reconcile_on_init=False)
         legacy_run_id = db_seed.create_run(
             conversation_id="conv-legacy", agent_kind="primary"
         )
@@ -189,7 +210,7 @@ def test_legacy_unowned_row_skipped_while_sibling_alive_and_reconciled_when_alon
 
         # While the sibling holds a live lock, legacy unowned row is skipped conservatively:
         AgentRunsDB._swept_paths.discard(str(db_path))
-        db_check = AgentRunsDB(db_path)
+        db_check = owned_agent_runs_db(db_path)
         try:
             assert db_check.get_run(legacy_run_id)["status"] == "running"
         finally:
@@ -201,7 +222,7 @@ def test_legacy_unowned_row_skipped_while_sibling_alive_and_reconciled_when_alon
 
     # Once no live sibling remains, opening the DB reconciles the legacy unowned row:
     AgentRunsDB._swept_paths.discard(str(db_path))
-    db_after = AgentRunsDB(db_path)
+    db_after = owned_agent_runs_db(db_path)
     try:
         assert db_after.get_run(legacy_run_id)["status"] == "error"
     finally:

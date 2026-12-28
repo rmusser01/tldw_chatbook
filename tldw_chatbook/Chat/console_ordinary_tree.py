@@ -1008,5 +1008,11 @@ def _capture_other_providers(tree):
                     != "deny"
                 )
             if tree.catalog_permits("raw_shell", "shell_exec"):
-                tree.other_maximum["raw_shell"] = frozenset({"shell_exec"})
+                # RAW_SHELL_ALL_TOOL_NAMES, spelled out: importing the provider
+                # here would load it on every first send.
+                tree.other_maximum["raw_shell"] = frozenset(
+                    name
+                    for name in ("shell_exec", "shell_start", "shell_poll", "shell_stop")
+                    if tree.catalog_permits("raw_shell", name)
+                )
     return opaque

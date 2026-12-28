@@ -317,20 +317,8 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
         self._join_connection_registry(db_path)  # owner's idle close (TASK-39117)
         self.receipt_capability_available = False
         super().__init__(db_path, client_id, initialize_schema=False)
-        self._owners_dir = (
-            None
-            if self.is_memory_db or self._read_only
-            else _run_leases.owners_dir_for_db(self.db_path_str)
-        )
-        if self.is_memory_db or self._read_only:
-            self._owner_lease = None
-        elif owner_lease is not None:
-            self._owner_lease = owner_lease
-        else:
-            try:
-                self._owner_lease = _run_leases.get_or_acquire_process_lease(self.db_path_str)
-            except OSError:
-                self._owner_lease = None
+        self._owners_dir: Path | None = None
+        self._owner_lease: _run_leases.ProcessRunLease | None = None
         if not self._read_only:
             self._require_execution_owner()
             reject_incompatible_preview(self.db_path_str)
@@ -339,6 +327,9 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
             except BaseException:
                 self.close()
                 raise
+            self._owners_dir, self._owner_lease = _run_leases.init_db_lease(
+                self.db_path_str, is_memory=self.is_memory_db, read_only=False, owner_lease=owner_lease,
+            )
         else:
             try:
                 with self.connection() as conn:
@@ -2466,45 +2457,28 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                     (run_id, index, canonical, observed_at),
                 )
 
-            raw_orphans = conn.execute(
-                "SELECT id, conversation_id, assistant_message_id "
-                "FROM agent_runs WHERE status = 'running' "
-                "AND agent_kind IN ('primary', 'subagent')"
+            raw_orphans = [
+                row
+                for row in conn.execute(
+                    "SELECT id, conversation_id, assistant_message_id "
+                    "FROM agent_runs WHERE status = 'running' "
+                    "AND agent_kind IN ('primary', 'subagent')"
+                ).fetchall()
+                if run_allowed(conn, row["id"])
+            ]
+            raw_local = conn.execute(
+                "SELECT id FROM agent_runs WHERE status = 'running' AND agent_kind = 'local_command'"
             ).fetchall()
-            raw_orphans = [row for row in raw_orphans if run_allowed(conn, row["id"])]
-            raw_local_orphans = conn.execute(
-                "SELECT id FROM agent_runs WHERE status = 'running' "
-                "AND agent_kind = 'local_command'"
-            ).fetchall()
-            self_owner_id = (
-                self._owner_lease.owner_instance_id if self._owner_lease else None
-            )
-            orphan_rows = (
-                _run_leases.filter_reconcilable_orphan_rows(
-                    raw_orphans,
-                    owners_dir=self._owners_dir,
-                    self_owner_id=self_owner_id,
-                    protect_self=force,
-                )
-                if self._owners_dir is not None
-                else raw_orphans
+            orphan_rows = _run_leases.filter_orphan_rows(
+                raw_orphans, owners_dir=self._owners_dir, owner_lease=self._owner_lease, force=force,
             )
             orphan_ids = [row["id"] for row in orphan_rows]
             local_orphan_ids = [
                 row["id"]
-                for row in (
-                    _run_leases.filter_reconcilable_orphan_rows(
-                        raw_local_orphans,
-                        owners_dir=self._owners_dir,
-                        self_owner_id=self_owner_id,
-                        protect_self=force,
-                    )
-                    if self._owners_dir is not None
-                    else raw_local_orphans
+                for row in _run_leases.filter_orphan_rows(
+                    raw_local, owners_dir=self._owners_dir, owner_lease=self._owner_lease, force=force,
                 )
-            ]
-            local_orphan_ids = [
-                identity for identity in local_orphan_ids if run_allowed(conn, identity)
+                if run_allowed(conn, row["id"])
             ]
             observed_at = _now_iso()
             diagnostic_index = AGENT_LIFECYCLE_INDEX_BASE + 500
@@ -2584,9 +2558,7 @@ class AgentRunsDB(SQLiteStoreKernel, BaseDB):
                 )
                 split_rows += 1
             rowcount = len(orphan_ids) + len(local_orphan_ids) + split_rows
-        if self._owners_dir is not None:
-            for reconciled_id in (*orphan_ids, *local_orphan_ids):
-                _run_leases.release_run_claim(self._owners_dir, str(reconciled_id))
+        _run_leases.release_run_claims(self._owners_dir, (*orphan_ids, *local_orphan_ids))
         self._swept_paths.add(self.db_path_str)
         return rowcount
 
