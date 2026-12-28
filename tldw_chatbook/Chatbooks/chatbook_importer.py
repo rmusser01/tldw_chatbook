@@ -72,18 +72,18 @@ from ..Prompt_Management.prompt_chatbook_record import (
     PromptChatbookRecordError,
     decode_chatbook_prompt_record,
 )
-from ..Utils.path_validation import validate_filename, validate_path_simple
+from ..Utils.path_validation import (
+    is_windows_device_name,
+    validate_filename,
+    validate_path_simple,
+)
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
 from .archive_paths import has_unsafe_component, is_anchored_path
 from .archive_paths import is_refused_member_component
 from .archive_paths import is_past_member_limits, is_unwritable_member_component
 from .archive_paths import bundle_text_for_warning, skipped_members_warning
-from .bundle_names import (
-    bounded_item_id,
-    is_name_too_long,
-    is_windows_device_name,
-)
+from .bundle_names import bounded_item_id, is_name_too_long
 from .chatbook_models import ChatbookManifest, ChatbookVersion, ContentType
 from .conflict_resolver import ConflictResolution, ConflictResolver
 from tldw_chatbook.Utils.timestamps import utc_now_iso
@@ -2733,7 +2733,6 @@ class ChatbookImporter:
         size = len(relative_path.encode("utf-8", "surrogatepass"))
         if size > _MAX_ARCHIVE_PATH_BYTES or len(path.parts) > _MAX_ARCHIVE_PATH_DEPTH:
             raise ValueError("Chatbook manifest file path is too long")
-        # ``validate_filename`` misses ``CONIN$``, ``COM1 .json`` and ``COM¹``.
         if has_unsafe_component(relative_path):
             raise ValueError(
                 "Chatbook manifest file paths cannot name a device or a reserved name"

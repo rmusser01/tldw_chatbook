@@ -551,32 +551,6 @@ def test_extraction_checks_the_joined_target_by_name_even_if_the_name_rule_misse
         shutil.rmtree(extract_dir, ignore_errors=True)
 
 
-@pytest.mark.parametrize(
-    ("name", "is_device"),
-    [
-        ("NUL", True),
-        ("con.json", True),
-        ("COM1 .txt", True),
-        ("aux:stream", True),
-        ("CONOUT$", True),
-        ("lpt³.md", True),
-        ("LPT0", True),
-        ("prn. ", True),
-        ("NULL", False),
-        ("COM10", False),
-        ("console.md", False),
-        ("a.NUL", False),
-        ("COM⁴", False),
-    ],
-)
-def test_the_device_name_rule_reads_the_part_before_the_first_dot_or_colon(
-    name, is_device
-):
-    from tldw_chatbook.Chatbooks.archive_paths import is_windows_device_name
-
-    assert is_windows_device_name(name) is is_device
-
-
 def test_a_real_export_with_a_dotted_and_colon_title_still_previews_and_imports(
     tmp_path,
 ):

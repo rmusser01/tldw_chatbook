@@ -13,6 +13,8 @@ takes the full check, and the remembered set stays bounded.
 
 from __future__ import annotations
 
+import re
+
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -22,12 +24,12 @@ from tldw_chatbook.Utils.windows_files import _component
 
 REFUSED = [
     "..", ".", "a/b", "a\\b", "x:y", "x\x00y", "", "file.", "file ", "CON", "nul.txt",
-    "com1", "LPT¹.log", "aux", "conin$", "tab\there", 'quo"te', "a<b", "a|b", "a?b", "a*b",
+    "com1", "LPT¹.log", "aux", "conin$", "CON .txt", "COM0", "tab\there", 'quo"te', "a<b", "a|b", "a?b", "a*b",
 ]
 
 
 def full_check(name):
-    """The check as it stood before anything was remembered (the specification)."""
+    """The whole check, with nothing remembered (the specification)."""
     if (
         not isinstance(name, str)
         or not name
@@ -37,10 +39,8 @@ def full_check(name):
         or name[-1] in " ."
     ):
         raise ValueError("invalid_windows_component")
-    base = name.split(".", 1)[0].upper()
-    if base in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} or (
-        len(base) == 4 and base[:3] in {"COM", "LPT"} and base[3] in "123456789¹²³"
-    ):
+    stem = re.split(r"[.:]", name.rstrip(". "), maxsplit=1)[0].rstrip(" ").upper()
+    if re.fullmatch(r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(COM|LPT)[0-9¹²³]", stem):
         raise ValueError("reserved_windows_component")
     return name
 
@@ -122,7 +122,7 @@ def test_the_remembered_names_stay_bounded(remembered, monkeypatch):
 
 _ALPHABET = st.sampled_from(list('abcCONnulPRTLcom1239 ./\\:<>|?*"$¹²\x00\x1f-_é'))
 _NAMES = st.one_of(
-    st.sampled_from(REFUSED + ["journal-123.json", "config.toml", "COM0", "COMA", "LPT10", "con.fig"]),
+    st.sampled_from(REFUSED + ["journal-123.json", "config.toml", "COMA", "LPT10", "con.fig"]),
     st.text(alphabet=_ALPHABET, max_size=9),
     st.text(max_size=6),
 )

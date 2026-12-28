@@ -53,7 +53,7 @@ from ..Notes.note_frontmatter import render_note_frontmatter
 from ..Prompt_Management.prompt_chatbook_record import encode_chatbook_prompt_record
 from ..STT.persistence import load_transcription_provenance_document
 from ..Utils.input_validation import sanitize_string
-from ..Utils.path_validation import validate_filename
+from ..Utils.path_validation import is_windows_device_name, validate_filename
 from ..Utils.paths import get_user_data_dir
 from ..Utils.private_paths import secure_private_directory
 from ..Utils.text import sanitize_filename
@@ -120,15 +120,6 @@ _MAX_NOTE_FILE_NAME_BYTES = 255
 #: name as existing gets near this; the cap keeps that from spinning the
 #: export worker forever.
 _MAX_NOTE_FILE_NAME_ATTEMPTS = 10_000
-
-#: Windows device names (Microsoft's "Naming Files, Paths, and Namespaces"
-#: list, ``COM0``/``LPT0`` and the superscript digits included). ``CON.md``,
-#: ``nul.md`` or ``COM1.old.md`` opens the device rather than a file: the
-#: part before the first dot counts, trailing spaces ignored, any case.
-_WINDOWS_DEVICE_STEMS = frozenset(
-    {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"}
-    | {f"{port}{digit}" for port in ("COM", "LPT") for digit in "0123456789¹²³"}
-)
 
 
 def _bundle_name_key(name: str) -> str:
@@ -198,7 +189,7 @@ class _NoteFileNamer:
         if note_id is not None and is_unsafe_member_component(f"{stem}.md"):
             digest = hashlib.sha256(str(note_id).encode("utf-8"))
             stem = f"note-{digest.hexdigest()[:12]}"
-        elif stem.partition(".")[0].rstrip(" ").upper() in _WINDOWS_DEVICE_STEMS:
+        elif is_windows_device_name(stem):
             stem = f"_{stem}"
         stem_key = _bundle_name_key(stem)
         number = self._next_number.get(stem_key, 1 if stem else 2)

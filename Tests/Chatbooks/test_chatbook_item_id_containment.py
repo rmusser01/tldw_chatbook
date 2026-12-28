@@ -875,41 +875,6 @@ def test_an_id_built_fallback_over_255_bytes_is_refused_before_the_filesystem(
 
 
 @pytest.mark.parametrize(
-    ("name", "is_device"),
-    [
-        ("NUL", True),
-        ("nul", True),
-        ("NUL.json", True),
-        ("NUL .json", True),
-        ("NUL.", True),
-        ("NUL..  ", True),
-        ("NUL:stream", True),
-        ("CON .json", True),
-        ("CONIN$", True),
-        ("conin$.json", True),
-        ("CONOUT$ .json", True),
-        ("PRN.txt", True),
-        ("AUX", True),
-        ("COM0", True),
-        ("com9.txt", True),
-        ("LPT0", True),
-        ("COM\u00b9", True),
-        ("LPT\u00b3.json", True),
-        ("COM10", False),
-        ("CONX", False),
-        (" NUL", False),
-        ("character_NUL.json", False),
-        ("media_7.txt", False),
-        ("content", False),
-    ],
-)
-def test_windows_device_names_are_recognised_by_name(name, is_device):
-    from tldw_chatbook.Chatbooks.bundle_names import is_windows_device_name
-
-    assert is_windows_device_name(name) is is_device
-
-
-@pytest.mark.parametrize(
     ("item_id", "expected"),
     [
         ("character_1", "character_1"),

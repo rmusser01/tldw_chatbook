@@ -31,6 +31,8 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from .path_validation import is_windows_device_name
+
 _U32 = C.c_uint32
 _I32 = C.c_int32
 _U16 = C.c_uint16
@@ -151,7 +153,6 @@ def _component(name: str) -> str:
     """Require one unambiguous ordinary filename; reject NT namespaces and ADS."""
     if type(name) is str and name in _ACCEPTED_COMPONENTS:
         return name
-    # Kept explicit for Python 3.11/3.12, which lack ntpath.isreserved.
     if (
         not isinstance(name, str)
         or not name
@@ -161,10 +162,7 @@ def _component(name: str) -> str:
         or name[-1] in " ."
     ):
         raise ValueError("invalid_windows_component")
-    base = name.split(".", 1)[0].upper()
-    if base in {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} or (
-        len(base) == 4 and base[:3] in {"COM", "LPT"} and base[3] in "123456789¹²³"
-    ):
+    if is_windows_device_name(name):
         raise ValueError("reserved_windows_component")
     if type(name) is str and len(name) <= _COMPONENT_MAX_LENGTH:
         if len(_ACCEPTED_COMPONENTS) >= _ACCEPTED_COMPONENTS_LIMIT:

@@ -6,6 +6,8 @@ import re
 import unicodedata
 import zipfile
 
+from tldw_chatbook.Utils.path_validation import is_windows_device_name
+
 FEATURE = "research_workspace_studio_files_v2"
 ROUTE = "/api/v1/sync/research-workspace-studio-files"
 CHUNK_BYTES = 512 * 1024
@@ -52,10 +54,7 @@ def _format(kind: str, name: str) -> tuple[str, str]:
         raise ValueError("Invalid Studio display name")
     stem, _, extension = name.lower().rpartition(".")
     mime = _FORMATS.get(kind, {}).get(extension)
-    device = re.fullmatch(
-        r"con|prn|aux|nul|com[1-9]|lpt[1-9]", stem.split(".")[0].rstrip()
-    )
-    if not stem or not mime or device or ".." in name:
+    if not stem or not mime or is_windows_device_name(name) or ".." in name:
         raise ValueError("Unsupported Studio format")
     return extension, mime
 
