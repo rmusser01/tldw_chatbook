@@ -624,7 +624,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-25, TASK-49213 (owner decision 2026-10-04, expand limits): +15, Cancel on a
     # trace-provenance pause tells the session its chat is saved and saves the edits
     # staged until then; both steps live in console_store_first_persistence: 28,995, exact.
-    "tldw_chatbook/Chat/console_chat_controller.py": 28995,
+    # 2026-12-27 (TASK-49401): the rest of a failed queued or agent-started turn's
+    # closing moved to console_native_commit: 28,945, exact.
+    "tldw_chatbook/Chat/console_chat_controller.py": 28945,
     # ADR-220: existing interrupt and compaction owners gain explicit coordination.
     # TASK-41637, 2026-11-18: +9, a round armed with no running app and no
     # answerable view fails closed instead of waiting forever (dev's row +
@@ -751,7 +753,9 @@ _BUDGETS: dict[str, int] = {
     # raised from 22,411; the merged file measures 22,479 (sum of both changes 22,480).
     # 2026-12-28, TASK-49363 (owner rule: raise by the change's own lines): +6,
     # the claims on a shared saved-chat load and the chat a failed open left. 22,485, measured.
-    "tldw_chatbook/Chat/console_chat_store.py": 22485,
+    # 2026-12-28 (TASK-49401): a message's trajectory rows are built in
+    # console_native_commit: 22,401, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22401,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).

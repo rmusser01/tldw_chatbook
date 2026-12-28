@@ -96,7 +96,9 @@ When the trace record fails *after* the message was saved, the callout stays
 until that send finishes. If **Send without capture** then finds the provider
 not ready, it says so on the callout and leaves the send paused with the same
 three choices; nothing is sent twice, and your Capture Off choice still
-applies when you choose it again once the provider is ready.
+applies when you choose it again once the provider is ready. If you press Stop
+while the record is still being saved, the turn ends as stopped and no callout
+appears.
 
 A queued message has no callout to wait on. If its trace record fails after the
 message was saved, its reply is marked failed ("Accepted turn failed before
