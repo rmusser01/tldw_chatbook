@@ -12873,13 +12873,7 @@ class ChatScreen(BaseAppScreen):
             )
             if alias_kick_needed:
                 workspace_context._console_alias_kick_done = True
-                self.call_after_refresh(
-                    lambda: self.run_worker(
-                        self._sync_console_legacy_workspace_context_aliases,
-                        group="console-workspace-context-legacy-aliases",
-                        exclusive=True,
-                    )
-                )
+                self._on_console_workspace_context_recomposed()
             # The Workspace Files modal is intentionally not part of the
             # recompose path, so push only its small typed attention snapshot.
             self._workspace.update_workspace_files_attention()
@@ -12955,12 +12949,16 @@ class ChatScreen(BaseAppScreen):
     @on(ConsoleWorkspaceContextTray.Recomposed)
     def _on_console_workspace_context_recomposed(self) -> None:
         """Re-mount out-of-band tray controls after any tray rebuild."""
-        self.call_after_refresh(
+        # TASK-54643: not `call_after_refresh`, which queues on the screen on
+        # top. If that one closed first, the control stayed away.
+        self.call_later(
+            self._invoke_later,
             lambda: self.run_worker(
                 self._sync_console_legacy_workspace_context_aliases,
                 group="console-workspace-context-legacy-aliases",
                 exclusive=True,
-            )
+            ),
+            self,
         )
 
     @on(ConsoleWorkspaceContextTray.WorkspaceFilesRequested)
