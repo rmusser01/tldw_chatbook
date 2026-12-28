@@ -105,7 +105,10 @@ def compose_mixin_content(
         if item.definition.placement == "after"
     ]
     if isinstance(content, str):
-        return "\n\n".join([*before, content, *after])
+        from tldw_chatbook.Agents.agent_models import carry_plugin_context
+
+        # Plugin text in the message keeps its limits and authority checks.
+        return carry_plugin_context("\n\n".join([*before, content, *after]), content)
     return [
         *({"type": "text", "text": body} for body in before),
         *content,

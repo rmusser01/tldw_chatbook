@@ -206,6 +206,7 @@ from tldw_chatbook.Chat.console_prepared_request import (
     PreparedProviderRequest as PreparedProviderRequest,
     build_console_request,
     freeze_json,
+    last_user_words,
 )
 from tldw_chatbook.Chat.console_trace_provenance import (
     ConsoleRequestRoute,
@@ -5501,14 +5502,7 @@ def build_console_first_request_plan(
     )
     profile_snapshot = personal_context_snapshot or ProfileContextSnapshot.empty()
     if personal_context_snapshot is None and profile_context_service is not None:
-        current_user_text = ""
-        for message in reversed(agent_messages):
-            content = message.get("content")
-            if message.get("role") == ConsoleMessageRole.USER.value and isinstance(
-                content, str
-            ):
-                current_user_text = content
-                break
+        current_user_text = last_user_words(agent_messages)
         try:
             input_limit = get_model_token_limit(resolved_model, api_endpoint)
             budget_system_prompt = schemas.system_prompt

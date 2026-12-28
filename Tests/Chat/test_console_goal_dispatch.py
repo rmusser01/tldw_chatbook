@@ -124,6 +124,30 @@ async def test_goal_native_dispatch_is_automatic_fresh_and_returns_exact_native_
 
 
 @pytest.mark.asyncio
+async def test_a_goal_iteration_carries_an_always_on_plugin_rule(stores, monkeypatch):
+    """TASK-49394: a goal starts without a user row, so the rule had no place and
+    the accepted iteration stopped at "Plugin instructions are unavailable"."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_project_instruction_traces import _use_plugin_rules
+
+    goal, _store, _session, controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch
+    )
+    _use_plugin_rules(SimpleNamespace(controller=controller), monkeypatch)
+    try:
+        result = await coordinator.dispatch_once(goal.id)
+        assert result.native_run_id and result.outcome.status == "done", result
+        assert len(calls) == 1
+        rows = calls[0]["messages_payload"]
+        notice = [row for row in rows if row["role"] == "user"][-1]["content"]
+        assert notice.index("ALWAYS_RULE_BODY") < notice.index("Repair fixture")
+        assert str(rows).count("ALWAYS_RULE_BODY") == 1
+    finally:
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
 async def test_a_goal_iteration_takes_no_mixin_anchor_from_an_unsaved_earlier_turn(
     stores, monkeypatch
 ):
@@ -242,6 +266,58 @@ async def test_a_failed_goal_iteration_reply_is_saved_as_failed(stores, monkeypa
             if action.action_id in {"retry", "regenerate"}
         ]
         assert offered == [("retry", "Retry")], offered
+    finally:
+        await gateway.aclose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("capture", [False, True], ids=["capture-off", "capture-on"])
+@pytest.mark.parametrize("rule", [False, True], ids=["no-rule", "rule"])
+async def test_retrying_a_failed_goal_reply_is_refused_and_frees_the_chat(
+    stores, monkeypatch, rule, capture
+):
+    """TASK-49394 review: the chat has no user message to retry from. Retry
+    raised, and the chat stayed on "A run is already running in this tab."."""
+    from types import SimpleNamespace
+
+    from Tests.Chat.test_console_project_instruction_traces import _use_plugin_rules
+    from tldw_chatbook.Chat.console_action_capture import _capture_mode
+    from tldw_chatbook.Chat.console_trace_provenance import ConsoleTraceCaptureMode
+
+    def provider_down(**_kwargs):
+        raise RuntimeError("provider down")
+
+    goal, store, session, controller, coordinator, gateway, calls = build_goal_rig(
+        stores, monkeypatch, provider_down
+    )
+    if rule:
+        _use_plugin_rules(SimpleNamespace(controller=controller), monkeypatch)
+    try:
+        await coordinator.dispatch_once(goal.id)
+        reply = store.messages_for_session(session.id)[-1]
+        assert reply.role is ConsoleMessageRole.ASSISTANT and calls
+        sent = len(calls)
+        controller.set_next_trace_privacy(
+            session.id,
+            capture_enabled=capture,
+            pii_redaction_enabled=False,
+            expected_policy_revision=controller.capture_policy_snapshot(
+                session.id
+            ).policy_revision,
+        )
+        # The rig's gateway has no trace store, which alone would turn capture off.
+        monkeypatch.setattr(ConsoleProviderGateway, "supports_durable_capture", True)
+        assert _capture_mode(controller, session.id)[0] is (
+            ConsoleTraceCaptureMode.CAPTURE_ON
+            if capture
+            else ConsoleTraceCaptureMode.CAPTURE_OFF
+        )
+        for _press in range(2):
+            result = await controller.retry_message(reply.id)
+            assert not result.accepted
+            assert result.visible_copy.startswith("Nothing to retry")
+            assert controller.run_state.status.value == "blocked"
+        assert len(calls) == sent
     finally:
         await gateway.aclose()
 

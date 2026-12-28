@@ -98,6 +98,7 @@ def _native_selector(source, entries):
 
 async def _legacy_native_substitution(self, messages, turn_context, invocation_source):
     from . import console_chat_controller as _owner
+    from .console_prepared_request import PluginRuleRow
 
     maximum = turn_context.skill_context_maximum if turn_context is not None else {}
     final = next(
@@ -131,13 +132,17 @@ async def _legacy_native_substitution(self, messages, turn_context, invocation_s
         admission_token=row["plugin_admission"],
         args=arguments if kind == "command" else "",
     )
-    blocks = [{"role": "user", "content": rendered["rendered_prompt"]}]
+    # The user's row keeps the ids that tie it to its saved message.
+    blocks = [{**messages[final], "content": rendered["rendered_prompt"]}]
     if kind == "rule":
         _, expanded_rest = _owner._split_skill_command_word(
             messages[final]["content"].lstrip()
         )
         if expanded_rest:
-            blocks.append({"role": "user", "content": expanded_rest})
+            blocks = [
+                PluginRuleRow(role="user", content=rendered["rendered_prompt"]),
+                {**messages[final], "content": expanded_rest},
+            ]
     result = [*messages[:final], *blocks, *messages[final + 1 :]]
     from tldw_chatbook.Agents.agent_models import check_host_context
 
@@ -302,7 +307,11 @@ async def _apply_skill_substitution(
         if plugins is None:
             raise PermissionError("plugin_owner_unavailable")
         admitted = await plugins.admit(maximum, maximum["plugin_run_id"])
-        blocks = await plugins.render_rules(admitted["available_skills"])
+        from .console_prepared_request import PluginRuleRow
+
+        blocks = map(
+            PluginRuleRow, await plugins.render_rules(admitted["available_skills"])
+        )
         # A legacy rule can replace one user row with body + remainder.
         # Always rules precede that whole contribution, not just its tail.
         source_rows = provider_messages if legacy_result else messages
@@ -315,7 +324,8 @@ async def _apply_skill_substitution(
             None,
         )
         if index is None:
-            raise PermissionError("plugin_input_owner_unavailable")
+            # A goal iteration's text joins the request later, behind the rules.
+            index = len(messages)
         messages = [*messages[:index], *blocks, *messages[index:]]
         from tldw_chatbook.Agents.agent_models import check_host_context
 
@@ -330,6 +340,31 @@ async def _apply_skill_substitution(
             "",
         )
     return messages, None, notes, bindings, bundle
+
+
+async def transform_user_text(self, provider_messages, session_id, turn_context):
+    """Apply dictionaries, then world info, to the last user row's own text.
+
+    The waiting plugin rules are kept out of both: neither may rewrite plugin
+    text, nor match a world-info keyword in it. Every caller then joins them
+    with ``join_plugin_rules``, once the request's last user row is in place.
+
+    Args:
+        self: The Console controller.
+        provider_messages: The rows ``_apply_skill_substitution`` returned.
+        session_id: The chat the rows belong to.
+        turn_context: The turn's frozen inputs, if any.
+
+    Returns:
+        The rows, with any waiting rules first.
+    """
+    from .console_prepared_request import PluginRuleRow
+
+    rules = [row for row in provider_messages if isinstance(row, PluginRuleRow)]
+    rows = [row for row in provider_messages if not isinstance(row, PluginRuleRow)]
+    rows = await self._apply_chat_dictionaries(rows, session_id, turn_context)
+    rows = await self._apply_world_info(rows, session_id, turn_context)
+    return [*rules, *rows]
 
 
 async def _prepare_native_references(

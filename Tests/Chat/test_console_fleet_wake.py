@@ -1624,6 +1624,38 @@ async def test_persona_buddy_wake_tracks_pending_delivery_and_exact_settlement(
         chacha.close()
 
 
+@pytest.mark.asyncio
+@private_profile_test
+async def test_a_wake_notice_is_led_by_an_always_on_plugin_rule(
+    request, tmp_path, monkeypatch
+):
+    """TASK-49394: the rule goes in front of the notice, not to the earlier
+    user message it was first placed at."""
+    from Tests.Chat.test_console_project_instruction_traces import _use_plugin_rules
+
+    chacha, _app, runs_db, store, session, gateway, _bridge, controller = (
+        _controller_rig(tmp_path)
+    )
+    _use_plugin_rules(SimpleNamespace(controller=controller), monkeypatch)
+    store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="earlier", persist=True
+    )
+    try:
+        _parent, run_id = _terminal_subagent_run(runs_db, session.id)
+        controller.fleet_wake.on_fleet_drained(
+            _drain(session.id, _survivor(run_id, session_id=session.id))
+        )
+        assert await _settle(
+            lambda: not controller.fleet_wake.has_pending(session.id), 30
+        )
+        (rows,) = gateway.payloads
+        earlier, notice = [row["content"] for row in rows if row["role"] == "user"]
+        assert earlier == "earlier"
+        assert notice.index("ALWAYS_RULE_BODY") < notice.index("child answer")
+    finally:
+        await _close_controller_rig(chacha, runs_db, controller)
+
+
 # ---------------------------------------------------------------------------
 # 1. The full chain (real bridge, real gated child) -- the headline red.
 # ---------------------------------------------------------------------------
