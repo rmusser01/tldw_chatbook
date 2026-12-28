@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 
 import pytest
@@ -445,6 +446,23 @@ async def test_focused_descendant_is_fully_revealed() -> None:
         assert section.viewport.content_region.contains_region(target.region)
 
 
+async def _press_to(
+    pilot: Pilot[None], viewport: VerticalScroll, key: str, expected: float
+) -> None:
+    """Press a scroll key and wait for the animated scroll to rest at ``expected``.
+
+    Textual starts a key's scroll after the next refresh. On a busy machine that
+    is later than ``press`` checks for running animations, and ``pause`` never
+    waits for them, so a single read can land before or during the movement.
+    """
+
+    await pilot.press(key)
+    deadline = time.monotonic() + 10
+    while viewport.scroll_y != expected and time.monotonic() < deadline:
+        await pilot.pause(0.02)
+    assert viewport.scroll_y == expected, key
+
+
 @pytest.mark.asyncio
 async def test_native_keyboard_scroll_actions_cover_lines_pages_and_ends() -> None:
     section, _content = _section(40, allocation=5)
@@ -454,32 +472,17 @@ async def test_native_keyboard_scroll_actions_cover_lines_pages_and_ends() -> No
         await _settle(pilot)
         viewport = section.viewport
         viewport.focus()
+        page = viewport.scrollable_content_region.height
+        end = viewport.max_scroll_y
+        assert (page, end) == (5, 35)
 
-        await pilot.press("down")
-        await pilot.pause()
-        assert viewport.scroll_y == 1
-
-        await pilot.press("pagedown")
-        await pilot.pause()
-        assert viewport.scroll_y > 1
-
-        await pilot.press("end")
-        await pilot.pause()
-        assert viewport.scroll_y == viewport.max_scroll_y
+        await _press_to(pilot, viewport, "down", 1)
+        await _press_to(pilot, viewport, "pagedown", 1 + page)
+        await _press_to(pilot, viewport, "end", end)
         assert str(section.hint.render()) == ""
-
-        await pilot.press("up")
-        await pilot.pause()
-        assert viewport.scroll_y < viewport.max_scroll_y
-
-        before_page_up = viewport.scroll_y
-        await pilot.press("pageup")
-        await pilot.pause()
-        assert viewport.scroll_y < before_page_up
-
-        await pilot.press("home")
-        await pilot.pause()
-        assert viewport.scroll_y == 0
+        await _press_to(pilot, viewport, "up", end - 1)
+        await _press_to(pilot, viewport, "pageup", end - 1 - page)
+        await _press_to(pilot, viewport, "home", 0)
 
 
 @pytest.mark.asyncio
