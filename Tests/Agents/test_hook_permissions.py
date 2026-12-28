@@ -934,7 +934,10 @@ async def test_real_command_starts_when_approved_and_cannot_start_after_revoke(
             await asyncio.to_thread(pool.shutdown, wait=True, cancel_futures=True)
 
 
-def test_unreadable_config_cannot_reuse_a_cached_master_disable(hook_file, monkeypatch):
+@pytest.mark.parametrize("cause", [OSError, ValueError])
+def test_unreadable_config_cannot_reuse_a_cached_master_disable(
+    hook_file, monkeypatch, cause
+):
     from contextlib import contextmanager
 
     _edit(hook_file, lambda section: section.update(enabled=False))
@@ -943,11 +946,76 @@ def test_unreadable_config_cannot_reuse_a_cached_master_disable(hook_file, monke
 
     @contextmanager
     def unavailable():
-        raise OSError("test config unavailable")
+        raise cause("test config unavailable")
         yield
 
     monkeypatch.setattr(config, "locked_hooks_config_snapshot", unavailable)
-    assert not owner.snapshot().ready
+    refused = owner.snapshot()
+    assert not refused.ready
+    # Only a file that does not parse is named (TASK-51871).
+    assert (
+        refused.blocked_reason
+        == "Hook configuration or permission state unavailable; retry."
+    )
+    with pytest.raises(cause, match="test config unavailable"):
+        owner.recover()
+
+
+@pytest.mark.parametrize(
+    ("broken", "wrong"),
+    [
+        (
+            b"[hoo",
+            "Expected ']' at the end of a table declaration (at end of document)",
+        ),
+        (b"[hooks]\n# caf\xc3", "not UTF-8 text at byte 13: unexpected end of data"),
+        (b'["[/]"]\n["[/]"]\n', "Cannot declare ('[/]',) twice (at line 2, column 7)"),
+    ],
+    ids=["cut-table-header", "cut-character", "markup-in-a-key"],
+)
+def test_a_config_that_does_not_parse_is_named_with_its_error(hook_file, broken, wrong):
+    """TASK-51871: the refusal says which file to repair and what is wrong.
+
+    The reason is read through markup, as the toasts that show it do.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+        broken: What another program saved over that config.
+        wrong: What the reason says is wrong with it.
+    """
+    from textual.content import Content
+
+    owner = _owner()
+    assert _approve(owner).ready
+    hook_file.write_bytes(broken)
+    refused = owner.snapshot()
+
+    assert not refused.ready
+    assert Content.from_markup(refused.blocked_reason).plain == (
+        f"The saved {hook_file.name} is not valid TOML ({wrong}), so its hooks "
+        "could not be checked. Repair and save the file, then retry."
+    )
+
+
+def test_a_retry_names_the_error_a_broken_config_has_now(hook_file):
+    """TASK-51871: half a repair shows the next error, a whole one clears it.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+    """
+    owner = _owner()
+    assert _approve(owner).ready
+    saved = hook_file.read_bytes()
+    hook_file.write_bytes(b"[hoo")
+    assert "line 3" not in owner.snapshot().blocked_reason
+
+    hook_file.write_bytes(b"\n\nkey =\n")
+    refused = owner.recover()
+    assert not refused.ready
+    assert "(at line 3, " in refused.blocked_reason
+
+    hook_file.write_bytes(saved)
+    assert owner.recover().ready
 
 
 @pytest.mark.asyncio
