@@ -24634,11 +24634,9 @@ class ConsoleChatController:
         assistant_position = next(
             i for i, row in enumerate(transcript) if row.id == assistant_message_id
         )
-        current_user = (
-            turn_user(transcript[:assistant_position])
-            if wake_authorization is None
-            else None
-        )
+        current_user = None
+        if wake_authorization is None:
+            current_user = turn_user(transcript[:assistant_position])
         pending = None  # TASK-33621.195: a reply row saved here, and its checkpoint
         if current_user is None and wake_authorization is not None:
             # The attempt's write was the reply row's only pre-provider save.
