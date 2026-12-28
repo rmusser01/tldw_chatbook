@@ -67,6 +67,7 @@
 - **Escape user/dynamic strings before putting them in widgets (TASK-34400).** Square brackets are parsed as Rich/Textual markup — unescaped `[Word]` vanishes silently or crashes the app on malformed tags. Use the right escaper for the active parser.
 - **Layout & sizing gotchas:**
   - `Widget.size` excludes borders/padding; `outer_size` includes them.
+  - One layout request lays out the whole screen, and a pass that changes a widget's size asks for a second one: Textual assigns `virtual_size`, a `layout=True` reactive. A streamed Console reply made 150 passes where 53 did the work (TASK-46537). A repaint asked for by a widget the compositor is not showing rebuilds its whole widget map.
   - `Button.label` repaints without re-laying out, wrapping longer text inside the old box (TASK-34000.22), and `Button` raises at 2 content cells (TASK-38740).
   - An empty `Static` still occupies its row — set `display = False` to collapse it. A `Static` with no width takes the whole row (TASK-38757); `width: auto` on a card container can render blank.
   - `call_after_refresh` is two message hops, not a guaranteed layout pass; measure a surviving container rather than a freshly recomposed child (TASK-34000.25, TASK-32554).
