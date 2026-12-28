@@ -9,7 +9,7 @@ from datetime import timedelta
 
 #
 # Third-party imports
-from rich.text import Text
+from rich.markup import escape
 from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, Container
 from textual.widget import Widget
@@ -284,7 +284,7 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
             table.add_row(
                 "≡",  # Drag handle
                 f"{chapter.number}",
-                Text(chapter.title),  # A plain string is read as markup.
+                escape(chapter.title),  # The table reads strings as markup.
                 f"{word_count:,}",
                 duration_str,
                 key=str(i),
@@ -395,6 +395,8 @@ class ChapterEditorWidget(RecomposeCaptureGuard, Widget):
             # Update chapter title
             self.chapters[self.selected_chapter_index].title = event.value
             self._refresh_chapter_table()
+            # The refresh puts the cursor on the first chapter.
+            self._sync_table_cursor()
 
     def _detect_chapters(self) -> None:
         """Run chapter detection with custom pattern"""

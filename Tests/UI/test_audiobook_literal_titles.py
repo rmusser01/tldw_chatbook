@@ -28,26 +28,33 @@ async def test_chapter_table_shows_titles_as_written():
     editor = ChapterEditorWidget()
     async with _Host(editor).run_test(size=(160, 60)) as pilot:
 
-        async def first_row():
+        table = editor.query_one("#chapter-table", DataTable)
+
+        async def row(number):
             await pilot.pause()
             await pilot.pause()
-            return editor.query_one("#chapter-table", DataTable).render_line(1).text
+            return table.render_line(number).text
 
         editor.set_chapters(
             [
                 Chapter(
-                    number=1,
-                    title="[/b] Intro [draft]",
+                    number=number,
+                    title=title,
                     content="Some text.",
                     start_position=0,
                     end_position=0,
                 )
+                for number, title in ((1, "[/b] Intro [draft]"), (2, "Second"))
             ]
         )
-        assert "[/b] Intro [draft]" in await first_row()
+        assert "[/b] Intro [draft]" in await row(1)
 
+        editor.selected_chapter_index = 1
+        await pilot.pause()
         editor.query_one("#chapter-title-input", Input).value = "[/i] New [note]"
-        assert "[/i] New [note]" in await first_row()
+        assert "[/i] New [note]" in await row(2)
+        # Delete, Split and Merge act on this chapter, so it stays highlighted.
+        assert table.cursor_row == 1
 
 
 async def test_export_toasts_show_names_and_errors_as_written(tmp_path):

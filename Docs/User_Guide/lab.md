@@ -614,14 +614,14 @@ Settings ▸ Speech & TTS default voice stored as `blend:<name>` shows there as
 
 In Lab ▸ **Speech**, choose **AudioBook/Podcast** in the rail.
 
-- **Bring in text.** Open **Import Content**, choose a text file, notes, a
-  conversation or **Paste Text**, and press the **Import Content** button. The
-  text goes to **Content Preview**, where you can edit it. Chapters are detected
-  again shortly after you stop typing.
+- **Bring in text.** Open **Import Content**, choose a text file, notes or a
+  conversation, and press the **Import Content** button. The text goes to
+  **Content Preview**, where you can edit it. With **Paste Text**, the button
+  only opens that box, and you paste the text there yourself.
 - **Check the chapters.** **Chapter Editor** lists each chapter with its length.
   Highlight one and press Enter to read its text and change its title. **Split**
   cuts it at the cursor's line in the chapter text, and **Merge** joins it with
-  the next one.
+  the next one. Finish editing the text first: any change in **Content Preview**
+  detects the chapters again and replaces this list, with your changes to it.
 - **Generate.** **Generate AudioBook** and **Export AudioBook** stay at the top.
-  Generating scrolls down to **Generation Progress**, which also says why a book
-  failed.
+  Generating scrolls down to **Generation Progress**, where you can follow it.
