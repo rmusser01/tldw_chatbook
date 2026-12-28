@@ -895,8 +895,19 @@ class InterruptRoundHost(InitialHookReviewMixin):
         if not visible:
             self.announce_hidden_decisions()
 
+    def _host_presentation_hidden(self) -> bool:
+        """Return True while the native Textual host is hidden (ADR-385 Rule 3)."""
+        app = self.read_controller_app()
+        if app is None:
+            return False
+        try:
+            return bool(app.presentation_hidden)
+        except AttributeError:
+            return False
+
     def refresh_decision_clocks(self) -> None:
         """Charge only a visible session's FIFO head, across every decision kind."""
+        host_hidden = self._host_presentation_hidden()
         with self.lock:
             active_session_id = self._active_session_id()
             now = time.monotonic()
@@ -910,6 +921,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
                     answerable = (
                         (
                             self.view_visible is not False
+                            and not host_hidden
                             and self._setter(kind) is not None
                             and (not session_id or session_id == active_session_id)
                         )

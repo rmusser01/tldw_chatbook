@@ -1950,6 +1950,17 @@ class ConsoleRuntime:
                     _publish()
             return needs_attention
 
+    @property
+    def host_presentation_hidden(self) -> bool:
+        """Return True while the host's Textual UI is hidden (ADR-385 Rule 3)."""
+        app = self._app
+        if app is None:
+            return False
+        try:
+            return bool(app.presentation_hidden)
+        except AttributeError:
+            return False
+
     def acknowledge_rendered_terminal_receipts(
         self,
         rendered: tuple[tuple[str, str], ...],
@@ -1958,7 +1969,7 @@ class ConsoleRuntime:
         attachment_generation: int | None = None,
     ) -> tuple[str, ...]:
         """Acknowledge exact durable receipts, serialized with attention reads."""
-        if not rendered:
+        if not rendered or self.host_presentation_hidden:
             return ()
         attached_view = self.view
         attached_generation = self._attached_generation
@@ -1977,6 +1988,8 @@ class ConsoleRuntime:
             return ()
         self._reserve_attention_revision()
         with self._attention_operation_lock:
+            if self.host_presentation_hidden:
+                return ()
             attached_view = self.view
             attached_generation = self._attached_generation
             if (

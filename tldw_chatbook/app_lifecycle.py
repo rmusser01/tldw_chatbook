@@ -12,6 +12,9 @@ import logging
 import sqlite3
 import subprocess
 import threading
+import traceback
+from collections import deque
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -74,9 +77,160 @@ _QUIT_CLOSE_BUSY_SECONDS = 0.5
 # here belongs to the application lifecycle.
 _DIAGNOSTICS_COMPONENT_APP = "app"
 
+#: Bounded queue for notifications raised while Textual presentation is hidden
+#: under an external shell (ADR-385 Rule 3: notices must not time out unseen).
+_MAX_HIDDEN_NOTICES = 64
+
+
+def _format_plain_traceback_without_locals(exc: BaseException) -> str:
+    """Format a plain Python stack trace with zero frame locals or exception message.
+
+    ADR-385 Rule 2 & TASK-1240: Textual's Rich traceback prints local variables
+    of every frame, which would persist keys or user messages into the profile
+    log on disk. Emit only stack locations and the exception class name.
+    """
+    tb_lines = "".join(traceback.format_tb(exc.__traceback__))
+    return f"{tb_lines}{type(exc).__name__}"
+
 
 class LifecycleMixin:
     """``TldwCli``'s lifecycle, shutdown and quit members (moved from ``app.py``)."""
+
+    @property
+    def presentation_hidden(self) -> bool:
+        """Whether Textual presentation is hidden behind an external shell (ADR-385 Rule 3).
+
+        While ``True``, nothing counts as seen by the user on the Textual screen:
+        receipts are not acknowledged as rendered, local decision clocks do not
+        advance, and notices raised via :meth:`notify` are queued instead of
+        starting their toast expiry timers unseen.
+        """
+        return bool(self.__dict__.get("_presentation_hidden", False))
+
+    @property
+    def fatal_ui_crash(self) -> bool:
+        """Whether :meth:`_handle_exception` took the fatal UI crash exit path (ADR-385 Rule 2)."""
+        return bool(self.__dict__.get("_fatal_ui_crash", False))
+
+    @property
+    def pending_hidden_notices(self) -> tuple[dict[str, Any], ...]:
+        """Read-only snapshot of notices queued while :attr:`presentation_hidden` is True."""
+        queue = self.__dict__.get("_hidden_notices")
+        if not queue:
+            return ()
+        return tuple(dict(item) for item in queue)
+
+    def add_hidden_notice_listener(
+        self, listener: Callable[[dict[str, Any]], None]
+    ) -> None:
+        """Register a callback invoked when a notice arrives while hidden (ADR-385 Rule 3)."""
+        listeners = self.__dict__.get("_hidden_notice_listeners")
+        if listeners is None:
+            listeners = []
+            self.__dict__["_hidden_notice_listeners"] = listeners
+        if listener not in listeners:
+            listeners.append(listener)
+
+    def remove_hidden_notice_listener(
+        self, listener: Callable[[dict[str, Any]], None]
+    ) -> None:
+        """Unregister a previously registered hidden-notice listener."""
+        listeners = self.__dict__.get("_hidden_notice_listeners")
+        if listeners and listener in listeners:
+            listeners.remove(listener)
+
+    def _refresh_console_hidden_state(self, *, now_hidden: bool) -> None:
+        """Update Console decision clocks when host presentation visibility changes."""
+        runtime = self.__dict__.get("_console_runtime")
+        if runtime is None:
+            services = self.__dict__.get("_services")
+            console_group = getattr(services, "console", None) if services is not None else None
+            runtime = getattr(console_group, "runtime", None) if console_group is not None else None
+        controller = getattr(runtime, "chat_controller", None) if runtime is not None else None
+        interrupt_host = (
+            getattr(controller, "_interrupt_host", None) if controller is not None else None
+        )
+        if interrupt_host is None:
+            return
+        refresh = getattr(interrupt_host, "refresh_decision_clocks", None)
+        if callable(refresh):
+            try:
+                refresh()
+            except Exception:  # noqa: BLE001 -- visibility transition must never raise
+                pass
+        if now_hidden:
+            announce = getattr(interrupt_host, "announce_hidden_decisions", None)
+            if callable(announce):
+                try:
+                    announce()
+                except Exception:  # noqa: BLE001 -- visibility transition must never raise
+                    pass
+
+    def set_presentation_hidden(self, hidden: bool) -> None:
+        """Toggle whether the host's Textual presentation is hidden (ADR-385 Rule 3).
+
+        Transitioning ``False -> True`` pauses local ADR-336 decision clocks and
+        starts queuing notices so none time out unseen. Transitioning
+        ``True -> False`` flushes queued notices in FIFO order onto the visible
+        Textual UI and resumes decision clocks for answerable cards.
+        """
+        new_state = bool(hidden)
+        old_state = self.presentation_hidden
+        self.__dict__["_presentation_hidden"] = new_state
+        if new_state == old_state:
+            return
+        if not new_state:
+            queue = self.__dict__.get("_hidden_notices")
+            queued = list(queue) if queue else []
+            if queue is not None:
+                queue.clear()
+            for item in queued:
+                super().notify(
+                    item["message"],
+                    title=item["title"],
+                    severity=item["severity"],
+                    timeout=item["timeout"],
+                    markup=item["markup"],
+                )
+        self._refresh_console_hidden_state(now_hidden=new_state)
+
+    def notify(
+        self,
+        message: str,
+        *,
+        title: str = "",
+        severity: str = "information",
+        timeout: float | None = None,
+        markup: bool = True,
+    ) -> None:
+        """Display a toast, or retain it without expiring while host presentation is hidden."""
+        if self.presentation_hidden:
+            queue = self.__dict__.get("_hidden_notices")
+            if queue is None:
+                queue = deque(maxlen=_MAX_HIDDEN_NOTICES)
+                self.__dict__["_hidden_notices"] = queue
+            entry = {
+                "message": message,
+                "title": title,
+                "severity": severity,
+                "timeout": timeout,
+                "markup": markup,
+            }
+            queue.append(entry)
+            listeners = tuple(self.__dict__.get("_hidden_notice_listeners") or ())
+            for listener in listeners:
+                try:
+                    listener(dict(entry))
+                except Exception:  # noqa: BLE001 -- listener failure never blocks notify
+                    pass
+            return
+        super().notify(
+            message,
+            title=title,
+            severity=severity,
+            timeout=timeout,
+            markup=markup,
+        )
 
     @property
     def recovery_service(self):
@@ -1058,6 +1212,16 @@ class LifecycleMixin:
                 pass
             else:
                 return
+        # ADR-385 Rule 2: mark fatal UI crash so entry points never exit 0, and
+        # emit a plain local-free traceback to the application log.
+        self.__dict__["_fatal_ui_crash"] = True
+        try:
+            logging.getLogger(__name__).error(
+                "Fatal UI exception (plain traceback, no locals):\n%s",
+                _format_plain_traceback_without_locals(raised),
+            )
+        except Exception:  # noqa: BLE001 -- crash handler must reach super()
+            pass
         super()._handle_exception(error)
 
     def _get_artifact_share_controller(self):
