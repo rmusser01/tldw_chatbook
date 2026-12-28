@@ -47,15 +47,15 @@ Found by reading the code while working on TASK-50587.
 Every reload of the lore book and dictionary lists now starts from the place of the list on screen. `keep_place`, the option PR 4517 added for one import path, is gone: `_render_lore_rows` and `_render_dictionary_rows` always ask `_anchor_in_place`, which gives no place when the rows on screen are another list's. So a kind switch, a search and Retry still start at the top.
 
 - Removed the calls after each reload that put the cursor back on the open item (entry change, lore switch, revert, both `space` toggles), and `highlight_row`/`highlight`, which only undid them.
-- The dictionary settings save now marks its row as the lore save does, without moving the cursor.
-- `_reload_saved_dictionary` (new, in `persona_row_refresh.py`) covers a save or revert that renames the open dictionary past the loaded rows: a cursor in view on it follows it there, as before. Lore books are all read, so their reload already does this.
+- `_reload_saved_dictionary` (new, in `persona_row_refresh.py`) covers a save or revert that renames the open dictionary past the loaded rows: a cursor in view on it follows it there, unless the user moved it meanwhile. Lore books are all read, so their reload already does this.
+- `ListAnchor` now holds all loaded row ids instead of only the first one in view. So a first row that the write itself renames no longer takes the view along, and the cursor of a deleted row goes to the next row left, also after a bulk delete above it. A hidden list counts its cursor as in view. Characters use the same class and get this too.
 - A repaint of a few rows (the open marker moving) also restores the exact scroll line now. It rounded down to a whole row, which moved the view by one line after a create or duplicate. `list_anchor` moved from the pane to the item list for that.
 - A created or duplicated item still opens and takes the cursor; the list scrolls only as far as needed to show it.
 - The import landing needed no code of its own; its reloads use the same functions.
 
-Limits, all as for characters: with a search on, a landing that is overtaken shows the restored search from its top; a dictionary list with more than 1000 loaded rows shrinks to 1000 on a write, because the service caps a read there (marked `ponytail:`).
+Limits: with a search on, an import landing that is overtaken shows the restored search from its top, as for characters. A dictionary list with more than 1000 loaded rows shrinks to 1000 on a write, because its service caps a read there (marked `ponytail:`).
 
 Verified on 2026-12-28 against `dev` at d8a2a5b27f: the new tests fail there and pass with the change, and the app itself, in a scratch profile with 60 lore books and 230 dictionaries, kept the list in place where `dev` jumped to the top.
 
-Changed: `persona_row_refresh.py`, `persona_save_completion.py`, `personas_screen.py` (18 lines shorter), `personas_library_pane.py`, `roleplay_item_list.py`. Tests: `test_roleplay_writes_keep_place.py` (new), `test_roleplay_import_app.py`. Docs: `Docs/User_Guide/roleplay-chat-dictionaries.md`.
+Changed: `persona_row_refresh.py`, `persona_save_completion.py`, `personas_screen.py` (18 lines shorter), `personas_library_pane.py`, `roleplay_item_list.py`, `roleplay_list_window_state.py`. Tests: `test_roleplay_writes_keep_place.py` (new), `test_roleplay_import_app.py`, `test_roleplay_item_list.py`. Docs: `Docs/User_Guide/roleplay-chat-dictionaries.md`.
 <!-- SECTION:NOTES:END -->

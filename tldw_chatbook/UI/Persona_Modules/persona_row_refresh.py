@@ -79,15 +79,19 @@ async def _reload_saved_dictionary(screen: Any, entity_id: str) -> None:
 
     A new name can sort past the rows a reload reads, and it finds the cursor's
     row only among those. So a cursor in view on the dictionary is sent after
-    it (spec 1.5.6 "Load-through"); any other cursor stays where it is.
+    it (spec 1.5.6 "Load-through"), unless the user moved it or changed the
+    list meanwhile; any other cursor stays where it is.
 
     Args:
         screen: The Personas screen whose rows are reloaded.
         entity_id: The saved or reverted dictionary.
     """
-    anchor, option_id = _anchor_in_place(screen), option_id_for("dictionary", entity_id)
+    window, option_id = screen._window_state, option_id_for("dictionary", entity_id)
+    anchor, moves = _anchor_in_place(screen), window.moves
     await screen._render_dictionary_rows(query=screen.state.search_query)
     if anchor is None or not anchor.cursor_shown or anchor.cursor_id != option_id:
+        return
+    if window.moves != moves or not window.shows(screen._list_fence()):
         return
     for library in screen.query(PersonasLibraryPane):
         if library.item_list.row(option_id) is None:

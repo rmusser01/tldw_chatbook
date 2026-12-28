@@ -275,12 +275,12 @@ class RoleplayItemList(OptionList):
     def _restore(self, anchor: frame_state.ListAnchor) -> None:
         if not self._rows:
             return
-        first_line = anchor.first_line_in(tuple(self._rows), self._density)
+        ids = self.loaded_ids()
+        first_line = anchor.first_line_in(ids, self._density)
         self.scroll_to(y=first_line, animate=False, immediate=True)
-        if anchor.cursor_id is not None and anchor.cursor_id in self._rows:
-            self.highlighted = self.get_option_index(anchor.cursor_id)
-        elif anchor.cursor_index is not None:
-            self.highlighted = min(anchor.cursor_index, self.option_count - 1)
+        cursor = anchor.cursor_in(ids)
+        if cursor is not None:
+            self.highlighted = cursor
         if not anchor.cursor_shown:
             # Setting the cursor scrolled to it: go back to where the user looked.
             self.scroll_to(y=first_line, animate=False, immediate=True)

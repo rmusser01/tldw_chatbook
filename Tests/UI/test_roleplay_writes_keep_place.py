@@ -8,6 +8,7 @@ away from both the cursor and the top.
 
 from __future__ import annotations
 
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -236,7 +237,8 @@ async def test_a_write_leaves_the_cursor_and_the_rows_in_view(
                 item_list.toggle_mark(option_id)
         await _scroll_away(pilot, item_list, 4.6)
         place, count = _place(item_list), item_list.option_count
-        assert count == 38 and place[0] not in dict(place[1])
+        assert count == 38
+        assert item_list.highlighted not in painted_option_rows(item_list)
         before = screen._window_state.generation
         done = await write(pilot, screen, kind, monkeypatch)
         await _written(pilot, screen, before)
@@ -245,38 +247,140 @@ async def test_a_write_leaves_the_cursor_and_the_rows_in_view(
         assert _place(item_list) == place
 
 
-@pytest.mark.parametrize("write", [_rename, _revert])
-async def test_an_open_dictionary_renamed_past_the_loaded_rows_takes_the_cursor_along(
-    write, stores, mock_app_instance, monkeypatch
+@pytest.mark.parametrize("kind", KINDS)
+async def test_renaming_the_first_row_in_view_leaves_the_rows_below_it(
+    kind, stores, mock_app_instance, monkeypatch
 ):
-    """The cursor is in view on the open row, so it follows the row to its new
-    place, as in a lore list, though a reload reads only the loaded rows."""
+    """The cursor is elsewhere, so the view does not go with the renamed row."""
+    _seed(stores, kind, NAMES)
+    open_id = _records(stores, kind)[OPEN]["id"]
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(220, 55), character_db=stores.db
+    ) as pilot:
+        screen, item_list = await _show(pilot, kind)
+        await select_roleplay_item(pilot, screen, f"{kind}:{open_id}")
+        await settle(pilot)
+        await _scroll_away(pilot, item_list, 2 * NAMES.index(OPEN))
+        (cursor, rows), before = _place(item_list), screen._window_state.generation
+        assert rows[0][0] == f"{kind}:{open_id}"
+        await _rename(pilot, screen, kind, monkeypatch)
+        await _written(pilot, screen, before)
+        assert "Zed 99" in _records(stores, kind)
+        left = [option_id for option_id, _lines in rows[1:]]
+        now = _place(item_list)
+        assert now[0] == cursor
+        assert [option_id for option_id, _lines in now[1]][:2] == left
+
+
+def _seed_renamed(stores, kind: str, count: int) -> str:
+    """``count`` items; the open one's first name sorts last. Its option id."""
+    names = [f"Book {n:02d}" for n in range(count)]
+    _seed(stores, kind, ["Zed 99" if name == OPEN else name for name in names])
+    open_id = _records(stores, kind)["Zed 99"]["id"]
+    if kind == "lore":
+        stores.lore.update_world_book(open_id, name=OPEN)
+    else:
+        stores.dictionaries.update_dictionary(open_id, {"name": OPEN})
+    return f"{kind}:{open_id}"
+
+
+@pytest.mark.parametrize(
+    ("write", "kind", "count"),
+    [
+        (_rename, "dictionary", 100),  # past the loaded rows
+        (_revert, "dictionary", 100),
+        (_rename, "dictionary", 38),
+        (_rename, "lore", 38),
+    ],
+)
+async def test_a_renamed_item_under_a_cursor_in_view_takes_the_cursor_along(
+    write, kind, count, stores, mock_app_instance, monkeypatch
+):
     monkeypatch.setattr(personas_screen_module, "PERSONAS_LIBRARY_PAGE_SIZE", 30)
-    names = [f"Book {n:02d}" for n in range(100)]
-    _seed(stores, "dictionary", ["Zed 99" if name == OPEN else name for name in names])
-    open_id = _records(stores, "dictionary")["Zed 99"]["id"]
-    stores.dictionaries.update_dictionary(open_id, {"name": OPEN})
+    option_id = _seed_renamed(stores, kind, count)
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(220, 55), character_db=stores.db
+    ) as pilot:
+        screen, item_list = await _show(pilot, kind)
+        await select_roleplay_item(pilot, screen, option_id)
+        await settle(pilot)
+        assert item_list.highlighted_id() == option_id
+        assert (item_list.option_count < count) == (count == 100)
+        before = screen._window_state.generation
+        await write(pilot, screen, kind, monkeypatch)
+        await _written(pilot, screen, before)
+        assert "Zed 99" in _records(stores, kind)
+        await wait_until(
+            pilot,
+            lambda: item_list.highlighted_id() == option_id,
+            what="the cursor on the renamed item",
+        )
+        await settle(pilot)
+        assert item_list.highlighted == item_list.option_count - 1 == count - 1
+        assert item_list.highlighted in painted_option_rows(item_list)
+
+
+async def test_a_cursor_moved_while_a_revert_reloads_the_list_stays_there(
+    stores, mock_app_instance, monkeypatch
+):
+    """The revert renames the open row past the loaded ones, and the cursor was
+    on it: the newer move wins over following it. (A toggle or a settings save
+    holds the screen's messages, so no key moves the cursor meanwhile.)"""
+    monkeypatch.setattr(personas_screen_module, "PERSONAS_LIBRARY_PAGE_SIZE", 30)
+    option_id = _seed_renamed(stores, "dictionary", 100)
+    real = stores.dictionaries.list_dictionaries
+    entered, gate = threading.Event(), threading.Event()
+
+    def held(*args, **kwargs):
+        entered.set()
+        gate.wait(60)
+        return real(*args, **kwargs)
+
     async with open_styled_roleplay(
         "mock", mock_app_instance, size=(220, 55), character_db=stores.db
     ) as pilot:
         screen, item_list = await _show(pilot, "dictionary")
-        option_id = f"dictionary:{open_id}"
         await select_roleplay_item(pilot, screen, option_id)
         await settle(pilot)
-        assert item_list.highlighted_id() == option_id
-        assert item_list.option_count < 100
+        item_list.focus()
+        await pilot.pause()
         before = screen._window_state.generation
-        await write(pilot, screen, "dictionary", monkeypatch)
+        try:
+            with monkeypatch.context() as slow:
+                slow.setattr(stores.dictionaries, "list_dictionaries", held)
+                await _revert(pilot, screen, "dictionary", monkeypatch)
+                await wait_until(pilot, entered.is_set, what="the reload's read")
+                await pilot.press("down", "down")
+                cursor = item_list.highlighted_id()
+                assert cursor != option_id
+        finally:
+            gate.set()
         await _written(pilot, screen, before)
-        assert "Zed 99" in _records(stores, "dictionary")
+        assert item_list.highlighted_id() == cursor
+
+
+@pytest.mark.parametrize("kind", KINDS)
+async def test_a_write_with_a_search_on_keeps_the_place_in_its_results(
+    kind, stores, mock_app_instance
+):
+    _seed(stores, kind, NAMES + [f"Book {n}" for n in range(100, 160)])
+    async with open_styled_roleplay(
+        "mock", mock_app_instance, size=(220, 55), character_db=stores.db
+    ) as pilot:
+        screen, item_list = await _show(pilot, kind)
+        screen.query_one("#personas-library-search", Input).value = "Book"
         await wait_until(
-            pilot,
-            lambda: item_list.highlighted_id() == option_id,
-            what="the cursor on the renamed dictionary",
+            pilot, lambda: item_list.option_count == 72, what="the search's results"
         )
         await settle(pilot)
-        assert item_list.highlighted == item_list.option_count - 1 == 99
-        assert item_list.highlighted in painted_option_rows(item_list)
+        await _scroll_away(pilot, item_list, 5)
+        assert item_list.highlighted not in painted_option_rows(item_list)
+        place, before = _place(item_list), screen._window_state.generation
+        await pilot.press("space")
+        await _written(pilot, screen, before)
+        assert not _records(stores, kind)["Book 159"]["enabled"]
+        assert item_list.option_count == 72
+        assert _place(item_list) == place
 
 
 async def _duplicate(pilot, screen):

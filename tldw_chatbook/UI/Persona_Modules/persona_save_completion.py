@@ -154,12 +154,8 @@ async def finish_dictionary_settings_save(
     detail.set_status("Saved.")
     screen._update_title()
     await _reload_saved_dictionary(screen, entity_id)
-    library = next(iter(screen.query(PersonasLibraryPane)), None)
-    if library is None:
+    if not screen.query(PersonasLibraryPane):
         return
-    library.mark_active_row(
-        "dictionary", entity_id, move_cursor=False, load_through=False
-    )
     screen._sync_inspector_console_actions()
     await screen._refresh_dictionary_versions()
 
