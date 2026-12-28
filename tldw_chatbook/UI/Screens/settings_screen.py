@@ -14070,8 +14070,11 @@ class SettingsScreen(BaseAppScreen):
                     PROVIDER_MODEL_PROFILE_FIELD_KEYS[draft_key]
                 ]
             ]
-        endpoint = self._provider_display_setting_values().get("endpoint")
-        endpoint = console_send_endpoint(self._app_config_mapping(), str(provider or ""), endpoint)
+        shown = self._provider_display_setting_values().get("endpoint")
+        shown = str(shown or "").strip()
+        # Only an unsaved edit names a server; the saved URL is no chat's Endpoint.
+        typed = shown if shown != self._provider_endpoint_value(str(provider or "")) else None
+        endpoint = console_send_endpoint(self._app_config_mapping(), str(provider or ""), typed)
         offered = self._model_profile_reasoning_effort_options(
             provider, model, self._app_config_mapping(), endpoint
         )

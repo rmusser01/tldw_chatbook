@@ -13,6 +13,8 @@ offered list and the wire payload the way the editors and the request do.
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -160,6 +162,7 @@ async def test_a_send_carries_only_a_level_the_server_accepts(saved, sent):
     assert other_server.reasoning_effort == saved  # the payload drops minimal
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_the_settings_model_default_selector_offers_the_reported_levels():
     from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
@@ -173,6 +176,36 @@ async def test_the_settings_model_default_selector_offers_the_reported_levels():
     )
     assert options("llama_cpp", "m", {}) == TODAY
 
+
+@pytest.mark.bootstrap_profile
+@pytest.mark.asyncio
+async def test_the_settings_selector_reads_the_server_an_override_sends_to(monkeypatch):
+    """PR #4333 review round 2: the card passed its saved URL as a chat's own
+    Endpoint, over the llama.cpp override a send without one reads."""
+    from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
+
+    override = "http://127.0.0.1:9931"
+    monkeypatch.setenv("TLDW_CONSOLE_LLAMA_CPP_BASE_URL", override)
+    support.record_server_reasoning_caps(
+        override, {"reasoning_effort_levels": ["low", "medium", "xhigh"]}, model="m"
+    )
+    screen = SettingsScreen.__new__(SettingsScreen)
+    config = {"api_settings": {"llama_cpp": {"api_url": ENDPOINT}}}
+    shown = {"endpoint": ENDPOINT}
+    app = SimpleNamespace(app_config=config)
+    monkeypatch.setattr(screen, "app_instance", app, raising=False)
+    monkeypatch.setattr(
+        screen, "_provider_display_setting_values", lambda: shown, raising=False
+    )
+
+    def options():
+        return screen._model_profile_enum_options(
+            "llama_cpp", "m", "model_profile_reasoning_effort", None
+        )
+
+    assert ("high (sent as xhigh)", "high") in options()
+    shown["endpoint"] = "http://127.0.0.1:7777"  # typed, not saved: that server
+    assert ("high", "high") in options()
 
 # --- TASK-47850 review round 1 -------------------------------------------------------
 
@@ -195,13 +228,15 @@ async def test_high_is_kept_and_sent_as_xhigh_where_only_xhigh_is_listed():
     assert support.server_sent_effort("high", "http://127.0.0.1:9090") == "high"
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_the_settings_selector_labels_high_with_what_is_sent(monkeypatch):
     from tldw_chatbook.UI.Screens.settings_screen import SettingsScreen
 
     await _window_probe(_props({"reasoning_effort_levels": ["low", "medium", "xhigh"]}))
     screen = SettingsScreen.__new__(SettingsScreen)
-    monkeypatch.setattr(screen, "_app_config_mapping", lambda: {}, raising=False)
+    app = SimpleNamespace(app_config={})
+    monkeypatch.setattr(screen, "app_instance", app, raising=False)
     monkeypatch.setattr(
         screen,
         "_provider_display_setting_values",
@@ -411,6 +446,7 @@ async def test_the_no_model_report_stands_only_for_a_one_model_server(
     assert unread.reasoning_effort == (None if unread_gets_it else "medium")
 
 
+@pytest.mark.bootstrap_profile
 @pytest.mark.asyncio
 async def test_a_scheme_less_loopback_editor_reads_the_sends_report(monkeypatch):
     """TASK-47850 review round 3: the editors named the server by the raw Endpoint
@@ -419,7 +455,8 @@ async def test_a_scheme_less_loopback_editor_reads_the_sends_report(monkeypatch)
 
     await _window_probe(_props({"reasoning_effort_levels": ["low", "medium", "xhigh"]}))
     screen = SettingsScreen.__new__(SettingsScreen)
-    monkeypatch.setattr(screen, "_app_config_mapping", lambda: {}, raising=False)
+    app = SimpleNamespace(app_config={})
+    monkeypatch.setattr(screen, "app_instance", app, raising=False)
     monkeypatch.setattr(
         screen,
         "_provider_display_setting_values",

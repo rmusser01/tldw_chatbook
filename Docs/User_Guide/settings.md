@@ -1080,7 +1080,9 @@ says so on the Max tokens row: its Source reads **auto · 32,768** and its
 help line names the budget sent. The server read for this, and for the
 Reasoning effort list, is the one the chat's send reaches: its own Endpoint,
 else (llama.cpp only) `TLDW_CONSOLE_LLAMA_CPP_BASE_URL` or `[console]
-llama_cpp_base_url_override`, else the provider's configured one. A Max tokens you set yourself is sent as it
+llama_cpp_base_url_override`, else the provider's configured one. Settings'
+model-default list reads what a chat with no Endpoint would reach, or an
+endpoint you have typed there and not yet saved. A Max tokens you set yourself is sent as it
 is, even 4,096: one you typed in Chat settings or Switch model and applied to
 the chat (the chat remembers which fields you set, so a typed 4,096 is not
 mistaken for the inherited one), a model default, a saved Console default, or
