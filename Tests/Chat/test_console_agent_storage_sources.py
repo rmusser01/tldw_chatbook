@@ -958,3 +958,152 @@ def test_member_with_no_started_row_keeps_the_busy_copy(tmp_path):
     )
     tree.host_returned(owner)
     assert activity.restart_refusal(footprint) is None
+
+
+def _config_checked_sources(monkeypatch):
+    """One turn's sources, with only the config part of their check live."""
+    from tldw_chatbook.Agents.native_source_storage import _AgentSources
+
+    monkeypatch.setattr(_AgentSources, "_check_original_bindings", lambda self: None)
+    store = SimpleNamespace(persistence=SimpleNamespace(db=None))
+    return _AgentSources(
+        SimpleNamespace(app=SimpleNamespace(), store=store, _scratch_spaces=None),
+        None,
+        SimpleNamespace(_db=None),
+        SimpleNamespace(workspace_id=None, incarnation_id="incarnation"),
+        SimpleNamespace(scratch_space=None),
+    )
+
+
+def _storage_move(kind, tmp_path):
+    return {
+        "users_name": {"general": {"users_name": "someone_else"}},
+        "database": {"database": {"chachanotes_db_path": str(tmp_path / "c.db")}},
+        "model_cache": {"embedding_config": {"model_cache_dir": str(tmp_path / "m")}},
+        "vector_store": {
+            "AppRAGSearchConfig": {
+                "rag": {"vector_store": {"persist_directory": str(tmp_path / "v")}}
+            }
+        },
+        "sandbox": {"tools": {"file_sandbox_root": str(tmp_path / "sandbox")}},
+        "script_output": {"skills": {"script_scratch_root": str(tmp_path / "out")}},
+    }[kind]
+
+
+async def test_a_saved_setting_that_moves_no_storage_is_no_source_change(monkeypatch):
+    """TASK-49480: a turn keeps running, and returns, after an unrelated save."""
+    from tldw_chatbook import config
+
+    source = _config_checked_sources(monkeypatch)
+    for saved in ({"console": {"unrelated_probe": 1}}, {"tools": {"unrelated": 2}}):
+        before = config.current_config_identity()
+        assert config.save_settings_to_cli_config(saved)
+        assert config.current_config_identity() != before
+        source._check_original_sources()
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["users_name", "database", "model_cache", "vector_store", "sandbox", "script_output"],
+)
+async def test_a_saved_setting_that_moves_storage_is_a_source_change(
+    monkeypatch, tmp_path, kind
+):
+    """TASK-49480: also when an unrelated save was accepted before it."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Agents.activation import OriginalSourceChanged
+
+    source = _config_checked_sources(monkeypatch)
+    assert config.save_settings_to_cli_config({"console": {"unrelated_probe": 1}})
+    source._check_original_sources()
+    assert config.save_settings_to_cli_config(_storage_move(kind, tmp_path))
+    for _ in range(2):  # a refusal is not forgotten by the next check
+        with pytest.raises(OriginalSourceChanged):
+            source._check_original_sources()
+
+
+async def test_a_reload_that_moves_storage_is_a_source_change(monkeypatch, tmp_path):
+    """A forced reload installs a config without a new config generation."""
+    import toml
+
+    from tldw_chatbook import config
+    from tldw_chatbook.Agents.activation import OriginalSourceChanged
+
+    source = _config_checked_sources(monkeypatch)
+    before = config.current_config_identity()
+    path = config._get_effective_config_path()
+    edited = toml.loads(path.read_text(encoding="utf-8"))
+    edited.setdefault("general", {})["users_name"] = "someone_else"
+    path.write_text(toml.dumps(edited), encoding="utf-8")
+    config.load_settings(force_reload=True)
+    assert config.current_config_identity() == before
+    with pytest.raises(OriginalSourceChanged):
+        source._check_original_sources()
+
+
+async def test_a_config_path_change_is_a_source_change(monkeypatch, tmp_path):
+    from tldw_chatbook.Agents.activation import OriginalSourceChanged
+
+    source = _config_checked_sources(monkeypatch)
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(tmp_path / "other.toml"))
+    with pytest.raises(OriginalSourceChanged):
+        source._check_original_sources()
+
+
+async def test_a_write_in_flight_is_judged_by_the_config_it_installs(
+    monkeypatch, tmp_path
+):
+    """A write empties the config cache first; a cold cache is re-read and judged."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Agents.activation import OriginalSourceChanged
+
+    source = _config_checked_sources(monkeypatch)
+    for saved, moves in (
+        ({"console": {"unrelated_probe": 1}}, False),
+        (_storage_move("sandbox", tmp_path), True),
+    ):
+        assert config.save_settings_to_cli_config(saved)
+        config._CONFIG_CACHE = config._CONFIG_CACHE_SOURCE = None
+        if moves:
+            with pytest.raises(OriginalSourceChanged):
+                source._check_original_sources()
+        else:
+            source._check_original_sources()
+
+
+@pytest.mark.parametrize("moved", [False, True])
+async def test_a_config_file_that_stops_parsing_is_judged_by_the_config_served(
+    monkeypatch, tmp_path, moved
+):
+    """Nothing is installed until the file parses, but readers get the last good one."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Agents.activation import OriginalSourceChanged
+
+    source = _config_checked_sources(monkeypatch)
+    saved = _storage_move("sandbox", tmp_path) if moved else {"console": {"probe": 1}}
+    assert config.save_settings_to_cli_config(saved)
+    config._get_effective_config_path().write_text("[broken", encoding="utf-8")
+    config.load_settings(force_reload=True)
+    assert config._CONFIG_CACHE is None
+    if moved:
+        with pytest.raises(OriginalSourceChanged):
+            source._check_original_sources()
+    else:
+        source._check_original_sources()
+
+
+async def test_a_config_whose_storage_cannot_be_read_still_starts_a_turn(monkeypatch):
+    """Only a later save, which cannot be compared with it, is refused."""
+    from tldw_chatbook import config
+    from tldw_chatbook.Agents.activation import OriginalSourceChanged
+
+    assert config.save_settings_to_cli_config(
+        {"database": {"scheduled_tasks_db_path": "~/scheduled.db"}}
+    )
+    with pytest.raises(ValueError):
+        config._storage_selection(config._CONFIG_CACHE)
+    source = _config_checked_sources(monkeypatch)
+    source._check_original_sources()
+    assert config.save_settings_to_cli_config({"console": {"unrelated_probe": 1}})
+    with pytest.raises(OriginalSourceChanged):
+        source._check_original_sources()

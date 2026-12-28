@@ -616,6 +616,44 @@ async def test_light_surface_fixed_at_capture_cannot_widen_at_reply(
         await task
 
 
+@pytest.mark.parametrize(
+    "change, refused",
+    [("saved", False), ("reachable", True), ("runtime", True)],
+)
+async def test_a_settings_save_leaves_a_running_turns_tools_usable(
+    ordinary_host, change, refused
+):
+    """A save replaces ``app_config``; only a shell the turn never had refuses (TASK-49480)."""
+    from tldw_chatbook.Chat.console_raw_cli import RawCliRuntime
+
+    def runtime():
+        return RawCliRuntime(
+            read_permitted=lambda: h.app.app_config["console"]["raw_cli_permitted"]
+        )
+
+    h = ordinary_host
+    h.app.app_config = {"console": {"raw_cli_permitted": False}}
+    h.app.raw_cli_runtime = runtime()
+    turn, held, task = await _held_turn(h, "tools after a save")
+    # This fixture has no MCP service, so its turn offers no shell of its own.
+    turn.raw_projection = (h.app.raw_cli_runtime, False)
+    try:
+        turn.check_local_sources()
+        h.app.app_config = {"console": {"raw_cli_permitted": change == "reachable"}}
+        if change == "reachable":
+            assert h.app.raw_cli_runtime.arm().armed
+        elif change == "runtime":
+            h.app.raw_cli_runtime = runtime()
+        if refused:
+            with pytest.raises(RuntimeError, match="raw shell maximum changed"):
+                turn.check_local_sources()
+        else:
+            turn.check_local_sources()
+    finally:
+        held.release.set()
+        await task
+
+
 async def _eventually(probe, seconds=20):
     try:
         await asyncio.wait_for(until(probe), seconds)
@@ -717,14 +755,15 @@ async def test_fleet_child_script_after_its_parent_runs_only_while_the_turn_is_c
     ("section", "key", "value", "returns"),
     [
         ("console.rail_state", "console_rail_state:test", {"right_open": True}, True),
-        ("tools", "calculator_enabled", False, False),
+        ("tools", "calculator_enabled", False, True),
+        ("tools", "file_sandbox_root", "/moved/agent-files", False),
     ],
-    ids=["rail", "tool-gate"],
+    ids=["rail", "tool-gate", "storage"],
 )
 async def test_a_setting_saved_while_a_fleet_child_runs(
     ordinary_host, monkeypatch, section, key, value, returns
 ):
-    """TASK-48853: view state is no agent source; any other setting still is."""
+    """TASK-48853, TASK-49480: only a save that moves storage ends running work."""
     from Tests.Chat.test_console_agent_bridge import SUBAGENT_PROMPT_PREFIX
     from tldw_chatbook.config import save_setting_to_cli_config
 
