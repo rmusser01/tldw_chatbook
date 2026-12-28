@@ -62,7 +62,12 @@ from pathlib import Path
 #: own submit/quality/destination presses -- removed 5 statements
 #: (library_export_controller.py: 937/1291/1315/1409/1422 at the dev base
 #: ``9f8533686c``), taking the census to 62; the pin follows it down.
-LIBRARY_WHOLE_SCREEN_RECOMPOSE_MAX = 62
+#:
+#: TASK-50030 (2026-12) re-based it a fifth time: the census read 65 because
+#: it counted four dialog-only sites (now exempt, see
+#: ``_CENSUS_EXEMPT_CLASS_SITES``). Without them it is 61, one below the old
+#: pin, since ``_sync_library_media_browse_state`` lost its site.
+LIBRARY_WHOLE_SCREEN_RECOMPOSE_MAX = 61
 
 #: TASK-27019: how far the pin may sit above the measured count before the
 #: anti-slack guard (``test_census_pin_is_not_left_slack`` below) fires.
@@ -139,6 +144,10 @@ _CENSUS_EXEMPT_CLASS_SITES: frozenset[tuple[str, str]] = frozenset(
         # already lived here, unrelated to PR 0a's move, before this
         # census ever looked at the directory.
         ("prompt_collection_manager_modal.py", "PromptCollectionManagerModal"),
+        # PersonalCollectionsEditor is a ModalScreen too: its four
+        # `await self.recompose()` calls (_show_list, _edit, _preview, _act)
+        # rebuild only the dialog, never the Library screen under it.
+        ("personal_collections_editor.py", "PersonalCollectionsEditor"),
     }
 )
 
@@ -456,12 +465,12 @@ class S:
     assert count_library_whole_screen_recompose_statements(blind) == 0
 
 
-def test_census_exemption_matches_only_the_documented_pair() -> None:
+def test_census_exemption_matches_only_documented_pairs() -> None:
     """The (filename, class) exemption is precise, not a class-name-only match.
 
     Guards the exemption mechanism itself: the SAME class name in a
     different file, and a DIFFERENT class in the exempted file, must both
-    still count. Only the exact pair in ``_CENSUS_EXEMPT_CLASS_SITES`` is
+    still count. Only an exact pair in ``_CENSUS_EXEMPT_CLASS_SITES`` is
     dropped. Both classes below share an identically-named ``_refresh``
     method on purpose, so a function-name check couldn't tell them apart --
     only the (filename, class) exemption can.
