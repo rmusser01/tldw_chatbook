@@ -661,7 +661,7 @@ def _expand_rrule_dates(
         raise CalendarValidationError(
             f"Recurrence anchor date {d0.isoformat()} is out of supported range"
         ) from exc
-    c0 = sum(1 for off in week_offsets if (w0_start + timedelta(days=off)) >= d0)
+    c0 = sum(1 for off in week_offsets if off >= (d0 - w0_start).days)
     per_week = len(week_offsets)
 
     w = 0
@@ -1112,7 +1112,7 @@ def count_rule_occurrences_before(
         raise CalendarValidationError(
             f"Recurrence anchor date {d0.isoformat()} is out of supported range"
         ) from exc
-    c0 = sum(1 for off in week_offsets if (w0_start + timedelta(days=off)) >= d0)
+    c0 = sum(1 for off in week_offsets if off >= (d0 - w0_start).days)
     per_week = len(week_offsets)
 
     w = 0

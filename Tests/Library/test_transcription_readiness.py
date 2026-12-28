@@ -863,3 +863,21 @@ def test_the_summary_says_when_the_vad_filter_changed_the_engine():
     )
     assert "Faster Whisper · base" in line
     assert "Parakeet MLX has no VAD filter" in line
+
+
+@pytest.mark.parametrize("blank_model", ["", "   "])
+def test_blank_parakeet_mlx_model_does_not_match_cwd_or_v3(
+    monkeypatch, tmp_path, blank_model
+):
+    from tldw_chatbook.Local_Ingestion.stt_batch_routing import _is_parakeet_v3
+    from tldw_chatbook.STT import speech_model_artifacts
+
+    (tmp_path / "config.json").write_text('{"joint": {"vocabulary": [0] * 5000}}')
+    (tmp_path / "model.safetensors").write_bytes(b"weights")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(
+        speech_model_artifacts, "active_managed_speech_dir", lambda *a, **k: None
+    )
+
+    assert speech_model_artifacts.local_parakeet_mlx_dir(blank_model) is None
+    assert _is_parakeet_v3(blank_model) is False

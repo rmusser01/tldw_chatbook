@@ -371,6 +371,9 @@ def _is_parakeet_v3(model: str) -> bool:
     A local folder is judged by its own config, not its name: the v3 vocabulary
     has 8,192 entries, the English-only models have 1,024.
     """
+    model = model.strip()
+    if not model:
+        return False
     try:
         config = json.loads((Path(model) / "config.json").read_text(encoding="utf-8"))
         return len(config["joint"]["vocabulary"]) > 4096
@@ -382,7 +385,7 @@ def _parakeet_mlx_languages(model: str | None) -> frozenset[str] | set[str]:
     """Return the languages a Parakeet MLX model serves; only v3 is multilingual."""
     if model is not None and not isinstance(model, str):
         raise BatchSTTRoutingError("The Parakeet MLX model must be a string.")
-    if _is_parakeet_v3(model or PARAKEET_MLX_DEFAULT_MODEL):
+    if _is_parakeet_v3((model or "").strip() or PARAKEET_MLX_DEFAULT_MODEL):
         return _PARAKEET_V3_LANGUAGES
     return {"en"}
 

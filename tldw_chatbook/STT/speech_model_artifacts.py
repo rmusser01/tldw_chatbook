@@ -397,6 +397,9 @@ def local_parakeet_mlx_dir(model: str) -> Path | None:
         snapshot; ``None`` when no copy holds both the config and the weights.
     """
 
+    model = (model or "").strip()
+    if not model:
+        return None
     files = ("config.json", "model.safetensors")
     if all((Path(model) / name).is_file() for name in files):
         return Path(model)
@@ -411,7 +414,9 @@ def local_parakeet_mlx_dir(model: str) -> Path | None:
         # No hub library, or not a repository name (a folder without the files).
         return None
     if all(isinstance(path, str) for path in cached):
-        return Path(cached[0]).parent
+        parents = {Path(path).parent for path in cached}
+        if len(parents) == 1:
+            return next(iter(parents))
     return None
 
 

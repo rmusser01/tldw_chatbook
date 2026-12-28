@@ -1400,6 +1400,45 @@ def test_recurrence_expansion_guards_date_and_timedelta_overflow() -> None:
     )
     assert [o.start_at.isoformat() for o in weekly.occurrences] == ["9999-12-25"]
 
+    # WEEKLY anchored in date.max week with trailing BYDAY offsets (SA/SU past 9999-12-31)
+    from tldw_chatbook.Calendar_Interop.recurrence import count_rule_occurrences_before
+
+    weekly_edge_th = expand_recurrence_set(
+        item_start="9999-12-30",
+        item_end=None,
+        all_day=True,
+        timezone_name="UTC",
+        rrule="FREQ=WEEKLY;BYDAY=TH,FR,SA,SU",
+        rdate=None,
+        exdate=None,
+        window_start="9999-12-25",
+        window_end="9999-12-31",
+    )
+    assert [o.start_at.isoformat() for o in weekly_edge_th.occurrences] == ["9999-12-30"]
+    weekly_edge_fr = expand_recurrence_set(
+        item_start="9999-12-31",
+        item_end=None,
+        all_day=True,
+        timezone_name="UTC",
+        rrule="FREQ=WEEKLY;BYDAY=FR,SA,SU",
+        rdate=None,
+        exdate=None,
+        window_start="9999-12-25",
+        window_end="9999-12-31",
+    )
+    assert weekly_edge_fr.occurrences == []
+    assert (
+        count_rule_occurrences_before(
+            LocalRecurrenceRule.from_rrule("FREQ=WEEKLY;BYDAY=TH,FR,SA,SU"),
+            anchor_start="9999-12-30",
+            split_start="9999-12-31",
+            all_day=True,
+            tz=timezone.utc,
+            civil_tz=timezone.utc,
+        )
+        == 1
+    )
+
     # Huge duration_days underflowing target_date (L510) must not raise OverflowError
     huge_span = expand_recurrence_set(
         item_start="0001-01-01",

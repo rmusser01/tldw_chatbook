@@ -46,9 +46,9 @@ class LevelUpEffect(BaseEffect):
             grid[y_start][x_start + i] = char
             styles[y_start][x_start + i] = "bold yellow"
 
-        bar_width = min(40, self.width - 12)
+        bar_width = max(1, min(40, self.width - 12))
         filled = bar_width * self.progress // 100
-        xp_bar = f"[{'#' * filled}{'-' * (bar_width - filled)}] {self.progress:2d}%"
+        xp_bar = f"[{'#' * filled}{'-' * (bar_width - filled)}] {self.progress:3d}%"
         self._add_centered_text(grid, styles, xp_bar, y_start + 2, "green")
 
         for p in self.particles:

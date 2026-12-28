@@ -743,7 +743,7 @@ class LocalAudioProcessor:
                         # other one as well.
                         e.error_detail = {
                             "category": "stt_failure",
-                            "code": "inference_failed",
+                            "code": str(getattr(e, "reason", "") or "inference_failed"),
                             "message": str(e),
                             "actions": ["retry", "retry_faster_whisper"],
                         }
