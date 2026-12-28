@@ -1,5 +1,19 @@
 # Lessons: verifying against the real thing
 
+## A start-up gain larger than the work you moved is noise until more runs say otherwise (TASK-47434, 2026-12-14)
+
+**Incident.** TASK-47434 ran the start-up speech-stack diagnostic after the start-up imports instead of 0.1 s past readiness, which on a normal start is before the first frame.
+- **First estimate.** After 7 quiet runs a side, mount -> first frame was 97 ms sooner, and the 90% bootstrap interval [-322, -21] excluded zero.
+- **Too big.** The diagnostic time actually taken out of that window was about 48 ms (53 -> 5 ms, quiet runs). The 92 ms UI-loop callback that ran it also held about 40 ms of other queued start-up work, which did not move.
+- **After more runs.** The gain was 38 ms at 9 quiet runs a side, interval [-184, -2]. Over all 13 runs a side it was 73 ms, interval [-250, +16], which spans zero.
+- **What made it look bigger.** The first batches' base runs were simply slow (mount -> first frame up to 926 ms). The third batch's two quiet base runs came in at 529 and 544 ms (its third, at 83% CPU, took 2552), and its two quiet A runs at 529 and 581 ms.
+
+The other variant, B, served as a control: it changed one ~10 ms lookup and still ran before the frame. In the first batch alone (5 runs a side, 35% gate, loaded runs included) it showed a 167 ms "gain", next to A's 183 ms. At A's first-estimate selection (6 quiet B runs against 7 base) B's difference was +4 ms with an interval of [-221, +954]: its spread showed how noisy those runs were. More runs settled A's size.
+
+**What to do.**
+- Before trusting a first-frame or key gain, account for it. Sum the UI-thread callback time inside the window on both sides. Here, time outside 30 ms+ callbacks was 200 vs 195 ms, and the moved diagnostic (53 -> 5 ms inside the window) covers the 37 ms the window shrank. A gain much larger than the moved work needs more runs, not a write-up.
+- Keep a do-almost-nothing variant in the rotation. Its interval at a given run count is your noise floor; at a handful of runs its point "gain" can be as large as a real change's.
+
 ## Test each direction with existing records and their side effects (TASK-1602.27, 2026-12-12)
 
 **Incident.** A Chatbook recipe sent to Trash with keywords hit a duplicate dirty marker on the server. Clearing the keyword links and applying the prompt UPSERT each fired a trigger. SQLite forced the UPSERT update to abort even though the trigger used INSERT OR IGNORE. A separate inbound Media rename failed with HTTP 422 because only that branch passed obsolete arguments to the search index.

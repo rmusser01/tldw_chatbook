@@ -14,7 +14,7 @@ dependencies: []
 ## Description
 
 <!-- SECTION:DESCRIPTION:BEGIN -->
-TASK-47433 moved the start-up speech-stack diagnostic to a worker thread and did not keep it: on top of PR 4213 the first frame and the first key did not come sooner, because the worker's package scans held the interpreter's import lock that start-up imports on the UI thread waited on. The owner asked to try the two options that task named but did not test: running the diagnostic after the start-up imports finish, and a cheaper package check. Either is kept only if it measurably moves the first frame or the first key and weakens nothing the diagnostic checks.
+TASK-47433 moved the start-up speech-stack diagnostic to a worker thread and did not keep it: on top of PR 4213 the first frame and the first key did not come sooner: other start-up callbacks filled the freed UI-thread time, and the worker's package scans held the interpreter's import lock, which start-up imports on the UI thread waited on for 5-35 ms a run. The owner asked to try the two options that task named but did not test: running the diagnostic after the start-up imports finish, and a cheaper package check. Either is kept only if it measurably moves the first frame or the first key and weakens nothing the diagnostic checks.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
@@ -29,7 +29,7 @@ TASK-47433 moved the start-up speech-stack diagnostic to a worker thread and did
 
 <!-- SECTION:PLAN:BEGIN -->
 1. Write down what the diagnostic checks, from the code, before changing how it checks:
-   - `TldwCli._record_speech_stack_diagnostics` imports `Chat/console_voice_input.py` and calls `resolve()`. That function calls `installed_local_providers()` (`Utils/local_stt_providers.py`), one `find_spec` per required module, in declaration order. Two providers are Apple-only and are skipped elsewhere before any lookup. `qwen2audio` needs `torch` and `transformers`. `parakeet` and `canary` both need `nemo`. If nothing is installed, the effective config is None. Otherwise the configured provider (`transcription.default_provider`, then `STT_settings.default_stt_provider`) is used when installed, and the first installed provider when not.
+   - `TldwCli._record_speech_stack_diagnostics` imports `Chat/console_voice_input.py` and calls `resolve()`. That function calls `installed_local_providers()` (`Utils/local_stt_providers.py`), which walks the providers in declaration order and looks up each one's required modules with `find_spec`, stopping at its first missing module. Two providers are Apple-only and are skipped elsewhere before any lookup. `qwen2audio` needs `torch` and then `transformers`, so `transformers` is not looked up when `torch` is absent. `parakeet` and `canary` both need `nemo`, which is looked up once for each of them. With nothing installed on Windows that makes five lookups: `onnx_asr`, `faster_whisper`, `torch`, `nemo`, `nemo`. If nothing is installed, the effective config is None. Otherwise the configured provider (`transcription.default_provider`, then `STT_settings.default_stt_provider`) is used when installed, and the first installed provider when not.
    - It then checks `find_spec("webrtcvad")`.
    - It records one `dictation/speech_stack_available` line with `status` (`ok`, `degraded` without webrtcvad, `fallback` / `degraded-fallback` when the configured provider was substituted), `provider` (`none` when nothing is installed), `model` (`provider-default` when unset), and `configured_provider` on substitution. The level is WARNING on substitution and INFO otherwise.
    - Nothing waits for the line and it gates nothing.
@@ -42,22 +42,9 @@ TASK-47433 moved the start-up speech-stack diagnostic to a worker thread and did
 
 ## Implementation Notes
 
-**Result: neither variant kept.** Measured on top of PR 4213's head as it was then (`a272b08f61`):
-
-- PR 4213 has since been rebased onto a newer `dev` (`51beb17815`), with the same 4213 commits plus one test fix.
-- This PR's findings commits were restacked onto that head.
-- The variant commits keep their measured base.
-
-
-- **A, run after the start-up imports.** Mount to first frame came about 40 ms sooner (quiet runs; over all runs the interval spans zero). The first key and later keys were unchanged.
-  - Cost: the speech-stack line is now written 4.5-7.4 s after the first frame instead of 0.2-1.5 s before it. A session that ends or crashes in that time records no line, so the diagnostic covers fewer sessions.
-  - Not kept: the keep rule is "measurably moves the first frame or the first key **and** weakens nothing the diagnostic checks".
-- **B, cheaper package check.** It made 4 lookups instead of 5, with an identical answer, and moved nothing measurable. Not kept.
-- **Code.** Both are in this PR's force-push history: B as `d57a807d37`, A as `c0867d9ff9` (with its tests). A's pin test fails on PR 4213's code and passes on A's. To keep A anyway, cherry-pick `c0867d9ff9`; the trade-off is the owner's call.
-
 ### Per-action wall-clock (ms, median (min-max, n))
 
-Private-profile starts of the real app in a pseudo-terminal on Windows 10 (20 logical cores), with no speech packages installed. A key was typed at the first frame, then every 0.5 s to +9.5 s. "Wait" runs from Textual's input thread making the Key event to the App's message pump starting on it; "echo" runs from writing the key to the screen showing it. Runs alternated between the three trees. Each run waited for three 5-second samples of whole-machine CPU under the gate (35% for the first batch, 25% after). "Quiet" below means machine CPU at or under 25% while the run ran.
+Private-profile starts of the real app in a pseudo-terminal on Windows 10 (20 logical cores), with no speech packages installed. A key was typed at the first frame, then every 0.5 s to +9.5 s. "Wait" runs from Textual's input thread making the Key event to the App's message pump starting on it; "echo" runs from writing the key to the screen showing it. Runs alternated between the trees: all three in the first two batches, base and A in the third. Each run waited for three 5-second samples of whole-machine CPU under the gate (35% for the first batch, 25% after); two third-batch runs still ran loaded (see Measurement). "Quiet" below means machine CPU at or under 25% while the run ran.
 
 All runs (base 13, A 13, B 10):
 
@@ -99,6 +86,20 @@ Median difference against base, with a 90% bootstrap interval (5000 resamples of
 
 All 36 runs recorded the same line: `dictation/speech_stack_available`, INFO, `status=degraded`, `provider=none`, `model=provider-default`.
 
+### Result: neither variant kept
+
+Measured on top of PR 4213's head as it was then (`a272b08f61`). PR 4213 merged into `dev` on 2026-12-18 with no product change after that head (its later commits touch tests, size rows and backlog only), and this PR's findings commits were rebased onto `dev` on 2026-12-28. The variant commits keep their measured base.
+
+- **A, run after the start-up imports.** Mount -> first frame came 38 ms sooner over the quiet runs (interval [-184, -2]); over all runs the interval spans zero. The first key and later keys were unchanged.
+  - Cost: the speech-stack line is written 4.5-7.4 s after the first frame instead of 0.2-1.5 s before it. A session that ends or crashes in that time records no line, so the diagnostic covers fewer sessions.
+  - Not kept: the keep rule is "measurably moves the first frame or the first key **and** weakens nothing the diagnostic checks".
+- **B, cheaper package check.** It made 4 lookups instead of 5, with an identical answer, and moved nothing measurable. Not kept.
+- **Code.** Both exist only in this PR's force-push history. GitHub still serves them, but a fetch needs the full SHA: `git fetch origin <sha> && git cherry-pick <sha>`.
+  - A, with its tests: `c0867d9ff9a3d7ae61951515a917fe3b9d5c135f`. It touches different files from B, so it applies without B.
+  - B: `d57a807d37234719348957705ef9356062747935`.
+  - The build of A that was timed (`983f4ddc37`) was never pushed and is gone; the committed form differs from it as described under What was built and checked.
+  - A's pin test fails on PR 4213's code and passes on A's. Keeping A anyway is the owner's call.
+
 ### What the diagnostic checks (read before changing it)
 
 See the Implementation Plan, step 1. Neither variant changes what is checked or recorded:
@@ -108,15 +109,16 @@ See the Implementation Plan, step 1. Neither variant changes what is checked or 
 
 ### Why
 
-- **Where the cost is.** On PR 4213's head the diagnostic's timer fires 0.1 s past `_ui_ready`, before the first frame. A cost split over two runs:
+- **Where the cost is.** On PR 4213's head the diagnostic's timer fires 0.1 s past `_ui_ready`, before the first frame. A cost split over two probe runs:
   - the `console_voice_input` import: 21-28 ms;
   - five absent-package `find_spec` lookups: 28-59 ms, each 2.6-18 ms of wall time at almost no CPU;
   - webrtcvad and the write: 8-13 ms.
-- **A.** The whole timer callback took a median 92 ms of the stretch from readiness to the first frame (the 7 quiet base runs of the first two batches). With A, that stretch shrank by about 37 ms in the quiet runs (567 to 530). The time outside long callbacks was equal (200 vs 195). Not the full callback moves:
-  - The Console's composer bar imports `console_voice_input` itself before the first frame (`sync_dictation_state` -> `_load_console_voice_states`), so with A that import is still paid on the UI thread, just in another callback.
-  - Only the lookups and the write leave the window.
+- **A.** Quiet runs, 9 a side:
+  - The UI-loop callback that ran the diagnostic took a median 92 ms of the stretch from readiness to the first frame (the 7 quiet base runs of the first two batches). The diagnostic itself was 53 ms of it (48-76). The rest, about 40 ms, was other start-up work queued in the same callback, which A does not move.
+  - With A the whole diagnostic left that stretch in 12 of 13 runs, its `console_voice_input` import included. The Console's composer bar imports that module itself (`_reconcile_console_after_attach` -> ... -> `sync_dictation_state` -> `_load_console_voice_states`), but 0.2-0.6 s after the first frame; in one run (28% CPU) about 0.2 s before it.
+  - Inside the stretch the diagnostic's time fell from 53 to 5 ms (A's re-checks). The stretch shrank by about 37 ms (567 to 530). The time outside long callbacks was about equal (200 vs 195).
   - Run late, after the pre-import pass, the whole body took 3-8 ms.
-- **The cost of A.** The pre-import pass ends 4.5-7.4 s after the first frame here: it paces itself, parks during navigation, and waits out typing. Until then no line is written. On a slower machine, or while the user keeps typing, it is later still, up to the 30 s cap.
+- **The cost of A.** The pre-import pass ended 4.5-7.4 s after the first frame in these runs, with a key typed every 0.5 s. It paces itself, parks during navigation and waits out typing, and A's own check waits out input too. Until then no line is written. On a slower machine or with faster typing it is later still, up to the 30 s cap.
 - **B.** It saves one lookup (`nemo` is needed by two providers). With nothing installed it cannot stop early, so all other lookups remain. Its body still runs before the first frame. No action differed from base.
 
 ### What was built and checked
@@ -133,7 +135,7 @@ See the Implementation Plan, step 1. Neither variant changes what is checked or 
     - Before B was committed beneath it, A's code passed:
       - the 7 unit tests;
       - all 5 tests in `test_app_lifecycle_events.py`: the pin test (after its ready wait was lengthened), the start-up event and the healthy, fallback and degraded-fallback speech-line tests;
-      - the UI-ready module census;
+      - the UI-ready module census, all but `test_console_interaction_helpers_load_only_on_first_use` (see Not verified);
       - the extracted-module patch-target, app string-lookup and module size-ratchet guards.
     - In that run, two failures are not this change's (see Not verified).
     - On the committed tree (A over B) the 12 A tests pass again.
@@ -141,10 +143,11 @@ See the Implementation Plan, step 1. Neither variant changes what is checked or 
 - **Variant B** (`d57a807d37`):
   - `first_installed_local_provider()` in `Utils/local_stt_providers.py`: preference order, stop at the first installed, one lookup per module.
   - `resolve()` uses it, checking the configured provider only when it is not the first installed.
-  - Its tests were not updated, and 96 resolver tests fail on its commit:
+  - Its tests were not updated. On the committed tree (A over B) 96 voice-input tests fail:
     - 85 in `Tests/Chat/test_console_voice_input.py` and 11 in `Tests/Chat/test_console_voice_dictation_model.py`;
-    - they fake installed providers by patching `console_voice_input.installed_local_providers`, which B's resolver no longer calls;
-    - so keeping B would also mean moving that seam.
+    - they fake installed providers by patching `console_voice_input.installed_local_providers`, which B's resolver no longer calls, so the resolver, warm-up and dictation-state tests built on that seam fail;
+    - A touches no resolver code, so B's commit alone should fail the same 96 (not run separately);
+    - keeping B would also mean moving that seam.
   - The guards (size ratchet, censuses) were not re-run with B.
 
 ### Measurement
@@ -157,7 +160,7 @@ Three batches:
 | ab7 | 5 | 25% | all three |
 | ab8 | stopped after 3 rounds | 25% | base and A only |
 
-- **ab8** was stopped because other programs held the machine at 60-86% CPU for over an hour. One of its runs ran at 83% after the gate gave up, and is in the all-runs figures only.
+- **ab8** was stopped because other programs held the machine at 60-86% CPU for over an hour. Two of its six runs are in the all-runs figures only: base round 3 ran at 83% after the gate gave up, and A round 3 passed the gate but ran at 47% (61% at launch).
 - **Probes.** The probes recorded UI-thread callbacks of 30 ms or more with stacks, each package lookup, the resolver, the voice-input import, and the recorded line itself.
 - **Machine-only tools.** The harness, probes and analysis scripts exist only on the measuring machine.
 
@@ -165,8 +168,9 @@ Three batches:
 
 - **With a speech provider installed.** B's early stop would save more lookups there; only the no-packages case was measured.
 - **Other machines.** On a slower machine the pass, and so A's line, comes later.
+- **An idle start.** Every run typed a key every 0.5 s; when A's line comes on a start with no typing was not measured.
 - **Real sessions.** How many sessions end within the first 5-30 s, which is what A's coverage cost depends on.
 - **A's committed form in the harness.** It was not timed; the measured build differs only as described above.
-- **Unrelated failures in the test run** (both seen on PR 4213's code too):
+- **Two failures in A's test run that the variants do not cause:**
   - `test_console_interaction_helpers_load_only_on_first_use` fails on this machine on clean dev as well.
-  - `test_app_string_lookups_match_their_pin[UI]` counts 1,309 against a pin of 1,310, in a package neither variant touches.
+  - `test_app_string_lookups_match_their_pin[UI]` counts 1,309 against a pin of 1,310, in a package (`UI/`) neither variant touches. It was not run on PR 4213's code.

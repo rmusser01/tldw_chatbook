@@ -36,9 +36,7 @@ TASK-47318 (draft PR 4213) measured every UI-thread stretch after the first scre
 
 ## Implementation Notes
 
-**Closed 2026-12-14 as not kept (owner's decision).** The worker-thread change was measured and not kept. On top of PR 4213, over 10 alternating runs per side, the first frame and the first key had equal medians (mount -> first frame 550 vs 558 ms, first-key echo 51 vs 49 ms). The worker's `find_spec` scans held CPython's global import lock, and start-up imports on the UI thread waited on it for 5-35 ms in every run. On dev alone the change made the key typed at the first frame slower. AC 1-3 describe that change and held on its commit (`edbda288bb`); they stay unticked because it does not land. The two untested options below are followed up under a new task.
-
-**Result: not kept.** Moving the diagnostic to a worker thread took about 45 ms off the UI thread, but neither the first frame nor the first key arrived sooner on top of PR 4213. On dev alone, the key typed at the first frame waited longer. This branch therefore carries only these findings and a lesson update. The code change is commit `edbda288bb` in this PR's history from before the findings-only force-push, with its tests.
+**Closed 2026-12-14 as not kept (owner's decision).** Moving the diagnostic to a worker thread took about 45 ms off the UI thread, but on top of PR 4213, over 10 alternating runs per side, the first frame and the first key did not come sooner (mount -> first frame 550 vs 558 ms, first-key echo 51 vs 49 ms). The UI thread stayed busy with other start-up callbacks, and in every run waited 5-35 ms for CPython's global import lock, held by the worker's `find_spec` scans. On dev alone the key typed at the first frame waited longer. The code is commit `edbda288bbeb9fbac03f0a934401378a75dacd44` in this PR's force-push history, with its tests (fetch it by the full SHA). AC 1-3 describe it and held on that commit; they stay unticked because it does not land. Two options this task named but did not test, running the diagnostic later or with a cheaper package check, were then measured under TASK-47434; neither was kept.
 
 ### Per-action wall-clock times
 
@@ -100,5 +98,4 @@ These are not in the repo: a pty launcher that replays the terminal to find the 
 - macOS and Linux: the resolver has a darwin-only branch, and `find_spec` costs differ.
 - A venv with speech packages installed. The measuring venv has none of onnx_asr, parakeet_mlx, faster_whisper, torch, transformers, nemo or webrtcvad, so the line records `degraded`. Installed packages stop the scan early.
 - Why the DB-size collect ends later with the change on dev. Hypothesis: more start-up readers join the config-lock convoy at the same moment.
-- Two untested options, not claims: running the diagnostic later, past the start-up import burst (nothing waits for its line), or a cheaper package probe. Either would need the same A/B, first keys included. Both were then measured under TASK-47434; neither was kept.
 - Quitting during the diagnostic in the real app: only the Pilot test covered it.

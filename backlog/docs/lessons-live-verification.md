@@ -13,6 +13,7 @@
 - **Time from input injection, not arrival on Textual's driver thread (TASK-33620.15.18).** Driver-thread timestamps already include GIL wait; measure from the external injection point and use monotonic clocks rather than wall clocks that can step mid-launch (TASK-33620.15.51).
 - **Instrument suspects directly instead of trusting coarse samples (TASK-33620.15.8, TASK-33620.15.21).** At 4 ms sampling under load, low-CPU callbacks show where the thread waited, not what consumed CPU; verify live whether a cache actually hits before optimizing its check (TASK-33620.15.38).
 - **Never excuse a blocking read left on the UI loop (TASK-33620.15.1.6).** A single un-offloaded read costs 100+ ms on a loaded host; move it off the loop rather than merely counting it.
+- **A start-up gain larger than the work you moved is noise until more runs say otherwise (TASK-47434).** Seven quiet runs a side showed mount -> first frame 97 ms sooner (interval -322 to -21) for about 48 ms of moved UI-thread work; at nine quiet runs a side it was 38 ms (-184 to -2), and over all 13 runs a side the interval spanned zero. Account for a gain by summing UI-thread callback time inside the window on both sides, and keep a do-almost-nothing variant in the rotation: its interval is the noise floor at that run count.
 
 ## Profiles, Isolation, Credentials & Disk Hygiene
 
