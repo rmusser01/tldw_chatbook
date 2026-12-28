@@ -1146,6 +1146,18 @@ async def test_a_failed_open_from_the_console_says_so_and_goes_back(
         workspace, store = chat._workspace, chat._ensure_console_chat_store()
         prior = store.active_session_id
         chats = {s.id for s in store.sessions()}
+        open_target = workspace._open_character_conversation_activation
+
+        async def open_then_settle(target):
+            opened = await open_target(target)
+            # A running sync pass only takes note of a repaint. With none running
+            # the repaint starts at once, before the way back (eager tasks).
+            await _until(lambda: not chat._console_sync_in_progress)
+            return opened
+
+        monkeypatch.setattr(
+            workspace, "_open_character_conversation_activation", open_then_settle
+        )
         monkeypatch.setattr(
             workspace, "_character_conversation_target_visible", lambda _request: False
         )
