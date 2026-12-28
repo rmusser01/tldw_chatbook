@@ -70,6 +70,10 @@ PR #4333 merge-gate review fixes (2026-12-26):
 - Important 2, fixed: Backup_Recovery's metadata allowlist (`_metadata`, Backup_Recovery/mobile_content_settings.py, the only such allowlist in Backup_Recovery and DB) refused a chat carrying `console_generation_explicit_fields` with `unknown_conversation_metadata`. It now accepts the key only beside a valid v1 snapshot and only as its writer stores it: a non-empty, sorted, duplicate-free list of known field names; anything else raises `invalid_generation_explicit_fields`. Tests (Tests/Backup_Recovery/test_mobile_content_settings.py): test_a_chats_own_generation_fields_carry_through_consolidation (before, on 6a0eedd8a1 with the corrected seed: a `native_content_invalid` blocker; after: passes), test_the_generation_negative_controls_differ_only_in_the_fields_record (before: `unknown_conversation_metadata`; after: passes), and seven malformed values added to test_unknown_native_metadata_never_becomes_accepted_defaults (no v1 key, an unknown name, unsorted, duplicated, a number, empty, a string).
 - Minor 5, fixed: the `reasoning_max_tokens_default` wrapper is gone; the one function is public under that name.
 - Verification: see TASK-47850's 2026-12-26 entry.
+
+PR #4333 review round 2, 2026-12-27:
+- The Max tokens row bounded the auto budget by a verified window only, while the gateway also bounds it by an estimated one and then applies `estimated_window_reply_cap`, so before confirmation it could name more than was sent. `reasoning_max_tokens_default` now applies the same two functions (`window_verified=False`); an estimate of unrecorded standing is still left to the send. Test: Tests/UI/test_console_settings_reasoning_max_tokens.py::test_an_unverified_window_bounds_the_named_budget_as_the_gateway_does (failed first).
+- Docs: Docs/User_Guide/settings.md (the max-tokens paragraph).
 <!-- SECTION:IMPLEMENTATION_NOTES:END -->
 
 ## Final Summary

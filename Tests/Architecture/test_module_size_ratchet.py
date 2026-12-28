@@ -2103,7 +2103,7 @@ _BUDGETS: dict[str, int] = {
     # context-window warm's two public seams, in place of four privates.
     # 2026-12-27, PR #4319 review round 2 (owner rule 2026-10-04): +15, exact.
     # Google-style Args/Returns sections on those two seams.
-    # 2026-12-25, stream A2 (same rule): a blank-model llama.cpp send notes the
+    # 2026-12-26, stream A2 (same rule): a blank-model llama.cpp send notes the
     # model it resolved to (round 2): +2; rebased onto the PR #4319 fixes, the
     # warm seam keeps round 3's blank-Model re-resolve: +3, exact.
     # 2026-12-26, PR #4333 review fixes (same rule): +4, exact; an auto

@@ -9,6 +9,8 @@ with real keys; Apply's draft is the one both surfaces submit.
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from textual.widgets import Input, Static
 
@@ -172,3 +174,52 @@ async def test_the_field_names_the_budget_a_known_window_bounds():
         await settle(pilot, app)
 
         assert _row(modal, "source") == "auto · 16,384"
+
+
+@pytest.mark.asyncio
+async def test_an_endpoint_override_is_the_server_chat_settings_reads(monkeypatch):
+    """PR #4333 review round 2: the field shows the configured URL, which Chat
+    settings passed as the chat's own Endpoint, over the override the send reads."""
+    from textual.widgets import Select
+
+    override = "http://127.0.0.1:9931"
+    monkeypatch.setenv("TLDW_CONSOLE_LLAMA_CPP_BASE_URL", override)
+    support.record_server_reasoning_caps(
+        override,
+        {"reasoning_effort_levels": ["low", "medium", "xhigh"]},
+        16384,
+        model="model-a",
+    )
+    app = _harness()
+    app.app_config["api_settings"]["llama_cpp"]["api_url"] = "http://127.0.0.1:8080"
+    chat = replace(_settings(max_tokens=4096), base_url=None)  # names no Endpoint
+    modal = pick_modal(app, chat)
+    async with app.run_test(size=(211, 44)) as pilot:
+        await app.push_screen(modal)
+        await settle(pilot, app)
+        select = modal.query_one(f"#{field_control_id('reasoning_effort')}", Select)
+        offered = select._options
+        source = _row(modal, "source")
+
+    assert ("High (sent as xhigh)", "high") in offered
+    assert source == "auto · 8,192"
+
+
+@pytest.mark.asyncio
+async def test_an_unverified_window_bounds_the_named_budget_as_the_gateway_does():
+    """PR #4333 review round 2: before the window is confirmed the gateway
+    bounds the auto budget by it and applies the estimated cap; the row did not."""
+    from tldw_chatbook.Chat.console_session_settings import (
+        ConsoleSettingsContextEstimate,
+    )
+
+    app = _harness()
+    estimate = ConsoleSettingsContextEstimate(
+        10, 32768, "10 / 32k", token_limit_verified=False
+    )
+    modal = pick_modal(app, _settings(max_tokens=4096), context_estimate=estimate)
+    async with app.run_test(size=(211, 44)) as pilot:
+        await app.push_screen(modal)
+        await settle(pilot, app)
+
+        assert _row(modal, "source") == "auto · 15,729"

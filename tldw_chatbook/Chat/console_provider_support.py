@@ -679,6 +679,7 @@ def reasoning_max_tokens_default(
     value: object,
     *,
     window: int | None = None,
+    window_verified: bool = True,
 ) -> int | None:
     """Return what an inherited factory ``value`` is sent as for a known reasoner.
 
@@ -692,6 +693,7 @@ def reasoning_max_tokens_default(
         value: The inherited Max tokens.
         window: The window the send will use, when the caller knows it: the
             gateway bounds the budget by it too.
+        window_verified: False caps it as the gateway caps an estimated window.
 
     Returns:
         The budget sent, or None when a send carries ``value`` itself.
@@ -712,6 +714,10 @@ def reasoning_max_tokens_default(
         known = observed[0] if observed and observed[1] else None
     budget = reasoning_budget_within(REASONING_DEFAULT_MAX_TOKENS, known)
     budget = reasoning_budget_within(budget, window)
+    if window is not None and not window_verified:
+        from .console_history_budget import estimated_window_reply_cap
+
+        budget = min(budget, estimated_window_reply_cap(window))
     return budget if budget != FACTORY_PROVIDER_MAX_TOKENS else None
 
 

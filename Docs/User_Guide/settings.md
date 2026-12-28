@@ -1073,11 +1073,14 @@ that has streamed thinking in this session, is sent 32,768 instead, at most
 half the context window the send uses and never less than 4,096. That window
 is the one the server reports (llama.cpp's `/props`, vLLM's or Ollama's model
 list), or, while the server reports none, the **Context window** override
-saved for the model in Settings ▸ Providers & Models ▸ Advanced. Chat settings
+saved for the model in Settings ▸ Providers & Models ▸ Advanced. While that
+window is only an estimate, the send caps the reply further to keep room for
+your message, and Chat settings names the capped number. Chat settings
 says so on the Max tokens row: its Source reads **auto · 32,768** and its
 help line names the budget sent. The server read for this, and for the
 Reasoning effort list, is the one the chat's send reaches: its own Endpoint,
-else the provider's configured one. A Max tokens you set yourself is sent as it
+else (llama.cpp only) `TLDW_CONSOLE_LLAMA_CPP_BASE_URL` or `[console]
+llama_cpp_base_url_override`, else the provider's configured one. A Max tokens you set yourself is sent as it
 is, even 4,096: one you typed in Chat settings or Switch model and applied to
 the chat (the chat remembers which fields you set, so a typed 4,096 is not
 mistaken for the inherited one), a model default, a saved Console default, or

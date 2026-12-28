@@ -1011,13 +1011,10 @@ class ConsoleSettingsFieldRowsMixin:
         if control_id == field_control_id("reasoning_effort"):
             provider = self._active_provider
             model = self._current_model_value()
-            try:  # TASK-47850: the levels this endpoint's server accepts
-                endpoint = self._discovery_endpoint_value(provider)
-            except (NoMatches, QueryError):  # composing: the field is not mounted
-                endpoint = None
-            endpoint = endpoint or self._base_url_for_provider(provider)
-            # The server the send reads, as the send resolves it.
-            endpoint = console_send_endpoint(self._app_config, provider, endpoint)
+            # TASK-47850: the levels of the server the send reads.
+            endpoint = console_send_endpoint(
+                self._app_config, provider, self._chat_endpoint(provider)
+            )
             offered = reasoning_effort_values_sent(
                 provider, domain, self._app_config, endpoint=endpoint, model=model
             )
@@ -1234,17 +1231,19 @@ class ConsoleSettingsFieldRowsMixin:
         provider = self._active_provider
         try:
             value = int(self.query_one(f"#{field_control_id('max_tokens')}", Input).value)
-            endpoint = self._discovery_endpoint_value(provider)
         except (NoMatches, QueryError, ValueError):
             return None
-        endpoint = endpoint or self._base_url_for_provider(provider)
         estimate = self._context_estimate  # the window Model shows, once known
+        verified = estimate.token_limit_verified  # None: left to the send
         return reasoning_max_tokens_default(
             provider,
             self._current_model_value(),
-            console_send_endpoint(self._app_config, provider, endpoint),
+            console_send_endpoint(
+                self._app_config, provider, self._chat_endpoint(provider)
+            ),
             value,
-            window=estimate.token_limit if estimate.token_limit_verified else None,
+            window=None if verified is None else estimate.token_limit,
+            window_verified=bool(verified),
         )
 
     def _focus_view_open_target(self) -> None:
