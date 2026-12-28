@@ -60,7 +60,10 @@ class BuddySpeechCoordinator:
             self._epoch += 1
             if self._consent_task is not None:
                 self._consent_task.cancel()
-            self.queue.reset()
+            # Hiding and showing the same Buddy must not repeat old replies.
+            self.queue.reset(
+                keep_finished=binding == self.binding and profile == self._profile
+            )
             self._consents.clear()
             self._pending_consent = None
             self.notice = ""
@@ -447,7 +450,7 @@ class BuddySpeechCoordinator:
             self._consents.add(destination.fingerprint)
             self._pending_consent = None
             self.notice = ""
-            self.queue.reset()
+            self.queue.reset(keep_finished=True)
             await self.refresh()
         except Exception:  # noqa: BLE001 - configuration failures expose no private detail
             self.notice = "Buddy speech is unavailable. Review speech settings."
