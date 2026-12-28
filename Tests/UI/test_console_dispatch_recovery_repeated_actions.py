@@ -27,9 +27,11 @@ from tldw_chatbook.Chat.console_chat_controller import (
     ConsoleChatController,
     ConsoleSubmitResult,
 )
+from tldw_chatbook.Chat.console_chat_models import ConsoleRunStatus
 from tldw_chatbook.UI.Console_Modules.dispatch_recovery import (
     ConsoleDispatchRecoveryRegion,
 )
+from tldw_chatbook.UI.Screens.chat_screen import ChatScreen
 from tldw_chatbook.Widgets.Console import ConsoleComposerBar
 from Tests.Chat.console_controller_factory import bind_runtime_app
 
@@ -222,6 +224,29 @@ async def test_restored_recovery_failed_discard_can_be_discarded_again(
             composer.query_one("#console-send-disabled-reason", Static).styles.display
             == "none"
         )
+
+
+def test_a_background_chat_in_recovery_gets_its_own_toast_wording():
+    """TASK-49402: the toast asks for Retry or Discard; it does not say "failed"."""
+    toasts, os_kinds = [], []
+    screen = SimpleNamespace(
+        _console_chat_controller=object(),
+        _workspace=SimpleNamespace(
+            _console_session_title_and_workspace_name=lambda *_: ("Notes [/]", "Lab")
+        ),
+        _console_os_notification_display=lambda title, workspace: title,
+        app_instance=SimpleNamespace(notify=toasts.append),
+        _fire_console_os_notification=lambda kind, *_, **__: os_kinds.append(kind),
+    )
+
+    ChatScreen._notify_console_run_outcome(
+        screen, "session-1", ConsoleRunStatus.BLOCKED
+    )
+
+    assert [Content.from_markup(toast).plain for toast in toasts] == [
+        "Agent in Notes [/] (Lab) needs you to retry or discard its response."
+    ]
+    assert os_kinds == ["run_failed"]
 
 
 @pytest.mark.asyncio

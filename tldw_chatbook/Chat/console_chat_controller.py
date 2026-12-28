@@ -26311,13 +26311,6 @@ class ConsoleChatController:
                     failed = self.store.get_message(assistant_message_id)
                 except KeyError:
                     return self._session_closed_result(session_id=owner_id)
-                self._set_run_state(
-                    ConsoleRunState(
-                        ConsoleRunStatus.FAILED,
-                        "Provider stream ended without content.",
-                    ),
-                    session_id=owner_id,
-                )
                 # Billed-but-contentless turn (refusal/empty stream after
                 # usage arrived): spec's "total = money actually spent" wins
                 # over "failed sends produce no usage row", which covers
@@ -26332,6 +26325,13 @@ class ConsoleChatController:
                         failed = self.store.mark_message_failed(assistant_message_id)
                     except KeyError:
                         return self._session_closed_result(session_id=owner_id)
+                self._set_run_state(
+                    ConsoleRunState(
+                        ConsoleRunStatus.FAILED,
+                        "Provider stream ended without content.",
+                    ),
+                    session_id=owner_id,
+                )
                 return ConsoleSubmitResult(True, True, failed.content)
             if citation_repair_session is not None:
                 try:

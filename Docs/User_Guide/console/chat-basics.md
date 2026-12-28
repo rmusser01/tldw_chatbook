@@ -166,6 +166,8 @@ Press it again once the cause is fixed, or **Discard**. The same holds when the
 retry fails before its request reaches the provider (a folder binding that no
 longer resolves, an internal error): the card stays and says why. A retry whose
 request was already sent and then failed ends as a failed reply, with no card.
+Pressing it again never helps a queued message whose trace record and reply
+could not be saved: see [Semantic trace capture](semantic-trace-capture.md).
 
 Under **Ask**, a turn with a recovery card can also stop at the chat's
 compaction threshold, because the **Send without compacting** you chose for

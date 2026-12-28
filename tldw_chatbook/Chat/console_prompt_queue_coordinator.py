@@ -2688,6 +2688,9 @@ def publish_background_recovery(
     recovery = controller.store.dispatch_recovery_for_session(session_id)
     if recovery is None or not recovery.recovery_needed:
         return
+    # Another window is still writing the reply, or its card only explains.
+    if recovery.held_elsewhere or not recovery.actions:
+        return
     if _recovery_announced(controller, session_id):
         return
     controller._unvisited_outcomes[session_id] = ConsoleRunMarker.FINISHED_FAILED
