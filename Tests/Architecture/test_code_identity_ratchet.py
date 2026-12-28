@@ -79,6 +79,10 @@ PACKAGE = Path(__file__).resolve().parents[2] / "tldw_chatbook"
 # the comparison only refuses a mismatch. ``==`` would compare the functions
 # with their own ``__eq__``, which the TASK-41643 delta-review read above
 # avoids too.
+# TASK-51247 (2026-12-28): PR #4488 (88247a7bff) added a fourth copy of the walk
+# that names a traceback's frames for a log line, and dev went over both frame
+# rows. One helper, persistent_diagnostics.exception_frames, replaces the four
+# (f_code 27 -> 24, f_globals 14 -> 11). It labels a log line; it decides nothing.
 PINS = {
     # caller frames, coroutine/generator implementation
     "_getframe": 14,
@@ -87,9 +91,9 @@ PINS = {
     "getouterframes": 0,
     "extract_stack": 1,
     "f_back": 2,
-    "f_code": 26,
+    "f_code": 24,
     "f_locals": 5,
-    "f_globals": 13,
+    "f_globals": 11,
     "cr_code": 1,
     "cr_frame": 1,
     "gi_code": 0,

@@ -18,7 +18,7 @@ from ..DB.ChaChaNotes_DB import CharactersRAGDB
 from ..DB.Client_Media_DB_v2 import MediaDatabase
 from ..RAG_Search.simplified.search_service import SimplifiedRAGSearchService
 from ..Utils.input_validation import validate_number_range, validate_text_input
-from ..Utils.persistent_diagnostics import persist_event
+from ..Utils.persistent_diagnostics import exception_frames, persist_event
 from .activation import in_worker
 
 # Bounds for `search_conversations`' free-text `query` / integer `limit`
@@ -516,16 +516,9 @@ class MCPTools:
         except Exception as exc:  # noqa: BLE001 -- bounded MCP error boundary
             # Keep structural traceback context, never card data, paths, or the
             # exception message: the persistent diagnostic schema enforces this.
-            frame_fields = {}
-            trace = exc.__traceback__
-            while trace is not None:
-                frame_fields = {
-                    "raise_module": trace.tb_frame.f_globals.get("__name__", ""),
-                    "raise_function": trace.tb_frame.f_code.co_name,
-                    "raise_line": trace.tb_lineno,
-                }
-                trace = trace.tb_next
             try:
+                # Caught here, so this method's own frame is always in the traceback.
+                module, function, line = exception_frames(exc)[-1]
                 persist_event(
                     "mcp",
                     "character_write_failed",
@@ -536,7 +529,9 @@ class MCPTools:
                         else "update_character"
                     ),
                     exception_type=type(exc).__name__,
-                    **frame_fields,
+                    raise_module=module,
+                    raise_function=function,
+                    raise_line=line,
                 )
             except Exception:  # noqa: BLE001, S110 -- diagnostics must not mask the error
                 pass

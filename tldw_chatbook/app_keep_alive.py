@@ -59,35 +59,13 @@ _PUMP_DISPATCH_FRAMES = frozenset(
 )
 
 
-def _exception_frames(error: BaseException) -> list[tuple[str, str, int | None]]:
-    """Return ``(module, function, line)`` for each traceback frame, outermost first.
-
-    TASK-32533. Identifiers only -- module ``__name__``, ``co_name`` and the
-    line number -- so the result can be persisted through the metadata-only
-    diagnostics schema without ever carrying the message or a file path.
-    """
-    frames: list[tuple[str, str, int | None]] = []
-    tb = error.__traceback__
-    while tb is not None:
-        frame = tb.tb_frame
-        frames.append(
-            (
-                str(frame.f_globals.get("__name__", "")),
-                frame.f_code.co_name,
-                tb.tb_lineno,
-            )
-        )
-        tb = tb.tb_next
-    return frames
-
-
 #: ``App.get_default_screen()``'s id. Textual's blank default screen sits at
 #: the bottom of every stack; ``TldwCli`` pushes its routed content screen on
 #: top of it (``_navigation_outgoing_screen`` documents the layout), so it is
 #: never a screen to hand the user back to.
 _TEXTUAL_PLACEHOLDER_SCREEN_ID = "_default"
 
-#: Textual's own module, as ``_exception_frames`` in ``app_lifecycle`` names it.
+#: Textual's own module, as ``exception_frames`` names it.
 _PUMP_MODULE = "textual.message_pump"
 
 DeadPumpKind = Literal["screen", "widget", "alive"]

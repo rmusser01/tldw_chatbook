@@ -347,6 +347,29 @@ def persist_event(
     )
 
 
+def exception_frames(error: BaseException) -> list[tuple[str, str, int | None]]:
+    """Return ``(module, function, line)`` for each traceback frame, outermost first.
+
+    TASK-32533. Identifiers only -- module ``__name__``, ``co_name`` and the
+    line number -- so the result can be persisted through the metadata-only
+    diagnostics schema without ever carrying the message or a file path.
+
+    Args:
+        error: A caught exception.
+
+    Returns:
+        The frames, or an empty list for an exception with no traceback.
+    """
+    frames: list[tuple[str, str, int | None]] = []
+    trace = error.__traceback__
+    while trace is not None:
+        frame = trace.tb_frame
+        module = str(frame.f_globals.get("__name__", ""))
+        frames.append((module, frame.f_code.co_name, trace.tb_lineno))
+        trace = trace.tb_next
+    return frames
+
+
 def persist_failure(
     component: str,
     event: str,
@@ -370,13 +393,7 @@ def persist_failure(
     for _ in range(4):
         if error is None:
             return
-        frames = []
-        trace = error.__traceback__
-        while trace is not None:
-            code = trace.tb_frame.f_code
-            module = str(trace.tb_frame.f_globals.get("__name__", ""))
-            frames.append((module, code.co_name, trace.tb_lineno))
-            trace = trace.tb_next
+        frames = exception_frames(error)
         fields: dict[str, Any] = {}
         if frames:
             own = [f for f in frames if f[0].startswith("tldw_chatbook.")]
@@ -406,6 +423,7 @@ class PersistentDiagnosticFilter(logging.Filter):
 
 __all__ = [
     "PersistentDiagnosticFilter",
+    "exception_frames",
     "log_persistent_metadata",
     "persist_event",
     "persist_failure",
