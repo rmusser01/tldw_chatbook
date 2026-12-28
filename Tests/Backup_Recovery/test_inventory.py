@@ -926,3 +926,78 @@ def test_legacy_mobile_inventory_uses_explicit_native_owner_ids(tmp_path):
     assert not any(
         item.owner == "unknown" and item.path == source for item in inventory.items
     )
+
+
+def _discover_beside_config(tmp_path, monkeypatch):
+    config = tmp_path / "config.toml"
+    if not config.exists():
+        config.write_text('[general]\nusers_name = "test"\n')
+    monkeypatch.setenv("TLDW_CONFIG_PATH", str(config))
+    monkeypatch.setattr(profile_paths, "default_config_path", lambda: config)
+    return config, discover((config,))
+
+
+@pytest.mark.parametrize("writer", ["text", "bytes", "copy"])
+def test_interrupted_atomic_write_of_a_declared_file_is_not_unknown(
+    tmp_path, monkeypatch, writer
+):
+    """TASK-49280: the shared helper's own temporary file is not a new file.
+
+    The name comes from the real helper, so a change to its pattern fails here.
+    """
+    from tldw_chatbook.Utils import atomic_file_ops
+
+    config, before = _discover_beside_config(tmp_path, monkeypatch)
+    source = tmp_path.parent / (tmp_path.name + "-source")
+    source.write_text("new")
+    write = {
+        "text": lambda: atomic_file_ops.atomic_write_text(config, "new"),
+        "bytes": lambda: atomic_file_ops.atomic_write_bytes(config, b"new"),
+        "copy": lambda: atomic_file_ops.atomic_copy(source, config),
+    }[writer]
+
+    def interrupted(*_args):
+        raise KeyboardInterrupt
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(atomic_file_ops.os, "replace", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            write()
+    (temporary,) = tmp_path.glob(".config.toml.*")
+
+    _, during = _discover_beside_config(tmp_path, monkeypatch)
+    assert not any(item.path == temporary for item in during.items)
+    assert during.scope_digest == before.scope_digest
+
+
+@pytest.mark.parametrize(
+    ("name", "kind"),
+    [
+        (".unrelated.toml.abcd1234.tmp", "file"),
+        (".config.toml.abcd123.tmp", "file"),
+        (".config.toml.abcd12345.tmp", "file"),
+        (".config.toml.ABCD1234.tmp", "file"),
+        (".config.toml.abcd1234.tmp.bak", "file"),
+        ("config.toml.abcd1234.tmp", "file"),
+        (".config.toml.abcd1234.tmp", "directory"),
+        (".config.toml.abcd1234.tmp", "symlink"),
+        (".declared_folder.abcd1234.tmp", "file"),
+    ],
+)
+def test_atomic_write_lookalikes_stay_unknown(tmp_path, monkeypatch, name, kind):
+    """TASK-49280: only a regular file with the exact name pattern is skipped."""
+    # A folder at a declared path: the atomic helper never replaces a folder.
+    (tmp_path / "ui_state.toml").mkdir()
+    name = name.replace("declared_folder", "ui_state.toml")
+    _, before = _discover_beside_config(tmp_path, monkeypatch)
+    path = tmp_path / name
+    if kind == "directory":
+        path.mkdir()
+    elif kind == "symlink":
+        path.symlink_to(tmp_path / "config.toml")
+    else:
+        path.write_text("unreviewed")
+
+    _, during = _discover_beside_config(tmp_path, monkeypatch)
+    assert [item.owner for item in during.items if item.path == path] == ["unknown"]
+    assert during.scope_digest != before.scope_digest
