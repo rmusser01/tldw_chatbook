@@ -15,7 +15,6 @@ from textual.widgets.option_list import Option
 
 from tldw_chatbook.Library.library_shell_state import LIBRARY_CHOICE_ACTIVE_MARKER
 from tldw_chatbook.Widgets.Library.library_choice_strip import (
-    LIBRARY_CHOICE_CURSOR,
     LibraryChoiceOptionList,
 )
 from tldw_chatbook.Widgets.Library.library_media_canvas import (
@@ -24,6 +23,7 @@ from tldw_chatbook.Widgets.Library.library_media_canvas import (
 
 from Tests.UI.test_library_media_render_fixes import _host, _painted
 from Tests.UI.test_library_media_side_by_side import _open_media_list
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_shell import (
     _wait_for_condition,
     _wait_for_selector,
@@ -43,6 +43,7 @@ def _assert_painted_cursor_row(host, choices, *, expected_row: int) -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_the_type_chooser_marks_its_cursor_with_the_house_bar():
     """task-32210: the chooser cursor is the list's ``█`` bar, not a tint.
 
@@ -71,6 +72,7 @@ async def test_the_type_chooser_marks_its_cursor_with_the_house_bar():
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_the_sort_chooser_marks_its_cursor_with_the_house_bar():
     """Same cue on the sort chooser — one grammar across both choosers."""
     host = _host()
@@ -110,6 +112,7 @@ async def _apply_media_type(screen, pilot, media_type: str):
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_a_zero_result_filter_keeps_the_type_facet_and_names_it():
     """task-32213: a filter miss must not swallow the toolbar.
 
@@ -183,6 +186,7 @@ async def _enter_select_mode(screen, pilot):
 
 @pytest.mark.parametrize("size", ((100, 30), (60, 24)))
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_the_shared_count_margin_never_clips_the_trash_heading(size):
     """task-32227 review, finding 5: the margin rides a heading too.
 
@@ -201,6 +205,7 @@ async def test_the_shared_count_margin_never_clips_the_trash_heading(size):
     host = _host()
     async with host.run_test(size=size) as pilot:
         screen = await _open_media_list(host, pilot)
+        await _wait_for_first_media_page(screen, pilot)
         screen.query_one("#library-media-trash-open", Button).press()
         title = await _wait_for_selector(
             screen, pilot, "#library-media-trash-title"
@@ -218,14 +223,16 @@ async def test_the_shared_count_margin_never_clips_the_trash_heading(size):
 
 @pytest.mark.parametrize("size", ((235, 52), (100, 30)))
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_the_select_count_never_touches_the_first_action(size):
     """task-32227: the count and the next action shared a cell.
 
     Critique #9 register row 26: the select strip painted
     ``2 selected┃ Select all`` — the counter's last cell and the focused
-    button's heavy border touched, so the two read as one control. Fixed on
-    the shared ``.library-toolbar-count`` class, which every canvas's
-    counter already carries, so this holds at both widths.
+    button's heavy border touched, so the two read as one control.
+    TASK-34000.32 then gave the count its own line, because the longer
+    summary does not fit beside "Select all" in a narrow Items pane, so what
+    keeps them apart now is the row, at both widths.
     """
     host = _host()
     async with host.run_test(size=size) as pilot:
@@ -233,13 +240,12 @@ async def test_the_select_count_never_touches_the_first_action(size):
         await _enter_select_mode(screen, pilot)
         count = screen.query_one("#library-media-selected-count", Static)
         first = screen.query_one("#library-media-select-all", Button)
-        assert first.region.x - count.region.right >= 1, (
-            count.region,
-            first.region,
-        )
+        assert count.region.height == 1, count.region
+        assert first.region.y >= count.region.bottom, (count.region, first.region)
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile  # TASK-41772: _build_test_app reads config
 async def test_the_chooser_cursor_keeps_the_active_marker_and_the_pick_payload():
     """``█`` rides in front of ``✓``; ``choice_value`` survives the rewrite."""
     host = _host()

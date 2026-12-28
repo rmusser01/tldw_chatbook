@@ -50,6 +50,7 @@ from Tests.UI.test_library_media_editor_dirty_escape_extended import (
     _highlighted,
     _rows,
 )
+from Tests.UI.test_library_media_trash import _wait_for_first_media_page
 from Tests.UI.test_library_shell import (
     _active_library_screen,
     _wait_for_condition,
@@ -68,6 +69,7 @@ ITEM_1_TITLE = "Interview Recording"
 async def _trash_round_trip(screen, pilot) -> None:
     """Trash, then "‹ Media": the canvas is back in the LIST view while the
     three-pane shell still paints the Reader."""
+    await _wait_for_first_media_page(screen, pilot)
     screen.query_one("#library-media-trash-open", Button).press()
     await _wait_for_condition(
         pilot, lambda: screen._media_state.view == "trash", message="Trash never opened"
