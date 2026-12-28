@@ -18926,19 +18926,28 @@ class ConsoleChatStore(
                 )
             ):
                 raise RuntimeError("Only the unsent active USER leaf may be excluded.")
-            messages = tuple(
-                message
-                for message in all_messages
-                if message.id != excluded_transient_message_id
-            )
-            promoted_active_leaf = self._native_parent_by_message.get(
-                excluded_transient_message_id
-            )
-        else:
-            messages = all_messages
-            promoted_active_leaf = self._active_leaf_by_session.get(session_id)
+        from .console_message_actions import is_refused_echo
+        # A refused question stays on screen, unsaved: a restore loads every
+        # saved row as sent (TASK-485). One refused only after its turn was
+        # accepted has a recorded attempt, and is saved as in a saved chat.
+        accepted = {
+            batch.user_message_id for batch in session.prompt_mixin_attempts.values()
+        }
+        messages = tuple(
+            message
+            for message in all_messages
+            if message.id != excluded_transient_message_id
+            and (message.id in accepted or not is_refused_echo(message))
+        )
         identity = self.stage_first_persistence(session_id)
         staged_message_ids = {message.id: str(uuid4()) for message in messages}
+
+        def staged_id(native_id: str | None) -> str | None:
+            """Return the staged id of a row, or of its nearest saved ancestor."""
+            while native_id is not None and native_id not in staged_message_ids:
+                native_id = self._native_parent_by_message.get(native_id)
+            return None if native_id is None else staged_message_ids[native_id]
+
         prepared_messages: list[dict[str, object]] = []
         remapped_message_metadata: dict[str, MessageMetadata] = {}
         for message in messages:
@@ -18947,11 +18956,7 @@ class ConsoleChatStore(
                 "sender": message.role.value,
                 "content": message.content,
                 "message_id": staged_message_ids[message.id],
-                "parent_message_id": (
-                    staged_message_ids[native_parent]
-                    if native_parent is not None
-                    else None
-                ),
+                "parent_message_id": staged_id(native_parent),
                 "feedback": message.feedback,
             }
             if message.role is ConsoleMessageRole.ASSISTANT:
@@ -19132,17 +19137,11 @@ class ConsoleChatStore(
             ),
             conversation_kwargs=conversation_kwargs,
             messages=prepared_messages,
-            active_leaf_message_id=(
-                staged_message_ids[promoted_active_leaf]
-                if promoted_active_leaf is not None
-                else None
+            active_leaf_message_id=staged_id(
+                self._active_leaf_by_session.get(session_id)
             ),
             context_summary=summary,
-            context_summary_boundary_message_id=(
-                staged_message_ids[boundary_native_id]
-                if boundary_native_id is not None
-                else None
-            ),
+            context_summary_boundary_message_id=staged_id(boundary_native_id),
             project_context_json=encode_project_context_json(
                 session.project_instruction_state
             ),
@@ -19185,11 +19184,7 @@ class ConsoleChatStore(
                 if remapped_metadata is not None:
                     message.metadata = remapped_metadata
                 native_parent = self._native_parent_by_message.get(message.id)
-                message.parent_message_id = (
-                    staged_message_ids[native_parent]
-                    if native_parent is not None
-                    else None
-                )
+                message.parent_message_id = staged_id(native_parent)
 
             if (
                 canvas_contribution is not None

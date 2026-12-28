@@ -21,6 +21,7 @@ from tldw_chatbook.Chat.console_ephemeral import blocked_reason
 
 if TYPE_CHECKING:
     from tldw_chatbook.Canvas.compiler import CanvasCompileError
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
     from tldw_chatbook.Chat.console_message_delete import ConsoleDeleteScope
 
 
@@ -57,6 +58,27 @@ def _reply_text(message: ConsoleChatMessage) -> str:
     ):
         return ""
     return text
+
+
+def left_out_notice(store: ConsoleChatStore, session_id: str) -> str:
+    """Say that saving a temporary chat left its refused questions out.
+
+    Args:
+        store: The store that was asked to save it.
+        session_id: The chat's session, which may be closed by now.
+
+    Returns:
+        The notice, or "" when nothing was left out or the chat is not saved.
+    """
+    session = next((s for s in store.sessions() if s.id == session_id), None)
+    if session is None or session.ephemeral:
+        return ""
+    if not any(map(is_refused_echo, store.all_messages_for_session(session_id))):
+        return ""
+    return (
+        "Chat saved, without the messages that were not sent. "
+        "Those are lost when you close the chat."
+    )
 
 
 def resend_target_id(messages: Sequence[ConsoleChatMessage]) -> str | None:

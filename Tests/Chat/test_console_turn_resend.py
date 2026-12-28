@@ -42,6 +42,7 @@ from tldw_chatbook.Chat.console_dispatch_checkpoint import (
     ConsoleEgressClass,
     ConsoleResolvedDestination,
 )
+from tldw_chatbook.Chat.console_message_actions import left_out_notice
 from tldw_chatbook.Chat.console_turn_resend import (
     RESEND_COMPOSER_BUSY_COPY,
     RESEND_NOT_BROKEN_COPY,
@@ -510,6 +511,108 @@ async def test_resend_re_sends_a_refused_echo_as_one_user_message(
     assert path[0].persisted_message_id is not None
     assert path[1].parent_message_id == path[0].persisted_message_id
     assert len(_live_db_rows(console)) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("chat_goes_on", [False, True], ids=["last", "middle"])
+async def test_saving_a_temporary_chat_leaves_its_refused_question_out(
+    tmp_path, databases, chat_goes_on
+):
+    """A restore loads every saved row as sent, so a refused one is not saved."""
+    console = _console(tmp_path, databases)
+    store = console.store
+    session = store.create_session(title="Temporary", ephemeral=True)
+    console.session_id = session.id
+    await console.controller.submit_draft("hello there")
+    console.gateway.mode = "blocked"
+    refused = await console.controller.submit_draft("refused question")
+    assert not refused.accepted
+    console.gateway.mode = "ok"
+    # The note that says why is saved, like every note in a temporary chat.
+    kept = ["hello there", REPLY, BLOCKED_COPY]
+    if chat_goes_on:
+        assert (await console.controller.submit_draft("next question")).accepted
+        kept += ["next question", REPLY]
+    shown = [(row.id, row.content, row.status) for row in _path(console)]
+
+    assert store.promote_ephemeral_session(session.id)
+
+    # On screen nothing moves: the question stays, still failed and resendable.
+    path = _path(console)
+    assert [(row.id, row.content, row.status) for row in path] == shown
+    assert [row.content for row in path if is_refused_echo(row)] == ["refused question"]
+    # Every saved row hangs under the saved row before it.
+    saved = [row for row in path if row.persisted_message_id is not None]
+    assert [row.content for row in saved] == kept
+    parents = [None, *(row.persisted_message_id for row in saved[:-1])]
+    assert [row.parent_message_id for row in saved] == parents
+    assert dict(_live_db_rows(console)) == {
+        row.persisted_message_id: parent for row, parent in zip(saved, parents)
+    }
+
+    restored = _restart(console)
+    assert [row.content for row in _path(restored)] == kept
+    reply = [row for row in _path(restored) if row.role is ASSISTANT][-1]
+    result = await restored.controller.continue_from_message(reply.id)
+    assert result.accepted, result.visible_copy
+    assert (await restored.controller.submit_draft("after restart")).accepted
+    assert len(restored.gateway.seen) == 2
+    assert "refused question" not in str(restored.gateway.seen)
+
+
+def test_a_summary_that_ends_at_a_refused_question_is_saved_with_the_row_above(
+    tmp_path, databases
+):
+    console = _console(tmp_path, databases)
+    store = console.store
+    session = store.create_session(title="Temporary", ephemeral=True)
+    store.append_message(session.id, role=USER, content="hello")
+    reply = store.append_message(session.id, role=ASSISTANT, content="hi")
+    refused = store.append_message(session.id, role=USER, content="refused")
+    store.mark_message_send_blocked(refused.id)
+    store.set_session_context_summary(session.id, "greeting", refused.id)
+
+    conversation_id = store.promote_ephemeral_session(session.id)
+
+    saved_reply = store.get_message(reply.id).persisted_message_id
+    assert saved_reply is not None
+    assert console.db.get_conversation_context_summary(conversation_id) == (
+        "greeting",
+        saved_reply,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_question_refused_after_its_turn_was_accepted_is_saved(
+    tmp_path, databases, monkeypatch
+):
+    """The folder picker's Cancel comes after the turn's attempt was recorded.
+    A saved chat keeps such a question, and the attempt cannot be saved without it."""
+    console = _console(tmp_path, databases)
+    store, controller = console.store, console.controller
+    session = store.create_session(title="Temporary", ephemeral=True)
+    console.session_id = session.id
+    await controller.submit_draft("hello there")
+
+    async def cancelled(**kwargs):
+        return controller._refuse_turn_for_project_setup(
+            kwargs["assistant_message_id"], session.id, "project_binding_required"
+        )
+
+    monkeypatch.setattr(controller, "_run_direct_provider_reply", cancelled)
+    refused = await controller.submit_draft("cancelled question")
+    assert not refused.accepted
+    question = next(r for r in _path(console) if r.content == "cancelled question")
+    assert is_refused_echo(question)
+
+    assert store.promote_ephemeral_session(session.id)
+
+    question = store.get_message(question.id)
+    owners = console.db.get_connection().execute(
+        "SELECT user_message_id FROM console_prompt_mixin_attempts"
+    )
+    assert question.persisted_message_id in {row[0] for row in owners}
+    assert left_out_notice(store, session.id) == ""
 
 
 @pytest.mark.asyncio

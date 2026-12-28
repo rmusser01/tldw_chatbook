@@ -1164,6 +1164,8 @@ def _bare_promote_screen(store):
     # Promotion is tested through the real session controller below; this
     # unmounted shell has no view callbacks to bind during store assignment.
     screen.console_view_hooks = lambda: {}
+    if not hasattr(store, "all_messages_for_session"):
+        store.all_messages_for_session = lambda _session_id: []
     screen._console_chat_store = store
     screen._ensure_console_chat_store = lambda: store
 
@@ -1244,6 +1246,37 @@ def test_promote_console_temporary_session_saves_and_refreshes_the_chip():
     assert invalidated == [True]
     assert dispatched == [screen._sync_native_console_chat_ui]
     assert notifications == [("Chat saved.", "information")]
+
+
+@pytest.mark.unit
+def test_promote_console_temporary_session_names_the_messages_it_left_out(tmp_path):
+    """A refused question is not saved, and the user is told so."""
+    from tldw_chatbook.Chat.chat_persistence_service import ChatPersistenceService
+    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_chat_store import ConsoleChatStore
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+
+    db = CharactersRAGDB(tmp_path / "save.db", "save-notice-test")
+    store = ConsoleChatStore(persistence=ChatPersistenceService(db))
+    session = store.create_session(title="Temporary", ephemeral=True)
+    echo = store.append_message(
+        session.id, role=ConsoleMessageRole.USER, content="refused"
+    )
+    store.mark_message_send_blocked(echo.id)
+    screen, _chips, _invalidated, _dispatched, notifications = _bare_promote_screen(
+        store
+    )
+
+    asyncio.run(screen._session._promote_console_temporary_session())
+
+    assert notifications == [
+        (
+            "Chat saved, without the messages that were not sent. "
+            "Those are lost when you close the chat.",
+            "information",
+        )
+    ]
+    db.close()
 
 
 @pytest.mark.unit
