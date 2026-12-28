@@ -208,6 +208,27 @@ update"; a review pointed out the Details refresh and the queueing, and it now s
   that fail on dev `a687dcc72b` here. One of them is new since the earlier baseline
   (`test_backup_owner_inventory.py::test_every_persistence_source_symbol_has_reviewed_owner_row`,
   a `Chatbooks/chatbook_creator.py` rename on dev) and fails on dev with the same diff.
+- 2026-12-28: #4213 merged on 2026-12-18 (`5e24839b17`), so this PR's own 7 commits
+  were rebased onto dev `fa318394fb` without #4213's old ones. The rebase was clean and
+  its added and removed lines matched the reviewed version. Two of its tests then raised
+  `TypeError`: dev `b191e02399` removed `_wait_until`'s `pause=` parameter (it always
+  sleeps on the loop now), as #4213's own test met before it merged (`ad7d1ce047`). The
+  periodic and shutdown tests drop `pause=` and the pilot the same way; they already
+  slept on the loop while the stat thread was held. Negative control: with the tick
+  pointed back at `lambda: app.call_later(update_db_sizes)` the periodic test fails at
+  the App-callback wait ("condition was not met within 10.0s"). Affected set on the
+  rebased tree (this file's DB-size, shutdown and TTS nodes; `test_db_status_manager.py`,
+  `test_db_status_maintenance.py`, the timer-census and size-ratchet files,
+  `test_footer_token_timer_retired.py`, `test_app_lifecycle_events.py`,
+  `test_app_startup_delegation.py`, `test_ui_responsiveness.py`, Library's DB-size
+  Details test): 301 passed and 3 failed; the two `TypeError` tests then passed with
+  the start-up test (3 passed). The third,
+  `test_timer_path_static_update_inventory.py::test_no_timer_path_update_defaults_to_layout_true`,
+  names a Chat approval-card site reached from the Buddy conversation modal's poll and
+  fails the same way on unchanged dev `fa318394fb`. The shutdown drain now lives in
+  `app_shutdown.py`; it still cancels and gathers the deferred startup tasks after the
+  exit watchdog is armed, and both shutdown hooks still stop the interval. The wall-clock
+  figures above were measured on the dev of 2026-12-13 and not re-run.
 
 ### Not verified
 

@@ -1049,24 +1049,20 @@ async def test_periodic_db_size_tick_leaves_the_app_message_pump_free(
             and getattr(app, "db_sizes_status", None) is not None
         )
 
-    async with app.run_test(size=(120, 36)) as pilot:
+    # ``_wait_until`` sleeps on the loop, never through the pilot:
+    # ``Pilot.pause`` first waits for the screen to process a message, which
+    # a held App pump would never let it do.
+    async with app.run_test(size=(120, 36)):
         try:
-            await _wait_until(
-                lambda: app._ui_ready, pause=pilot.pause, timeout_seconds=60.0
-            )
-            await _wait_until(settled, pause=pilot.pause, timeout_seconds=30.0)
+            await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
+            await _wait_until(settled, timeout_seconds=30.0)
             hold.set()
             manager.start_periodic_updates(0.05)
-            # Sleep on the loop, not through the pilot: ``Pilot.pause`` waits
-            # for the screen to process a message, which a held App pump
-            # would never let it do.
-            await _wait_until(
-                collect_started.is_set, pause=asyncio.sleep, timeout_seconds=10.0
-            )
+            await _wait_until(collect_started.is_set, timeout_seconds=10.0)
             app.call_later(lambda: ran.append("app callback"))
             # Other App work can hold the pump for a while on a loaded
             # machine; the stat thread is held for 30 s.
-            await _wait_until(lambda: ran, pause=asyncio.sleep, timeout_seconds=10.0)
+            await _wait_until(lambda: ran, timeout_seconds=10.0)
             # Several more ticks come while the update still waits.
             await asyncio.sleep(0.3)
             assert manager._maintenance_calls == 1
@@ -1075,7 +1071,7 @@ async def test_periodic_db_size_tick_leaves_the_app_message_pump_free(
             manager.stop_periodic_updates()
 
         # A real collection, which took seconds under machine load.
-        await _wait_until(settled, pause=pilot.pause, timeout_seconds=30.0)
+        await _wait_until(settled, timeout_seconds=30.0)
 
 
 @pytest.mark.asyncio
@@ -1110,24 +1106,19 @@ async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
     manager = app.db_status_manager
     safety: threading.Timer | None = None
     try:
-        async with app.run_test(size=(120, 36)) as pilot:
-            await _wait_until(
-                lambda: app._ui_ready, pause=pilot.pause, timeout_seconds=60.0
-            )
+        async with app.run_test(size=(120, 36)):
+            await _wait_until(lambda: app._ui_ready, timeout_seconds=60.0)
             await _wait_until(
                 lambda: (
                     manager._maintenance_calls == 0
                     and not manager._maintenance_workers
                     and getattr(app, "db_sizes_status", None) is not None
                 ),
-                pause=pilot.pause,
                 timeout_seconds=30.0,
             )
             hold.set()
             manager.start_periodic_updates(0.05)
-            await _wait_until(
-                collect_started.is_set, pause=asyncio.sleep, timeout_seconds=10.0
-            )
+            await _wait_until(collect_started.is_set, timeout_seconds=10.0)
             task = manager._update_task
             assert task in app._deferred_startup_tasks
             # From the quit on, the thread is let go after 60 s whatever
@@ -1149,11 +1140,7 @@ async def test_shutdown_cancels_a_periodic_db_size_update_still_waiting(
         release_collect.set()
         if safety is not None:
             safety.cancel()
-    await _wait_until(
-        lambda: not manager._maintenance_workers,
-        pause=asyncio.sleep,
-        timeout_seconds=30.0,
-    )
+    await _wait_until(lambda: not manager._maintenance_workers, timeout_seconds=30.0)
 
 
 @pytest.mark.asyncio
