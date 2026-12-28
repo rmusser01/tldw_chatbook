@@ -111,6 +111,7 @@ async def test_cancelled_archive_delivers_committed_outcome(monkeypatch, navigat
         is_mounted=True,
         _current_console_conversation_id=lambda: "chat-a",
         _workspace=SimpleNamespace(_invalidate_console_persisted_rows_cache=Mock()),
+        _sync_console_workspace_context=Mock(),
         _sync_native_console_chat_ui=AsyncMock(),
     )
 
@@ -154,8 +155,10 @@ async def test_cancelled_archive_delivers_committed_outcome(monkeypatch, navigat
     if navigate_away:
         assert not callbacks
         assert "Archived chats" in app.notify.call_args.args[0]
+        screen._sync_console_workspace_context.assert_not_called()
         screen._sync_native_console_chat_ui.assert_not_awaited()
     else:
         assert len(callbacks) == 1
+        screen._sync_console_workspace_context.assert_called_once()
         screen._sync_native_console_chat_ui.assert_awaited_once()
         await callbacks[0]("undo")

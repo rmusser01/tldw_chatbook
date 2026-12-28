@@ -188,6 +188,97 @@ async def test_console_archive_undo_then_resume_reuses_original_and_full_search(
 
 
 @pytest.mark.asyncio
+@pytest.mark.bootstrap_profile
+async def test_archived_chat_leaves_the_rail_while_its_receipt_is_open(
+    tmp_path, monkeypatch
+):
+    """The rail does not depend on the full sync after the archive or its Undo.
+
+    That sync can refuse its presentation read; its replay then arrives with
+    the Console covered and is held until the receipt closes.
+    """
+    from tldw_chatbook.Chat.chat_conversation_scope_service import (
+        ChatConversationScopeService,
+    )
+    from tldw_chatbook.Chat.chat_conversation_service import ChatConversationService
+    from tldw_chatbook.DB.ChaChaNotes_DB import CharactersRAGDB
+    from tldw_chatbook.UI.Console_Modules import config_sync
+
+    db = CharactersRAGDB(tmp_path / "archive-rail.db", client_id="archive-rail")
+    app = _build_test_app()
+    app.chachanotes_db = db
+    service = app.local_chat_conversation_service = ChatConversationService(db)
+    app.chat_conversation_scope_service = ChatConversationScopeService(
+        local_service=service, server_service=None
+    )
+    cid = service.create_conversation(title="Archive this one")
+    kept = service.create_conversation(title="Keep this one")
+    for conversation_id in (cid, kept):
+        db.add_message(
+            {"conversation_id": conversation_id, "sender": "user", "content": "Hello"}
+        )
+
+    refused = []
+
+    async def refuse_presentation(_screen):
+        refused.append(True)
+        return False
+
+    host = ConsoleHarness(app)
+    try:
+        async with host.run_test(size=(160, 44)) as pilot:
+            console = host.screen
+
+            def listed():
+                return {
+                    str(getattr(row, "conversation_id", None))
+                    for row in console.query(".console-workspace-conversation-row")
+                }
+
+            await wait_until(pilot, lambda: console._console_attach_reconciled)
+            app.pending_handoffs.stage(
+                HandoffChannel.CONSOLE_CONVERSATION_RESUME,
+                ConsoleConversationResumeIntent(cid),
+            )
+            await consume_conversation_resume(console)
+            await wait_until(
+                pilot,
+                lambda: (
+                    console._current_console_conversation_id() == cid
+                    and {cid, kept} <= listed()
+                    and not console.console_pending_startup_work()
+                ),
+                lambda: (listed(), console.console_pending_startup_work()),
+            )
+
+            monkeypatch.setattr(
+                config_sync, "prepare_console_presentation_sync", refuse_presentation
+            )
+            # Pressed, not awaited here: the archive must run inside the
+            # Console's own handler, which orders its sync before the suspend.
+            console.query_one("#console-archive-chat", Button).press()
+            await wait_until(
+                pilot, lambda: isinstance(host.screen, WorkspaceArchiveReceiptModal)
+            )
+            assert service.get_conversation_metadata(cid)["archived"] is True
+            await wait_until(
+                pilot,
+                lambda: refused and cid not in listed() and kept in listed(),
+                lambda: f"refused {refused}, rail behind the receipt: {listed()}",
+            )
+            assert isinstance(host.screen, WorkspaceArchiveReceiptModal)
+
+            host.screen.query_one("#workspace-archive-undo", Button).press()
+            await wait_until(
+                pilot,
+                lambda: host.screen is console and {cid, kept} <= listed(),
+                lambda: f"rail after Undo: {listed()}",
+            )
+    finally:
+        db.close_connection()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("workspace_collision", [False, True])
 @pytest.mark.bootstrap_profile
 async def test_restore_resume_then_send_retains_original_history_and_unrelated_draft(
