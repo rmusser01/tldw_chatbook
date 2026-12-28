@@ -897,13 +897,9 @@ class InterruptRoundHost(InitialHookReviewMixin):
 
     def _host_presentation_hidden(self) -> bool:
         """Return True while the native Textual host is hidden (ADR-385 Rule 3)."""
-        app = self.read_controller_app()
-        if app is None:
-            return False
-        try:
-            return bool(app.presentation_hidden)
-        except AttributeError:
-            return False
+        from tldw_chatbook.app_services import read_presentation_hidden
+
+        return read_presentation_hidden(self.read_controller_app())
 
     def refresh_decision_clocks(self) -> None:
         """Charge only a visible session's FIFO head, across every decision kind."""
@@ -936,7 +932,9 @@ class InterruptRoundHost(InitialHookReviewMixin):
                                     or clock.payload.get("request_id")
                                 )
                             )
-                            for target, kinds, _rendered in self._decision_views.values()
+                            for owner, (target, kinds, _rendered) in self._decision_views.items()
+                            if not host_hidden
+                            or (isinstance(owner, tuple) and owner[:1] == ("remote",))
                         )
                     ) and (not clock.requires_head or head is clock.payload)
                     clock.update(now, answerable)
@@ -1413,7 +1411,7 @@ class InterruptRoundHost(InitialHookReviewMixin):
             elif announce_detached is not None and announce_detached():
                 with self.lock:
                     state["attention_announced"] = True
-            elif self.view_visible is False:
+            elif self.view_visible is False or self._host_presentation_hidden():
                 self.announce_hidden_decisions()
             elif is_parked:
                 if app is not None and park_toast is not None:
