@@ -1075,6 +1075,38 @@ async def test_navigation_during_terminal_row_and_receipt_transaction_commits_on
 
 
 @pytest.mark.asyncio
+async def test_a_mark_written_after_its_reply_was_painted_is_still_cleared(tmp_path):
+    """The Console can paint a reply before the turn's commit writes its mark."""
+    app, gateway = _build_navigation_app(tmp_path)
+
+    async with app.run_test(size=(160, 48), notifications=True) as pilot:
+        chat, _controller, store, session_id, conversation_id = await _seed_console(
+            app, pilot, gateway
+        )
+        runtime = chat._console_runtime()
+        marks_service = runtime._console_local_marks_service()
+        reply = store.messages_for_session(session_id)[-1]
+        receipt_id = terminal_receipt_id_for_message(reply)
+        assert receipt_id
+        mark = (conversation_id, receipt_id)
+        chat._start_console_transcript_sync_timer()
+        await _wait_for_paint_and_read(chat, marks_service, mark, reply.content)
+        assert mark not in marks_service.list_console_unseen_marks()
+        assert await _settle(
+            lambda: chat._console_transcript_sync_timer is None, _STEP_SECONDS
+        )
+
+        marks_service.set_mark(
+            conversation_id, marks_service.console_unseen_mark_type(receipt_id)
+        )
+        assert mark in marks_service.list_console_unseen_marks()
+        runtime.request_console_attention_refresh()
+
+        await _wait_for_paint_and_read(chat, marks_service, mark, reply.content)
+        assert mark not in marks_service.list_console_unseen_marks()
+
+
+@pytest.mark.asyncio
 async def test_stale_attachment_generation_cannot_detach_successor(
     tmp_path, monkeypatch
 ):
