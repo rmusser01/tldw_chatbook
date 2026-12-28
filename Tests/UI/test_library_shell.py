@@ -33330,6 +33330,8 @@ async def test_library_navigation_rail_collapses_in_place_and_survives_breakpoin
 
         canvas_action = screen.query_one("#library-rag-query-input", Input)
         canvas_action.focus()
+        await pilot.pause()  # focus() lands later; F6 moves on from where it is
+        assert screen.focused is canvas_action
         screen.action_focus_next_workbench_pane()
         await pilot.pause()
         assert screen.focused is screen.query_one("#library-rail-open", Button)
