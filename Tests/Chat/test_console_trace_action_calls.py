@@ -766,6 +766,50 @@ async def test_actions_in_a_row(tmp_path, monkeypatch, steps):
 
 
 @pytest.mark.usefixtures("shut_down_console_controllers")
+@pytest.mark.parametrize("action", ["regenerate", "retry"])
+async def test_a_reply_continued_below_a_refused_send_is_traced_to_its_own_turn(
+    tmp_path, monkeypatch, action
+):
+    """The refused question was never saved, so it owns no call: a Regenerate
+    or Retry of the reply below it belongs to the answered question."""
+    from types import SimpleNamespace
+
+    replies = []
+    async with _console(tmp_path, monkeypatch, hosted=True, replies=replies) as app:
+        await _send(app, "Hello")
+        asked = _last(app, "user")
+
+        async def not_ready(_selection):
+            return SimpleNamespace(ready=False, visible_copy="Provider blocked: down")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(app.gateway, "resolve_for_send", not_ready)
+            refused = await app.controller.submit_draft(
+                "Refused?", session_id=app.session.id
+            )
+        assert not refused.accepted
+        assert _last(app, "user").persisted_message_id is None
+        if action == "retry":
+            replies.append(RuntimeError("provider exploded"))
+        await _act(app, "continue")
+        reply = _last(app, "assistant")
+        assert reply.status == ("failed" if action == "retry" else "complete")
+        before = _calls(app)
+
+        result = await getattr(app.controller, f"{action}_message")(reply.id)
+
+        assert result.accepted, result.visible_copy
+        calls = _calls(app)[len(before) :]
+        assert [call[1:] for call in calls] == [
+            ("complete", asked.persisted_message_id)
+        ]
+        assert "Refused?" not in json.dumps(app.wire())
+        _assert_traced_as_sent(app, every_request=False)
+        await _send(app, "One more?")
+        _assert_traced_as_sent(app, every_request=False)
+
+
+@pytest.mark.usefixtures("shut_down_console_controllers")
 async def test_an_action_that_calls_a_tool(tmp_path, monkeypatch):
     """A Continue's run goes on with a tool-loop call of the same turn, which
     carries the continued reply after the user."""

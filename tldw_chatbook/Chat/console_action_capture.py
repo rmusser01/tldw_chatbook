@@ -280,17 +280,16 @@ def turn_user_id(
     controller: ConsoleChatController, session_id: str, assistant_message_id: str
 ) -> str:
     """Return the saved user row that owns the reply, as the reply path does."""
-    from tldw_chatbook.Chat.console_chat_models import ConsoleMessageRole
+    from tldw_chatbook.Chat.console_message_actions import turn_user
 
     transcript = controller.store.messages_for_session(session_id)
     position = next(
         i for i, row in enumerate(transcript) if row.id == assistant_message_id
     )
-    return next(
-        row.id
-        for row in reversed(transcript[:position])
-        if row.role is ConsoleMessageRole.USER
-    )
+    user = turn_user(transcript[:position])
+    if user is None:
+        raise LookupError("The reply has no saved user row.")
+    return user.id
 
 
 def _trace_request(

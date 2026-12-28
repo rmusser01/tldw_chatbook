@@ -312,6 +312,7 @@ from tldw_chatbook.Chat.console_action_capture import (  # TASK-42560
     stream_action,
     turn_user_id,
 )
+from tldw_chatbook.Chat.console_message_actions import turn_user
 from tldw_chatbook.Chat.console_trace_custom_pii import (
     redact_pii_value_for_ruleset_revision,
 )
@@ -24631,14 +24632,11 @@ class ConsoleChatController:
         assistant_position = next(
             i for i, row in enumerate(transcript) if row.id == assistant_message_id
         )
-        current_user = next(
-            (
-                row
-                for row in reversed(transcript[:assistant_position])
-                if row.role is ConsoleMessageRole.USER
-            ),
-            None,
-        ) if wake_authorization is None else None
+        current_user = (
+            turn_user(transcript[:assistant_position])
+            if wake_authorization is None
+            else None
+        )
         pending = None  # TASK-33621.195: a reply row saved here, and its checkpoint
         if current_user is None and wake_authorization is not None:
             # The attempt's write was the reply row's only pre-provider save.

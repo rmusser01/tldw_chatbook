@@ -1086,6 +1086,68 @@ async def test_resend_never_touches_a_continue_chain_with_a_healthy_reply(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "steps",
+    [
+        ("retry",),
+        ("regenerate",),
+        ("continue",),
+        ("continue", "continue"),
+        ("continue", "regenerate"),
+        ("failed continue", "retry"),
+    ],
+    ids="-".join,
+)
+async def test_an_earlier_reply_can_be_replayed_below_a_refused_send(
+    tmp_path, databases, monkeypatch, steps
+):
+    """Continue adds its reply below a refused question, which was never saved
+    and so cannot own the reply's turn; the question before it does."""
+    console = _console(tmp_path, databases, "error" if steps[0] == "retry" else "ok")
+    await console.controller.submit_draft("hello there")
+    user = _user(console)
+    console.gateway.mode = "blocked"
+    refused = await console.controller.submit_draft("refused question")
+    assert not refused.accepted
+    echo = next(row for row in _path(console) if row.content == "refused question")
+    assert is_refused_echo(echo)
+    hook_input = AsyncMock(return_value=[])
+    monkeypatch.setattr(console.controller, "_submission_hook_input", hook_input)
+
+    for step in steps:
+        action = step.removeprefix("failed ")
+        console.gateway.mode = "error" if step != action else "ok"
+        calls = len(console.gateway.seen)
+        reply = [row for row in _path(console) if row.role is ASSISTANT][-1]
+
+        result = await {
+            "retry": console.controller.retry_message,
+            "regenerate": console.controller.regenerate_message,
+            "continue": console.controller.continue_from_message,
+        }[action](reply.id)
+
+        assert result.accepted, result.visible_copy
+        assert len(console.gateway.seen) == calls + 1
+        assert "refused question" not in str(console.gateway.seen[-1])
+        assert "refused question" not in str(hook_input.await_args)
+        answer = [row for row in _path(console) if row.role is ASSISTANT][-1]
+        assert answer.status == ("complete" if step == action else "failed")
+
+    assert answer.content == REPLY
+    owners = console.db.get_connection().execute(
+        "SELECT DISTINCT user_message_id FROM console_prompt_mixin_attempts"
+    )
+    assert [row[0] for row in owners] == [user.persisted_message_id]
+    saved = _path(_restart(console))
+    assert [row.content for row in saved if row.role is USER] == ["hello there"]
+    assert saved[-1].content == REPLY
+    # The chat goes on: its next message is sent with the refused one left out.
+    sent = await console.controller.submit_draft("next question")
+    assert sent.accepted
+    assert "refused question" not in str(console.gateway.seen[-1])
+
+
+@pytest.mark.asyncio
 async def test_resend_never_offers_a_stopped_turn_with_tool_output(
     tmp_path, databases
 ):
