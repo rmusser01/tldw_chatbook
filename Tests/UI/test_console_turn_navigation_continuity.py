@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import threading
-from dataclasses import dataclass, replace
+import traceback
+from dataclasses import dataclass, field, replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
@@ -19,7 +20,7 @@ from uuid import uuid4
 import pytest
 from loguru import logger
 
-from Tests.Chat.test_console_fleet_wake import _settle
+from Tests.Chat.test_console_fleet_wake import _quiet, _settle
 from Tests.UI.app_factory import _build_test_app
 from Tests.UI.test_console_fleet_wake_wiring import _attach_real_dbs
 from Tests.UI.test_console_headless_approval import (
@@ -69,6 +70,7 @@ _STEP_SECONDS = 30
 @dataclass
 class _DetachedViewCounters:
     dom_queries: int = 0
+    searches: list[str] = field(default_factory=list)
     transcript_polls: int = 0
     shell_updates: int = 0
 
@@ -247,14 +249,19 @@ def _install_detached_view_counters(monkeypatch, app):
     original_query_one = ChatScreen.query_one
     original_sync = ChatScreen._sync_native_console_chat_ui
 
+    def count_query(selector: Any) -> None:
+        counters.dom_queries += 1
+        callers = [frame.name for frame in traceback.extract_stack(limit=9)[:-2]]
+        counters.searches.append(f"{selector} <- {' <- '.join(reversed(callers))}")
+
     def counted_query(screen, *args, **kwargs):
         if state["detached"] and screen is state["outgoing"]:
-            counters.dom_queries += 1
+            count_query(args[:1])
         return original_query(screen, *args, **kwargs)
 
     def counted_query_one(screen, *args, **kwargs):
         if state["detached"] and screen is state["outgoing"]:
-            counters.dom_queries += 1
+            count_query(args[:1])
         return original_query_one(screen, *args, **kwargs)
 
     async def counted_sync(screen, *args, **kwargs):
@@ -277,6 +284,24 @@ def _install_detached_view_counters(monkeypatch, app):
     return state, counters
 
 
+async def _wait_until_quiet(screen) -> None:
+    """Let the Console the user left end what it began; nothing may begin after.
+
+    A running paint can reload the conversation list, and that can start one
+    more worker. There are short gaps between them, so quiet has to last.
+    """
+
+    def busy() -> bool:
+        return any(
+            work.startswith(("sync in progress", "worker "))
+            for work in screen.console_pending_startup_work()
+        )
+
+    async with asyncio.timeout(_STEP_SECONDS):
+        while not await _quiet(busy):
+            await _settle(lambda: not busy(), _STEP_SECONDS)
+
+
 async def _wait_for_paint_and_read(screen, marks_service, mark, content) -> None:
     """A returned view paints, then acknowledges, on its own workers.
 
@@ -291,10 +316,10 @@ async def _wait_for_paint_and_read(screen, marks_service, mark, content) -> None
     )
 
 
-async def _wait_thread_event(event: threading.Event) -> None:
-    assert await asyncio.to_thread(event.wait, _STEP_SECONDS), (
-        "worker-thread barrier was not reached"
-    )
+async def _reach(barrier, task) -> None:
+    """Wait for a point inside the turn; a turn that ends before it says why."""
+    await _settle(lambda: barrier.is_set() or task.done(), _STEP_SECONDS)
+    assert barrier.is_set(), task.result() if task.done() else "the turn hangs"
 
 
 def _unique_terminal_rows(store, session_id: str, content: str):
@@ -480,7 +505,7 @@ async def test_pre_durable_custody_does_not_publish_sensitive_inputs(
             turn_id = runtime.accept_turn(request)
             task = runtime._turn_custody[turn_id].task
             assert task is not None
-            await asyncio.wait_for(entered_custody.wait(), timeout=3)
+            await asyncio.wait_for(entered_custody.wait(), timeout=_STEP_SECONDS)
 
             try:
                 await _navigate(
@@ -517,7 +542,7 @@ async def test_pre_durable_custody_does_not_publish_sensitive_inputs(
                     assert secret not in owner_surfaces
             finally:
                 release_custody.set()
-                await asyncio.wait_for(task, timeout=3)
+                await asyncio.wait_for(task, timeout=_STEP_SECONDS)
     finally:
         for sink_id in sink_ids:
             logger.remove(sink_id)
@@ -573,12 +598,12 @@ async def test_accepted_turn_survives_both_outer_navigation_races(
         task = custody.task
         assert task is not None
         if race == "before_task":
-            await asyncio.wait_for(pretask_entered.wait(), timeout=_STEP_SECONDS)
+            await _reach(pretask_entered, task)
         elif origin == "ordinary":
-            await asyncio.wait_for(gateway.first_chunk.wait(), timeout=_STEP_SECONDS)
+            await _reach(gateway.first_chunk, task)
         else:
             assert agent_reply is not None
-            await _wait_thread_event(agent_reply.first_chunk)
+            await _reach(agent_reply.first_chunk, task)
 
         counter_state["outgoing"] = chat
         await _navigate(
@@ -592,13 +617,14 @@ async def test_accepted_turn_survives_both_outer_navigation_races(
         assert runtime.chat_store is store
         assert runtime.chat_controller is controller
         assert not task.done()
+        await _wait_until_quiet(chat)
         counter_state["detached"] = True
 
         if race == "before_task":
             pretask_release.set()
         elif origin == "ordinary":
             gateway.release_second.set()
-            await asyncio.wait_for(gateway.second_chunk.wait(), timeout=_STEP_SECONDS)
+            await _reach(gateway.second_chunk, task)
             assert counters.shell_updates == 0, (
                 "a detached stream delta drove shell navigation state"
             )
@@ -606,7 +632,7 @@ async def test_accepted_turn_survives_both_outer_navigation_races(
         else:
             assert agent_reply is not None
             agent_reply.release_second.set()
-            await _wait_thread_event(agent_reply.second_chunk)
+            await _reach(agent_reply.second_chunk, task)
             assert counters.shell_updates == 0, (
                 "a detached agent delta drove shell navigation state"
             )
@@ -625,7 +651,7 @@ async def test_accepted_turn_survives_both_outer_navigation_races(
             ],
             len(agent_reply.calls) if agent_reply is not None else None,
         )
-        assert counters.dom_queries == 0
+        assert counters.dom_queries == 0, counters.searches
         assert counters.transcript_polls == 0
         # A terminal receipt may publish one coalesced attention transition;
         # the delta assertions above prove tokens themselves publish none.
@@ -703,7 +729,7 @@ async def test_return_during_live_turn_keeps_fresh_view_reconciling(
         )
         task = runtime._turn_custody[turn_id].task
         assert task is not None
-        await asyncio.wait_for(gateway.first_chunk.wait(), timeout=_STEP_SECONDS)
+        await _reach(gateway.first_chunk, task)
 
         await _navigate(
             app,
@@ -719,16 +745,20 @@ async def test_return_during_live_turn_keeps_fresh_view_reconciling(
         assert not task.done()
 
         gateway.release_second.set()
-        await asyncio.wait_for(gateway.second_chunk.wait(), timeout=_STEP_SECONDS)
+        await _reach(gateway.second_chunk, task)
+        # The turn still runs, so only this view's own refresh can show this.
+        assert await _settle(
+            lambda: final_content in _rendered_text(reopened), _STEP_SECONDS
+        )
+        assert not task.done()
         gateway.release_terminal.set()
         result = await asyncio.wait_for(task, timeout=_STEP_SECONDS)
         assert result.accepted
         assert len(_unique_terminal_rows(store, session_id, final_content)) == 1
 
-        for _ in range(30):
-            if _rendered_text(reopened).count(final_content) == 1:
-                break
-            await pilot.pause(0.1)
+        await _settle(
+            lambda: _rendered_text(reopened).count(final_content) == 1, _STEP_SECONDS
+        )
         assert _rendered_text(reopened).count(final_content) == 1
         assert controller.in_flight_run_count() == 0
 
@@ -780,7 +810,7 @@ async def test_ordinary_turn_survives_navigation_during_async_interior_phase(
         turn_id = await _admit_turn(chat, phase, session_id)
         task = runtime._turn_custody[turn_id].task
         assert task is not None
-        await asyncio.wait_for(entered.wait(), timeout=_STEP_SECONDS)
+        await _reach(entered, task)
 
         await _navigate(
             app,
@@ -855,7 +885,7 @@ async def test_agent_interior_work_survives_real_navigation_with_origin_evidence
         turn_id = await _admit_turn(chat, work_kind, session_id)
         task = runtime._turn_custody[turn_id].task
         assert task is not None
-        await _wait_thread_event(reply.first_chunk)
+        await _reach(reply.first_chunk, task)
 
         counter_state["outgoing"] = chat
         await _navigate(
@@ -865,11 +895,12 @@ async def test_agent_interior_work_survives_real_navigation_with_origin_evidence
             expect="LibraryScreen",
             allow_confirmation=False,
         )
+        await _wait_until_quiet(chat)
         counter_state["detached"] = True
         assert not runtime.has_answerable_view()
         reply.release_second.set()
-        await _wait_thread_event(reply.second_chunk)
-        assert counters.dom_queries == 0
+        await _reach(reply.second_chunk, task)
+        assert counters.dom_queries == 0, counters.searches
         assert counters.transcript_polls == 0
         assert counters.shell_updates == 0
         reply.release_terminal.set()
@@ -917,7 +948,7 @@ async def test_claimed_queued_continuation_drains_while_console_is_hidden(
         )
         first_task = runtime._turn_custody[first_turn_id].task
         assert first_task is not None
-        await asyncio.wait_for(gateway.first_chunk.wait(), timeout=_STEP_SECONDS)
+        await _reach(gateway.first_chunk, first_task)
 
         queue_snapshot = controller.prompt_queue_registry.snapshot(session_id)
         queued = await controller.queue_prompt(
@@ -955,9 +986,9 @@ async def test_claimed_queued_continuation_drains_while_console_is_hidden(
         )
         assert not runtime.has_answerable_view()
         gateway.release_second.set()
-        await asyncio.wait_for(gateway.second_chunk.wait(), timeout=_STEP_SECONDS)
+        await _reach(gateway.second_chunk, first_task)
         gateway.release_terminal.set()
-        await asyncio.wait_for(queued_claimed.wait(), timeout=_STEP_SECONDS)
+        await _reach(queued_claimed, first_task)
         claimed_snapshot = controller.prompt_queue_registry.snapshot(session_id)
         assert claimed_snapshot.claimed_count == 1
         assert claimed_snapshot.waiting_count == 0
@@ -1037,7 +1068,7 @@ async def test_navigation_during_terminal_row_and_receipt_transaction_commits_on
         )
         task = runtime._turn_custody[turn_id].task
         assert task is not None
-        await _wait_thread_event(transaction_entered)
+        await _reach(transaction_entered, task)
         assert not task.done()
         assert [row[2] for row in _db_chain(app.chachanotes_db, conversation_id)].count(
             final_content
@@ -1074,36 +1105,154 @@ async def test_navigation_during_terminal_row_and_receipt_transaction_commits_on
         )
 
 
-@pytest.mark.asyncio
-async def test_a_mark_written_after_its_reply_was_painted_is_still_cleared(tmp_path):
-    """The Console can paint a reply before the turn's commit writes its mark."""
-    app, gateway = _build_navigation_app(tmp_path)
+async def _console_with_a_read_reply(app, pilot, gateway):
+    """A Console at rest: its reply is painted and marked as read."""
+    chat, _controller, store, session_id, conversation_id = await _seed_console(
+        app, pilot, gateway
+    )
+    marks_service = chat._console_runtime()._console_local_marks_service()
+    reply = store.messages_for_session(session_id)[-1]
+    receipt_id = terminal_receipt_id_for_message(reply)
+    assert receipt_id
+    mark = (conversation_id, receipt_id)
+    chat._start_console_transcript_sync_timer()
+    await _wait_for_paint_and_read(chat, marks_service, mark, reply.content)
+    assert mark not in marks_service.list_console_unseen_marks()
+    assert await _settle(
+        lambda: chat._console_transcript_sync_timer is None, _STEP_SECONDS
+    )
 
-    async with app.run_test(size=(160, 48), notifications=True) as pilot:
-        chat, _controller, store, session_id, conversation_id = await _seed_console(
-            app, pilot, gateway
-        )
-        runtime = chat._console_runtime()
-        marks_service = runtime._console_local_marks_service()
-        reply = store.messages_for_session(session_id)[-1]
-        receipt_id = terminal_receipt_id_for_message(reply)
-        assert receipt_id
-        mark = (conversation_id, receipt_id)
-        chat._start_console_transcript_sync_timer()
-        await _wait_for_paint_and_read(chat, marks_service, mark, reply.content)
-        assert mark not in marks_service.list_console_unseen_marks()
-        assert await _settle(
-            lambda: chat._console_transcript_sync_timer is None, _STEP_SECONDS
-        )
-
+    def mark_unread() -> None:
         marks_service.set_mark(
             conversation_id, marks_service.console_unseen_mark_type(receipt_id)
         )
         assert mark in marks_service.list_console_unseen_marks()
-        runtime.request_console_attention_refresh()
 
-        await _wait_for_paint_and_read(chat, marks_service, mark, reply.content)
+    return chat, marks_service, mark, reply.content, mark_unread
+
+
+@pytest.mark.parametrize("paint_during_the_read", [False, True])
+@pytest.mark.asyncio
+async def test_a_mark_written_after_its_reply_was_painted_is_still_cleared(
+    tmp_path, paint_during_the_read
+):
+    """The Console can paint a reply before the turn's commit writes its mark."""
+    app, gateway = _build_navigation_app(tmp_path)
+
+    async with app.run_test(size=(160, 48), notifications=True) as pilot:
+        (
+            chat,
+            marks_service,
+            mark,
+            content,
+            mark_unread,
+        ) = await _console_with_a_read_reply(app, pilot, gateway)
+        runtime = chat._console_runtime()
+        assert await _settle(
+            lambda: (
+                runtime._attention_refresh_task is None
+                or runtime._attention_refresh_task.done()
+            ),
+            _STEP_SECONDS,
+        )
+        mark_unread()
+        runtime.request_console_attention_refresh()
+        if paint_during_the_read:
+            assert not runtime._attention_refresh_task.done()
+            runtime.acknowledge_rendered_terminal_receipts(
+                (mark,),
+                view=chat,
+                attachment_generation=chat._console_runtime_attachment_generation,
+            )
+
+        await _wait_for_paint_and_read(chat, marks_service, mark, content)
         assert mark not in marks_service.list_console_unseen_marks()
+
+
+@pytest.mark.asyncio
+async def test_a_paint_that_ends_after_the_user_left_keeps_the_mark(
+    tmp_path, monkeypatch
+):
+    """Nobody saw that paint, so the reply stays unread until the user returns."""
+    app, gateway = _build_navigation_app(tmp_path)
+
+    async with app.run_test(size=(160, 48), notifications=True) as pilot:
+        (
+            chat,
+            marks_service,
+            mark,
+            content,
+            mark_unread,
+        ) = await _console_with_a_read_reply(app, pilot, gateway)
+        # As for a reply that was never marked as read before.
+        chat._console_runtime()._acknowledged_receipt_pairs.clear()
+        painted = asyncio.Event()
+        release = asyncio.Event()
+        original_paint = ConsoleTranscript.refresh_messages
+
+        async def hold_painted(transcript, *args, **kwargs):
+            result = await original_paint(transcript, *args, **kwargs)
+            painted.set()
+            await release.wait()
+            return result
+
+        monkeypatch.setattr(ConsoleTranscript, "refresh_messages", hold_painted)
+        chat._last_native_transcript_refresh_key = None
+        chat._console_transcript_sync_token = None
+        paint = asyncio.create_task(chat._sync_native_console_transcript())
+        await _reach(painted, paint)
+
+        await _navigate(
+            app,
+            pilot,
+            "library",
+            expect="LibraryScreen",
+            allow_confirmation=False,
+        )
+        mark_unread()
+        release.set()
+        await asyncio.wait_for(paint, timeout=_STEP_SECONDS)
+        assert mark in marks_service.list_console_unseen_marks()
+
+        reopened = await _navigate(app, pilot, "chat", expect="ChatScreen")
+        await _wait_for_paint_and_read(reopened, marks_service, mark, content)
+        assert mark not in marks_service.list_console_unseen_marks()
+
+
+@pytest.mark.asyncio
+async def test_late_requests_do_not_wake_a_hidden_console(tmp_path, monkeypatch):
+    """A background read or the runtime can ask for a redraw after the user left."""
+    app, gateway = _build_navigation_app(tmp_path)
+    counter_state, counters = _install_detached_view_counters(monkeypatch, app)
+
+    async with app.run_test(size=(160, 48), notifications=True) as pilot:
+        chat, *_ = await _console_with_a_read_reply(app, pilot, gateway)
+        counter_state["outgoing"] = chat
+        await _navigate(
+            app,
+            pilot,
+            "library",
+            expect="LibraryScreen",
+            allow_confirmation=False,
+        )
+        await _wait_until_quiet(chat)
+        counter_state["detached"] = True
+
+        chat._request_console_control_bar_sync(delayed=True)
+        chat.request_transcript_sync()
+        assert await _settle(
+            lambda: not chat._console_control_bar_sync_scheduled, _STEP_SECONDS
+        )
+        await pilot.pause(0.5)
+        assert counters.dom_queries == 0, counters.searches
+        assert counters.transcript_polls == 0
+
+        # The return makes up for the control bar.
+        counter_state["detached"] = False
+        assert await _navigate(app, pilot, "chat", expect="ChatScreen") is chat
+        assert await _settle(
+            lambda: not chat._console_control_bar_replay_whole_sync, _STEP_SECONDS
+        )
 
 
 @pytest.mark.asyncio
@@ -1170,7 +1319,7 @@ async def test_hidden_completion_and_background_approval_reconcile_by_session(
         )
         turn_task = runtime._turn_custody[turn_id].task
         assert turn_task is not None
-        await asyncio.wait_for(gateway.first_chunk.wait(), timeout=_STEP_SECONDS)
+        await _reach(gateway.first_chunk, turn_task)
 
         await _navigate(
             app,
@@ -1186,7 +1335,9 @@ async def test_hidden_completion_and_background_approval_reconcile_by_session(
             approval_session.id,
             call=_risk_row(),
         )
-        assert await _wait_for_round(controller, approval_session.id)
+        assert await _wait_for_round(
+            controller, approval_session.id, seconds=_STEP_SECONDS
+        )
         approval_round_id = _armed_round_ids(controller, approval_session.id)[0]
         # The marker is read off the UI loop, then published.
         await _settle(lambda: app.console_needs_attention, _STEP_SECONDS)
@@ -1194,7 +1345,7 @@ async def test_hidden_completion_and_background_approval_reconcile_by_session(
         assert app.console_needs_attention is True
 
         gateway.release_second.set()
-        await asyncio.wait_for(gateway.second_chunk.wait(), timeout=_STEP_SECONDS)
+        await _reach(gateway.second_chunk, turn_task)
         gateway.release_terminal.set()
         result = await asyncio.wait_for(turn_task, timeout=_STEP_SECONDS)
         assert result.accepted
@@ -1230,12 +1381,20 @@ async def test_hidden_completion_and_background_approval_reconcile_by_session(
 
         controller.switch_session(approval_session.id)
         await reopened._sync_native_console_chat_ui()
-        await pilot.pause()
-        # The previous chat's transcript stays mounted, but hidden.
-        shown = [t for t in reopened.query(ConsoleTranscript) if t.display]
-        assert len(shown) == 1
-        assert final_content not in _rendered_text(
-            SimpleNamespace(query=lambda _kind: shown)
+
+        def shown_text() -> str:
+            # The previous chat's transcript stays mounted, but hidden.
+            shown = [t for t in reopened.query(ConsoleTranscript) if t.display]
+            assert len(shown) == 1
+            return _rendered_text(SimpleNamespace(query=lambda _kind: shown))
+
+        # That sync leaves the work to a paint already running, if any.
+        await _settle(lambda: final_content not in shown_text(), _STEP_SECONDS)
+        assert final_content not in shown_text()
+        # A worker draws the card.
+        await _settle(
+            lambda: any(c.display for c in reopened.query("#chat-approval-card")),
+            _STEP_SECONDS,
         )
         assert any(card.display for card in reopened.query("#chat-approval-card"))
 
@@ -1248,6 +1407,7 @@ async def test_hidden_completion_and_background_approval_reconcile_by_session(
         approval_round_id = None
         assert not controller.has_pending_approval_round(approval_session.id)
         assert runtime.recompute_console_attention(force_projection=True) is False
+        await _settle(lambda: not app.console_needs_attention, _STEP_SECONDS)
         assert app.console_needs_attention is False
 
     if approval_thread is not None and approval_thread.is_alive():
