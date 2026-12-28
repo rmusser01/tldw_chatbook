@@ -2,7 +2,9 @@
 
 import pytest
 from textual.screen import ModalScreen
+from textual.widgets import Button, Static
 
+from Tests.Agents.test_hook_permissions import _approve
 from Tests.Agents.test_hook_permissions import hook_file as _hook_file
 from Tests.UI.test_console_hook_review_send_freeze import (
     DRAFT,
@@ -89,6 +91,57 @@ async def test_waiting_send_review_is_resident_after_modal_unmount(hook_file):
                     # Old behavior must still tear down after the meaningful RED.
                     if isinstance(host.screen, ConsoleHooksReviewModal):
                         await host.screen.request_safe_cancel(source="test_cleanup")
+                    await _release(host, modal, requester)
+    finally:
+        if runtime is not None:
+            await runtime.dispose()
+
+
+async def test_an_emptied_config_file_is_named_until_it_is_restored(hook_file):
+    """TASK-52013: a Send is refused while the config of an approved hook is empty.
+
+    "Retry refresh" sends the kept message once the file is back, without asking
+    for a new approval.
+
+    Args:
+        hook_file: The private profile's config with one hook defined.
+    """
+    app = _build_test_app()
+    _configure_native_ready_console(app)
+    host = NavigatedConsoleHarness(app)
+    runtime = None
+    try:
+        with _task_factory("eager"):
+            async with host.run_test(size=(120, 40)) as pilot:
+                assert await _until(
+                    lambda: isinstance(host.screen, ChatScreen)
+                    and host.screen.is_mounted,
+                    10,
+                ), "the navigation worker never mounted the Console"
+                console = host.screen
+                await pilot.pause()
+                calls = _record_dispatch(console)
+                runtime = console._console_runtime()
+                assert _approve(runtime.ensure_hook_permissions()).ready
+                saved = hook_file.read_bytes()
+                hook_file.write_bytes(b"")
+                console, composer, modal, requester = await _open_review_from(
+                    "send-button", host, pilot
+                )
+                try:
+                    notice = modal.query_one("#console-hooks-notice", Static)
+                    assert (
+                        f"The saved {hook_file.name} is missing or holds no settings"
+                        in str(notice.content)
+                    )
+                    assert calls == [] and composer.draft_text() == DRAFT
+
+                    hook_file.write_bytes(saved)
+                    modal.query_one("#console-hooks-retry", Button).press()
+                    assert await _until(
+                        lambda: calls == [DRAFT], 10
+                    ), "the restored file did not let the kept message go"
+                finally:
                     await _release(host, modal, requester)
     finally:
         if runtime is not None:

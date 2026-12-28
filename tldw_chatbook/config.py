@@ -5694,7 +5694,7 @@ class HookConfigSnapshot:
     section_present: bool
     section: object = field(repr=False)
     section_stamp: str
-    profile_data_dir: Path | None = field(default=None, repr=False)
+    profile_data_dir: Path | None = field(default=None, repr=False)  # None: no settings
 
 
 def _hooks_config_snapshot(
@@ -5711,7 +5711,7 @@ def _hooks_config_snapshot(
         present,
         section,
         hashlib.sha256(encoded).hexdigest(),
-        profile_paths.user_data_dir(raw),
+        profile_paths.user_data_dir(raw) if raw else None,
     )
 
 
