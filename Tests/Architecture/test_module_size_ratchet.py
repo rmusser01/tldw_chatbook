@@ -2552,7 +2552,9 @@ _BUDGETS: dict[str, int] = {
     # 2026-12-26, PR #4418 review fixes (owner rule 2026-10-04): +35, exact. A
     # fence closes only after its JSON, so ``` inside a string argument neither
     # ends a call nor hides a cut-off one, and the cut scans forward (4,400).
-    "tldw_chatbook/Agents/agent_runtime.py": 4400,
+    # 2026-12-28, rebased onto dev 51c7766b23: dev's own 3 lines filled the
+    # headroom it had (4,207 -> 4,210 measured), so the stack's file is 4,403, exact.
+    "tldw_chatbook/Agents/agent_runtime.py": 4403,
     # 2026-11-20, TASK-42014 (owner rule: raise by the change's own lines):
     # 6108 -> 6110 (+2) -- the credential buttons carry the class their
     # press handler selects, so a press a recompose forwards still runs it.
