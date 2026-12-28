@@ -31,7 +31,9 @@ async def mounted_lab():
             try:
                 yield host, screen, pilot
             finally:
-                await screen.drain_edits()
+                # drain_edits would fail, and hide the test's own failure, if a
+                # change is still held.
+                await screen._settle_edits()
                 await settle_lab(host, screen, pilot)
                 await host.pop_screen()
     finally:

@@ -48,12 +48,14 @@ async def test_manually_mounted_lab_owns_deferred_initial_screen(lab_app):
 async def wait_for_dialog(app, pilot):
     from tldw_chatbook.UI.Chunking_Lab_Modules.dialogs import LabDialog
 
-    for _ in range(100):
-        if isinstance(app.screen, LabDialog):
-            await pilot.pause()
-            return app.screen
-        await asyncio.sleep(0.01)
-    raise AssertionError("Expected recovery inspection dialog")
+    await until(
+        # The dialog is the current screen before its buttons exist.
+        lambda: isinstance(app.screen, LabDialog) and app.screen.query("Button"),
+        "Expected a Lab dialog",
+        10,
+    )
+    await pilot.pause()
+    return app.screen
 
 
 @pytest.mark.asyncio
@@ -505,14 +507,7 @@ async def test_typing_during_delayed_edit_and_completion_preserves_inputs(lab_ap
             # A notifier render may finish while the first edit is still off-loop.
             await screen._refresh_session()
             assert screen.query_one("#lab-max-size").value == "3"
-            overlap = screen.query_one("#lab-overlap")
-            overlap.value = "1"
-            # drain_edits() below only waits for edits the screen already has.
-            handled = screen._editor_input_revisions
-            await until(
-                lambda: handled.get(overlap.id) == overlap.revision,
-                "the overlap edit never reached the Lab",
-            )
+            screen.query_one("#lab-overlap").value = "1"
             await screen.coordinator._accept(
                 await asyncio.to_thread(outcome, requests[0])
             )
@@ -664,6 +659,7 @@ async def main():
     app = _build_test_app()
     # TASK-47511: after the build, as in lab_app.
     config.get_user_data_dir = lambda: Path(os.environ["LAB_CRASH_PROFILE"])
+    app._initial_screen_pushed = True  # As in lab_app: no Console underneath.
     async with app.run_test(size=(80,24)) as pilot:
         screen = ChunkingLabScreen(app)
         await app.push_screen(screen)
@@ -695,7 +691,8 @@ asyncio.run(main())
         stderr=subprocess.DEVNULL,
     )
     try:
-        for _ in range(600):
+        # At a load of 75 the child's imports alone take 20 s.
+        for _ in range(2400):
             if marker.exists() or process.poll() is not None:
                 break
             await asyncio.sleep(0.05)

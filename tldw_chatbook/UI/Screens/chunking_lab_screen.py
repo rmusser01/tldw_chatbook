@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import stat
+import time
 from collections import deque
 from functools import partial
 from typing import ClassVar
@@ -14,7 +15,7 @@ from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
-from textual.widgets import Button, Input, Select, Static, TextArea
+from textual.widgets import Button, Input, OptionList, Select, Static, TextArea
 
 from tldw_chatbook.Chunking import lab_state
 from tldw_chatbook.Chunking.lab_models import RunResult
@@ -208,6 +209,25 @@ def _inspection_runs(session, candidate_id: str) -> tuple[str | None, str | None
     return current, previous
 
 
+# 10 ms turns to wait for a change still on its way here: about 3 s, where a change
+# normally needs a few milliseconds. Turns, so a stalled loop cannot use them up.
+EDIT_WAIT_TURNS = 300
+# After this many turns, about 0.3 s, the message line says that the Lab waits.
+EDIT_NOTICE_TURNS = 30
+EDIT_NOTICE = "Waiting for your last change to reach the draft…"
+# A leave this soon after a refused one was asked for before the user could read why,
+# for example by a second Escape that had to queue. It is refused too.
+REFUSAL_READ_SECONDS = 1
+# Labels that a field's id does not give away; "lab-name" is simply "Name".
+FIELD_LABELS = {
+    "lab-sample-text": "Sample",
+    "lab-max-size": "Maximum size",
+    "lab-min-size": "Minimum chunk size",
+    "lab-preserve": "Preserve sentences",
+    "lab-json": "Full JSON",
+}
+
+
 class ChunkingLabScreen(BaseAppScreen):
     """Compose native sample, authoring and captured-result regions."""
 
@@ -255,6 +275,11 @@ class ChunkingLabScreen(BaseAppScreen):
         self._sample_load_generation = 0
         self._sample_input_revision = 0
         self._editor_input_revisions = {}
+        self._late_changes = {}
+        self._late_told = float("-inf")
+        self._late_refusal = ""
+        self._before_notice = ""
+        self._locked_focus = None
         self._rendered_session = None
         self._results_cache = {}
         self._result_epoch = None
@@ -443,7 +468,7 @@ class ChunkingLabScreen(BaseAppScreen):
 
     def queue_edit(self, operation, *args, applicable=None, **kwargs) -> None:
         """Queue a delta, never a stale whole-session computation."""
-        if self._initializing or self._leaving or self.coordinator is None:
+        if self._initializing or self.coordinator is None:
             return
         self._observe_result_revisions()
         self._input_generation += 1
@@ -478,8 +503,76 @@ class ChunkingLabScreen(BaseAppScreen):
             if not self._edits:
                 return
 
-    async def drain_edits(self) -> None:
-        """Drain deltas before taking any Run/Save/export/navigation snapshot."""
+    def _unhandled_changes(self) -> dict[str, int]:
+        """The newest change of each field that this screen has not handled yet.
+
+        A change crosses several message queues on its way here. Until it arrives
+        the draft lacks it, so renders leave the fields alone and drains wait.
+        """
+        handled = {
+            "lab-sample-text": self._sample_input_revision,
+            **self._editor_input_revisions,
+        }
+        return {
+            field.id: field.revision
+            for field in self.query("RevisionInput, RevisionSelect, RevisionTextArea")
+            if field.revision != handled.get(field.id, 0)
+        }
+
+    def _late_labels(self) -> str:
+        """The fields of the unhandled changes, as the user knows them."""
+        return ", ".join(
+            FIELD_LABELS.get(key, key.removeprefix("lab-").capitalize())
+            for key in self._unhandled_changes()
+        )
+
+    def _refuse(self, consequence: str) -> str:
+        """The reason to show for a wait that ran out; it goes once untrue."""
+        self._late_refusal = (
+            f"Your last change ({self._late_labels()}) has not reached the draft yet, "
+            f"so {consequence}"
+        )
+        return self._late_refusal
+
+    def _late_changes_arrived(self) -> None:
+        """The draft has every change now: take back what said otherwise."""
+        shown = str(self.query_one("#lab-message", Static).content)
+        if shown == EDIT_NOTICE:
+            shown = self._before_notice
+            self._message(shown)
+        if shown and shown == self._late_refusal:
+            self._message("Your last change has reached the draft now.")
+        self._late_refusal = ""
+        self._late_changes, self._late_told = {}, float("-inf")
+
+    async def drain_edits(self, told: dict[str, int] | None = None) -> None:
+        """Apply all edits made so far, before any Run/Save/export/leave snapshot.
+
+        Args:
+            told: Late changes the user was told about and now leaves without.
+
+        Raises:
+            TimeoutError: If another change is still on its way when the wait runs out.
+        """
+        for turn in range(EDIT_WAIT_TURNS):
+            # Sleep first: a field may not have handled its last key itself yet.
+            await asyncio.sleep(0.01)
+            if self._unhandled_changes().items() <= (told or {}).items():
+                return await self._settle_edits()
+            if turn == EDIT_NOTICE_TURNS:
+                # None if the Lab was closed during the wait.
+                for line in self.query("#lab-message").results(Static):
+                    if str(line.content) != EDIT_NOTICE:
+                        self._before_notice = str(line.content)
+                    line.update(EDIT_NOTICE)
+        raise TimeoutError(
+            self._refuse(
+                "nothing was done. Try again. If this repeats, edit that field once more."
+            )
+        )
+
+    async def _settle_edits(self) -> None:
+        """Apply the edits this screen already has, without waiting for others."""
         while self._edits or (
             self._edit_task is not None and not self._edit_task.done()
         ):
@@ -607,15 +700,9 @@ class ChunkingLabScreen(BaseAppScreen):
         }
         # Never replace visible newer keystrokes with a delayed preparation.
         editing = self._edit_task is not None and not self._edit_task.done()
-        sample_editor = self.query_one("#lab-sample-text", RevisionTextArea)
-        fields = self.query_one(EditorRegion).query("Input, Select, TextArea")
         if (
             inputs == self._input_generation
-            and sample_editor.revision == self._sample_input_revision
-            and all(
-                field.revision == self._editor_input_revisions.get(field.id, 0)
-                for field in fields
-            )
+            and not self._unhandled_changes()
             and not self._edits
             and (edit_complete or not editing)
         ):
@@ -628,14 +715,23 @@ class ChunkingLabScreen(BaseAppScreen):
             with self.query_one(SampleRegion).prevent(TextArea.Changed):
                 if editor.text != sample:
                     editor.load_text(sample)
-                    self._sample_input_revision = sample_editor.revision
             self.query_one(EditorRegion).present(draft, validation, document)
-        self.query_one(SampleRegion).disabled = (
-            self.coordinator.guarded or self._leaving
-        )
-        self.query_one(EditorRegion).disabled = (
-            self.coordinator.guarded or self._leaving
-        )
+            self._late_changes_arrived()
+        locked = self.coordinator.guarded or self._leaving
+        # Locking a region takes the focus from its field: give it back on unlock.
+        if locked and self.focused is not None:
+            self._locked_focus = self.focused
+        self.query_one(SampleRegion).disabled = locked
+        self.query_one(EditorRegion).disabled = locked
+        if not locked and self._locked_focus is not None:
+            # Not to a field that was hidden meanwhile: keys would change it unseen.
+            if self.focused is None and self._locked_focus in self.focus_chain:
+                # As from_app_focus: a plain focus() would select the whole text,
+                # and the next key would replace it.
+                self.set_focus(
+                    self._locked_focus, scroll_visible=False, from_app_focus=True
+                )
+            self._locked_focus = None
         results = self.query_one(ResultsRegion)
         for side in ("A", "B"):
             available, previous = controls.get(side, (False, False))
@@ -719,7 +815,11 @@ class ChunkingLabScreen(BaseAppScreen):
         if (
             action.startswith("lab_")
             and action != "lab_back"
-            and isinstance(self.focused, (Input, TextArea, Select))
+            and (
+                isinstance(self.focused, (Input, TextArea, Select))
+                # A locked field has lost the focus, but the user may be typing on.
+                or isinstance(self._locked_focus, (Input, TextArea, Select, OptionList))
+            )
         ):
             return False
         return super().check_action(action, parameters)
@@ -876,8 +976,10 @@ class ChunkingLabScreen(BaseAppScreen):
         if self.coordinator is None:
             raise ValueError("Load local recovery before running")
         ids = tuple(self.coordinator.session.candidates) if both else (self._b_id(),)
-        await self.coordinator.run(ids)
-        await self._refresh_session()
+        try:
+            await self.coordinator.run(ids)
+        finally:  # A render may have locked the fields before the Run was refused.
+            await self._refresh_session()
 
     async def _pin(self) -> None:
         await self.drain_edits()
@@ -899,9 +1001,17 @@ class ChunkingLabScreen(BaseAppScreen):
         self.queue_edit(
             lambda session: lab_state.pin_baseline(session, replace=replace)
         )
-        await self.drain_edits()
+        await self._settle_edits()
 
     async def _dialog(self, dialog: LabDialog) -> dict | None:
+        opened = self.app.screen
+        if isinstance(opened, LabDialog):
+            # Another button, or the same one again, was pressed while the Lab waited.
+            if opened.title_text != dialog.title_text:
+                self._message(
+                    f"Another dialog was open, so this one was not: {dialog.title_text}"
+                )
+            return None
         future = asyncio.get_running_loop().create_future()
         await self.app.push_screen(
             dialog,
@@ -989,6 +1099,7 @@ class ChunkingLabScreen(BaseAppScreen):
                     accept="Keep editing",
                 )
             )
+            self._message(str(exc))  # Another dialog may have kept that one away.
 
     async def save_candidate(
         self,
@@ -1035,7 +1146,7 @@ class ChunkingLabScreen(BaseAppScreen):
                     captured_generation=generation,
                 )
             )
-            await self.drain_edits()
+            await self._settle_edits()
         self.post_message(ChunkingTemplatesChanged(record["id"], record["version"]))
         self._message(
             f"Saved local template: {record['name']}. Available in Library ingest."
@@ -1085,7 +1196,7 @@ class ChunkingLabScreen(BaseAppScreen):
                 "end": end,
             }
         self.queue_edit(lambda session: lab_state.replace_sample(session, text, source))
-        await self.drain_edits()
+        await self._settle_edits()
 
     @on(Select.Changed, "#lab-menu")
     def menu_changed(self, event: Select.Changed) -> None:
@@ -1099,7 +1210,8 @@ class ChunkingLabScreen(BaseAppScreen):
 
     async def _menu_action(self, action: str) -> None:
         from tldw_chatbook.Backup_Recovery.participants import run_finite_local_worker
-        await self.drain_edits()
+        if action != "export-recovery":  # file_operation waits, but goes on.
+            await self.drain_edits()
         if self.coordinator is None and action != "restore":
             raise ValueError("Retry loading local recovery before authoring")
         if action == "undo-restore":
@@ -1145,7 +1257,7 @@ class ChunkingLabScreen(BaseAppScreen):
                         },
                     )
                 )
-                await self.drain_edits()
+                await self._settle_edits()
                 self._active_region = "configure"
         else:
             fields = {"path": ("Absolute file path", "")}
@@ -1183,7 +1295,13 @@ class ChunkingLabScreen(BaseAppScreen):
             revision = editor.revision
             owner = self.coordinator
             epoch = owner.session.epoch
-        await self.drain_edits()
+        try:
+            await self.drain_edits()
+        except TimeoutError:
+            # Exporting recovery is the way out when saving fails as well.
+            if action != "export-recovery":
+                raise
+            await self._settle_edits()
         selected = choice["path"]
         if action == "restore":
             payload, summary = await asyncio.to_thread(_inspect_recovery, selected)
@@ -1244,8 +1362,9 @@ class ChunkingLabScreen(BaseAppScreen):
                 lambda session: lab_state.replace_sample(session, text, source),
                 applicable=applicable,
             )
-            await self.drain_edits()
+            await self._settle_edits()
         elif action in {"export-recovery", "export-template"}:
+            late = self._late_labels()
             if action == "export-recovery":
                 payload = await asyncio.to_thread(
                     export_recovery, self.coordinator.session
@@ -1257,7 +1376,11 @@ class ChunkingLabScreen(BaseAppScreen):
             await asyncio.to_thread(
                 _write_selected_file, selected, payload, bool(choice.get("overwrite"))
             )
-            self._message("Exported to the selected file.")
+            self._message(
+                f"Exported to the selected file, without your last change ({late})."
+                if late
+                else "Exported to the selected file."
+            )
         else:
 
             def read():
@@ -1310,7 +1433,7 @@ class ChunkingLabScreen(BaseAppScreen):
                         expected_record=None,
                     )
                 )
-                await self.drain_edits()
+                await self._settle_edits()
                 self._active_region = "configure"
             else:
                 raise ValueError("Unknown file operation")
@@ -1372,13 +1495,13 @@ class ChunkingLabScreen(BaseAppScreen):
             if self.coordinator is None:
                 await self._load()
             else:
-                await self.drain_edits()
+                await self._settle_edits()
                 await self.coordinator.cancel()
                 await self._refresh_session()
         elif identity in {"lab-run", "lab-both"}:
             await self.run_candidates(identity == "lab-both")
         elif identity == "lab-cancel":
-            await self.drain_edits()
+            await self._settle_edits()
             await self.coordinator.cancel()
         elif identity == "lab-pin":
             await self._pin()
@@ -1406,22 +1529,44 @@ class ChunkingLabScreen(BaseAppScreen):
         self.run_worker(self._safe(self.run_candidates(True)), exit_on_error=False)
 
     async def confirm_navigation(self) -> bool:
-        """Cancel and commit before route teardown; failures retain visible recovery."""
+        """Cancel and commit before route teardown; failures retain visible recovery.
+
+        A change that does not reach the draft in time refuses the leave and tells the
+        user. A leave after ``REFUSAL_READ_SECONDS`` goes without it, so a stuck change
+        cannot keep them here.
+        """
+        if time.monotonic() - self._late_told < REFUSAL_READ_SECONDS:
+            return False
         self._leaving = True
         self._refresh_action_support()
         try:
-            await self.drain_edits()
+            try:
+                await self.drain_edits(self._late_changes)
+            except TimeoutError:
+                self._late_changes = self._unhandled_changes()
+                self._late_told = time.monotonic()
+                return self._stay(
+                    self._refuse(
+                        "the Lab stays open. Edit that field once more to keep it, or "
+                        "leave again to go without it."
+                    )
+                )
             if self.coordinator is not None:
                 await self.coordinator.cancel()
             return True
         except Exception:  # noqa: BLE001 - any failed checkpoint must veto navigation.
-            self._message(
+            return self._stay(
                 "Could not save local recovery. Stay here to Retry or Export recovery before leaving."
             )
-            return False
         finally:
             self._leaving = False
             self._refresh_action_support()
+
+    def _stay(self, reason: str) -> bool:
+        """Refuse to leave: say why, and unlock fields a render locked meanwhile."""
+        self._message(reason)
+        self._coordinator_changed(None)
+        return False
 
     async def confirm_quit(self) -> bool:
         return await self.confirm_navigation()
@@ -1432,6 +1577,6 @@ class ChunkingLabScreen(BaseAppScreen):
     async def on_unmount(self) -> None:
         if self._unsubscribe is not None:
             self._unsubscribe()
-        await self.drain_edits()
+        await self._settle_edits()
         if self.coordinator is not None and self.coordinator.busy:
             await self.coordinator.cancel()
