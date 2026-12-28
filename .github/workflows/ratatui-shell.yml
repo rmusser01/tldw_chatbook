@@ -52,6 +52,11 @@ jobs:
         working-directory: shell-rs
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            shell-rs
+            Tests/fixtures/protocol
+          sparse-checkout-cone-mode: true
 
       - name: Install pinned Rust toolchain from shell-rs/rust-toolchain.toml
         run: rustup show active-toolchain
