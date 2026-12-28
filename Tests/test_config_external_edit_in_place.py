@@ -225,6 +225,7 @@ assert config.get_config_load_failure() is None, 'failure_kept: ' + report
 """ + _DONE
 
 _BROKEN_SAVE_WHILE_RUNNING = _PROFILE + r"""
+import sqlite3
 errors, refusals = [], []
 from loguru import logger as _logger
 _logger.add(
@@ -315,7 +316,20 @@ broken = {
     'models': attempt(config.get_model_cache_dir),
     'workflows': attempt(config.get_workflows_db_path),
     'settings': attempt(settings),
+    # TASK-51637: Console's store check parsed the broken file, so Console failed.
+    'console_stores': attempt(config.preflight_selected_console_stores),
 }
+# It still refuses an incompatible store, and looks at the running profile's.
+store = config.get_workspaces_db_path()
+preview = sqlite3.connect(store)
+preview.executescript(
+    'CREATE TABLE schema_version(version INTEGER);'
+    'INSERT INTO schema_version VALUES (9);'
+    'CREATE TABLE mobile_consolidation_batches(id INTEGER);'
+)
+preview.close()
+os.chmod(store, 0o600)
+refused = attempt(config.preflight_selected_console_stores)
 time.sleep(WINDOW)
 next_window = [cli(), attempt(config.get_user_data_dir)]
 kept = config._CONFIG_CACHE is installed
@@ -349,9 +363,11 @@ print(report)
 assert seen == 'fixture', 'last_good_not_served: ' + report
 assert broken == {
     'user_dir': user_dir, 'models': models, 'workflows': workflows, 'settings': 'fixture',
+    'console_stores': None,
 }, (
     'running_config_lost: ' + report
 )
+assert str(refused).startswith('raised IncompatiblePreviewError'), f'store_not_refused: {refused}'
 assert next_window == ['fixture', user_dir] and (kept or missing), 'cache_not_kept: ' + report
 assert strays == [], 'profile_folder_moved: ' + report
 if missing:

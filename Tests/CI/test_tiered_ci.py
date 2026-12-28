@@ -41,12 +41,16 @@ def _no_job_summary(monkeypatch):
 
 def test_explicit_sources_select_their_tests_and_unconditional_smoke():
     for source, tests in policy.SUBSYSTEM_TESTS.items():
-        assert (ROOT / source).is_dir(), source
+        # TASK-51637: a key may be one module; its UI-gate importers run too.
+        module = (ROOT / source).is_file()
+        assert module or (source.endswith("/") and (ROOT / source).is_dir()), source
+        path = source if module else source + "ordinary.py"
         plan = policy.select_changes(
-            [("M", source + "ordinary.py"), ("A", "backlog/tasks/task-1.md")], ROOT
+            [("M", path), ("A", "backlog/tasks/task-1.md")], ROOT
         )
         assert not plan["full"]
-        assert set(plan["targets"]) == set(policy.BASE_TESTS + tests)
+        assert set(policy.BASE_TESTS + tests) <= set(plan["targets"]), source
+        assert module or set(plan["targets"]) == set(policy.BASE_TESTS + tests)
 
 
 @pytest.mark.parametrize(

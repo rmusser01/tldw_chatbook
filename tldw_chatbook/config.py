@@ -9303,10 +9303,10 @@ def preflight_selected_console_stores(
     chat_path: str | Path | None = None,
     workspace_path: str | Path | None = None,
 ) -> None:
-    """Check one authoritative selection, retaining explicit native owner paths."""
-    snapshot = get_atomic_config_snapshot()
+    """Check the stores the running settings select, retaining explicit owner paths."""
+    values = load_cli_config_and_ensure_existence()  # TASK-51637: the file may be saved broken
     profile_paths.preflight_selected_console_stores(
-        snapshot.values, chat_path=chat_path, workspace_path=workspace_path
+        values, chat_path=chat_path, workspace_path=workspace_path
     )
 
 
