@@ -329,7 +329,7 @@ class AudioService:
         except Exception as e:
             # Its text can hold private paths, and callers log this error again.
             kind = type(e).__name__
-            hint = "; FFmpeg is not installed" if kind == "FileNotFoundError" else ""
+            hint = "; FFmpeg may be missing" if kind == "FileNotFoundError" else ""
             logger.error("Pydub conversion failed ({}){}", kind, hint)
             raise RuntimeError(f"Audio conversion failed ({kind})") from None
 

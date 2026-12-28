@@ -103,5 +103,5 @@ async def test_failed_conversion_logs_the_error_type_without_its_text(
     error = await _refused("flac")
     log = "".join(logged)
     assert error_type.__name__ in log
-    assert ("FFmpeg is not installed" in log) is (error_type is FileNotFoundError)
+    assert ("FFmpeg may be missing" in log) is (error_type is FileNotFoundError)
     assert private_path not in log + str(error)

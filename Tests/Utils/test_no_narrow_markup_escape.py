@@ -43,8 +43,6 @@ MARKUP_OFF_SINKS: dict[str, str] = {
         "the canvas title renders in Static(markup=False)",
     "UI/Screens/study_screen.py":
         "the scope summary is carried in a chat handoff payload",
-    "UI/Settings_Modules/reading_sync.py":
-        "the server renders in ConfirmationDialog's Label(markup=False)",
 }
 
 

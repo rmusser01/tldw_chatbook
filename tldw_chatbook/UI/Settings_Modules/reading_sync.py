@@ -6,8 +6,6 @@ import asyncio
 from contextlib import contextmanager, ExitStack
 import json
 
-from rich.markup import escape
-
 from ...Widgets.confirmation_dialog import ConfirmationDialog
 
 
@@ -351,7 +349,7 @@ async def open_reading_dialog(screen, purpose="bookmarks", *, retry_only=False):
         "bookmarks": "Reading List bookmarks",
     }[purpose]
     label = f"Enable {what}" if enable else f"Sync {what}"
-    home = escape(action.server)
+    home = action.server
     if files or (studio and getattr(action, "base", None) is not None):
         message = (
             f"Include saved audio overviews, video, presentations and images in Studio sync with {home}? "

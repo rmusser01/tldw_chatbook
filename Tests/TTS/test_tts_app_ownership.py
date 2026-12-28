@@ -135,12 +135,6 @@ def _isolate_constructor_paths(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(
-        app_module,
-        "get_tts_profiles_db_path",
-        lambda: tmp_path / "tts_profiles.sqlite",
-        raising=False,
-    )
-    monkeypatch.setattr(
         "tldw_chatbook.app_service_wiring.get_library_collections_db_path",
         lambda: tmp_path / "library_collections.sqlite",
     )
