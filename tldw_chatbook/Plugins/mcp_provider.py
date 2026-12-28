@@ -483,14 +483,15 @@ class MCPProviderGroup:
         *,
         unanswered: bool = False,
     ) -> None:
-        """Hand one reviewed one-way-door answer to the provider that will run it.
+        """Hand one reviewed one-way-door answer to the tool's own provider.
 
-        ``tool_name`` is the server's own name, which ``owners`` (keyed by LLM
-        name) cannot route, so every member gets the stamp. Only the call with
-        this run, call id and arguments can use it, and only once.
+        ``tool_name`` is the composed LLM name. No other member may hold the
+        stamp: it does not name a server, so a same-named tool elsewhere could
+        run on it.
         """
-        for provider in self.providers:
-            provider.stamp_one_way_door_call(
+        owner = self.owners.get(tool_name)
+        if owner is not None:
+            owner.stamp_one_way_door_call(
                 run_id, call_id, tool_name, args, verdict, unanswered=unanswered
             )
 

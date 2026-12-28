@@ -564,8 +564,13 @@ def stamp_one_way_door_rows(
     stamp_fn: Callable[..., None] | None,
     *,
     unanswered_for: Callable[[Any], bool] | None = None,
+    by_llm_name: bool = False,
 ) -> None:
-    """Record per-``call_id`` single-use stamps for each one-way-door row."""
+    """Record per-``call_id`` single-use stamps for each one-way-door row.
+
+    MCP callers pass ``by_llm_name=True``: two servers may share a raw tool
+    name, and only the composed name says whose call was answered.
+    """
     if not callable(stamp_fn):
         return
     for row in owd_rows:
@@ -577,7 +582,9 @@ def stamp_one_way_door_rows(
             row_args = getattr(row, "arguments", None)
         call_id = str(getattr(row, "call_id", "") or "")
         tool_name = str(
-            getattr(row, "tool_name", "") or getattr(row, "llm_name", "") or ""
+            (not by_llm_name and getattr(row, "tool_name", ""))
+            or getattr(row, "llm_name", "")
+            or ""
         )
         unanswered = bool(unanswered_for(row)) if callable(unanswered_for) else False
         stamp_fn(run_id, call_id, tool_name, row_args, decision, unanswered=unanswered)
@@ -675,6 +682,7 @@ def stamp_mcp_review_batch(
             _decision_for,
             getattr(provider, "stamp_one_way_door_call", None),
             unanswered_for=_unanswered_for,
+            by_llm_name=True,
         )
 
 

@@ -1925,18 +1925,39 @@ def test_plugin_one_way_door_call_ignores_a_stored_allow(owd_mcp_case) -> None:
     assert not case.service.set_tool_state_calls
 
 
+def _review_mcp_calls(hook: str, group, request, calls: list[ToolCall]) -> None:
+    """Run the MCP-only review hook or the combined one the Console uses."""
+    from tldw_chatbook.Chat.console_chat_controller import (
+        build_mcp_review_hook,
+        build_tool_review_hook,
+    )
+
+    if hook == "mcp":
+        review = build_mcp_review_hook(group, request)
+    else:
+        review = build_tool_review_hook(
+            SimpleNamespace(begin_turn=lambda _run: None, stamp=lambda *_a, **_k: None),
+            SimpleNamespace(tool_for=lambda _name: None),
+            group,
+            request,
+        )
+    review(calls, RUN_ID)
+
+
+@pytest.mark.parametrize("hook", ["mcp", "tools"])
 @pytest.mark.parametrize("plugin", [False, True], ids=["stock", "plugin"])
-def test_grouped_one_way_door_call_is_approved_once(owd_mcp_case, plugin) -> None:
+def test_grouped_one_way_door_call_is_approved_once(owd_mcp_case, plugin, hook) -> None:
     """An answer on the batch card reaches the provider behind the group."""
-    from tldw_chatbook.Chat.console_chat_controller import build_mcp_review_hook
     from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
 
     case = owd_mcp_case(plugin=plugin, answer="deny")
     group = MCPProviderGroup([case.provider])
-    review = build_mcp_review_hook(
-        group, lambda rows: {row.call_id: "approve_once" for row in rows}
+    _review_mcp_calls(
+        hook,
+        group,
+        lambda rows: {row.call_id: "approve_once" for row in rows},
+        [ToolCall(case.name, {"repo": "x"}, "c1")],
     )
-    review([ToolCall(case.name, {"repo": "x"}, "c1")], RUN_ID)
 
     with use_run_id(RUN_ID), use_tool_call_id("c1"):
         first = group.invoke(case.name, {"repo": "x"})
@@ -1947,6 +1968,36 @@ def test_grouped_one_way_door_call_is_approved_once(owd_mcp_case, plugin) -> Non
     assert not again.ok
     assert case.prompts == [case.name]
     assert len(case.service.execute_calls) == 1
+
+
+@pytest.mark.parametrize("hook", ["mcp", "tools"])
+@pytest.mark.parametrize("approved", ["stock", "plugin"])
+def test_one_servers_approval_never_runs_another_servers_call(
+    owd_mcp_case, approved, hook
+) -> None:
+    """Same raw tool name, arguments and (model-repeated) call id, two servers."""
+    from tldw_chatbook.Plugins.mcp_provider import MCPProviderGroup
+
+    stock = owd_mcp_case(plugin=False, answer="deny")
+    plugin = owd_mcp_case(plugin=True, answer="deny")
+    group = MCPProviderGroup([stock.provider, plugin.provider])
+    asked, other = (stock, plugin) if approved == "stock" else (plugin, stock)
+    _review_mcp_calls(
+        hook,
+        group,
+        lambda rows: {row.call_id: "approve_once" for row in rows},
+        [ToolCall(asked.name, {"repo": "x"}, "c1")],
+    )
+
+    with use_run_id(RUN_ID), use_tool_call_id("c1"):
+        unapproved = group.invoke(other.name, {"repo": "x"})
+        reviewed = group.invoke(asked.name, {"repo": "x"})
+
+    assert not unapproved.ok
+    assert other.prompts == [other.name]
+    assert not other.service.execute_calls
+    assert reviewed.ok, reviewed
+    assert asked.prompts == []
 
 
 def test_refused_plugin_call_uses_up_its_one_way_door_stamp(owd_mcp_case) -> None:
