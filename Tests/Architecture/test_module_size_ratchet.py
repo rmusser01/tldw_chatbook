@@ -763,7 +763,9 @@ _BUDGETS: dict[str, int] = {
     # console_native_commit: 22,401, exact.
     # 2026-12-28, TASK-47843 (owner rule: raise by the change's own lines): +2,
     # the settings-change hook that warms a chat's context window. 22,403, exact.
-    "tldw_chatbook/Chat/console_chat_store.py": 22403,
+    # 2026-12-28, stream A2 (TASK-47850..47855; same rule): +4, the live reply's
+    # thinking/writing phase and the settings commit's explicit fields. 22,407, exact.
+    "tldw_chatbook/Chat/console_chat_store.py": 22407,
     # TASK-33622.14: the aggregate Roleplay draft guard moved to
     # UI/Persona_Modules/roleplay_draft_guard.py (dev had grown to 16,533,
     # over this row; the move brings it to 16,397).
