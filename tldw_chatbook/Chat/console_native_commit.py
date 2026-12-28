@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import json
 import logging
 import threading
 import time
@@ -15,17 +16,19 @@ from typing import TYPE_CHECKING, Any
 from tldw_chatbook.Utils.persistent_diagnostics import persist_event, persist_failure
 
 if TYPE_CHECKING:
+    from tldw_chatbook.DB.ChaChaNotes_DB import TrajectoryRowWrite
+
     from .console_chat_controller import (
         ConsoleChatController,
         _OrdinaryNativeCommitOwner,
     )
+    from .console_chat_models import ConsoleChatMessage
     from .console_chat_store import (
         ConsoleChatStore,
         ConsoleDurableAcceptanceFingerprint,
         ConsoleDurableTurnCommit,
     )
     from .console_dispatch_checkpoint import ConsoleDurableTurnAcceptance
-    from tldw_chatbook.DB.ChaChaNotes_DB import TrajectoryRowWrite
 
 
 @dataclass(frozen=True, slots=True)
@@ -636,6 +639,101 @@ async def _build_trace_request_owned(
     return request
 
 
+def _store_trajectory_rows_for_message(
+    self, message: ConsoleChatMessage
+) -> list[TrajectoryRowWrite]:
+    """Build one persisted message's sidecar rows from memory, once.
+
+    Opens the message's turn, or joins the open one, and claims its stashed
+    tool and event rows: the caller must write what it is given.
+    """
+    from tldw_chatbook.DB.ChaChaNotes_DB import TrajectoryRowWrite
+
+    from .console_chat_models import ConsoleMessageRole
+
+    # LOAD-BEARING invariant (final review): this write is TERMINAL.
+    # The row snapshots ``self._trajectory_timing`` at write time and
+    # the ``_trajectory_written_ids`` guard below makes every later
+    # flush a no-op. ``completed_at``/``model``/``provider`` therefore
+    # land ONLY if usage/timing is attached (via
+    # ``record_trajectory_timing``) BEFORE the terminal persist mark.
+    # A future path that persists first will silently lose those
+    # facts -- there is no update, only a dropped write.
+    if message.id in self._trajectory_written_ids:
+        return []
+    if message.role not in (
+        ConsoleMessageRole.USER,
+        ConsoleMessageRole.ASSISTANT,
+    ):
+        return []
+    if message.persisted_message_id is None:
+        return []
+    session_id = self._message_session_index.get(message.id)
+    session = self._sessions.get(session_id) if session_id else None
+    conversation_id = session.persisted_conversation_id if session is not None else None
+    if conversation_id is None:
+        return []
+    turn_id = self._trajectory_turn_id(session_id, message)
+    timing = self._trajectory_timing.get(message.id, {})
+    event_kind = "user" if message.role is ConsoleMessageRole.USER else "assistant"
+    message_row = TrajectoryRowWrite(
+        message_id=message.persisted_message_id,
+        conversation_id=conversation_id,
+        turn_id=turn_id,
+        seq=None,
+        event_kind=event_kind,
+        # User records get a step-start only (spec: no token
+        # boundaries on the user's own action); assistant rows
+        # carry whatever the controller's capture armed --
+        # NULL timing when nothing was armed (never fabricated).
+        step_started_at=(
+            time.time() if event_kind == "user" else timing.get("step_started_at")
+        ),
+        first_token_at=timing.get("first_token_at"),
+        completed_at=timing.get("completed_at"),
+        model=timing.get("model"),
+        provider=timing.get("provider"),
+        payload_json=(
+            json.dumps(
+                {
+                    "trace_version": 2,
+                    "model_status": timing.get("model_status"),
+                }
+            )
+            if event_kind == "assistant" and timing.get("step_started_at") is not None
+            else None
+        ),
+    )
+    rows: list[TrajectoryRowWrite] = [message_row] if event_kind == "user" else []
+    pending = self._pending_trajectory_tool_rows.pop(message.id, None)
+    for entry in pending or ():
+        rows.extend(
+            self._trajectory_tool_rows(
+                message_id=message.persisted_message_id,
+                conversation_id=conversation_id,
+                turn_id=turn_id,
+                payload_json=entry["payload_json"],
+                captured_at=entry["captured_at"],
+            )
+        )
+    pending_events = self._pending_trajectory_event_rows.pop(message.id, None)
+    for entry in pending_events or ():
+        rows.append(
+            TrajectoryRowWrite(
+                message_id=message.persisted_message_id,
+                conversation_id=conversation_id,
+                turn_id=turn_id,
+                seq=None,
+                event_kind=entry["event_kind"],
+                step_started_at=entry["captured_at"],
+                payload_json=entry["payload_json"],
+            )
+        )
+    if event_kind == "assistant":
+        rows.append(message_row)
+    return rows
+
+
 def _claim_user_message_rows(
     store: ConsoleChatStore, commit: ConsoleDurableTurnCommit
 ) -> None:
@@ -659,8 +757,8 @@ def _user_message_rows(
 
     store._trajectory_written_ids.discard(commit.user_message_id)
     try:
-        rows = store.trajectory_rows_for_message(
-            store._message_or_raise(commit.user_message_id)
+        rows = _store_trajectory_rows_for_message(
+            store, store._message_or_raise(commit.user_message_id)
         )
         if rows:
             store._trajectory_written_ids.add(commit.user_message_id)
