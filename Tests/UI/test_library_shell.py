@@ -88,6 +88,7 @@ from tldw_chatbook.Library.library_rail_state import (
     LibraryRailPreferences,
 )
 from tldw_chatbook.Utils.library_rail_width import OrdinaryRailStyleContract
+from tldw_chatbook.Utils.text_selection_crash_guard import DetachedFocusGuard
 from tldw_chatbook.Library.library_rag_state import (
     LIBRARY_RAG_SCOPE_ALL_LOCAL_COPY,
     LibraryRagPanelState,
@@ -1164,8 +1165,12 @@ def _stub_library_search_history_cli_fallback(monkeypatch):
     )
 
 
-class LibraryHarness(ConsolidatedCSSApp):
-    """Mount a single LibraryScreen with the real app stylesheet."""
+class LibraryHarness(DetachedFocusGuard, ConsolidatedCSSApp):
+    """Mount a single LibraryScreen with the real app stylesheet and key guard.
+
+    The screen counts on the guard: a key it has not been asked about before is
+    dropped if a Notes repaint is on its way (TASK-49587).
+    """
 
     CSS_PATH = str(
         Path(__file__).resolve().parents[2]
@@ -19752,7 +19757,7 @@ async def test_library_shell_notes_filtered_empty_keeps_clear_and_source_truth()
         screen.query_one("#library-row-browse-notes").press()
         box = await _wait_for_selector(screen, pilot, "#library-notes-filter")
         box.value = "no such note"
-        box.focus()
+        screen.set_focus(box)  # at once, as a click does
         await pilot.press("enter")
         empty = await _wait_for_selector(screen, pilot, "#library-notes-empty")
 
@@ -25208,7 +25213,7 @@ async def _enter_task8_navigator_state(screen, pilot, state: str) -> None:
         # query the way a reader does.
         box = screen.query_one("#library-notes-filter")
         box.value = "[none] Ω very long filter query"
-        box.focus()
+        screen.set_focus(box)  # at once, as a click does
         await pilot.press("enter")
         await _wait_for_selector(screen, pilot, "#library-notes-empty")
         await _wait_for_selector(screen, pilot, "#library-notes-source-strip")
