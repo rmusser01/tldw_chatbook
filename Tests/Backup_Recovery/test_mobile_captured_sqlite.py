@@ -10,8 +10,8 @@ import pytest
 
 from Tests.Backup_Recovery.test_mobile_consolidation_lifecycle import _capture_fixture
 
-# Every test rebuilds the reference schemas: up to 116 s in CI with nothing beside
-# it, too near the light job's 180 s now that it runs this file on two workers.
+# Several tests rebuild the reference schemas: up to 116 s in CI with nothing
+# beside them, too near the light job's 180 s now that it runs two at a time.
 pytestmark = pytest.mark.timeout(600)
 
 
